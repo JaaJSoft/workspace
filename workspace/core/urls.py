@@ -8,6 +8,7 @@ from workspace.core.views.activity import (
 )
 from workspace.core.views.changelog import changelog_partial
 from workspace.core.views.csp_report import CspReportView
+from workspace.core.views.email import EmailBounceWebhookView, unsubscribe
 from workspace.core.views.i18n import WorkspaceJavaScriptCatalog
 from workspace.core.views.incoming import incoming
 from workspace.core.views.modules import CommandListView, ModulesView
@@ -38,6 +39,12 @@ urlpatterns = [
     ),
     path("api/v1/activity/stats", ActivityStatsView.as_view(), name="activity-stats"),
     path("api/v1/csp-report", CspReportView.as_view(), name="csp-report"),
+    path(
+        "api/v1/email/bounces",
+        EmailBounceWebhookView.as_view(),
+        name="email-bounce-webhook",
+    ),
+    path("email/unsubscribe/<str:token>", unsubscribe, name="email-unsubscribe"),
     path("changelog", changelog_partial, name="changelog-partial"),
     path("offline", offline_page, name="offline"),
     path("incoming", incoming, name="incoming"),

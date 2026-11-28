@@ -64,10 +64,17 @@ class ImportJobAdmin(ModelAdmin):
 
 @admin.register(ImportJobItem)
 class ImportJobItemAdmin(ModelAdmin):
-    list_display = ("job", "kind", "remote_id", "status_badge", "created_at")
+    list_display = (
+        "job",
+        "kind",
+        "remote_id",
+        "remote_path",
+        "status_badge",
+        "created_at",
+    )
     list_filter = ("status", "kind")
     list_select_related = ("job",)
-    search_fields = ("remote_id", "error", "job__uuid")
+    search_fields = ("remote_id", "remote_path", "error", "job__uuid")
 
     @display(
         description="Status",

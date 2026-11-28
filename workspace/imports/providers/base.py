@@ -40,9 +40,12 @@ class RemoteNotFound(ProviderError):
 class RemoteEntry:
     """One entry of a remote file tree.
 
-    ``id`` is the provider-specific stable identifier (a path for WebDAV, an
-    opaque id for drives); it is what ``FileSource.list_dir`` takes and what
-    job items record.
+    ``id`` says which entry it is, ``path`` where it is. ``id`` is what job
+    items record and what a re-run recognises the entry by, so it should
+    survive a rename or a move: Nextcloud's file id, a drive's opaque id.
+    ``path`` is what ``FileSource.list_dir`` and ``open`` take. A remote with
+    nothing stable to offer (plain WebDAV) identifies an entry by its path,
+    and ``path`` then defaults to ``id``.
     """
 
     id: str
@@ -52,6 +55,11 @@ class RemoteEntry:
     modified_at: datetime | None = None
     etag: str = ""
     mime_type: str = ""
+    path: str = ""
+
+    def __post_init__(self):
+        if not self.path:
+            object.__setattr__(self, "path", self.id)
 
     @property
     def fingerprint(self) -> str:
@@ -97,10 +105,11 @@ class RemoteCard:
 class FileSource(Protocol):
     """Read access to a remote file tree."""
 
-    ROOT_ID: ClassVar[str]
+    ROOT_PATH: ClassVar[str]
 
-    def list_dir(self, entry_id: str) -> Iterator[RemoteEntry]:
-        """Yield the direct children of a directory - one level, never the tree."""
+    def list_dir(self, path: str) -> Iterator[RemoteEntry]:
+        """Yield the direct children of the directory at *path* - one level,
+        never the tree."""
 
     def open(self, entry: RemoteEntry) -> AbstractContextManager[BinaryIO]:
         """Stream a file's bytes; the body is never buffered in full."""
@@ -112,8 +121,9 @@ class FileSource(Protocol):
 class FileMetadataSource(Protocol):
     """What a remote knows about its files besides their bytes.
 
-    Read once the copy is over, and always by entry id, so the importer can
-    match each answer against the entries it has recorded.
+    Read once the copy is over, and always by entry id - the same id
+    ``FileSource.list_dir`` gives the entry - so the importer can match each
+    answer against the entries it has recorded.
     """
 
     def favorites(self) -> Iterator[str]:

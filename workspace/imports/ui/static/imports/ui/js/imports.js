@@ -40,6 +40,8 @@ const TYPE_SUMMARY = {
   files: (s, formatSize) => {
     const parts = [];
     if (s.files) parts.push(countLabel(ngettext('%(count)s imported', '%(count)s imported', s.files), s.files));
+    if (s.updated) parts.push(countLabel(ngettext('%(count)s updated', '%(count)s updated', s.updated), s.updated));
+    if (s.moved) parts.push(countLabel(ngettext('%(count)s moved', '%(count)s moved', s.moved), s.moved));
     if (s.unchanged) parts.push(countLabel(ngettext('%(count)s unchanged', '%(count)s unchanged', s.unchanged), s.unchanged));
     if (s.skipped) parts.push(countLabel(ngettext('%(count)s skipped', '%(count)s skipped', s.skipped), s.skipped));
     if (s.failed) parts.push(countLabel(ngettext('%(count)s failed', '%(count)s failed', s.failed), s.failed));
@@ -832,7 +834,7 @@ window.importsApp = function importsApp() {
     },
 
     browseInto(entry) {
-      if (entry.is_dir) this.loadBrowse(entry.remote_id);
+      if (entry.is_dir) this.loadBrowse(entry.path);
     },
 
     browseUp() {

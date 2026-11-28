@@ -198,6 +198,8 @@ class JobCreationTests(JobsApiTestCase):
                 "done": 3,
                 "total": 3,
                 "files": 3,
+                "updated": 0,
+                "moved": 0,
                 "folders": job["stats"]["files"]["folders"],
                 "unchanged": 0,
                 "skipped": 0,
@@ -430,6 +432,7 @@ class JobItemsTests(JobsApiTestCase):
                 "uuid": str(self.items[0].uuid),
                 "type": "files",
                 "remote_id": "/ok",
+                "remote_path": "/ok",
                 "status": "done",
                 "target": str(self.folder.uuid),
                 "target_url": f"/api/v1/files/{self.folder.uuid}",
@@ -444,6 +447,18 @@ class JobItemsTests(JobsApiTestCase):
         # The links are the ones the API serves.
         for row in (rows[0], rows[2]):
             self.assertEqual(self.client.get(row["target_url"]).status_code, 200)
+
+    def test_an_item_reads_as_the_path_it_was_at(self):
+        """An entry identified by an id that survives renames still reads as
+        the path it was at, the one people know it by."""
+        ImportJobItem.objects.filter(pk=self.items[1].pk).update(
+            remote_id="42", remote_path="/Docs/a.pdf"
+        )
+        response = self.client.get(self.url, {"status": "failed"})
+        self.assertEqual(
+            [(row["remote_id"], row["remote_path"]) for row in response.json()],
+            [("42", "/Docs/a.pdf")],
+        )
 
     def test_items_are_filtered_and_paged(self):
         for params, expected in (

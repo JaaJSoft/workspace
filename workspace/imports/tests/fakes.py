@@ -19,7 +19,7 @@ from workspace.imports.providers.registry import provider_registry
 
 
 class FakeFileSource:
-    ROOT_ID = "/"
+    ROOT_PATH = "/"
 
     def __init__(self, tree, *, contents=None, fail_list=(), fail_open=()):
         self._tree = tree
@@ -32,18 +32,20 @@ class FakeFileSource:
     def close(self):
         self.closed = True
 
-    def list_dir(self, entry_id):
-        if entry_id in self.fail_list:
-            raise ConnectionFailed(f"cannot list {entry_id}")
-        yield from self._tree.get(entry_id, [])
+    def list_dir(self, path):
+        """``_tree`` maps a folder's path to its entries."""
+        if path in self.fail_list:
+            raise ConnectionFailed(f"cannot list {path}")
+        yield from self._tree.get(path, [])
 
     @contextmanager
     def open(self, entry):
-        self.opened.append(entry.id)
-        if entry.id in self.fail_open:
-            raise RemoteNotFound(f"{entry.id} vanished")
+        """``opened``, ``fail_open`` and ``_contents`` go by path."""
+        self.opened.append(entry.path)
+        if entry.path in self.fail_open:
+            raise RemoteNotFound(f"{entry.path} vanished")
         yield BytesIO(
-            self._contents.get(entry.id, b"content of " + entry.name.encode())
+            self._contents.get(entry.path, b"content of " + entry.name.encode())
         )
 
 

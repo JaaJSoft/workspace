@@ -129,12 +129,12 @@ def test_connection(connection):
     return connection
 
 
-def browse_files(connection, entry_id):
+def browse_files(connection, path):
     """List one level of the connection's file tree, folders first."""
     prov = get_available_provider(connection.provider)
     source = prov.file_source(connection)
     try:
-        entries = list(source.list_dir(entry_id or source.ROOT_ID))
+        entries = list(source.list_dir(path or source.ROOT_PATH))
     finally:
         source.close()
     entries.sort(key=lambda e: (not e.is_dir, e.name.lower()))

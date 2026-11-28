@@ -292,7 +292,8 @@ class FilesImporterTests(ImporterTestCase):
         )
         job = self._job(on_conflict="replace")
         self._run(job)
-        self.assertEqual(job.stats["files"]["files"], 2)
+        self.assertEqual(job.stats["files"]["files"], 1)
+        self.assertEqual(job.stats["files"]["updated"], 1)
         self.assertEqual(job.stats["files"]["unchanged"], 2)
         self.assertEqual(job.stats["files"]["total_files"], 4)
         self.assertEqual(
@@ -325,7 +326,8 @@ class FilesImporterTests(ImporterTestCase):
         self._run(self._job(on_conflict="replace"))
         job = self._job(on_conflict="replace")
         self._run(job)
-        self.assertEqual(job.stats["files"]["files"], 1)
+        self.assertEqual(job.stats["files"]["updated"], 1)
+        self.assertEqual(self.provider.last_source.opened, ["/blank.txt"])
 
     def test_size_and_mtime_stand_in_for_a_missing_etag(self):
         entry = RemoteEntry(id="/x", name="x", is_dir=False, size=3, modified_at=MTIME)

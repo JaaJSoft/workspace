@@ -7,7 +7,9 @@ persisted in ``ctx.stats`` and stops as soon as ``ctx.should_stop()`` says so.
 """
 
 import logging
+import uuid
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from enum import Enum
 
 from django.utils import timezone
@@ -51,6 +53,29 @@ class Outcome(Enum):
     SKIPPED = "skipped"
 
 
+@dataclass(frozen=True)
+class ImportedEntry:
+    """The latest record of a remote entry imported on the connection, whose
+    local target still exists."""
+
+    remote_id: str
+    fingerprint: str
+    target_uuid: uuid.UUID
+    remote_path: str = ""
+    target_parent: uuid.UUID | None = None
+    target_name: str = ""
+
+    @property
+    def path(self) -> str:
+        """Where the entry was on the remote. A row with no path of its own
+        predates ids and paths being told apart: its id is the path."""
+        return self.remote_path or self.remote_id
+
+    @property
+    def keyed_by_path(self) -> bool:
+        return self.path == self.remote_id
+
+
 class ImportContext:
     def __init__(self, job: ImportJob, provider, importer, *, deadline=None):
         self.job = job
@@ -66,7 +91,15 @@ class ImportContext:
         self._last_cancel_poll = None
         self._last_push = None
         self._cancelled = False
-        self._done = self._load_done()
+        self._known = self._load_known()
+        # Targets an id that is not a path already speaks for: a row keyed by
+        # the path of the same entry no longer counts once it has been
+        # matched (see ``imported``).
+        self._claimed = {
+            entry.target_uuid
+            for entry in self._known.values()
+            if not entry.keyed_by_path
+        }
         # Entries this very job already completed, whatever their marker: a
         # slice that pauses mid-directory must not copy them a second time.
         self._done_here = set(
@@ -110,11 +143,12 @@ class ImportContext:
 
     # -- items ---------------------------------------------------------
 
-    def _load_done(self):
-        """remote_id -> fingerprint of the entries already imported *with the
-        same options* on this connection and whose target still exists. That
-        is what makes a re-run incremental and a retry skip the done part,
-        without a second import into another folder being skipped wholesale."""
+    def _load_known(self):
+        """remote_id -> ``ImportedEntry`` for the entries already imported
+        *with the same options* on this connection and whose target still
+        exists. That is what makes a re-run incremental and a retry skip the
+        done part, without a second import into another folder being skipped
+        wholesale."""
         job_ids = [
             j.pk
             for j in ImportJob.objects.filter(connection_id=self.connection.pk)
@@ -128,23 +162,72 @@ class ImportContext:
                 job_id__in=job_ids,
                 kind=self.kind,
                 status=ImportJobItem.Status.DONE,
+                target_uuid__isnull=False,
             )
-            .exclude(remote_etag="")
             .order_by("created_at")
-            .values_list("remote_id", "remote_etag", "target_uuid")
+            .values_list(
+                "remote_id",
+                "remote_etag",
+                "target_uuid",
+                "remote_path",
+                "target_parent",
+                "target_name",
+            )
         )
-        targets = {t for _, _, t in rows if t is not None}
+        targets = {row[2] for row in rows}
         alive = self.importer.live_targets(self.owner, targets) if targets else set()
-        return {rid: fp for rid, fp, target in rows if target in alive}
+        # Oldest first, so the latest record of an entry is the one kept.
+        return {row[0]: ImportedEntry(*row) for row in rows if row[2] in alive}
+
+    def handled_here(self, remote_id) -> bool:
+        """Whether this very job already completed the entry."""
+        return remote_id in self._done_here
 
     def already_done(self, remote_id, fingerprint="") -> bool:
         if remote_id in self._done_here:
             return True
-        return bool(fingerprint) and self._done.get(remote_id) == fingerprint
+        entry = self._known.get(remote_id)
+        return (
+            bool(fingerprint) and entry is not None and entry.fingerprint == fingerprint
+        )
+
+    def imported(self, remote_id, path="") -> ImportedEntry | None:
+        """What the connection last imported for the entry, whatever its
+        version, or None when it never did.
+
+        Found by id, else by *path* among the rows that recorded the path as
+        the id - the rows written before the provider handed out ids that
+        survive a rename. Such a row answers until an id takes over its
+        target: then the path is somebody else's, should another entry turn
+        up there.
+        """
+        entry = self._known.get(remote_id)
+        if entry is not None or not path or path == remote_id:
+            return entry
+        entry = self._known.get(path)
+        if (
+            entry is None
+            or not entry.keyed_by_path
+            or entry.target_uuid in self._claimed
+        ):
+            return None
+        return entry
 
     def report_item(
-        self, remote_id, status, *, target_uuid=None, error="", fingerprint=""
+        self,
+        remote_id,
+        status,
+        *,
+        target_uuid=None,
+        error="",
+        fingerprint="",
+        remote_path="",
+        target_parent=None,
+        target_name="",
     ):
+        """Record what became of an entry. *remote_path* is only stored when
+        it says more than the id."""
+        remote_path = "" if remote_path == remote_id else remote_path
         ImportJobItem.objects.update_or_create(
             job=self.job,
             kind=self.kind,
@@ -154,12 +237,25 @@ class ImportContext:
                 "target_uuid": target_uuid,
                 "error": error[:2000],
                 "remote_etag": fingerprint,
+                "remote_path": remote_path,
+                "target_parent": target_parent,
+                "target_name": target_name,
             },
         )
         if status == ImportJobItem.Status.DONE:
             self._done_here.add(remote_id)
-            if fingerprint:
-                self._done[remote_id] = fingerprint
+            if target_uuid is not None:
+                entry = ImportedEntry(
+                    remote_id,
+                    fingerprint,
+                    target_uuid,
+                    remote_path,
+                    target_parent,
+                    target_name,
+                )
+                self._known[remote_id] = entry
+                if not entry.keyed_by_path:
+                    self._claimed.add(target_uuid)
         self.flush()
 
     # -- control -------------------------------------------------------

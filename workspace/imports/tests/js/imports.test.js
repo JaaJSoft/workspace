@@ -272,14 +272,17 @@ test('launchBody sends the picked address books, each with its group, and only t
   });
 });
 
-test('a remote folder is listed by its path, and entered by the id the server gave', async () => {
+test('a remote folder is listed and entered by its path, whatever id the server gave it', async () => {
   const calls = [];
   const fetchStub = (url) => {
     calls.push(url);
     return Promise.resolve({
       ok: true,
       status: 200,
-      json: async () => [{ remote_id: '/Photos/2024/', name: '2024', is_dir: true }, { remote_id: '/Photos/a.jpg', name: 'a.jpg', is_dir: false }],
+      json: async () => [
+        { remote_id: '12', path: '/Photos/2024/', name: '2024', is_dir: true },
+        { remote_id: '13', path: '/Photos/a.jpg', name: 'a.jpg', is_dir: false },
+      ],
     });
   };
   const { component } = app(fetchStub);

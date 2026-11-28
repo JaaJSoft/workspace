@@ -152,11 +152,20 @@ class ImportJobItem(models.Model):
     job = models.ForeignKey(ImportJob, on_delete=models.CASCADE, related_name="items")
     kind = models.CharField(max_length=30)
     remote_id = models.TextField()
+    # Where the entry was on the remote, when its id is not already that
+    # (a Nextcloud file id). Empty on rows written before ids and paths were
+    # told apart: their id is the path.
+    remote_path = models.TextField(blank=True, default="")
     remote_etag = models.TextField(blank=True, default="")
     status = models.CharField(max_length=10, choices=Status.choices)
     # The local object created for this entry (a File, later an Event, ...).
     # Not a FK: the target model depends on the kind.
     target_uuid = models.UUIDField(null=True, blank=True)
+    # Where the job left the target - the folder it put it in and the name it
+    # gave it - so a later run can tell whether the user moved it since.
+    # ``target_name`` is empty when nothing was recorded.
+    target_parent = models.UUIDField(null=True, blank=True)
+    target_name = models.TextField(blank=True, default="")
     error = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -176,6 +185,11 @@ class ImportJobItem(models.Model):
 
     def __str__(self):
         return f"{self.kind}:{self.remote_id} ({self.status})"
+
+    @property
+    def path(self):
+        """Where the entry was on the remote."""
+        return self.remote_path or self.remote_id
 
 
 class ImportLoginFlow(models.Model):

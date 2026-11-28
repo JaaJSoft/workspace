@@ -29,6 +29,7 @@ from django.test import TestCase, override_settings
 from PIL import Image
 
 from workspace.common.booleans import is_truthy
+from workspace.files.models import File, FileFavorite
 from workspace.imports.models import ImportJob, ImportLoginFlow
 from workspace.imports.providers.webdav import DAV, parse_dav_xml
 from workspace.imports.services import connections, jobs, login_flows
@@ -74,11 +75,9 @@ def _vcard(uid, name, *lines):
     return ("\r\n".join([*body, "END:VCARD"]) + "\r\n").encode()
 
 
-@unittest.skipUnless(
-    URL or REQUIRED, "set WORKSPACE_NEXTCLOUD_URL to run the live Nextcloud tests"
-)
-@override_settings(IMPORTS_ALLOWED_HOSTS=[urlparse(URL).hostname or ""])
-class LiveNextcloudContactsTests(TestCase):
+class LiveNextcloudUserMixin:
+    """A fresh Nextcloud user for the test class, deleted afterwards."""
+
     @classmethod
     def setUpClass(cls):
         if not (URL and ADMIN_PASSWORD):
@@ -88,7 +87,6 @@ class LiveNextcloudContactsTests(TestCase):
             )
         cls.nc_user = f"ws-{secrets.token_hex(4)}"
         cls.nc_password = secrets.token_urlsafe(18)
-        cls.home = f"/remote.php/dav/addressbooks/users/{cls.nc_user}"
         with _client(ADMIN_USER, ADMIN_PASSWORD) as admin:
             status = admin.get("/status.php").json()
             if not status.get("installed"):
@@ -117,6 +115,17 @@ class LiveNextcloudContactsTests(TestCase):
 
     @classmethod
     def _seed(cls):
+        """Fill the new account."""
+
+
+@unittest.skipUnless(
+    URL or REQUIRED, "set WORKSPACE_NEXTCLOUD_URL to run the live Nextcloud tests"
+)
+@override_settings(IMPORTS_ALLOWED_HOSTS=[urlparse(URL).hostname or ""])
+class LiveNextcloudContactsTests(LiveNextcloudUserMixin, TestCase):
+    @classmethod
+    def _seed(cls):
+        cls.home = f"/remote.php/dav/addressbooks/users/{cls.nc_user}"
         cards = {
             "contacts/ann.vcf": _vcard(
                 "ann",
@@ -261,6 +270,135 @@ class LiveNextcloudContactsTests(TestCase):
         self.assertEqual(changed["unchanged"], first["total_cards"] - 1)
         self.assertTrue(
             Person.objects.filter(owner=self.user, display_name="Robert Baker").exists()
+        )
+
+
+_PROPPATCH_FAVORITE = (
+    b'<?xml version="1.0"?>'
+    b'<d:propertyupdate xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+    b"<d:set><d:prop><oc:favorite>1</oc:favorite></d:prop></d:set>"
+    b"</d:propertyupdate>"
+)
+
+
+@unittest.skipUnless(
+    URL or REQUIRED, "set WORKSPACE_NEXTCLOUD_URL to run the live Nextcloud tests"
+)
+@override_settings(IMPORTS_ALLOWED_HOSTS=[urlparse(URL).hostname or ""])
+class LiveNextcloudFilesTests(LiveNextcloudUserMixin, TestCase):
+    """Files keep their identity across renames, moves and edits on the
+    server: a second run never brings them over twice."""
+
+    @classmethod
+    def _seed(cls):
+        cls.files = f"/remote.php/dav/files/{cls.nc_user}"
+        with _client(cls.nc_user, cls.nc_password) as nc:
+            for folder in ("Migration", "Migration/Docs"):
+                created = nc.request("MKCOL", f"{cls.files}/{folder}/")
+                if created.status_code != 201:
+                    raise AssertionError(f"MKCOL {folder}: HTTP {created.status_code}")
+            for path, body in (
+                ("Migration/readme.txt", b"read me"),
+                ("Migration/Docs/report.pdf", b"first version"),
+            ):
+                put = nc.put(f"{cls.files}/{path}", content=body)
+                if put.status_code not in (201, 204):
+                    raise AssertionError(f"PUT {path}: HTTP {put.status_code}")
+            favorite = nc.request(
+                "PROPPATCH",
+                f"{cls.files}/Migration/Docs/report.pdf",
+                content=_PROPPATCH_FAVORITE,
+                headers={"Content-Type": "application/xml"},
+            )
+            if favorite.status_code != 207:
+                raise AssertionError(f"PROPPATCH: HTTP {favorite.status_code}")
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="alice", password="pw")
+        self.conn = connections.create_connection(
+            self.user,
+            provider="nextcloud",
+            label="Nextcloud",
+            base_url=URL,
+            username=self.nc_user,
+            secret=self.nc_password,
+        )
+
+    def tearDown(self):
+        cache.clear()
+
+    def _import(self):
+        options = {"files": {"source_path": "/Migration"}}
+        job = jobs.create_job(self.user, self.conn, ["files"], options)
+        jobs.run_job(job.pk)
+        job.refresh_from_db()
+        self.assertEqual(job.status, ImportJob.Status.COMPLETED, job.error)
+        self.assertFalse(job.stats["files"].get("failed"), job.stats)
+        return job.stats["files"]
+
+    def _move(self, source, destination):
+        with _client(self.nc_user, self.nc_password) as nc:
+            moved = nc.request(
+                "MOVE",
+                f"{self.files}/{source}",
+                headers={"Destination": f"{URL}{self.files}/{destination}"},
+            )
+        self.assertIn(moved.status_code, (201, 204), moved.text[:500])
+
+    def _local(self, name):
+        return list(
+            File.objects.filter(owner=self.user, name=name, deleted_at__isnull=True)
+        )
+
+    def test_entries_are_listed_by_file_id(self):
+        entries = connections.browse_files(self.conn, "/Migration")
+        self.assertEqual(
+            sorted((e.path, e.id.isdigit()) for e in entries),
+            [("/Migration/Docs", True), ("/Migration/readme.txt", True)],
+        )
+
+    def test_renamed_moved_and_edited_files_are_never_imported_twice(self):
+        first = self._import()
+        self.assertEqual(first["files"], 2)
+        [report] = self._local("report.pdf")
+        [docs] = self._local("Docs")
+        self.assertTrue(FileFavorite.objects.filter(file=report).exists())
+
+        self._move("Migration/Docs/report.pdf", "Migration/Docs/report-final.pdf")
+        renamed = self._import()
+        self.assertFalse(renamed.get("files"), renamed)
+        self.assertEqual(self._local("report.pdf"), [])
+        self.assertEqual(
+            [f.uuid for f in self._local("report-final.pdf")], [report.uuid]
+        )
+        self.assertTrue(FileFavorite.objects.filter(file=report).exists())
+
+        self._move("Migration/Docs/", "Migration/Documents/")
+        self._move("Migration/readme.txt", "Migration/Documents/readme.txt")
+        moved = self._import()
+        self.assertFalse(moved.get("files"), moved)
+        self.assertEqual(self._local("Docs"), [])
+        self.assertEqual([f.uuid for f in self._local("Documents")], [docs.uuid])
+        [readme] = self._local("readme.txt")
+        self.assertEqual(readme.parent_id, docs.uuid)
+
+        with _client(self.nc_user, self.nc_password) as nc:
+            nc.put(
+                f"{self.files}/Migration/Documents/report-final.pdf",
+                content=b"second version",
+            )
+        edited = self._import()
+        self.assertEqual(edited.get("updated"), 1, edited)
+        self.assertFalse(edited.get("files"), edited)
+        [final] = self._local("report-final.pdf")
+        self.assertEqual(final.uuid, report.uuid)
+        with final.content.open("rb") as fh:
+            self.assertEqual(fh.read(), b"second version")
+        self.assertEqual(
+            File.objects.filter(
+                owner=self.user, node_type=File.NodeType.FILE, deleted_at__isnull=True
+            ).count(),
+            2,
         )
 
 

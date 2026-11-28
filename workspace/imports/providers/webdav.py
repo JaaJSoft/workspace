@@ -154,7 +154,8 @@ class _ResponseStream(io.RawIOBase):
 
 
 class WebDavFileSource:
-    ROOT_ID = "/"
+    ROOT_PATH = "/"
+    LIST_BODY = _LIST_BODY
 
     def __init__(self, connection, client=None):
         self._connection = connection
@@ -175,48 +176,55 @@ class WebDavFileSource:
 
     # -- paths ---------------------------------------------------------
 
-    def _url_for(self, entry_id: str, *, collection=False) -> str:
-        # The client's base_url carries the DAV root; entry ids are relative
+    def _url_for(self, path: str, *, collection=False) -> str:
+        # The client's base_url carries the DAV root; entry paths are relative
         # to it. A collection URL ends with "/" so servers don't 301 us.
-        # Ids are decoded names, so they are percent-encoded here in full:
+        # Paths are decoded names, so they are percent-encoded here in full:
         # handed over raw, a literal "%3A" in a name (Logseq writes those)
         # would be taken for an escape, and "?" or "#" for a query or a
         # fragment.
-        path = quote(entry_id.strip("/"), safe="/")
+        path = quote(path.strip("/"), safe="/")
         url = "/" + path if path else "/"
         if collection and not url.endswith("/"):
             url += "/"
         return url
 
-    def _entry_id_from_href(self, href: str) -> str:
-        return entry_id_from_href(href, self._base_path)
+    def _entry_path_from_href(self, href: str) -> str:
+        return entry_path_from_href(href, self._base_path)
 
     # -- FileSource ----------------------------------------------------
 
-    def list_dir(self, entry_id: str):
-        url = self._url_for(entry_id, collection=True)
+    def list_dir(self, path: str):
+        url = self._url_for(path, collection=True)
         with _translate_transport_errors(self._host):
             response = self._client.request(
                 "PROPFIND",
                 url,
-                content=_LIST_BODY,
+                content=self.LIST_BODY,
                 headers={"Depth": "1", "Content-Type": "application/xml"},
             )
-        _raise_for_status(response, entry_id)
+        _raise_for_status(response, path)
         if response.status_code != 207:
             raise _not_webdav(self._host, response.status_code)
-        requested = "/" + entry_id.strip("/")
-        for entry in _parse_multistatus(response.content, self._entry_id_from_href):
-            if entry.id == requested:
+        requested = "/" + path.strip("/")
+        for entry in _parse_multistatus(
+            response.content, self._entry_path_from_href, self.stable_id
+        ):
+            if entry.path == requested:
                 continue  # the collection itself comes first in the response
             yield entry
 
+    def stable_id(self, props) -> str:
+        """An id for the entry that outlives a rename, read from its
+        properties; empty when the server has none, and the path stands in."""
+        return ""
+
     @contextmanager
     def open(self, entry: RemoteEntry):
-        url = self._url_for(entry.id)
+        url = self._url_for(entry.path)
         with _translate_transport_errors(self._host):
             with self._client.stream("GET", url) as response:
-                _raise_for_status(response, entry.id)
+                _raise_for_status(response, entry.path)
                 if response.status_code not in (200, 206):
                     # Redirects are not followed on purpose; a 3xx body is
                     # not the file.
@@ -234,7 +242,7 @@ class WebDavFileSource:
         with _translate_transport_errors(self._host):
             response = self._client.request(
                 "PROPFIND",
-                self._url_for(self.ROOT_ID, collection=True),
+                self._url_for(self.ROOT_PATH, collection=True),
                 content=_QUOTA_BODY,
                 headers={"Depth": "0", "Content-Type": "application/xml"},
             )
@@ -272,7 +280,7 @@ def ok_props(response):
     return None
 
 
-def entry_id_from_href(href: str, base_path: str) -> str:
+def entry_path_from_href(href: str, base_path: str) -> str:
     """'/remote.php/dav/files/alice/Docs/a.txt' -> '/Docs/a.txt'."""
     path = unquote(urlparse(href).path)
     if base_path and path.startswith(base_path):
@@ -288,7 +296,7 @@ def _first_ok_props(multistatus):
     return None
 
 
-def _parse_multistatus(content: bytes, to_entry_id):
+def _parse_multistatus(content: bytes, to_entry_path, stable_id=None):
     for response in parse_dav_xml(content).iter(f"{DAV}response"):
         href = response.findtext(f"{DAV}href")
         if not href:
@@ -296,11 +304,12 @@ def _parse_multistatus(content: bytes, to_entry_id):
         props = ok_props(response)
         if props is None:
             continue
-        entry_id = to_entry_id(href)
+        path = to_entry_path(href)
         is_dir = props.find(f"{DAV}resourcetype/{DAV}collection") is not None
         yield RemoteEntry(
-            id=entry_id,
-            name=posixpath.basename(entry_id) or "/",
+            id=(stable_id(props) if stable_id else "") or path,
+            path=path,
+            name=posixpath.basename(path) or "/",
             is_dir=is_dir,
             size=None
             if is_dir

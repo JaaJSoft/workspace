@@ -22,7 +22,7 @@ from .webdav import (
     DAV,
     _translate_transport_errors,
     build_client,
-    entry_id_from_href,
+    entry_path_from_href,
     multistatus_request,
     ok_props,
     parse_dav_xml,
@@ -179,7 +179,7 @@ class CardDavSource:
     # -- internals -----------------------------------------------------
 
     def _id(self, href):
-        return entry_id_from_href(href, self._base_path)
+        return entry_path_from_href(href, self._base_path)
 
     def _members(self, response):
         """``(href, ok props)`` of every member the server answered 200 for."""

@@ -728,7 +728,7 @@
         >
           <template x-for="item in errorsDialog.items" :key="item.uuid">
             <li class="py-2">
-              <code class="text-xs break-all" x-text="item.remote_id"></code>
+              <code class="text-xs break-all" x-text="item.remote_path"></code>
               <div class="text-xs text-error" x-text="item.error"></div>
             </li>
           </template>

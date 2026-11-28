@@ -27,10 +27,11 @@ from .base import (
 from .carddav import CardDavSource
 from .webdav import (
     DAV,
+    WebDavFileSource,
     WebDavProvider,
     _translate_transport_errors,
     build_client,
-    entry_id_from_href,
+    entry_path_from_href,
     multistatus_request,
     ok_props,
     parse_dav_xml,
@@ -59,6 +60,14 @@ _HIDDEN_ADDRESS_BOOK_PREFIXES = ("z-server-generated--", "z-app-generated--")
 
 OC = "{http://owncloud.org/ns}"
 
+_LIST_BODY = (
+    b'<?xml version="1.0" encoding="utf-8"?>'
+    b'<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop>'
+    b"<d:resourcetype/><d:getcontentlength/><d:getlastmodified/>"
+    b"<d:getetag/><d:getcontenttype/><oc:fileid/>"
+    b"</d:prop></d:propfind>"
+)
+
 _SYSTEMTAGS_BODY = (
     b'<?xml version="1.0" encoding="utf-8"?>'
     b'<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop>'
@@ -86,17 +95,39 @@ def addressbook_home(base_url: str, username: str) -> str:
 def _filter_files_body(rule: bytes) -> bytes:
     """A REPORT asking the files endpoint for every entry matching one rule.
 
-    Nextcloud answers with a multistatus whose hrefs are the matching paths -
-    the whole tree in one round trip, which is what makes reading favorites and
-    tags cheap enough to run after every import.
+    Nextcloud answers with a multistatus of the matching entries, each with
+    its file id - the whole tree in one round trip, which is what makes
+    reading favorites and tags cheap enough to run after every import.
     """
     return (
         b'<?xml version="1.0" encoding="utf-8"?>'
         b'<oc:filter-files xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
-        b"<d:prop><d:getetag/></d:prop>"
+        b"<d:prop><oc:fileid/></d:prop>"
         b"<oc:filter-rules>" + rule + b"</oc:filter-rules>"
         b"</oc:filter-files>"
     )
+
+
+def file_id(props) -> str:
+    """The instance-wide id Nextcloud gives a file or folder, kept across
+    renames and moves; empty when the answer carries none.
+
+    Only the integers Nextcloud mints are accepted, so an id can never be
+    mistaken for a path - an entry without one is identified by its path,
+    which always starts with a slash."""
+    if props is None:
+        return ""
+    value = (props.findtext(f"{OC}fileid") or "").strip()
+    return value if value.isdigit() else ""
+
+
+class NextcloudFileSource(WebDavFileSource):
+    """WebDAV listing that identifies each entry by its Nextcloud file id."""
+
+    LIST_BODY = _LIST_BODY
+
+    def stable_id(self, props) -> str:
+        return file_id(props)
 
 
 def _member_failed(element) -> bool:
@@ -106,7 +137,7 @@ def _member_failed(element) -> bool:
     properties, and such a member is not a match. A status *inside* a
     ``<propstat>`` is a different thing entirely: it is about the property we
     asked for alongside, and the resource still matched the filter - requiring
-    a 200 there would drop favorites whose etag the server could not read.
+    a 200 there would drop favorites whose file id the server could not read.
     """
     for token in (element.findtext(f"{DAV}status") or "").split():
         if len(token) == 3 and token.isdigit():
@@ -270,7 +301,11 @@ class NextcloudMetadataSource:
             href = element.findtext(f"{DAV}href")
             if not href or _member_failed(element):
                 continue
-            yield entry_id_from_href(href, self._files_path)
+            # The id the listing gave the same entry, path included when the
+            # server had no file id to give.
+            yield file_id(ok_props(element)) or entry_path_from_href(
+                href, self._files_path
+            )
 
 
 class NextcloudProvider(WebDavProvider):
@@ -303,6 +338,9 @@ class NextcloudProvider(WebDavProvider):
         capabilities = super().test_connection(connection)
         capabilities.update(self._discover(connection))
         return capabilities
+
+    def file_source(self, connection):
+        return NextcloudFileSource(connection)
 
     def file_metadata_source(self, connection):
         return NextcloudMetadataSource(connection)

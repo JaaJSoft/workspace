@@ -8,6 +8,7 @@ of time resumes where it stopped instead of re-listing the whole tree.
 import logging
 import shutil
 import tempfile
+from contextlib import contextmanager
 
 from django.conf import settings
 from django.core.exceptions import SuspiciousFileOperation, ValidationError
@@ -21,12 +22,16 @@ from rest_framework import serializers
 
 from workspace.common.logging import scrub
 from workspace.common.text import caseless
-from workspace.files.models import File
+from workspace.files.models import File, canonical_name
 from workspace.files.queries import user_files_qs
 from workspace.files.services import quota, tree
 from workspace.files.services.content_writes import update_content
 from workspace.files.services.locking import LockConflict
-from workspace.files.services.names import available_file_name, find_name_conflict
+from workspace.files.services.names import (
+    available_file_name,
+    find_name_conflict,
+    find_node_conflict,
+)
 from workspace.files.services.quota import QuotaExceeded
 
 from ..models import ImportJobItem
@@ -127,6 +132,12 @@ class FilesStatsSerializer(StatsSerializer):
         help_text="The step the import is at.",
     )
     files = serializers.IntegerField(help_text="Files copied.")
+    updated = serializers.IntegerField(
+        help_text="Files an earlier import brought over, replaced by a new version."
+    )
+    moved = serializers.IntegerField(
+        help_text="Files and folders moved or renamed to follow the remote."
+    )
     folders = serializers.IntegerField(help_text="Folders created.")
     unchanged = serializers.IntegerField(
         help_text="Files an earlier import already brought over."
@@ -153,6 +164,8 @@ class FilesImporter(Importer):
     stats_serializer = FilesStatsSerializer
     counters = (
         "files",
+        "updated",
+        "moved",
         "folders",
         "unchanged",
         "skipped",
@@ -165,7 +178,8 @@ class FilesImporter(Importer):
 
     def counted(self, stats):
         done = sum(
-            stats.get(name, 0) for name in ("files", "unchanged", "skipped", "failed")
+            stats.get(name, 0)
+            for name in ("files", "updated", "unchanged", "skipped", "failed")
         )
         return done, stats.get("total_files", 0)
 
@@ -214,6 +228,8 @@ class FilesImporter(Importer):
     def summarize(self, stats):
         counters = {
             "files": lambda n: ngettext("%(count)s file", "%(count)s files", n),
+            "updated": lambda n: ngettext("%(count)s updated", "%(count)s updated", n),
+            "moved": lambda n: ngettext("%(count)s moved", "%(count)s moved", n),
             "unchanged": lambda n: ngettext(
                 "%(count)s unchanged", "%(count)s unchanged", n
             ),
@@ -263,10 +279,10 @@ class FilesImporter(Importer):
             try:
                 for entry in source.list_dir(remote_dir):
                     if entry.is_dir:
-                        subdirs.append(entry.id)
+                        subdirs.append(entry.path)
                     else:
                         files += 1
-                        if ctx.already_done(entry.id, entry.fingerprint):
+                        if self._same_version(ctx, entry):
                             unchanged += 1
                         else:
                             total_bytes += entry.size or 0
@@ -336,26 +352,30 @@ class FilesImporter(Importer):
             subfolders = []
             for entry in entries:
                 if entry.is_dir:
-                    folder = self._ensure_folder(ctx, local_parent, entry.name)
-                    # Recorded with no fingerprint, so it never counts as an
-                    # entry already imported (a folder is re-walked every run);
-                    # what the row is for is the remote path -> local node
-                    # mapping the metadata phase reads back.
-                    ctx.report_item(
-                        entry.id, ImportJobItem.Status.DONE, target_uuid=folder.uuid
-                    )
-                    subfolders.append([entry.id, str(folder.uuid)])
+                    folder = self._place_folder(ctx, entry, local_parent)
+                    subfolders.append([entry.path, str(folder.uuid)])
                     continue
-                if ctx.already_done(entry.id, entry.fingerprint):
+                if ctx.handled_here(entry.id):
+                    continue
+                record = ctx.imported(entry.id, entry.path)
+                local = self._imported_node(ctx, record, File.NodeType.FILE)
+                if local is not None and self._same_version(ctx, entry):
+                    if record.remote_id != entry.id or record.path != entry.path:
+                        self._record_known(ctx, entry, record, local_parent, local)
                     continue
                 if stop := ctx.should_stop():
                     ctx.flush(force=True)
                     return stop
-                ctx.current = entry.id
+                ctx.current = entry.path
                 if self._gave_up_on(ctx, entry):
                     continue
                 try:
-                    self._import_file(ctx, source, entry, local_parent)
+                    if local is not None:
+                        self._update_file(
+                            ctx, source, entry, record, local_parent, local
+                        )
+                    else:
+                        self._import_file(ctx, source, entry, local_parent)
                 except QuotaExceeded as exc:
                     # Every remaining entry would fail the same way.
                     ctx.stats.pop("in_flight", None)
@@ -370,7 +390,7 @@ class FilesImporter(Importer):
                     ctx.stats.pop("in_flight", None)
                     logger.info(
                         "Import of %s skipped: %s",
-                        scrub(entry.id[:200]),
+                        scrub(entry.path[:200]),
                         scrub(str(exc)),
                     )
                     ctx.report_item(
@@ -378,6 +398,7 @@ class FilesImporter(Importer):
                         ImportJobItem.Status.FAILED,
                         error=_("Could not store the file: it is open in an editor."),
                         fingerprint=entry.fingerprint,
+                        remote_path=entry.path,
                     )
                     ctx.stat("failed")
                     continue
@@ -388,7 +409,7 @@ class FilesImporter(Importer):
                     )
                     logger.warning(
                         "Import of %s failed: %s",
-                        scrub(entry.id[:200]),
+                        scrub(entry.path[:200]),
                         scrub(str(exc)),
                     )
                     ctx.report_item(
@@ -396,6 +417,7 @@ class FilesImporter(Importer):
                         ImportJobItem.Status.FAILED,
                         error=message,
                         fingerprint=entry.fingerprint,
+                        remote_path=entry.path,
                     )
                     ctx.stat("failed")
                     consecutive_errors = self._bump_errors(ctx, consecutive_errors)
@@ -446,6 +468,7 @@ class FilesImporter(Importer):
                 )
                 % {"count": attempts - 1},
                 fingerprint=entry.fingerprint,
+                remote_path=entry.path,
             )
             ctx.stat("failed")
             return True
@@ -529,6 +552,190 @@ class FilesImporter(Importer):
         ctx.stat("folders")
         return folder
 
+    # -- entries seen before ---------------------------------------------
+
+    def _same_version(self, ctx, entry):
+        """Whether the connection already imported this version of the entry,
+        wherever it was on the remote then. An entry without a fingerprint is
+        never the same version: nothing says it did not change."""
+        record = ctx.imported(entry.id, entry.path)
+        return (
+            record is not None
+            and bool(entry.fingerprint)
+            and record.fingerprint == entry.fingerprint
+        )
+
+    def _imported_node(self, ctx, record, node_type):
+        """The local node an earlier run produced for the entry, if it is still
+        there and still the same kind of node."""
+        if record is None:
+            return None
+        return (
+            user_files_qs(ctx.owner)
+            .filter(uuid=record.target_uuid, node_type=node_type)
+            .first()
+        )
+
+    def _place_folder(self, ctx, entry, parent):
+        """The local folder for a remote one: the folder an earlier run made
+        for it, following the remote if it was renamed or moved there, or a
+        folder of that name under *parent*.
+
+        Reported on every run, with no fingerprint so a folder is always walked
+        again; the row is the remote id -> local node mapping the next run
+        and the metadata phase read back.
+        """
+        record = ctx.imported(entry.id, entry.path)
+        folder = self._imported_node(ctx, record, File.NodeType.FOLDER)
+        if folder is not None:
+            self._record_known(ctx, entry, record, parent, folder)
+            return folder
+        folder = self._ensure_folder(ctx, parent, entry.name)
+        ctx.report_item(
+            entry.id,
+            ImportJobItem.Status.DONE,
+            target_uuid=folder.uuid,
+            remote_path=entry.path,
+            target_parent=folder.parent_id,
+            target_name=folder.name,
+        )
+        return folder
+
+    def _record_known(self, ctx, entry, record, parent, node):
+        """An entry imported before, met again under another path or id, or a
+        folder met again at all: the local node follows it, and the entry is
+        recorded where it is now, under the id it has now.
+
+        The move and its record commit together: a move the record missed
+        would read, on the next run, as one the user made.
+        """
+        with transaction.atomic():
+            left_at = self._follow(ctx, record, node, parent, entry)
+            ctx.report_item(
+                entry.id,
+                ImportJobItem.Status.DONE,
+                target_uuid=node.uuid,
+                # A folder is never an entry already imported: it is walked
+                # again on every run.
+                fingerprint="" if entry.is_dir else entry.fingerprint,
+                remote_path=entry.path,
+                target_parent=left_at[0],
+                target_name=left_at[1],
+            )
+
+    def _follow(self, ctx, record, node, parent, entry):
+        """Put *node* where the remote has the entry now, if the remote moved or
+        renamed it and the user has not moved or renamed the local copy since.
+
+        Returns where the import leaves the node, ``(parent uuid, name)``: what
+        the next run compares the node with to tell the user's moves from its
+        own. A node the user moved keeps the location the import last gave
+        it, so it is never taken back.
+        """
+        here = (node.parent_id, node.name)
+        left_at = _left_at(record, node)
+        if here != left_at:
+            return left_at
+        if record.path == entry.path:
+            return here
+        name = canonical_name(safe_local_name(entry.name))
+        if (node.parent_id, node.name) != (parent.pk if parent else None, name):
+            self._relocate(ctx, node, parent, name, entry)
+        return (node.parent_id, node.name)
+
+    def _relocate(self, ctx, node, parent, name, entry):
+        """Move and rename *node* to *name* under *parent*, or leave it where it
+        is when the destination cannot take it - a name taken by another node
+        there, a folder moved into itself."""
+        owner = ctx.owner
+        moves = node.parent_id != (parent.pk if parent else None)
+        renames = node.name != name
+        if find_node_conflict(owner, parent, name, exclude_pk=node.pk) is not None:
+            return
+        # Two steps, each needing its own name free: moving first keeps the
+        # old name in the new folder, renaming first the new name in the old.
+        move_first = not (
+            moves
+            and renames
+            and find_node_conflict(owner, parent, node.name, exclude_pk=node.pk)
+        )
+        if not move_first and find_node_conflict(
+            owner, node.parent, name, exclude_pk=node.pk
+        ):
+            return
+        try:
+            if moves:
+                tree.validate_move_target(node, parent, owner)
+            with transaction.atomic():
+                if moves and move_first:
+                    tree.move(node, parent, acting_user=owner)
+                if renames:
+                    tree.rename(node, name, acting_user=owner)
+                if moves and not move_first:
+                    tree.move(node, parent, acting_user=owner)
+        except (
+            QuotaExceeded,
+            LockConflict,
+            tree.MovedMeanwhile,
+            *_STORAGE_ERRORS,
+        ) as exc:
+            # The local copy stays where it was; the content is still checked.
+            node.refresh_from_db(fields=["parent", "name"])
+            logger.info(
+                "Import left %s in place: %s", scrub(entry.path[:200]), scrub(str(exc))
+            )
+            return
+        ctx.stat("moved")
+
+    # -- transfers -------------------------------------------------------
+
+    @contextmanager
+    def _download(self, source, entry, name):
+        """The entry's bytes, spooled, as content the files module can store."""
+        with tempfile.SpooledTemporaryFile(max_size=_SPOOL_MAX_MEMORY) as spool:
+            with source.open(entry) as stream:
+                shutil.copyfileobj(stream, spool, 1024 * 1024)
+            size = spool.tell()
+            spool.seek(0)
+            content = DjangoFile(spool, name=name)
+            content.size = size
+            yield content
+
+    def _update_file(self, ctx, source, entry, record, parent, node):
+        """A new version of an entry imported before: it replaces the content
+        of the local file that import produced, whatever the conflict policy -
+        that file is the entry, not a file of the user's it collides with.
+
+        The content first, recorded at the old path; then the file follows a
+        rename, as an unchanged entry would. A transfer that fails leaves
+        both for the next run.
+        """
+        left_at = _left_at(record, node)
+        mime_type = entry.mime_type if len(entry.mime_type) <= _MAX_MIME_LENGTH else ""
+        with self._download(source, entry, node.name) as content:
+            with transaction.atomic():
+                update_content(
+                    node,
+                    content,
+                    name=node.name,
+                    mime_type=mime_type or None,
+                    acting_user=ctx.owner,
+                    bulk=True,
+                )
+                ctx.stat("updated")
+                ctx.stat("bytes", content.size)
+                ctx.report_item(
+                    entry.id,
+                    ImportJobItem.Status.DONE,
+                    target_uuid=node.uuid,
+                    fingerprint=entry.fingerprint,
+                    remote_path=record.path,
+                    target_parent=left_at[0],
+                    target_name=left_at[1],
+                )
+        if record.path != entry.path:
+            self._record_known(ctx, entry, ctx.imported(entry.id), parent, node)
+
     def _import_file(self, ctx, source, entry, parent):
         name = safe_local_name(entry.name)
         mime_type = entry.mime_type if len(entry.mime_type) <= _MAX_MIME_LENGTH else ""
@@ -540,6 +747,7 @@ class FilesImporter(Importer):
                 ImportJobItem.Status.SKIPPED,
                 fingerprint=entry.fingerprint,
                 target_uuid=existing.uuid,
+                remote_path=entry.path,
             )
             ctx.stat("skipped")
             return
@@ -547,13 +755,7 @@ class FilesImporter(Importer):
             name = available_file_name(ctx.owner, parent, name)
             existing = None
 
-        with tempfile.SpooledTemporaryFile(max_size=_SPOOL_MAX_MEMORY) as spool:
-            with source.open(entry) as stream:
-                shutil.copyfileobj(stream, spool, 1024 * 1024)
-            size = spool.tell()
-            spool.seek(0)
-            content = DjangoFile(spool, name=name)
-            content.size = size
+        with self._download(source, entry, name) as content:
             # The local file and the DONE record commit together: a worker
             # dying between the two would leave a file the next slice cannot
             # recognise and would import a second time.
@@ -585,12 +787,15 @@ class FilesImporter(Importer):
                             updated_at=entry.modified_at
                         )
                 ctx.stat("files")
-                ctx.stat("bytes", size)
+                ctx.stat("bytes", content.size)
                 ctx.report_item(
                     entry.id,
                     ImportJobItem.Status.DONE,
                     target_uuid=file_obj.uuid,
                     fingerprint=entry.fingerprint,
+                    remote_path=entry.path,
+                    target_parent=file_obj.parent_id,
+                    target_name=file_obj.name,
                 )
 
     # -- metadata phase ------------------------------------------------
@@ -672,6 +877,14 @@ class FilesImporter(Importer):
         )
         alive = self.live_targets(ctx.owner, set(found.values()))
         return {rid: target for rid, target in found.items() if target in alive}
+
+
+def _left_at(record, node):
+    """Where an earlier run left *node*, ``(parent uuid, name)``. A record from
+    before locations were kept takes the node to be where it is now."""
+    if not record.target_name:
+        return (node.parent_id, node.name)
+    return (record.target_parent, record.target_name)
 
 
 def _storage_message(exc):

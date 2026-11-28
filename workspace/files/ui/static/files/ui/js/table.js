@@ -11,6 +11,45 @@ const SORT_OPTIONS = [
   { id: 'type', label: gettext('Type') },
 ];
 
+// The state and verbs behind files/ui/partials/sort_menu.html, shared by the
+// listing's Sort popover and the Default sort preference. Methods only, no
+// getters: both callers spread it into their component.
+window.fileSortMenu = function fileSortMenu() {
+  return {
+    sortField: 'default',
+    sortDir: 'asc',
+
+    // The trash has no favorites: a trashed item cannot be starred.
+    sortOptions(withFavorite) {
+      return SORT_OPTIONS.filter((option) => withFavorite || option.id !== 'favorite');
+    },
+
+    sortLabel() {
+      return SORT_OPTIONS.find((option) => option.id === this.sortField)?.label || gettext('Sort');
+    },
+
+    sortButtonLabel() {
+      return this.sortField === 'default' ? gettext('Sort') : this.sortLabel();
+    },
+
+    // Picking the field in use flips the direction, the way a column header does.
+    pickSort(field) {
+      if (field === this.sortField && field !== 'default') {
+        this.sortDir = this.sortDir === 'asc' ? 'desc' : 'asc';
+        return;
+      }
+      this.sortField = field;
+    },
+
+    // Mirrors the `max-sm` half of `.popover-sheet`: below 640px a toolbar
+    // popover is a modal bottom sheet, so it traps the focus; above, it is an
+    // anchored popover the page stays reachable around.
+    popoverIsSheet() {
+      return window.matchMedia('(max-width: 639px)').matches;
+    },
+  };
+};
+
 const TYPE_FILTERS = {
   files: { label: gettext('Files'), icon: 'file' },
   folders: { label: gettext('Folders'), icon: 'folder' },
@@ -27,6 +66,7 @@ window.fileTableControls = function fileTableControls() {
   let shortcutHandler = null;
 
   return {
+    ...window.fileSortMenu(),
     storageKey: 'fileTableControls:v4',
     searchQuery: '',
     typeFilter: 'all',
@@ -1306,13 +1346,6 @@ window.fileTableControls = function fileTableControls() {
       this.saveState();
     },
 
-    // Mirrors the `max-sm` half of `.popover-sheet`: below 640px a toolbar
-    // popover is a modal bottom sheet, so it traps the focus; above, it is an
-    // anchored popover the page stays reachable around.
-    popoverIsSheet() {
-      return window.matchMedia('(max-width: 639px)').matches;
-    },
-
     // The name query is left out of the count: the search box shows it.
     activeFilterCount() {
       return (this.typeFilter !== 'all' ? 1 : 0) + this.tagFilter.length;
@@ -1334,24 +1367,6 @@ window.fileTableControls = function fileTableControls() {
 
     typeFilterIcon() {
       return TYPE_FILTERS[this.typeFilter]?.icon || '';
-    },
-
-    // The trash has no favorites: a trashed item cannot be starred.
-    sortOptions(isTrash) {
-      return SORT_OPTIONS.filter((option) => !(isTrash && option.id === 'favorite'));
-    },
-
-    sortButtonLabel() {
-      if (this.sortField === 'default') return gettext('Sort');
-      return SORT_OPTIONS.find((option) => option.id === this.sortField)?.label || gettext('Sort');
-    },
-
-    pickSort(field) {
-      if (field === this.sortField && field !== 'default') {
-        this.sortDir = this.sortDir === 'asc' ? 'desc' : 'asc';
-        return;
-      }
-      this.sortField = field;
     },
 
     applyRows() {

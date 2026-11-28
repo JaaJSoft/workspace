@@ -170,10 +170,10 @@ test('picking the sort field in use flips the direction', () => {
 
 test('the trash offers no favorite sort', () => {
   const table = makeTable();
-  const ids = (isTrash) => Array.from(table.sortOptions(isTrash), (option) => option.id);
-  assert.ok(ids(false).includes('favorite'));
-  assert.ok(!ids(true).includes('favorite'));
-  assert.deepStrictEqual(ids(true), ['default', 'name', 'size', 'created', 'modified', 'type']);
+  const ids = (withFavorite) => Array.from(table.sortOptions(withFavorite), (option) => option.id);
+  assert.ok(ids(true).includes('favorite'));
+  assert.ok(!ids(false).includes('favorite'));
+  assert.deepStrictEqual(ids(false), ['default', 'name', 'size', 'created', 'modified', 'type']);
 });
 
 function makeTableWithPrefs(prefs, saved) {

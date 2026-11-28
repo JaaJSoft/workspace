@@ -81,6 +81,11 @@ window.notesJournalCalendarMixin = function notesJournalCalendarMixin(config) {
         // An empty day the user picked: it is offered, not created.
         calPending: null,
         _calGen: 0,
+        // The month calEntries were loaded for, and the request loading one:
+        // a day is only known to be empty once its month has answered.
+        _calLoaded: null,
+        _calRequest: null,
+        _calPickGen: 0,
 
         calToday() {
             return window.userTzDayKey
@@ -175,10 +180,14 @@ window.notesJournalCalendarMixin = function notesJournalCalendarMixin(config) {
 
         // One request for the six weeks on screen, whatever the journal
         // holds; none while the calendar is folded.
-        async calLoadMonth() {
+        calLoadMonth() {
             if (!this.calIsOpen() || !this.calMonth || !this.notePrefs.journalFolderUuid) return;
-            const gen = ++this._calGen;
-            const days = cal.grid(this.calMonth, weekStart);
+            this._calRequest = this._calFetchMonth(this.calMonth, ++this._calGen);
+            return this._calRequest;
+        },
+
+        async _calFetchMonth(month, gen) {
+            const days = cal.grid(month, weekStart);
             this.calLoading = true;
             try {
                 const resp = await fetch('/api/v1/notes/journal-entries?date_after=' + days[0]
@@ -186,12 +195,20 @@ window.notesJournalCalendarMixin = function notesJournalCalendarMixin(config) {
                 if (gen !== this._calGen || !resp.ok) return;
                 const entries = {};
                 for (const entry of await resp.json()) entries[entry.date] = entry.uuid;
-                if (gen === this._calGen) this.calEntries = entries;
+                if (gen !== this._calGen) return;
+                this.calEntries = entries;
+                this._calLoaded = month;
             } catch (e) {
                 // Kept as they were: a failed refresh is no reason to unmark the month.
             } finally {
                 if (gen === this._calGen) this.calLoading = false;
             }
+        },
+
+        // A request started before a local change would answer with the
+        // journal as it was: start a fresh one, which drops the older answer.
+        _calRefreshIfLoading() {
+            if (this.calLoading) this.calLoadMonth();
         },
 
         calShowMonth(month, focus) {
@@ -216,8 +233,18 @@ window.notesJournalCalendarMixin = function notesJournalCalendarMixin(config) {
         // A day with a note opens it; an empty one is only offered: browsing
         // the calendar must not fill the folder with empty notes.
         async calPick(dayKey) {
+            const pick = ++this._calPickGen;
+            const month = cal.monthOf(dayKey);
             this.calFocus = dayKey;
-            if (cal.monthOf(dayKey) !== this.calMonth) this.calShowMonth(cal.monthOf(dayKey), dayKey);
+            if (month !== this.calMonth) this.calShowMonth(month, dayKey);
+            if (this._calLoaded !== month) {
+                // The marks on screen belong to another month, or are still
+                // on their way: an unmarked day may well have a note.
+                this.calPending = null;
+                if (!this.calLoading) this.calLoadMonth();
+                await this._calRequest;
+                if (pick !== this._calPickGen || this._calLoaded !== month) return;
+            }
             const uuid = this.calEntries[dayKey];
             if (!uuid) {
                 this.calPending = dayKey;
@@ -240,6 +267,7 @@ window.notesJournalCalendarMixin = function notesJournalCalendarMixin(config) {
             const note = await this._createMdFile(day + '.md', journalUuid);
             if (!note) return;
             this.calEntries = { ...this.calEntries, [day]: note.uuid };
+            this._calRefreshIfLoading();
             if (this.calPending === day) this.calPending = null;
             if (this.activeView === 'journal') this._insertJournalNote(note);
             await this.selectNote(note);
@@ -262,6 +290,7 @@ window.notesJournalCalendarMixin = function notesJournalCalendarMixin(config) {
             const entries = { ...this.calEntries };
             delete entries[day];
             this.calEntries = entries;
+            this._calRefreshIfLoading();
         },
 
         calKeydown(event) {

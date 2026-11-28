@@ -20,7 +20,9 @@ function jsonResponse(body) {
   });
 }
 
-function makeApp({ today = '2026-11-24', weekStart = 1, entries = [], open = true, extraGlobals = {} } = {}) {
+// entryQueue: answers for the next journal-entries requests, in order, each a
+// promise of a response; past the queue, every request answers `entries`.
+function makeApp({ today = '2026-11-24', weekStart = 1, entries = [], entryQueue = [], open = true, extraGlobals = {} } = {}) {
   const requests = [];
   const saved = [];
   const ctx = loadScripts(['workspace/common/static/ui/js/uuid.js', ...NOTES_SCRIPTS], {
@@ -28,7 +30,9 @@ function makeApp({ today = '2026-11-24', weekStart = 1, entries = [], open = tru
     fetch: (url, init) => {
       const method = init && init.method ? init.method : 'GET';
       requests.push([method, url, init && init.body]);
-      if (url.startsWith('/api/v1/notes/journal-entries')) return jsonResponse(entries);
+      if (url.startsWith('/api/v1/notes/journal-entries')) {
+        return entryQueue.length ? entryQueue.shift() : jsonResponse(entries);
+      }
       if (method === 'POST') {
         const name = init.body.fields.name;
         return jsonResponse({ uuid: 'new-' + name, name: name, parent: JOURNAL });
@@ -277,6 +281,84 @@ test('an empty day picked while a note is open is the selected day', async () =>
   await app.calPick('2026-11-10');
 
   assert.equal(app.calSelectedDay(), '2026-11-10');
+});
+
+// ── Answers that arrive late ──────────────────────────────
+
+function held() {
+  let release;
+  const promise = new Promise((resolve) => { release = resolve; });
+  return { promise, answer: (body) => release({ ok: true, headers: { get: () => null }, json: () => Promise.resolve(body) }) };
+}
+
+test('a day picked while its month is loading waits for it, then opens its note', async () => {
+  const september = held();
+  const uuid = '33333333-3333-4333-8333-333333333333';
+  const { app, requests } = makeApp({ entryQueue: [jsonResponse([]), september.promise] });
+  app.notes = [{ uuid, name: '2026-09-03.md', parent: JOURNAL }];
+  await app.calReset();
+
+  app.calShiftMonth(-2);
+  const picking = app.calPick('2026-09-03');
+  await Promise.resolve();
+
+  // Unmarked only because September has not answered yet: nothing is offered.
+  assert.equal(app.calPending, null);
+  assert.deepEqual(app.selected, []);
+
+  september.answer([{ uuid, name: '2026-09-03.md', date: '2026-09-03' }]);
+  await picking;
+
+  assert.deepEqual(app.selected, [uuid]);
+  assert.equal(app.calPending, null);
+  assert.equal(requests.filter((r) => r[0] === 'POST').length, 0);
+});
+
+test('a day picked in a month that failed to load offers nothing', async () => {
+  const { app } = makeApp({
+    entryQueue: [jsonResponse([]), Promise.resolve({ ok: false, status: 503 }), Promise.resolve({ ok: false, status: 503 })],
+  });
+  await app.calReset();
+
+  app.calShiftMonth(1);
+  await app.calPick('2026-12-10');
+
+  assert.equal(app.calPending, null);
+  assert.deepEqual(app.selected, []);
+});
+
+test('a month answering after a delete does not bring the mark back', async () => {
+  const stale = held();
+  const { app, requests } = makeApp({
+    entryQueue: [jsonResponse([{ uuid: 'n3', name: '2026-11-03.md', date: '2026-11-03' }]), stale.promise, jsonResponse([])],
+  });
+  await app.calReset();
+
+  const refreshing = app.calLoadMonth();
+  app.calForget('n3');
+  stale.answer([{ uuid: 'n3', name: '2026-11-03.md', date: '2026-11-03' }]);
+  await refreshing;
+  await app._calRequest;
+
+  assert.equal(calendarRequests(requests).length, 3);
+  assert.equal(app.calDays().find((d) => d.key === '2026-11-03').hasNote, false);
+});
+
+test('a month answering after a creation does not drop the new mark', async () => {
+  const stale = held();
+  const { app } = makeApp({
+    entryQueue: [jsonResponse([]), stale.promise, jsonResponse([{ uuid: 'new-2026-11-10.md', name: '2026-11-10.md', date: '2026-11-10' }])],
+  });
+  await app.calReset();
+  await app.calPick('2026-11-10');
+
+  const refreshing = app.calLoadMonth();
+  await app.calCreatePending();
+  stale.answer([]);
+  await refreshing;
+  await app._calRequest;
+
+  assert.ok(app.calDays().find((d) => d.key === '2026-11-10').hasNote);
 });
 
 // ── Keyboard ──────────────────────────────────────────────

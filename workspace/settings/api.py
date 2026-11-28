@@ -178,6 +178,10 @@ SPECTACULAR_SETTINGS = {
             "description": "Workspace module registry.",
         },
         {
+            "name": "Notes",
+            "description": "Journal days of the markdown notes.",
+        },
+        {
             "name": "Notifications",
             "description": "User notifications and push subscriptions.",
         },

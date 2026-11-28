@@ -550,6 +550,11 @@ msgstr "Nouveau message"
 #: ui/templates/mail/ui/partials/help_dialog.html
 #: ui/templates/mail/ui/partials/message_context_menu.html
 #: ui/templates/mail/ui/partials/message_detail.html
+msgid "Edit draft"
+msgstr "Modifier"
+
+#: ui/templates/mail/ui/partials/message_context_menu.html
+#: ui/templates/mail/ui/partials/message_detail.html
 msgid "Reply all"
 msgstr "Répondre à tous"
 
@@ -1088,6 +1093,10 @@ msgstr "Fichier enregistré."
 #, python-format
 msgid "\"%(parameter)s\" must be a valid UUID."
 msgstr "« %(parameter)s » doit être un UUID valide."
+
+#: views/compose.py
+msgid "Only a message of the Drafts folder can be edited."
+msgstr "Seul un message du dossier Brouillons peut être modifié."
 
 #: views/compose.py
 msgid "Account not found"

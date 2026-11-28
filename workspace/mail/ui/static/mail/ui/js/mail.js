@@ -504,6 +504,8 @@ function _defaultCompose() {
     sending: false, error: '',
     draft_id: null, saving: false, last_saved: null,
     _saveTimer: null, _sigBlock: '',
+    // What the last draft save stored, to skip saving it again unchanged.
+    _savedFingerprint: null,
   };
 }
 

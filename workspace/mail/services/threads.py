@@ -64,6 +64,25 @@ def reply_parent(account, parent_uuid) -> MailMessage | None:
     )
 
 
+def stored_parent(message) -> MailMessage | None:
+    """The live message of the same account that `message` answers, or None.
+
+    Found by the Message-ID its In-Reply-To names: a reply reopened from the
+    Drafts folder only carries the header, whoever wrote it.
+    """
+    if not message.in_reply_to:
+        return None
+    return (
+        MailMessage.objects.filter(
+            account_id=message.account_id,
+            message_id=message.in_reply_to,
+            deleted_at__isnull=True,
+        )
+        .exclude(uuid=message.uuid)
+        .first()
+    )
+
+
 def reply_headers(account, parent_uuid) -> tuple[str, str]:
     """Return the (In-Reply-To, References) pair for a reply to `parent_uuid`.
 

@@ -104,10 +104,22 @@
             Three groups, most used first: answering, filing, then the
             destructive action last, next to the overflow menu. Below lg only
             Reply, Star, Archive and Delete stay; the rest is in the menu.
+            A draft is not answered but edited: Edit draft takes the place
+            of the three answering buttons.
           {% endcomment %}
           <button
             type="button"
+            class="btn btn-module btn-xs gap-1"
+            x-show="canEditDraft(messageDetail)"
+            @click="editDraft(messageDetail)"
+          >
+            <i data-lucide="pencil" class="w-4 h-4"></i>
+            <span>{% translate "Edit draft" %}</span>
+          </button>
+          <button
+            type="button"
             class="btn btn-ghost btn-xs gap-1 px-1.5"
+            x-show="!canEditDraft(messageDetail)"
             @click="replyTo(messageDetail)"
             title="{% translate "Reply (R)" %}"
           >
@@ -117,6 +129,7 @@
           <button
             type="button"
             class="btn btn-ghost btn-xs btn-square hidden lg:inline-flex"
+            x-show="!canEditDraft(messageDetail)"
             @click="replyAll(messageDetail)"
             title="{% translate "Reply all (A)" %}"
             aria-label="{% translate "Reply all" %}"
@@ -126,6 +139,7 @@
           <button
             type="button"
             class="btn btn-ghost btn-xs btn-square hidden lg:inline-flex"
+            x-show="!canEditDraft(messageDetail)"
             @click="forwardMessage(messageDetail)"
             title="{% translate "Forward (F)" %}"
             aria-label="{% translate "Forward" %}"
@@ -253,12 +267,12 @@
                   ></span>
                 </button>
               </li>
-              <li class="lg:hidden">
+              <li class="lg:hidden" x-show="!canEditDraft(messageDetail)">
                 <button type="button" @click="replyAll(messageDetail)">
                   <i data-lucide="reply-all" class="w-4 h-4"></i> {% translate "Reply all" %}
                 </button>
               </li>
-              <li class="lg:hidden">
+              <li class="lg:hidden" x-show="!canEditDraft(messageDetail)">
                 <button type="button" @click="forwardMessage(messageDetail)">
                   <i data-lucide="forward" class="w-4 h-4"></i> {% translate "Forward" %}
                 </button>

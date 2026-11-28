@@ -1,8 +1,9 @@
 """Prefill an outgoing message from the one it answers or forwards.
 
-The one place replies and forwards are built: the compose dialog asks for
-them through `GET /api/v1/mail/messages/<uuid>/compose`, and the assistant
-calls `build_reply` directly, so a draft written by either reads the same.
+The one place replies and forwards are built, and drafts reopened: the
+compose dialog asks for them through `GET /api/v1/mail/messages/<uuid>/compose`,
+and the assistant calls `build_reply` directly, so a draft written by either
+reads the same.
 
 Threading headers are *not* built here - `services/threads.reply_headers`
 owns them, because they must be derived from a stored message rather than
@@ -32,6 +33,7 @@ class Prefill(NamedTuple):
     account: MailAccount
     to: list[str]
     cc: list[str]
+    bcc: list[str]
     subject: str
     # The whole text: what was written, the signature, then the quote.
     body_text: str
@@ -40,6 +42,9 @@ class Prefill(NamedTuple):
     signature_block: str
     reply_message_id: UUID | None
     attachments: list[MailAttachment]
+    # The draft this compose resumes: saving it replaces that draft, sending
+    # it deletes it.
+    draft_id: UUID | None = None
 
 
 def reply_subject(subject):
@@ -159,10 +164,11 @@ def _forward_quote(message):
     return f"{QUOTE_MARKER}{header}\n\n{original}"
 
 
-def _forwarded_attachments(message):
+def _carried_attachments(message):
     """Every attachment of `message` but the pictures its body displays.
 
-    The forwarded text does not show them, so they would arrive as stray files.
+    The composer writes text, which does not show them: they would arrive as
+    stray files.
     """
     attachments = list(message.attachments.all())
     inline_images = InlineImages(attachments)
@@ -190,6 +196,7 @@ def build_reply(message, user, *, reply_all=False, body=""):
         account=account,
         to=to,
         cc=cc,
+        bcc=[],
         subject=reply_subject(message.subject),
         body_text=_body(body, signature, quote),
         signature_block=signature,
@@ -208,9 +215,43 @@ def build_forward(message, user, *, body=""):
         account=account,
         to=[],
         cc=[],
+        bcc=[],
         subject=forward_subject(message.subject),
         body_text=_body(body, signature, quote),
         signature_block=signature,
         reply_message_id=None,
-        attachments=_forwarded_attachments(message),
+        attachments=_carried_attachments(message),
     )
+
+
+def build_draft(message):
+    """Return the `Prefill` that reopens the draft `message` in the composer.
+
+    Whoever wrote it - this app, the assistant or another mail program. It
+    answers the message its In-Reply-To names when the account still holds
+    it, so the reply keeps its thread. The body is signed already: the
+    signature is reported only when the body carries it, for the composer to
+    swap it on a change of account without signing the draft twice.
+    """
+    from .threads import stored_parent
+
+    account = message.account
+    body = (message.body_text or "").replace("\r\n", "\n")
+    signature = signature_block(account.signature)
+    parent = stored_parent(message)
+    return Prefill(
+        account=account,
+        to=_addresses(message.to_addresses),
+        cc=_addresses(message.cc_addresses),
+        bcc=_addresses(message.bcc_addresses),
+        subject=message.subject,
+        body_text=body,
+        signature_block=signature if signature and signature in body else "",
+        reply_message_id=parent.uuid if parent is not None else None,
+        attachments=_carried_attachments(message),
+        draft_id=message.uuid,
+    )
+
+
+def _addresses(entries):
+    return _dedupe((_address(entry) for entry in entries), set())

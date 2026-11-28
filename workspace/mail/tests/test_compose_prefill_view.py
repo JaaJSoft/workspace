@@ -106,6 +106,77 @@ class ComposePrefillViewTests(TestCase):
             [{"uuid": str(report.uuid), "filename": "report.pdf", "size": 1200}],
         )
 
+    def _draft(self, **kwargs):
+        return MailMessage.objects.create(
+            account=self.account,
+            folder=self.drafts,
+            imap_uid=5,
+            is_draft=True,
+            subject="Re: Numbers",
+            from_email="me@example.com",
+            in_reply_to="<numbers@example.com>",
+            body_text="Got them.\n-- \nMe\n",
+            to_addresses=[{"name": "Alice", "email": "alice@example.com"}],
+            bcc_addresses=[{"name": "", "email": "dave@example.com"}],
+            **kwargs,
+        )
+
+    def test_draft(self):
+        self.message.message_id = "<numbers@example.com>"
+        self.message.save(update_fields=["message_id"])
+        draft = self._draft()
+        agenda = MailAttachment.objects.create(
+            message=draft, filename="agenda.pdf", size=40
+        )
+
+        data = self._get(draft.uuid, "draft").json()
+
+        self.assertEqual(
+            data,
+            {
+                "account_id": str(self.account.uuid),
+                "to": ["alice@example.com"],
+                "cc": [],
+                "bcc": ["dave@example.com"],
+                "subject": "Re: Numbers",
+                "body_text": "Got them.\n-- \nMe\n",
+                "signature_block": "\n-- \nMe\n",
+                "reply_message_id": str(self.message.uuid),
+                "attachments": [
+                    {"uuid": str(agenda.uuid), "filename": "agenda.pdf", "size": 40}
+                ],
+                "draft_id": str(draft.uuid),
+            },
+        )
+
+    def test_reply_and_forward_resume_no_draft(self):
+        for mode in ("reply", "forward"):
+            data = self._get(self.message.uuid, mode).json()
+            self.assertIsNone(data["draft_id"], mode)
+            self.assertEqual(data["bcc"], [], mode)
+
+    def test_only_a_message_of_the_drafts_folder_is_edited(self):
+        flagged_elsewhere = self._draft()
+        flagged_elsewhere.folder = self.inbox
+        flagged_elsewhere.save(update_fields=["folder"])
+
+        resp = self._get(flagged_elsewhere.uuid, "draft")
+
+        self.assertEqual(resp.status_code, 409)
+        self.assertIn("detail", resp.json())
+
+    def test_another_users_draft_answers_like_a_missing_one(self):
+        draft = self._draft()
+        other = User.objects.create_user(username="other", password="pw")
+        self.client.force_login(other)
+        hidden = self._get(draft.uuid, "draft")
+        missing = self._get(uuid.uuid4(), "draft")
+        self.assertEqual(
+            (hidden.status_code, hidden.content),
+            (missing.status_code, missing.content),
+        )
+        self.assertEqual(hidden.status_code, 404)
+
     def test_unknown_mode_is_refused(self):
         self.assertEqual(self._get(self.message.uuid, "redirect").status_code, 400)
         self.assertEqual(

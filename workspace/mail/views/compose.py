@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from workspace.common.closing import close_all
+from workspace.common.exceptions import Conflict
 from workspace.common.logging import scrub
 
 from ..queries import reachable_account, reachable_message
@@ -242,24 +243,26 @@ class MailDraftView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-COMPOSE_MODES = ("reply", "reply_all", "forward")
+COMPOSE_MODES = ("reply", "reply_all", "forward", "draft")
 
 
 @extend_schema(tags=["Mail - Messages"])
 class MailComposePrefillView(APIView):
-    """What the compose dialog opens with to answer or forward a message."""
+    """What the compose dialog opens with to answer or forward a message, or
+    to go on with a draft of the Drafts folder."""
 
     permission_classes = [IsAuthenticated]
 
     @extend_schema(
-        summary="Prefill a reply, a reply to all or a forward",
+        summary="Prefill a reply, a reply to all, a forward or a resumed draft",
         parameters=[
             OpenApiParameter("mode", enum=COMPOSE_MODES, required=True),
         ],
         responses=ComposePrefillSerializer,
     )
     def get(self, request, uuid):
-        from ..services.compose import build_forward, build_reply
+        from ..models import MailFolder
+        from ..services.compose import build_draft, build_forward, build_reply
 
         mode = request.query_params.get("mode")
         if mode not in COMPOSE_MODES:
@@ -271,7 +274,11 @@ class MailComposePrefillView(APIView):
         if message is None:
             return Response(status=status.HTTP_404_NOT_FOUND)
 
-        if mode == "forward":
+        if mode == "draft":
+            if message.folder.folder_type != MailFolder.FolderType.DRAFTS:
+                raise Conflict(_("Only a message of the Drafts folder can be edited."))
+            prefill = build_draft(message)
+        elif mode == "forward":
             prefill = build_forward(message, request.user)
         else:
             prefill = build_reply(message, request.user, reply_all=mode == "reply_all")

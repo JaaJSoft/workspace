@@ -239,11 +239,13 @@ class ComposePrefillSerializer(serializers.Serializer):
     account_id = serializers.UUIDField(source="account.uuid")
     to = serializers.ListField(child=serializers.CharField())
     cc = serializers.ListField(child=serializers.CharField())
+    bcc = serializers.ListField(child=serializers.CharField())
     subject = serializers.CharField()
     body_text = serializers.CharField(trim_whitespace=False)
     signature_block = serializers.CharField(trim_whitespace=False)
     reply_message_id = serializers.UUIDField(allow_null=True)
     attachments = _ComposeAttachmentSerializer(many=True)
+    draft_id = serializers.UUIDField(allow_null=True)
 
 
 class MailMessageListSerializer(serializers.ModelSerializer):

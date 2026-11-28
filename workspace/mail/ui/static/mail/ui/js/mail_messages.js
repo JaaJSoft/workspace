@@ -504,6 +504,9 @@ window.mailMessagesMixin = function mailMessagesMixin() {
         case 'forward':
           this.forwardMessage(msg);
           break;
+        case 'edit_draft':
+          this.editDraft(msg);
+          break;
         case 'toggle_read':
           await this.toggleRead(msg);
           break;
@@ -645,6 +648,10 @@ window.mailMessagesMixin = function mailMessagesMixin() {
 
     canMarkNotSpam(msg) {
       return !!msg && this._messageFolderType(msg) === 'spam';
+    },
+
+    canEditDraft(msg) {
+      return !!msg && this._messageFolderType(msg) === 'drafts';
     },
 
     // `action` is one of the batch endpoint's filing actions: 'archive',

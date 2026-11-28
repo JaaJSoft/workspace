@@ -23,7 +23,7 @@ window.mailComposeMixin = function mailComposeMixin() {
       this.showCcBcc = !!(this.compose.cc.length || this.compose.bcc.length);
 
       // If no defaults (fresh compose), check localStorage for a saved draft
-      if ((!defaults.to || (Array.isArray(defaults.to) && !defaults.to.length)) && !defaults.subject && !defaults.body) {
+      if (!defaults.draft_id && (!defaults.to || (Array.isArray(defaults.to) && !defaults.to.length)) && !defaults.subject && !defaults.body) {
         const saved = this._getLocalStorageDraft();
         if (saved && ((saved.to && saved.to.length) || saved.subject || saved.body)) {
           const restore = await AppDialog.confirm({
@@ -117,6 +117,12 @@ window.mailComposeMixin = function mailComposeMixin() {
       return this._composeFrom(msg, 'forward');
     },
 
+    // Goes on with a draft of the Drafts folder, whoever wrote it: saving
+    // replaces it, sending deletes it.
+    editDraft(msg) {
+      return this._composeFrom(msg, 'draft');
+    },
+
     async _composeFrom(msg, mode) {
       const session = ++this._composeSession;
       let prefill = null;
@@ -133,6 +139,7 @@ window.mailComposeMixin = function mailComposeMixin() {
       await this.showCompose({
         to: prefill.to,
         cc: prefill.cc,
+        bcc: prefill.bcc,
         subject: prefill.subject,
         body: prefill.body_text,
         _sigBlock: prefill.signature_block,
@@ -140,7 +147,11 @@ window.mailComposeMixin = function mailComposeMixin() {
         is_reply: true,
         reply_message_id: prefill.reply_message_id,
         mail_attachments: prefill.attachments,
+        draft_id: prefill.draft_id,
       });
+      // A resumed draft is already stored as it opens: closing it untouched
+      // must not write it again.
+      if (prefill.draft_id) this.compose._savedFingerprint = this._composeFingerprint(this.compose);
     },
 
     removeMailAttachment(idx) {
@@ -331,19 +342,23 @@ window.mailComposeMixin = function mailComposeMixin() {
       sent.error = '';
 
       const formData = new FormData();
-      formData.append('account_id', this.compose.account_id);
-      formData.append('subject', this.compose.subject);
-      formData.append('body_text', this.compose.body);
-      if (this.compose.reply_message_id) {
-        formData.append('reply_message_id', this.compose.reply_message_id);
+      formData.append('account_id', sent.account_id);
+      formData.append('subject', sent.subject);
+      formData.append('body_text', sent.body);
+      if (sent.reply_message_id) {
+        formData.append('reply_message_id', sent.reply_message_id);
       }
-      for (const addr of this.compose.to) formData.append('to', addr);
-      for (const addr of this.compose.cc) formData.append('cc', addr);
-      for (const addr of this.compose.bcc) formData.append('bcc', addr);
+      for (const addr of sent.to) formData.append('to', addr);
+      for (const addr of sent.cc) formData.append('cc', addr);
+      for (const addr of sent.bcc) formData.append('bcc', addr);
       this.appendAttachmentsTo(formData, 'attachments', 'file_uuids');
-      for (const a of this.compose.mail_attachments) formData.append('attachment_uuids', a.uuid);
 
       try {
+        // A save still out replaces the draft and the attachments it holds:
+        // the send takes them, and deletes the draft, once it has landed.
+        if (sent._savePromise) await sent._savePromise;
+        for (const a of sent.mail_attachments) formData.append('attachment_uuids', a.uuid);
+
         const res = await this._fetch('/api/v1/mail/messages/send', {
           method: 'POST',
           body: formData,
@@ -383,7 +398,9 @@ window.mailComposeMixin = function mailComposeMixin() {
 
     // ----- Drafts -----
     _hasComposeContent() {
-      return !!(this.compose.to.length || this.compose.subject || this.compose.body);
+      const c = this.compose;
+      return !!(c.to.length || c.cc.length || c.bcc.length || c.subject || c.body
+        || c.mail_attachments.length);
     },
 
     _scheduleDraftSave() {
@@ -398,6 +415,7 @@ window.mailComposeMixin = function mailComposeMixin() {
       const draft = this.compose;
       if (draft.saving || draft.sending) return draft._savePromise;
       if (!this._hasComposeContent()) return Promise.resolve();
+      if (draft._savedFingerprint === this._composeFingerprint(draft)) return Promise.resolve();
 
       draft.saving = true;
       draft._savePromise = this._writeDraft(draft).finally(() => {
@@ -406,15 +424,37 @@ window.mailComposeMixin = function mailComposeMixin() {
       return draft._savePromise;
     },
 
+    // What a draft save stores: unchanged since the last one, there is
+    // nothing to write.
+    _composeFingerprint(draft, attachmentUuids = draft.mail_attachments.map(a => a.uuid)) {
+      return JSON.stringify([
+        draft.account_id, draft.to, draft.cc, draft.bcc, draft.subject, draft.body,
+        draft.reply_message_id, attachmentUuids,
+      ]);
+    },
+
     async _writeDraft(draft) {
-      const payload = {
+      // What this save stores, as it was when it started: the composer stays
+      // editable while the request is out.
+      const stored = {
         account_id: draft.account_id,
-        to: draft.to,
-        cc: draft.cc,
-        bcc: draft.bcc,
+        to: [...draft.to],
+        cc: [...draft.cc],
+        bcc: [...draft.bcc],
         subject: draft.subject,
-        body_text: draft.body,
-        attachment_uuids: draft.mail_attachments.map(a => a.uuid),
+        body: draft.body,
+        reply_message_id: draft.reply_message_id,
+      };
+      const replaced = draft.draft_id;
+      const sentAttachments = draft.mail_attachments.map(a => a.uuid);
+      const payload = {
+        account_id: stored.account_id,
+        to: stored.to,
+        cc: stored.cc,
+        bcc: stored.bcc,
+        subject: stored.subject,
+        body_text: stored.body,
+        attachment_uuids: sentAttachments,
       };
       if (draft.draft_id) payload.draft_id = draft.draft_id;
       if (draft.reply_message_id) payload.reply_message_id = draft.reply_message_id;
@@ -429,6 +469,11 @@ window.mailComposeMixin = function mailComposeMixin() {
           const data = await res.json();
           draft.draft_id = data.uuid;
           draft.last_saved = Date.now();
+          const successors = this._adoptSavedAttachments(draft, sentAttachments, data.attachments);
+          draft._savedFingerprint = this._composeFingerprint(stored, successors
+            ? sentAttachments.map(uuid => successors.get(uuid).uuid)
+            : sentAttachments);
+          if (replaced && replaced !== data.uuid) this._closeDraftReader(replaced);
           this._refreshDraftsFolderCounts(draft.account_id);
         }
       } catch (e) {
@@ -437,6 +482,28 @@ window.mailComposeMixin = function mailComposeMixin() {
 
       // Always save to localStorage as fallback
       this._saveComposeToLocalStorage(draft);
+    },
+
+    // The save replaced the draft the attachments were read from, and that
+    // one is deleted: the next save or the send takes them from the new
+    // draft, which carries the same files in the order they were sent.
+    // Returns the map from each sent uuid to its new attachment, or null when
+    // the saved draft does not hold them one for one.
+    _adoptSavedAttachments(draft, sentUuids, saved) {
+      if (!Array.isArray(saved) || saved.length !== sentUuids.length) return null;
+      const successors = new Map(sentUuids.map((uuid, i) => [uuid, saved[i]]));
+      draft.mail_attachments = draft.mail_attachments.map((a) => {
+        const next = successors.get(a.uuid);
+        return next ? { uuid: next.uuid, filename: next.filename, size: next.size } : a;
+      });
+      return successors;
+    },
+
+    // The reader still shows a draft that a save or a send has deleted.
+    _closeDraftReader(draftId) {
+      if (this.messageDetail?.uuid === draftId && typeof this.closeMessage === 'function') {
+        this.closeMessage();
+      }
     },
 
     _saveComposeToLocalStorage(draft = this.compose) {
@@ -493,6 +560,7 @@ window.mailComposeMixin = function mailComposeMixin() {
     },
 
     async _deleteDraft(draftId, accountId) {
+      this._closeDraftReader(draftId);
       try {
         await this._fetch(`/api/v1/mail/drafts/${draftId}`, { method: 'DELETE' });
         this._refreshDraftsFolderCounts(accountId);

@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 
 from workspace.mail.models import (
@@ -11,12 +12,16 @@ from workspace.mail.models import (
     MailMessage,
 )
 from workspace.mail.services.compose import (
+    build_draft,
     build_forward,
     build_reply,
     forward_subject,
     reply_subject,
     signature_block,
 )
+from workspace.mail.services.imap_parse import _parse_message
+from workspace.mail.services.smtp import build_draft_message
+from workspace.mail.services.threads import reply_headers
 from workspace.users.services.settings import set_setting
 
 User = get_user_model()
@@ -267,3 +272,115 @@ class BuildForwardTests(ComposeFixtures):
         )
         forward = build_forward(message, self.user)
         self.assertEqual([a.uuid for a in forward.attachments], [report.uuid])
+
+
+class BuildDraftTests(ComposeFixtures):
+    """Reopening a draft of the Drafts folder in the composer."""
+
+    def setUp(self):
+        super().setUp()
+        self.account.signature = "Me"
+        self.account.save(update_fields=["signature"])
+        self.drafts = MailFolder.objects.create(
+            account=self.account,
+            name="Drafts",
+            display_name="Drafts",
+            folder_type="drafts",
+        )
+
+    def _stored_draft(self, raw):
+        return _parse_message(raw, self.account, self.drafts, uid=7, flags=("\\Draft",))
+
+    def test_a_saved_reply_reopens_as_it_was_written(self):
+        parent = self._message(message_id="<parent@example.com>")
+        reply = build_reply(parent, self.user, body="Friday works.")
+        in_reply_to, references = reply_headers(self.account, parent.uuid)
+        raw = build_draft_message(
+            self.account,
+            to=reply.to,
+            cc=["carol@example.com"],
+            bcc=["dave@example.com"],
+            subject=reply.subject,
+            body_text=reply.body_text,
+            attachments=[
+                SimpleUploadedFile(
+                    "agenda.pdf", b"%PDF", content_type="application/pdf"
+                )
+            ],
+            include_bcc=True,
+            in_reply_to=in_reply_to,
+            references=references,
+        )
+
+        draft = build_draft(self._stored_draft(raw))
+
+        self.assertEqual(draft.account, self.account)
+        self.assertEqual(draft.to, ["alice@example.com"])
+        self.assertEqual(draft.cc, ["carol@example.com"])
+        self.assertEqual(draft.bcc, ["dave@example.com"])
+        self.assertEqual(draft.subject, "Re: Quarterly review")
+        self.assertEqual(draft.body_text.rstrip("\n"), reply.body_text.rstrip("\n"))
+        self.assertEqual(draft.signature_block, "\n-- \nMe\n")
+        self.assertEqual(draft.reply_message_id, parent.uuid)
+        self.assertEqual([a.filename for a in draft.attachments], ["agenda.pdf"])
+
+    def test_the_draft_is_the_one_replaced(self):
+        message = self._message(folder=self.drafts, body_text="Hi")
+        self.assertEqual(build_draft(message).draft_id, message.uuid)
+
+    def test_a_body_without_the_signature_reports_none(self):
+        message = self._message(folder=self.drafts, body_text="Written elsewhere.")
+        draft = build_draft(message)
+        self.assertEqual(draft.body_text, "Written elsewhere.")
+        self.assertEqual(draft.signature_block, "")
+
+    def test_a_parent_the_account_does_not_hold_leaves_the_draft_unthreaded(self):
+        message = self._message(folder=self.drafts, in_reply_to="<gone@example.com>")
+        self.assertIsNone(build_draft(message).reply_message_id)
+
+    def test_a_parent_of_another_account_or_deleted_is_no_parent(self):
+        other = User.objects.create_user(username="other", password="pw")
+        other_account = MailAccount.objects.create(
+            owner=other,
+            email="other@example.com",
+            imap_host="imap.example.com",
+            smtp_host="smtp.example.com",
+            username="other@example.com",
+        )
+        MailMessage.objects.create(
+            account=other_account,
+            folder=MailFolder.objects.create(
+                account=other_account, name="INBOX", folder_type="inbox"
+            ),
+            imap_uid=1,
+            message_id="<theirs@example.com>",
+        )
+        self._message(
+            imap_uid=2,
+            message_id="<deleted@example.com>",
+            deleted_at=datetime(2026, 3, 5, tzinfo=UTC),
+        )
+        for header in ("<theirs@example.com>", "<deleted@example.com>"):
+            message = self._message(folder=self.drafts, imap_uid=9, in_reply_to=header)
+            self.assertIsNone(build_draft(message).reply_message_id, header)
+            message.delete()
+
+    def test_the_pictures_the_body_shows_stay_out_of_the_attachments(self):
+        message = self._message(
+            folder=self.drafts,
+            body_html='<p>Hi</p><img src="cid:logo@x">',
+            has_attachments=True,
+        )
+        notes = MailAttachment.objects.create(
+            message=message, filename="notes.txt", content_type="text/plain", size=3
+        )
+        MailAttachment.objects.create(
+            message=message,
+            filename="logo.png",
+            content_type="image/png",
+            size=3,
+            content_id="logo@x",
+        )
+        self.assertEqual(
+            [a.uuid for a in build_draft(message).attachments], [notes.uuid]
+        )

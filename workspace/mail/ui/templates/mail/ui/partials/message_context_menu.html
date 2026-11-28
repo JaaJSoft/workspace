@@ -9,9 +9,10 @@ Rows of the message context menu. The panel around them is
 {% translate "Mark read" as mark_read_label %}
 {% translate "Archive" context "verb" as archive_label %}
 <ul class="menu menu-sm p-0 w-full">
-  {% include "ui/partials/context_menu_item.html" with icon="reply" label=_("Reply") click="msgCtxAction('reply')" only %}
-  {% include "ui/partials/context_menu_item.html" with icon="reply-all" label=_("Reply all") click="msgCtxAction('reply_all')" only %}
-  {% include "ui/partials/context_menu_item.html" with icon="forward" label=_("Forward") click="msgCtxAction('forward')" only %}
+  {% include "ui/partials/context_menu_item.html" with show="canEditDraft(msgCtx.msg)" icon="pencil" label=_("Edit draft") click="msgCtxAction('edit_draft')" only %}
+  {% include "ui/partials/context_menu_item.html" with show="!canEditDraft(msgCtx.msg)" icon="reply" label=_("Reply") click="msgCtxAction('reply')" only %}
+  {% include "ui/partials/context_menu_item.html" with show="!canEditDraft(msgCtx.msg)" icon="reply-all" label=_("Reply all") click="msgCtxAction('reply_all')" only %}
+  {% include "ui/partials/context_menu_item.html" with show="!canEditDraft(msgCtx.msg)" icon="forward" label=_("Forward") click="msgCtxAction('forward')" only %}
 
   <hr class="my-1 border-base-300" />
   {% with unstar_js=unstar_label|escapejs star_js=star_label|escapejs unread_js=mark_unread_label|escapejs read_js=mark_read_label|escapejs %}

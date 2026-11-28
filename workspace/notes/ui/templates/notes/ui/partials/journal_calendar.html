@@ -1,0 +1,129 @@
+{% load i18n %}
+{% comment %}
+  The month of the journal view (journal_calendar.js). One button per day in a
+  roving tabindex: Tab enters the grid on one day, the arrows move between days,
+  Page Up and Page Down between months, Enter opens the day.
+{% endcomment %}
+<section
+  class="px-3 pt-2 pb-3 border-b border-base-300"
+  x-show="activeView === 'journal'"
+  x-cloak
+  aria-labelledby="journal-calendar-title"
+>
+  <div class="flex items-center gap-1 mb-1">
+    <h4
+      id="journal-calendar-title"
+      class="text-sm font-semibold flex-1 truncate first-letter:uppercase"
+      x-text="calTitle()"
+      aria-live="polite"
+    ></h4>
+    <span
+      class="loading loading-spinner loading-xs text-base-content/40"
+      x-show="calLoading"
+      x-cloak
+    ></span>
+    <button type="button" class="btn btn-ghost btn-xs" @click="calGoToToday()">{% translate "Today" %}</button>
+    <button
+      type="button"
+      class="btn btn-ghost btn-xs btn-square"
+      @click="calShiftMonth(-1)"
+      title="{% translate 'Previous month' %}"
+      aria-label="{% translate 'Previous month' %}"
+    >
+      <i data-lucide="chevron-left" class="w-3.5 h-3.5"></i>
+    </button>
+    <button
+      type="button"
+      class="btn btn-ghost btn-xs btn-square"
+      @click="calShiftMonth(1)"
+      title="{% translate 'Next month' %}"
+      aria-label="{% translate 'Next month' %}"
+    >
+      <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
+    </button>
+  </div>
+
+  <table
+    role="grid"
+    class="w-full table-fixed border-separate border-spacing-0.5"
+    aria-labelledby="journal-calendar-title"
+    x-ref="journalCalendarGrid"
+    @keydown="calKeydown($event)"
+  >
+    <thead>
+      <tr>
+        <template x-for="weekday in calWeekdays()" :key="weekday.key">
+          <th
+            scope="col"
+            class="text-[0.65rem] font-medium uppercase text-base-content/50 pb-0.5"
+            :abbr="weekday.long"
+            x-text="weekday.short"
+          ></th>
+        </template>
+      </tr>
+    </thead>
+    <tbody>
+      <template x-for="week in calWeeks()" :key="week[0].key">
+        <tr>
+          <template x-for="day in week" :key="day.key">
+            <td
+              class="p-0"
+              role="gridcell"
+              :aria-selected="day.isSelected ? 'true' : 'false'"
+            >
+              <button
+                type="button"
+                class="relative w-full h-8 rounded-md text-xs tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-module"
+                :class="{
+                  'bg-module text-module-content font-semibold': day.isSelected,
+                  'hover:bg-base-200': !day.isSelected,
+                  'text-base-content/35': !day.inMonth && !day.isSelected,
+                  'ring-1 ring-inset ring-module text-module font-semibold': day.isToday && !day.isSelected,
+                  'font-semibold': day.hasNote,
+                }"
+                :data-day="day.key"
+                :tabindex="day.key === calFocus ? 0 : -1"
+                :aria-label="calDayLabel(day)"
+                :aria-current="day.isToday ? 'date' : null"
+                @click="calPick(day.key)"
+                @focus="calFocus = day.key"
+              >
+                <span x-text="day.number"></span>
+                <span
+                  class="absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full"
+                  :class="day.isSelected ? 'bg-module-content' : 'bg-module'"
+                  x-show="day.hasNote"
+                  aria-hidden="true"
+                ></span>
+              </button>
+            </td>
+          </template>
+        </tr>
+      </template>
+    </tbody>
+  </table>
+
+  <div
+    class="mt-2 flex items-center gap-2 rounded-lg bg-base-200 px-2 py-1.5"
+    x-show="calPending"
+    x-cloak
+    role="status"
+  >
+    <span class="text-xs flex-1 min-w-0" x-text="calPendingLabel()"></span>
+    <button
+      type="button"
+      class="btn btn-module btn-xs"
+      @click="calCreatePending()"
+    >
+      {% translate "Create note" %}
+    </button>
+    <button
+      type="button"
+      class="btn btn-ghost btn-xs btn-square"
+      @click="calPending = null"
+      aria-label="{% translate 'Cancel' %}"
+    >
+      <i data-lucide="x" class="w-3 h-3"></i>
+    </button>
+  </div>
+</section>

@@ -7,7 +7,8 @@
 
 const assert = require('node:assert');
 const { test } = require('node:test');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
+const { NOTES_SCRIPTS } = require('./notes_scripts');
 const { sidebarPreferenceStub } = require('../../../core/tests/js/sidebar_preference_stub');
 
 const NOTE_A = { uuid: '0190d5a0-0000-7000-8000-00000000000a', name: 'A.md' };
@@ -20,7 +21,7 @@ function makeApp({ url = '/notes', prefs = {}, config = {} } = {}) {
   let ctx;
   const navigate = (next) => { ctx.location = new URL(next, 'http://testserver'); };
 
-  ctx = loadScript('workspace/notes/ui/static/notes/ui/js/notes.js', {
+  ctx = loadScripts(NOTES_SCRIPTS, {
     URL,
     URLSearchParams,
     location: new URL(url, 'http://testserver'),

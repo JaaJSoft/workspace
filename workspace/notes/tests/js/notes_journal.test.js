@@ -6,7 +6,8 @@
 const assert = require('node:assert');
 const { test } = require('node:test');
 
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
+const { NOTES_SCRIPTS } = require('./notes_scripts');
 const { sidebarPreferenceStub } = require('../../../core/tests/js/sidebar_preference_stub');
 
 const JOURNAL = '22222222-2222-2222-2222-222222222222';
@@ -14,9 +15,15 @@ const TODAY = '2026-11-24';
 
 function makeApp(responses, extraGlobals = {}) {
   const requests = [];
-  const ctx = loadScript('workspace/notes/ui/static/notes/ui/js/notes.js', {
+  // The month calendar asks for its marked days on its own (journal_calendar.test.js).
+  const calendarRequests = [];
+  const ctx = loadScripts(NOTES_SCRIPTS, {
     ...extraGlobals,
     fetch: (url, init) => {
+      if (url.startsWith('/api/v1/notes/journal-entries')) {
+        calendarRequests.push(url);
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
       requests.push([init && init.method ? init.method : 'GET', url]);
       return responses.shift();
     },
@@ -36,7 +43,7 @@ function makeApp(responses, extraGlobals = {}) {
   app.updateUrl = () => {};
   app.selected = [];
   app.selectNote = async (note) => { app.selected.push(note.name); };
-  return { app, requests };
+  return { app, requests, calendarRequests };
 }
 
 function page(names, hasMore) {
@@ -154,4 +161,22 @@ test('restoring the same journal from history drops a journal open still looking
   assert.deepEqual(requests.map((r) => r[0]), ['GET', 'GET']);
   assert.deepEqual(app.selected, []);
   assert.equal(urlWrites, 0);
+});
+
+test('opening the journal asks for the month calendar once, alongside the list', async () => {
+  const { app, calendarRequests } = makeApp([page([TODAY], false)]);
+
+  await app.openJournal();
+
+  assert.equal(calendarRequests.length, 1);
+  assert.match(calendarRequests[0], /[?&]date_after=2026-10-26&date_before=2026-12-06/);
+  assert.equal(app.calMonth, '2026-11');
+});
+
+test("creating today's note asks the month again, so today is marked", async () => {
+  const { app, calendarRequests } = makeApp([page([], false), page([], false), created(TODAY)]);
+
+  await app.openJournal();
+
+  assert.equal(calendarRequests.length, 2);
 });

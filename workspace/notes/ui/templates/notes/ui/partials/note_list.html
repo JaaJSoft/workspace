@@ -20,7 +20,7 @@
   <button
     type="button"
     class="btn btn-ghost btn-sm lg:btn-xs btn-square"
-    @click="applyFilters()"
+    @click="refreshNotes()"
     title="{% translate 'Refresh' %}"
     :disabled="loadingNotes"
   >
@@ -32,6 +32,8 @@
     ></span>
   </button>
 </div>
+
+{% include "notes/ui/partials/journal_calendar.html" %}
 
 <!-- Filter bar -->
 <div class="px-3 py-2 border-b border-base-300 bg-base-100/80 space-y-1.5">

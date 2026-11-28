@@ -28,7 +28,7 @@
 {% block main_class %}p-0 flex flex-col h-full overflow-hidden{% endblock %}
 
 {% block drawer_attrs %}
-  x-data="notesApp({ view: '{{ initial_view|escapejs }}', id: '{{ initial_id|escapejs }}', file: '{{ initial_file|escapejs }}' })"
+  x-data="notesApp({ view: '{{ initial_view|escapejs }}', id: '{{ initial_id|escapejs }}', file: '{{ initial_file|escapejs }}', weekStart: {{ week_start }} })"
   @ajax:missing="_viewerMissing($event)"
   @ajax:merge="_viewerMerge($event)"
 {% endblock %}
@@ -294,6 +294,7 @@
   <script src="{% static 'files/ui/js/viewer_panel.js' %}"></script>
   <script src="{% static 'files/ui/js/file_viewer.js' %}"></script>
   <script src="{% static 'files/ui/js/file_refs_drag.js' %}"></script>
+  <script src="{% static 'notes/ui/js/journal_calendar.js' %}"></script>
   <script src="{% static 'notes/ui/js/notes.js' %}"></script>
   <script src="{% static 'notes/ui/js/notes_graph.js' %}"></script>
 {% endblock %}

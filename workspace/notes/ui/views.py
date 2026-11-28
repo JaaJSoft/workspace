@@ -10,6 +10,7 @@ from workspace.common.uuids import parse_uuid_or_none
 from workspace.files.models import File
 from workspace.files.queries import user_files_qs, user_group_files_qs
 from workspace.files.services import tree
+from workspace.notes.services.journal import journal_week_start
 from workspace.users.services.settings import get_setting, set_setting
 
 
@@ -168,5 +169,6 @@ def index(request):
     )
     context["initial_file"] = _uuid_param(request, "file")
     context["notes_prefs"] = notes_prefs
+    context["week_start"] = journal_week_start(request.user)
 
     return render(request, "notes/ui/notes.html", context)

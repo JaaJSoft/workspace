@@ -327,6 +327,21 @@ test('a day picked in a month that failed to load offers nothing', async () => {
   assert.deepEqual(app.selected, []);
 });
 
+test('folding the calendar drops a pick still waiting for its month', async () => {
+  const december = held();
+  const { app } = makeApp({ entryQueue: [jsonResponse([]), december.promise] });
+  await app.calReset();
+
+  app.calShiftMonth(1);
+  const picking = app.calPick('2026-12-10');
+  app.calToggle();
+  december.answer([]);
+  await picking;
+
+  assert.equal(app.calIsOpen(), false);
+  assert.equal(app.calPending, null);
+});
+
 test('a month answering after a delete does not bring the mark back', async () => {
   const stale = held();
   const { app, requests } = makeApp({

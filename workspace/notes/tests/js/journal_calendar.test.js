@@ -342,6 +342,23 @@ test('folding the calendar drops a pick still waiting for its month', async () =
   assert.equal(app.calPending, null);
 });
 
+test('a month answering after the calendar folded and a note was deleted does not bring the mark back', async () => {
+  const stale = held();
+  const { app } = makeApp({
+    entryQueue: [jsonResponse([{ uuid: 'n3', name: '2026-11-03.md', date: '2026-11-03' }]), stale.promise],
+  });
+  await app.calReset();
+
+  const refreshing = app.calLoadMonth();
+  app.calToggle();
+  app.calForget('n3');
+  stale.answer([{ uuid: 'n3', name: '2026-11-03.md', date: '2026-11-03' }]);
+  await refreshing;
+
+  assert.equal(app.calLoading, false);
+  assert.equal(app.calDays().find((d) => d.key === '2026-11-03').hasNote, false);
+});
+
 test('a month answering after a delete does not bring the mark back', async () => {
   const stale = held();
   const { app, requests } = makeApp({

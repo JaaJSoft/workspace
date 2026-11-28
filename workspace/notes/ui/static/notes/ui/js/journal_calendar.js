@@ -171,8 +171,12 @@ window.notesJournalCalendarMixin = function notesJournalCalendarMixin(config) {
             this._updatePref('journalCalendar', open);
             if (!open) {
                 this.calPending = null;
-                // A pick still waiting for its month would offer its day once folded.
+                // A pick still waiting for its month would offer its day once
+                // folded, and a month still on its way would overwrite what
+                // changes meanwhile: drop both, unfolding loads the month again.
                 this._calPickGen++;
+                this._calGen++;
+                this.calLoading = false;
             } else if (this.calMonth) {
                 this.calLoadMonth();
             } else {

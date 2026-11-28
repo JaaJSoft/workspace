@@ -342,19 +342,23 @@ window.mailComposeMixin = function mailComposeMixin() {
       sent.error = '';
 
       const formData = new FormData();
-      formData.append('account_id', this.compose.account_id);
-      formData.append('subject', this.compose.subject);
-      formData.append('body_text', this.compose.body);
-      if (this.compose.reply_message_id) {
-        formData.append('reply_message_id', this.compose.reply_message_id);
+      formData.append('account_id', sent.account_id);
+      formData.append('subject', sent.subject);
+      formData.append('body_text', sent.body);
+      if (sent.reply_message_id) {
+        formData.append('reply_message_id', sent.reply_message_id);
       }
-      for (const addr of this.compose.to) formData.append('to', addr);
-      for (const addr of this.compose.cc) formData.append('cc', addr);
-      for (const addr of this.compose.bcc) formData.append('bcc', addr);
+      for (const addr of sent.to) formData.append('to', addr);
+      for (const addr of sent.cc) formData.append('cc', addr);
+      for (const addr of sent.bcc) formData.append('bcc', addr);
       this.appendAttachmentsTo(formData, 'attachments', 'file_uuids');
-      for (const a of this.compose.mail_attachments) formData.append('attachment_uuids', a.uuid);
 
       try {
+        // A save still out replaces the draft and the attachments it holds:
+        // the send takes them, and deletes the draft, once it has landed.
+        if (sent._savePromise) await sent._savePromise;
+        for (const a of sent.mail_attachments) formData.append('attachment_uuids', a.uuid);
+
         const res = await this._fetch('/api/v1/mail/messages/send', {
           method: 'POST',
           body: formData,
@@ -394,7 +398,9 @@ window.mailComposeMixin = function mailComposeMixin() {
 
     // ----- Drafts -----
     _hasComposeContent() {
-      return !!(this.compose.to.length || this.compose.subject || this.compose.body);
+      const c = this.compose;
+      return !!(c.to.length || c.cc.length || c.bcc.length || c.subject || c.body
+        || c.mail_attachments.length);
     },
 
     _scheduleDraftSave() {

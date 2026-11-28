@@ -72,8 +72,10 @@ const PREFILL = {
 // The prefill endpoint answers PREFILL; a draft save answers the next
 // uuid of `savedDrafts` with the attachments the save sent, under new
 // uuids, as the Drafts folder sync stores them. Everything else is "ok".
-function makeInstance({ prefill = PREFILL } = {}) {
+// With `holdSaves`, a save answers only when the test calls `releaseSave()`.
+function makeInstance({ prefill = PREFILL, holdSaves = false } = {}) {
   const requests = [];
+  const heldSaves = [];
   let saves = 0;
   const instance = {
     compose: _defaultCompose(),
@@ -96,7 +98,9 @@ function makeInstance({ prefill = PREFILL } = {}) {
             { uuid: `${uuid}-v${saves + 1}`, filename: `file-${i}`, size: 1, embedded: false }
           )),
         };
-        return Promise.resolve({ ok: true, json: () => Promise.resolve(saved) });
+        const response = { ok: true, json: () => Promise.resolve(saved) };
+        if (!holdSaves) return Promise.resolve(response);
+        return new Promise((resolve) => heldSaves.push(() => resolve(response)));
       }
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
     },
@@ -110,6 +114,7 @@ function makeInstance({ prefill = PREFILL } = {}) {
   for (const key of Object.keys(instance)) {
     if (typeof instance[key] === 'function') instance[key] = instance[key].bind(instance);
   }
+  instance.releaseSave = () => heldSaves.shift()();
   return instance;
 }
 
@@ -222,4 +227,40 @@ test('sending a resumed draft carries its attachments and deletes it', async () 
   assert.deepEqual(send.options.body.getAll('reply_message_id'), ['msg-1']);
   assert.ok(app.requests.some((r) => r.url === '/api/v1/mail/drafts/draft-1' && r.options.method === 'DELETE'));
   assert.equal(app.closed, 1);
+});
+
+test('an edit to a draft holding only Bcc recipients is saved on close', async () => {
+  const app = makeInstance({
+    prefill: { ...PREFILL, to: [], subject: '', body_text: '', signature_block: '', attachments: [] },
+  });
+  await app.editDraft(DRAFT_ROW);
+  app.compose.bcc.push('erin@example.com');
+
+  await app.closeCompose();
+
+  const [save] = draftSaves(app);
+  assert.ok(save, 'the edit was saved');
+  assert.deepEqual(Array.from(save.options.body.bcc), ['dave@example.com', 'erin@example.com']);
+  assert.equal(save.options.body.draft_id, 'draft-1');
+});
+
+test('a send started while a save is out deletes the draft that save stored', async () => {
+  const app = makeInstance({ holdSaves: true });
+  await app.editDraft(DRAFT_ROW);
+  app.compose.body = 'Edited';
+  const saving = app._saveDraft();
+
+  const sending = app.sendEmail();
+  await Promise.resolve();
+  assert.equal(app.requests.filter((r) => r.url === '/api/v1/mail/messages/send').length, 0,
+    'the send waits for the save');
+  app.releaseSave();
+  await saving;
+  await sending;
+
+  const send = app.requests.find((r) => r.url === '/api/v1/mail/messages/send');
+  assert.deepEqual(send.options.body.getAll('attachment_uuids'), ['att-1-v2']);
+  const deleted = app.requests.filter((r) => r.options?.method === 'DELETE').map((r) => r.url);
+  assert.deepEqual(deleted, ['/api/v1/mail/drafts/draft-2']);
+  assert.equal(localStorageStub.getItem('mail_compose_draft'), null, 'nothing restores the sent draft');
 });

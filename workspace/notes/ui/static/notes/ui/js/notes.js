@@ -4,6 +4,7 @@ window._notesPrefsDefaults = {
     compactList: false,
     showFolders: true,
     showJournal: true,
+    journalCalendar: false,
     showGroupFolders: true,
     defaultView: 'all',
     sortBy: 'modified',

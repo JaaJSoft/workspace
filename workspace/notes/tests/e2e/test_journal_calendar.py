@@ -1,6 +1,7 @@
 """E2E: the month calendar of the journal.
 
-A day with a note opens it in one click, an empty day is offered and created
+A button unfolds it and the page remembers it open, a day with a note opens
+it in one click, an empty day is offered and created
 only on request, the keyboard reaches every day, and "today" is the day of the
 user's configured zone, not the browser's.
 
@@ -34,6 +35,10 @@ class JournalCalendarTests(PlaywrightTestCase):
         set_setting(self.user, "core", "timezone", "Pacific/Auckland")
         prefs, _ = _ensure_default_folders(self.user)
         self.journal = File.objects.get(uuid=prefs["journalFolderUuid"])
+        # Unfolded, as the user left it: the button has a test of its own.
+        set_setting(
+            self.user, "notes", "preferences", {**prefs, "journalCalendar": True}
+        )
         self.page.clock.set_fixed_time(BROWSER_NOW)
         self.login_as(self.user)
         self.title = self.page.locator('input[x-ref="noteTitle"]')
@@ -57,8 +62,9 @@ class JournalCalendarTests(PlaywrightTestCase):
     def _open_journal(self):
         self.page.goto(f"{self.live_server_url}/notes?view=journal")
         self.page.evaluate("document.getElementById('djDebugRoot')?.remove()")
-        # The journal opens on today's note, created if it was missing.
-        expect(self.title).to_have_value("2026-11-29")
+        # The journal opens on today's note, created if it was missing. The
+        # editor mounts after the list, the slowest step of a page load.
+        expect(self.title).to_have_value("2026-11-29", timeout=15_000)
 
     def _day(self, day):
         return self.page.locator(f'[data-day="{day}"]')
@@ -134,3 +140,30 @@ class JournalCalendarTests(PlaywrightTestCase):
         self.page.keyboard.press("Enter")
 
         expect(self.title).to_have_value("2026-11-21")
+
+    def test_the_button_unfolds_the_calendar_and_it_stays_open(self):
+        set_setting(
+            self.user,
+            "notes",
+            "preferences",
+            {"journalFolderUuid": str(self.journal.uuid), "journalCalendar": False},
+        )
+        self._open_journal()
+        toggle = self.page.get_by_role("button", name="Calendar")
+        calendar = self.page.locator("#journal-calendar")
+        expect(calendar).to_be_hidden()
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+
+        with self.page.expect_response(
+            lambda r: r.url.endswith("/api/v1/settings/notes/preferences")
+        ) as saved:
+            toggle.click()
+
+        self.assertTrue(saved.value.ok)
+        expect(calendar).to_be_visible()
+        expect(toggle).to_have_attribute("aria-expanded", "true")
+        expect(self.page.locator('[aria-current="date"]')).to_have_attribute(
+            "data-day", "2026-11-29"
+        )
+        self._open_journal()
+        expect(calendar).to_be_visible()

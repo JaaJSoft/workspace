@@ -6,7 +6,8 @@
 {% endcomment %}
 <section
   class="px-3 pt-2 pb-3 border-b border-base-300"
-  x-show="activeView === 'journal'"
+  id="journal-calendar"
+  x-show="activeView === 'journal' && calIsOpen()"
   x-cloak
   aria-labelledby="journal-calendar-title"
 >

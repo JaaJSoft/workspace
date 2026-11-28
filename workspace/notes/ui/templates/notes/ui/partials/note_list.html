@@ -20,6 +20,20 @@
   <button
     type="button"
     class="btn btn-ghost btn-sm lg:btn-xs btn-square"
+    :class="{ 'text-module': calIsOpen() }"
+    @click="calToggle()"
+    x-show="activeView === 'journal'"
+    x-cloak
+    title="{% translate 'Calendar' %}"
+    aria-label="{% translate 'Calendar' %}"
+    aria-controls="journal-calendar"
+    :aria-expanded="calIsOpen() ? 'true' : 'false'"
+  >
+    <i data-lucide="calendar-days" class="w-4 h-4"></i>
+  </button>
+  <button
+    type="button"
+    class="btn btn-ghost btn-sm lg:btn-xs btn-square"
     @click="refreshNotes()"
     title="{% translate 'Refresh' %}"
     :disabled="loadingNotes"

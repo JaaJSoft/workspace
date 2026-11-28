@@ -38,7 +38,7 @@ function makeApp(responses, extraGlobals = {}) {
     getCSRFToken: () => '',
   });
   const app = ctx.notesApp({});
-  app.notePrefs = { defaultFolderUuid: null, journalFolderUuid: JOURNAL };
+  app.notePrefs = { defaultFolderUuid: null, journalFolderUuid: JOURNAL, journalCalendar: true };
   app._closeDrawerOnMobile = () => {};
   app.updateUrl = () => {};
   app.selected = [];
@@ -179,4 +179,14 @@ test("creating today's note asks the month again, so today is marked", async () 
   await app.openJournal();
 
   assert.equal(calendarRequests.length, 2);
+});
+
+test('a folded calendar adds no request to opening the journal', async () => {
+  const { app, calendarRequests } = makeApp([page([TODAY], false)]);
+  app.notePrefs.journalCalendar = false;
+
+  await app.openJournal();
+
+  assert.equal(calendarRequests.length, 0);
+  assert.deepEqual(app.selected, [TODAY + '.md']);
 });

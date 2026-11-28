@@ -9,6 +9,7 @@ PAGE_PREFERENCES = {
     "compactList": False,
     "showFolders": True,
     "showJournal": True,
+    "journalCalendar": False,
     "showGroupFolders": True,
     "defaultView": "all",
     "sortBy": "modified",
@@ -49,6 +50,7 @@ class NotesSettingsTests(SettingsApiTestCase):
             [
                 {"defaultView": "kanban"},
                 {"sortBy": "mood"},
+                {"journalCalendar": "open"},
                 {"journalFolderUuid": "the usual one"},
                 {"hiddenItems": ["not-a-uuid"]},
                 {"hiddenItems": "all"},

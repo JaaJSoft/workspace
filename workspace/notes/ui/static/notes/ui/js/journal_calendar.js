@@ -156,9 +156,27 @@ window.notesJournalCalendarMixin = function notesJournalCalendarMixin(config) {
             return null;
         },
 
-        // One request for the six weeks on screen, whatever the journal holds.
+        // Folded away until the user unfolds it, and remembered either way.
+        calIsOpen() {
+            return !!this.notePrefs.journalCalendar;
+        },
+
+        calToggle() {
+            const open = !this.calIsOpen();
+            this._updatePref('journalCalendar', open);
+            if (!open) {
+                this.calPending = null;
+            } else if (this.calMonth) {
+                this.calLoadMonth();
+            } else {
+                this.calReset();
+            }
+        },
+
+        // One request for the six weeks on screen, whatever the journal
+        // holds; none while the calendar is folded.
         async calLoadMonth() {
-            if (!this.calMonth || !this.notePrefs.journalFolderUuid) return;
+            if (!this.calIsOpen() || !this.calMonth || !this.notePrefs.journalFolderUuid) return;
             const gen = ++this._calGen;
             const days = cal.grid(this.calMonth, weekStart);
             this.calLoading = true;

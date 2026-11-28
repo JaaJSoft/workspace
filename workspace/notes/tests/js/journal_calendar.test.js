@@ -20,8 +20,9 @@ function jsonResponse(body) {
   });
 }
 
-function makeApp({ today = '2026-11-24', weekStart = 1, entries = [], extraGlobals = {} } = {}) {
+function makeApp({ today = '2026-11-24', weekStart = 1, entries = [], open = true, extraGlobals = {} } = {}) {
   const requests = [];
+  const saved = [];
   const ctx = loadScripts(['workspace/common/static/ui/js/uuid.js', ...NOTES_SCRIPTS], {
     ...extraGlobals,
     fetch: (url, init) => {
@@ -47,15 +48,18 @@ function makeApp({ today = '2026-11-24', weekStart = 1, entries = [], extraGloba
     },
     Blob: class {},
     getCSRFToken: () => '',
+    saveUserSetting: (module, key, value) => { saved.push([module, key, { ...value }]); return Promise.resolve(); },
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
+    dispatchEvent: () => true,
   });
   const app = ctx.notesApp({ weekStart });
-  app.notePrefs = { defaultFolderUuid: null, journalFolderUuid: JOURNAL };
+  app.notePrefs = { defaultFolderUuid: null, journalFolderUuid: JOURNAL, journalCalendar: open };
   app.activeView = 'journal';
   app.selected = [];
   app.selectNote = async (note) => { app.selected.push(note.uuid); app.selectedNote = note; };
   app.$nextTick = (fn) => { if (fn) fn(); return Promise.resolve(); };
   app.$refs = {};
-  return { ctx, app, requests };
+  return { ctx, app, requests, saved };
 }
 
 function keydown(key, extra = {}) {
@@ -140,6 +144,44 @@ test('changing month asks for that month only', async () => {
   const asked = calendarRequests(requests);
   assert.equal(asked.length, 2);
   assert.match(asked[1][1], /[?&]date_after=2026-11-30(&|$)/);
+});
+
+// ── Folded ────────────────────────────────────────────────
+
+test('a folded calendar asks for nothing', async () => {
+  const { app, requests } = makeApp({ open: false });
+
+  await app.calReset();
+
+  assert.equal(app.calIsOpen(), false);
+  assert.equal(calendarRequests(requests).length, 0);
+});
+
+test('unfolding it loads the month and remembers it is open', async () => {
+  const { app, requests, saved } = makeApp({ open: false });
+  await app.calReset();
+
+  app.calToggle();
+  await Promise.resolve();
+
+  assert.equal(app.calIsOpen(), true);
+  assert.equal(calendarRequests(requests).length, 1);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0][0], 'notes');
+  assert.equal(saved[0][1], 'preferences');
+  assert.equal(saved[0][2].journalCalendar, true);
+});
+
+test('folding it withdraws the offered day', async () => {
+  const { app, saved } = makeApp();
+  await app.calReset();
+  await app.calPick('2026-11-10');
+
+  app.calToggle();
+
+  assert.equal(app.calIsOpen(), false);
+  assert.equal(app.calPending, null);
+  assert.equal(saved[0][2].journalCalendar, false);
 });
 
 // ── Picking a day ─────────────────────────────────────────

@@ -39,10 +39,10 @@ class ImportsPageTests(TestCase):
     def test_lists_only_the_users_connections_and_jobs(self):
         other = User.objects.create_user(username="bob", password="pw")
         mine = ImportConnection.objects.create(
-            owner=self.user, provider="webdav", label="Home Nextcloud"
+            owner=self.user, provider="webdav", name="Home Nextcloud"
         )
         theirs = ImportConnection.objects.create(
-            owner=other, provider="webdav", label="Bob cloud"
+            owner=other, provider="webdav", name="Bob cloud"
         )
         ImportJob.objects.create(connection=mine, kinds=["files"])
         ImportJob.objects.create(connection=theirs, kinds=["files"])
@@ -54,7 +54,7 @@ class ImportsPageTests(TestCase):
         self.assertNotContains(response, "Bob cloud")
         self.assertEqual(len(response.context["jobs"]), 1)
         self.assertEqual(
-            response.context["jobs"][0]["connection_label"], "Home Nextcloud"
+            response.context["jobs"][0]["connection"]["name"], "Home Nextcloud"
         )
 
     def test_query_params_drive_the_wizard_and_the_highlight(self):
@@ -66,7 +66,7 @@ class ImportsPageTests(TestCase):
         self.assertEqual(response.context["highlight_job"], "")
         job = ImportJob.objects.create(
             connection=ImportConnection.objects.create(
-                owner=self.user, provider="webdav", label="x"
+                owner=self.user, provider="webdav", name="x"
             ),
             kinds=["files"],
         )
@@ -88,7 +88,7 @@ class ImportsPageTests(TestCase):
         response = self.client.get(reverse("imports_ui:index"))
         context = response.context
         self.assertEqual(
-            [k["kind"] for k in context["kinds"]], importer_registry.kinds()
+            [t["type"] for t in context["types"]], importer_registry.kinds()
         )
         self.assertEqual(
             {s["value"]: s["active"] for s in context["job_statuses"]},
@@ -106,7 +106,7 @@ class ImportsPageTests(TestCase):
             set(on_conflict.choices),
         )
         for data_id in (
-            "import-kinds-data",
+            "import-types-data",
             "import-job-statuses-data",
             "import-conflict-policies-data",
         ):
@@ -117,7 +117,7 @@ class ImportsPageTests(TestCase):
         set_setting(self.user, "core", "language", "fr")
         self.client.force_login(self.user)
         context = self.client.get(reverse("imports_ui:index")).context
-        self.assertEqual(context["kinds"][0]["name"], "Fichiers")
+        self.assertEqual(context["types"][0]["name"], "Fichiers")
         statuses = {s["value"]: s["label"] for s in context["job_statuses"]}
         self.assertEqual(statuses["running"], "en cours")
         summaries = {p["value"]: p["summary"] for p in context["conflict_policies"]}

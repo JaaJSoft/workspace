@@ -6,11 +6,11 @@ SLUG = "imports"
 
 
 def job_payload(job, *, current=""):
+    """What tells the page a job moved; it reads the job itself from the API."""
     return {
         "type": "imports.job",
         "job": str(job.pk),
         "status": job.status,
-        "stats": job.stats,
         "current": current,
         "error": job.error,
     }

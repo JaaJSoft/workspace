@@ -14,6 +14,7 @@ from django.core.exceptions import SuspiciousFileOperation, ValidationError
 from django.core.files.base import File as DjangoFile
 from django.db import DataError, IntegrityError, transaction
 from django.template.defaultfilters import filesizeformat
+from django.urls import reverse
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 from rest_framework import serializers
@@ -32,7 +33,13 @@ from ..models import ImportJobItem
 from ..providers.base import KIND_FILES, ProviderError
 from ..serializers import RemotePathField
 from ..services import file_metadata
-from .base import Importer, JobFailed, Outcome, consecutive_errors_failure
+from .base import (
+    Importer,
+    JobFailed,
+    Outcome,
+    StatsSerializer,
+    consecutive_errors_failure,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,13 +82,22 @@ _STORAGE_ERRORS = (
 
 
 class FilesImportOptionsSerializer(serializers.Serializer):
-    source_path = RemotePathField()
-    destination = serializers.UUIDField(required=False, allow_null=True, default=None)
+    source_path = RemotePathField(help_text="The remote folder to import.")
+    destination = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="The folder to import into; null for the root of the caller's files.",
+    )
     on_conflict = serializers.ChoiceField(
         choices=list(ON_CONFLICT_LABELS),
         default=ON_CONFLICT_RENAME,
+        help_text="What to do with a file whose name is already taken.",
     )
-    create_root_folder = serializers.BooleanField(default=True)
+    create_root_folder = serializers.BooleanField(
+        default=True,
+        help_text="Whether everything lands in one new folder named after the connection.",
+    )
 
     def validate_destination(self, value):
         if value is None:
@@ -105,11 +121,63 @@ def safe_local_name(name: str) -> str:
     return cleaned[:_MAX_NAME_LENGTH]
 
 
+class FilesStatsSerializer(StatsSerializer):
+    phase = serializers.ChoiceField(
+        choices=["listing", "copying", "metadata", "done"],
+        help_text="The step the import is at.",
+    )
+    files = serializers.IntegerField(help_text="Files copied.")
+    folders = serializers.IntegerField(help_text="Folders created.")
+    unchanged = serializers.IntegerField(
+        help_text="Files an earlier import already brought over."
+    )
+    skipped = serializers.IntegerField(help_text="Files left out.")
+    favorites = serializers.IntegerField(help_text="Favorites carried over.")
+    tags = serializers.IntegerField(help_text="Tags carried over.")
+    bytes = serializers.IntegerField(help_text="Bytes copied.")
+    total_bytes = serializers.IntegerField(help_text="Bytes found on the remote.")
+    metadata_error = serializers.CharField(
+        allow_blank=True,
+        help_text="Why favorites and tags were not imported, when they were not.",
+    )
+    root_folder = serializers.UUIDField(
+        allow_null=True, help_text="The folder the import created for itself."
+    )
+
+
 class FilesImporter(Importer):
     kind = KIND_FILES
     label = gettext_lazy("Files")
     description = gettext_lazy("Folders and files, with their dates.")
     option_serializer = FilesImportOptionsSerializer
+    stats_serializer = FilesStatsSerializer
+    counters = (
+        "files",
+        "folders",
+        "unchanged",
+        "skipped",
+        "failed",
+        "favorites",
+        "tags",
+        "bytes",
+        "total_bytes",
+    )
+
+    def counted(self, stats):
+        done = sum(
+            stats.get(name, 0) for name in ("files", "unchanged", "skipped", "failed")
+        )
+        return done, stats.get("total_files", 0)
+
+    def report(self, stats):
+        return {
+            **super().report(stats),
+            "metadata_error": stats.get("metadata_error", ""),
+            "root_folder": stats.get("root_folder"),
+        }
+
+    def target_url(self, target_uuid):
+        return reverse("file-detail", args=[target_uuid])
 
     def run(self, ctx):
         source = ctx.provider.file_source(ctx.connection)
@@ -433,7 +501,7 @@ class FilesImporter(Importer):
         # Not translated: later runs on the connection find the folder by this
         # name, and the owner may have switched language in between.
         root = self._ensure_folder(
-            ctx, destination, safe_local_name(f"{ctx.connection.label} import")
+            ctx, destination, safe_local_name(f"{ctx.connection.name} import")
         )
         ctx.stats["root_folder"] = str(root.uuid)
         ctx.flush(force=True)

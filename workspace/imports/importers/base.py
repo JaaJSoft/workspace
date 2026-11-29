@@ -12,6 +12,7 @@ from enum import Enum
 
 from django.utils import timezone
 from django.utils.translation import ngettext
+from rest_framework import serializers
 
 from ..errors import ImportsError
 from ..models import ImportJob, ImportJobItem
@@ -191,6 +192,17 @@ class ImportContext:
         return None
 
 
+class StatsSerializer(serializers.Serializer):
+    """What a job reports of one kind of data. A kind adds the steps it goes
+    through, as ``phase``, and its own counters."""
+
+    done = serializers.IntegerField(help_text="Entries dealt with so far.")
+    total = serializers.IntegerField(
+        help_text="Entries found on the remote; still growing while listing."
+    )
+    failed = serializers.IntegerField(help_text="Entries that could not be imported.")
+
+
 class Importer(ABC):
     kind: str
     #: What the user calls the kind ("Files"), lazily translated.
@@ -200,6 +212,10 @@ class Importer(ABC):
     #: Serializer validating ``options[kind]``; instantiated with
     #: ``context={"owner": user}``.
     option_serializer: type
+    #: Serializer of what ``report()`` answers, a ``StatsSerializer``.
+    stats_serializer: type
+    #: The counters of ``ctx.stats`` a job shows.
+    counters: tuple
 
     @abstractmethod
     def run(self, ctx: ImportContext) -> Outcome:
@@ -214,6 +230,36 @@ class Importer(ABC):
     def summarize(self, stats) -> str:
         """One line for the end-of-job notification."""
         return ""
+
+    @abstractmethod
+    def counted(self, stats) -> tuple[int, int]:
+        """``(done, total)``: the entries dealt with, out of the ones found."""
+
+    def fraction(self, stats):
+        """How far the kind is, between 0 and 1. None until the listing is
+        over: both numbers grow while it lasts, and their ratio would show a
+        retry almost finished before it copied anything."""
+        if stats.get("phase") == "done":
+            return 1.0
+        if not stats.get("planned"):
+            return None
+        done, total = self.counted(stats)
+        return min(1.0, done / total) if total else 1.0
+
+    def report(self, stats) -> dict:
+        """What a job shows of the kind's stats: its counters, without the
+        bookkeeping a slice resumes from."""
+        done, total = self.counted(stats)
+        return {
+            "phase": stats.get("phase", ""),
+            "done": done,
+            "total": total,
+            **{name: stats.get(name, 0) for name in self.counters},
+        }
+
+    @abstractmethod
+    def target_url(self, target_uuid) -> str:
+        """The API path of the local object an entry became."""
 
 
 class ImporterRegistry:

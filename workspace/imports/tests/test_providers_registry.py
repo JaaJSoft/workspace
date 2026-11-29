@@ -24,10 +24,8 @@ class ProviderRegistryTests(SimpleTestCase):
         self.assertLessEqual(
             {"webdav", "nextcloud"}, {p.slug for p in provider_registry.available()}
         )
-        self.assertEqual(
-            provider_registry.get("nextcloud").describe()["auth"], "credentials"
-        )
-        self.assertEqual(provider_registry.get("webdav").describe()["kinds"], ["files"])
+        self.assertEqual(provider_registry.get("nextcloud").auth, "credentials")
+        self.assertEqual(provider_registry.get("webdav").kinds, frozenset({"files"}))
 
     def test_duplicate_slug_is_rejected(self):
         reg = ProviderRegistry()

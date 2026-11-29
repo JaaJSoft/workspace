@@ -14,6 +14,7 @@ from workspace.imports.providers.base import (
 )
 from workspace.imports.providers.carddav import CardDavSource
 from workspace.imports.providers.webdav import build_client
+from workspace.imports.serializers import AddressBookSerializer
 
 ROOT = "https://cloud.example.org/remote.php/dav/addressbooks/users/alice/"
 HOME = "/remote.php/dav/addressbooks/users/alice"
@@ -25,7 +26,7 @@ VCARD = "BEGIN:VCARD\nVERSION:3.0\nUID:a\nFN:Ann\nEND:VCARD\n"
 def _connection():
     conn = ImportConnection(
         provider="nextcloud",
-        label="nc",
+        name="nc",
         base_url="https://cloud.example.org/remote.php/dav/files/alice",
         username="alice",
     )
@@ -85,8 +86,8 @@ class ProviderContractTests(SimpleTestCase):
     def test_an_address_book_serialises_for_the_api(self):
         book = RemoteAddressBook(id="/contacts", name="Contacts", description="Mine")
         self.assertEqual(
-            book.as_dict(),
-            {"id": "/contacts", "name": "Contacts", "description": "Mine"},
+            AddressBookSerializer(book).data,
+            {"remote_id": "/contacts", "name": "Contacts", "description": "Mine"},
         )
 
 

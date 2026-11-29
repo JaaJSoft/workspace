@@ -266,6 +266,10 @@ msgid "Unknown provider."
 msgstr "Fournisseur inconnu."
 
 #: serializers.py
+msgid "A connection keeps its provider; create another connection."
+msgstr "Une connexion garde son fournisseur : créez-en une autre."
+
+#: serializers.py
 msgid "This provider is connected through its sign-in flow, not a password."
 msgstr ""
 "Ce fournisseur se connecte par sa propre page de connexion, pas par un mot "

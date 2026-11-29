@@ -1300,7 +1300,7 @@ def _seed_imports(alex, now):
     nextcloud = ImportConnection.objects.create(
         owner=alex,
         provider="nextcloud",
-        label="My old Nextcloud",
+        name="My old Nextcloud",
         base_url="https://cloud.example.org",
         username="alex",
         capabilities={
@@ -1316,7 +1316,7 @@ def _seed_imports(alex, now):
         ["files", "contacts"],
         {
             "files": {"source_path": "/", "on_conflict": "rename"},
-            "contacts": {"books": [{"id": "contacts", "target": "mine"}]},
+            "contacts": {"books": [{"remote_id": "/contacts", "group": None}]},
         },
         {
             "files": {
@@ -1350,7 +1350,7 @@ def _seed_imports(alex, now):
     webdav = ImportConnection.objects.create(
         owner=alex,
         provider="webdav",
-        label="NAS at home",
+        name="NAS at home",
         base_url="https://nas.example.org/remote.php/dav/files/alex/Archive",
         username="alex",
         last_checked_at=now - timedelta(minutes=20),
@@ -1363,6 +1363,7 @@ def _seed_imports(alex, now):
         {
             "files": {
                 "phase": "copying",
+                "planned": True,
                 "total_files": 5_830,
                 "files": 3_214,
                 "unchanged": 120,

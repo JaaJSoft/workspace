@@ -49,7 +49,7 @@ class JobLanguageTests(TestCase):
         self.conn = ImportConnection.objects.create(
             owner=self.user,
             provider="fake",
-            label="Cloud",
+            name="Cloud",
             base_url="https://x/dav",
             username="a",
         )
@@ -112,7 +112,7 @@ class ApiMessageLanguageTests(TestCase):
         self.conn = ImportConnection.objects.create(
             owner=self.user,
             provider="fake",
-            label="Cloud",
+            name="Cloud",
             base_url="https://x/dav",
             username="a",
         )
@@ -129,7 +129,7 @@ class ApiMessageLanguageTests(TestCase):
             connection=self.conn, kinds=["files"], options={"files": {}}
         )
         response = self.client.post(f"/api/v1/imports/jobs/{job.pk}/retry")
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 409)
         self.assertEqual(
             response.json()["detail"],
             "Seul un import échoué ou annulé peut être relancé.",

@@ -12,10 +12,10 @@ class AccessQueriesTests(TestCase):
         self.alice = User.objects.create_user(username="alice", password="pw")
         self.bob = User.objects.create_user(username="bob", password="pw")
         self.mine = ImportConnection.objects.create(
-            owner=self.alice, provider="webdav", label="mine"
+            owner=self.alice, provider="webdav", name="mine"
         )
         self.theirs = ImportConnection.objects.create(
-            owner=self.bob, provider="webdav", label="theirs"
+            owner=self.bob, provider="webdav", name="theirs"
         )
         self.my_job = ImportJob.objects.create(connection=self.mine, kinds=["files"])
         ImportJob.objects.create(connection=self.theirs, kinds=["files"])

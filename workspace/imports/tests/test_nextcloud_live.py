@@ -167,7 +167,7 @@ class LiveNextcloudContactsTests(TestCase):
         self.conn = connections.create_connection(
             self.user,
             provider="nextcloud",
-            label="Nextcloud",
+            name="Nextcloud",
             base_url=URL,
             username=self.nc_user,
             secret=self.nc_password,
@@ -180,8 +180,8 @@ class LiveNextcloudContactsTests(TestCase):
         options = {
             "contacts": {
                 "books": [
-                    {"id": "/contacts", "target": "mine"},
-                    {"id": "/team", "target": f"group:{self.office.pk}"},
+                    {"remote_id": "/contacts", "group": None},
+                    {"remote_id": "/team", "group": self.office.pk},
                 ]
             }
         }
@@ -335,7 +335,7 @@ class LiveNextcloudLoginFlowTests(TestCase):
 
     def test_an_approved_flow_saves_a_working_connection(self):
         flow = login_flows.start_login_flow(
-            self.owner, provider="nextcloud", label="Old cloud", base_url=f"{URL}/"
+            self.owner, provider="nextcloud", name="Old cloud", base_url=f"{URL}/"
         )
         flow = login_flows.advance_login_flow(flow)
         self.assertEqual(flow.status, ImportLoginFlow.Status.PENDING, flow.error)

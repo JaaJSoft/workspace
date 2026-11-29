@@ -13,6 +13,7 @@ from itertools import batched
 
 from django.conf import settings
 from django.db import DataError, IntegrityError, transaction
+from django.urls import reverse
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 from rest_framework import serializers
@@ -21,7 +22,6 @@ from vobject.vcard import stringToTextValues
 from workspace.common.logging import scrub
 from workspace.people.models import PersonList
 from workspace.people.queries import user_persons
-from workspace.people.scopes import SCOPE_MINE, parse_scope
 from workspace.people.services.lists import add_members, create_list
 from workspace.people.services.vcard import VCardError
 from workspace.people.services.vcard_import import import_vcards
@@ -29,7 +29,13 @@ from workspace.people.services.vcard_import import import_vcards
 from ..models import ImportJobItem
 from ..providers.base import KIND_CONTACTS, ProviderError
 from ..serializers import RemotePathField
-from .base import Importer, JobFailed, Outcome, consecutive_errors_failure
+from .base import (
+    Importer,
+    JobFailed,
+    Outcome,
+    StatsSerializer,
+    consecutive_errors_failure,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -109,32 +115,71 @@ def inline_linked_photo(text, fetch_photo):
     return unfolded[: match.start()] + line + unfolded[match.end() :]
 
 
-class AddressBookChoiceSerializer(serializers.Serializer):
-    id = RemotePathField()
-    target = serializers.CharField(max_length=64, default=SCOPE_MINE)
+def book_of(owner, group_id):
+    """``{"owner": ...}`` or ``{"group": ...}``: the local address book an
+    option names. None for a group *owner* is not in."""
+    if group_id is None:
+        return {"owner": owner}
+    group = owner.groups.filter(pk=group_id).first()
+    return {"group": group} if group is not None else None
 
-    def validate_id(self, value):
+
+class AddressBookChoiceSerializer(serializers.Serializer):
+    remote_id = RemotePathField(help_text="The address book on the remote.")
+    group = serializers.IntegerField(
+        allow_null=True,
+        default=None,
+        help_text=(
+            "The group whose address book takes its contacts; null for the "
+            "caller's own."
+        ),
+    )
+
+    def validate_remote_id(self, value):
         if value == "/":
             raise serializers.ValidationError(_("Pick an address book."))
         return value
 
-    def validate_target(self, value):
-        # Kept as the wire string: options are stored as JSON, and the scope
-        # is resolved again at every slice.
-        parse_scope(self.context["owner"], value)
+    def validate_group(self, value):
+        # Kept as the identifier: options are stored as JSON, and the group
+        # is looked up again at every slice. A group the owner is not in is
+        # refused like one that does not exist.
+        if book_of(self.context["owner"], value) is None:
+            unknown = serializers.PrimaryKeyRelatedField.default_error_messages[
+                "does_not_exist"
+            ]
+            raise serializers.ValidationError(unknown.format(pk_value=value))
         return value
 
 
 class ContactsImportOptionsSerializer(serializers.Serializer):
     books = serializers.ListField(
-        child=AddressBookChoiceSerializer(), allow_empty=False, max_length=100
+        child=AddressBookChoiceSerializer(),
+        allow_empty=False,
+        max_length=100,
+        help_text="The address books to import, each with where its contacts go.",
     )
 
     def validate_books(self, value):
-        ids = [book["id"] for book in value]
+        ids = [book["remote_id"] for book in value]
         if len(set(ids)) != len(ids):
             raise serializers.ValidationError(_("An address book is picked twice."))
         return [dict(book) for book in value]
+
+
+class ContactsStatsSerializer(StatsSerializer):
+    phase = serializers.ChoiceField(
+        choices=["listing", "importing", "done"],
+        help_text="The step the import is at.",
+    )
+    cards = serializers.IntegerField(help_text="Cards read from the remote.")
+    books = serializers.IntegerField(help_text="Address books gone through.")
+    created = serializers.IntegerField(help_text="Contacts added.")
+    updated = serializers.IntegerField(help_text="Contacts brought up to date.")
+    unchanged = serializers.IntegerField(
+        help_text="Cards an earlier import already brought over."
+    )
+    lists = serializers.IntegerField(help_text="Contact lists the cards named.")
 
 
 class _ErrorStreak:
@@ -157,12 +202,29 @@ class ContactsImporter(Importer):
     label = gettext_lazy("Contacts")
     description = gettext_lazy("Address books, with their contact groups as lists.")
     option_serializer = ContactsImportOptionsSerializer
+    stats_serializer = ContactsStatsSerializer
+    counters = (
+        "cards",
+        "books",
+        "created",
+        "updated",
+        "unchanged",
+        "lists",
+        "failed",
+    )
+
+    def counted(self, stats):
+        done = sum(stats.get(name, 0) for name in ("cards", "unchanged", "failed"))
+        return done, stats.get("total_cards", 0)
+
+    def target_url(self, target_uuid):
+        return reverse("person-detail", args=[target_uuid])
 
     def run(self, ctx):
         # Resolved before the remote is contacted: a group the user has left
         # stops the job before anything is written.
         scopes = {
-            book["id"]: self._scope(ctx, book["target"])
+            book["remote_id"]: self._scope(ctx, book["group"])
             for book in ctx.options["books"]
         }
         source = ctx.provider.contact_source(ctx.connection)
@@ -206,19 +268,19 @@ class ContactsImporter(Importer):
         ]
         return ", ".join(parts) or _("Nothing to import.")
 
-    def _scope(self, ctx, target):
-        try:
-            return parse_scope(ctx.owner, target)
-        except serializers.ValidationError as exc:
+    def _scope(self, ctx, group_id):
+        scope = book_of(ctx.owner, group_id)
+        if scope is None:
             raise JobFailed(
                 _(
                     "An address book was to be imported into a group you are no "
                     "longer a member of."
                 )
-            ) from exc
+            )
+        return scope
 
     def _book_ids(self, ctx):
-        return [book["id"] for book in ctx.options["books"]]
+        return [book["remote_id"] for book in ctx.options["books"]]
 
     # -- listing phase -------------------------------------------------
 

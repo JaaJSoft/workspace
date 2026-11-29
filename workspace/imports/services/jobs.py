@@ -30,6 +30,14 @@ class InvalidJob(ImportsError):
     pass
 
 
+class InvalidKinds(InvalidJob):
+    """The kinds asked for cannot be imported from this connection."""
+
+
+class JobStatusRefuses(ImportsError):
+    """The job is not in a status that allows what was asked of it."""
+
+
 class InvalidJobOptions(ImportsError):
     def __init__(self, errors):
         super().__init__(_("Invalid import options."))
@@ -53,17 +61,17 @@ def create_job(owner, connection, kinds, options=None):
     provider = get_available_provider(connection.provider)
     kinds = list(dict.fromkeys(kinds or []))
     if not kinds:
-        raise InvalidJob(_("Pick at least one thing to import."))
+        raise InvalidKinds(_("Pick at least one thing to import."))
     ordered = [k for k in importer_registry.kinds() if k in kinds]
     unknown = set(kinds) - set(ordered)
     if unknown:
-        raise InvalidJob(
+        raise InvalidKinds(
             _("This server cannot import %(kinds)s.")
             % {"kinds": ", ".join(sorted(unknown))}
         )
     unsupported = set(kinds) - provider.kinds
     if unsupported:
-        raise InvalidJob(
+        raise InvalidKinds(
             _("%(provider)s cannot provide %(kinds)s.")
             % {"provider": provider.name, "kinds": ", ".join(sorted(unsupported))}
         )
@@ -114,7 +122,7 @@ def _enqueue(job):
 
 def cancel_job(job):
     if job.is_terminal:
-        raise InvalidJob(_("This import is already finished."))
+        raise JobStatusRefuses(_("This import is already finished."))
     now = timezone.now()
     # A pending job, or a running one whose worker stopped reporting, has
     # nobody to notice the flag: end it right here. The CAS on status keeps a
@@ -140,7 +148,7 @@ def retry_job(job):
     """A fresh job with the same settings; entries already done are skipped
     by the importer, so only the failed and unprocessed ones run again."""
     if job.status not in (ImportJob.Status.FAILED, ImportJob.Status.CANCELLED):
-        raise InvalidJob(_("Only a failed or cancelled import can be retried."))
+        raise JobStatusRefuses(_("Only a failed or cancelled import can be retried."))
     return create_job(job.connection.owner, job.connection, job.kinds, job.options)
 
 
@@ -303,7 +311,7 @@ def _finish(job, status, *, error=""):
 
 def _notify_owner(job):
     owner = job.connection.owner
-    name = {"name": job.connection.label}
+    name = {"name": job.connection.name}
     with translation.override(get_user_language(owner)):
         if job.status == ImportJob.Status.COMPLETED:
             title = _("Import from %(name)s finished") % name
@@ -341,6 +349,33 @@ def summarize(job):
                 % {"kind": importer.label, "summary": line}
             )
     return " - ".join(lines) or _("Nothing to import.")
+
+
+def progress_of(job):
+    """How far the job is, between 0 and 1. None while nothing tells: before
+    it starts, and until its first kind has listed what there is to bring.
+    A job that failed or was stopped keeps the point it reached."""
+    if job.status == ImportJob.Status.COMPLETED:
+        return 1.0
+    fractions = []
+    for kind in job.kinds:
+        importer = importer_registry.get(kind)
+        stats = (job.stats or {}).get(kind)
+        fractions.append(importer.fraction(stats) if importer and stats else None)
+    if all(fraction is None for fraction in fractions):
+        return None
+    return round(sum(fraction or 0 for fraction in fractions) / len(fractions), 4)
+
+
+def stats_of(job):
+    """``{kind: counters}`` for the kinds the job has started; the
+    bookkeeping its slices resume from stays out."""
+    reports = {}
+    for kind, stats in (job.stats or {}).items():
+        importer = importer_registry.get(kind)
+        if importer is not None and stats:
+            reports[kind] = importer.report(stats)
+    return reports
 
 
 def failed_job_count(since):

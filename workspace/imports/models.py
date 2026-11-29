@@ -16,7 +16,7 @@ class ImportConnection(models.Model):
         related_name="import_connections",
     )
     provider = models.CharField(max_length=50)
-    label = models.CharField(max_length=255)
+    name = models.CharField(max_length=255)
 
     base_url = models.URLField(max_length=2000, blank=True, default="")
     username = models.CharField(max_length=255, blank=True, default="")
@@ -41,7 +41,7 @@ class ImportConnection(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.label} ({self.provider})"
+        return f"{self.name} ({self.provider})"
 
     def set_secret(self, plaintext):
         from workspace.common.encryption import encrypt
@@ -198,7 +198,7 @@ class ImportLoginFlow(models.Model):
         related_name="import_login_flows",
     )
     provider = models.CharField(max_length=50)
-    label = models.CharField(max_length=255)
+    name = models.CharField(max_length=255)
     base_url = models.URLField(max_length=2000)
     login_url = models.URLField(max_length=2000)
     poll_endpoint = models.URLField(max_length=2000)

@@ -211,7 +211,10 @@
       </div>
       <span class="text-sm font-medium text-base-content/50">{% translate "Add members" %}</span>
     </li>
-    <template x-for="member in activeConversation.members || []" :key="member.user.id">
+    <template
+      x-for="member in activeConversation.members || []"
+      :key="member.user.id"
+    >
       <li
         class="group flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-base-200 transition-colors"
       >
@@ -297,10 +300,7 @@
                 x-text="((pin.author?.first_name || '') + ' ' + (pin.author?.last_name || '')).trim() || pin.author?.username || '{{ unknown_author_label|escapejs }}'"
               ></span>
             </div>
-            <p
-              class="text-xs text-base-content/70 truncate"
-              x-text="pin.body"
-            ></p>
+            <p class="text-xs text-base-content/70 truncate" x-text="pin.body"></p>
             <p
               class="text-[0.65rem] text-base-content/40"
               x-text="interpolate('{{ pinned_by_label|escapejs }}', { name: ((pin.pinned_by?.first_name || '') + ' ' + (pin.pinned_by?.last_name || '')).trim() || pin.pinned_by?.username || '{{ unknown_author_label|escapejs }}' }, true)"

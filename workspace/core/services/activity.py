@@ -215,6 +215,15 @@ def _matches(event, query):
     )
 
 
+class Uncounted(Exception):
+    """A feed was asked for its count: each of its modules would have to be
+    read whole."""
+
+
+class TooDeep(IndexError):
+    """Events of a feed were asked for past ``MAX_ACTIVITY_OFFSET``."""
+
+
 class EventFeed:
     """The events ``get_recent_events`` answers for *filters*, as a list a
     paginator slices: each slice is one read of the feed."""
@@ -223,9 +232,14 @@ class EventFeed:
         self.filters = filters
 
     def __getitem__(self, page):
+        if page.start > MAX_ACTIVITY_OFFSET:
+            raise TooDeep
         return get_recent_events(
             **self.filters, limit=page.stop - page.start, offset=page.start
         )
+
+    def count(self):
+        raise Uncounted
 
 
 def get_source_stats(user_id, *, viewer_id=None, visible_to):

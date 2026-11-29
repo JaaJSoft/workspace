@@ -18,30 +18,12 @@ from workspace.core.serializers import (
 from workspace.core.services.activity import (
     MAX_ACTIVITY_OFFSET,
     EventFeed,
+    TooDeep,
+    Uncounted,
     get_daily_count_rows,
     get_source_stats,
     get_sources,
 )
-
-
-class _UncountedFeed(EventFeed):
-    """A feed the paginator cannot count or read past its depth: each of its
-    modules would have to be read whole."""
-
-    def __getitem__(self, page):
-        if page.start > MAX_ACTIVITY_OFFSET:
-            raise ValidationError(
-                {
-                    "offset": [
-                        _("The feed is read %(depth)s events deep at most.")
-                        % {"depth": MAX_ACTIVITY_OFFSET}
-                    ]
-                }
-            )
-        return super().__getitem__(page)
-
-    def count(self):
-        raise ValidationError({"count": [_("The activity feed cannot be counted.")]})
 
 
 @extend_schema(tags=["Activity"])
@@ -65,14 +47,28 @@ class ActivityEventListView(ListAPIView):
         )
         asked.is_valid(raise_exception=True)
         user_id, viewer_id = asked.whose()
-        feed = _UncountedFeed(
+        feed = EventFeed(
             user_id=user_id,
             viewer_id=viewer_id,
             sources=asked.validated_data.get("source") or None,
             search=asked.validated_data.get("q") or None,
             visible_to=request.user,
         )
-        events = self.paginate_queryset(feed)
+        try:
+            events = self.paginate_queryset(feed)
+        except Uncounted:
+            raise ValidationError(
+                {"count": [_("The activity feed cannot be counted.")]}
+            ) from None
+        except TooDeep:
+            raise ValidationError(
+                {
+                    "offset": [
+                        _("The feed is read %(depth)s events deep at most.")
+                        % {"depth": MAX_ACTIVITY_OFFSET}
+                    ]
+                }
+            ) from None
         actor_ids = {event["actor"]["id"] for event in events if event.get("actor")}
         context = {
             **self.get_serializer_context(),

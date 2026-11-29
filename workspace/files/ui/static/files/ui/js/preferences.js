@@ -90,6 +90,43 @@ window.filePreferences = function filePreferences() {
   };
 };
 
+// The Default sort preference, picked through the listing's sort menu
+// (files/ui/partials/sort_menu.html). Nested inside filePreferences(), whose
+// update() saves. The preference has no Favorite sort: a listing it opens can
+// be the trash, which has none.
+window.fileDefaultSortMenu = function fileDefaultSortMenu() {
+  let followPreferences = null;
+  return {
+    ...window.fileSortMenu(),
+    sortField: window._filePrefsCache.defaultSort || 'default',
+    sortDir: window._filePrefsCache.defaultSortDir || 'asc',
+
+    sortButtonLabel() {
+      return this.sortLabel();
+    },
+
+    init() {
+      // The panel is on the page twice (sidebar popover, mobile dialog): each
+      // copy follows what the other saved, and only saves what is new.
+      followPreferences = (e) => {
+        this.sortField = e.detail.defaultSort || 'default';
+        this.sortDir = e.detail.defaultSortDir || 'asc';
+      };
+      window.addEventListener('preferences-changed', followPreferences);
+      this.$watch('sortField', (value) => {
+        if (value !== (window._filePrefsCache.defaultSort || 'default')) this.update('defaultSort', value);
+      });
+      this.$watch('sortDir', (value) => {
+        if (value !== (window._filePrefsCache.defaultSortDir || 'asc')) this.update('defaultSortDir', value);
+      });
+    },
+
+    destroy() {
+      window.removeEventListener('preferences-changed', followPreferences);
+    },
+  };
+};
+
 window.sidebarCollapse = function sidebarCollapse() {
   const mobile = window.matchMedia('(max-width: 1023px)');
   return {

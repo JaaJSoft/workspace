@@ -9,20 +9,10 @@
   {% include "ui/partials/pref_toggle.html" with label=_("Show group folders") key="showGroups" accent="toggle-module" %}
   {% include "ui/partials/pref_toggle.html" with label=_("Show tags") key="showTags" accent="toggle-module" %}
   <hr class="border-base-300" />
-  <div>
-    <label class="text-sm text-base-content/60 block mb-1">{% translate "Default sort" %}</label>
-    <select
-      class="select select-sm w-full"
-      :value="prefs.defaultSort"
-      @change="update('defaultSort', $event.target.value)"
-    >
-      <option value="default">{% translate "Default" %}</option>
-      <option value="name">{% translate "Name" %}</option>
-      <option value="modified">{% translate "Modified" %}</option>
-      <option value="created">{% translate "Created" context "file date" %}</option>
-      <option value="size">{% translate "Size" %}</option>
-      <option value="type">{% translate "Type" %}</option>
-    </select>
+  {% translate "Default sort" as default_sort_label %}
+  <div x-data="fileDefaultSortMenu()">
+    <span class="text-sm text-base-content/60 block mb-1">{{ default_sort_label }}</span>
+    {% include "files/ui/partials/sort_menu.html" with hide_favorite=True sheet_title=default_sort_label button_class="btn-outline w-full justify-start gap-1.5 font-normal" label_class="" %}
   </div>
   <hr class="border-base-300" />
   <div>

@@ -318,7 +318,7 @@ class LiveNextcloudFilesTests(LiveNextcloudUserMixin, TestCase):
         self.conn = connections.create_connection(
             self.user,
             provider="nextcloud",
-            label="Nextcloud",
+            name="Nextcloud",
             base_url=URL,
             username=self.nc_user,
             secret=self.nc_password,

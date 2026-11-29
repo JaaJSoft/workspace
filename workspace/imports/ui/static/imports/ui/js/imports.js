@@ -17,14 +17,14 @@ function readJson(id, fallback) {
   try { return JSON.parse(el.textContent); } catch (e) { return fallback; }
 }
 
-// The kinds the server can import, in run order, with what each means to the
-// user; providers declare which ones they serve.
-const IMPORT_KINDS = readJson('import-kinds-data', []);
+// The types of data the server can import, in run order, with what each means
+// to the user; providers declare which ones they serve.
+const IMPORT_TYPES = readJson('import-types-data', []);
 const JOB_STATUSES = readJson('import-job-statuses-data', []);
 const CONFLICT_POLICIES = readJson('import-conflict-policies-data', []);
 
-function importKind(kind) {
-  return IMPORT_KINDS.find((k) => k.kind === kind);
+function importType(type) {
+  return IMPORT_TYPES.find((t) => t.type === type);
 }
 
 function jobStatus(value) {
@@ -35,20 +35,8 @@ function countLabel(translated, n) {
   return interpolate(translated, { count: n }, true);
 }
 
-// What a kind has finished, out of what total.
-const KIND_PROGRESS = {
-  files: (s) => ({
-    done: (s.files || 0) + (s.unchanged || 0) + (s.skipped || 0) + (s.failed || 0),
-    total: s.total_files || 0,
-  }),
-  contacts: (s) => ({
-    done: (s.cards || 0) + (s.unchanged || 0) + (s.failed || 0),
-    total: s.total_cards || 0,
-  }),
-};
-
-// The non-zero counters of a kind, in reading order.
-const KIND_SUMMARY = {
+// The non-zero counters of a type, in reading order.
+const TYPE_SUMMARY = {
   files: (s, formatSize) => {
     const parts = [];
     if (s.files) parts.push(countLabel(ngettext('%(count)s imported', '%(count)s imported', s.files), s.files));
@@ -69,9 +57,15 @@ const KIND_SUMMARY = {
   },
 };
 
-// A partial job payload without kinds is a files job.
-function jobKinds(job) {
-  return job.kinds && job.kinds.length ? job.kinds : ['files'];
+// A partial job payload without types is a files job.
+function jobTypes(job) {
+  return job.types && job.types.length ? job.types : ['files'];
+}
+
+// The wizard names a local address book the way the People menus do ('mine',
+// 'group:<id>'); the API takes its group, null for one's own.
+function groupOf(target) {
+  return target === 'mine' ? null : Number(target.slice('group:'.length));
 }
 
 // Copy shown next to the connection form, per provider.
@@ -100,7 +94,7 @@ async function api(path, { method = 'GET', body } = {}) {
   if (res.status !== 204) {
     try { data = await res.json(); } catch (e) { data = null; }
   }
-  return { ok: res.ok, status: res.status, data };
+  return { ok: res.ok, status: res.status, data, headers: res.headers };
 }
 
 // Best effort: a flow nobody discards still expires on the server.
@@ -111,7 +105,7 @@ function discardLoginFlow(uuid) {
 function errorMessage(data, fallback) {
   if (!data) return fallback;
   if (typeof data.detail === 'string') return data.detail;
-  // DRF field errors: {field: [msg]} or nested per kind.
+  // DRF field errors: {field: [msg]} or nested per type.
   const parts = [];
   const walk = (obj, prefix) => {
     for (const [key, value] of Object.entries(obj)) {
@@ -126,7 +120,7 @@ function errorMessage(data, fallback) {
 }
 
 function emptyConnectionForm(provider) {
-  return { provider: provider || '', label: '', base_url: '', username: '', secret: '' };
+  return { provider: provider || '', name: '', base_url: '', username: '', secret: '' };
 }
 
 // Only what the user changed goes in the PATCH: the server re-checks the
@@ -134,7 +128,7 @@ function emptyConnectionForm(provider) {
 // plain rename should not need the old cloud to be up.
 function connectionChanges(original, form) {
   const body = {};
-  for (const field of ['label', 'base_url', 'username']) {
+  for (const field of ['name', 'base_url', 'username']) {
     if (!original || form[field] !== original[field]) body[field] = form[field];
   }
   if (form.secret) body.secret = form.secret;
@@ -145,7 +139,7 @@ function emptyWizard() {
   return {
     step: 1,
     connection: null,
-    kinds: ['files'],
+    types: ['files'],
     options: {
       files: {
         source_path: '/',
@@ -243,7 +237,7 @@ window.importsApp = function importsApp() {
 
     offersSignIn() {
       const provider = this.selectedProvider();
-      return !this.connEditing && !!provider && !!provider.login_flow;
+      return !this.connEditing && !!provider && !!provider.has_login_flow;
     },
 
     signingIn() {
@@ -349,26 +343,22 @@ window.importsApp = function importsApp() {
       return interpolate(gettext('Import %(name)s'), { name: book.name }, true);
     },
 
-    // The kind the job is working on: the first not done yet, else the last.
-    currentKind(job) {
-      const kinds = jobKinds(job);
+    // The type the job is working on: the first not done yet, else the last.
+    currentType(job) {
+      const types = jobTypes(job);
       const stats = job.stats || {};
-      return kinds.find((kind) => (stats[kind] || {}).phase !== 'done') || kinds[kinds.length - 1];
+      return types.find((type) => (stats[type] || {}).phase !== 'done') || types[types.length - 1];
     },
 
+    // The bar is the whole job's, as the server measures it (null while it
+    // cannot tell); the numbers next to it are the ones of the type at hand.
     progress(job) {
-      const kind = this.currentKind(job);
-      const s = (job.stats && job.stats[kind]) || {};
-      const { done, total } = (KIND_PROGRESS[kind] || KIND_PROGRESS.files)(s);
+      const type = this.currentType(job);
+      const s = (job.stats && job.stats[type]) || {};
       const phase = s.phase || (job.status === 'pending' ? 'pending' : '');
-      let pct = 0;
-      if (job.status === 'completed') pct = 100;
-      else if (total > 0) pct = Math.min(100, Math.round((done / total) * 100));
-      // While listing, done/total both grow (unchanged entries are counted as
-      // they are seen), so a ratio would mislead - a retry would look almost
-      // finished before copying anything.
-      const determinate = total > 0 && phase !== 'listing';
-      return { kind, done, total, pct, phase, determinate, stats: s };
+      const determinate = typeof job.progress === 'number';
+      const pct = determinate ? Math.round(job.progress * 100) : 0;
+      return { type, done: s.done || 0, total: s.total || 0, pct, phase, determinate, stats: s };
     },
 
     isStopping(job) {
@@ -380,7 +370,7 @@ window.importsApp = function importsApp() {
       if (this.isStopping(job)) return gettext('Stopping… what is already imported stays.');
       if (job.status === 'pending') return gettext('Waiting to start…');
       if (job.status !== 'running') return '';
-      if (p.kind === 'contacts') {
+      if (p.type === 'contacts') {
         return p.phase === 'listing'
           ? countLabel(ngettext('Listing the address books… %(count)s contact found', 'Listing the address books… %(count)s contacts found', p.total), p.total)
           : interpolate(gettext('Importing contacts… %(done)s / %(total)s'), { done: p.done, total: p.total }, true);
@@ -402,15 +392,15 @@ window.importsApp = function importsApp() {
 
     summary(job) {
       const stats = job.stats || {};
-      const kinds = jobKinds(job).filter((kind) => stats[kind]);
-      const labelled = kinds.length > 1 || (kinds.length === 1 && kinds[0] !== 'files');
-      return kinds
-        .map((kind) => {
-          const parts = (KIND_SUMMARY[kind] || (() => []))(stats[kind], (bytes) => this.formatSize(bytes));
+      const types = jobTypes(job).filter((type) => stats[type]);
+      const labelled = types.length > 1 || (types.length === 1 && types[0] !== 'files');
+      return types
+        .map((type) => {
+          const parts = (TYPE_SUMMARY[type] || (() => []))(stats[type], (bytes) => this.formatSize(bytes));
           if (!parts.length) return '';
           const text = parts.join(' · ');
           if (!labelled) return text;
-          const name = (importKind(kind) || { name: kind }).name;
+          const name = (importType(type) || { name: type }).name;
           return interpolate(gettext('%(kind)s: %(summary)s'), { kind: name, summary: text }, true);
         })
         .filter(Boolean)
@@ -464,7 +454,7 @@ window.importsApp = function importsApp() {
 
     async refreshJobs() {
       const { ok, data } = await api('/jobs?limit=50');
-      if (ok && data) this.jobs = data.results;
+      if (ok && data) this.jobs = data;
     },
 
     _schedulePoll() {
@@ -505,11 +495,11 @@ window.importsApp = function importsApp() {
     async showErrors(job) {
       this.errorsDialog = { job, items: [], count: 0, loading: true, error: '' };
       this.$refs.errorsDialog.showModal();
-      const res = await api(`/jobs/${job.uuid}/items?status=failed&limit=200`);
+      const res = await api(`/jobs/${job.uuid}/items?status=failed&limit=200&count=true`);
       this.errorsDialog.loading = false;
       if (res.ok) {
-        this.errorsDialog.items = res.data.results;
-        this.errorsDialog.count = res.data.count;
+        this.errorsDialog.items = res.data;
+        this.errorsDialog.count = Number(res.headers.get('X-Total-Count')) || res.data.length;
       } else {
         this.errorsDialog.error = errorMessage(res.data, gettext('Could not load the report.'));
       }
@@ -522,7 +512,7 @@ window.importsApp = function importsApp() {
       if (conn) {
         this.connEditing = conn.uuid;
         this.connOriginal = conn;
-        this.connForm = { provider: conn.provider, label: conn.label, base_url: conn.base_url, username: conn.username, secret: '' };
+        this.connForm = { provider: conn.provider.slug, name: conn.name, base_url: conn.base_url, username: conn.username, secret: '' };
       } else {
         this.connEditing = null;
         this.connOriginal = null;
@@ -573,10 +563,10 @@ window.importsApp = function importsApp() {
       const tab = window.open('', '_blank');
       if (tab) tab.opener = null;
       const session = this._connDialogSession;
-      const { provider, label, base_url } = this.connForm;
+      const { provider, name, base_url } = this.connForm;
       let res = null;
       try {
-        res = await api('/login-flows', { method: 'POST', body: { provider, label, base_url } });
+        res = await api('/login-flows', { method: 'POST', body: { provider, name, base_url } });
       } catch (e) {
         // No answer at all (offline, connection dropped): reported below.
       }
@@ -682,15 +672,14 @@ window.importsApp = function importsApp() {
       this.connBusy[conn.uuid] = true;
       try {
         const res = await api(`/connections/${conn.uuid}/test`, { method: 'POST' });
-        if (res.ok) {
-          this._replaceConnection(res.data);
-          AppAlert.success(interpolate(gettext('%(name)s is reachable.'), { name: conn.label }, true));
-        } else {
-          // The row keeps last_error: refetch to show it.
-          const fresh = await api(`/connections/${conn.uuid}`);
-          if (fresh.ok) this._replaceConnection(fresh.data);
+        if (!res.ok) {
           AppAlert.error(errorMessage(res.data, gettext('The connection failed.')));
+          return;
         }
+        // The check ran either way: what the remote answered is on the row.
+        this._replaceConnection(res.data);
+        if (res.data.last_error) AppAlert.error(res.data.last_error);
+        else AppAlert.success(interpolate(gettext('%(name)s is reachable.'), { name: conn.name }, true));
       } finally {
         this.connBusy[conn.uuid] = false;
       }
@@ -698,7 +687,7 @@ window.importsApp = function importsApp() {
 
     async deleteConnection(conn) {
       const ok = await AppDialog.confirm({
-        title: interpolate(gettext('Remove %(name)s?'), { name: conn.label }, true),
+        title: interpolate(gettext('Remove %(name)s?'), { name: conn.name }, true),
         message: gettext('The import history of this connection goes with it. What was imported stays.'),
         okLabel: pgettext('import connection', 'Remove'),
         okClass: 'btn-error',
@@ -709,7 +698,7 @@ window.importsApp = function importsApp() {
       const res = await api(`/connections/${conn.uuid}`, { method: 'DELETE' });
       if (!res.ok) return AppAlert.error(errorMessage(res.data, gettext('Could not remove the connection.')));
       this.connections = this.connections.filter((c) => c.uuid !== conn.uuid);
-      this.jobs = this.jobs.filter((j) => j.connection !== conn.uuid);
+      this.jobs = this.jobs.filter((j) => j.connection.uuid !== conn.uuid);
     },
 
     _replaceConnection(data) {
@@ -731,30 +720,30 @@ window.importsApp = function importsApp() {
       this.$refs.wizardDialog.close();
     },
 
-    wizardKinds() {
+    wizardTypes() {
       const conn = this.wizard.connection;
       if (!conn) return [];
-      const provider = this.providers.find((p) => p.slug === conn.provider);
-      const kinds = provider ? provider.kinds : [];
-      // Known kinds show in the step 3 / run order (IMPORT_KINDS); anything
+      const provider = this.providers.find((p) => p.slug === conn.provider.slug);
+      const types = provider ? provider.types : [];
+      // Known types show in the step 3 / run order (IMPORT_TYPES); anything
       // else keeps the order the provider declared it in.
-      const known = IMPORT_KINDS.map((k) => k.kind);
+      const known = IMPORT_TYPES.map((t) => t.type);
       const ordered = [
-        ...known.filter((kind) => kinds.includes(kind)),
-        ...kinds.filter((kind) => !known.includes(kind)),
+        ...known.filter((type) => types.includes(type)),
+        ...types.filter((type) => !known.includes(type)),
       ];
-      return ordered.map((kind) => ({
-        name: kind,
+      return ordered.map((type) => ({
+        name: type,
         description: '',
-        ...importKind(kind),
-        kind,
+        ...importType(type),
+        type,
       }));
     },
 
-    toggleKind(kind) {
-      const idx = this.wizard.kinds.indexOf(kind);
-      if (idx === -1) this.wizard.kinds.push(kind);
-      else this.wizard.kinds.splice(idx, 1);
+    toggleType(type) {
+      const idx = this.wizard.types.indexOf(type);
+      if (idx === -1) this.wizard.types.push(type);
+      else this.wizard.types.splice(idx, 1);
     },
 
     selectedBooks() {
@@ -764,8 +753,8 @@ window.importsApp = function importsApp() {
     canContinue() {
       const w = this.wizard;
       if (w.step === 1) return !!w.connection;
-      if (w.step === 2) return w.kinds.length > 0;
-      if (w.step === 3 && w.kinds.includes('contacts')) return this.selectedBooks().length > 0;
+      if (w.step === 2) return w.types.length > 0;
+      if (w.step === 3 && w.types.includes('contacts')) return this.selectedBooks().length > 0;
       return true;
     },
 
@@ -774,8 +763,8 @@ window.importsApp = function importsApp() {
       this.wizard.error = '';
       this.wizard.step += 1;
       if (this.wizard.step === 3) {
-        if (this.wizard.kinds.includes('files')) this.loadBrowse('/');
-        if (this.wizard.kinds.includes('contacts')) this.loadAddressBooks();
+        if (this.wizard.types.includes('files')) this.loadBrowse('/');
+        if (this.wizard.types.includes('contacts')) this.loadAddressBooks();
       }
     },
 
@@ -784,15 +773,15 @@ window.importsApp = function importsApp() {
       const conn = this.wizard.connection;
       if (!conn || this.addressBooks.loadedFor === conn.uuid) return;
       this.addressBooks = { loading: true, error: '', loadedFor: '' };
-      const res = await api(`/connections/${conn.uuid}/browse?kind=contacts`);
+      const res = await api(`/connections/${conn.uuid}/address-books`);
       this.addressBooks.loading = false;
       if (!res.ok) {
         this.addressBooks.error = errorMessage(res.data, gettext('Could not list the address books.'));
         return;
       }
       this.addressBooks.loadedFor = conn.uuid;
-      this.wizard.options.contacts.books = res.data.entries.map((book) => ({
-        id: book.id,
+      this.wizard.options.contacts.books = res.data.map((book) => ({
+        remote_id: book.remote_id,
         name: book.name,
         description: book.description,
         selected: true,
@@ -803,7 +792,7 @@ window.importsApp = function importsApp() {
     launchBody() {
       const w = this.wizard;
       const options = {};
-      if (w.kinds.includes('files')) {
+      if (w.types.includes('files')) {
         const files = w.options.files;
         options.files = {
           source_path: files.source_path,
@@ -812,10 +801,12 @@ window.importsApp = function importsApp() {
           create_root_folder: files.create_root_folder,
         };
       }
-      if (w.kinds.includes('contacts')) {
-        options.contacts = { books: this.selectedBooks().map((book) => ({ id: book.id, target: book.target })) };
+      if (w.types.includes('contacts')) {
+        options.contacts = {
+          books: this.selectedBooks().map((book) => ({ remote_id: book.remote_id, group: groupOf(book.target) })),
+        };
       }
-      return { connection: w.connection.uuid, kinds: w.kinds, options };
+      return { connection: w.connection.uuid, types: w.types, options };
     },
 
     prevStep() {
@@ -828,18 +819,20 @@ window.importsApp = function importsApp() {
       if (!conn) return;
       this.browse.loading = true;
       this.browse.error = '';
-      const res = await api(`/connections/${conn.uuid}/browse?path=${encodeURIComponent(path)}`);
+      // The form the server reads a path in: /a/b, / for the root.
+      const folder = '/' + path.split('/').filter(Boolean).join('/');
+      const res = await api(`/connections/${conn.uuid}/entries?path=${encodeURIComponent(folder)}`);
       this.browse.loading = false;
       if (!res.ok) {
         this.browse.error = errorMessage(res.data, gettext('Could not list this folder.'));
         return;
       }
-      this.browse.path = res.data.path;
-      this.browse.entries = res.data.entries;
+      this.browse.path = folder;
+      this.browse.entries = res.data;
     },
 
     browseInto(entry) {
-      if (entry.is_dir) this.loadBrowse(entry.id);
+      if (entry.is_dir) this.loadBrowse(entry.remote_id);
     },
 
     browseUp() {
@@ -879,7 +872,7 @@ window.importsApp = function importsApp() {
     rootFolderName() {
       const conn = this.wizard.connection;
       // The name the server gives the folder, which stays the same in every language.
-      return conn ? `${conn.label} import` : '';
+      return conn ? `${conn.name} import` : '';
     },
 
     async launch() {

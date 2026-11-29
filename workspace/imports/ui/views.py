@@ -9,7 +9,7 @@ from ..importers.files import ON_CONFLICT_LABELS
 from ..models import ImportJob
 from ..providers.registry import provider_registry
 from ..queries import user_connections_qs, user_jobs_qs
-from ..serializers import ConnectionSerializer, JobSerializer
+from ..serializers import ConnectionSerializer, JobSerializer, ProviderSerializer
 
 
 @login_required
@@ -21,15 +21,17 @@ def index(request):
         request,
         "imports/ui/index.html",
         {
-            "providers": [p.describe() for p in provider_registry.available()],
+            "providers": ProviderSerializer(
+                provider_registry.available(), many=True
+            ).data,
             "connections": ConnectionSerializer(connections, many=True).data,
             "jobs": JobSerializer(jobs, many=True).data,
             "open_wizard": request.GET.get("new") == "1",
             "highlight_job": str(parse_uuid_or_none(request.GET.get("job", "")) or ""),
             "groups": list(request.user.groups.order_by("name").values("id", "name")),
-            "kinds": [
+            "types": [
                 {
-                    "kind": kind,
+                    "type": kind,
                     "name": str(importer_registry.get(kind).label),
                     "description": str(importer_registry.get(kind).description),
                 }

@@ -41,7 +41,7 @@ def get_available_provider(slug: str):
     return provider
 
 
-def create_connection(owner, *, provider, label, base_url, username, secret):
+def create_connection(owner, *, provider, name, base_url, username, secret):
     """Build, verify and save a credentials-based connection.
 
     Raises ``UnknownProvider``, ``UnsafeUrl`` or ``ProviderError``; nothing is
@@ -51,7 +51,7 @@ def create_connection(owner, *, provider, label, base_url, username, secret):
     connection = ImportConnection(
         owner=owner,
         provider=prov.slug,
-        label=label,
+        name=name,
         base_url=prov.normalize_base_url(base_url, username),
         username=username,
     )
@@ -64,16 +64,16 @@ def create_connection(owner, *, provider, label, base_url, username, secret):
 
 
 def update_connection(
-    connection, *, label=None, base_url=None, username=None, secret=None
+    connection, *, name=None, base_url=None, username=None, secret=None
 ):
     """Apply the given fields; any credential change is verified against the
-    remote before it is saved (the label alone is not)."""
+    remote before it is saved (the name alone is not)."""
     prov = get_available_provider(connection.provider)
     written = ["updated_at"]
     credentials_changed = False
-    if label is not None:
-        connection.label = label
-        written.append("label")
+    if name is not None:
+        connection.name = name
+        written.append("name")
     if username is not None:
         connection.username = username
         credentials_changed = True
@@ -105,10 +105,11 @@ def update_connection(
 
 
 def test_connection(connection):
-    """Re-check a stored connection, refreshing its capabilities; the error, if
-    any, is both recorded on the row and re-raised."""
-    prov = get_available_provider(connection.provider)
+    """Re-check a stored connection, refreshing its capabilities. A check the
+    remote fails is no error of the caller's: it is recorded on the row, in
+    ``last_error``, and the connection is answered either way."""
     try:
+        prov = get_available_provider(connection.provider)
         connection.capabilities = prov.test_connection(connection)
     except REPORTED_ERRORS as exc:
         connection.last_error = exc.user_message
@@ -119,7 +120,7 @@ def test_connection(connection):
             connection.pk,
             scrub(exc.user_message),
         )
-        raise
+        return connection
     connection.last_error = ""
     connection.last_checked_at = timezone.now()
     connection.save(

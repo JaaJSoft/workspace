@@ -83,7 +83,7 @@ class ContactsImporterTestCase(TestCase):
         self.conn = ImportConnection.objects.create(
             owner=self.user,
             provider="fake",
-            label="Nextcloud",
+            name="Nextcloud",
             base_url="https://x/dav",
             username="a",
         )
@@ -101,7 +101,9 @@ class ContactsImporterTestCase(TestCase):
             connection=self.conn,
             kinds=["contacts"],
             options={
-                "contacts": {"books": list(books) or [{"id": BOOK, "target": "mine"}]}
+                "contacts": {
+                    "books": list(books) or [{"remote_id": BOOK, "group": None}]
+                }
             },
             status=ImportJob.Status.RUNNING,
         )
@@ -129,22 +131,22 @@ class OptionsTests(ContactsImporterTestCase):
         return ser.is_valid(), ser
 
     def test_a_book_defaults_to_the_personal_address_book(self):
-        ok, ser = self._validate({"books": [{"id": "contacts/"}]})
+        ok, ser = self._validate({"books": [{"remote_id": "contacts/"}]})
         self.assertTrue(ok, ser.errors)
         self.assertEqual(
-            ser.validated_data["books"], [{"id": "/contacts", "target": "mine"}]
+            ser.validated_data["books"], [{"remote_id": "/contacts", "group": None}]
         )
 
     def test_a_group_of_the_user_is_accepted(self):
         ok, ser = self._validate(
-            {"books": [{"id": "/contacts", "target": f"group:{self.team.pk}"}]}
+            {"books": [{"remote_id": "/contacts", "group": self.team.pk}]}
         )
         self.assertTrue(ok, ser.errors)
 
     def test_a_group_the_user_is_not_in_is_refused(self):
         other = Group.objects.create(name="Other")
         ok, ser = self._validate(
-            {"books": [{"id": "/contacts", "target": f"group:{other.pk}"}]}
+            {"books": [{"remote_id": "/contacts", "group": other.pk}]}
         )
         self.assertFalse(ok)
         self.assertIn("books", ser.errors)
@@ -152,9 +154,9 @@ class OptionsTests(ContactsImporterTestCase):
     def test_no_book_the_root_dot_segments_and_duplicates_are_refused(self):
         for data in (
             {"books": []},
-            {"books": [{"id": "/"}]},
-            {"books": [{"id": "/contacts/../../files"}]},
-            {"books": [{"id": "/contacts"}, {"id": "contacts"}]},
+            {"books": [{"remote_id": "/"}]},
+            {"books": [{"remote_id": "/contacts/../../files"}]},
+            {"books": [{"remote_id": "/contacts"}, {"remote_id": "contacts"}]},
         ):
             with self.subTest(data=data):
                 self.assertFalse(self._validate(data)[0])
@@ -186,8 +188,8 @@ class ContactsImporterTests(ContactsImporterTestCase):
         self.provider.cards["/team"] = [card("cid", "Carol", book="/team")]
         self._run(
             self._job(
-                {"id": BOOK, "target": "mine"},
-                {"id": "/team", "target": f"group:{self.team.pk}"},
+                {"remote_id": BOOK, "group": None},
+                {"remote_id": "/team", "group": self.team.pk},
             )
         )
         self.assertEqual(self._names(owner=self.user), ["Ann", "Bob"])
@@ -328,7 +330,7 @@ class ContactsImporterTests(ContactsImporterTestCase):
         self.provider.cards["/team"] = [card("cid", "Carol", book="/team")]
         self.provider.fail_fetch = {"/contacts/ann.vcf"}
         job = self._job(
-            {"id": BOOK, "target": "mine"}, {"id": "/team", "target": "mine"}
+            {"remote_id": BOOK, "group": None}, {"remote_id": "/team", "group": None}
         )
         self.assertIs(self._run(job), Outcome.DONE)
         self.assertEqual(
@@ -354,7 +356,7 @@ class ContactsImporterTests(ContactsImporterTestCase):
     def test_a_book_that_can_no_longer_be_listed_is_reported_and_skipped(self):
         self.provider.cards["/team"] = [card("cid", "Carol", book="/team")]
         job = self._job(
-            {"id": BOOK, "target": "mine"}, {"id": "/team", "target": "mine"}
+            {"remote_id": BOOK, "group": None}, {"remote_id": "/team", "group": None}
         )
         job.stats["contacts"] = {"planned": True}
         self.provider.fail_refs = {BOOK}
@@ -363,7 +365,7 @@ class ContactsImporterTests(ContactsImporterTestCase):
         self.assertEqual(self._names(owner=self.user), ["Carol"])
 
     def test_leaving_the_target_group_stops_the_import_before_any_write(self):
-        job = self._job({"id": BOOK, "target": f"group:{self.team.pk}"})
+        job = self._job({"remote_id": BOOK, "group": self.team.pk})
         self.user.groups.remove(self.team)
         with self.assertRaisesMessage(JobFailed, "no longer a member"):
             self._run(job)
@@ -465,7 +467,7 @@ class CategoriesTests(ContactsImporterTestCase):
 
     def test_lists_go_to_the_group_when_the_book_does(self):
         self.provider.cards[BOOK] = [card("ann", "Ann", "CATEGORIES:Clients")]
-        self._run(self._job({"id": BOOK, "target": f"group:{self.team.pk}"}))
+        self._run(self._job({"remote_id": BOOK, "group": self.team.pk}))
         self.assertEqual(self._lists(group=self.team), {"Clients": ["Ann"]})
         self.assertEqual(self._lists(owner=self.user), {})
 

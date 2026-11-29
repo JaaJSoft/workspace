@@ -8,7 +8,7 @@ User = get_user_model()
 
 
 def _connection(owner, **kwargs):
-    defaults = {"provider": "webdav", "label": "My cloud"}
+    defaults = {"provider": "webdav", "name": "My cloud"}
     defaults.update(kwargs)
     return ImportConnection.objects.create(owner=owner, **defaults)
 

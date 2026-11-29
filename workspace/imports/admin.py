@@ -8,10 +8,10 @@ from .models import ImportConnection, ImportJob, ImportJobItem
 
 @admin.register(ImportConnection)
 class ImportConnectionAdmin(ModelAdmin):
-    list_display = ("label", "provider", "owner", "last_checked_at", "created_at")
+    list_display = ("name", "provider", "owner", "last_checked_at", "created_at")
     list_filter = ("provider",)
     list_select_related = ("owner",)
-    search_fields = ("label", "owner__username", "base_url")
+    search_fields = ("name", "owner__username", "base_url")
     autocomplete_fields = ("owner",)
     readonly_fields = (
         "uuid",
@@ -37,7 +37,7 @@ class ImportJobAdmin(ModelAdmin):
     list_filter = ("status", ("created_at", RangeDateTimeFilter))
     list_filter_submit = True
     list_select_related = ("connection",)
-    search_fields = ("uuid", "connection__label", "connection__owner__username")
+    search_fields = ("uuid", "connection__name", "connection__owner__username")
     date_hierarchy = "created_at"
 
     @display(

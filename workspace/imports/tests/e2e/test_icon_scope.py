@@ -14,21 +14,17 @@ from workspace.common.tests.e2e.base import PlaywrightTestCase
 from workspace.common.tests.e2e.icons import IconScopeMixin
 from workspace.imports.models import ImportConnection, ImportJob, ImportJobItem
 
-BROWSE = {
-    "kind": "files",
-    "path": "/",
-    "entries": [
-        {
-            "id": "/Docs/",
-            "name": "Docs",
-            "is_dir": True,
-            "size": 0,
-            "modified_at": None,
-            "etag": "",
-            "mime_type": "",
-        }
-    ],
-}
+ENTRIES = [
+    {
+        "remote_id": "/Docs/",
+        "name": "Docs",
+        "is_dir": True,
+        "size": 0,
+        "modified_at": None,
+        "etag": "",
+        "mime_type": "",
+    }
+]
 
 
 class ImportsIconScopeTests(IconScopeMixin, PlaywrightTestCase):
@@ -38,15 +34,15 @@ class ImportsIconScopeTests(IconScopeMixin, PlaywrightTestCase):
         self.conn = ImportConnection.objects.create(
             owner=self.user,
             provider="nextcloud",
-            label="Cloud",
+            name="Cloud",
             base_url="https://cloud.example.org",
             username="alice",
         )
         self.login_as(self.user)
         self.page.route(
-            "**/api/v1/imports/connections/*/browse**",
+            "**/api/v1/imports/connections/*/entries**",
             lambda route: route.fulfill(
-                content_type="application/json", body=json.dumps(BROWSE)
+                content_type="application/json", body=json.dumps(ENTRIES)
             ),
         )
 
@@ -96,7 +92,7 @@ class ImportsIconScopeTests(IconScopeMixin, PlaywrightTestCase):
         )
         ImportJobItem.objects.create(
             job=job,
-            kind="file",
+            kind="files",
             remote_id="/broken.txt",
             status="failed",
             error="Boom",

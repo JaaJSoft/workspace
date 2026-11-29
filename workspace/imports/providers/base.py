@@ -64,17 +64,6 @@ class RemoteEntry:
             return f"{self.size}:{self.modified_at.timestamp():.0f}"
         return ""
 
-    def as_dict(self):
-        return {
-            "id": self.id,
-            "name": self.name,
-            "is_dir": self.is_dir,
-            "size": self.size,
-            "modified_at": self.modified_at.isoformat() if self.modified_at else None,
-            "etag": self.etag,
-            "mime_type": self.mime_type,
-        }
-
 
 @dataclass(frozen=True)
 class RemoteTag:
@@ -94,9 +83,6 @@ class RemoteAddressBook:
     id: str
     name: str
     description: str = ""
-
-    def as_dict(self):
-        return {"id": self.id, "name": self.name, "description": self.description}
 
 
 @dataclass(frozen=True)
@@ -232,12 +218,3 @@ class Provider(ABC):
         """The credentials once the user approved, ``None`` while they have
         not. Raises ``ProviderError`` when the remote cannot be asked."""
         raise NotImplementedError(f"{self.slug} has no sign-in flow")
-
-    def describe(self) -> dict:
-        return {
-            "slug": self.slug,
-            "name": self.name,
-            "auth": self.auth,
-            "login_flow": self.login_flow,
-            "kinds": sorted(self.kinds),
-        }

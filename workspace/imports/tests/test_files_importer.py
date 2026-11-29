@@ -71,7 +71,7 @@ class ImporterTestCase(TestCase):
         self.conn = ImportConnection.objects.create(
             owner=self.user,
             provider="fake",
-            label="Nextcloud",
+            name="Nextcloud",
             base_url="https://x/dav",
             username="a",
         )
@@ -472,7 +472,7 @@ class FilesImporterTests(ImporterTestCase):
     def test_root_folder_name_is_sanitised(self):
         # As long as the column takes: the " import" suffix carries the
         # folder name past 255 characters.
-        self.conn.label = "Nextcloud/Home " + "x" * 240
+        self.conn.name = "Nextcloud/Home " + "x" * 240
         self.conn.save()
         job = self._job()
         self.assertIs(self._run(job), Outcome.DONE)

@@ -341,9 +341,11 @@ One contract for the whole API, so a client that learned one module can guess th
 | Batch | `POST /<resources>/batch` with `{"action", "uuids", "data"}`, all or nothing | 200 with the bare array of changed resources, 204 for a delete. One unknown or unreachable uuid: 400 naming it, nothing applied |
 | Reorder | `POST /<collection>/reorder` with `{"uuids": [...]}`, the full ordered list | 204 |
 | Which actions are available | `POST /<resources>/available-actions` with `{"uuids": [...]}` | 200, an object keyed by uuid |
-| Long job (import, copy, archive) | `POST` creates a tracking resource, read with `GET` | 202 with `{"uuid", "status", "progress", "error"}`; `status` is `pending`, `running`, `completed`, `failed` or `cancelled`. A bare "wake the sync" answers 202 with no body |
+| Long job (import, copy, archive) | `POST` creates a tracking resource, read with `GET` | 202 with `{"uuid", "status", "progress", "error"}`; `status` is `pending`, `running`, `completed`, `failed` or `cancelled`; `progress` is a number from 0 to 1 the server computes, `null` while it cannot tell (before the job starts, while it lists what there is to do). What a module counts on top goes in fields of its own (`stats`). A bare "wake the sync" answers 202 with no body |
 
 Never `{"ok": true}` or `{"status": "done"}`: an answer is a resource, an array of them, or nothing.
+
+An action that checks something outside the app (testing an import connection, a mail account) succeeds when the check ran, whatever it found: 200 with the resource, the failure in one of its fields (`last_error`). An error status is for a request that could not be served. Creating or changing a connection the remote refuses is one: nothing was saved, so it answers 400 with the remote's message in `detail`.
 
 **Lists**
 

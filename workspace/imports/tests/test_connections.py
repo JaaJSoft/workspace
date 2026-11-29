@@ -20,7 +20,7 @@ class CreateConnectionTests(TestCase):
     def _create(self, **overrides):
         kwargs = {
             "provider": "fake",
-            "label": "My cloud",
+            "name": "My cloud",
             "base_url": "https://cloud.example.org/",
             "username": "alice",
             "secret": "good",
@@ -63,26 +63,26 @@ class UpdateAndTestConnectionTests(TestCase):
         self.conn = svc.create_connection(
             self.user,
             provider="fake",
-            label="Old",
+            name="Old",
             base_url="https://cloud.example.org",
             username="alice",
             secret="good",
         )
         self.provider.test_calls = 0
 
-    def test_label_change_does_not_touch_the_remote(self):
-        svc.update_connection(self.conn, label="New")
+    def test_name_change_does_not_touch_the_remote(self):
+        svc.update_connection(self.conn, name="New")
         self.conn.refresh_from_db()
-        self.assertEqual(self.conn.label, "New")
+        self.assertEqual(self.conn.name, "New")
         self.assertEqual(self.provider.test_calls, 0)
 
-    def test_label_change_keeps_what_another_writer_stored(self):
+    def test_name_change_keeps_what_another_writer_stored(self):
         ImportConnection.objects.filter(pk=self.conn.pk).update(
             last_error="unreachable"
         )
-        svc.update_connection(self.conn, label="New")
+        svc.update_connection(self.conn, name="New")
         self.conn.refresh_from_db()
-        self.assertEqual(self.conn.label, "New")
+        self.assertEqual(self.conn.name, "New")
         self.assertEqual(self.conn.last_error, "unreachable")
 
     def test_secret_change_is_verified(self):
@@ -120,10 +120,10 @@ class UpdateAndTestConnectionTests(TestCase):
         self.assertEqual(self.conn.capabilities["quota_used"], 99)
         self.assertEqual(self.conn.last_error, "")
 
-    def test_test_connection_records_the_error_and_reraises(self):
+    def test_a_failed_check_is_recorded_on_the_connection_it_answers(self):
         self.provider.valid_secret = "changed-remotely"
-        with self.assertRaises(AuthenticationFailed):
-            svc.test_connection(self.conn)
+        checked = svc.test_connection(self.conn)
+        self.assertEqual(checked.last_error, "bad secret")
         self.conn.refresh_from_db()
         self.assertEqual(self.conn.last_error, "bad secret")
         # A later success clears it.
@@ -156,7 +156,7 @@ class UpdateAndTestConnectionTests(TestCase):
         conn = ImportConnection.objects.create(
             owner=self.user,
             provider="webdav",
-            label="dav",
+            name="dav",
             base_url="https://cloud.example.org/dav",
             username="a",
         )

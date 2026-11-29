@@ -28,7 +28,7 @@ class LoginFlowApiTests(APITestCase):
     def _start(self, **overrides):
         payload = {
             "provider": "fake",
-            "label": "My cloud",
+            "name": "My cloud",
             "base_url": "https://cloud.example.org",
         }
         payload.update(overrides)
@@ -44,7 +44,7 @@ class LoginFlowApiTests(APITestCase):
             {
                 "uuid",
                 "provider",
-                "label",
+                "name",
                 "base_url",
                 "login_url",
                 "status",
@@ -55,6 +55,8 @@ class LoginFlowApiTests(APITestCase):
             },
         )
         self.assertEqual(body["status"], "pending")
+        self.assertEqual(body["provider"], {"slug": "fake", "name": "Fake cloud"})
+        self.assertEqual(body["name"], "My cloud")
         self.assertEqual(
             body["login_url"], "https://cloud.example.org/login/v2/flow/approve-me"
         )
@@ -79,6 +81,7 @@ class LoginFlowApiTests(APITestCase):
         body = response.json()
         self.assertEqual(body["status"], "completed")
         self.assertEqual(body["connection"]["username"], "alice")
+        self.assertEqual(body["connection"]["name"], "My cloud")
         self.assertTrue(body["connection"]["has_secret"])
         self.assertNotIn(APP_PASSWORD, response.content.decode())
         self.assertNotIn(TOKEN, response.content.decode())

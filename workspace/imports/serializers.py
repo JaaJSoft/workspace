@@ -1,27 +1,108 @@
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
+from drf_spectacular.extensions import OpenApiSerializerFieldExtension
+from drf_spectacular.plumbing import build_basic_type
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from workspace.common.serializers import ApiModelSerializer
+from workspace.common.serializers import ApiModelSerializer, InstantField, SummaryField
 
+from .importers.base import importer_registry
 from .models import ImportConnection, ImportJob, ImportJobItem, ImportLoginFlow
-from .providers.base import KIND_CONTACTS, KIND_FILES
 from .providers.registry import provider_registry
+from .queries import user_connections_qs
+from .services.jobs import progress_of, stats_of
 
 
-class ConnectionSerializer(serializers.ModelSerializer):
-    provider_name = serializers.SerializerMethodField()
+class ProviderSummarySerializer(serializers.Serializer):
+    slug = serializers.CharField()
+    name = serializers.CharField()
+
+
+class ProviderSerializer(ProviderSummarySerializer):
+    auth = serializers.ChoiceField(
+        choices=["credentials", "oauth2"],
+        help_text="How a connection to it signs in.",
+    )
+    has_login_flow = serializers.BooleanField(
+        source="login_flow",
+        help_text=(
+            "Whether it hands out the credentials itself, through a sign-in flow."
+        ),
+    )
+    types = serializers.SerializerMethodField(
+        help_text="The types of data it can supply."
+    )
+
+    @extend_schema_field(serializers.ListField(child=serializers.CharField()))
+    def get_types(self, provider):
+        return sorted(provider.kinds)
+
+
+class ProviderField(serializers.Field):
+    """The provider of a connection: its small object when read, its slug
+    when written. A provider is an entry of the registry, not a row."""
+
+    default_error_messages = {"unknown": gettext_lazy("Unknown provider.")}
+
+    def to_representation(self, slug):
+        provider = provider_registry.get(slug)
+        return {"slug": slug, "name": provider.name if provider else slug}
+
+    def to_internal_value(self, data):
+        provider = provider_registry.get(data) if isinstance(data, str) else None
+        if provider is None or not provider.is_available():
+            self.fail("unknown")
+        return provider.slug
+
+
+class ProviderFieldSchema(OpenApiSerializerFieldExtension):
+    target_class = ProviderField
+
+    def map_serializer_field(self, auto_schema, direction):
+        if direction == "response":
+            return auto_schema.resolve_serializer(
+                ProviderSummarySerializer, direction
+            ).ref
+        return build_basic_type(OpenApiTypes.STR)
+
+
+class CapabilitiesSerializer(serializers.Serializer):
+    """What the last check learned of the remote. Never authoritative."""
+
+    types = serializers.ListField(
+        child=serializers.CharField(),
+        source="kinds",
+        default=list,
+        help_text="The types of data the remote supplies.",
+    )
+    quota_used = serializers.IntegerField(allow_null=True, default=None)
+    quota_available = serializers.IntegerField(allow_null=True, default=None)
+    server_version = serializers.CharField(allow_blank=True, default="")
+    apps = serializers.ListField(child=serializers.CharField(), default=list)
+
+
+class ConnectionSerializer(ApiModelSerializer):
+    provider = ProviderField(help_text="Set when the connection is created.")
+    secret = serializers.CharField(
+        write_only=True,
+        max_length=1000,
+        trim_whitespace=False,
+        help_text="The password or app token. Never read back.",
+    )
     has_secret = serializers.SerializerMethodField()
+    capabilities = CapabilitiesSerializer(read_only=True)
 
     class Meta:
         model = ImportConnection
         fields = [
             "uuid",
             "provider",
-            "provider_name",
-            "label",
+            "name",
             "base_url",
             "username",
+            "secret",
             "has_secret",
             "capabilities",
             "last_checked_at",
@@ -29,61 +110,48 @@ class ConnectionSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-
-    def get_provider_name(self, obj) -> str:
-        provider = provider_registry.get(obj.provider)
-        return provider.name if provider else obj.provider
+        read_only_fields = [
+            "uuid",
+            "last_checked_at",
+            "last_error",
+            "created_at",
+            "updated_at",
+        ]
+        extra_kwargs = {
+            "base_url": {"required": True, "allow_blank": False},
+            "username": {"required": True, "allow_blank": False},
+            "last_error": {
+                "help_text": "Why the last check failed; empty when it went through."
+            },
+        }
 
     def get_has_secret(self, obj) -> bool:
         return bool(obj.secret_encrypted)
 
-
-class ConnectionCreateSerializer(serializers.Serializer):
-    provider = serializers.CharField(max_length=50)
-    label = serializers.CharField(max_length=255)
-    base_url = serializers.URLField(max_length=2000)
-    username = serializers.CharField(max_length=255)
-    secret = serializers.CharField(max_length=1000, trim_whitespace=False)
-
-    def validate_provider(self, value):
-        provider = provider_registry.get(value)
-        if provider is None or not provider.is_available():
-            raise serializers.ValidationError(_("Unknown provider."))
-        if provider.auth != "credentials":
+    def validate_provider(self, slug):
+        if self.instance is not None:
+            if slug != self.instance.provider:
+                raise serializers.ValidationError(
+                    _("A connection keeps its provider; create another connection.")
+                )
+            return slug
+        if provider_registry.get(slug).auth != "credentials":
             raise serializers.ValidationError(
                 _(
                     "This provider is connected through its sign-in flow, not a password."
                 )
             )
-        return value
+        return slug
 
 
-class ConnectionUpdateSerializer(serializers.Serializer):
-    label = serializers.CharField(max_length=255, required=False)
-    base_url = serializers.URLField(max_length=2000, required=False)
-    username = serializers.CharField(max_length=255, required=False)
-    secret = serializers.CharField(
-        max_length=1000, required=False, trim_whitespace=False
-    )
-
-
-class LoginFlowCreateSerializer(serializers.Serializer):
-    provider = serializers.CharField(max_length=50)
-    label = serializers.CharField(max_length=255)
-    base_url = serializers.URLField(max_length=2000)
-
-    def validate_provider(self, value):
-        provider = provider_registry.get(value)
-        if provider is None or not provider.is_available():
-            raise serializers.ValidationError(_("Unknown provider."))
-        if not provider.login_flow:
-            raise serializers.ValidationError(
-                _("This provider has no sign-in flow: connect it with a password.")
-            )
-        return value
+class ConnectionSummarySerializer(ApiModelSerializer):
+    class Meta:
+        model = ImportConnection
+        fields = ["uuid", "name"]
 
 
 class LoginFlowSerializer(ApiModelSerializer):
+    provider = ProviderField()
     connection = ConnectionSerializer(
         read_only=True,
         allow_null=True,
@@ -95,7 +163,7 @@ class LoginFlowSerializer(ApiModelSerializer):
         fields = [
             "uuid",
             "provider",
-            "label",
+            "name",
             "base_url",
             "login_url",
             "status",
@@ -104,9 +172,25 @@ class LoginFlowSerializer(ApiModelSerializer):
             "expires_at",
             "created_at",
         ]
+        read_only_fields = [
+            "uuid",
+            "login_url",
+            "status",
+            "error",
+            "expires_at",
+            "created_at",
+        ]
         extra_kwargs = {
-            "login_url": {"help_text": "The page where the user approves Workspace."}
+            "name": {"help_text": "The name the connection will carry."},
+            "login_url": {"help_text": "The page where the user approves Workspace."},
         }
+
+    def validate_provider(self, slug):
+        if not provider_registry.get(slug).login_flow:
+            raise serializers.ValidationError(
+                _("This provider has no sign-in flow: connect it with a password.")
+            )
+        return slug
 
 
 class RemotePathField(serializers.CharField):
@@ -132,63 +216,162 @@ class RemotePathField(serializers.CharField):
         return "/" + "/".join(segments) if segments else "/"
 
 
-class BrowseQuerySerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(
-        choices=[KIND_FILES, KIND_CONTACTS], default=KIND_FILES
+class EntriesQuerySerializer(serializers.Serializer):
+    path = RemotePathField(help_text="The remote folder to list; its root by default.")
+
+
+class RemoteEntrySerializer(serializers.Serializer):
+    """A file or a folder of the remote tree."""
+
+    remote_id = serializers.CharField(
+        source="id", help_text="What `path` takes to list it, when it is a folder."
     )
-    path = RemotePathField()
+    name = serializers.CharField()
+    is_dir = serializers.BooleanField()
+    size = serializers.IntegerField(allow_null=True)
+    modified_at = InstantField(allow_null=True)
+    etag = serializers.CharField(allow_blank=True)
+    mime_type = serializers.CharField(allow_blank=True)
 
 
-class JobSerializer(serializers.ModelSerializer):
-    connection = serializers.UUIDField(source="connection_id")
-    connection_label = serializers.CharField(source="connection.label")
+class AddressBookSerializer(serializers.Serializer):
+    """An address book of the remote."""
+
+    remote_id = serializers.CharField(
+        source="id", help_text="What a job's contacts options name it by."
+    )
+    name = serializers.CharField()
+    description = serializers.CharField(allow_blank=True)
+
+
+class _PerTypeSerializer(serializers.Serializer):
+    """One field per type of data the server imports, named after the type
+    and read through the serializer its importer declares."""
+
+    declared_as = None
+
+    def get_fields(self):
+        return {
+            kind: getattr(importer_registry.get(kind), self.declared_as)(
+                required=False, allow_null=True
+            )
+            for kind in importer_registry.kinds()
+        }
+
+
+class JobOptionsSerializer(_PerTypeSerializer):
+    declared_as = "option_serializer"
+
+
+class JobStatsSerializer(_PerTypeSerializer):
+    declared_as = "stats_serializer"
+
+
+def own_connections(queryset, context):
+    return user_connections_qs(context["request"].user)
+
+
+class JobSerializer(ApiModelSerializer):
+    connection = SummaryField(
+        ConnectionSummarySerializer,
+        queryset=ImportConnection.objects.all(),
+        narrow=own_connections,
+    )
+    types = serializers.ListField(
+        source="kinds",
+        child=serializers.CharField(max_length=30),
+        allow_empty=False,
+        help_text="The types of data to import, among the ones its provider supplies.",
+    )
+    options = JobOptionsSerializer(
+        required=False,
+        help_text=(
+            "The settings of each type, read back as they were written. Null "
+            "for a type the job does not import."
+        ),
+    )
+    progress = serializers.SerializerMethodField(
+        help_text=(
+            "How far the job is, between 0 and 1. Null while it cannot be "
+            "known: before it starts and while it lists what there is to import."
+        )
+    )
+    stats = serializers.SerializerMethodField(
+        help_text="The counters of each type. Null for a type not started yet."
+    )
 
     class Meta:
         model = ImportJob
         fields = [
             "uuid",
-            "connection",
-            "connection_label",
-            "kinds",
-            "options",
             "status",
+            "progress",
+            "error",
+            "connection",
+            "types",
+            "options",
             "stats",
+            "cancel_requested_at",
+            "created_at",
+            "started_at",
+            "finished_at",
+        ]
+        read_only_fields = [
+            "uuid",
+            "status",
             "error",
             "cancel_requested_at",
             "created_at",
             "started_at",
             "finished_at",
         ]
+        # DRF derives a validator from the one-live-job-per-connection
+        # constraint and would answer 400. A connection already at work is a
+        # 409, which the constraint itself gives through the service.
+        validators = []
 
-
-class JobCreateSerializer(serializers.Serializer):
-    connection = serializers.UUIDField()
-    kinds = serializers.ListField(
-        child=serializers.CharField(max_length=30), allow_empty=False
+    @extend_schema_field(
+        serializers.FloatField(min_value=0, max_value=1, allow_null=True)
     )
-    options = serializers.DictField(required=False, default=dict)
+    def get_progress(self, job):
+        return progress_of(job)
+
+    @extend_schema_field(JobStatsSerializer)
+    def get_stats(self, job):
+        return JobStatsSerializer(stats_of(job)).data
+
+    def validate_options(self, options):
+        return {kind: chosen for kind, chosen in options.items() if chosen is not None}
 
 
-class JobItemSerializer(serializers.ModelSerializer):
+class JobItemSerializer(ApiModelSerializer):
+    type = serializers.CharField(source="kind")
+    target = serializers.UUIDField(
+        source="target_uuid",
+        allow_null=True,
+        help_text="The local object the entry became: a file, a contact.",
+    )
+    target_url = serializers.SerializerMethodField(
+        help_text="Where the API serves that object; null without one."
+    )
+
     class Meta:
         model = ImportJobItem
         fields = [
             "uuid",
-            "kind",
+            "type",
             "remote_id",
             "status",
-            "target_uuid",
+            "target",
+            "target_url",
             "error",
             "created_at",
         ]
+        read_only_fields = fields
 
-
-class PageQuerySerializer(serializers.Serializer):
-    limit = serializers.IntegerField(min_value=1, max_value=500, default=100)
-    offset = serializers.IntegerField(min_value=0, default=0)
-
-
-class JobItemsQuerySerializer(PageQuerySerializer):
-    status = serializers.ChoiceField(
-        choices=ImportJobItem.Status.choices, required=False
-    )
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_target_url(self, item):
+        importer = importer_registry.get(item.kind)
+        if item.target_uuid is None or importer is None:
+            return None
+        return importer.target_url(item.target_uuid)

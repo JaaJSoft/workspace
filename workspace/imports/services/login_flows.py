@@ -37,7 +37,7 @@ class LoginFlowUnsupported(ImportsError):
     pass
 
 
-def start_login_flow(owner, *, provider, label, base_url):
+def start_login_flow(owner, *, provider, name, base_url):
     """Open a flow on the remote and record it. Raises ``UnknownProvider``,
     ``LoginFlowUnsupported``, ``UnsafeUrl`` or ``ProviderError``; nothing is
     written in those cases."""
@@ -53,7 +53,7 @@ def start_login_flow(owner, *, provider, label, base_url):
     flow = ImportLoginFlow(
         owner=owner,
         provider=prov.slug,
-        label=label,
+        name=name,
         base_url=base_url,
         login_url=start.login_url,
         poll_endpoint=start.poll_endpoint,
@@ -111,7 +111,7 @@ def advance_login_flow(flow):
         connection = create_connection(
             flow.owner,
             provider=flow.provider,
-            label=flow.label,
+            name=flow.name,
             base_url=flow.base_url,
             username=grant.username,
             secret=grant.secret,

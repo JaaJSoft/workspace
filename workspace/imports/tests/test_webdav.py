@@ -84,7 +84,7 @@ def _connection(
     owner=None, base_url="https://cloud.example.org/remote.php/dav/files/alice"
 ):
     conn = ImportConnection(
-        owner=owner, provider="webdav", label="t", base_url=base_url, username="alice"
+        owner=owner, provider="webdav", name="t", base_url=base_url, username="alice"
     )
     conn.set_secret("pw")
     return conn
@@ -229,7 +229,7 @@ class RemoteAddressTests(TestCase):
         return create_connection(
             self.owner,
             provider="webdav",
-            label="t",
+            name="t",
             base_url=self.URL,
             username="alice",
             secret="pw",
@@ -342,7 +342,7 @@ class AgainstOurOwnServerTests(TestCase):
         self.conn = ImportConnection(
             owner=self.remote_user,
             provider="webdav",
-            label="bob",
+            name="bob",
             base_url="http://testserver/dav/My%20Files",
             username="bob",
         )

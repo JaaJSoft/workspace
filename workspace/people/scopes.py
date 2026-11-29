@@ -1,8 +1,7 @@
 """An address book named in one word: ``mine`` or ``group:<id>``.
 
-The form the People page keeps in its address and its menus, and the one an
-import from another cloud is configured with. The API names a book by its
-``group`` instead - a relation, null for one's own.
+The form the People page keeps in its address and its menus. The API names a
+book by its ``group`` instead - a relation, null for one's own.
 """
 
 from django.utils.translation import gettext as _

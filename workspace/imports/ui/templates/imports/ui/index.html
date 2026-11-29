@@ -23,7 +23,7 @@
   {{ open_wizard|json_script:"open-wizard-data" }}
   {{ highlight_job|json_script:"highlight-job-data" }}
   {{ groups|json_script:"groups-data" }}
-  {{ kinds|json_script:"import-kinds-data" }}
+  {{ types|json_script:"import-types-data" }}
   {{ job_statuses|json_script:"import-job-statuses-data" }}
   {{ conflict_policies|json_script:"import-conflict-policies-data" }}
 
@@ -87,9 +87,9 @@
                 <i data-lucide="server" class="w-5 h-5 text-module"></i>
               </div>
               <div class="min-w-0 flex-1">
-                <div class="font-medium truncate" x-text="conn.label"></div>
+                <div class="font-medium truncate" x-text="conn.name"></div>
                 <div class="text-xs text-base-content/60 truncate">
-                  <span x-text="conn.provider_name"></span> · <span x-text="conn.username"></span>
+                  <span x-text="conn.provider.name"></span> · <span x-text="conn.username"></span>
                 </div>
                 <div class="text-xs text-base-content/50 truncate" x-text="conn.base_url"></div>
               </div>
@@ -159,7 +159,7 @@
             <div class="flex items-start gap-3">
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2 flex-wrap">
-                  <span class="font-medium truncate" x-text="job.connection_label"></span>
+                  <span class="font-medium truncate" x-text="job.connection.name"></span>
                   <span
                     class="badge badge-sm"
                     :class="statusClass(job.status)"
@@ -265,7 +265,7 @@
             <label class="fieldset-legend"><span class="font-medium">{% translate "Name" %}</span></label>
             <input
               type="text"
-              x-model="connForm.label"
+              x-model="connForm.name"
               class="input input-sm w-full"
               placeholder="{% translate "e.g. My old Nextcloud" %}"
               :disabled="!!loginFlow"
@@ -395,9 +395,9 @@
                 @change="wizard.connection = conn"
               />
               <div class="min-w-0">
-                <div class="font-medium truncate" x-text="conn.label"></div>
+                <div class="font-medium truncate" x-text="conn.name"></div>
                 <div class="text-xs text-base-content/60 truncate">
-                  <span x-text="conn.provider_name"></span> · <span x-text="conn.base_url"></span>
+                  <span x-text="conn.provider.name"></span> · <span x-text="conn.base_url"></span>
                 </div>
               </div>
             </label>
@@ -411,19 +411,19 @@
           </button>
         </div>
 
-        <!-- Step 2: kinds -->
+        <!-- Step 2: types of data -->
         <div x-show="wizard.step === 2" class="space-y-2">
           <p class="text-sm text-base-content/60">{% translate "What should be brought over?" %}</p>
-          <template x-for="item in wizardKinds()" :key="item.kind">
+          <template x-for="item in wizardTypes()" :key="item.type">
             <label
               class="flex items-center gap-3 border rounded-lg p-3 cursor-pointer"
-              :class="wizard.kinds.includes(item.kind) ? 'border-module bg-module/10' : 'border-base-300'"
+              :class="wizard.types.includes(item.type) ? 'border-module bg-module/10' : 'border-base-300'"
             >
               <input
                 type="checkbox"
                 class="checkbox checkbox-sm checkbox-module"
-                :checked="wizard.kinds.includes(item.kind)"
-                @change="toggleKind(item.kind)"
+                :checked="wizard.types.includes(item.type)"
+                @change="toggleType(item.type)"
               />
               <div>
                 <div class="font-medium" x-text="item.name"></div>
@@ -438,7 +438,7 @@
 
         <!-- Step 3: options -->
         <div x-show="wizard.step === 3" class="space-y-6">
-          <div x-show="wizard.kinds.includes('files')" class="space-y-4">
+          <div x-show="wizard.types.includes('files')" class="space-y-4">
             <div
               class="text-xs font-semibold uppercase tracking-wide text-base-content/50"
             >
@@ -488,7 +488,7 @@
                   >
                     <i data-lucide="corner-left-up" class="w-4 h-4 text-base-content/50"></i> ..
                   </button>
-                  <template x-for="entry in browse.entries" :key="entry.id">
+                  <template x-for="entry in browse.entries" :key="entry.remote_id">
                     <button
                       type="button"
                       class="w-full text-left px-3 py-1.5 text-sm flex items-center gap-2"
@@ -559,7 +559,7 @@
             </label>
           </div>
 
-          <div x-show="wizard.kinds.includes('contacts')" class="space-y-2">
+          <div x-show="wizard.types.includes('contacts')" class="space-y-2">
             <div
               class="text-xs font-semibold uppercase tracking-wide text-base-content/50"
             >
@@ -576,7 +576,7 @@
               <template x-if="addressBooks.error">
                 <inline-alert type="error" class="m-2 text-xs"><span x-text="addressBooks.error"></span></inline-alert>
               </template>
-              <template x-for="book in wizard.options.contacts.books" :key="book.id">
+              <template x-for="book in wizard.options.contacts.books" :key="book.remote_id">
                 <div class="flex items-center gap-3 px-3 py-2">
                   <input
                     type="checkbox"
@@ -614,10 +614,10 @@
           <p class="text-sm">
             {% translate "From" context "remote connection" %} <span
               class="font-medium"
-              x-text="wizard.connection && wizard.connection.label"
+              x-text="wizard.connection && wizard.connection.name"
             ></span>
           </p>
-          <div x-show="wizard.kinds.includes('files')">
+          <div x-show="wizard.types.includes('files')">
             <div
               class="text-xs font-semibold uppercase tracking-wide text-base-content/50 mb-1"
             >
@@ -637,14 +637,14 @@
               </dd>
             </dl>
           </div>
-          <div x-show="wizard.kinds.includes('contacts')">
+          <div x-show="wizard.types.includes('contacts')">
             <div
               class="text-xs font-semibold uppercase tracking-wide text-base-content/50 mb-1"
             >
               {% translate "Contacts" %}
             </div>
             <ul class="text-sm space-y-0.5">
-              <template x-for="book in selectedBooks()" :key="book.id">
+              <template x-for="book in selectedBooks()" :key="book.remote_id">
                 <li>
                   <span class="font-medium" x-text="book.name"></span>
                   <span class="text-base-content/60">{% translate "into" context "address book import target" %}</span>
@@ -655,13 +655,13 @@
           </div>
           <p
             class="text-xs text-base-content/60"
-            x-show="wizard.kinds.includes('files')"
+            x-show="wizard.types.includes('files')"
           >
             {% translate "The import runs in the background: it first lists the remote folders and checks your storage quota, then copies. You can leave this page and you will be notified when it ends." %}
           </p>
           <p
             class="text-xs text-base-content/60"
-            x-show="!wizard.kinds.includes('files')"
+            x-show="!wizard.types.includes('files')"
           >
             {% translate "The import runs in the background. You can leave this page and you will be notified when it ends." %}
           </p>

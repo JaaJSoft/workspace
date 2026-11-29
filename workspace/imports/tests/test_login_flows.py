@@ -47,7 +47,7 @@ class LoginFlowServiceTests(TestCase):
     def _start(self, **overrides):
         kwargs = {
             "provider": "fake",
-            "label": "My cloud",
+            "name": "My cloud",
             "base_url": "https://cloud.example.org/",
         }
         kwargs.update(overrides)
@@ -125,7 +125,7 @@ class LoginFlowServiceTests(TestCase):
         connection = ImportConnection.objects.get()
         self.assertEqual(flow.connection, connection)
         self.assertEqual(connection.owner, self.user)
-        self.assertEqual(connection.label, "My cloud")
+        self.assertEqual(connection.name, "My cloud")
         self.assertEqual(connection.username, "alice@example.org")
         self.assertEqual(connection.get_secret(), APP_PASSWORD)
         self.assertEqual(connection.base_url, "https://cloud.example.org/dav")

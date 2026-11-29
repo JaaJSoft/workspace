@@ -24,9 +24,14 @@ urlpatterns = [
         name="imports-connection-test",
     ),
     path(
-        "api/v1/imports/connections/<uuid:uuid>/browse",
-        views.ConnectionBrowseView.as_view(),
-        name="imports-connection-browse",
+        "api/v1/imports/connections/<uuid:connection_uuid>/entries",
+        views.ConnectionEntriesView.as_view(),
+        name="imports-connection-entries",
+    ),
+    path(
+        "api/v1/imports/connections/<uuid:connection_uuid>/address-books",
+        views.ConnectionAddressBooksView.as_view(),
+        name="imports-connection-address-books",
     ),
     path(
         "api/v1/imports/login-flows",
@@ -45,7 +50,7 @@ urlpatterns = [
         name="imports-job-detail",
     ),
     path(
-        "api/v1/imports/jobs/<uuid:uuid>/items",
+        "api/v1/imports/jobs/<uuid:job_uuid>/items",
         views.JobItemsView.as_view(),
         name="imports-job-items",
     ),

@@ -31,7 +31,7 @@ class JobsTestCase(TestCase):
         self.conn = ImportConnection.objects.create(
             owner=self.user,
             provider="fake",
-            label="Cloud",
+            name="Cloud",
             base_url="https://x/dav",
             username="a",
         )
@@ -62,14 +62,16 @@ class CreateJobTests(JobsTestCase):
         )
 
     def test_rejects_empty_unknown_and_unsupported_kinds(self):
-        with self.assertRaises(svc.InvalidJob):
+        with self.assertRaises(svc.InvalidKinds):
             svc.create_job(self.user, self.conn, [])
-        with self.assertRaisesRegex(svc.InvalidJob, "This server cannot import photos"):
+        with self.assertRaisesRegex(
+            svc.InvalidKinds, "This server cannot import photos"
+        ):
             svc.create_job(self.user, self.conn, ["photos"])
         self.provider.kinds = frozenset({"files", "calendar"})
         try:
             with self.assertRaisesRegex(
-                svc.InvalidJob, "This server cannot import calendar"
+                svc.InvalidKinds, "This server cannot import calendar"
             ):
                 svc.create_job(self.user, self.conn, ["calendar"])
         finally:
@@ -313,7 +315,7 @@ class RunJobTests(JobsTestCase):
             kinds=["files", "contacts"],
             options={
                 "files": {},
-                "contacts": {"books": [{"id": "/contacts", "target": "mine"}]},
+                "contacts": {"books": [{"remote_id": "/contacts", "group": None}]},
             },
         )
         self.assertIs(svc.run_job(job.pk), Outcome.DONE)
@@ -418,7 +420,7 @@ class CancelRetryPurgeTests(JobsTestCase):
         job = ImportJob.objects.create(
             connection=self.conn, kinds=["files"], status=ImportJob.Status.COMPLETED
         )
-        with self.assertRaises(svc.InvalidJob):
+        with self.assertRaises(svc.JobStatusRefuses):
             svc.cancel_job(job)
 
     def test_retry_creates_a_new_job_with_the_same_settings(self):
@@ -445,7 +447,7 @@ class CancelRetryPurgeTests(JobsTestCase):
         done = ImportJob.objects.create(
             connection=self.conn, kinds=["files"], status=ImportJob.Status.COMPLETED
         )
-        with self.assertRaises(svc.InvalidJob):
+        with self.assertRaises(svc.JobStatusRefuses):
             svc.retry_job(done)
 
     @override_settings(IMPORTS_JOB_RETENTION_DAYS=30)
@@ -493,7 +495,7 @@ class CancelRetryPurgeTests(JobsTestCase):
         other_conn = ImportConnection.objects.create(
             owner=self.user,
             provider="fake",
-            label="Other",
+            name="Other",
             base_url="https://y/dav",
             username="b",
         )
@@ -523,7 +525,7 @@ class CancelRetryPurgeTests(JobsTestCase):
         other_conn = ImportConnection.objects.create(
             owner=self.user,
             provider="fake",
-            label="Other",
+            name="Other",
             base_url="https://y/dav",
             username="b",
         )
@@ -670,9 +672,7 @@ class EagerLoopBoundTests(JobsTestCase):
 class FailedJobCountTests(TestCase):
     def test_counts_jobs_that_failed_inside_the_window_only(self):
         user = get_user_model().objects.create_user(username="jobcount", password="pw")
-        conn = ImportConnection.objects.create(
-            owner=user, provider="webdav", label="NC"
-        )
+        conn = ImportConnection.objects.create(owner=user, provider="webdav", name="NC")
         ImportJob.objects.create(
             connection=conn,
             status=ImportJob.Status.FAILED,

@@ -14,7 +14,7 @@ class ImportsAdminTests(TestCase):
             username="root", email="root@example.com", password="pw"
         )
         cls.connection = ImportConnection.objects.create(
-            owner=cls.admin, provider="webdav", label="Nextcloud"
+            owner=cls.admin, provider="webdav", name="Nextcloud"
         )
         cls.job = ImportJob.objects.create(
             connection=cls.connection,

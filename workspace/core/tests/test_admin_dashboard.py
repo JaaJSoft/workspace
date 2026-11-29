@@ -123,7 +123,7 @@ class HealthCountTests(TestCase):
 
     def test_failed_import_jobs_window_is_on_the_failure_time(self):
         conn = ImportConnection.objects.create(
-            owner=self.user, provider="webdav", label="NC"
+            owner=self.user, provider="webdav", name="NC"
         )
         ImportJob.objects.create(
             connection=conn,

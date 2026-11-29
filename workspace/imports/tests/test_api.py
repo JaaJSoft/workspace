@@ -1,8 +1,10 @@
+import uuid
+
 from django.contrib.auth import get_user_model
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
-from workspace.imports.models import ImportConnection
+from workspace.imports.models import ImportConnection, ImportJob
 from workspace.imports.services import connections as svc
 
 from .fakes import fake_provider
@@ -13,29 +15,39 @@ BASE = "/api/v1/imports"
 
 
 @override_settings(IMPORTS_ALLOWED_HOSTS=["cloud.example.org"])
-class ConnectionsApiTests(APITestCase):
+class ImportsApiTestCase(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="alice", password="pw")
         self.other = User.objects.create_user(username="bob", password="pw")
         self.provider = fake_provider()
         self.client.force_authenticate(self.user)
 
-    def _create(self, **overrides):
-        payload = {
-            "provider": "fake",
-            "label": "My cloud",
-            "base_url": "https://cloud.example.org",
-            "username": "alice",
-            "secret": "good",
-        }
-        payload.update(overrides)
-        return self.client.post(f"{BASE}/connections", payload, format="json")
+    def connection(self, owner=None, name="mine"):
+        return svc.create_connection(
+            owner or self.user,
+            provider="fake",
+            name=name,
+            base_url="https://cloud.example.org",
+            username="a",
+            secret="good",
+        )
 
-    # providers
+    def assertAnswersLikeAbsent(self, method, hidden, absent, **kwargs):
+        """A row out of reach and one that does not exist: the same answer,
+        byte for byte."""
+        send = getattr(self.client, method)
+        answer, missing = send(hidden, **kwargs), send(absent, **kwargs)
+        self.assertEqual(
+            (answer.status_code, answer.content), (missing.status_code, missing.content)
+        )
+        return answer
 
+
+class ProvidersApiTests(ImportsApiTestCase):
     def test_providers_lists_available_ones(self):
         response = self.client.get(f"{BASE}/providers")
         self.assertEqual(response.status_code, 200)
+        self.assertNotIn("X-Has-More", response)
         slugs = {p["slug"] for p in response.json()}
         self.assertLessEqual({"webdav", "nextcloud", "fake"}, slugs)
         fake = next(p for p in response.json() if p["slug"] == "fake")
@@ -45,8 +57,8 @@ class ConnectionsApiTests(APITestCase):
                 "slug": "fake",
                 "name": "Fake cloud",
                 "auth": "credentials",
-                "login_flow": True,
-                "kinds": ["contacts", "files"],
+                "has_login_flow": True,
+                "types": ["contacts", "files"],
             },
         )
 
@@ -55,17 +67,52 @@ class ConnectionsApiTests(APITestCase):
         self.assertEqual(self.client.get(f"{BASE}/providers").status_code, 403)
         self.assertEqual(self.client.get(f"{BASE}/connections").status_code, 403)
 
+
+class ConnectionsApiTests(ImportsApiTestCase):
+    def _create(self, **overrides):
+        payload = {
+            "provider": "fake",
+            "name": "My cloud",
+            "base_url": "https://cloud.example.org",
+            "username": "alice",
+            "secret": "good",
+        }
+        payload.update(overrides)
+        return self.client.post(f"{BASE}/connections", payload, format="json")
+
     # create
 
     def test_create_returns_the_connection_without_its_secret(self):
         response = self._create()
         self.assertEqual(response.status_code, 201, response.content)
         data = response.json()
-        self.assertEqual(data["provider_name"], "Fake cloud")
-        self.assertEqual(data["base_url"], "https://cloud.example.org/dav")
-        self.assertTrue(data["has_secret"])
-        self.assertNotIn("secret", data)
-        self.assertEqual(data["capabilities"]["quota_used"], 42)
+        created = ImportConnection.objects.get()
+        self.assertEqual(
+            data,
+            {
+                "uuid": str(created.uuid),
+                "provider": {"slug": "fake", "name": "Fake cloud"},
+                "name": "My cloud",
+                "base_url": "https://cloud.example.org/dav",
+                "username": "alice",
+                "has_secret": True,
+                "capabilities": {
+                    "types": ["files"],
+                    "quota_used": 42,
+                    "quota_available": None,
+                    "server_version": "",
+                    "apps": [],
+                },
+                "last_checked_at": data["last_checked_at"],
+                "last_error": "",
+                "created_at": data["created_at"],
+                "updated_at": data["updated_at"],
+            },
+        )
+        self.assertTrue(data["created_at"].endswith("Z"))
+        self.assertEqual(
+            self.client.get(f"{BASE}/connections/{created.uuid}").json(), data
+        )
 
     def test_create_with_bad_credentials_is_a_400_with_the_remote_message(self):
         response = self._create(secret="wrong")
@@ -76,7 +123,7 @@ class ConnectionsApiTests(APITestCase):
     def test_create_with_unknown_provider_is_a_400(self):
         response = self._create(provider="dropbox")
         self.assertEqual(response.status_code, 400)
-        self.assertIn("provider", response.json())
+        self.assertEqual(list(response.json()), ["provider"])
 
     @override_settings(IMPORTS_ALLOWED_HOSTS=[])
     def test_create_with_unsafe_url_is_a_400(self):
@@ -87,173 +134,98 @@ class ConnectionsApiTests(APITestCase):
     def test_create_validates_the_payload(self):
         response = self._create(base_url="not a url", secret="")
         self.assertEqual(response.status_code, 400)
-        self.assertIn("base_url", response.json())
-        self.assertIn("secret", response.json())
+        self.assertEqual(sorted(response.json()), ["base_url", "secret"])
+
+    def test_create_needs_every_credential(self):
+        response = self.client.post(
+            f"{BASE}/connections", {"provider": "fake", "name": "x"}, format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(sorted(response.json()), ["base_url", "secret", "username"])
+        self.assertEqual(self.provider.test_calls, 0)
 
     # read / update / delete
 
-    def test_list_and_detail_are_owner_scoped(self):
-        mine = svc.create_connection(
-            self.user,
-            provider="fake",
-            label="mine",
-            base_url="https://cloud.example.org",
-            username="a",
-            secret="good",
-        )
-        theirs = svc.create_connection(
-            self.other,
-            provider="fake",
-            label="theirs",
-            base_url="https://cloud.example.org",
-            username="b",
-            secret="good",
-        )
+    def test_the_list_is_a_bare_array_of_ones_own_connections(self):
+        mine = self.connection()
+        self.connection(self.other, "theirs")
+        response = self.client.get(f"{BASE}/connections")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([c["uuid"] for c in response.json()], [str(mine.uuid)])
+        self.assertNotIn("X-Has-More", response)
 
-        listed = self.client.get(f"{BASE}/connections").json()
-        self.assertEqual([c["uuid"] for c in listed], [str(mine.uuid)])
-        self.assertEqual(
-            self.client.get(f"{BASE}/connections/{mine.uuid}").status_code, 200
-        )
-        self.assertEqual(
-            self.client.get(f"{BASE}/connections/{theirs.uuid}").status_code, 404
-        )
-        self.assertEqual(
-            self.client.delete(f"{BASE}/connections/{theirs.uuid}").status_code, 404
-        )
-        self.assertTrue(ImportConnection.objects.filter(pk=theirs.pk).exists())
+    def test_a_connection_of_someone_else_answers_like_one_that_does_not_exist(self):
+        theirs = self.connection(self.other, "theirs")
+        absent = uuid.uuid4()
+        for method, suffix, kwargs in (
+            ("get", "", {}),
+            ("patch", "", {"data": {"name": "Mine now"}, "format": "json"}),
+            ("delete", "", {}),
+            ("post", "/test", {}),
+            ("get", "/entries", {}),
+            ("get", "/address-books", {}),
+        ):
+            with self.subTest(method=method, suffix=suffix):
+                answer = self.assertAnswersLikeAbsent(
+                    method,
+                    f"{BASE}/connections/{theirs.uuid}{suffix}",
+                    f"{BASE}/connections/{absent}{suffix}",
+                    **kwargs,
+                )
+                self.assertEqual(answer.status_code, 404)
+                self.assertTrue(answer.content)
+        theirs.refresh_from_db()
+        self.assertEqual(theirs.name, "theirs")
+        self.assertEqual(self.provider.test_calls, 1)
 
-    def test_patch_label(self):
-        conn = svc.create_connection(
-            self.user,
-            provider="fake",
-            label="mine",
-            base_url="https://cloud.example.org",
-            username="a",
-            secret="good",
-        )
+    def test_patch_name_does_not_ask_the_remote(self):
+        conn = self.connection()
         response = self.client.patch(
-            f"{BASE}/connections/{conn.uuid}", {"label": "Renamed"}, format="json"
+            f"{BASE}/connections/{conn.uuid}", {"name": "Renamed"}, format="json"
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["label"], "Renamed")
+        self.assertEqual(response.json()["name"], "Renamed")
+        self.assertEqual(self.provider.test_calls, 1)
+
+    def test_put_is_not_offered(self):
+        conn = self.connection()
+        response = self.client.put(
+            f"{BASE}/connections/{conn.uuid}", {"name": "Renamed"}, format="json"
+        )
+        self.assertEqual(response.status_code, 405)
 
     def test_patch_rejected_secret_is_a_400(self):
-        conn = svc.create_connection(
-            self.user,
-            provider="fake",
-            label="mine",
-            base_url="https://cloud.example.org",
-            username="a",
-            secret="good",
-        )
+        conn = self.connection()
         response = self.client.patch(
             f"{BASE}/connections/{conn.uuid}", {"secret": "wrong"}, format="json"
         )
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["detail"], "bad secret")
+        self.assertEqual(response.json(), {"detail": "bad secret"})
+        conn.refresh_from_db()
+        self.assertEqual(conn.get_secret(), "good")
+
+    def test_a_connection_keeps_its_provider(self):
+        conn = self.connection()
+        response = self.client.patch(
+            f"{BASE}/connections/{conn.uuid}", {"provider": "webdav"}, format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["provider"])
+        # Naming the one it has changes nothing and is no error.
+        response = self.client.patch(
+            f"{BASE}/connections/{conn.uuid}", {"provider": "fake"}, format="json"
+        )
+        self.assertEqual(response.status_code, 200)
 
     def test_delete(self):
-        conn = svc.create_connection(
-            self.user,
-            provider="fake",
-            label="mine",
-            base_url="https://cloud.example.org",
-            username="a",
-            secret="good",
-        )
-        self.assertEqual(
-            self.client.delete(f"{BASE}/connections/{conn.uuid}").status_code, 204
-        )
+        conn = self.connection()
+        response = self.client.delete(f"{BASE}/connections/{conn.uuid}")
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.content, b"")
         self.assertFalse(ImportConnection.objects.exists())
 
-    # test / browse
-
-    def test_test_endpoint_reports_success_and_failure(self):
-        conn = svc.create_connection(
-            self.user,
-            provider="fake",
-            label="mine",
-            base_url="https://cloud.example.org",
-            username="a",
-            secret="good",
-        )
-        self.assertEqual(
-            self.client.post(f"{BASE}/connections/{conn.uuid}/test").status_code, 200
-        )
-        self.provider.valid_secret = "rotated"
-        response = self.client.post(f"{BASE}/connections/{conn.uuid}/test")
-        self.assertEqual(response.status_code, 400)
-        conn.refresh_from_db()
-        self.assertEqual(conn.last_error, "bad secret")
-
-    def test_browse_root_and_subfolder(self):
-        conn = svc.create_connection(
-            self.user,
-            provider="fake",
-            label="mine",
-            base_url="https://cloud.example.org",
-            username="a",
-            secret="good",
-        )
-        response = self.client.get(f"{BASE}/connections/{conn.uuid}/browse")
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
-        self.assertEqual(body["kind"], "files")
-        self.assertEqual(body["path"], "/")
-        self.assertEqual(
-            [e["name"] for e in body["entries"]], ["alpha", "Zeta", "A.txt", "b.txt"]
-        )
-        self.assertEqual(body["entries"][2]["size"], 1)
-
-        response = self.client.get(
-            f"{BASE}/connections/{conn.uuid}/browse", {"path": "/alpha"}
-        )
-        self.assertEqual(
-            [e["id"] for e in response.json()["entries"]], ["/alpha/deep.txt"]
-        )
-
-    def test_browse_unknown_kind_is_a_400(self):
-        conn = svc.create_connection(
-            self.user,
-            provider="fake",
-            label="mine",
-            base_url="https://cloud.example.org",
-            username="a",
-            secret="good",
-        )
-        response = self.client.get(
-            f"{BASE}/connections/{conn.uuid}/browse", {"kind": "photos"}
-        )
-        self.assertEqual(response.status_code, 400)
-
-    def test_browse_refuses_dot_segments(self):
-        conn = svc.create_connection(
-            self.user,
-            provider="fake",
-            label="mine",
-            base_url="https://cloud.example.org",
-            username="a",
-            secret="good",
-        )
-        response = self.client.get(
-            f"{BASE}/connections/{conn.uuid}/browse", {"path": "/alpha/../../ocs"}
-        )
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("path", response.json())
-        self.assertIsNone(self.provider.last_source)
-
     def test_delete_with_a_live_job_is_a_409(self):
-        from workspace.imports.models import ImportJob
-
-        conn = svc.create_connection(
-            self.user,
-            provider="fake",
-            label="mine",
-            base_url="https://cloud.example.org",
-            username="a",
-            secret="good",
-        )
+        conn = self.connection()
         ImportJob.objects.create(
             connection=conn, kinds=["files"], status=ImportJob.Status.PENDING
         )
@@ -262,24 +234,74 @@ class ConnectionsApiTests(APITestCase):
         self.assertIn("stop it", response.json()["detail"])
         self.assertTrue(ImportConnection.objects.filter(pk=conn.pk).exists())
 
-    def test_browse_contacts_lists_the_address_books(self):
-        conn = svc.create_connection(
-            self.user,
-            provider="fake",
-            label="mine",
-            base_url="https://cloud.example.org",
-            username="a",
-            secret="good",
+    # test
+
+    def test_a_check_answers_the_connection_whether_the_remote_agrees_or_not(self):
+        conn = self.connection()
+        response = self.client.post(f"{BASE}/connections/{conn.uuid}/test")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["last_error"], "")
+
+        self.provider.valid_secret = "rotated"
+        response = self.client.post(f"{BASE}/connections/{conn.uuid}/test")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["uuid"], str(conn.uuid))
+        self.assertEqual(response.json()["last_error"], "bad secret")
+        conn.refresh_from_db()
+        self.assertEqual(conn.last_error, "bad secret")
+
+    # the remote, listed
+
+    def test_entries_list_one_level_folders_first(self):
+        conn = self.connection()
+        response = self.client.get(f"{BASE}/connections/{conn.uuid}/entries")
+        self.assertEqual(response.status_code, 200)
+        entries = response.json()
+        self.assertEqual(
+            [e["name"] for e in entries], ["alpha", "Zeta", "A.txt", "b.txt"]
         )
+        self.assertEqual(
+            entries[2],
+            {
+                "remote_id": "/A.txt",
+                "name": "A.txt",
+                "is_dir": False,
+                "size": 1,
+                "modified_at": None,
+                "etag": "",
+                "mime_type": "",
+            },
+        )
+        self.assertNotIn("X-Has-More", response)
+
         response = self.client.get(
-            f"{BASE}/connections/{conn.uuid}/browse", {"kind": "contacts"}
+            f"{BASE}/connections/{conn.uuid}/entries", {"path": "alpha/"}
         )
+        self.assertEqual([e["remote_id"] for e in response.json()], ["/alpha/deep.txt"])
+
+    def test_entries_refuse_dot_segments(self):
+        conn = self.connection()
+        response = self.client.get(
+            f"{BASE}/connections/{conn.uuid}/entries", {"path": "/alpha/../../ocs"}
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["path"])
+        self.assertIsNone(self.provider.last_source)
+
+    def test_a_folder_the_remote_cannot_list_is_a_400_with_its_message(self):
+        conn = self.connection()
+        self.provider.fail_list = {"/alpha"}
+        response = self.client.get(
+            f"{BASE}/connections/{conn.uuid}/entries", {"path": "/alpha"}
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"detail": "cannot list /alpha"})
+
+    def test_address_books_are_a_bare_array(self):
+        conn = self.connection()
+        response = self.client.get(f"{BASE}/connections/{conn.uuid}/address-books")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             response.json(),
-            {
-                "kind": "contacts",
-                "path": "",
-                "entries": [{"id": "/contacts", "name": "Contacts", "description": ""}],
-            },
+            [{"remote_id": "/contacts", "name": "Contacts", "description": ""}],
         )

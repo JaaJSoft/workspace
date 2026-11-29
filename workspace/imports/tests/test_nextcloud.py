@@ -17,7 +17,7 @@ from workspace.imports.providers.webdav import WebDavProvider
 
 def _connection(base_url):
     conn = ImportConnection(
-        provider="nextcloud", label="nc", base_url=base_url, username="alice"
+        provider="nextcloud", name="nc", base_url=base_url, username="alice"
     )
     conn.set_secret("pw")
     return conn
@@ -446,7 +446,7 @@ def _addressbook_multistatus(*entries):
 class ContactSourceTests(SimpleTestCase):
     def test_nextcloud_offers_contacts_and_plain_webdav_does_not(self):
         self.assertEqual(
-            NextcloudProvider().describe()["kinds"], [KIND_CONTACTS, KIND_FILES]
+            NextcloudProvider.kinds, frozenset({KIND_CONTACTS, KIND_FILES})
         )
         self.assertNotIn(KIND_CONTACTS, WebDavProvider.kinds)
 

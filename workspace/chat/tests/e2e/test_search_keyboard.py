@@ -69,9 +69,11 @@ class SearchKeyboardScrollTests(PlaywrightTestCase):
         # The panel exists twice, one copy per breakpoint.
         search = self.page.locator("input[data-search-input]:visible")
         expect(search).to_be_focused()
-        with self.page.expect_response(lambda r: "/messages/search" in r.url) as resp:
+        with self.page.expect_response(
+            lambda r: "/messages?" in r.url and "q=" in r.url
+        ) as resp:
             search.fill("needle")
-        count = len(resp.value.json()["results"])
+        count = len(resp.value.json())
         self.assertGreaterEqual(count, 20)
         # The response lands before the component has stored the results.
         self.page.wait_for_function(

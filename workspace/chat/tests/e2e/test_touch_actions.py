@@ -126,7 +126,7 @@ class ChatTouchActionsTests(PlaywrightTestCase):
         ) as response:
             menu.get_by_role("button", name="Pin conversation", exact=True).tap()
 
-        self.assertEqual(response.value.status, 201)
+        self.assertEqual(response.value.status, 204)
         expect(menu).to_be_hidden()
         self.assertTrue(
             PinnedConversation.objects.filter(

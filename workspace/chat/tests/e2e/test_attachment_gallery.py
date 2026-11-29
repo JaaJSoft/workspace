@@ -43,7 +43,7 @@ class AttachmentGalleryTests(PlaywrightTestCase):
             f"/api/v1/chat/conversations/{self.conv.uuid}/messages",
             {
                 "body": "two pictures",
-                "files": [
+                "file": [
                     SimpleUploadedFile(name, PNG_1PX, content_type="image/png")
                     for name in ("one.png", "two.png")
                 ],
@@ -58,7 +58,7 @@ class AttachmentGalleryTests(PlaywrightTestCase):
             f"/api/v1/chat/conversations/{self.conv.uuid}/messages",
             {
                 "body": "unrelated",
-                "files": [
+                "file": [
                     SimpleUploadedFile("outside.png", PNG_1PX, content_type="image/png")
                 ],
             },

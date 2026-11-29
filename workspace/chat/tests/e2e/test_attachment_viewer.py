@@ -38,7 +38,7 @@ class ChatAttachmentViewerTests(PlaywrightTestCase):
             f"/api/v1/chat/conversations/{self.conv.uuid}/messages",
             {
                 "body": "a picture",
-                "files": [
+                "file": [
                     SimpleUploadedFile("photo.png", PNG_1PX, content_type="image/png")
                 ],
             },

@@ -136,7 +136,9 @@ class MessageShellRenderingTests(PlaywrightTestCase):
         bubble = self.page.locator(f"#msg-{media_msg.uuid}")
         # Single image: full preview from the API URL, stamped for the
         # viewer's prev/next navigation.
-        img = bubble.locator(f'img[src="/api/v1/chat/attachments/{image.uuid}"]')
+        img = bubble.locator(
+            f'img[src="/api/v1/chat/attachments/{image.uuid}/content"]'
+        )
         expect(img).to_be_attached()
         expect(
             bubble.locator(f'[data-attachment-uuid="{image.uuid}"]')

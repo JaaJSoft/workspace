@@ -190,3 +190,16 @@ test('a folded calendar adds no request to opening the journal', async () => {
   assert.equal(calendarRequests.length, 0);
   assert.deepEqual(app.selected, [TODAY + '.md']);
 });
+
+test('a note created from the journal header asks the month again, so its day is marked', async () => {
+  const { app, calendarRequests } = makeApp([page([TODAY], false), created('2026-11-20')], {
+    AppDialog: { prompt: () => Promise.resolve('2026-11-20') },
+  });
+  await app.openJournal();
+  const before = calendarRequests.length;
+
+  await app.createNote();
+
+  assert.equal(calendarRequests.length, before + 1);
+  assert.deepEqual(app.selected.slice(-1), ['2026-11-20.md']);
+});

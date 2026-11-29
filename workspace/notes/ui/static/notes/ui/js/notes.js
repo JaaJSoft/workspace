@@ -862,6 +862,8 @@ window.notesApp = function notesApp(config) {
             const note = await this._createMdFile(name, parentUuid);
             if (note) {
                 this.notes.unshift(note);
+                // A note named after a day is a mark the month on screen does not have yet.
+                if (this.activeView === 'journal') this.calLoadMonth();
                 await this.selectNote(note);
             }
         },

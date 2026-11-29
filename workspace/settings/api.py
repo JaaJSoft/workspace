@@ -96,6 +96,9 @@ SPECTACULAR_SETTINGS = {
         "NotificationPriorityEnum": "workspace.notifications.models.Notification.Priority",
         "TaskPriorityEnum": "workspace.projects.models.Task.Priority",
         "SprintStateEnum": "workspace.projects.models.Sprint.State",
+        "ConversationKindEnum": "workspace.chat.models.Conversation.Kind",
+        "ConversationRoleEnum": "workspace.chat.models.ConversationMember.Role",
+        "MessageKindEnum": "workspace.chat.models.Message.Kind",
     },
     "TAGS": [
         {

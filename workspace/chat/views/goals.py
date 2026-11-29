@@ -1,198 +1,132 @@
-import logging
-
-from django.utils.translation import gettext
-from drf_spectacular.utils import extend_schema
+from django.http import Http404
+from django.utils import timezone
+from django.utils.translation import gettext as _
+from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import status
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.generics import ListCreateAPIView, RetrieveUpdateDestroyAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
+from workspace.ai.models import AgentGoal
 from workspace.ai.services.agent_goals import close_goal, update_open_goal
+from workspace.common.exceptions import Conflict
 
-from ..serializers import AgentGoalCreateSerializer, AgentGoalSerializer
+from ..serializers import AgentGoalSerializer
 from ..services.bot_tasks import can_manage_bot_task
-from ..services.conversations import conversation_bot, get_active_membership
+from ..services.conversations import conversation_bot, user_conversation_ids
+from .context import ConversationMixin
 
-logger = logging.getLogger(__name__)
+OPEN = (AgentGoal.Status.ACTIVE, AgentGoal.Status.PAUSED)
+
+
+def _open_goals():
+    return AgentGoal.objects.filter(status__in=OPEN).select_related("bot", "created_by")
 
 
 @extend_schema(tags=["Chat - Conversations"])
-class AgentGoalListView(APIView):
-    permission_classes = [IsAuthenticated]
+@extend_schema_view(
+    get=extend_schema(
+        summary="List the goals the assistant of a conversation works on",
+        description="The open ones, the next to be checked first.",
+    ),
+    post=extend_schema(
+        summary="Give the assistant of a conversation a goal",
+        description=(
+            "It checks in on it by itself, from `next_check_at` on: five "
+            "minutes from now at the earliest, which is also the default."
+        ),
+    ),
+)
+class AgentGoalListView(ConversationMixin, ListCreateAPIView):
+    queryset = AgentGoal.objects.none()
+    serializer_class = AgentGoalSerializer
+    pagination_class = None
 
-    @extend_schema(summary="List open agent goals for a conversation")
-    def get(self, request, conversation_id):
-        from workspace.ai.models import AgentGoal
-
-        membership = get_active_membership(request.user, conversation_id)
-        if not membership:
-            return Response(
-                {"detail": gettext("Not a member of this conversation.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        goals = (
-            AgentGoal.objects.filter(
-                conversation_id=conversation_id,
-                status__in=[AgentGoal.Status.ACTIVE, AgentGoal.Status.PAUSED],
-            )
-            .select_related("bot")
-            .order_by("next_check_at")
+    def get_queryset(self):
+        return (
+            _open_goals()
+            .filter(conversation_id=self.conversation_uuid)
+            .order_by("next_check_at", "uuid")
         )
-        serializer = AgentGoalSerializer(goals, many=True, context={"request": request})
-        return Response(serializer.data)
 
-    @extend_schema(
-        summary="Create an agent goal for the conversation's bot",
-        request=AgentGoalCreateSerializer,
-        responses=AgentGoalSerializer,
-    )
-    def post(self, request, conversation_id):
-        from django.utils import timezone
-
-        from workspace.ai.models import AgentGoal
-
-        membership = get_active_membership(request.user, conversation_id)
-        if not membership:
-            return Response(
-                {"detail": gettext("Not a member of this conversation.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        bot_user = conversation_bot(conversation_id)
-        if bot_user is None:
-            return Response(
-                {"detail": gettext("This conversation has no AI bot.")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        serializer = AgentGoalCreateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-
-        active_count = AgentGoal.objects.filter(
-            conversation_id=conversation_id,
-            bot=bot_user,
+    def create(self, request, *args, **kwargs):
+        bot = conversation_bot(self.conversation_uuid)
+        if bot is None:
+            raise Conflict(_("This conversation has no AI bot."))
+        body = self.get_serializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = body.validated_data
+        active = AgentGoal.objects.filter(
+            conversation_id=self.conversation_uuid,
+            bot=bot,
             status=AgentGoal.Status.ACTIVE,
         ).count()
-        if active_count >= AgentGoal.MAX_ACTIVE_PER_CONVERSATION:
-            return Response(
-                {"detail": gettext("Too many active goals in this conversation.")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        goal_text = data["goal"].strip()
-        if not goal_text:
-            return Response(
-                {"detail": gettext("Goal is required.")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        title = (data.get("title") or "").strip() or goal_text[:200]
-
-        first_check = data.get("first_check_at") or (
+        if active >= AgentGoal.MAX_ACTIVE_PER_CONVERSATION:
+            raise Conflict(_("Too many active goals in this conversation."))
+        first_check = data.get("next_check_at") or (
             timezone.now() + AgentGoal.MIN_CHECK_INTERVAL
         )
         goal = AgentGoal.objects.create(
-            conversation_id=conversation_id,
-            bot=bot_user,
+            conversation_id=self.conversation_uuid,
+            bot=bot,
             created_by=request.user,
-            title=title[:200],
-            goal=goal_text,
+            title=((data.get("title") or "").strip() or data["goal"])[:200],
+            goal=data["goal"],
             success_criteria=(data.get("success_criteria") or "").strip(),
             constraints=(data.get("constraints") or "").strip(),
             reporting=(data.get("reporting") or "").strip(),
             deadline=data.get("deadline"),
             next_check_at=AgentGoal.clamp_next_check(first_check),
         )
-        return Response(
-            AgentGoalSerializer(goal, context={"request": request}).data,
-            status=status.HTTP_201_CREATED,
-        )
+        return Response(self.get_serializer(goal).data, status=status.HTTP_201_CREATED)
 
 
 @extend_schema(tags=["Chat - Conversations"])
-class AgentGoalDetailView(APIView):
+@extend_schema_view(
+    get=extend_schema(summary="Get a goal"),
+    patch=extend_schema(
+        summary="Change a goal, pause it or resume it",
+        description="The person who set it only.",
+    ),
+    delete=extend_schema(
+        summary="Stop a goal", description="The person who set it only."
+    ),
+)
+class AgentGoalDetailView(RetrieveUpdateDestroyAPIView):
     permission_classes = [IsAuthenticated]
+    queryset = AgentGoal.objects.none()
+    serializer_class = AgentGoalSerializer
+    lookup_field = "uuid"
+    http_method_names = ["get", "patch", "delete", "head", "options"]
 
-    def _get_goal(self, conversation_id, goal_id):
-        from workspace.ai.models import AgentGoal
-
-        return (
-            AgentGoal.objects.filter(
-                uuid=goal_id,
-                conversation_id=conversation_id,
-                status__in=[AgentGoal.Status.ACTIVE, AgentGoal.Status.PAUSED],
-            )
-            .select_related("bot")
-            .first()
+    def get_queryset(self):
+        return _open_goals().filter(
+            conversation_id__in=user_conversation_ids(self.request.user)
         )
 
-    @extend_schema(
-        summary="Update an agent goal (mission brief, notes, schedule, pause/resume)"
-    )
-    def patch(self, request, conversation_id, goal_id):
-        membership = get_active_membership(request.user, conversation_id)
-        if not membership:
-            return Response(
-                {"detail": gettext("Not a member of this conversation.")},
-                status=status.HTTP_403_FORBIDDEN,
+    def _own_goal(self):
+        goal = self.get_object()
+        if not can_manage_bot_task(self.request.user, goal):
+            raise PermissionDenied(
+                _("Only the person who set this goal can change it.")
             )
+        return goal
 
-        goal = self._get_goal(conversation_id, goal_id)
-        if not goal:
-            return Response(
-                {"detail": gettext("Agent goal not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-        if not can_manage_bot_task(request.user, goal):
-            return Response(
-                {"detail": gettext("Only the person who set this goal can change it.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        serializer = AgentGoalSerializer(
-            goal, data=request.data, partial=True, context={"request": request}
-        )
-        serializer.is_valid(raise_exception=True)
+    def update(self, request, *args, **kwargs):
+        goal = self._own_goal()
+        body = self.get_serializer(goal, data=request.data, partial=True)
+        body.is_valid(raise_exception=True)
         # Only the fields the request changed, and only while the goal is open:
         # the agent may have closed it, and the check-in worker moved
         # next_check_at, since the row was loaded.
-        if not update_open_goal(goal, serializer.validated_data):
-            return Response(
-                {"detail": gettext("Agent goal not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-        goal.refresh_from_db()
-        return Response(AgentGoalSerializer(goal, context={"request": request}).data)
+        if not update_open_goal(goal, body.validated_data):
+            raise Http404
+        return Response(self.get_serializer(self.get_object()).data)
 
-    @extend_schema(summary="Stop an agent goal (marks it abandoned)")
-    def delete(self, request, conversation_id, goal_id):
-        from workspace.ai.models import AgentGoal
-
-        membership = get_active_membership(request.user, conversation_id)
-        if not membership:
-            return Response(
-                {"detail": gettext("Not a member of this conversation.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        goal = self._get_goal(conversation_id, goal_id)
-        if not goal:
-            return Response(
-                {"detail": gettext("Agent goal not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-        if not can_manage_bot_task(request.user, goal):
-            return Response(
-                {"detail": gettext("Only the person who set this goal can change it.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if not close_goal(
-            goal, AgentGoal.Status.ABANDONED, goal.outcome or "Stopped by the user."
-        ):
-            return Response(
-                {"detail": gettext("Agent goal not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+    def destroy(self, request, *args, **kwargs):
+        goal = self._own_goal()
+        outcome = goal.outcome or "Stopped by the user."
+        if not close_goal(goal, AgentGoal.Status.ABANDONED, outcome):
+            raise Http404
         return Response(status=status.HTTP_204_NO_CONTENT)

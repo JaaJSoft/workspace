@@ -409,3 +409,51 @@ def get_unread_counts(user):
         total += count
 
     return {"total": total, "conversations": conversations}
+
+
+@transaction.atomic
+def start_conversation(user, others, title=""):
+    """Start a conversation between *user* and *others*: ``(conversation, created)``.
+
+    One other person is a direct message, found again when the two already
+    have one; a bot always gets a new one. Several make a group *user* is the
+    admin of.
+    """
+    from ..models import Conversation, ConversationMember
+
+    if len(others) == 1:
+        [other] = others
+        if not hasattr(other, "bot_profile"):
+            existing = Conversation.objects.filter(
+                kind=Conversation.Kind.DM, members__user=user
+            ).filter(members__user=other)
+            created = not existing.exists()
+            return get_or_create_dm(user, other), created
+        conversation = Conversation.objects.create(
+            kind=Conversation.Kind.DM, created_by=user
+        )
+        ConversationMember.objects.bulk_create(
+            [
+                ConversationMember(conversation=conversation, user=user),
+                ConversationMember(conversation=conversation, user=other),
+            ]
+        )
+        return conversation, True
+
+    members = [user, *(other for other in others if other.id != user.id)]
+    conversation = Conversation.objects.create(
+        kind=Conversation.Kind.GROUP,
+        title=title or default_group_title(members),
+        created_by=user,
+    )
+    ConversationMember.objects.bulk_create(
+        ConversationMember(
+            conversation=conversation,
+            user=member,
+            role=ConversationMember.Role.ADMIN
+            if member.id == user.id
+            else ConversationMember.Role.MEMBER,
+        )
+        for member in members
+    )
+    return conversation, True

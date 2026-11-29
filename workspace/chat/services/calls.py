@@ -402,23 +402,35 @@ def end_stale_calls():
     return ended
 
 
-def serialize_call_state(session):
+NO_CALL = {
+    "is_active": False,
+    "uuid": None,
+    "started_by": None,
+    "started_at": None,
+    "media_kind": None,
+    "participants": [],
+}
+
+
+def call_state(session):
+    """What the API answers about *session*, or about a conversation with no
+    call when it is None: the same keys either way."""
+    if session is None:
+        return dict(NO_CALL)
     presence = get_presence(session.uuid)
-    participants = []
-    for p in list_active_participants(session):
-        participants.append(
-            {
-                "user_id": p.user_id,
-                "display_name": p.user.get_full_name() or p.user.username,
-                "media_state": presence.get(str(p.user_id), dict(DEFAULT_MEDIA_STATE)),
-            }
-        )
     return {
-        "active": session.state == session.State.ACTIVE,
-        "session_id": str(session.uuid),
-        "conversation_id": str(session.conversation_id),
-        "started_by": session.started_by_id,
-        "started_at": session.started_at.isoformat(),
+        "is_active": session.state == session.State.ACTIVE,
+        "uuid": session.uuid,
+        "started_by": session.started_by,
+        "started_at": session.started_at,
         "media_kind": session.media_kind,
-        "participants": participants,
+        "participants": [
+            {
+                "user": participant.user,
+                "media_state": presence.get(
+                    str(participant.user_id), dict(DEFAULT_MEDIA_STATE)
+                ),
+            }
+            for participant in list_active_participants(session)
+        ],
     }

@@ -1,635 +1,471 @@
-import logging
-
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import OuterRef, Prefetch, Subquery
-from django.utils.translation import gettext, gettext_lazy
-from drf_spectacular.utils import extend_schema
-from rest_framework import serializers, status
+from django.db.models import Count, Max, Min
+from django.http import Http404
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
+from drf_spectacular.utils import extend_schema, extend_schema_view
+from rest_framework import status
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.generics import (
+    GenericAPIView,
+    ListCreateAPIView,
+    RetrieveUpdateAPIView,
+)
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from workspace.common.logging import scrub
+from workspace.common.exceptions import Conflict
 from workspace.common.mixins import CacheControlMixin
+from workspace.common.task_priority import INTERACTIVE_PRIORITY
+from workspace.common.views import LinkView, ReorderView
 from workspace.users.queries import nameable_groups
 
-from ..models import Conversation, ConversationMember, Message, PinnedConversation
+from ..filters import ConversationFilter
+from ..models import Conversation, ConversationMember, Message, Reaction
 from ..serializers import (
+    UNREAD_COUNTS_SCHEMA,
     ConversationCreateSerializer,
-    ConversationDetailSerializer,
-    ConversationListSerializer,
+    ConversationMemberSerializer,
+    ConversationSerializer,
+    ConversationStatsSerializer,
     ConversationUpdateSerializer,
-    NotificationLevelSerializer,
+    MemberAddSerializer,
+    MemberUpdateSerializer,
+    unknown,
+)
+from ..services import bot_replies, pins
+from ..services.conversation_rows import (
+    conversation_row,
+    listed_conversations,
+    with_reader_state,
 )
 from ..services.conversations import (
     active_members_queryset,
     can_add_users,
     can_join_group,
-    conversation_bot,
-    default_group_title,
     end_membership,
-    get_active_membership,
     get_conversation_role,
-    get_or_create_dm,
     get_unread_counts,
     is_bot_conversation,
     lock_conversation,
     set_member_role,
-    user_conversation_ids,
+    start_conversation,
 )
 from ..services.group_sync import create_group_conversation, is_group_linked
-from ..services.threads import mark_conversation_threads_read
+from ..services.members import add_member
+from ..services.notifications import notify_conversation_members
+from ..services.reading import mark_conversation_read
+from ..services.typing import set_typing
+from .context import ConversationMixin
 
 User = get_user_model()
-logger = logging.getLogger(__name__)
 
 BOTS_ONLY_IN_DIRECT_CONVERSATIONS = gettext_lazy(
     "Bots can only be in a direct conversation."
 )
-NOT_A_MEMBER = gettext_lazy("Not a member of this conversation.")
 GROUP_ADMINS_ONLY = gettext_lazy("Only group admins can do this.")
+FOLLOWS_ITS_GROUPS = gettext_lazy(
+    "Members of a group-linked conversation are managed through its groups."
+)
 
 
-def _trigger_bot_response(conversation_id, message, sender):
-    """If the conversation includes a bot, trigger an AI response."""
-    bot = conversation_bot(conversation_id, other_than=sender)
-    if bot:
-        # Dispatched rather than enqueued: the AITask exists from this point,
-        # so a stream that reconnects while the job still waits in the queue
-        # keeps showing the typing bubble the sender just raised.
-        try:
-            from workspace.ai.models import AITask
-            from workspace.ai.services.dispatch import dispatch
+def _people(request, ids, field):
+    """The active users *ids* name, for a caller who may bring each of them in.
 
-            dispatch(
-                owner=bot,
-                task_type=AITask.TaskType.CHAT,
-                input_data={
-                    "conversation_id": str(conversation_id),
-                    "message_id": str(message.uuid),
-                },
-            )
-        except Exception:
-            logger.exception(
-                "Failed to trigger bot response for conversation=%s",
-                scrub(conversation_id),
-            )
-
-
-@extend_schema(tags=["Chat - Conversations"])
-class ConversationListView(CacheControlMixin, APIView):
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(summary="List active conversations")
-    def get(self, request):
-        user = request.user
-
-        member_convos = user_conversation_ids(user)
-
-        conversations = (
-            Conversation.objects.filter(uuid__in=member_convos)
-            .prefetch_related(
-                Prefetch("members", queryset=active_members_queryset()),
-                "groups",
-            )
-            .order_by("-updated_at")
-        )
-
-        # Compute unread counts
-        unread_data = get_unread_counts(user)
-        unread_map = unread_data.get("conversations", {})
-
-        # Prefetch last message per conversation
-        last_msg_subquery = (
-            Message.objects.filter(
-                conversation=OuterRef("pk"),
-                deleted_at__isnull=True,
-            )
-            .order_by("-created_at")
-            .values("uuid")[:1]
-        )
-        conversations = conversations.annotate(
-            _last_msg_id=Subquery(last_msg_subquery),
-        )
-
-        # Fetch last messages in bulk
-        conv_list = list(conversations)
-        last_msg_ids = [c._last_msg_id for c in conv_list if c._last_msg_id]
-        last_msgs = {
-            m.uuid: m
-            for m in Message.objects.filter(uuid__in=last_msg_ids)
-            .select_related("author")
-            .prefetch_related("attachments")
-        }
-
-        # Build pin map
-        pin_map = {
-            str(p.conversation_id): p.position
-            for p in PinnedConversation.objects.filter(owner=user)
-        }
-
-        for c in conv_list:
-            c._last_message = last_msgs.get(c._last_msg_id)
-            c.unread_count = unread_map.get(str(c.uuid), 0)
-            pin_pos = pin_map.get(str(c.uuid))
-            c.is_pinned = pin_pos is not None
-            c.pin_position = pin_pos
-            # Read off the prefetched active members rather than querying:
-            # the requesting user is necessarily among them here.
-            own = next((m for m in c.members.all() if m.user_id == user.id), None)
-            if own:
-                c.notification_level = own.notification_level
-
-        serializer = ConversationListSerializer(
-            conv_list, many=True, context={"request": request}
-        )
-        return Response(serializer.data)
-
-    @extend_schema(
-        summary="Create a conversation",
-        request=ConversationCreateSerializer,
-    )
-    @transaction.atomic
-    def post(self, request):
-        serializer = ConversationCreateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        title = serializer.validated_data.get("title", "")
-
-        group_ids = serializer.validated_data.get("group_ids")
-        if group_ids:
-            groups_by_pk = {
-                g.pk: g for g in nameable_groups(request.user).filter(pk__in=group_ids)
-            }
-            if len(groups_by_pk) != len(set(group_ids)):
-                return Response(
-                    {"detail": gettext("One or more group IDs are invalid.")},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            # Preserve request order so the blank-title fallback (first group's
-            # name) matches the user's first-selected group, not DB pk order.
-            groups = [groups_by_pk[pk] for pk in dict.fromkeys(group_ids)]
-            conversation = create_group_conversation(request.user, groups, title)
-            conversation = (
-                Conversation.objects.filter(pk=conversation.pk)
-                .prefetch_related(
-                    "groups",
-                    Prefetch("members", queryset=active_members_queryset()),
-                )
-                .first()
-            )
-            return Response(
-                ConversationDetailSerializer(
-                    conversation, context={"request": request}
-                ).data,
-                status=status.HTTP_201_CREATED,
-            )
-
-        member_ids = serializer.validated_data.get("member_ids")
-
-        # Validate that all member_ids exist and are active
-        users = User.objects.filter(id__in=member_ids, is_active=True).select_related(
-            "bot_profile"
-        )
-        if users.count() != len(member_ids):
-            return Response(
-                {"detail": gettext("One or more user IDs are invalid.")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if len(member_ids) > 1 and not can_join_group(users):
-            return Response(
-                {"detail": BOTS_ONLY_IN_DIRECT_CONVERSATIONS},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if not can_add_users(request.user, users):
-            return Response(
-                {"detail": gettext("You do not have access to this bot.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        # `created_members` is populated on the fresh-creation paths so the
-        # response can serialize without a post-INSERT refetch. On the
-        # get_or_create_dm path we may be returning a pre-existing DM whose
-        # live member state we don't hold in memory - keep the refetch there.
-        created_members = None
-
-        if len(member_ids) == 1:
-            other_user = users.first()
-            if other_user.id == request.user.id:
-                return Response(
-                    {"detail": gettext("Cannot create a DM with yourself.")},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if hasattr(other_user, "bot_profile"):
-                conversation = Conversation.objects.create(
-                    kind=Conversation.Kind.DM,
-                    created_by=request.user,
-                )
-                created_members = [
-                    ConversationMember(conversation=conversation, user=request.user),
-                    ConversationMember(conversation=conversation, user=other_user),
-                ]
-                ConversationMember.objects.bulk_create(created_members)
-            else:
-                conversation = get_or_create_dm(request.user, other_user)
-        else:
-            members = [request.user] + [u for u in users if u.id != request.user.id]
-            conversation = Conversation.objects.create(
-                kind=Conversation.Kind.GROUP,
-                title=title or default_group_title(members),
-                created_by=request.user,
-            )
-            created_members = [
-                ConversationMember(
-                    conversation=conversation,
-                    user=u,
-                    role=ConversationMember.Role.ADMIN
-                    if u.id == request.user.id
-                    else ConversationMember.Role.MEMBER,
-                )
-                for u in members
-            ]
-            ConversationMember.objects.bulk_create(created_members)
-
-        if created_members is not None:
-            conversation._prefetched_objects_cache = {
-                "members": created_members,
-                "groups": [],
-            }
-        else:
-            conversation = (
-                Conversation.objects.filter(pk=conversation.pk)
-                .prefetch_related(
-                    Prefetch("members", queryset=active_members_queryset()),
-                    "groups",
-                )
-                .first()
-            )
-        return Response(
-            ConversationDetailSerializer(
-                conversation, context={"request": request}
-            ).data,
-            status=status.HTTP_201_CREATED,
-        )
-
-
-@extend_schema(tags=["Chat - Conversations"])
-class ConversationDetailView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(summary="Get conversation detail")
-    def get(self, request, conversation_id):
-        membership = get_active_membership(request.user, conversation_id)
-        if not membership:
-            return Response(
-                {"detail": gettext("Not a member of this conversation.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        conversation = (
-            Conversation.objects.filter(pk=conversation_id)
-            .prefetch_related(
-                Prefetch("members", queryset=active_members_queryset()),
-                "groups",
-            )
-            .first()
-        )
-        conversation.notification_level = membership.notification_level
-        return Response(
-            ConversationDetailSerializer(
-                conversation, context={"request": request}
-            ).data
-        )
-
-    @extend_schema(
-        summary="Update conversation details",
-        request=ConversationUpdateSerializer,
-    )
-    def patch(self, request, conversation_id):
-        role = get_conversation_role(request.user, conversation_id)
-        if role is None:
-            return Response(
-                {"detail": NOT_A_MEMBER},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        conversation = Conversation.objects.get(pk=conversation_id)
-        if (
-            conversation.kind == Conversation.Kind.GROUP
-            and role != ConversationMember.Role.ADMIN
-        ):
-            return Response(
-                {"detail": GROUP_ADMINS_ONLY},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-        ser = ConversationUpdateSerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
-        changes = ser.validated_data
-
-        # A title belongs to groups and bot conversations; a description to all.
-        if "title" in changes:
-            if conversation.kind != Conversation.Kind.GROUP and not is_bot_conversation(
-                conversation.pk
-            ):
-                return Response(
-                    {"detail": gettext("Only group conversations can be renamed.")},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-        for field, value in changes.items():
-            setattr(conversation, field, value)
-        conversation.save(update_fields=list(changes))
-        return Response(
-            {
-                "uuid": str(conversation.uuid),
-                "title": conversation.title,
-                "description": conversation.description,
-            }
-        )
-
-    @extend_schema(summary="Leave conversation")
-    def delete(self, request, conversation_id):
-        membership = get_active_membership(request.user, conversation_id)
-        if not membership:
-            return Response(
-                {"detail": gettext("Not a member of this conversation.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if is_group_linked(conversation_id):
-            return Response(
-                {
-                    "detail": gettext(
-                        "Membership of a group-linked conversation follows its groups."
-                    )
-                },
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        end_membership(membership)
-        return Response(status=status.HTTP_204_NO_CONTENT)
-
-
-class MemberAddSerializer(serializers.Serializer):
-    user_ids = serializers.ListField(
-        child=serializers.IntegerField(),
-        min_length=1,
-    )
-
-
-@extend_schema(tags=["Chat - Conversations"])
-class ConversationMembersView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(
-        summary="Add members to a group conversation",
-        request=MemberAddSerializer,
-    )
-    @transaction.atomic
-    def post(self, request, conversation_id):
-        role = get_conversation_role(request.user, conversation_id)
-        if role is None:
-            return Response(
-                {"detail": NOT_A_MEMBER},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        conversation = Conversation.objects.get(pk=conversation_id)
-        if conversation.kind != Conversation.Kind.GROUP:
-            return Response(
-                {"detail": gettext("Can only add members to group conversations.")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if role != ConversationMember.Role.ADMIN:
-            return Response(
-                {"detail": GROUP_ADMINS_ONLY},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if is_group_linked(conversation.pk):
-            return Response(
-                {
-                    "detail": gettext(
-                        "Members of a group-linked conversation are managed through its groups."
-                    )
-                },
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        ser = MemberAddSerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
-        user_ids = ser.validated_data["user_ids"]
-
-        users = User.objects.filter(id__in=user_ids, is_active=True).select_related(
-            "bot_profile"
-        )
-        if users.count() != len(user_ids):
-            return Response(
-                {"detail": gettext("One or more user IDs are invalid.")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if not can_join_group(users):
-            return Response(
-                {"detail": BOTS_ONLY_IN_DIRECT_CONVERSATIONS},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if not can_add_users(request.user, users):
-            return Response(
-                {"detail": gettext("You do not have access to this bot.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        # Batch-fetch existing memberships (1 query instead of N)
-        existing_members = {
-            m.user_id: m
-            for m in ConversationMember.objects.filter(
-                conversation=conversation,
-                user__in=users,
-            )
-        }
-
-        added = []
-        to_create = []
-        rejoined_ids = []
-        for u in users:
-            existing = existing_members.get(u.id)
-            if existing:
-                if existing.left_at is not None:
-                    existing.left_at = None
-                    existing.unread_count = 0
-                    existing.role = ConversationMember.Role.MEMBER
-                    existing.save(update_fields=["left_at", "unread_count", "role"])
-                    rejoined_ids.append(u.id)
-                    added.append(u.id)
-                # Already active member - skip silently
-            else:
-                to_create.append(ConversationMember(conversation=conversation, user=u))
-                added.append(u.id)
-
-        if to_create:
-            ConversationMember.objects.bulk_create(to_create)
-
-        if rejoined_ids:
-            # The badge restarts at zero, so the thread counters it used to
-            # contain must restart with it.
-            mark_conversation_threads_read(rejoined_ids, conversation.pk)
-
-        # Refetch conversation with members
-        conversation = (
-            Conversation.objects.filter(pk=conversation.pk)
-            .prefetch_related(
-                Prefetch("members", queryset=active_members_queryset()),
-                "groups",
-            )
-            .first()
-        )
-        return Response(
-            ConversationDetailSerializer(
-                conversation, context={"request": request}
-            ).data,
-            status=status.HTTP_200_OK,
-        )
-
-
-@extend_schema(tags=["Chat - Conversations"])
-class ConversationNotificationLevelView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(
-        summary="Set your notification level for a conversation",
-        request=NotificationLevelSerializer,
-    )
-    def put(self, request, conversation_id):
-        membership = get_active_membership(request.user, conversation_id)
-        if not membership:
-            return Response(
-                {"detail": gettext("Not a member of this conversation.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        ser = NotificationLevelSerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
-        level = ser.validated_data["level"]
-
-        if membership.notification_level != level:
-            membership.notification_level = level
-            membership.save(update_fields=["notification_level"])
-        return Response({"notification_level": level})
-
-
-class MemberRoleSerializer(serializers.Serializer):
-    role = serializers.ChoiceField(choices=ConversationMember.Role.choices)
-
-
-def _group_admin_refusal(user, conversation_id):
-    """The response refusing *user* a group-management action, or None.
-
-    Re-checks the role under ``lock_conversation`` once the cheap checks pass,
-    so an admin demoted or removed meanwhile cannot act; the caller must be
-    inside a transaction for the lock to hold.
+    One id naming nobody, or a bot the caller may not use, refuses the field
+    in the words an unknown id gets.
     """
-    role = get_conversation_role(user, conversation_id)
-    if role is None:
-        return Response({"detail": NOT_A_MEMBER}, status=status.HTTP_403_FORBIDDEN)
-    if not Conversation.objects.filter(
-        pk=conversation_id, kind=Conversation.Kind.GROUP
-    ).exists():
-        return Response(
-            {"detail": gettext("Only group conversations have admins.")},
-            status=status.HTTP_400_BAD_REQUEST,
+    users = {
+        user.pk: user
+        for user in User.objects.filter(pk__in=ids, is_active=True).select_related(
+            "bot_profile"
         )
-    if role != ConversationMember.Role.ADMIN:
-        return Response({"detail": GROUP_ADMINS_ONLY}, status=status.HTTP_403_FORBIDDEN)
-    lock_conversation(conversation_id)
-    if get_conversation_role(user, conversation_id) != ConversationMember.Role.ADMIN:
-        return Response({"detail": GROUP_ADMINS_ONLY}, status=status.HTTP_403_FORBIDDEN)
-    return None
-
-
-def _active_member(conversation_id, user_id):
-    return ConversationMember.objects.filter(
-        conversation_id=conversation_id,
-        user_id=user_id,
-        left_at__isnull=True,
-    ).first()
+    }
+    for user_id in ids:
+        user = users.get(user_id)
+        if user is None or not can_add_users(request.user, [user]):
+            raise ValidationError({field: [unknown(user_id).detail[0]]})
+    return [users[user_id] for user_id in dict.fromkeys(ids)]
 
 
 @extend_schema(tags=["Chat - Conversations"])
-class ConversationMemberDetailView(APIView):
+@extend_schema_view(
+    get=extend_schema(
+        summary="List the conversations the caller is in",
+        description="Most recently active first.",
+    ),
+    post=extend_schema(
+        summary="Start a conversation",
+        description=(
+            "One member is a direct message: the one the two people already "
+            "have is answered with 200 instead of a new one. Several members "
+            "make a group, and `groups` a conversation whose members follow "
+            "those groups."
+        ),
+        request=ConversationCreateSerializer,
+        responses={201: ConversationSerializer, 200: ConversationSerializer},
+    ),
+)
+class ConversationListView(CacheControlMixin, ListCreateAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = Conversation.objects.none()
+    serializer_class = ConversationSerializer
+    filterset_class = ConversationFilter
+
+    def get_queryset(self):
+        return listed_conversations(self.request.user)
+
+    def paginate_queryset(self, queryset):
+        return with_reader_state(self.request.user, super().paginate_queryset(queryset))
+
+    def create(self, request, *args, **kwargs):
+        body = ConversationCreateSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        title = body.validated_data["title"].strip()
+        created = True
+        with transaction.atomic():
+            if body.validated_data.get("groups"):
+                conversation = self._follow_groups(body.validated_data["groups"], title)
+            else:
+                conversation, created = self._between(
+                    body.validated_data["members"], title
+                )
+        row = conversation_row(request.user, conversation.pk)
+        return Response(
+            self.get_serializer(row).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+    def _follow_groups(self, ids, title):
+        groups = {
+            g.pk: g for g in nameable_groups(self.request.user).filter(pk__in=ids)
+        }
+        for group_id in ids:
+            if group_id not in groups:
+                raise ValidationError({"groups": [unknown(group_id).detail[0]]})
+        # In the order asked: a blank title falls back on the first group's name.
+        ordered = [groups[group_id] for group_id in dict.fromkeys(ids)]
+        return create_group_conversation(self.request.user, ordered, title)
+
+    def _between(self, ids, title):
+        others = _people(self.request, ids, "members")
+        if len(others) > 1 and not can_join_group(others):
+            raise ValidationError({"members": [BOTS_ONLY_IN_DIRECT_CONVERSATIONS]})
+        if len(others) == 1 and others[0].id == self.request.user.id:
+            raise ValidationError(
+                {"members": [_("A direct message needs someone else.")]}
+            )
+        return start_conversation(self.request.user, others, title)
+
+
+@extend_schema(tags=["Chat - Conversations"])
+@extend_schema_view(
+    get=extend_schema(summary="Get a conversation"),
+    patch=extend_schema(
+        summary="Rename or describe a conversation",
+        description="In a group, admins only. A direct message has no title.",
+        request=ConversationUpdateSerializer,
+        responses=ConversationSerializer,
+    ),
+)
+class ConversationDetailView(ConversationMixin, RetrieveUpdateAPIView):
+    queryset = Conversation.objects.none()
+    serializer_class = ConversationSerializer
+    http_method_names = ["get", "patch", "head", "options"]
+
+    def get_object(self):
+        row = conversation_row(self.request.user, self.conversation_uuid)
+        if row is None:
+            raise Http404
+        return row
+
+    def update(self, request, *args, **kwargs):
+        conversation = self.get_object()
+        is_group = conversation.kind == Conversation.Kind.GROUP
+        if is_group and self.membership.role != ConversationMember.Role.ADMIN:
+            raise PermissionDenied(GROUP_ADMINS_ONLY)
+        body = ConversationUpdateSerializer(data=request.data, partial=True)
+        body.is_valid(raise_exception=True)
+        changes = body.validated_data
+        # A title belongs to groups and bot conversations; a description to all.
+        if "title" in changes and not is_group:
+            if not is_bot_conversation(conversation.pk):
+                raise ValidationError(
+                    {"title": [_("Only group conversations can be renamed.")]}
+                )
+        if changes:
+            for field, value in changes.items():
+                setattr(conversation, field, value)
+            conversation.save(update_fields=list(changes))
+        return Response(self.get_serializer(self.get_object()).data)
+
+
+@extend_schema(tags=["Chat - Conversations"])
+class ConversationStatsView(ConversationMixin, APIView):
+    @extend_schema(
+        summary="Count the messages of a conversation",
+        responses=ConversationStatsSerializer,
+    )
+    def get(self, request, conversation_uuid):
+        messages = Message.objects.filter(
+            conversation_id=conversation_uuid, deleted_at__isnull=True
+        )
+        stats = messages.aggregate(
+            message_count=Count("uuid"),
+            first_message_at=Min("created_at"),
+            last_message_at=Max("created_at"),
+        )
+        per_author = dict(
+            messages.values_list("author_id").annotate(count=Count("uuid"))
+        )
+        authors = User.objects.in_bulk(per_author)
+        stats["reaction_count"] = Reaction.objects.filter(
+            message__conversation_id=conversation_uuid,
+            message__deleted_at__isnull=True,
+        ).count()
+        stats["messages_per_member"] = sorted(
+            (
+                {"user": authors[author_id], "count": count}
+                for author_id, count in per_author.items()
+            ),
+            key=lambda row: (-row["count"], row["user"].username),
+        )
+        return Response(ConversationStatsSerializer(stats).data)
+
+
+@extend_schema(tags=["Chat - Conversations"])
+@extend_schema_view(
+    get=extend_schema(summary="List the members of a conversation"),
+    post=extend_schema(
+        summary="Bring someone into a group",
+        description=(
+            "Group admins only. Answers 200 with the membership of someone "
+            "who was already in."
+        ),
+        request=MemberAddSerializer,
+        responses={
+            201: ConversationMemberSerializer,
+            200: ConversationMemberSerializer,
+        },
+    ),
+)
+class MemberListView(ConversationMixin, ListCreateAPIView):
+    queryset = ConversationMember.objects.none()
+    serializer_class = ConversationMemberSerializer
+
+    def get_queryset(self):
+        return active_members_queryset().filter(conversation_id=self.conversation_uuid)
+
+    def create(self, request, *args, **kwargs):
+        conversation = Conversation.objects.get(pk=self.conversation_uuid)
+        if conversation.kind != Conversation.Kind.GROUP:
+            raise Conflict(_("Can only add members to group conversations."))
+        if self.membership.role != ConversationMember.Role.ADMIN:
+            raise PermissionDenied(GROUP_ADMINS_ONLY)
+        if is_group_linked(conversation.pk):
+            raise PermissionDenied(FOLLOWS_ITS_GROUPS)
+        body = MemberAddSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        user = body.validated_data["user"]
+        if not can_add_users(request.user, [user]):
+            raise ValidationError({"user": [unknown(user.pk).detail[0]]})
+        if not can_join_group([user]):
+            raise ValidationError({"user": [BOTS_ONLY_IN_DIRECT_CONVERSATIONS]})
+        member, added = add_member(conversation, user)
+        return Response(
+            self.get_serializer(self.get_queryset().get(pk=member.pk)).data,
+            status=status.HTTP_201_CREATED if added else status.HTTP_200_OK,
+        )
+
+
+@extend_schema(tags=["Chat - Conversations"])
+class MemberDetailView(ConversationMixin, GenericAPIView):
+    queryset = ConversationMember.objects.none()
+    serializer_class = ConversationMemberSerializer
+
+    def _member(self, user_id):
+        member = (
+            active_members_queryset()
+            .filter(conversation_id=self.conversation_uuid, user_id=user_id)
+            .first()
+        )
+        if member is None:
+            raise Http404
+        return member
+
+    def _require_group_admin(self):
+        """Refuse a caller who is not an admin of this group.
+
+        Checked again under ``lock_conversation``, so an admin demoted or
+        removed meanwhile cannot act; the caller holds a transaction.
+        """
+        is_group = Conversation.objects.filter(
+            pk=self.conversation_uuid, kind=Conversation.Kind.GROUP
+        ).exists()
+        if not is_group:
+            raise Conflict(_("Only group conversations have admins."))
+        lock_conversation(self.conversation_uuid)
+        role = get_conversation_role(self.request.user, self.conversation_uuid)
+        if role != ConversationMember.Role.ADMIN:
+            raise PermissionDenied(GROUP_ADMINS_ONLY)
+
+    @extend_schema(
+        summary="Change a member's role, or one's own notification level",
+        description=(
+            "`role` is for group admins. `notification_level` is each "
+            "member's own: it is written on one's own membership only."
+        ),
+        request=MemberUpdateSerializer,
+        responses=ConversationMemberSerializer,
+    )
+    @transaction.atomic
+    def patch(self, request, conversation_uuid, user_id):
+        body = MemberUpdateSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        changes = body.validated_data
+        if "role" in changes:
+            self._require_group_admin()
+        member = self._member(user_id)
+        if "notification_level" in changes:
+            if member.user_id != request.user.id:
+                raise PermissionDenied(
+                    _("A notification level is set on one's own membership.")
+                )
+            member.notification_level = changes["notification_level"]
+            member.save(update_fields=["notification_level"])
+        if "role" in changes and not set_member_role(member, changes["role"]):
+            raise Conflict(_("A group needs at least one admin."))
+        return Response(self.get_serializer(self._member(user_id)).data)
+
+    @extend_schema(
+        summary="Leave a conversation, or remove someone from a group",
+        description=(
+            "Anyone removes themself. Removing someone else is for group admins."
+        ),
+        responses={204: None},
+    )
+    @transaction.atomic
+    def delete(self, request, conversation_uuid, user_id):
+        leaving = user_id == request.user.id
+        if not leaving:
+            self._require_group_admin()
+        if is_group_linked(conversation_uuid):
+            raise PermissionDenied(FOLLOWS_ITS_GROUPS)
+        end_membership(self._member(user_id))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema(tags=["Chat - Conversations"])
+class ConversationReadView(ConversationMixin, APIView):
+    @extend_schema(
+        summary="Mark a conversation as read", request=None, responses={204: None}
+    )
+    def post(self, request, uuid):
+        mark_conversation_read(self.membership)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema(tags=["Chat - Conversations"])
+class TypingIndicatorView(ConversationMixin, APIView):
+    @extend_schema(
+        summary="Tell the others one is typing", request=None, responses={204: None}
+    )
+    def post(self, request, uuid):
+        set_typing(
+            uuid, request.user.id, request.user.get_full_name() or request.user.username
+        )
+        notify_conversation_members(
+            Conversation(pk=uuid), exclude_user=request.user, dirty=False
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema(tags=["Chat - Conversations"])
+class UnreadCountsView(APIView):
     permission_classes = [IsAuthenticated]
 
     @extend_schema(
-        summary="Make a group member an admin or a member (admins only)",
-        request=MemberRoleSerializer,
+        summary="Count the caller's unread messages",
+        responses={200: UNREAD_COUNTS_SCHEMA},
     )
-    @transaction.atomic
-    def patch(self, request, conversation_id, user_id):
-        refusal = _group_admin_refusal(request.user, conversation_id)
-        if refusal:
-            return refusal
+    def get(self, request):
+        return Response(get_unread_counts(request.user))
 
-        ser = MemberRoleSerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
 
-        target_membership = _active_member(conversation_id, user_id)
-        if not target_membership:
-            return Response(
-                {"detail": gettext("User is not an active member.")},
-                status=status.HTTP_404_NOT_FOUND,
+@extend_schema(tags=["Chat - Conversations"])
+@extend_schema_view(
+    put=extend_schema(summary="Pin a conversation, for oneself"),
+    delete=extend_schema(summary="Unpin a conversation"),
+)
+class ConversationPinView(ConversationMixin, LinkView):
+    queryset = Conversation.objects.none()
+
+    def get_object(self):
+        return self.conversation_uuid
+
+    def perform_link(self, conversation_uuid, data):
+        pins.pin_conversation(self.request.user, conversation_uuid)
+
+    def perform_unlink(self, conversation_uuid):
+        pins.unpin_conversation(self.request.user, conversation_uuid)
+
+
+@extend_schema(tags=["Chat - Conversations"])
+@extend_schema_view(
+    post=extend_schema(
+        summary="Reorder the caller's pinned conversations",
+        description="Every pinned conversation, in the order to keep them.",
+    )
+)
+class ConversationReorderView(ReorderView):
+    permission_classes = [IsAuthenticated]
+    queryset = Conversation.objects.none()
+
+    def get_queryset(self):
+        return pins.pinned_conversations(self.request.user)
+
+    def perform_reorder(self, conversations, data):
+        if len(conversations) != self.get_queryset().count():
+            raise ValidationError(
+                {"uuids": [_("Name every pinned conversation, in the order to keep.")]}
             )
+        pins.reorder_pinned_conversations(self.request.user, conversations)
 
-        if not set_member_role(target_membership, ser.validated_data["role"]):
-            return Response(
-                {"detail": gettext("A group needs at least one admin.")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
 
-        conversation = (
-            Conversation.objects.filter(pk=conversation_id)
-            .prefetch_related(
-                Prefetch("members", queryset=active_members_queryset()),
-                "groups",
-            )
-            .first()
-        )
-        return Response(
-            ConversationDetailSerializer(
-                conversation, context={"request": request}
-            ).data
-        )
-
-    @extend_schema(summary="Remove a member from a group conversation (admins only)")
-    @transaction.atomic
-    def delete(self, request, conversation_id, user_id):
-        refusal = _group_admin_refusal(request.user, conversation_id)
-        if refusal:
-            return refusal
-
-        if is_group_linked(conversation_id):
-            return Response(
-                {
-                    "detail": gettext(
-                        "Members of a group-linked conversation are managed through its groups."
-                    )
-                },
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if user_id == request.user.id:
-            return Response(
-                {"detail": gettext("Cannot remove yourself. Use leave instead.")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        target_membership = _active_member(conversation_id, user_id)
-        if not target_membership:
-            return Response(
-                {"detail": gettext("User is not an active member.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        end_membership(target_membership)
+@extend_schema(tags=["Chat - Conversations"])
+class CancelReplyView(ConversationMixin, APIView):
+    @extend_schema(
+        summary="Stop the answer the assistant is writing",
+        request=None,
+        responses={204: None},
+    )
+    def post(self, request, uuid):
+        if not bot_replies.cancel_reply(uuid):
+            raise Conflict(_("No reply is being written."))
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema(tags=["Chat - Conversations"])
+class RegenerateTitleView(ConversationMixin, APIView):
+    @extend_schema(
+        summary="Have the assistant name the conversation again",
+        description="The new title reaches the pages through the stream.",
+        request=None,
+        responses={202: None},
+    )
+    def post(self, request, uuid):
+        from workspace.ai.tasks.chat import generate_conversation_title
+
+        if not is_bot_conversation(uuid):
+            raise Conflict(_("Only AI conversations support title regeneration."))
+        has_messages = Message.objects.filter(
+            conversation_id=uuid, deleted_at__isnull=True
+        ).exists()
+        if not has_messages:
+            raise Conflict(_("The conversation has no messages yet."))
+        generate_conversation_title.apply_async(
+            [str(uuid)], {"force": True}, priority=INTERACTIVE_PRIORITY
+        )
+        return Response(status=status.HTTP_202_ACCEPTED)

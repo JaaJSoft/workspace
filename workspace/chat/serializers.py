@@ -1,8 +1,13 @@
+from django.contrib.auth import get_user_model
 from django.db.models import Prefetch
+from django.urls import reverse
 from django.utils.translation import gettext
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from workspace.ai.models import AgentGoal, ScheduledMessage
+from workspace.common.serializers import ApiModelSerializer, InstantField
+from workspace.users.serializers import GroupSummarySerializer, UserSummarySerializer
 
 from .models import (
     Conversation,
@@ -15,77 +20,231 @@ from .models import (
 )
 from .services.avatar import conversation_avatar_initial
 from .services.bot_tasks import can_manage_bot_task
-from .services.conversations import (
-    can_clear_conversation,
-    get_conversation_role,
-    is_bot_conversation,
-    members_allow_clear,
-)
+from .services.call_signaling import DIAGNOSTIC_LANES
+from .services.conversations import members_allow_clear
+
+User = get_user_model()
+
+# An answer keyed by conversation uuid: no serializer can name its keys.
+UNREAD_COUNTS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "total": {"type": "integer"},
+        "conversations": {
+            "type": "object",
+            "additionalProperties": {"type": "integer"},
+            "description": "The unread count of each conversation holding one, by uuid.",
+        },
+    },
+    "required": ["total", "conversations"],
+}
 
 
-class MemberUserSerializer(serializers.Serializer):
-    id = serializers.IntegerField()
-    username = serializers.CharField()
-    first_name = serializers.CharField()
-    last_name = serializers.CharField()
+def unknown(value):
+    """Refuse *value* in the words an identifier naming nothing gets."""
+    message = serializers.PrimaryKeyRelatedField.default_error_messages[
+        "does_not_exist"
+    ]
+    return serializers.ValidationError(message.format(pk_value=value))
 
 
-class ConversationMemberSerializer(serializers.ModelSerializer):
-    user = MemberUserSerializer()
+class ConversationMemberSerializer(ApiModelSerializer):
+    user = UserSummarySerializer(read_only=True)
+    notification_level = serializers.SerializerMethodField(
+        help_text="The caller's own setting: null on anyone else's membership."
+    )
 
     class Meta:
         model = ConversationMember
-        fields = ["uuid", "user", "role", "last_read_at", "joined_at", "left_at"]
+        fields = ["user", "role", "joined_at", "last_read_at", "notification_level"]
+        read_only_fields = fields
 
-
-def reader_role(conversation, user):
-    """The reader's role in *conversation*, off the prefetched active members if any."""
-    cache = getattr(conversation, "_prefetched_objects_cache", None)
-    if cache and "members" in cache:
-        return next(
-            (m.role for m in conversation.members.all() if m.user_id == user.id), None
+    @extend_schema_field(
+        serializers.ChoiceField(
+            choices=ConversationMember.NotificationLevel.choices, allow_null=True
         )
-    return get_conversation_role(user, conversation)
+    )
+    def get_notification_level(self, member):
+        own = member.user_id == self.context["request"].user.id
+        return member.notification_level if own else None
 
 
-class ReactionSerializer(serializers.ModelSerializer):
-    user = MemberUserSerializer()
+class MemberAddSerializer(serializers.Serializer):
+    user = serializers.IntegerField(help_text="The id of the user to bring in.")
+
+    def validate_user(self, user_id):
+        user = (
+            User.objects.filter(pk=user_id, is_active=True)
+            .select_related("bot_profile")
+            .first()
+        )
+        if user is None:
+            raise unknown(user_id)
+        return user
+
+
+class MemberUpdateSerializer(serializers.Serializer):
+    role = serializers.ChoiceField(
+        choices=ConversationMember.Role.choices,
+        required=False,
+        help_text="Group admins only.",
+    )
+    notification_level = serializers.ChoiceField(
+        choices=ConversationMember.NotificationLevel.choices,
+        required=False,
+        help_text="On the caller's own membership only.",
+    )
+
+
+class ConversationSummarySerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    kind = serializers.ChoiceField(choices=Conversation.Kind.choices)
+    title = serializers.CharField()
+
+
+class LastMessageSerializer(ApiModelSerializer):
+    author = UserSummarySerializer()
+    has_attachments = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Message
+        fields = ["uuid", "author", "body", "created_at", "has_attachments"]
+
+    def get_has_attachments(self, message) -> bool:
+        return bool(message.attachments.all())
+
+
+class ConversationSerializer(ApiModelSerializer):
+    """A conversation as its reader sees it. The rows come from
+    ``services.conversation_rows``, which loads what is read here."""
+
+    created_by = UserSummarySerializer(allow_null=True)
+    avatar_url = serializers.SerializerMethodField(
+        help_text="The group's picture; null for a conversation without one."
+    )
+    avatar_initial = serializers.SerializerMethodField()
+    members = ConversationMemberSerializer(many=True)
+    groups = GroupSummarySerializer(many=True)
+    member_count = serializers.SerializerMethodField()
+    last_message = LastMessageSerializer(allow_null=True)
+    unread_count = serializers.IntegerField()
+    is_pinned = serializers.BooleanField()
+    pin_position = serializers.IntegerField(allow_null=True)
+    is_bot_conversation = serializers.SerializerMethodField()
+    can_clear = serializers.SerializerMethodField()
+    my_role = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Conversation
+        fields = [
+            "uuid",
+            "kind",
+            "title",
+            "description",
+            "created_by",
+            "created_at",
+            "updated_at",
+            "has_avatar",
+            "avatar_url",
+            "avatar_initial",
+            "members",
+            "groups",
+            "member_count",
+            "last_message",
+            "unread_count",
+            "is_pinned",
+            "pin_position",
+            "is_bot_conversation",
+            "can_clear",
+            "my_role",
+        ]
+        read_only_fields = fields
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_avatar_url(self, conversation):
+        if not conversation.has_avatar:
+            return None
+        return reverse("chat-conversation-avatar", args=[conversation.pk])
+
+    def get_avatar_initial(self, conversation) -> str:
+        return conversation_avatar_initial(conversation, self.context["request"].user)
+
+    def get_member_count(self, conversation) -> int:
+        return len(conversation.members.all())
+
+    def get_is_bot_conversation(self, conversation) -> bool:
+        return any(
+            hasattr(member.user, "bot_profile") for member in conversation.members.all()
+        )
+
+    def get_can_clear(self, conversation) -> bool:
+        return members_allow_clear(
+            self.context["request"].user, list(conversation.members.all())
+        )
+
+    @extend_schema_field(
+        serializers.ChoiceField(choices=ConversationMember.Role.choices)
+    )
+    def get_my_role(self, conversation):
+        reader = self.context["request"].user.id
+        return next(
+            (m.role for m in conversation.members.all() if m.user_id == reader), None
+        )
+
+
+class ConversationCreateSerializer(serializers.Serializer):
+    members = serializers.ListField(
+        child=serializers.IntegerField(),
+        min_length=1,
+        required=False,
+        help_text=(
+            "The ids of the other people: one for a direct message, several "
+            "for a group."
+        ),
+    )
+    groups = serializers.ListField(
+        child=serializers.IntegerField(),
+        min_length=1,
+        required=False,
+        help_text="The ids of the groups whose members the conversation follows.",
+    )
+    title = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, default=""
+    )
+
+    def validate(self, attrs):
+        if bool(attrs.get("members")) == bool(attrs.get("groups")):
+            raise serializers.ValidationError(
+                {"members": gettext("Name either members or groups, not both.")}
+            )
+        return attrs
+
+
+class ConversationUpdateSerializer(serializers.Serializer):
+    title = serializers.CharField(max_length=255, required=False)
+    description = serializers.CharField(required=False, allow_blank=True)
+
+
+class ReactionSerializer(ApiModelSerializer):
+    user = UserSummarySerializer()
 
     class Meta:
         model = Reaction
         fields = ["uuid", "emoji", "user", "created_at"]
 
 
-class PinnedMessageSerializer(serializers.ModelSerializer):
-    message_uuid = serializers.UUIDField(source="message.uuid")
-    message_body = serializers.SerializerMethodField()
-    message_author = MemberUserSerializer(source="message.author")
-    message_created_at = serializers.DateTimeField(source="message.created_at")
-    pinned_by = MemberUserSerializer()
-    pinned_at = serializers.DateTimeField(source="created_at")
-
-    class Meta:
-        model = PinnedMessage
-        fields = [
-            "uuid",
-            "message_uuid",
-            "message_body",
-            "message_author",
-            "message_created_at",
-            "pinned_by",
-            "pinned_at",
-        ]
-
-    def get_message_body(self, obj):
-        body = obj.message.body or ""
-        return body[:100] + "\u2026" if len(body) > 100 else body
-
-
-class MessageAttachmentSerializer(serializers.ModelSerializer):
-    url = serializers.SerializerMethodField()
-    is_image = serializers.BooleanField(read_only=True)
-    is_video = serializers.BooleanField(read_only=True)
-    is_audio = serializers.BooleanField(read_only=True)
+class AttachmentSerializer(ApiModelSerializer):
+    is_image = serializers.BooleanField()
+    is_video = serializers.BooleanField()
+    is_audio = serializers.BooleanField()
+    content_url = serializers.SerializerMethodField(
+        help_text="The bytes, to show in place."
+    )
+    download_url = serializers.SerializerMethodField(
+        help_text="The bytes, as a file to save."
+    )
+    message = serializers.UUIDField(source="message_id")
+    author = UserSummarySerializer(source="message.author")
 
     class Meta:
         model = MessageAttachment
@@ -99,26 +258,33 @@ class MessageAttachmentSerializer(serializers.ModelSerializer):
             "is_video",
             "is_audio",
             "duration_seconds",
-            "url",
+            "content_url",
+            "download_url",
             "created_at",
+            "message",
+            "author",
         ]
 
-    def get_url(self, obj):
-        return f"/api/v1/chat/attachments/{obj.uuid}"
+    def get_content_url(self, attachment) -> str:
+        return reverse("chat-attachment-content", args=[attachment.pk])
+
+    def get_download_url(self, attachment) -> str:
+        return reverse("chat-attachment-download", args=[attachment.pk])
 
 
-class ReplyToSerializer(serializers.ModelSerializer):
-    author = MemberUserSerializer()
-    body = serializers.SerializerMethodField()
+class ReplyToSerializer(ApiModelSerializer):
+    author = UserSummarySerializer()
+    body = serializers.SerializerMethodField(
+        help_text="The first 200 characters of the message replied to."
+    )
 
     class Meta:
         model = Message
         fields = ["uuid", "author", "body", "deleted_at"]
-        read_only_fields = fields
 
-    def get_body(self, obj):
-        body = obj.body or ""
-        return body[:200] + "\u2026" if len(body) > 200 else body
+    def get_body(self, message) -> str:
+        body = message.body or ""
+        return body[:200] + "…" if len(body) > 200 else body
 
 
 class LinkPreviewSerializer(serializers.Serializer):
@@ -130,8 +296,8 @@ class LinkPreviewSerializer(serializers.Serializer):
     site_name = serializers.CharField(source="preview.site_name")
 
 
-class MessageInteractionSerializer(serializers.ModelSerializer):
-    interacted_by = MemberUserSerializer(read_only=True)
+class MessageInteractionSerializer(ApiModelSerializer):
+    interacted_by = UserSummarySerializer(allow_null=True)
 
     class Meta:
         model = MessageInteraction
@@ -145,17 +311,25 @@ class MessageInteractionSerializer(serializers.ModelSerializer):
         ]
 
 
-class MessageSerializer(serializers.ModelSerializer):
-    author = MemberUserSerializer()
-    reactions = ReactionSerializer(many=True, read_only=True)
-    attachments = MessageAttachmentSerializer(many=True, read_only=True)
-    link_previews = LinkPreviewSerializer(many=True, read_only=True)
-    conversation_id = serializers.UUIDField()
-    reply_to = ReplyToSerializer(read_only=True, allow_null=True)
+class MessageSerializer(ApiModelSerializer):
+    """A message. Its rows come through ``with_message_relations``."""
+
+    conversation = ConversationSummarySerializer()
+    author = UserSummarySerializer()
+    reactions = ReactionSerializer(many=True)
+    attachments = AttachmentSerializer(many=True)
+    link_previews = LinkPreviewSerializer(many=True)
+    reply_to = ReplyToSerializer(allow_null=True)
     thread_root = serializers.UUIDField(
-        source="thread_root_id", read_only=True, allow_null=True
+        source="thread_root_id",
+        allow_null=True,
+        help_text="The uuid of the message the thread hangs from; null outside one.",
     )
-    interaction = MessageInteractionSerializer(read_only=True, allow_null=True)
+    interaction = MessageInteractionSerializer(allow_null=True)
+    pinned_at = serializers.SerializerMethodField(
+        help_text="When the message was pinned; null for one that is not."
+    )
+    pinned_by = serializers.SerializerMethodField()
 
     class Meta:
         model = Message
@@ -163,7 +337,7 @@ class MessageSerializer(serializers.ModelSerializer):
             "uuid",
             "kind",
             "tool_data",
-            "conversation_id",
+            "conversation",
             "author",
             "body",
             "body_html",
@@ -178,12 +352,29 @@ class MessageSerializer(serializers.ModelSerializer):
             "reply_count",
             "last_reply_at",
             "interaction",
+            "pinned_at",
+            "pinned_by",
         ]
+        read_only_fields = fields
+
+    def _pin(self, message):
+        return next(iter(message.pinned_in.all()), None)
+
+    @extend_schema_field(InstantField(allow_null=True))
+    def get_pinned_at(self, message):
+        pin = self._pin(message)
+        return None if pin is None else InstantField().to_representation(pin.created_at)
+
+    @extend_schema_field(UserSummarySerializer(allow_null=True))
+    def get_pinned_by(self, message):
+        pin = self._pin(message)
+        return None if pin is None else UserSummarySerializer(pin.pinned_by).data
 
 
 def with_message_relations(messages):
     """*messages* with every related row ``MessageSerializer`` reads, loaded up front."""
     return messages.select_related(
+        "conversation",
         "author",
         "author__bot_profile",
         "reply_to",
@@ -194,226 +385,86 @@ def with_message_relations(messages):
         Prefetch("reactions", queryset=Reaction.objects.select_related("user")),
         "attachments",
         "link_previews__preview",
+        Prefetch(
+            "pinned_in", queryset=PinnedMessage.objects.select_related("pinned_by")
+        ),
     )
-
-
-class LastMessageSerializer(serializers.ModelSerializer):
-    author = MemberUserSerializer()
-    has_attachments = serializers.SerializerMethodField()
-
-    class Meta:
-        model = Message
-        fields = ["uuid", "author", "body", "created_at", "has_attachments"]
-
-    def get_has_attachments(self, obj):
-        if (
-            hasattr(obj, "_prefetched_objects_cache")
-            and "attachments" in obj._prefetched_objects_cache
-        ):
-            return len(obj._prefetched_objects_cache["attachments"]) > 0
-        return obj.attachments.exists()
-
-
-class GroupBriefSerializer(serializers.Serializer):
-    id = serializers.IntegerField()
-    name = serializers.CharField()
-
-
-class ConversationListSerializer(serializers.ModelSerializer):
-    members = ConversationMemberSerializer(many=True, read_only=True)
-    groups = GroupBriefSerializer(many=True, read_only=True)
-    member_count = serializers.SerializerMethodField()
-    last_message = serializers.SerializerMethodField()
-    unread_count = serializers.IntegerField(read_only=True, default=0)
-    is_pinned = serializers.BooleanField(read_only=True, default=False)
-    pin_position = serializers.IntegerField(read_only=True, default=None)
-    is_bot_conversation = serializers.SerializerMethodField()
-    can_clear = serializers.SerializerMethodField()
-    my_role = serializers.SerializerMethodField()
-    avatar_initial = serializers.SerializerMethodField()
-    notification_level = serializers.CharField(
-        read_only=True,
-        default=ConversationMember.NotificationLevel.ALL,
-    )
-
-    class Meta:
-        model = Conversation
-        fields = [
-            "uuid",
-            "kind",
-            "title",
-            "description",
-            "created_by_id",
-            "created_at",
-            "updated_at",
-            "has_avatar",
-            "avatar_initial",
-            "members",
-            "groups",
-            "member_count",
-            "last_message",
-            "unread_count",
-            "is_pinned",
-            "pin_position",
-            "is_bot_conversation",
-            "can_clear",
-            "my_role",
-            "notification_level",
-        ]
-
-    def get_member_count(self, obj):
-        # Members are prefetched (filtered to active) by the view, so len()
-        # of the cache is free. The fallback hits the DB only when an ad-hoc
-        # caller serializes a conversation without priming the prefetch.
-        cache = getattr(obj, "_prefetched_objects_cache", None)
-        if cache and "members" in cache:
-            return len(cache["members"])
-        return obj.members.filter(left_at__isnull=True).count()
-
-    def get_avatar_initial(self, obj) -> str:
-        return conversation_avatar_initial(obj, self.context["request"].user)
-
-    def get_my_role(self, obj) -> str | None:
-        return reader_role(obj, self.context["request"].user)
-
-    def get_is_bot_conversation(self, obj):
-        """Check if this conversation includes a bot member."""
-        if (
-            hasattr(obj, "_prefetched_objects_cache")
-            and "members" in obj._prefetched_objects_cache
-        ):
-            for member in obj.members.all():
-                if hasattr(member.user, "bot_profile"):
-                    return True
-            return False
-        return is_bot_conversation(obj.pk)
-
-    def get_can_clear(self, obj) -> bool:
-        user = self.context["request"].user
-        cache = getattr(obj, "_prefetched_objects_cache", None)
-        if cache and "members" in cache:
-            return members_allow_clear(user, list(obj.members.all()))
-        return can_clear_conversation(user, obj.pk)
-
-    def get_last_message(self, obj):
-        # _last_message is set by the view; use sentinel to avoid fallback query
-        if hasattr(obj, "_last_message"):
-            msg = obj._last_message
-        else:
-            msg = (
-                obj.messages.filter(deleted_at__isnull=True)
-                .order_by("-created_at")
-                .select_related("author")
-                .first()
-            )
-        if msg:
-            return LastMessageSerializer(msg, context=self.context).data
-        return None
-
-
-class ConversationDetailSerializer(serializers.ModelSerializer):
-    members = ConversationMemberSerializer(many=True, read_only=True)
-    groups = GroupBriefSerializer(many=True, read_only=True)
-    my_role = serializers.SerializerMethodField()
-    avatar_initial = serializers.SerializerMethodField()
-    notification_level = serializers.CharField(
-        read_only=True,
-        default=ConversationMember.NotificationLevel.ALL,
-    )
-
-    class Meta:
-        model = Conversation
-        fields = [
-            "uuid",
-            "kind",
-            "title",
-            "description",
-            "created_by_id",
-            "created_at",
-            "updated_at",
-            "has_avatar",
-            "avatar_initial",
-            "members",
-            "groups",
-            "my_role",
-            "notification_level",
-        ]
-
-    def get_my_role(self, obj) -> str | None:
-        return reader_role(obj, self.context["request"].user)
-
-    def get_avatar_initial(self, obj) -> str:
-        return conversation_avatar_initial(obj, self.context["request"].user)
-
-
-class NotificationLevelSerializer(serializers.Serializer):
-    level = serializers.ChoiceField(
-        choices=ConversationMember.NotificationLevel.choices
-    )
-
-
-class ConversationUpdateSerializer(serializers.Serializer):
-    title = serializers.CharField(max_length=255, required=False)
-    description = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True
-    )
-
-    def validate_description(self, value):
-        return value or ""
-
-    def validate(self, attrs):
-        if not attrs:
-            raise serializers.ValidationError(
-                gettext("No fields to update. Provide title or description.")
-            )
-        return attrs
-
-
-class ConversationCreateSerializer(serializers.Serializer):
-    member_ids = serializers.ListField(
-        child=serializers.IntegerField(),
-        min_length=1,
-        required=False,
-    )
-    group_ids = serializers.ListField(
-        child=serializers.IntegerField(),
-        min_length=1,
-        required=False,
-    )
-    title = serializers.CharField(max_length=255, required=False, default="")
-
-    def validate(self, attrs):
-        if bool(attrs.get("member_ids")) == bool(attrs.get("group_ids")):
-            raise serializers.ValidationError(
-                gettext("Provide exactly one of member_ids or group_ids.")
-            )
-        return attrs
 
 
 class MessageCreateSerializer(serializers.Serializer):
-    body = serializers.CharField(required=False, default="", allow_blank=True)
-    reply_to_uuid = serializers.UUIDField(required=False, allow_null=True)
-    file_uuids = serializers.ListField(
+    body = serializers.CharField(
+        required=False, default="", allow_blank=True, trim_whitespace=True
+    )
+    reply_to = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="The message answered; the new one joins its thread.",
+    )
+    files = serializers.ListField(
         child=serializers.UUIDField(),
         required=False,
         default=list,
+        help_text="Files of the caller's to attach, by uuid.",
     )
-    duration = serializers.FloatField(required=False, allow_null=True)
+    duration = serializers.FloatField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="Seconds of the one uploaded recording, for a voice message.",
+    )
 
 
 class MessageEditSerializer(serializers.Serializer):
     body = serializers.CharField()
 
 
-class ReactionToggleSerializer(serializers.Serializer):
-    emoji = serializers.CharField(max_length=32)
+class ReaderSerializer(serializers.Serializer):
+    """A member a message was sent to, and when they read it."""
+
+    user = UserSummarySerializer()
+    read_at = InstantField(allow_null=True, help_text="Null while it is unread.")
 
 
-class AgentGoalSerializer(serializers.ModelSerializer):
-    bot_username = serializers.CharField(source="bot.username", read_only=True)
-    bot_display_name = serializers.SerializerMethodField()
+class MemberMessageCountSerializer(serializers.Serializer):
+    user = UserSummarySerializer()
+    count = serializers.IntegerField()
+
+
+class ConversationStatsSerializer(serializers.Serializer):
+    message_count = serializers.IntegerField()
+    reaction_count = serializers.IntegerField()
+    first_message_at = InstantField(allow_null=True)
+    last_message_at = InstantField(allow_null=True)
+    messages_per_member = MemberMessageCountSerializer(many=True)
+
+
+class InteractionAnswerSerializer(serializers.Serializer):
+    option_index = serializers.IntegerField(min_value=0)
+
+
+class SaveToFilesSerializer(serializers.Serializer):
+    folder = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="The folder to save into; the root of the caller's files without it.",
+    )
+
+
+class _BotTaskSerializer(ApiModelSerializer):
+    """What a goal and a scheduled message share: the assistant carrying it
+    out, who set it, and whether the caller may change it."""
+
+    bot = UserSummarySerializer(read_only=True)
+    created_by = UserSummarySerializer(read_only=True)
     can_manage = serializers.SerializerMethodField()
 
+    def get_can_manage(self, task) -> bool:
+        return can_manage_bot_task(self.context["request"].user, task)
+
+
+class AgentGoalSerializer(_BotTaskSerializer):
     class Meta:
         model = AgentGoal
         fields = [
@@ -430,8 +481,8 @@ class AgentGoalSerializer(serializers.ModelSerializer):
             "next_check_at",
             "last_checked_at",
             "check_count",
-            "bot_username",
-            "bot_display_name",
+            "bot",
+            "created_by",
             "can_manage",
             "created_at",
             "updated_at",
@@ -441,19 +492,20 @@ class AgentGoalSerializer(serializers.ModelSerializer):
             "outcome",
             "last_checked_at",
             "check_count",
-            "bot_username",
-            "bot_display_name",
-            "can_manage",
             "created_at",
             "updated_at",
         ]
+        extra_kwargs = {
+            "title": {"required": False, "allow_blank": True},
+            "next_check_at": {"required": False, "allow_null": True},
+        }
 
-    def get_bot_display_name(self, obj):
-        return obj.bot.get_full_name() or obj.bot.username
-
-    def get_can_manage(self, obj) -> bool:
-        request = self.context.get("request")
-        return request is not None and can_manage_bot_task(request.user, obj)
+    def validate_goal(self, value):
+        if not value.strip():
+            raise serializers.ValidationError(
+                serializers.CharField.default_error_messages["blank"]
+            )
+        return value.strip()
 
     def validate_status(self, value):
         # Users can pause/resume a goal from the UI; closing one goes through
@@ -467,24 +519,10 @@ class AgentGoalSerializer(serializers.ModelSerializer):
     def validate_next_check_at(self, value):
         # Same floor the agent's own update_agent_goal tool obeys: rescheduling
         # a check-in from the UI must not fire a full LLM run right away.
-        return AgentGoal.clamp_next_check(value)
+        return None if value is None else AgentGoal.clamp_next_check(value)
 
 
-class AgentGoalCreateSerializer(serializers.Serializer):
-    title = serializers.CharField(max_length=200, required=False, allow_blank=True)
-    goal = serializers.CharField()
-    success_criteria = serializers.CharField(required=False, allow_blank=True)
-    constraints = serializers.CharField(required=False, allow_blank=True)
-    reporting = serializers.CharField(required=False, allow_blank=True)
-    first_check_at = serializers.DateTimeField(required=False, allow_null=True)
-    deadline = serializers.DateTimeField(required=False, allow_null=True)
-
-
-class ScheduledMessageSerializer(serializers.ModelSerializer):
-    bot_username = serializers.CharField(source="bot.username", read_only=True)
-    bot_display_name = serializers.SerializerMethodField()
-    can_manage = serializers.SerializerMethodField()
-
+class ScheduledMessageSerializer(_BotTaskSerializer):
     class Meta:
         model = ScheduledMessage
         fields = [
@@ -499,8 +537,8 @@ class ScheduledMessageSerializer(serializers.ModelSerializer):
             "next_run_at",
             "last_run_at",
             "is_active",
-            "bot_username",
-            "bot_display_name",
+            "bot",
+            "created_by",
             "can_manage",
             "created_at",
             "updated_at",
@@ -510,19 +548,9 @@ class ScheduledMessageSerializer(serializers.ModelSerializer):
             "next_run_at",
             "last_run_at",
             "is_active",
-            "bot_username",
-            "bot_display_name",
-            "can_manage",
             "created_at",
             "updated_at",
         ]
-
-    def get_bot_display_name(self, obj):
-        return obj.bot.get_full_name() or obj.bot.username
-
-    def get_can_manage(self, obj) -> bool:
-        request = self.context.get("request")
-        return request is not None and can_manage_bot_task(request.user, obj)
 
     def validate(self, attrs):
         # ONCE schedules derive next_run_at from scheduled_at, which is non-null
@@ -544,3 +572,44 @@ class ScheduledMessageSerializer(serializers.ModelSerializer):
                     }
                 )
         return attrs
+
+
+class CallParticipantSerializer(serializers.Serializer):
+    user = UserSummarySerializer()
+    media_state = serializers.DictField(
+        help_text="What the participant last said they send: audio, video, screen."
+    )
+
+
+class CallSerializer(serializers.Serializer):
+    """The call of a conversation. Without one, ``is_active`` is false and
+    every other key is null or empty."""
+
+    is_active = serializers.BooleanField()
+    uuid = serializers.UUIDField(allow_null=True)
+    started_by = UserSummarySerializer(allow_null=True)
+    started_at = InstantField(allow_null=True)
+    media_kind = serializers.CharField(allow_null=True)
+    participants = CallParticipantSerializer(many=True)
+
+
+class CallJoinSerializer(serializers.Serializer):
+    call = CallSerializer()
+    ice_servers = serializers.ListField(
+        child=serializers.DictField(), help_text="What a WebRTC connection is given."
+    )
+
+
+class CallSignalSerializer(serializers.Serializer):
+    recipient = serializers.IntegerField(help_text="The id of the member to signal.")
+    signal = serializers.DictField()
+
+
+class CallHeartbeatSerializer(serializers.Serializer):
+    media_state = serializers.DictField(required=False, default=None, allow_null=True)
+
+
+class CallDiagnosticSignalSerializer(serializers.Serializer):
+    lane = serializers.ChoiceField(choices=sorted(DIAGNOSTIC_LANES))
+    signal = serializers.DictField()
+    run_id = serializers.CharField()

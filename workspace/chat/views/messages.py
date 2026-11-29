@@ -1,598 +1,360 @@
-import logging
-
-from django.conf import settings
-from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.http import Http404
 from django.utils import timezone
-from django.utils.translation import gettext
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from django.utils.translation import gettext as _
+from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import status
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.generics import ListCreateAPIView, RetrieveUpdateDestroyAPIView
 from rest_framework.parsers import JSONParser, MultiPartParser
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from workspace.chat.services.mentions import build_mention_map
-from workspace.chat.services.reactions import invalidate_quick_reactions
-from workspace.common.logging import scrub
+from workspace.common.exceptions import Conflict
 from workspace.common.mixins import CacheControlMixin
-from workspace.common.pagination import OptInLimitOffsetPagination
+from workspace.common.views import LinkView
 
-from ..models import (
-    Conversation,
-    ConversationMember,
-    Message,
-    MessageAttachment,
-    Reaction,
-)
+from ..filters import MessageFilter
+from ..models import Conversation, ConversationMember, Message, MessageInteraction
 from ..serializers import (
+    InteractionAnswerSerializer,
     MessageCreateSerializer,
     MessageEditSerializer,
     MessageSerializer,
-    ReactionToggleSerializer,
+    ReaderSerializer,
+    unknown,
     with_message_relations,
 )
-from ..services.conversations import (
-    get_active_membership,
-    is_bot_conversation,
-    user_conversation_ids,
-)
-from ..services.deletion import soft_delete_message
+from ..services import bot_replies, pins
+from ..services.conversations import can_clear_conversation
+from ..services.deletion import clear_conversation, remove_message, soft_delete_message
 from ..services.editing import edit_message
-from ..services.message_lists import PAGE_SIZE
-from ..services.notifications import (
-    notify_conversation_members,
-    push_conversation_event,
-)
+from ..services.notifications import notify_conversation_members
 from ..services.posting import post_message
+from ..services.reactions import remove_reaction, set_reaction
+from ..services.reading import read_thread
 from ..services.rendering import render_message_body
-from ..services.threads import (
-    mark_conversation_threads_read,
-    resolve_thread_root,
-)
+from ..services.sending import MessageRefused, send_message
+from .context import ConversationMixin, MessageMixin
 
-User = get_user_model()
-logger = logging.getLogger(__name__)
+
+def _serialized(message_pk):
+    return with_message_relations(Message.objects.filter(pk=message_pk)).get()
 
 
 @extend_schema(tags=["Chat - Messages"])
-class MessageListView(CacheControlMixin, APIView):
-    permission_classes = [IsAuthenticated]
+@extend_schema_view(
+    get=extend_schema(
+        summary="List the messages of a conversation",
+        description=(
+            "Newest first. Thread replies are part of the list, each carrying "
+            "its `thread_root`, and so is what is left of a deleted message."
+        ),
+    ),
+    post=extend_schema(
+        summary="Send a message",
+        description=(
+            "JSON, or multipart to upload files with it: the bytes go in the "
+            "`file` field, repeated for several."
+        ),
+        request=MessageCreateSerializer,
+        responses={201: MessageSerializer},
+    ),
+    delete=extend_schema(
+        summary="Clear a conversation",
+        description=(
+            "Deletes every message for good. Only in a private conversation "
+            "with an assistant."
+        ),
+        responses={204: None},
+    ),
+)
+class MessageListView(CacheControlMixin, ConversationMixin, ListCreateAPIView):
+    queryset = Message.objects.none()
+    serializer_class = MessageSerializer
+    filterset_class = MessageFilter
     parser_classes = [MultiPartParser, JSONParser]
 
-    @extend_schema(
-        summary="List messages in a conversation",
-        description=(
-            "Newest first, paged by ?limit (50 when absent) and ?offset; the "
-            "X-Has-More header says whether older messages follow."
-        ),
-        parameters=[
-            OpenApiParameter(name="limit", type=int, required=False),
-            OpenApiParameter(name="offset", type=int, required=False),
-        ],
-        responses=MessageSerializer(many=True),
-    )
-    def get(self, request, conversation_id):
-        membership = get_active_membership(request.user, conversation_id)
-        if not membership:
-            return Response(
-                {"detail": gettext("Not a member of this conversation.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        # Thread replies are always included, carrying their thread_root.
-        # Hiding them from the main flow is a UI presentation preference, and
-        # a preference must not shrink an API response - the server-rendered
-        # partial is where it applies.
-        messages = with_message_relations(
-            Message.objects.filter(conversation_id=conversation_id)
+    def get_queryset(self):
+        return with_message_relations(
+            Message.objects.filter(conversation_id=self.conversation_uuid)
         ).order_by("-created_at", "-uuid")
 
-        paginator = OptInLimitOffsetPagination()
-        # A conversation has no size limit: never serialize all of it.
-        paginator.default_limit = PAGE_SIZE
-        page = paginator.paginate_queryset(messages, request, view=self)
-        return paginator.get_paginated_response(MessageSerializer(page, many=True).data)
-
-    @extend_schema(
-        summary="Send a message",
-        request=MessageCreateSerializer,
-    )
-    def post(self, request, conversation_id):
+    def create(self, request, *args, **kwargs):
         from workspace.files.queries import resolve_accessible_files
 
-        # Lazy import to avoid circular dependency with views.py
-        from .conversations import _trigger_bot_response
+        body = MessageCreateSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = body.validated_data
 
-        membership = get_active_membership(request.user, conversation_id)
-        if not membership:
-            return Response(
-                {"detail": gettext("Not a member of this conversation.")},
-                status=status.HTTP_403_FORBIDDEN,
+        picked_files = resolve_accessible_files(request.user, data["files"])
+        if picked_files is None:
+            raise ValidationError(
+                {"files": [_("One or more files not found or not accessible.")]}
             )
-
-        serializer = MessageCreateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        body = serializer.validated_data.get("body", "").strip()
-        files = request.FILES.getlist("files")
-        file_uuids = serializer.validated_data.get("file_uuids", [])
-
-        if not body and not files and not file_uuids:
-            return Response(
-                {"detail": gettext("Message must have text or at least one file.")},
-                status=status.HTTP_400_BAD_REQUEST,
+        reply_to = None
+        if data["reply_to"]:
+            reply_to = Message.objects.filter(
+                pk=data["reply_to"],
+                conversation_id=self.conversation_uuid,
+                deleted_at__isnull=True,
+            ).first()
+            if reply_to is None:
+                raise ValidationError(
+                    {"reply_to": [unknown(data["reply_to"]).detail[0]]}
+                )
+        try:
+            message = send_message(
+                Conversation.objects.get(pk=self.conversation_uuid),
+                request.user,
+                data["body"],
+                reply_to=reply_to,
+                uploads=request.FILES.getlist("file"),
+                picked_files=picked_files,
+                duration=data["duration"],
             )
-
-        if len(files) + len(file_uuids) > 10:
-            return Response(
-                {"detail": gettext("Maximum 10 files per message.")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        max_file_size = 50 * 1024 * 1024  # 50 MB
-        for f in files:
-            if f.size > max_file_size:
-                return Response(
-                    {
-                        "detail": gettext('File "%(name)s" exceeds the 50 MB limit.')
-                        % {"name": f.name}
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-        # Detection runs before the transaction opens: Magika inference is CPU
-        # work with no business holding a DB transaction open.
-        from workspace.files.services.detection import detect_from_stream
-        from workspace.files.services.filetype import pin_viewer_for_upload
-
-        detections = [detect_from_stream(f, f.name) for f in files]
-        pinned_viewers = [
-            pin_viewer_for_upload(d.label, f.content_type)
-            for d, f in zip(detections, files, strict=True)
-        ]
-
-        duration = serializer.validated_data.get("duration")
-        if duration is not None:
-            if len(files) != 1 or file_uuids:
-                return Response(
-                    {
-                        "detail": gettext(
-                            '"duration" requires exactly one uploaded file.'
-                        )
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if not 0 < duration <= settings.CHAT_VOICE_MAX_SECONDS:
-                return Response(
-                    {
-                        "detail": gettext(
-                            "Voice messages must last between 0 and %(max)s seconds."
-                        )
-                        % {"max": settings.CHAT_VOICE_MAX_SECONDS}
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if pinned_viewers[0] != "audio":
-                return Response(
-                    {"detail": gettext('"duration" is only valid for an audio file.')},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-        picked_files = []
-        if file_uuids:
-            picked_files = resolve_accessible_files(request.user, file_uuids)
-            if picked_files is None:
-                return Response(
-                    {
-                        "detail": gettext(
-                            "One or more files not found or not accessible."
-                        )
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-        # Extract mentions and resolve to real usernames
-        mention_map = {}
-        mentioned_user_ids = set()
-        has_everyone = False
-        if body:
-            mention_map, has_everyone = build_mention_map(body)
-            mentioned_user_ids = {uid for uid in mention_map.values() if uid}
-
-        body_html = (
-            render_message_body(body, mention_map=mention_map or None) if body else ""
+        except MessageRefused as refusal:
+            raise ValidationError({refusal.field: [refusal.reason]}) from None
+        return Response(
+            self.get_serializer(_serialized(message.pk)).data,
+            status=status.HTTP_201_CREATED,
         )
 
-        reply_to = None
-        reply_to_uuid = serializer.validated_data.get("reply_to_uuid")
-        if reply_to_uuid:
-            try:
-                reply_to = Message.objects.get(
-                    uuid=reply_to_uuid,
-                    conversation_id=conversation_id,
-                    deleted_at__isnull=True,
-                )
-            except Message.DoesNotExist:
-                return Response(
-                    {
-                        "detail": gettext(
-                            "Reply target message not found in this conversation."
-                        )
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+    def delete(self, request, *args, **kwargs):
+        if not can_clear_conversation(request.user, self.conversation_uuid):
+            raise PermissionDenied(
+                _("Only a private conversation with an AI can be cleared.")
+            )
+        clear_conversation(self.conversation_uuid)
+        notify_conversation_members(
+            Conversation(pk=self.conversation_uuid), exclude_user=request.user
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
-        thread_root = resolve_thread_root(reply_to) if reply_to else None
 
-        conversation = Conversation.objects.get(pk=conversation_id)
-        created_attachments = []
-        try:
-            with transaction.atomic():
-                message = post_message(
-                    conversation,
-                    request.user,
-                    body,
-                    body_html=body_html,
-                    reply_to=reply_to,
-                    thread_root=thread_root,
-                    mentioned_user_ids=mentioned_user_ids,
-                    mention_everyone=has_everyone,
-                )
+@extend_schema(tags=["Chat - Messages"])
+@extend_schema_view(
+    get=extend_schema(summary="Get a message"),
+    patch=extend_schema(
+        summary="Edit a message",
+        description="Its author only.",
+        request=MessageEditSerializer,
+        responses=MessageSerializer,
+    ),
+    delete=extend_schema(
+        summary="Delete a message",
+        description=(
+            "Its author, or anyone for a message of an assistant. The message "
+            "stays in the list, emptied, with its `deleted_at`."
+        ),
+    ),
+)
+class MessageDetailView(MessageMixin, RetrieveUpdateDestroyAPIView):
+    queryset = Message.objects.none()
+    serializer_class = MessageSerializer
+    http_method_names = ["get", "patch", "delete", "head", "options"]
 
-                for f, detection, viewer in zip(
-                    files, detections, pinned_viewers, strict=True
-                ):
-                    created_attachments.append(
-                        MessageAttachment.objects.create(
-                            message=message,
-                            file=f,
-                            original_name=f.name,
-                            mime_type=detection.mime_type,
-                            type=detection.label,
-                            category=detection.group or "unknown",
-                            viewer=viewer,
-                            size=f.size,
-                            duration_seconds=duration,
-                        )
-                    )
+    def get_object(self):
+        return _serialized(self.message.pk)
 
-                from django.core.files.base import File as DjangoFile
+    def update(self, request, *args, **kwargs):
+        message = self.live_message()
+        if message.author_id != request.user.id:
+            raise PermissionDenied(_("Only the author can edit this message."))
+        body = MessageEditSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        # False when the message was deleted while the request ran.
+        if not edit_message(message, body.validated_data["body"]):
+            raise Http404
+        notify_conversation_members(message.conversation, exclude_user=request.user)
+        return Response(self.get_serializer(self.get_object()).data)
 
-                for ws_file in picked_files:
-                    attachment = MessageAttachment(
-                        message=message,
-                        original_name=ws_file.name,
-                        mime_type=ws_file.mime_type or "application/octet-stream",
-                        type=ws_file.type or "unknown",
-                        category=ws_file.category or "unknown",
-                        viewer=ws_file.viewer,
-                        size=ws_file.size or 0,
-                    )
-                    with ws_file.content.open("rb") as f:
-                        attachment.file = DjangoFile(f, name=ws_file.name)
-                        attachment.save()
-                    created_attachments.append(attachment)
-        except (FileNotFoundError, OSError) as exc:
-            logger.warning("Workspace file content unavailable: %s", scrub(str(exc)))
-            return Response(
-                {
-                    "detail": gettext(
-                        "One or more workspace file contents are unavailable."
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST,
+    @transaction.atomic
+    def destroy(self, request, *args, **kwargs):
+        # A second delete answers 404: running the unread accounting twice
+        # would corrupt the counts.
+        message = self.live_message()
+        is_author = message.author_id == request.user.id
+        if not is_author and not hasattr(message.author, "bot_profile"):
+            raise PermissionDenied(_("Only the author can delete this message."))
+        if not soft_delete_message(message):
+            raise Http404
+        notify_conversation_members(message.conversation, exclude_user=request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema(tags=["Chat - Messages"])
+class MessageReadersView(MessageMixin, APIView):
+    @extend_schema(
+        summary="List who a message was sent to, and who read it",
+        description="Every member but its author; `read_at` is null while unread.",
+        responses=ReaderSerializer(many=True),
+    )
+    def get(self, request, uuid):
+        message = self.live_message()
+        members = (
+            ConversationMember.objects.filter(
+                conversation_id=message.conversation_id, left_at__isnull=True
+            )
+            .exclude(user_id=message.author_id)
+            .select_related("user")
+            .order_by("user__username", "pk")
+        )
+        rows = [
+            {
+                "user": member.user,
+                "read_at": member.last_read_at
+                if member.last_read_at and member.last_read_at >= message.created_at
+                else None,
+            }
+            for member in members
+        ]
+        return Response(ReaderSerializer(rows, many=True).data)
+
+
+@extend_schema(tags=["Chat - Messages"])
+@extend_schema_view(
+    put=extend_schema(summary="React to a message with an emoji"),
+    delete=extend_schema(summary="Take one's reaction off a message"),
+)
+class ReactionView(MessageMixin, LinkView):
+    queryset = Message.objects.none()
+
+    def get_object(self):
+        emoji = self.kwargs["emoji"]
+        if len(emoji) > 32:
+            raise Http404
+        return self.live_message()
+
+    def perform_link(self, message, data):
+        set_reaction(message, self.request.user, self.kwargs["emoji"])
+
+    def perform_unlink(self, message):
+        remove_reaction(message, self.request.user, self.kwargs["emoji"])
+
+
+@extend_schema(tags=["Chat - Messages"])
+@extend_schema_view(
+    put=extend_schema(summary="Pin a message for the whole conversation"),
+    delete=extend_schema(summary="Unpin a message"),
+)
+class MessagePinView(MessageMixin, LinkView):
+    queryset = Message.objects.none()
+
+    def get_object(self):
+        return self.message
+
+    def perform_link(self, message, data):
+        pins.pin_message(self.live_message(), self.request.user)
+
+    def perform_unlink(self, message):
+        pins.unpin_message(message, self.request.user)
+
+
+@extend_schema(tags=["Chat - Messages"])
+class MessageAnswerView(MessageMixin, APIView):
+    @extend_schema(
+        summary="Answer an assistant's question with one of its options",
+        description=(
+            "Posts the option as a message and answers it with 201; 200 when "
+            "the same person repeats the same choice."
+        ),
+        request=InteractionAnswerSerializer,
+        responses={201: MessageSerializer, 200: MessageSerializer},
+    )
+    def post(self, request, uuid):
+        body = InteractionAnswerSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        option_index = body.validated_data["option_index"]
+
+        interaction = MessageInteraction.objects.filter(
+            message=self.message, kind=MessageInteraction.Kind.QUESTION
+        ).first()
+        if interaction is None:
+            raise Http404
+        options = (interaction.payload or {}).get("options", [])
+        if option_index >= len(options):
+            raise ValidationError(
+                {"option_index": [_("The question has no such option.")]}
             )
 
-        if created_attachments and any(a.is_image for a in created_attachments):
-            if is_bot_conversation(conversation_id):
-                from workspace.ai.tasks.captions import enqueue_caption_if_image
+        with transaction.atomic():
+            locked = MessageInteraction.objects.select_for_update().get(
+                pk=interaction.pk
+            )
+            if locked.interacted_at is not None:
+                same_user = locked.interacted_by_id == request.user.id
+                same_choice = (locked.state or {}).get("selected_index") == option_index
+                if not (same_user and same_choice):
+                    raise Conflict(_("The question was already answered."))
+                answer = _serialized(locked.state["answer_message_id"])
+                return Response(MessageSerializer(answer).data)
+            answer = post_message(
+                self.message.conversation,
+                request.user,
+                options[option_index],
+                body_html=render_message_body(options[option_index]),
+                reply_to=self.message,
+            )
+            locked.interacted_at = timezone.now()
+            locked.interacted_by = request.user
+            locked.state = {
+                "selected_index": option_index,
+                "answer_message_id": str(answer.uuid),
+            }
+            locked.save(update_fields=["interacted_at", "interacted_by", "state"])
 
-                for att in created_attachments:
-                    enqueue_caption_if_image(att)
-
-        # Clear typing indicator now that the message is sent
-        from ..services.typing import clear_typing
-
-        clear_typing(conversation_id, request.user.id)
-
-        # Trigger AI response if a bot is in the conversation
-        _trigger_bot_response(conversation_id, message, request.user)
-
-        # Enqueue link preview fetching for URLs in the message body
-        if body:
-            from ..services.link_preview import extract_urls
-
-            urls = extract_urls(body)
-            if urls:
-                from ..tasks import fetch_link_previews
-
-                fetch_link_previews.delay(str(message.pk), urls)
-
-        msg = with_message_relations(Message.objects.filter(pk=message.pk)).first()
+        bot_replies.trigger_bot_response(
+            self.message.conversation_id, answer, request.user
+        )
         return Response(
-            MessageSerializer(msg).data,
+            MessageSerializer(_serialized(answer.pk)).data,
             status=status.HTTP_201_CREATED,
         )
 
 
 @extend_schema(tags=["Chat - Messages"])
-class MessageDetailView(APIView):
-    permission_classes = [IsAuthenticated]
-
+class MessageRetryView(MessageMixin, APIView):
     @extend_schema(
-        summary="Edit a message",
-        request=MessageEditSerializer,
+        summary="Have the assistant answer again",
+        description=(
+            "Removes the assistant's message and asks it for a new answer to "
+            "the caller's last message."
+        ),
+        request=None,
+        responses={204: None},
     )
-    def patch(self, request, conversation_id, message_id):
-        membership = get_active_membership(request.user, conversation_id)
-        if not membership:
-            return Response(
-                {"detail": gettext("Not a member of this conversation.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        try:
-            message = Message.objects.select_related(
-                "conversation",
-            ).get(
-                uuid=message_id,
-                conversation_id=conversation_id,
+    def post(self, request, uuid):
+        target = self.message
+        if not hasattr(target.author, "bot_profile"):
+            raise Conflict(_("Only bot messages can be retried."))
+        last_own = (
+            Message.objects.filter(
+                conversation_id=target.conversation_id,
+                author=request.user,
                 deleted_at__isnull=True,
             )
-        except Message.DoesNotExist:
-            return Response(
-                {"detail": gettext("Message not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        if message.author_id != request.user.id:
-            return Response(
-                {"detail": gettext("Only the author can edit this message.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        serializer = MessageEditSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        if not edit_message(message, serializer.validated_data["body"]):
-            return Response(
-                {"detail": gettext("Message not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        notify_conversation_members(
-            message.conversation,
-            exclude_user=request.user,
+            .order_by("-created_at")
+            .first()
         )
-
-        # Refetch with prefetches for serialization
-        message = with_message_relations(Message.objects.filter(pk=message.pk)).first()
-        return Response(MessageSerializer(message).data)
-
-    @extend_schema(summary="Delete a message (soft)")
-    @transaction.atomic
-    def delete(self, request, conversation_id, message_id):
-        membership = get_active_membership(request.user, conversation_id)
-        if not membership:
-            return Response(
-                {"detail": gettext("Not a member of this conversation.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        try:
-            # Reject already-soft-deleted rows so a repeat DELETE doesn't run
-            # the unread-decrement block twice and corrupt counts.
-            message = Message.objects.select_related(
-                "conversation",
-                "author__bot_profile",
-            ).get(
-                uuid=message_id,
-                conversation_id=conversation_id,
-                deleted_at__isnull=True,
-            )
-        except Message.DoesNotExist:
-            return Response(
-                {"detail": gettext("Message not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        is_author = message.author_id == request.user.id
-        is_bot_message = hasattr(message.author, "bot_profile")
-        if not is_author and not is_bot_message:
-            return Response(
-                {"detail": gettext("Only the author can delete this message.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if not soft_delete_message(message):
-            return Response(
-                {"detail": gettext("Message not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        notify_conversation_members(
-            message.conversation,
-            exclude_user=request.user,
-        )
-
+        if last_own is None:
+            raise Conflict(_("No user message found to retry."))
+        remove_message(target)
+        notify_conversation_members(target.conversation_id, exclude_user=request.user)
+        bot_replies.trigger_bot_response(target.conversation_id, last_own, request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 @extend_schema(tags=["Chat - Messages"])
-class ReactionToggleView(APIView):
-    permission_classes = [IsAuthenticated]
-
+class ThreadReadView(MessageMixin, APIView):
     @extend_schema(
-        summary="Toggle a reaction on a message",
-        request=ReactionToggleSerializer,
+        summary="Mark a thread as read",
+        description="The thread is named by the message it hangs from.",
+        request=None,
+        responses={204: None},
     )
-    def post(self, request, message_id):
-        serializer = ReactionToggleSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        try:
-            message = Message.objects.select_related("conversation").get(
-                uuid=message_id,
-                conversation_id__in=user_conversation_ids(request.user),
-                deleted_at__isnull=True,
-            )
-        except Message.DoesNotExist:
-            return Response(
-                {"detail": gettext("Message not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        emoji = serializer.validated_data["emoji"]
-
-        existing = Reaction.objects.filter(
-            message=message,
-            user=request.user,
-            emoji=emoji,
-        ).first()
-
-        if existing:
-            existing.delete()
-            action = "removed"
-            push_conversation_event(
-                message.conversation,
-                {
-                    "type": "reaction",
-                    "conversation_id": str(message.conversation_id),
-                    "message_id": str(message.uuid),
-                    "emoji": emoji,
-                    "user": {
-                        "id": request.user.id,
-                        "username": request.user.username,
-                    },
-                    "action": action,
-                },
-                exclude_user=request.user,
-            )
-        else:
-            Reaction.objects.create(
-                message=message,
-                user=request.user,
-                emoji=emoji,
-            )
-            action = "added"
-            notify_conversation_members(
-                message.conversation,
-                exclude_user=request.user,
-            )
-
-        invalidate_quick_reactions(request.user.id)
-
-        return Response(
-            {
-                "action": action,
-                "emoji": emoji,
-                "message_id": str(message.uuid),
-            }
-        )
-
-
-@extend_schema(tags=["Chat - Messages"])
-class MessageReadersView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(summary="Get who has read a specific message")
-    def get(self, request, conversation_id, message_id):
-        membership = get_active_membership(request.user, conversation_id)
-        if not membership:
-            return Response(
-                {"detail": gettext("Not a member of this conversation.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        try:
-            message = Message.objects.get(
-                uuid=message_id,
-                conversation_id=conversation_id,
-                deleted_at__isnull=True,
-            )
-        except Message.DoesNotExist:
-            return Response(
-                {"detail": gettext("Message not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        members = (
-            ConversationMember.objects.filter(
-                conversation_id=conversation_id,
-                left_at__isnull=True,
-            )
-            .exclude(user=message.author)
-            .select_related("user")
-        )
-
-        readers = []
-        not_read = []
-        for m in members:
-            if m.last_read_at and m.last_read_at >= message.created_at:
-                readers.append(
-                    {
-                        "user_id": m.user.id,
-                        "username": m.user.username,
-                        "read_at": m.last_read_at.isoformat(),
-                    }
-                )
-            else:
-                not_read.append(
-                    {
-                        "user_id": m.user.id,
-                        "username": m.user.username,
-                    }
-                )
-
-        return Response(
-            {
-                "readers": readers,
-                "not_read": not_read,
-                "total_members": len(readers) + len(not_read),
-                "read_count": len(readers),
-            }
-        )
-
-
-@extend_schema(tags=["Chat - Messages"])
-class MarkReadView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(summary="Mark conversation as read")
-    @transaction.atomic
-    def post(self, request, conversation_id):
-        membership = get_active_membership(request.user, conversation_id)
-        if not membership:
-            return Response(
-                {"detail": gettext("Not a member of this conversation.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        update_fields = []
-        if membership.unread_count > 0 or membership.last_read_at is None:
-            membership.last_read_at = timezone.now()
-            membership.unread_count = 0
-            update_fields = ["last_read_at", "unread_count"]
-
-        if update_fields:
-            membership.save(update_fields=update_fields)
-
-        # The badge this just zeroed counted thread replies too (for
-        # participants), so the per-thread counters must fall with it -
-        # otherwise opening an old thread later subtracts its stale backlog
-        # from a badge that no longer contains it. Unconditional: a stale
-        # thread counter can outlive an already-zero badge.
-        mark_conversation_threads_read([request.user.id], conversation_id)
-
-        # Clear this conversation's unread notification (cache + SSE included).
-        from workspace.notifications.services.notifications import mark_source_read
-
-        mark_source_read(request.user, Conversation(pk=conversation_id))
-
-        notify_conversation_members(
-            Conversation(pk=conversation_id),
-            exclude_user=request.user,
-        )
-
-        return Response({"status": "ok"})
+    def post(self, request, uuid):
+        if self.message.thread_root_id is not None:
+            raise Http404
+        read_thread(self.message, request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)

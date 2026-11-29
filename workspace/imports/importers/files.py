@@ -619,24 +619,24 @@ class FilesImporter(Importer):
         folder met again at all: the local node follows it, and the entry is
         recorded where it is now, under the id it has now.
 
-        The move and its record commit together: a move the record missed
-        would read, on the next run, as one the user made. A move that could
+        Each step of the move commits on its own, before the record: the bytes
+        move on storage as the step runs, so a transaction around the steps
+        could take a row back and leave its bytes behind. A move that could
         not be made keeps the remote path it was made for, so the next run
         tries again.
         """
-        with transaction.atomic():
-            left_at, settled = self._follow(ctx, record, node, parent, entry)
-            ctx.report_item(
-                entry.id,
-                ImportJobItem.Status.DONE,
-                target_uuid=node.uuid,
-                # A folder is never an entry already imported: it is walked
-                # again on every run.
-                fingerprint="" if entry.is_dir else entry.fingerprint,
-                remote_path=entry.path if settled else record.path,
-                target_parent=left_at[0],
-                target_name=left_at[1],
-            )
+        left_at, settled = self._follow(ctx, record, node, parent, entry)
+        ctx.report_item(
+            entry.id,
+            ImportJobItem.Status.DONE,
+            target_uuid=node.uuid,
+            # A folder is never an entry already imported: it is walked
+            # again on every run.
+            fingerprint="" if entry.is_dir else entry.fingerprint,
+            remote_path=entry.path if settled else record.path,
+            target_parent=left_at[0],
+            target_name=left_at[1],
+        )
 
     def _follow(self, ctx, record, node, parent, entry):
         """Put *node* where the remote has the entry now, if the remote moved or
@@ -652,16 +652,19 @@ class FilesImporter(Importer):
         node.refresh_from_db(fields=["parent", "name"])
         here = (node.parent_id, node.name)
         left_at = _left_at(record, node)
-        if here != left_at:
-            return left_at, True
-        if record.path == entry.path:
-            return here, True
         wanted = (
             parent.pk if parent else None,
             canonical_name(safe_local_name(entry.name)),
         )
-        if here != wanted:
-            self._relocate(ctx, node, parent, wanted[1], entry)
+        if here == wanted:
+            # Where the remote has it, whoever put it there - the import
+            # itself, on a run that stopped before recording it, included.
+            return here, True
+        if here != left_at:
+            return left_at, True
+        if record.path == entry.path:
+            return here, True
+        self._relocate(ctx, node, parent, wanted[1], entry)
         here = (node.parent_id, node.name)
         return here, here == wanted
 

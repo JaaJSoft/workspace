@@ -4,6 +4,7 @@ or an edit on the remote between two runs never ends up as a second copy."""
 from unittest.mock import patch
 
 from django.core.files.base import ContentFile
+from django.db import DatabaseError
 from django.test import override_settings
 
 from workspace.files.models import File, FileFavorite, FileTag
@@ -416,6 +417,38 @@ class FollowingRetriesTests(RemoteIdentityTestCase):
         self._run(self._job())
         self.assertEqual(self._node("final.pdf").uuid, report.uuid)
         self.assertEqual(self._content(report), b"content of report.pdf")
+
+    def test_an_unexpected_error_after_the_move_leaves_the_file_readable(self):
+        """An error nothing catches still does not take the move's row back
+        while its bytes stay moved."""
+        self._run(self._job())
+        report = self._node("report.pdf")
+        root = self._node("Nextcloud import")
+        self.provider.tree["/"].append(_file("12", "/final.pdf"))
+        self.provider.tree["/Docs"] = [_folder("13", "/Docs/Archive")]
+
+        with (
+            patch.object(tree, "rename", side_effect=DatabaseError("busy")),
+            self.assertRaises(DatabaseError),
+        ):
+            self._run(self._job())
+
+        report.refresh_from_db()
+        self.assertEqual((report.parent_id, report.name), (root.uuid, "report.pdf"))
+        self.assertEqual(self._content(report), b"content of report.pdf")
+
+    def test_a_move_whose_record_was_lost_is_still_followed_later(self):
+        """A node found exactly where the remote has it was put there by the
+        import, even when the record of that move never made it."""
+        self._run(self._job())
+        report = self._node("report.pdf")
+        self.provider.tree["/Docs"][0] = _file("12", "/Docs/final.pdf")
+        tree.rename(report, "final.pdf", acting_user=self.user)
+        self._run(self._job())
+
+        self.provider.tree["/Docs"][0] = _file("12", "/Docs/final-v2.pdf")
+        self._run(self._job())
+        self.assertEqual(self._node("final-v2.pdf").uuid, report.uuid)
 
     def test_a_rename_the_user_makes_during_a_download_is_kept(self):
         self._run(self._job())

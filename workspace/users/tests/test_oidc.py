@@ -535,21 +535,24 @@ class OidcPasswordLockTests(TestCase):
         self.client.force_login(self.user)
 
     def test_password_change_allowed_for_plain_user(self):
-        resp = self.client.post(
-            reverse("user-change-password"),
+        resp = self.client.put(
+            reverse("user-password"),
             data={"current_password": "oldpass123", "new_password": "NewPass!9xyz"},
             content_type="application/json",
         )
-        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_code, 204)
 
     def test_password_change_blocked_for_oidc_user(self):
         OIDCIdentity.objects.create(user=self.user, sub="sub-pw")
-        resp = self.client.post(
-            reverse("user-change-password"),
+        resp = self.client.put(
+            reverse("user-password"),
             data={"current_password": "oldpass123", "new_password": "NewPass!9xyz"},
             content_type="application/json",
         )
         self.assertEqual(resp.status_code, 403)
+        self.assertEqual(list(resp.json()), ["detail"])
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("oldpass123"))
 
 
 class OidcPasswordUiTests(TestCase):

@@ -205,7 +205,7 @@ class OidcLoginE2ETests(PlaywrightTestCase):
         self.page.wait_for_load_state("networkidle")
 
         self.assertNotIn("changePasswordForm()", self.page.content())
-        response = self.page.request.post(
+        response = self.page.request.put(
             f"{self.live_server_url}/api/v1/users/me/password",
             data={"current_password": "whatever", "new_password": "NewPass!9xyz"},
             headers={"X-CSRFToken": self._csrf_token()},

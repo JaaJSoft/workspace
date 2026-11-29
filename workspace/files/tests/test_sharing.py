@@ -536,35 +536,24 @@ class UserSearchAPITests(APITestCase):
         self.client.force_authenticate(user=self.user)
 
     def test_search_by_username(self):
-        resp = self.client.get("/api/v1/users/search?q=alice")
+        resp = self.client.get("/api/v1/users?q=alice")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        usernames = [u["username"] for u in resp.data["results"]]
+        usernames = [u["username"] for u in resp.data]
         self.assertIn("alice_wonder", usernames)
 
     def test_search_by_first_name(self):
-        resp = self.client.get("/api/v1/users/search?q=Bob")
+        resp = self.client.get("/api/v1/users?q=Bob")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        usernames = [u["username"] for u in resp.data["results"]]
+        usernames = [u["username"] for u in resp.data]
         self.assertIn("bob_builder", usernames)
 
-    def test_search_excludes_self(self):
-        resp = self.client.get("/api/v1/users/search?q=searcher")
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        usernames = [u["username"] for u in resp.data["results"]]
-        self.assertNotIn("searcher", usernames)
-
     def test_search_excludes_inactive(self):
-        resp = self.client.get("/api/v1/users/search?q=inactive")
+        resp = self.client.get("/api/v1/users?q=inactive")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        usernames = [u["username"] for u in resp.data["results"]]
+        usernames = [u["username"] for u in resp.data]
         self.assertNotIn("inactive_user", usernames)
 
-    def test_search_min_length(self):
-        resp = self.client.get("/api/v1/users/search?q=a")
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["results"], [])
-
     def test_search_limit(self):
-        resp = self.client.get("/api/v1/users/search?q=al&limit=1")
+        resp = self.client.get("/api/v1/users?q=al&limit=1")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertLessEqual(len(resp.data["results"]), 1)
+        self.assertLessEqual(len(resp.data), 1)

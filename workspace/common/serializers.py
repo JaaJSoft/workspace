@@ -1,5 +1,6 @@
 """What every serializer of the API is built from."""
 
+import math
 from datetime import UTC
 
 from django.db import models
@@ -9,6 +10,8 @@ from drf_spectacular.extensions import OpenApiSerializerFieldExtension
 from drf_spectacular.plumbing import build_basic_type
 from drf_spectacular.types import OpenApiTypes
 from rest_framework import serializers
+
+from .services.image import SOURCE_TYPES
 
 
 class InstantField(serializers.DateTimeField):
@@ -105,6 +108,45 @@ class UuidListSerializer(serializers.Serializer):
         if len(set(uuids)) != len(uuids):
             raise serializers.ValidationError(_("The same uuid is listed twice."))
         return uuids
+
+
+AVATAR_MAX_SIZE = 10 * 1024 * 1024
+
+
+class AvatarUploadSerializer(serializers.Serializer):
+    """An avatar to set: the image, and the square of it to keep, in its own
+    pixels."""
+
+    file = serializers.FileField(
+        help_text="A JPEG, PNG, WebP or GIF image, 10 MB at most."
+    )
+    crop_x = serializers.FloatField(required=False, default=0)
+    crop_y = serializers.FloatField(required=False, default=0)
+    crop_w = serializers.FloatField()
+    crop_h = serializers.FloatField()
+
+    def validate_file(self, image):
+        if image.content_type not in SOURCE_TYPES:
+            raise serializers.ValidationError(
+                _("Unsupported image type. Use JPEG, PNG, WebP, or GIF.")
+            )
+        if image.size > AVATAR_MAX_SIZE:
+            raise serializers.ValidationError(
+                _("Image too large. Maximum size is 10 MB.")
+            )
+        return image
+
+    def validate(self, attrs):
+        # Each side is named for itself: a client that sent one bad number
+        # learns which.
+        refused = {}
+        for key in ("crop_x", "crop_y", "crop_w", "crop_h"):
+            positive = attrs[key] > 0 or key in ("crop_x", "crop_y")
+            if not math.isfinite(attrs[key]) or not positive:
+                refused[key] = [_("Invalid crop coordinates.")]
+        if refused:
+            raise serializers.ValidationError(refused)
+        return attrs
 
 
 class ActionSerializer(serializers.Serializer):

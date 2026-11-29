@@ -28,11 +28,11 @@ class UserTestMixin:
         self.client.force_authenticate(self.user)
 
 
-# ── UserSearchView ──────────────────────────────────────────────
+# ── UserListView ────────────────────────────────────────────────
 
 
-class UserSearchTests(UserTestMixin, APITestCase):
-    URL = "/api/v1/users/search"
+class UserListTests(UserTestMixin, APITestCase):
+    URL = "/api/v1/users"
 
     def setUp(self):
         super().setUp()
@@ -49,76 +49,156 @@ class UserSearchTests(UserTestMixin, APITestCase):
             last_name="Bobson",
         )
 
+    def _usernames(self, **params):
+        resp = self.client.get(self.URL, params)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        return [row["username"] for row in resp.json()]
+
     def test_unauthenticated_rejected(self):
         self.client.force_authenticate(None)
         resp = self.client.get(self.URL, {"q": "bob"})
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_short_query_returns_empty(self):
-        resp = self.client.get(self.URL, {"q": "b"})
+    def test_lists_the_people_by_username_the_caller_included(self):
+        resp = self.client.get(self.URL)
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.data["results"], [])
+        self.assertEqual(
+            [row["username"] for row in resp.json()], ["alice", "bob", "carol"]
+        )
+        self.assertEqual(resp["X-Has-More"], "false")
 
-    def test_empty_query_returns_empty(self):
-        resp = self.client.get(self.URL, {"q": ""})
-        self.assertEqual(resp.data["results"], [])
+    def test_a_row_is_the_summary_of_a_user(self):
+        resp = self.client.get(self.URL, {"q": "jones"})
+        self.assertEqual(
+            resp.json(),
+            [
+                {
+                    "id": self.bob.pk,
+                    "username": "bob",
+                    "first_name": "Bob",
+                    "last_name": "Jones",
+                    "avatar_url": f"/api/v1/users/{self.bob.pk}/avatar",
+                }
+            ],
+        )
 
-    def test_search_by_username(self):
-        resp = self.client.get(self.URL, {"q": "bob"})
-        usernames = [r["username"] for r in resp.data["results"]]
-        self.assertIn("bob", usernames)
+    def test_q_matches_username_first_and_last_name_ignoring_accents(self):
+        self.carol.first_name = "Élodie"
+        self.carol.save()
+        self.assertEqual(self._usernames(q="bob"), ["bob", "carol"])
+        self.assertEqual(self._usernames(q="JONES"), ["bob"])
+        self.assertEqual(self._usernames(q="elodie"), ["carol"])
+        self.assertEqual(self._usernames(q="b"), ["bob", "carol"])
+        self.assertEqual(self._usernames(q="nobody"), [])
 
-    def test_search_by_first_name(self):
-        resp = self.client.get(self.URL, {"q": "Carol"})
-        usernames = [r["username"] for r in resp.data["results"]]
-        self.assertIn("carol", usernames)
-
-    def test_search_by_last_name(self):
-        resp = self.client.get(self.URL, {"q": "Jones"})
-        usernames = [r["username"] for r in resp.data["results"]]
-        self.assertIn("bob", usernames)
-
-    def test_excludes_current_user(self):
-        resp = self.client.get(self.URL, {"q": "alice"})
-        usernames = [r["username"] for r in resp.data["results"]]
-        self.assertNotIn("alice", usernames)
-
-    def test_excludes_inactive_users(self):
-        self.bob.is_active = False
-        self.bob.save()
-        resp = self.client.get(self.URL, {"q": "bob"})
-        usernames = [r["username"] for r in resp.data["results"]]
-        self.assertNotIn("bob", usernames)
-
-    def test_excludes_bots(self):
+    def test_leaves_out_inactive_accounts_and_bots(self):
         from workspace.ai.models import BotProfile
 
+        self.bob.is_active = False
+        self.bob.save()
         bot_user = User.objects.create_user(username="botuser", password="pass")
         BotProfile.objects.create(user=bot_user, system_prompt="hi")
-        resp = self.client.get(self.URL, {"q": "botuser"})
-        usernames = [r["username"] for r in resp.data["results"]]
-        self.assertNotIn("botuser", usernames)
+        self.assertEqual(self._usernames(), ["alice", "carol"])
 
-    def test_limit_parameter(self):
-        resp = self.client.get(self.URL, {"q": "bob", "limit": 1})
-        self.assertLessEqual(len(resp.data["results"]), 1)
+    def test_is_paged_by_limit_and_offset(self):
+        resp = self.client.get(self.URL, {"limit": 2, "count": "true"})
+        self.assertEqual([row["username"] for row in resp.json()], ["alice", "bob"])
+        self.assertEqual(resp["X-Has-More"], "true")
+        self.assertEqual(resp["X-Total-Count"], "3")
+        self.assertEqual(self._usernames(limit=2, offset=2), ["carol"])
 
-    def test_limit_clamped_to_max_50(self):
-        resp = self.client.get(self.URL, {"q": "bob", "limit": 999})
-        self.assertEqual(resp.status_code, 200)
+    def test_a_malformed_limit_is_a_400_naming_it(self):
+        for value in ("abc", "5000"):
+            with self.subTest(value=value):
+                resp = self.client.get(self.URL, {"limit": value})
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(list(resp.json()), ["limit"])
 
-    def test_invalid_limit_defaults_to_10(self):
-        resp = self.client.get(self.URL, {"q": "bob", "limit": "abc"})
-        self.assertEqual(resp.status_code, 200)
 
-    def test_result_fields(self):
-        resp = self.client.get(self.URL, {"q": "bob"})
-        result = next(r for r in resp.data["results"] if r["username"] == "bob")
-        self.assertEqual(
-            set(result.keys()), {"id", "username", "first_name", "last_name"}
+# ── UserDetailView ──────────────────────────────────────────────
+
+
+class UserDetailTests(UserTestMixin, APITestCase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.bob = User.objects.create_user(
+            username="bob", password="pass", first_name="Bob", last_name="Jones"
         )
-        self.assertEqual(result["first_name"], "Bob")
-        self.assertEqual(result["last_name"], "Jones")
+
+    def tearDown(self):
+        cache.clear()
+        super().tearDown()
+
+    def _url(self, user_id):
+        return f"/api/v1/users/{user_id}"
+
+    def test_unauthenticated_rejected(self):
+        self.client.force_authenticate(None)
+        resp = self.client.get(self._url(self.bob.pk))
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_reads_the_summary_and_whether_the_user_is_around(self):
+        resp = self.client.get(self._url(self.bob.pk))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(
+            resp.json(),
+            {
+                "id": self.bob.pk,
+                "username": "bob",
+                "first_name": "Bob",
+                "last_name": "Jones",
+                "avatar_url": f"/api/v1/users/{self.bob.pk}/avatar",
+                "status": "offline",
+                "last_seen_at": None,
+            },
+        )
+
+    def test_shows_someone_who_was_just_around(self):
+        from workspace.users.services import presence
+
+        presence.touch(self.bob.pk)
+        data = self.client.get(self._url(self.bob.pk)).json()
+        self.assertEqual(data["status"], "online")
+        self.assertTrue(data["last_seen_at"].endswith("Z"))
+
+    def test_the_status_follows_the_sighting_the_answer_shows(self):
+        # Seen four minutes ago by the presence table, with nothing in the
+        # cache: not "offline" next to a sighting that says "away".
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from workspace.users.models import UserPresence
+
+        UserPresence.objects.create(
+            user=self.bob, last_seen=timezone.now() - timedelta(minutes=4)
+        )
+        data = self.client.get(self._url(self.bob.pk)).json()
+        self.assertEqual(data["status"], "away")
+        self.assertIsNotNone(data["last_seen_at"])
+
+    def test_an_assistant_reads_as_one(self):
+        from workspace.ai.models import BotProfile
+
+        BotProfile.objects.create(user=self.bob, system_prompt="hi")
+        data = self.client.get(self._url(self.bob.pk)).json()
+        self.assertEqual(data["status"], "bot")
+
+    def test_keeps_what_is_only_the_users_own(self):
+        data = self.client.get(self._url(self.bob.pk)).json()
+        for private in ("email", "date_joined", "last_login", "manual_status"):
+            self.assertNotIn(private, data)
+
+    def test_a_deactivated_account_answers_like_one_that_does_not_exist(self):
+        self.bob.is_active = False
+        self.bob.save()
+        hidden = self.client.get(self._url(self.bob.pk))
+        absent = self.client.get(self._url(987654))
+        self.assertEqual(hidden.status_code, 404)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
 
 
 # ── UserMeView ──────────────────────────────────────────────────
@@ -127,20 +207,74 @@ class UserSearchTests(UserTestMixin, APITestCase):
 class UserMeTests(UserTestMixin, APITestCase):
     URL = "/api/v1/users/me"
 
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+        super().tearDown()
+
     def test_unauthenticated_rejected(self):
         self.client.force_authenticate(None)
         resp = self.client.get(self.URL)
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_returns_current_user_data(self):
+    def test_returns_the_callers_own_account(self):
         resp = self.client.get(self.URL)
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.data["username"], "alice")
-        self.assertEqual(resp.data["email"], "alice@example.com")
-        self.assertEqual(resp.data["first_name"], "Alice")
-        self.assertEqual(resp.data["last_name"], "Smith")
-        self.assertIn("date_joined", resp.data)
-        self.assertIn("last_login", resp.data)
+        data = resp.json()
+        self.assertEqual(
+            data,
+            {
+                "id": self.user.pk,
+                "username": "alice",
+                "first_name": "Alice",
+                "last_name": "Smith",
+                "avatar_url": f"/api/v1/users/{self.user.pk}/avatar",
+                "status": "offline",
+                "last_seen_at": None,
+                "email": "alice@example.com",
+                "date_joined": data["date_joined"],
+                "last_login": None,
+                "manual_status": "auto",
+            },
+        )
+        self.assertTrue(data["date_joined"].endswith("Z"))
+
+    def test_patch_sets_the_status_the_caller_shows(self):
+        from workspace.users.services import presence
+
+        for chosen in ("auto", "online", "away", "busy", "invisible"):
+            with self.subTest(chosen=chosen):
+                resp = self.client.patch(
+                    self.URL, {"manual_status": chosen}, format="json"
+                )
+                self.assertEqual(resp.status_code, 200, resp.content)
+                self.assertEqual(resp.json()["manual_status"], chosen)
+                self.assertEqual(resp.json()["username"], "alice")
+                self.assertEqual(presence.get_manual_status(self.user.pk), chosen)
+        self.assertEqual(self.client.get(self.URL).json()["manual_status"], "invisible")
+
+    def test_an_unknown_status_is_refused_under_its_field(self):
+        resp = self.client.patch(self.URL, {"manual_status": "bogus"}, format="json")
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.json()), ["manual_status"])
+
+    def test_patch_changes_nothing_else_of_the_account(self):
+        resp = self.client.patch(
+            self.URL,
+            {"username": "mallory", "email": "m@example.com", "id": 99},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.username, "alice")
+        self.assertEqual(self.user.email, "alice@example.com")
+
+    def test_put_is_not_offered(self):
+        resp = self.client.put(self.URL, {"manual_status": "busy"}, format="json")
+        self.assertEqual(resp.status_code, 405)
 
 
 # ── PasswordRulesView ──────────────────────────────────────────
@@ -154,78 +288,70 @@ class PasswordRulesTests(UserTestMixin, APITestCase):
         resp = self.client.get(self.URL)
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_returns_rules(self):
+    def test_returns_the_rules_as_a_bare_array(self):
         resp = self.client.get(self.URL)
         self.assertEqual(resp.status_code, 200)
-        self.assertIn("rules", resp.data)
-        self.assertIsInstance(resp.data["rules"], list)
-        for rule in resp.data["rules"]:
-            self.assertIn("text", rule)
-            self.assertIn("code", rule)
+        rules = resp.json()
+        self.assertIsInstance(rules, list)
+        self.assertTrue(rules)
+        for rule in rules:
+            self.assertEqual(list(rule), ["code", "text", "value"])
+        by_code = {rule["code"]: rule for rule in rules}
+        self.assertIsInstance(by_code["min_length"]["value"], int)
+        self.assertIsNone(by_code["numeric"]["value"])
 
 
-# ── ChangePasswordView ──────────────────────────────────────────
+# ── PasswordView ────────────────────────────────────────────────
 
 
-class ChangePasswordTests(UserTestMixin, APITestCase):
+class PasswordTests(UserTestMixin, APITestCase):
     URL = "/api/v1/users/me/password"
+    CHANGE = {"current_password": "Str0ngP@ss!", "new_password": "N3wStr0ng!Pass"}
 
     def test_unauthenticated_rejected(self):
         self.client.force_authenticate(None)
-        resp = self.client.post(self.URL, {})
+        resp = self.client.put(self.URL, {})
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_missing_fields(self):
-        resp = self.client.post(self.URL, {})
+    def test_both_passwords_are_required(self):
+        resp = self.client.put(self.URL, {}, format="json")
         self.assertEqual(resp.status_code, 400)
-        self.assertIn("errors", resp.data)
+        self.assertEqual(sorted(resp.json()), ["current_password", "new_password"])
 
-    def test_wrong_current_password(self):
-        resp = self.client.post(
-            self.URL,
-            {
-                "current_password": "wrongpass",
-                "new_password": "N3wStr0ng!Pass",
-            },
+    def test_a_wrong_current_password_is_refused_under_its_field(self):
+        resp = self.client.put(
+            self.URL, {**self.CHANGE, "current_password": "wrongpass"}, format="json"
         )
         self.assertEqual(resp.status_code, 400)
-        self.assertIn("incorrect", resp.data["errors"][0].lower())
+        self.assertEqual(list(resp.json()), ["current_password"])
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("Str0ngP@ss!"))
 
-    def test_weak_new_password(self):
-        resp = self.client.post(
-            self.URL,
-            {
-                "current_password": "Str0ngP@ss!",
-                "new_password": "123",
-            },
+    def test_a_weak_new_password_is_refused_under_its_field(self):
+        resp = self.client.put(
+            self.URL, {**self.CHANGE, "new_password": "123"}, format="json"
         )
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.json()), ["new_password"])
+        self.assertGreater(len(resp.json()["new_password"]), 1)
 
-    def test_successful_password_change(self):
-        resp = self.client.post(
-            self.URL,
-            {
-                "current_password": "Str0ngP@ss!",
-                "new_password": "N3wStr0ng!Pass",
-            },
-        )
-        self.assertEqual(resp.status_code, 200)
+    def test_successful_change_answers_204(self):
+        resp = self.client.put(self.URL, self.CHANGE, format="json")
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(resp.content, b"")
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password("N3wStr0ng!Pass"))
+
+    def test_post_is_not_offered(self):
+        resp = self.client.post(self.URL, self.CHANGE, format="json")
+        self.assertEqual(resp.status_code, 405)
 
     def test_session_preserved_after_change(self):
         # Use session-based client instead of force_authenticate
         session_client = self.client_class()
         session_client.login(username="alice", password="Str0ngP@ss!")
-        resp = session_client.post(
-            self.URL,
-            {
-                "current_password": "Str0ngP@ss!",
-                "new_password": "N3wStr0ng!Pass",
-            },
-            format="json",
-        )
-        self.assertEqual(resp.status_code, 200)
+        resp = session_client.put(self.URL, self.CHANGE, format="json")
+        self.assertEqual(resp.status_code, 204)
         # Session should still be valid
         resp2 = session_client.get("/api/v1/users/me")
         self.assertEqual(resp2.status_code, 200)
@@ -237,12 +363,9 @@ class ChangePasswordTests(UserTestMixin, APITestCase):
             first_name="Alicia", email="alicia@example.com"
         )
 
-        resp = self.client.post(
-            self.URL,
-            {"current_password": "Str0ngP@ss!", "new_password": "N3wStr0ng!Pass"},
-        )
+        resp = self.client.put(self.URL, self.CHANGE, format="json")
 
-        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_code, 204)
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password("N3wStr0ng!Pass"))
         self.assertEqual(self.user.first_name, "Alicia")
@@ -310,10 +433,10 @@ class UserAvatarRetrieveTests(UserTestMixin, APITestCase):
         self.assertIn(b"<svg", resp.content)
 
 
-# ── UserAvatarUploadView ────────────────────────────────────────
+# ── UserAvatarView ──────────────────────────────────────────────
 
 
-class UserAvatarUploadTests(UserTestMixin, APITestCase):
+class UserAvatarTests(UserTestMixin, APITestCase):
     URL = "/api/v1/users/me/avatar"
 
     def _make_image(self, fmt="PNG", size=(100, 100)):
@@ -324,84 +447,46 @@ class UserAvatarUploadTests(UserTestMixin, APITestCase):
         buf.name = f"avatar.{fmt.lower()}"
         return buf
 
+    def _put(self, **overrides):
+        body = {"file": self._make_image(), "crop_x": 0, "crop_y": 0}
+        body.update({"crop_w": 50, "crop_h": 50})
+        body.update(overrides)
+        body = {key: value for key, value in body.items() if value is not None}
+        return self.client.put(self.URL, body, format="multipart")
+
     def test_unauthenticated_rejected(self):
         self.client.force_authenticate(None)
-        resp = self.client.post(self.URL)
+        resp = self.client.put(self.URL)
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_no_image_returns_400(self):
-        resp = self.client.post(
-            self.URL,
-            {
-                "crop_x": 0,
-                "crop_y": 0,
-                "crop_w": 50,
-                "crop_h": 50,
-            },
-        )
+    def test_no_file_is_refused_under_its_field(self):
+        resp = self._put(file=None)
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.json()), ["file"])
 
-    def test_unsupported_content_type_returns_400(self):
+    def test_unsupported_content_type_is_refused_under_its_field(self):
         buf = BytesIO(b"not-an-image")
         buf.name = "avatar.bmp"
-        resp = self.client.post(
-            self.URL,
-            {
-                "image": buf,
-                "crop_x": 0,
-                "crop_y": 0,
-                "crop_w": 50,
-                "crop_h": 50,
-            },
-            format="multipart",
-        )
+        resp = self._put(file=buf)
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.json()), ["file"])
 
-    @patch("workspace.users.views.AVATAR_MAX_SIZE", 10)
-    def test_oversized_image_returns_400(self):
-        buf = self._make_image()
-        resp = self.client.post(
-            self.URL,
-            {
-                "image": buf,
-                "crop_x": 0,
-                "crop_y": 0,
-                "crop_w": 50,
-                "crop_h": 50,
-            },
-            format="multipart",
-        )
+    @patch("workspace.common.serializers.AVATAR_MAX_SIZE", 10)
+    def test_oversized_image_is_refused_under_its_field(self):
+        resp = self._put()
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.json()), ["file"])
 
-    def test_invalid_crop_coordinates_returns_400(self):
-        buf = self._make_image()
-        resp = self.client.post(
-            self.URL,
-            {
-                "image": buf,
-                "crop_x": "abc",
-                "crop_y": 0,
-                "crop_w": 50,
-                "crop_h": 50,
-            },
-            format="multipart",
-        )
-        self.assertEqual(resp.status_code, 400)
-
-    def test_zero_crop_dimensions_returns_400(self):
-        buf = self._make_image()
-        resp = self.client.post(
-            self.URL,
-            {
-                "image": buf,
-                "crop_x": 0,
-                "crop_y": 0,
-                "crop_w": 0,
-                "crop_h": 50,
-            },
-            format="multipart",
-        )
-        self.assertEqual(resp.status_code, 400)
+    def test_a_crop_side_that_is_no_number_or_empty_is_named(self):
+        for overrides, field in (
+            ({"crop_x": "abc"}, "crop_x"),
+            ({"crop_w": 0}, "crop_w"),
+            ({"crop_h": "nan"}, "crop_h"),
+        ):
+            with self.subTest(overrides=overrides):
+                resp = self._put(**overrides)
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(list(resp.json()), [field])
 
     def test_malformed_image_returns_400(self):
         # Bytes pass the content-type/size guards but PIL can't decode them
@@ -412,68 +497,35 @@ class UserAvatarUploadTests(UserTestMixin, APITestCase):
             b"not-actually-a-png",
             content_type="image/png",
         )
-        resp = self.client.post(
-            self.URL,
-            {
-                "image": bad,
-                "crop_x": 0,
-                "crop_y": 0,
-                "crop_w": 50,
-                "crop_h": 50,
-            },
-            format="multipart",
-        )
+        resp = self._put(file=bad)
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.json()), ["file"])
 
-    @patch("workspace.users.views.avatar_service")
-    def test_successful_upload(self, mock_svc):
-        buf = self._make_image()
-        resp = self.client.post(
-            self.URL,
-            {
-                "image": buf,
-                "crop_x": 0,
-                "crop_y": 0,
-                "crop_w": 50,
-                "crop_h": 50,
-            },
-            format="multipart",
-        )
-        self.assertEqual(resp.status_code, 200)
-        mock_svc.process_and_save_avatar.assert_called_once()
+    def test_upload_sets_the_avatar_everyone_reads(self):
+        from workspace.users.services import avatar
+
+        self.addCleanup(avatar.delete_avatar, self.user)
+        self.addCleanup(cache.clear)
+        resp = self._put()
+        self.assertEqual(resp.status_code, 204, resp.content)
+        self.assertEqual(resp.content, b"")
+        self.assertTrue(avatar.has_avatar(self.user))
+        served = self.client.get(f"/api/v1/users/{self.user.pk}/avatar")
+        # Closed before the cleanup removes the file it streams.
+        self.addCleanup(served.close)
+        self.assertEqual(served.status_code, 200)
+        self.assertEqual(served["Content-Type"], "image/webp")
+
+    def test_post_is_not_offered(self):
+        resp = self.client.post(self.URL, {}, format="multipart")
+        self.assertEqual(resp.status_code, 405)
 
     @patch("workspace.users.views.avatar_service")
     def test_delete_avatar(self, mock_svc):
         resp = self.client.delete(self.URL)
-        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(resp.content, b"")
         mock_svc.delete_avatar.assert_called_once_with(self.user)
-
-
-# ── UserStatusView ──────────────────────────────────────────────
-
-
-class UserStatusTests(UserTestMixin, APITestCase):
-    URL = "/api/v1/users/me/status"
-
-    def test_unauthenticated_rejected(self):
-        self.client.force_authenticate(None)
-        resp = self.client.get(self.URL)
-        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
-
-    def test_get_status(self):
-        resp = self.client.get(self.URL)
-        self.assertEqual(resp.status_code, 200)
-        self.assertIn("status", resp.data)
-
-    def test_set_valid_status(self):
-        for s in ("auto", "online", "away", "busy", "invisible"):
-            resp = self.client.put(self.URL, {"status": s}, format="json")
-            self.assertEqual(resp.status_code, 200, f"Failed for status {s}")
-            self.assertEqual(resp.data["status"], s)
-
-    def test_set_invalid_status(self):
-        resp = self.client.put(self.URL, {"status": "bogus"}, format="json")
-        self.assertEqual(resp.status_code, 400)
 
 
 # ── UserPresenceView ────────────────────────────────────────────
@@ -498,11 +550,11 @@ class UserPresenceTests(UserTestMixin, APITestCase):
 
     def test_unauthenticated_rejected(self):
         self.client.force_authenticate(None)
-        resp = self.client.post(self.URL, {"user_ids": [7]}, format="json")
+        resp = self.client.post(self.URL, {"ids": [7]}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_returns_the_status_of_each_listed_user(self):
-        resp = self.client.post(self.URL, {"user_ids": [7, 8, 9]}, format="json")
+        resp = self.client.post(self.URL, {"ids": [7, 8, 9]}, format="json")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), {"7": "online", "8": "bot", "9": "offline"})
 
@@ -510,14 +562,14 @@ class UserPresenceTests(UserTestMixin, APITestCase):
         from workspace.users.services.presence_stream import watched_user_ids
 
         with patch("workspace.users.views.notify_sse") as notify:
-            self.client.post(self.URL, {"user_ids": [7, 9]}, format="json")
+            self.client.post(self.URL, {"ids": [7, 9]}, format="json")
         self.assertEqual(watched_user_ids(self.user.pk), {7, 9, self.user.pk})
         notify.assert_called_once_with("presence", self.user.pk)
 
     def test_already_watched_users_do_not_wake_the_stream(self):
-        self.client.post(self.URL, {"user_ids": [7]}, format="json")
+        self.client.post(self.URL, {"ids": [7]}, format="json")
         with patch("workspace.users.views.notify_sse") as notify:
-            self.client.post(self.URL, {"user_ids": [7]}, format="json")
+            self.client.post(self.URL, {"ids": [7]}, format="json")
         notify.assert_not_called()
 
     def test_rejects_malformed_or_oversized_lists(self):
@@ -525,10 +577,10 @@ class UserPresenceTests(UserTestMixin, APITestCase):
 
         for body in (
             {},
-            {"user_ids": []},
-            {"user_ids": ["abc"]},
-            {"user_ids": [0]},
-            {"user_ids": list(range(1, MAX_IDS_PER_REQUEST + 2))},
+            {"ids": []},
+            {"ids": ["abc"]},
+            {"ids": [0]},
+            {"ids": list(range(1, MAX_IDS_PER_REQUEST + 2))},
         ):
             resp = self.client.post(self.URL, body, format="json")
             self.assertEqual(resp.status_code, 400, body)
@@ -548,7 +600,8 @@ class SettingsListTests(UserTestMixin, APITestCase):
     def test_list_empty(self):
         resp = self.client.get(self.URL)
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.data["results"], [])
+        self.assertEqual(resp.json(), [])
+        self.assertNotIn("X-Has-More", resp)
 
     def test_list_returns_settings(self):
         UserSetting.objects.create(
@@ -558,7 +611,13 @@ class SettingsListTests(UserTestMixin, APITestCase):
             user=self.user, module="core", key="lang", value="fr"
         )
         resp = self.client.get(self.URL)
-        self.assertEqual(len(resp.data["results"]), 2)
+        self.assertEqual(
+            resp.json(),
+            [
+                {"module": "core", "key": "lang", "value": "fr"},
+                {"module": "core", "key": "theme", "value": "dark"},
+            ],
+        )
 
     def test_filter_by_module(self):
         UserSetting.objects.create(
@@ -566,14 +625,15 @@ class SettingsListTests(UserTestMixin, APITestCase):
         )
         UserSetting.objects.create(user=self.user, module="mail", key="sig", value="hi")
         resp = self.client.get(self.URL, {"module": "core"})
-        self.assertEqual(len(resp.data["results"]), 1)
-        self.assertEqual(resp.data["results"][0]["module"], "core")
+        self.assertEqual([row["module"] for row in resp.json()], ["core"])
+        resp = self.client.get(self.URL, {"module": "core,mail"})
+        self.assertEqual([row["module"] for row in resp.json()], ["core", "mail"])
 
     def test_does_not_return_other_users_settings(self):
         other = User.objects.create_user(username="other", password="pass")
         UserSetting.objects.create(user=other, module="core", key="theme", value="dark")
         resp = self.client.get(self.URL)
-        self.assertEqual(resp.data["results"], [])
+        self.assertEqual(resp.json(), [])
 
 
 # ── SettingDetailView ───────────────────────────────────────────
@@ -793,11 +853,11 @@ class SettingsModuleTests(UserTestMixin, APITestCase):
         cache.clear()
 
 
-# ── UserGroupsView ──────────────────────────────────────────────
+# ── MembershipListView ──────────────────────────────────────────────
 
 
-class UserGroupsTests(UserTestMixin, APITestCase):
-    URL = "/api/v1/users/groups"
+class MembershipListTests(UserTestMixin, APITestCase):
+    URL = "/api/v1/users/me/groups"
 
     def test_unauthenticated_rejected(self):
         self.client.force_authenticate(None)
@@ -813,9 +873,10 @@ class UserGroupsTests(UserTestMixin, APITestCase):
         group = Group.objects.create(name="Engineering")
         self.user.groups.add(group)
         resp = self.client.get(self.URL)
-        self.assertEqual(len(resp.data), 1)
-        self.assertEqual(resp.data[0]["name"], "Engineering")
-        self.assertIn("has_folder", resp.data[0])
+        self.assertEqual(
+            resp.json(),
+            [{"id": group.pk, "name": "Engineering", "has_folder": False}],
+        )
 
     def test_has_folder_annotation(self):
         group = Group.objects.create(name="Team")

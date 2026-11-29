@@ -253,8 +253,7 @@
         async init() {
           try {
             const res = await fetch('/api/v1/users/password-rules');
-            const data = await res.json();
-            this.rules = data.rules || [];
+            this.rules = res.ok ? await res.json() : [];
           } catch (e) {
             this.rules = [];
           }
@@ -282,7 +281,7 @@
           try {
             const csrfToken = getCSRFToken();
             const res = await fetch('/api/v1/users/me/password', {
-              method: 'POST',
+              method: 'PUT',
               headers: {
                 'Content-Type': 'application/json',
                 'X-CSRFToken': csrfToken,
@@ -292,15 +291,17 @@
                 new_password: this.newPassword,
               }),
             });
-            const data = await res.json();
             if (res.ok) {
               this.currentPassword = '';
               this.newPassword = '';
               this.confirmPassword = '';
-              this.showFeedback('success', data.message || '{{ password_updated_message|escapejs }}');
+              this.showFeedback('success', '{{ password_updated_message|escapejs }}');
             } else {
-              const msgs = data.errors || ['{{ unexpected_error_message|escapejs }}'];
-              this.showFeedback('error', msgs.join(', '));
+              // A refusal names the field it is about, or the request as a
+              // whole: {"new_password": ["..."]}, {"detail": "..."}.
+              const refused = await res.json().catch(() => ({}));
+              const msgs = Object.values(refused).flat();
+              this.showFeedback('error', msgs.length ? msgs.join(' ') : '{{ unexpected_error_message|escapejs }}');
             }
           } catch (e) {
             this.showFeedback('error', '{{ network_error_retry_message|escapejs }}');

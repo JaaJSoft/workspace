@@ -27,7 +27,7 @@ document.addEventListener('alpine:init', function () {
       fetch('/api/v1/users/presence', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-        body: JSON.stringify({ user_ids: batch }),
+        body: JSON.stringify({ ids: batch }),
       })
         .then((r) => {
           if (!r.ok) throw new Error('presence watch failed: ' + r.status);

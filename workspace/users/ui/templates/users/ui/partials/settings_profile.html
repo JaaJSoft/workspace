@@ -327,7 +327,7 @@
 
         const data = this.cropper.getData(true);
         const formData = new FormData();
-        formData.append('image', this.selectedFile);
+        formData.append('file', this.selectedFile);
         formData.append('crop_x', data.x);
         formData.append('crop_y', data.y);
         formData.append('crop_w', data.width);
@@ -337,21 +337,22 @@
 
         try {
           const res = await fetch('/api/v1/users/me/avatar', {
-            method: 'POST',
+            method: 'PUT',
             headers: {
               'X-CSRFToken': csrfToken
             },
             body: formData,
           });
-          const result = await res.json();
           if (res.ok) {
             this.hasAvatar = true;
             this.avatarPreviewUrl = '/api/v1/users/{{ request.user.id }}/avatar?t=' + Date.now();
-            this.showFeedback('success', result.message || '{{ avatar_updated_message|escapejs }}');
+            this.showFeedback('success', '{{ avatar_updated_message|escapejs }}');
             window.refreshUserAvatar({{ request.user.id }});
           } else {
-            const msgs = result.errors || ['{{ upload_failed_message|escapejs }}'];
-            this.showFeedback('error', msgs.join(', '));
+            // A refusal names each field it is about: {"file": ["..."]}.
+            const refused = await res.json().catch(() => ({}));
+            const msgs = Object.values(refused).flat();
+            this.showFeedback('error', msgs.length ? msgs.join(', ') : '{{ upload_failed_message|escapejs }}');
           }
         } catch (e) {
           this.showFeedback('error', '{{ network_error_retry_message|escapejs }}');
@@ -377,10 +378,9 @@
               'X-CSRFToken': csrfToken
             },
           });
-          const result = await res.json();
           if (res.ok) {
             this.hasAvatar = false;
-            this.showFeedback('success', result.message || '{{ avatar_removed_message|escapejs }}');
+            this.showFeedback('success', '{{ avatar_removed_message|escapejs }}');
             window.refreshUserAvatar({{ request.user.id }});
           } else {
             this.showFeedback('error', '{{ avatar_remove_failed_message|escapejs }}');

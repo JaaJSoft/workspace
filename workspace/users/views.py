@@ -1,286 +1,190 @@
 import logging
-from datetime import timedelta
 
 from django.conf import settings as django_settings
 from django.contrib.auth import password_validation, update_session_auth_hash
-from django.contrib.auth.models import User
+from django.contrib.auth.models import Group, User
 from django.core.files.storage import default_storage
-from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
 from django.db.models.functions import Lower
 from django.http import FileResponse, HttpResponse
 from django.utils.translation import gettext as _
-from drf_spectacular.utils import (
-    OpenApiParameter,
-    OpenApiResponse,
-    extend_schema,
-    inline_serializer,
-)
-from knox.models import AuthToken
+from django.views.decorators.debug import sensitive_variables
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import serializers, status
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.generics import (
+    GenericAPIView,
+    ListAPIView,
+    ListCreateAPIView,
+    RetrieveAPIView,
+    RetrieveDestroyAPIView,
+    RetrieveUpdateAPIView,
+)
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from workspace.common.limits import clamp_limit
 from workspace.common.mixins import CacheControlMixin
-from workspace.common.services.image import SOURCE_TYPES
+from workspace.common.serializers import AvatarUploadSerializer
 from workspace.core.sse_registry import notify_sse
-from workspace.files.models import File
-from workspace.users.models import APITokenLabel, UserSetting
-from workspace.users.queries import (
-    DEFAULT_SEARCH_LIMIT,
-    MAX_SEARCH_LIMIT,
-    MIN_SEARCH_QUERY_LENGTH,
+
+from .filters import GroupFilter, SettingFilter, UserFilter
+from .models import APITokenLabel, UserSetting
+from .queries import (
+    memberships,
     nameable_groups,
-    search_people,
+    pickable_users,
+    user_settings,
+    user_tokens,
 )
-from workspace.users.services import avatar as avatar_service
-from workspace.users.services import presence as presence_service
-from workspace.users.services import presence_stream
-from workspace.users.services.settings import (
-    delete_setting,
-    get_module_settings,
-    write_settings,
+from .serializers import (
+    PRESENCE_STATUSES,
+    APITokenCreatedSerializer,
+    APITokenSerializer,
+    GroupSummarySerializer,
+    MembershipSerializer,
+    PasswordChangeSerializer,
+    PasswordRuleSerializer,
+    PresenceWatchSerializer,
+    ProfileSerializer,
+    SettingSerializer,
+    SettingValueSerializer,
+    UserSerializer,
+    UserSummarySerializer,
 )
-from workspace.users.settings_registry import UnknownModule, user_settings_registry
+from .services import api_tokens, presence_stream
+from .services import avatar as avatar_service
+from .services import presence as presence_service
+from .services.oidc import is_oidc_managed
+from .services.settings import delete_setting, get_module_settings, write_settings
+from .settings_registry import UnknownModule, user_settings_registry
 
 logger = logging.getLogger(__name__)
 
 
+# ── Users ────────────────────────────────────────────────────
+
+
 @extend_schema(tags=["Users"])
-class UserSearchView(CacheControlMixin, APIView):
+@extend_schema_view(
+    get=extend_schema(
+        summary="List the people of the workspace",
+        description=(
+            "Every active account a person can be picked from, by username. "
+            "Assistants are left out. `q` narrows the list."
+        ),
+    )
+)
+class UserListView(CacheControlMixin, ListAPIView):
     permission_classes = [IsAuthenticated]
+    queryset = User.objects.none()
+    serializer_class = UserSummarySerializer
+    filterset_class = UserFilter
     cache_max_age = 60
 
-    @extend_schema(
-        summary="Search users",
-        description="Search for users by username, first name, or last name. Excludes the current user and inactive users.",
-        parameters=[
-            OpenApiParameter(
-                name="q",
-                type=str,
-                required=True,
-                description="Search query (min 2 chars)",
-            ),
-            OpenApiParameter(
-                name="limit",
-                type=int,
-                required=False,
-                description="Max results (default 10)",
-            ),
-        ],
-        responses={
-            200: inline_serializer(
-                name="UserSearchResponse",
-                fields={
-                    "results": serializers.ListField(
-                        child=inline_serializer(
-                            name="UserSearchItem",
-                            fields={
-                                "id": serializers.IntegerField(),
-                                "username": serializers.CharField(),
-                                "first_name": serializers.CharField(),
-                                "last_name": serializers.CharField(),
-                            },
-                        ),
-                    ),
-                },
-            ),
-        },
-    )
-    def get(self, request):
-        query = request.query_params.get("q", "").strip()
-        if len(query) < MIN_SEARCH_QUERY_LENGTH:
-            return Response({"results": []})
-
-        limit = clamp_limit(
-            request.query_params.get("limit"),
-            default=DEFAULT_SEARCH_LIMIT,
-            maximum=MAX_SEARCH_LIMIT,
-        )
-        users = search_people(query, requesting_user=request.user, limit=limit)
-
-        results = [
-            {
-                "id": u.id,
-                "username": u.username,
-                "first_name": u.first_name,
-                "last_name": u.last_name,
-            }
-            for u in users
-        ]
-
-        return Response({"results": results})
+    def get_queryset(self):
+        return pickable_users().order_by("username", "pk")
 
 
 @extend_schema(tags=["Users"])
-class UserMeView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(
-        summary="Get current user",
-        description="Return profile information for the authenticated user.",
-        responses={
-            200: inline_serializer(
-                name="UserMe",
-                fields={
-                    "username": serializers.CharField(),
-                    "email": serializers.EmailField(),
-                    "first_name": serializers.CharField(),
-                    "last_name": serializers.CharField(),
-                    "date_joined": serializers.DateTimeField(),
-                    "last_login": serializers.DateTimeField(allow_null=True),
-                },
-            ),
-        },
+@extend_schema_view(
+    get=extend_schema(
+        summary="Get a user",
+        description="An account that was deactivated answers like one that never existed.",
     )
-    def get(self, request):
-        user = request.user
-        return Response(
-            {
-                "username": user.username,
-                "email": user.email,
-                "first_name": user.first_name,
-                "last_name": user.last_name,
-                "date_joined": user.date_joined,
-                "last_login": user.last_login,
-            }
-        )
+)
+class UserDetailView(RetrieveAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = User.objects.none()
+    serializer_class = UserSerializer
+    lookup_url_kwarg = "user_id"
+
+    def get_queryset(self):
+        return User.objects.filter(is_active=True)
+
+
+@extend_schema(tags=["Users"])
+@extend_schema_view(
+    get=extend_schema(summary="Get the caller's own account"),
+    patch=extend_schema(
+        summary="Change the status the caller shows",
+        description="`manual_status` is the one field of the account the API sets.",
+    ),
+)
+class UserMeView(RetrieveUpdateAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = ProfileSerializer
+    http_method_names = ["get", "patch", "head", "options"]
+
+    def get_object(self):
+        return self.request.user
+
+    def perform_update(self, serializer):
+        chosen = serializer.validated_data.get("manual_status")
+        if chosen is not None:
+            presence_service.set_manual_status(self.request.user.pk, chosen)
 
 
 @extend_schema(tags=["Users"])
 class PasswordRulesView(APIView):
     permission_classes = [IsAuthenticated]
 
+    _CODES = {
+        "MinimumLengthValidator": "min_length",
+        "NumericPasswordValidator": "numeric",
+        "CommonPasswordValidator": "common",
+        "UserAttributeSimilarityValidator": "similarity",
+    }
+
     @extend_schema(
-        summary="Get password rules",
-        description="Return the list of password validation rules configured on the server.",
-        responses={
-            200: inline_serializer(
-                name="PasswordRules",
-                fields={
-                    "rules": serializers.ListField(
-                        child=inline_serializer(
-                            name="PasswordRule",
-                            fields={
-                                "text": serializers.CharField(),
-                                "code": serializers.CharField(),
-                                "value": serializers.IntegerField(required=False),
-                            },
-                        )
-                    ),
-                },
-            ),
-        },
+        summary="List the rules a new password has to follow",
+        responses=PasswordRuleSerializer(many=True),
     )
     def get(self, request):
         validators = password_validation.get_password_validators(
             django_settings.AUTH_PASSWORD_VALIDATORS
         )
-        code_map = {
-            "MinimumLengthValidator": "min_length",
-            "NumericPasswordValidator": "numeric",
-            "CommonPasswordValidator": "common",
-            "UserAttributeSimilarityValidator": "similarity",
-        }
-        rules = []
-        for v in validators:
-            class_name = v.__class__.__name__
-            rule = {
-                "text": v.get_help_text(),
-                "code": code_map.get(class_name, "custom"),
+        rules = [
+            {
+                "code": self._CODES.get(type(validator).__name__, "custom"),
+                "text": validator.get_help_text(),
+                "value": getattr(validator, "min_length", None),
             }
-            if class_name == "MinimumLengthValidator":
-                rule["value"] = v.min_length
-            rules.append(rule)
-        return Response({"rules": rules})
+            for validator in validators
+        ]
+        return Response(PasswordRuleSerializer(rules, many=True).data)
 
 
 @extend_schema(tags=["Users"])
-class ChangePasswordView(APIView):
+class PasswordView(GenericAPIView):
     permission_classes = [IsAuthenticated]
+    serializer_class = PasswordChangeSerializer
 
     @extend_schema(
-        summary="Change password",
+        summary="Change the caller's password",
         description=(
-            "Change the authenticated user's password. "
-            "Validates the current password, then applies Django's password validators to the new one. "
-            "The session is preserved after a successful change."
+            "Takes the current password and the new one, checked against the "
+            "password rules. The session stays open. Refused with 403 for an "
+            "account whose password an identity provider manages."
         ),
-        request=inline_serializer(
-            name="ChangePasswordRequest",
-            fields={
-                "current_password": serializers.CharField(),
-                "new_password": serializers.CharField(),
-            },
-        ),
-        responses={
-            200: inline_serializer(
-                name="ChangePasswordSuccess",
-                fields={
-                    "message": serializers.CharField(),
-                },
-            ),
-            400: OpenApiResponse(
-                description="Validation error.",
-                response=inline_serializer(
-                    name="ChangePasswordError",
-                    fields={
-                        "errors": serializers.ListField(child=serializers.CharField()),
-                    },
-                ),
-            ),
-        },
+        responses={204: None},
     )
-    def post(self, request):
-        from workspace.users.services.oidc import is_oidc_managed
-
+    @sensitive_variables()
+    def put(self, request):
         if is_oidc_managed(request.user):
-            return Response(
-                {
-                    "errors": [
-                        _(
-                            "Your password is managed by your identity provider "
-                            "and cannot be changed here."
-                        )
-                    ]
-                },
-                status=status.HTTP_403_FORBIDDEN,
+            raise PermissionDenied(
+                _(
+                    "Your password is managed by your identity provider "
+                    "and cannot be changed here."
+                )
             )
-
-        current_password = request.data.get("current_password", "")
-        new_password = request.data.get("new_password", "")
-
-        if not current_password or not new_password:
-            return Response(
-                {"errors": [_("Current password and new password are required.")]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if not request.user.check_password(current_password):
-            return Response(
-                {"errors": [_("Current password is incorrect.")]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            password_validation.validate_password(new_password, request.user)
-        except Exception as e:
-            return Response(
-                {"errors": list(e.messages)},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        request.user.set_password(new_password)
+        body = self.get_serializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        request.user.set_password(body.validated_data["new_password"])
         request.user.save(update_fields=["password"])
         update_session_auth_hash(request, request.user)
-
-        return Response({"message": _("Password updated successfully.")})
-
-
-AVATAR_MAX_SIZE = 10 * 1024 * 1024  # 10 MB
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 @extend_schema(tags=["Users"])
@@ -301,7 +205,7 @@ class UserAvatarRetrieveView(CacheControlMixin, APIView):
         summary="Get user avatar",
         description="Serve the avatar image for a given user. A bot without one gets the default bot picture; anyone else gets 404.",
         responses={
-            200: OpenApiResponse(description="Avatar image (WebP)"),
+            (200, "image/webp"): OpenApiTypes.BINARY,
             304: OpenApiResponse(description="Not modified"),
             404: OpenApiResponse(description="No avatar found"),
         },
@@ -342,256 +246,140 @@ class UserAvatarRetrieveView(CacheControlMixin, APIView):
 
 
 @extend_schema(tags=["Users"])
-class UserAvatarUploadView(APIView):
-    """Upload or delete the authenticated user's avatar."""
+class UserAvatarView(GenericAPIView):
+    """The caller's own picture. Everyone reads it at ``/users/{user_id}/avatar``."""
 
     permission_classes = [IsAuthenticated]
+    serializer_class = AvatarUploadSerializer
     parser_classes = [MultiPartParser]
 
     @extend_schema(
-        summary="Upload avatar",
-        description="Upload a profile picture. Crop coordinates are applied server-side.",
-        request={
-            "multipart/form-data": {
-                "type": "object",
-                "properties": {
-                    "image": {"type": "string", "format": "binary"},
-                    "crop_x": {"type": "number"},
-                    "crop_y": {"type": "number"},
-                    "crop_w": {"type": "number"},
-                    "crop_h": {"type": "number"},
-                },
-                "required": ["image", "crop_x", "crop_y", "crop_w", "crop_h"],
-            }
-        },
-        responses={
-            200: inline_serializer(
-                name="AvatarUploadResponse",
-                fields={"message": serializers.CharField()},
-            ),
-            400: OpenApiResponse(description="Validation error"),
-        },
+        summary="Set the caller's avatar",
+        description="The square named by the crop fields is kept, as a WebP image.",
+        request={"multipart/form-data": AvatarUploadSerializer},
+        responses={204: None},
     )
-    def post(self, request):
-        image = request.FILES.get("image")
-        if not image:
-            return Response(
-                {"errors": [_("No image provided.")]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if image.content_type not in SOURCE_TYPES:
-            return Response(
-                {"errors": [_("Unsupported image type. Use JPEG, PNG, WebP, or GIF.")]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if image.size > AVATAR_MAX_SIZE:
-            return Response(
-                {"errors": [_("Image too large. Maximum size is 10 MB.")]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            crop_x = float(request.data.get("crop_x", 0))
-            crop_y = float(request.data.get("crop_y", 0))
-            crop_w = float(request.data.get("crop_w", 0))
-            crop_h = float(request.data.get("crop_h", 0))
-        except TypeError, ValueError:
-            return Response(
-                {"errors": [_("Invalid crop coordinates.")]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if crop_w <= 0 or crop_h <= 0:
-            return Response(
-                {"errors": [_("Crop width and height must be positive.")]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
+    def put(self, request):
+        body = self.get_serializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        image = body.validated_data
         try:
             avatar_service.process_and_save_avatar(
                 request.user,
-                image,
-                crop_x,
-                crop_y,
-                crop_w,
-                crop_h,
+                image["file"],
+                image["crop_x"],
+                image["crop_y"],
+                image["crop_w"],
+                image["crop_h"],
             )
         except ValueError, OSError:
-            # PIL raises UnidentifiedImageError (OSError) on unrecognised
-            # bytes and OSError on truncated files; ValueError covers
-            # crop coordinates that produce a zero-size region. Map them
-            # all to 400 so the client gets a useful error instead of 500.
+            # Pillow raises OSError on bytes it cannot read or that stop
+            # short, ValueError on a crop that leaves nothing.
             logger.warning(
-                "Avatar upload failed for user %s",
-                request.user.id,
-                exc_info=True,
+                "Avatar upload failed for user %s", request.user.id, exc_info=True
             )
-            return Response(
-                {"errors": [_("Invalid image or crop parameters.")]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        return Response({"message": _("Avatar updated successfully.")})
+            raise ValidationError(
+                {"file": [_("Invalid image or crop parameters.")]}
+            ) from None
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(
-        summary="Delete avatar",
-        description="Remove the authenticated user's profile picture.",
-        responses={
-            200: inline_serializer(
-                name="AvatarDeleteResponse",
-                fields={"message": serializers.CharField()},
-            )
-        },
+        summary="Remove the caller's avatar", request=None, responses={204: None}
     )
     def delete(self, request):
         avatar_service.delete_avatar(request.user)
-        return Response({"message": _("Avatar removed.")})
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 @extend_schema(tags=["Users"])
-class UserStatusView(APIView):
-    """Get or set the authenticated user's manual presence status."""
-
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(
-        summary="Get manual status",
-        description="Return the user's current manual presence status.",
-        responses={
-            200: inline_serializer(
-                name="UserStatusGetResponse",
-                fields={"status": serializers.CharField()},
-            ),
-        },
-    )
-    def get(self, request):
-        current = presence_service.get_manual_status(request.user.pk)
-        return Response({"status": current})
-
-    @extend_schema(
-        summary="Set manual status",
-        description="Set the user's manual presence status (auto, online, away, busy, invisible).",
-        request=inline_serializer(
-            name="UserStatusRequest",
-            fields={
-                "status": serializers.ChoiceField(
-                    choices=["auto", "online", "away", "busy", "invisible"]
-                )
-            },
-        ),
-        responses={
-            200: inline_serializer(
-                name="UserStatusResponse",
-                fields={"status": serializers.CharField()},
-            ),
-        },
-    )
-    def put(self, request):
-        new_status = request.data.get("status", "")
-        if new_status not in presence_service.VALID_MANUAL_STATUSES:
-            return Response(
-                {
-                    "errors": [
-                        f"Invalid status. Choose from: {', '.join(sorted(presence_service.VALID_MANUAL_STATUSES))}"
-                    ]
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        presence_service.set_manual_status(request.user.pk, new_status)
-        return Response({"status": new_status})
-
-
-class _PresenceWatchSerializer(serializers.Serializer):
-    user_ids = serializers.ListField(
-        child=serializers.IntegerField(min_value=1),
-        allow_empty=False,
-        max_length=presence_stream.MAX_IDS_PER_REQUEST,
-    )
-
-
-@extend_schema(tags=["Users"])
-class UserPresenceView(APIView):
+class UserPresenceView(GenericAPIView):
     """Presence of the users a page displays, followed live by the SSE stream."""
 
     permission_classes = [IsAuthenticated]
+    serializer_class = PresenceWatchSerializer
 
     @extend_schema(
-        summary="Watch user presence",
+        summary="Read the status of users, and follow them",
         description=(
-            "Return the current status of each listed user (online, away, busy, "
-            "bot or offline) and add them to the users the caller's SSE streams "
-            "follow: later changes arrive as `presence.presence_changes` events."
+            "Answers the status of each listed user, keyed by id, and adds "
+            "them to the users the caller's SSE streams follow: later "
+            "changes arrive as `presence.presence_changes` events."
         ),
-        request=_PresenceWatchSerializer,
         responses={
-            200: OpenApiResponse(description="Map of user id to status."),
+            200: {
+                "type": "object",
+                "additionalProperties": {"type": "string", "enum": PRESENCE_STATUSES},
+            }
         },
     )
     def post(self, request):
-        serializer = _PresenceWatchSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        user_ids = serializer.validated_data["user_ids"]
-        if presence_stream.watch(request.user.pk, user_ids):
+        body = self.get_serializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        ids = body.validated_data["ids"]
+        if presence_stream.watch(request.user.pk, ids):
             notify_sse("presence", request.user.pk)
-        return Response(
-            presence_stream.as_payload(presence_stream.statuses_of(user_ids))
-        )
+        return Response(presence_stream.as_payload(presence_stream.statuses_of(ids)))
 
 
-# ── Settings API ──────────────────────────────────────────────
-
-_setting_fields = {
-    "module": serializers.CharField(),
-    "key": serializers.CharField(),
-    "value": serializers.JSONField(allow_null=True),
-}
+# ── Groups ───────────────────────────────────────────────────
 
 
-class SettingValueSerializer(serializers.Serializer):
-    """The body of a single-setting write. A null or missing value removes it."""
+@extend_schema(tags=["Users"])
+@extend_schema_view(
+    get=extend_schema(
+        summary="List the groups the caller may name",
+        description=(
+            "For a picker that addresses a team the caller may not belong to, "
+            "such as sharing a file with a group. A hidden group is listed "
+            "to its members only."
+        ),
+    )
+)
+class GroupListView(ListAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = Group.objects.none()
+    serializer_class = GroupSummarySerializer
+    filterset_class = GroupFilter
+    # The groups of an instance, listed whole.
+    pagination_class = None
 
-    value = serializers.JSONField(allow_null=True, required=False, default=None)
+    def get_queryset(self):
+        return nameable_groups(self.request.user).order_by(Lower("name"), "pk")
+
+
+@extend_schema(tags=["Users"])
+@extend_schema_view(get=extend_schema(summary="List the groups the caller is in"))
+class MembershipListView(ListAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = Group.objects.none()
+    serializer_class = MembershipSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        return memberships(self.request.user)
+
+
+# ── Settings ─────────────────────────────────────────────────
 
 
 def _setting_not_found():
     # Also what a setting no module declares answers, and one only the server
     # writes: the API has nothing to write there.
-    return Response({"detail": "Setting not found."}, status=status.HTTP_404_NOT_FOUND)
+    return NotFound(_("Setting not found."))
 
 
 @extend_schema(tags=["Settings"])
-class SettingsListView(APIView):
-    """List all settings for the authenticated user, optionally filtered by module."""
-
+@extend_schema_view(get=extend_schema(summary="List the caller's settings"))
+class SettingsListView(ListAPIView):
     permission_classes = [IsAuthenticated]
+    queryset = UserSetting.objects.none()
+    serializer_class = SettingSerializer
+    filterset_class = SettingFilter
+    # What one person stored: a few dozen rows at most.
+    pagination_class = None
 
-    @extend_schema(
-        summary="List user settings",
-        parameters=[
-            OpenApiParameter(name="module", type=str, required=False),
-        ],
-        responses={
-            200: inline_serializer(
-                name="SettingsListResponse",
-                fields={
-                    "results": serializers.ListField(
-                        child=inline_serializer(
-                            name="SettingItem",
-                            fields=_setting_fields,
-                        ),
-                    ),
-                },
-            ),
-        },
-    )
-    def get(self, request):
-        module = request.query_params.get("module")
-        qs = UserSetting.objects.filter(user=request.user)
-        if module:
-            qs = qs.filter(module=module)
-        results = list(qs.values("module", "key", "value"))
-        return Response({"results": results})
+    def get_queryset(self):
+        return user_settings(self.request.user).order_by("module", "key")
 
 
 @extend_schema(tags=["Settings"])
@@ -600,20 +388,14 @@ class SettingDetailView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(
-        summary="Get a setting",
-        responses={
-            200: inline_serializer(name="SettingDetail", fields=_setting_fields),
-            404: OpenApiResponse(description="Setting not found."),
-        },
-    )
+    @extend_schema(summary="Get a setting", responses=SettingSerializer)
     def get(self, request, module, key):
         # Read through the cached module dict (invalidated by set/delete)
         # instead of querying the row: the context processors already warm
         # this cache on every page load.
         settings_map = get_module_settings(request.user, module)
         if key not in settings_map:
-            return _setting_not_found()
+            raise _setting_not_found()
         return Response({"module": module, "key": key, "value": settings_map[key]})
 
     @extend_schema(
@@ -624,17 +406,13 @@ class SettingDetailView(APIView):
             "setting."
         ),
         request=SettingValueSerializer,
-        responses={
-            200: inline_serializer(name="SettingWriteResponse", fields=_setting_fields),
-            400: OpenApiResponse(description="Invalid value for this setting."),
-            404: OpenApiResponse(description="No module declares this setting."),
-        },
+        responses=SettingSerializer,
     )
     def put(self, request, module, key):
         body = SettingValueSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         if not user_settings_registry.is_writable(module, key):
-            return _setting_not_found()
+            raise _setting_not_found()
         try:
             stored = write_settings(
                 request.user, module, {key: body.validated_data["value"]}
@@ -643,16 +421,22 @@ class SettingDetailView(APIView):
             raise serializers.ValidationError({"value": error.detail[key]}) from None
         return Response({"module": module, "key": key, "value": stored[key]})
 
-    @extend_schema(
-        summary="Delete a setting",
-        responses={204: None},
-    )
+    @extend_schema(summary="Delete a setting", responses={204: None})
     def delete(self, request, module, key):
         if not user_settings_registry.is_writable(module, key) or not delete_setting(
             request.user, module, key
         ):
-            return _setting_not_found()
+            raise _setting_not_found()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# A module's settings as `{key: value}`. The keys and the type of each value
+# are the module's own, declared in its `user_settings.py`.
+_MODULE_SETTINGS = {
+    "type": "object",
+    "additionalProperties": {},
+    "description": "Every setting stored in the module, keyed by its name.",
+}
 
 
 @extend_schema(tags=["Settings"])
@@ -670,244 +454,89 @@ class SettingsModuleView(APIView):
 
     @extend_schema(
         summary="Get all settings in a module",
-        description=(
-            "Return every ``(key, value)`` pair stored under *module* for the "
-            "current user as a single ``{key: value}`` object."
-        ),
-        responses={
-            200: OpenApiResponse(
-                description="A ``{key: value}`` mapping of every stored key in the module.",
-            ),
-        },
+        responses={200: _MODULE_SETTINGS},
     )
     def get(self, request, module):
         return Response(get_module_settings(request.user, module))
 
     @extend_schema(
-        summary="Bulk create or update settings within a module",
+        summary="Create or update several settings of a module",
         description=(
-            "Upsert several settings inside the same module in one request. "
-            "Body must be a JSON object of ``{key: value}`` pairs, each checked "
-            "against the setting the module declares; a null value removes its "
-            "key. Nothing is written when one value is refused. Responds with "
-            "the full state of the module after the update."
+            "A JSON object of `{key: value}` pairs, each checked against the "
+            "setting the module declares; a null value removes its key. "
+            "Nothing is written when one value is refused. Answers the full "
+            "state of the module after the update."
         ),
-        request=inline_serializer(
-            name="SettingsBulkWriteRequest",
-            fields={"__any_key__": serializers.JSONField(allow_null=True)},
-        ),
-        responses={
-            200: OpenApiResponse(
-                description="The full ``{key: value}`` state of the module after the update.",
-            ),
-            400: OpenApiResponse(
-                description=(
-                    "Body is not a JSON object, or names a setting the module "
-                    "does not declare, or carries a value its setting refuses."
-                ),
-            ),
-            404: OpenApiResponse(description="No such module."),
-        },
+        request={"application/json": _MODULE_SETTINGS},
+        responses={200: _MODULE_SETTINGS},
     )
     def patch(self, request, module):
         data = request.data
         if not isinstance(data, dict):
-            return Response(
-                {"detail": "Body must be a JSON object of {key: value} pairs."},
-                status=status.HTTP_400_BAD_REQUEST,
+            raise ValidationError(
+                {"detail": _("Body must be a JSON object of {key: value} pairs.")}
             )
         try:
             write_settings(request.user, module, data)
         except UnknownModule:
-            return _setting_not_found()
+            raise _setting_not_found() from None
         return Response(get_module_settings(request.user, module))
 
 
-# ── API Tokens ───────────────────────────────────────────────
+# ── API tokens ───────────────────────────────────────────────
+
+
+class TokenRowsMixin:
+    """The caller's own tokens that still work."""
+
+    permission_classes = [IsAuthenticated]
+    queryset = APITokenLabel.objects.none()
+    serializer_class = APITokenSerializer
+    lookup_field = "uuid"
+
+    def get_queryset(self):
+        return user_tokens(self.request.user)
 
 
 @extend_schema(tags=["Auth"])
-class APITokenListCreateView(APIView):
-    """List and create API tokens for the authenticated user."""
-
-    permission_classes = [IsAuthenticated]
-
-    pagination_class = None
-
-    @extend_schema(
-        summary="List API tokens",
-        description="Return all active (non-expired) API tokens for the current user.",
-        responses={
-            200: inline_serializer(
-                name="APITokenItem",
-                many=True,
-                fields={
-                    "id": serializers.CharField(),
-                    "name": serializers.CharField(),
-                    "token_key": serializers.CharField(),
-                    "created": serializers.DateTimeField(),
-                    "expiry": serializers.DateTimeField(allow_null=True),
-                },
-            ),
-        },
-    )
-    def get(self, request):
-        from django.utils.timezone import now
-
-        tokens = AuthToken.objects.filter(user=request.user).select_related("label")
-        # Exclude expired tokens
-        tokens = tokens.filter(
-            Q(expiry__isnull=True) | Q(expiry__gt=now()),
-        )
-        results = []
-        for t in tokens:
-            label = getattr(t, "label", None)
-            results.append(
-                {
-                    "id": t.pk,
-                    "name": label.name if label else "",
-                    "token_key": t.token_key,
-                    "created": t.created,
-                    "expiry": t.expiry,
-                }
-            )
-        return Response(results)
-
-    @extend_schema(
+@extend_schema_view(
+    get=extend_schema(summary="List API tokens"),
+    post=extend_schema(
         summary="Create an API token",
         description=(
-            "Create a new API token. The full token value is returned **only once** in the response. "
-            "Use `Authorization: Token <value>` to authenticate."
+            "The token itself is answered once, here, and can never be read "
+            "again. Send it as `Authorization: Token <value>`."
         ),
-        request=inline_serializer(
-            name="APITokenCreateRequest",
-            fields={
-                "name": serializers.CharField(
-                    required=False, help_text="Label for the token"
-                ),
-                "expiry_days": serializers.IntegerField(
-                    required=False,
-                    help_text="Token lifetime in days. Omit for no expiration.",
-                ),
-            },
-        ),
-        responses={
-            201: inline_serializer(
-                name="APITokenCreateResponse",
-                fields={
-                    "id": serializers.CharField(),
-                    "name": serializers.CharField(),
-                    "token": serializers.CharField(help_text="Full token (shown once)"),
-                    "token_key": serializers.CharField(),
-                    "expiry": serializers.DateTimeField(allow_null=True),
-                },
-            ),
-        },
-    )
-    def post(self, request):
-        name = request.data.get("name", "")
-        expiry_days = request.data.get("expiry_days")
+        responses={201: APITokenCreatedSerializer},
+    ),
+)
+class APITokenListView(TokenRowsMixin, ListCreateAPIView):
+    # A person's tokens, listed whole.
+    pagination_class = None
 
-        expiry = None
-        if expiry_days is not None:
-            try:
-                expiry_days = int(expiry_days)
-                if expiry_days < 1:
-                    raise ValueError
-            except TypeError, ValueError:
-                return Response(
-                    {"errors": ["expiry_days must be a positive integer."]},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            expiry = timedelta(days=expiry_days)
-
-        with transaction.atomic():
-            instance, token = AuthToken.objects.create(user=request.user, expiry=expiry)
-            APITokenLabel.objects.create(auth_token=instance, name=name)
-
+    def create(self, request, *args, **kwargs):
+        body = self.get_serializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        fields = body.validated_data
+        label, token = api_tokens.create_token(
+            request.user,
+            name=fields.get("name", ""),
+            expires_at=fields["auth_token"]["expiry"],
+        )
+        label.token = token
         return Response(
-            {
-                "id": instance.pk,
-                "name": name,
-                "token": token,
-                "token_key": instance.token_key,
-                "expiry": instance.expiry,
-            },
+            APITokenCreatedSerializer(
+                label, context=self.get_serializer_context()
+            ).data,
             status=status.HTTP_201_CREATED,
         )
 
 
 @extend_schema(tags=["Auth"])
-class APITokenDetailView(APIView):
-    """Revoke (delete) a single API token."""
-
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(
-        summary="Revoke an API token",
-        responses={204: None, 404: OpenApiResponse(description="Token not found.")},
-    )
-    def delete(self, request, pk):
-        deleted, _ = AuthToken.objects.filter(user=request.user, pk=pk).delete()
-        if not deleted:
-            return Response(
-                {"detail": "Token not found."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-        return Response(status=status.HTTP_204_NO_CONTENT)
-
-
-class GroupListView(APIView):
-    """Every group the caller may name, for pickers that address a team the
-    caller may not belong to (sharing a file with a group). A hidden group
-    is listed to its members only."""
-
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(
-        summary="List the groups the caller may name",
-        tags=["Users"],
-        responses={
-            200: inline_serializer(
-                name="GroupListItem",
-                fields={
-                    "id": serializers.IntegerField(),
-                    "name": serializers.CharField(),
-                },
-                many=True,
-            ),
-        },
-    )
-    def get(self, request):
-        groups = (
-            nameable_groups(request.user).order_by(Lower("name")).values("id", "name")
-        )
-        return Response(list(groups))
-
-
-class UserGroupsView(APIView):
-    """List the current user's Django groups with folder status."""
-
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(
-        summary="List current user's groups",
-        tags=["Users"],
-    )
-    def get(self, request):
-        groups = request.user.groups.all()
-        folder_subquery = File.objects.filter(
-            group_id=OuterRef("pk"),
-            parent__isnull=True,
-            deleted_at__isnull=True,
-        )
-        groups = groups.annotate(has_folder=Exists(folder_subquery))
-        data = [
-            {
-                "id": g.id,
-                "name": g.name,
-                "has_folder": g.has_folder,
-            }
-            for g in groups
-        ]
-        return Response(data)
+@extend_schema_view(
+    get=extend_schema(summary="Get an API token"),
+    delete=extend_schema(summary="Revoke an API token"),
+)
+class APITokenDetailView(TokenRowsMixin, RetrieveDestroyAPIView):
+    def perform_destroy(self, instance):
+        api_tokens.revoke_token(instance)

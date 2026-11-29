@@ -5,7 +5,7 @@
  *
  * Usage: x-data="groupSelector('my-event-name', () => myGroups())"
  *
- * Groups always come from a small local list (e.g. /api/v1/users/groups),
+ * Groups always come from a small local list (e.g. /api/v1/users/me/groups),
  * so there is no remote mode: the getter's list is filtered client-side on
  * every keystroke and the dropdown opens on focus with the full list. A
  * getter (not an array) so the parent component can exclude already-picked

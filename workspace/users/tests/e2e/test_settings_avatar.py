@@ -38,7 +38,7 @@ class SettingsAvatarTests(PlaywrightTestCase):
             {"name": "me.png", "mimeType": "image/png", "buffer": _png_bytes()}
         )
         with self.page.expect_response(
-            lambda r: r.request.method == "POST" and "/api/v1/users/me/avatar" in r.url
+            lambda r: r.request.method == "PUT" and "/api/v1/users/me/avatar" in r.url
         ):
             self.page.get_by_role("button", name="Confirm").click()
 

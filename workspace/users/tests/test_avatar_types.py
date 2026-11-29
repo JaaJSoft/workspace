@@ -1,6 +1,7 @@
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 
 from workspace.common.services.image import SOURCE_TYPES
 
@@ -20,8 +21,13 @@ class AvatarTypesTest(TestCase):
 
     def test_upload_refuses_a_type_outside_the_list(self):
         image = SimpleUploadedFile("pic.bmp", b"BM", content_type="image/bmp")
-        response = self.client.post(
+        response = self.client.put(
             "/api/v1/users/me/avatar",
-            {"image": image, "crop_x": 0, "crop_y": 0, "crop_w": 1, "crop_h": 1},
+            encode_multipart(
+                BOUNDARY,
+                {"file": image, "crop_x": 0, "crop_y": 0, "crop_w": 1, "crop_h": 1},
+            ),
+            content_type=MULTIPART_CONTENT,
         )
         self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["file"])

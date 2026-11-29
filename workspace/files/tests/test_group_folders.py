@@ -694,7 +694,7 @@ class UserGroupsAPITests(APITestCase):
 
     def test_list_user_groups(self):
         self.client.force_authenticate(user=self.user)
-        resp = self.client.get("/api/v1/users/groups")
+        resp = self.client.get("/api/v1/users/me/groups")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(len(resp.data), 1)
         self.assertEqual(resp.data[0]["id"], self.group.id)
@@ -709,11 +709,11 @@ class UserGroupsAPITests(APITestCase):
             group=self.group,
         )
         self.client.force_authenticate(user=self.user)
-        resp = self.client.get("/api/v1/users/groups")
+        resp = self.client.get("/api/v1/users/me/groups")
         self.assertEqual(resp.data[0]["has_folder"], True)
 
     def test_unauthenticated_denied(self):
-        resp = self.client.get("/api/v1/users/groups")
+        resp = self.client.get("/api/v1/users/me/groups")
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
 

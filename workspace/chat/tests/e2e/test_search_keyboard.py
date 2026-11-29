@@ -42,7 +42,7 @@ class SearchKeyboardScrollTests(PlaywrightTestCase):
         self._goto_chat()
         self.page.get_by_title("New conversation (Alt+N)").click()
 
-        with self.page.expect_response(lambda r: "/api/v1/users/search" in r.url):
+        with self.page.expect_response(lambda r: "/api/v1/users?" in r.url):
             self.page.locator('input[x-ref="userSearchInput"]').fill("bob")
         options = self.page.locator('[x-ref="userSearchList"] button')
         expect(options).to_have_count(10)

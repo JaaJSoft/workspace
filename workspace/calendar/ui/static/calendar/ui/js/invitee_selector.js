@@ -109,7 +109,7 @@ window.inviteeSelector = function inviteeSelector(eventName) {
       this.loading = true;
       const encoded = encodeURIComponent(q);
       const [users, persons, lists] = await Promise.all([
-        this._fetchJson(`/api/v1/users/search?q=${encoded}&limit=${INVITEE_MAX_USERS}`),
+        this._fetchJson(`/api/v1/users?q=${encoded}&limit=${INVITEE_MAX_USERS + 1}`),
         this._fetchJson(`/api/v1/people?q=${encoded}`),
         this._loadLists(),
       ]);
@@ -118,7 +118,7 @@ window.inviteeSelector = function inviteeSelector(eventName) {
       if (generation !== this._searchGeneration) return;
       this.results = window.inviteeResults(
         q,
-        users ? users.results : [],
+        window.withoutCurrentUser(users),
         persons || [],
         lists,
       );

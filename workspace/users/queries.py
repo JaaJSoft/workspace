@@ -2,9 +2,11 @@
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
+from django.db.models.functions import Lower
+from django.utils import timezone
 
-from .models import GroupVisibility
+from .models import APITokenLabel, GroupVisibility, UserSetting
 
 MIN_SEARCH_QUERY_LENGTH = 2
 DEFAULT_SEARCH_LIMIT = 10
@@ -71,3 +73,31 @@ def active_user_with_email(email):
     if not email:
         return None
     return pickable_users().filter(email__iexact=email).order_by("pk").first()
+
+
+def user_settings(user):
+    """The settings *user* stored, to list. A single one is read and written
+    through ``services.settings``, which keeps the cache."""
+    return UserSetting.objects.filter(user=user)
+
+
+def user_tokens(user):
+    """The API tokens of *user* that still work, by their labels, newest first."""
+    working = Q(auth_token__expiry__isnull=True) | Q(
+        auth_token__expiry__gt=timezone.now()
+    )
+    return (
+        APITokenLabel.objects.filter(working, auth_token__user=user)
+        .select_related("auth_token")
+        .order_by("-auth_token__created", "uuid")
+    )
+
+
+def memberships(user):
+    """The groups *user* is in, each with whether it has a shared folder."""
+    from workspace.files.models import File
+
+    folder = File.objects.filter(
+        group_id=OuterRef("pk"), parent__isnull=True, deleted_at__isnull=True
+    )
+    return user.groups.annotate(has_folder=Exists(folder)).order_by(Lower("name"), "pk")

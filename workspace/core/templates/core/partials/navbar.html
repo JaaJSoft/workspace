@@ -163,11 +163,11 @@
                   this.current = s;
                   this.open = false;
                   $store.presence.setLocalStatus({{ user.id }}, s);
-                  await fetch('/api/v1/users/me/status', {
-                    method: 'PUT',
+                  await fetch('/api/v1/users/me', {
+                    method: 'PATCH',
                     credentials: 'same-origin',
                     headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-                    body: JSON.stringify({ status: s === 'online' ? 'auto' : s }),
+                    body: JSON.stringify({ manual_status: s === 'online' ? 'auto' : s }),
                   });
                 },
                 isActive(s) {

@@ -11,10 +11,10 @@ from rest_framework.permissions import SAFE_METHODS, AllowAny
 from rest_framework.response import Response
 
 from workspace.common.mixins import CacheControlMixin
+from workspace.common.serializers import AvatarUploadSerializer
 
 from ..models import Person
 from ..queries import reachable_person
-from ..serializers import AvatarUploadSerializer
 from ..services import avatar as avatar_service
 
 

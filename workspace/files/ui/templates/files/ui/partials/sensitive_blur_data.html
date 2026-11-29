@@ -1,0 +1,12 @@
+{% comment %}
+What the blur preferences widget (sensitive_blur_prefs.html) starts from, and
+the store it reads (files/ui/js/sensitive_blur.js). Included once per page, in
+its scripts block, by every page whose Preferences panel shows the widget;
+renders nothing when nothing on the instance can be sensitive.
+{% endcomment %}
+{% load static file_filters %}
+{% sensitive_blur_settings as sensitive_blur %}
+{% if sensitive_blur %}
+  {{ sensitive_blur|json_script:"sensitive-blur-data" }}
+  <script src="{% static 'files/ui/js/sensitive_blur.js' %}"></script>
+{% endif %}

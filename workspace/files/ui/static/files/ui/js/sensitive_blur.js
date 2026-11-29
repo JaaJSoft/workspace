@@ -1,0 +1,116 @@
+// The blur of sensitive previews (files/sensitivity.py): one setting for the
+// whole of Workspace, set from the Preferences panel of any module that shows
+// previews (files/ui/partials/sensitive_blur_prefs.html). Every copy of the
+// panel on a page reads the one `sensitiveBlur` store, so the popover and the
+// mobile dialog never disagree.
+//
+// The page root carries what the blur hangs on (scripts/frontend/input.css):
+// `data-blur-sensitive`, the lowest level blurred, and the two softenings.
+// base.html renders them; the store moves them at once, before the save.
+
+// Each option's setting key and the page root attribute it flips.
+const SENSITIVE_BLUR_REVEALS = {
+  reveal_on_hover: ['reveal_sensitive_on_hover', 'data-reveal-sensitive-on-hover'],
+  reveal_in_viewer: ['reveal_sensitive_in_viewer', 'data-reveal-sensitive-in-viewer'],
+};
+
+// `initial` is what sensitive_blur_settings rendered: the preference, its two
+// softenings and the slider's steps, strictest first, the last one off.
+window.createSensitiveBlur = function createSensitiveBlur({ initial, root, save, notifyError }) {
+  return {
+    value: initial.value,
+    reveal_on_hover: !!initial.reveal_on_hover,
+    reveal_in_viewer: !!initial.reveal_in_viewer,
+    choices: Array.isArray(initial.choices) ? initial.choices : [],
+    // The step under the thumb while the slider is dragged.
+    draft: null,
+    _versions: {},
+
+    isOff() {
+      return this.value === 'off';
+    },
+
+    // The slider's step: the one under the thumb while it is dragged, the
+    // saved preference otherwise.
+    step() {
+      if (this.draft !== null) return this.draft;
+      return Math.max(this.choices.findIndex((choice) => choice.value === this.value), 0);
+    },
+
+    label() {
+      const choice = this.choices[this.step()];
+      return choice ? choice.label : '';
+    },
+
+    // While the thumb moves: the page blurs as that step would, nothing is
+    // saved. The preference itself stays put, so a refused save still has
+    // the previous value to put back.
+    preview(step) {
+      const choice = this.choices[step];
+      if (!choice) return;
+      this.draft = step;
+      this._applyBlur(choice.value);
+    },
+
+    // Once the thumb is released: one save, or the saved step back on the
+    // page when the thumb ended where it started.
+    commit(step) {
+      this.draft = null;
+      const choice = this.choices[step];
+      if (!choice || choice.value === this.value) {
+        this._applyBlur(this.value);
+        return Promise.resolve();
+      }
+      return this._save('value', 'sensitive_blur', choice.value, (v) => this._applyBlur(v));
+    },
+
+    setReveal(option, enabled) {
+      const [key, attribute] = SENSITIVE_BLUR_REVEALS[option];
+      return this._save(option, key, !!enabled, (v) => root.toggleAttribute(attribute, v));
+    },
+
+    // Applied at once; a refused write puts the previous value back, unless
+    // a later write of the same option went out meanwhile.
+    _save(field, key, value, apply) {
+      const previous = this[field];
+      const version = (this._versions[field] || 0) + 1;
+      this._versions[field] = version;
+      this[field] = value;
+      apply(value);
+      return save(key, value).catch(() => {
+        if (this._versions[field] !== version) return;
+        this[field] = previous;
+        apply(previous);
+        notifyError();
+      });
+    },
+
+    // Its value is the lowest level the preference blurs, its step + 1; the
+    // last step, off, blurs nothing and drops it.
+    _applyBlur(value) {
+      const step = this.choices.findIndex((choice) => choice.value === value);
+      if (step < 0 || step === this.choices.length - 1) {
+        root.removeAttribute('data-blur-sensitive');
+      } else {
+        root.setAttribute('data-blur-sensitive', String(step + 1));
+      }
+    },
+  };
+};
+
+document.addEventListener('alpine:init', () => {
+  const el = document.getElementById('sensitive-blur-data');
+  let initial = null;
+  try {
+    initial = el ? JSON.parse(el.textContent) : null;
+  } catch (_) {
+    // Unreadable: the panel shows no blur preferences.
+  }
+  if (!initial) return;
+  Alpine.store('sensitiveBlur', window.createSensitiveBlur({
+    initial,
+    root: document.documentElement,
+    save: (key, value) => window.saveUserSetting('core', key, value),
+    notifyError: () => window.AppAlert.error(gettext('Could not save the preference')),
+  }));
+});

@@ -222,17 +222,18 @@ class ReactionView(MessageMixin, LinkView):
     queryset = Message.objects.none()
 
     def get_object(self):
+        # What is stored is what was checked, not the path segment as sent.
         try:
-            EMOJI.run_validation(self.kwargs["emoji"])
+            self.emoji = EMOJI.run_validation(self.kwargs["emoji"])
         except ValidationError as refusal:
             raise ValidationError({"emoji": refusal.detail}) from None
         return self.live_message()
 
     def perform_link(self, message, data):
-        set_reaction(message, self.request.user, self.kwargs["emoji"])
+        set_reaction(message, self.request.user, self.emoji)
 
     def perform_unlink(self, message):
-        remove_reaction(message, self.request.user, self.kwargs["emoji"])
+        remove_reaction(message, self.request.user, self.emoji)
 
 
 @extend_schema(tags=["Chat - Messages"])

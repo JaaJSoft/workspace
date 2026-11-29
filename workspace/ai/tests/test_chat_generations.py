@@ -15,7 +15,7 @@ class ActiveChatTasksTests(TestCase):
     def setUp(self):
         self.bot = User.objects.create_user(username="bot_gen", password="pw")
 
-    def _task(self, status=AITask.Status.PROCESSING, task_type=AITask.TaskType.CHAT):
+    def _task(self, status=AITask.Status.RUNNING, task_type=AITask.TaskType.CHAT):
         return AITask.objects.create(
             owner=self.bot,
             task_type=task_type,
@@ -25,7 +25,7 @@ class ActiveChatTasksTests(TestCase):
 
     def test_queued_and_running_replies_are_active(self):
         pending = self._task(AITask.Status.PENDING)
-        running = self._task(AITask.Status.PROCESSING)
+        running = self._task(AITask.Status.RUNNING)
 
         self.assertEqual(set(active_chat_tasks()), {pending, running})
 

@@ -224,9 +224,9 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       this.classifyingFolder = true;
       try {
         const csrfToken = getCSRFToken();
-        const body = {};
-        if (this.selectedFolder) body.folder_id = this.selectedFolder.uuid;
-        const resp = await fetch('/api/v1/ai/tasks/mail/classify', {
+        const body = { type: 'classify' };
+        if (this.selectedFolder) body.folder = this.selectedFolder.uuid;
+        const resp = await fetch('/api/v1/ai/tasks', {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },

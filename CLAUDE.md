@@ -384,7 +384,7 @@ An invalid value answers 400 naming the parameter: a bad integer, UUID, date, en
 **Errors**
 
 - `{"detail": "..."}` for the request as a whole, `{"<field>": ["..."]}` for validation: what DRF produces. Every error has a body, and `detail` is translated to the caller's language - a script relies on the status code.
-- 400: malformed or invalid. 404: absent or not visible to the caller. 403: visible, action refused. 409: valid, refused by the current state (a sprint already active, the last admin leaving). A value another row already holds is a validation error on its field, a 400. 423 and 412 stay with file locks and conditional writes. Never 422.
+- 400: malformed or invalid. 404: absent or not visible to the caller. 403: visible, action refused. 409: valid, refused by the current state (a sprint already active, the last admin leaving). A value another row already holds is a validation error on its field, a 400. 423 and 412 stay with file locks and conditional writes. 429: the same costly work was asked for a moment ago (a second sorting of a mailbox within five minutes). 503: the server lacks what the request needs and nothing in the request can change that (no AI provider configured). Never 422.
 
 **Binary content**
 

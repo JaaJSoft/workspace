@@ -359,7 +359,7 @@ class AIStreamSSEProviderTests(TestCase):
         return AITask.objects.create(
             owner=self.bot,
             task_type=AITask.TaskType.CHAT,
-            status=AITask.Status.PROCESSING,
+            status=AITask.Status.RUNNING,
             input_data={"conversation_id": str(conversation.pk)},
         )
 
@@ -521,7 +521,7 @@ class GeneratingHeartbeatTests(TestCase):
         return AITask.objects.create(
             owner=self.bot,
             task_type=AITask.TaskType.CHAT,
-            status=AITask.Status.PROCESSING,
+            status=AITask.Status.RUNNING,
             input_data={"conversation_id": str(self.conversation.pk)},
         )
 

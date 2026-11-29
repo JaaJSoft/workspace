@@ -2,6 +2,7 @@ import uuid
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -39,6 +40,38 @@ class BotListTests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         usernames = [b["username"] for b in resp.data]
         self.assertIn("test-assistant", usernames)
+
+    def test_a_bot_is_its_account_as_every_user_is_shown_and_its_profile(self):
+        self.client.force_authenticate(self.user)
+        resp = self.client.get("/api/v1/ai/bots")
+        [bot] = [b for b in resp.json() if b["username"] == "test-assistant"]
+        self.assertEqual(
+            bot,
+            {
+                "id": self.bot_user.pk,
+                "username": "test-assistant",
+                "first_name": "AI",
+                "last_name": "Assistant",
+                "avatar_url": f"/api/v1/users/{self.bot_user.pk}/avatar",
+                "description": "General assistant",
+                "created_at": bot["created_at"],
+            },
+        )
+        self.assertTrue(bot["created_at"].endswith("Z"))
+        self.assertNotIn("X-Has-More", resp)
+
+    def test_a_bot_reached_two_ways_is_listed_once(self):
+        from django.contrib.auth.models import Group
+
+        group = Group.objects.create(name="testers")
+        group.user_set.add(self.user)
+        self.bot.allowed_users.add(self.user)
+        self.bot.allowed_groups.add(group)
+        self.client.force_authenticate(self.user)
+        resp = self.client.get("/api/v1/ai/bots")
+        self.assertEqual(
+            [b["username"] for b in resp.json()].count("test-assistant"), 1
+        )
 
     def test_private_bot_hidden_from_list(self):
         self.bot.is_public = False
@@ -117,55 +150,303 @@ class BotListTests(APITestCase):
         self.assertIn("test-assistant", usernames)
 
 
-@override_settings(AI_API_KEY="test-key")
-class SummarizeViewTests(APITestCase):
+TASKS = "/api/v1/ai/tasks"
+
+
+class MailFixtureMixin:
+    """A user with a mail account, its inbox and one message; another user
+    with the same."""
+
     def setUp(self):
+        super().setUp()
         self.user = User.objects.create_user(username="user", password="pass123")
+        self.other = User.objects.create_user(username="other", password="pass123")
+        self.account, self.folder, self.msg = self._mailbox(self.user)
+        self.their_account, self.their_folder, self.their_msg = self._mailbox(
+            self.other
+        )
+        self.client.force_authenticate(self.user)
+
+    def _mailbox(self, owner):
+        account = MailAccount.objects.create(
+            owner=owner,
+            email=f"{owner.username}@test.com",
+            imap_host="imap.test.com",
+            smtp_host="smtp.test.com",
+            username=f"{owner.username}@test.com",
+        )
+        folder = MailFolder.objects.create(
+            account=account, name="INBOX", display_name="Inbox", folder_type="inbox"
+        )
+        message = MailMessage.objects.create(
+            account=account, folder=folder, imap_uid=1, subject="Test"
+        )
+        return account, folder, message
+
+
+@override_settings(AI_API_KEY="test-key", CELERY_TASK_ALWAYS_EAGER=False)
+class TaskCreationTests(MailFixtureMixin, APITestCase):
+    def setUp(self):
+        super().setUp()
+        for worker in (
+            "workspace.ai.tasks.mail.summarize.delay",
+            "workspace.ai.tasks.mail.compose_email.delay",
+            "workspace.ai.tasks.mail.classify_mail_messages.delay",
+            "workspace.ai.tasks.editor.editor_action.delay",
+        ):
+            patcher = patch(worker)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(cache.clear)
+
+    def _start(self, **body):
+        return self.client.post(TASKS, body, format="json")
 
     def test_unauthenticated_rejected(self):
-        resp = self.client.post("/api/v1/ai/tasks/mail/summarize", {})
+        self.client.force_authenticate(None)
+        resp = self._start(type="summarize", message=str(self.msg.uuid))
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
     @override_settings(AI_API_KEY="")
-    def test_ai_not_configured(self):
-        self.client.force_authenticate(self.user)
-        resp = self.client.post("/api/v1/ai/tasks/mail/summarize", {}, format="json")
-        self.assertEqual(resp.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+    def test_a_server_without_ai_answers_503_whatever_the_body(self):
+        for body in ({}, {"type": "summarize", "message": str(self.msg.uuid)}):
+            with self.subTest(body=body):
+                resp = self.client.post(TASKS, body, format="json")
+                self.assertEqual(resp.status_code, 503)
+                self.assertEqual(list(resp.json()), ["detail"])
+        self.assertFalse(AITask.objects.exists())
 
-    def test_message_not_found(self):
-        self.client.force_authenticate(self.user)
-        resp = self.client.post(
-            "/api/v1/ai/tasks/mail/summarize",
+    def test_starting_a_task_answers_202_with_the_task(self):
+        resp = self._start(type="summarize", message=str(self.msg.uuid))
+        self.assertEqual(resp.status_code, 202, resp.content)
+        data = resp.json()
+        task = AITask.objects.get()
+        self.assertEqual(
+            data,
             {
-                "message_id": str(uuid.uuid4()),
+                "uuid": str(task.uuid),
+                "type": "summarize",
+                "status": "pending",
+                "progress": None,
+                "error": "",
+                "result": "",
+                "result_html": None,
+                "model_used": "",
+                "prompt_tokens": None,
+                "completion_tokens": None,
+                "generation_seconds": None,
+                "answer_tokens": None,
+                "answer_seconds": None,
+                "created_at": data["created_at"],
+                "completed_at": None,
             },
-            format="json",
         )
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertTrue(data["created_at"].endswith("Z"))
+        self.assertEqual(task.owner, self.user)
+        self.assertEqual(task.input_data, {"message_id": str(self.msg.uuid)})
+        self.assertEqual(self.client.get(f"{TASKS}/{task.uuid}").json(), data)
+
+    def test_each_type_hands_its_worker_what_it_works_from(self):
+        cases = (
+            (
+                {
+                    "type": "reply",
+                    "message": str(self.msg.uuid),
+                    "instructions": "Say yes",
+                },
+                {"message_id": str(self.msg.uuid), "instructions": "Say yes"},
+            ),
+            (
+                {
+                    "type": "compose",
+                    "instructions": "Invite them",
+                    "context": "Dear all",
+                    "account": str(self.account.uuid),
+                },
+                {
+                    "instructions": "Invite them",
+                    "context": "Dear all",
+                    "account_id": str(self.account.uuid),
+                },
+            ),
+            (
+                {"type": "compose", "instructions": "Invite them"},
+                {"instructions": "Invite them", "context": ""},
+            ),
+            (
+                {
+                    "type": "editor",
+                    "action": "custom",
+                    "content": "x = 1",
+                    "language": "python",
+                    "instructions": "Rename x",
+                },
+                {
+                    "action": "custom",
+                    "content": "x = 1",
+                    "language": "python",
+                    "filename": "",
+                    "instructions": "Rename x",
+                },
+            ),
+        )
+        for body, expected in cases:
+            with self.subTest(body=body):
+                resp = self.client.post(TASKS, body, format="json")
+                self.assertEqual(resp.status_code, 202, resp.content)
+                self.assertEqual(resp.json()["type"], body["type"])
+                task = AITask.objects.get(pk=resp.json()["uuid"])
+                self.assertEqual(task.input_data, expected)
+
+    def test_a_type_that_is_missing_unknown_or_not_started_by_hand_is_refused(self):
+        for body in ({}, {"type": "translate"}, {"type": "chat"}, {"type": "agent"}):
+            with self.subTest(body=body):
+                resp = self.client.post(TASKS, body, format="json")
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(list(resp.json()), ["type"])
+        self.assertFalse(AITask.objects.exists())
+
+    def test_the_fields_of_a_type_are_checked(self):
+        for body, refused in (
+            ({"type": "summarize"}, ["message"]),
+            ({"type": "reply", "message": str(self.msg.uuid)}, ["instructions"]),
+            ({"type": "compose"}, ["instructions"]),
+            ({"type": "editor", "action": "custom", "content": "x"}, ["instructions"]),
+            ({"type": "editor", "action": "shout", "content": "x"}, ["action"]),
+            ({"type": "classify", "folder": "nope"}, ["folder"]),
+        ):
+            with self.subTest(body=body):
+                resp = self.client.post(TASKS, body, format="json")
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(list(resp.json()), refused)
+        self.assertFalse(AITask.objects.exists())
+
+    def test_a_row_of_someone_else_is_refused_like_one_that_does_not_exist(self):
+        def refusal(field, value, **body):
+            resp = self.client.post(TASKS, {**body, field: str(value)}, format="json")
+            return resp.status_code, resp.content.replace(str(value).encode(), b"<id>")
+
+        cases = (
+            ("message", self.their_msg.uuid, {"type": "summarize"}),
+            ("message", self.their_msg.uuid, {"type": "reply", "instructions": "x"}),
+            (
+                "account",
+                self.their_account.uuid,
+                {"type": "compose", "instructions": "x"},
+            ),
+            ("account", self.their_account.uuid, {"type": "classify"}),
+            ("folder", self.their_folder.uuid, {"type": "classify"}),
+        )
+        for field, hidden, body in cases:
+            with self.subTest(field=field, type=body["type"]):
+                absent = refusal(field, uuid.uuid4(), **body)
+                self.assertEqual(absent[0], 400)
+                self.assertEqual(refusal(field, hidden, **body), absent)
+        self.assertFalse(AITask.objects.exists())
+
+    def test_a_trashed_message_is_not_worked_on(self):
+        from django.utils import timezone
+
+        MailMessage.objects.filter(pk=self.msg.pk).update(deleted_at=timezone.now())
+        resp = self._start(type="summarize", message=str(self.msg.uuid))
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.json()), ["message"])
+
+    def test_a_folder_of_another_account_than_the_one_named_is_refused(self):
+        second, their_inbox, _message = self._mailbox(
+            User.objects.create_user(username="third", password="pass123")
+        )
+        second.owner = self.user
+        second.save(update_fields=["owner"])
+        resp = self._start(
+            type="classify",
+            account=str(self.account.uuid),
+            folder=str(their_inbox.uuid),
+        )
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.json()), ["folder"])
+
+    def test_a_use_of_ai_the_caller_switched_off_is_a_403(self):
+        from workspace.users.services.settings import set_setting
+
+        set_setting(self.user, "mail", "ai_manual", False)
+        resp = self._start(type="summarize", message=str(self.msg.uuid))
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(list(resp.json()), ["detail"])
+        # The editor is no mail feature: the switch does not reach it.
+        resp = self._start(type="editor", action="improve", content="x")
+        self.assertEqual(resp.status_code, 202)
 
 
-@override_settings(AI_API_KEY="test-key")
-class TaskDetailViewTests(APITestCase):
+class TaskReadTests(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="user", password="pass123")
-        self.task = AITask.objects.create(
-            owner=self.user,
-            task_type=AITask.TaskType.SUMMARIZE,
-            status=AITask.Status.COMPLETED,
-            result="Summary of the email.",
+        self.other = User.objects.create_user(username="other", password="pass123")
+        self.task = self._task(
+            status=AITask.Status.COMPLETED, result="**Summary** of the email."
+        )
+        self.client.force_authenticate(self.user)
+
+    def _task(self, owner=None, **fields):
+        fields.setdefault("task_type", AITask.TaskType.SUMMARIZE)
+        return AITask.objects.create(owner=owner or self.user, **fields)
+
+    def _uuids(self, **params):
+        resp = self.client.get(TASKS, params)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        return [row["uuid"] for row in resp.json()]
+
+    def test_a_completed_task_reads_complete(self):
+        data = self.client.get(f"{TASKS}/{self.task.uuid}").json()
+        self.assertEqual(data["status"], "completed")
+        self.assertEqual(data["progress"], 1.0)
+        self.assertEqual(data["result"], "**Summary** of the email.")
+        self.assertIn("<strong>Summary</strong>", data["result_html"])
+
+    def test_a_task_at_work_reads_running_with_no_progress(self):
+        task = self._task(status=AITask.Status.RUNNING)
+        data = self.client.get(f"{TASKS}/{task.uuid}").json()
+        self.assertEqual(data["status"], "running")
+        self.assertIsNone(data["progress"])
+
+    def test_a_task_of_someone_else_answers_like_one_that_does_not_exist(self):
+        theirs = self._task(self.other)
+        hidden = self.client.get(f"{TASKS}/{theirs.uuid}")
+        absent = self.client.get(f"{TASKS}/{uuid.uuid4()}")
+        self.assertEqual(hidden.status_code, 404)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
         )
 
-    def test_get_own_task(self):
-        self.client.force_authenticate(self.user)
-        resp = self.client.get(f"/api/v1/ai/tasks/{self.task.uuid}")
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["result"], "Summary of the email.")
+    def test_the_list_is_ones_own_tasks_newest_first_and_paged(self):
+        newer = self._task(task_type=AITask.TaskType.EDITOR)
+        self._task(self.other)
+        resp = self.client.get(TASKS, {"limit": 1, "count": "true"})
+        self.assertEqual([row["uuid"] for row in resp.json()], [str(newer.uuid)])
+        self.assertEqual(resp["X-Has-More"], "true")
+        self.assertEqual(resp["X-Total-Count"], "2")
+        self.assertEqual(self._uuids(), [str(newer.uuid), str(self.task.uuid)])
 
-    def test_cannot_see_other_users_task(self):
-        other = User.objects.create_user(username="other", password="pass123")
-        self.client.force_authenticate(other)
-        resp = self.client.get(f"/api/v1/ai/tasks/{self.task.uuid}")
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+    def test_filters(self):
+        editor = self._task(task_type=AITask.TaskType.EDITOR)
+        failed = self._task(status=AITask.Status.FAILED)
+        for params, expected in (
+            ({"type": "editor"}, [editor]),
+            ({"type": "editor,summarize"}, [failed, editor, self.task]),
+            ({"status": "failed"}, [failed]),
+            ({"status": "completed,failed"}, [failed, self.task]),
+            ({"type": "summarize", "status": "pending"}, []),
+            ({"ordering": "created_at"}, [self.task, editor, failed]),
+        ):
+            with self.subTest(params=params):
+                self.assertEqual(self._uuids(**params), [str(t.uuid) for t in expected])
+
+    def test_a_malformed_filter_is_a_400_naming_it(self):
+        for name, value in (("type", "nope"), ("status", "processing")):
+            with self.subTest(name=name):
+                resp = self.client.get(TASKS, {name: value})
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(list(resp.json()), [name])
 
 
 class MemoryAPITests(APITestCase):
@@ -275,79 +556,41 @@ class MemoryAPITests(APITestCase):
 
 
 @override_settings(AI_API_KEY="test-key")
-class ClassifyViewTests(APITestCase):
+class ClassifyTaskTests(MailFixtureMixin, APITestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username="clsviewuser", password="pass123")
-        self.account = MailAccount.objects.create(
-            owner=self.user,
-            email="cls@test.com",
-            imap_host="imap.test.com",
-            smtp_host="smtp.test.com",
-            username="cls@test.com",
-        )
-        self.folder = MailFolder.objects.create(
-            account=self.account,
-            name="INBOX",
-            display_name="Inbox",
-            folder_type="inbox",
-        )
-        self.msg = MailMessage.objects.create(
-            account=self.account,
-            folder=self.folder,
-            imap_uid=1,
-            subject="Test",
-        )
+        super().setUp()
+        self.addCleanup(cache.clear)
 
-    def test_unauthenticated_rejected(self):
-        resp = self.client.post("/api/v1/ai/tasks/mail/classify", {}, format="json")
-        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
-
-    @override_settings(AI_API_KEY="")
-    def test_ai_not_configured(self):
-        self.client.force_authenticate(self.user)
-        resp = self.client.post("/api/v1/ai/tasks/mail/classify", {}, format="json")
-        self.assertEqual(resp.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+    def _classify(self, **body):
+        return self.client.post(TASKS, {"type": "classify", **body}, format="json")
 
     @override_settings(CELERY_TASK_ALWAYS_EAGER=False)
     @patch("workspace.ai.tasks.mail.classify_mail_messages.delay")
     def test_creates_task_for_unclassified(self, mock_delay):
-        self.client.force_authenticate(self.user)
-        resp = self.client.post("/api/v1/ai/tasks/mail/classify", {}, format="json")
+        resp = self._classify()
         self.assertEqual(resp.status_code, status.HTTP_202_ACCEPTED)
-        self.assertIn("uuid", resp.data)
+        self.assertEqual(resp.json()["type"], "classify")
+        task = AITask.objects.get(pk=resp.json()["uuid"])
+        self.assertEqual(task.input_data["message_uuids"], [str(self.msg.uuid)])
         mock_delay.assert_called_once()
 
-    def test_validates_account_ownership(self):
-        other_user = User.objects.create_user(username="other", password="pass123")
-        self.client.force_authenticate(other_user)
-        resp = self.client.post(
-            "/api/v1/ai/tasks/mail/classify",
-            {
-                "account_id": str(self.account.uuid),
-            },
-            format="json",
-        )
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
-
     @override_settings(CELERY_TASK_ALWAYS_EAGER=False)
     @patch("workspace.ai.tasks.mail.classify_mail_messages.delay")
-    def test_rate_limit(self, mock_delay):
-        self.client.force_authenticate(self.user)
-        resp1 = self.client.post("/api/v1/ai/tasks/mail/classify", {}, format="json")
-        self.assertEqual(resp1.status_code, status.HTTP_202_ACCEPTED)
-        resp2 = self.client.post("/api/v1/ai/tasks/mail/classify", {}, format="json")
-        self.assertEqual(resp2.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+    def test_a_second_sorting_within_the_window_is_a_429(self, mock_delay):
+        self.assertEqual(self._classify().status_code, status.HTTP_202_ACCEPTED)
+        again = self._classify()
+        self.assertEqual(again.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.assertEqual(list(again.json()), ["detail"])
+        self.assertEqual(AITask.objects.count(), 1)
+        # Someone else is not held back by it.
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self._classify().status_code, status.HTTP_202_ACCEPTED)
 
-    @override_settings(CELERY_TASK_ALWAYS_EAGER=False)
-    @patch("workspace.ai.tasks.mail.classify_mail_messages.delay")
-    def test_no_unclassified_messages(self, mock_delay):
-        from workspace.mail.models import MailMessageLabel
+    def test_the_mail_sorting_switch_is_its_own(self):
+        from workspace.users.services.settings import set_setting
 
-        label = self.account.labels.first()
-        MailMessageLabel.objects.create(message=self.msg, label=label)
-        self.client.force_authenticate(self.user)
-        resp = self.client.post("/api/v1/ai/tasks/mail/classify", {}, format="json")
-        self.assertEqual(resp.status_code, status.HTTP_202_ACCEPTED)
+        set_setting(self.user, "mail", "ai_classify", False)
+        self.assertEqual(self._classify().status_code, 403)
 
     @override_settings(CELERY_TASK_ALWAYS_EAGER=False)
     @patch("workspace.ai.tasks.mail.classify_mail_messages.delay")
@@ -357,13 +600,31 @@ class ClassifyViewTests(APITestCase):
         label = self.account.labels.first()
         MailMessageLabel.objects.create(message=self.msg, label=label)
 
-        self.client.force_authenticate(self.user)
-        resp = self.client.post("/api/v1/ai/tasks/mail/classify")
+        resp = self._classify()
         self.assertEqual(resp.status_code, 202)
-        from workspace.ai.models import AITask
-
         ai_task = AITask.objects.get(pk=resp.data["uuid"])
         self.assertEqual(ai_task.input_data["message_uuids"], [])
+
+    @override_settings(CELERY_TASK_ALWAYS_EAGER=False)
+    @patch("workspace.ai.tasks.mail.classify_mail_messages.delay")
+    def test_only_the_account_named_is_sorted(self, mock_delay):
+        second = MailAccount.objects.create(
+            owner=self.user,
+            email="second@test.com",
+            imap_host="imap.test.com",
+            smtp_host="smtp.test.com",
+            username="second@test.com",
+        )
+        inbox = MailFolder.objects.create(
+            account=second, name="INBOX", display_name="Inbox", folder_type="inbox"
+        )
+        elsewhere = MailMessage.objects.create(
+            account=second, folder=inbox, imap_uid=1, subject="Elsewhere"
+        )
+        resp = self._classify(account=str(second.uuid))
+        self.assertEqual(resp.status_code, 202, resp.content)
+        ai_task = AITask.objects.get(pk=resp.data["uuid"])
+        self.assertEqual(ai_task.input_data["message_uuids"], [str(elsewhere.uuid)])
 
     @override_settings(CELERY_TASK_ALWAYS_EAGER=False)
     @patch("workspace.ai.tasks.mail.classify_mail_messages.delay")
@@ -384,15 +645,8 @@ class ClassifyViewTests(APITestCase):
         alias_msg = MailMessage.objects.create(
             account=self.account, folder=alias, imap_uid=99, subject="in alias"
         )
-        self.client.force_authenticate(self.user)
-        resp = self.client.post(
-            "/api/v1/ai/tasks/mail/classify",
-            {"folder_id": str(canonical.uuid)},
-            format="json",
-        )
+        resp = self._classify(folder=str(canonical.uuid))
         self.assertEqual(resp.status_code, status.HTTP_202_ACCEPTED)
-        from workspace.ai.models import AITask
-
         ai_task = AITask.objects.get(pk=resp.data["uuid"])
         self.assertIn(str(alias_msg.uuid), ai_task.input_data["message_uuids"])
 
@@ -400,20 +654,16 @@ class ClassifyViewTests(APITestCase):
         # CELERY_TASK_ALWAYS_EAGER defaults to True outside an override, so
         # dispatch() -> .delay() runs classify_mail_messages synchronously
         # here, exercising the real notify path instead of a mocked one.
-        from django.core.cache import cache
-
         from workspace.notifications.models import Notification
         from workspace.users.services.settings import set_setting
 
-        self.addCleanup(cache.clear)
         set_setting(self.user, "mail", "notify_mode", "labels")
-        self.client.force_authenticate(self.user)
 
         with (
             scripted(reply('{"results": [{"i": 1, "labels": ["Urgent"]}]}')),
             patch("workspace.notifications.tasks.send_push_notification.delay"),
         ):
-            resp = self.client.post("/api/v1/ai/tasks/mail/classify", {}, format="json")
+            resp = self._classify()
 
         self.assertEqual(resp.status_code, status.HTTP_202_ACCEPTED)
         self.assertEqual(self.msg.message_labels.get().label.name, "Urgent")
@@ -423,8 +673,103 @@ class ClassifyViewTests(APITestCase):
 class MemoryListFilterTests(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="memuser", password="pass123")
+        self.bot = self._bot("helper")
+        self.other_bot = self._bot("Élodie")
+        self.name = self._memory("name", "Pierre")
+        self.lang = self._memory("lang", "Python")
+        self.city = self._memory("city", "Lyon", bot=self.other_bot)
         self.client.force_authenticate(self.user)
 
-    def test_a_non_numeric_bot_id_is_a_400(self):
-        resp = self.client.get("/api/v1/ai/memories", {"bot_id": "abc"})
+    def _bot(self, username):
+        bot = User.objects.create_user(username=username, password="pass123")
+        BotProfile.objects.create(user=bot)
+        return bot
+
+    def _memory(self, key, content, bot=None):
+        return UserMemory.objects.create(
+            user=self.user, bot=bot or self.bot, key=key, content=content
+        )
+
+    def _keys(self, **params):
+        resp = self.client.get("/api/v1/ai/memories", params)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        return [row["key"] for row in resp.json()]
+
+    def test_a_memory_shows_the_assistant_it_belongs_to(self):
+        resp = self.client.get(f"/api/v1/ai/memories/{self.name.uuid}")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(
+            data,
+            {
+                "uuid": str(self.name.uuid),
+                "key": "name",
+                "content": "Pierre",
+                "bot": {
+                    "id": self.bot.pk,
+                    "username": "helper",
+                    "first_name": "",
+                    "last_name": "",
+                    "avatar_url": f"/api/v1/users/{self.bot.pk}/avatar",
+                },
+                "created_at": data["created_at"],
+                "updated_at": data["updated_at"],
+            },
+        )
+
+    def test_filters(self):
+        for params, expected in (
+            ({}, ["city", "lang", "name"]),
+            ({"bot": self.bot.pk}, ["lang", "name"]),
+            ({"bot": f"{self.bot.pk},{self.other_bot.pk}"}, ["city", "lang", "name"]),
+            ({"bot_username": "elodie"}, ["city"]),
+            ({"bot_username": "nobody"}, []),
+            ({"q": "pyth"}, ["lang"]),
+            ({"q": "NAM"}, ["name"]),
+        ):
+            with self.subTest(params=params):
+                self.assertEqual(self._keys(**params), expected)
+
+    def test_the_list_is_paged(self):
+        resp = self.client.get("/api/v1/ai/memories", {"limit": 2})
+        self.assertEqual([row["key"] for row in resp.json()], ["city", "lang"])
+        self.assertEqual(resp["X-Has-More"], "true")
+
+    def test_a_non_numeric_bot_is_a_400_naming_it(self):
+        resp = self.client.get("/api/v1/ai/memories", {"bot": "abc"})
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.json()), ["bot"])
+
+    def test_a_patch_cannot_hand_a_memory_to_another_assistant(self):
+        resp = self.client.patch(
+            f"/api/v1/ai/memories/{self.name.uuid}",
+            {"bot": self.other_bot.pk, "content": "Paul"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.name.refresh_from_db()
+        self.assertEqual(self.name.bot, self.bot)
+        self.assertEqual(self.name.content, "Paul")
+
+    def test_a_memory_of_someone_else_answers_like_one_that_does_not_exist(self):
+        other = User.objects.create_user(username="other", password="pass123")
+        theirs = UserMemory.objects.create(
+            user=other, bot=self.bot, key="name", content="Jean"
+        )
+        absent = uuid.uuid4()
+        for method, kwargs in (
+            ("get", {}),
+            ("patch", {"data": {"content": "x"}, "format": "json"}),
+            ("delete", {}),
+        ):
+            with self.subTest(method=method):
+                send = getattr(self.client, method)
+                hidden = send(f"/api/v1/ai/memories/{theirs.uuid}", **kwargs)
+                missing = send(f"/api/v1/ai/memories/{absent}", **kwargs)
+                self.assertEqual(hidden.status_code, 404)
+                self.assertEqual(
+                    (hidden.status_code, hidden.content),
+                    (missing.status_code, missing.content),
+                )
+        theirs.refresh_from_db()
+        self.assertEqual(theirs.content, "Jean")

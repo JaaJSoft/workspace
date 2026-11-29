@@ -41,15 +41,15 @@ class ApiErrorTests(APITestCase):
     def tearDown(self):
         cache.clear()
 
-    @patch("workspace.ai.client.is_ai_enabled", return_value=False)
-    def test_an_api_error_is_in_the_users_language(self, _enabled):
+    @override_settings(AI_API_KEY="")
+    def test_an_api_error_is_in_the_users_language(self):
         # force_login, not force_authenticate: the language is activated by
         # the middleware, which force_authenticate runs before.
         self.client.force_login(_french_user("alice"))
 
         resp = self.client.post(
-            "/api/v1/ai/tasks/mail/summarize",
-            {"message_id": "00000000-0000-0000-0000-000000000000"},
+            "/api/v1/ai/tasks",
+            {"type": "summarize", "message": "00000000-0000-0000-0000-000000000000"},
             format="json",
         )
 

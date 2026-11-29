@@ -633,23 +633,15 @@
         </label>
       </div>
       <div class="px-5 pb-5 space-y-2 overflow-y-auto max-h-80">
-        <template
-          x-for="bot in availableBots.filter(b => {
-        if (!botFilter) return true;
-        const q = botFilter.toLowerCase();
-        return (b.display_name && b.display_name.toLowerCase().includes(q))
-            || (b.description && b.description.toLowerCase().includes(q));
-      })"
-          :key="bot.user_id"
-        >
+        <template x-for="bot in filteredBots()" :key="bot.id">
           <button
             type="button"
             class="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-base-200 transition-colors text-left"
             @click="startBotConversation(bot)"
           >
-            <user-avatar :user-id="bot.user_id" :username="bot.display_name" size="md"></user-avatar>
+            <user-avatar :user-id="bot.id" :username="botName(bot)" size="md"></user-avatar>
             <div class="flex-1 min-w-0">
-              <div class="font-medium text-sm" x-text="bot.display_name"></div>
+              <div class="font-medium text-sm" x-text="botName(bot)"></div>
               <div
                 class="text-xs text-base-content/50 truncate"
                 x-text="bot.description"
@@ -664,11 +656,7 @@
           {% translate "No AI bots available." %}
         </div>
         <div
-          x-show="availableBots.length > 0 && botFilter && availableBots.filter(b => {
-        const q = botFilter.toLowerCase();
-        return (b.display_name && b.display_name.toLowerCase().includes(q))
-            || (b.description && b.description.toLowerCase().includes(q));
-      }).length === 0"
+          x-show="availableBots.length > 0 && filteredBots().length === 0"
           class="text-center text-sm text-base-content/50 py-4"
         >
           {% translate "No bots match your filter." %}

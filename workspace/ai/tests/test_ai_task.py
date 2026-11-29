@@ -79,14 +79,14 @@ class RedeliveredTaskTests(TestCase):
         self.assertEqual(task.completed_at, done_at)
 
     def test_a_task_already_running_is_not_run_twice(self):
-        task = self._task(AITask.Status.PROCESSING)
+        task = self._task(AITask.Status.RUNNING)
 
         with scripted(reply("second answer")) as script:
             editor_action(str(task.uuid))
 
         self.assertEqual(script.requests, [])
         task.refresh_from_db()
-        self.assertEqual(task.status, AITask.Status.PROCESSING)
+        self.assertEqual(task.status, AITask.Status.RUNNING)
 
 
 @patch("workspace.notifications.tasks.send_push_notification.delay")
@@ -105,7 +105,7 @@ class CancelledReplyTests(APITestCase):
         self.ai_task = AITask.objects.create(
             owner=self.bot,
             task_type=AITask.TaskType.CHAT,
-            status=AITask.Status.PROCESSING,
+            status=AITask.Status.RUNNING,
             input_data={"conversation_id": str(self.conv.pk)},
         )
         self.client.force_authenticate(self.user)

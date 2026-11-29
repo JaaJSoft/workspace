@@ -173,7 +173,7 @@ class GenerateChatResponseTests(TestCase):
         with patch("workspace.ai.tasks.chat.run_bot", side_effect=record_the_status):
             generate_chat_response(task_id)
 
-        self.assertEqual(seen[0], AITask.Status.PROCESSING)
+        self.assertEqual(seen[0], AITask.Status.RUNNING)
 
     def test_a_reply_to_a_vanished_conversation_is_closed(self):
         from workspace.ai.tasks.chat import generate_chat_response
@@ -345,7 +345,7 @@ class GenerateChatResponseWithToolsTests(TestCase):
         def record_whether_the_task_is_visible(*args, **kwargs):
             seen["in_flight"] = AITask.objects.filter(
                 task_type=AITask.TaskType.CHAT,
-                status__in=[AITask.Status.PENDING, AITask.Status.PROCESSING],
+                status__in=[AITask.Status.PENDING, AITask.Status.RUNNING],
             ).exists()
             return ConversationHistory([], "", [])
 

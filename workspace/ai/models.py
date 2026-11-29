@@ -184,7 +184,7 @@ class AITask(models.Model):
 
     class Status(models.TextChoices):
         PENDING = "pending"
-        PROCESSING = "processing"
+        RUNNING = "running"
         COMPLETED = "completed"
         FAILED = "failed"
 

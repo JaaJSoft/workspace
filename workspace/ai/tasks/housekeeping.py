@@ -20,7 +20,7 @@ def purge_ai_tasks(self):
     ``AI_TASK_RETENTION_DAYS``.
 
     Filters on status + ``completed_at`` rather than ``created_at`` so a
-    long-running PROCESSING task or a queued PENDING task can never be
+    long-running RUNNING task or a queued PENDING task can never be
     deleted in flight just because it was created a long time ago.
     """
     from workspace.ai.models import AITask

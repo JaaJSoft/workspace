@@ -63,10 +63,10 @@ class PurgeAiTasksTests(TestCase):
         self.assertFalse(AITask.objects.filter(pk=old_failed.pk).exists())
 
     def test_keeps_old_processing_task(self):
-        """Regression: a long-running PROCESSING task created more than the
+        """Regression: a long-running RUNNING task created more than the
         retention window ago must NOT be deleted - it is still in flight."""
         in_flight = self._make_task(
-            status=AITask.Status.PROCESSING,
+            status=AITask.Status.RUNNING,
             completed_at=None,
             created_at=self.old,
         )
@@ -127,7 +127,7 @@ class PurgeAiTasksTests(TestCase):
             created_at=self.old,
         )
         old_running = self._make_task(
-            status=AITask.Status.PROCESSING,
+            status=AITask.Status.RUNNING,
             completed_at=None,
             created_at=self.old,
         )

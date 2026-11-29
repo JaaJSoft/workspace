@@ -671,6 +671,7 @@
 
         try {
           const body = {
+            type: 'editor',
             action: action,
             content: content.text,
             language: this.language,
@@ -678,7 +679,7 @@
           };
           if (instructions) body.instructions = instructions;
 
-          const response = await fetch('/api/v1/ai/tasks/editor', {
+          const response = await fetch('/api/v1/ai/tasks', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -744,9 +745,15 @@
         if (action === 'explain' || action === 'summarize') {
           const title = action === 'explain' ? '{{ explanation_title|escapejs }}' : '{{ summary_title|escapejs }}';
           const icon = action === 'explain' ? 'message-square-text' : 'list';
+          // Without the rendered result, the raw one is shown as text.
+          const body = resultHtml ? {
+            html: '<div class="prose prose-sm max-w-none">' + resultHtml + '</div>'
+          } : {
+            message: result
+          };
           AppDialog.message({
             title: title,
-            html: '<div class="prose prose-sm max-w-none">' + (resultHtml || result) + '</div>',
+            ...body,
             icon: icon,
             iconClass: 'bg-module/15 text-module',
           });

@@ -104,3 +104,11 @@ msgstr[2] "%(count)s résultats"
 #: ui/static/notes/ui/js/notes.js
 msgid "Show notes tagged %(name)s"
 msgstr "Afficher les notes étiquetées « %(name)s »"
+
+#: ui/static/notes/ui/js/journal_calendar.js
+msgid "%(date)s, has a note"
+msgstr "%(date)s, avec une note"
+
+#: ui/static/notes/ui/js/journal_calendar.js
+msgid "No note for %(date)s."
+msgstr "Pas de note le %(date)s."

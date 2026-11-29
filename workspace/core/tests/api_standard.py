@@ -38,6 +38,7 @@ MODULE_SEGMENTS = {
     "files",
     "imports",
     "mail",
+    "notes",
     "notifications",
     "people",
     "photos",

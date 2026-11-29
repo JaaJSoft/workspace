@@ -300,6 +300,15 @@ msgstr ""
 "une note à la date du jour."
 
 #: ui/templates/notes/ui/partials/help_dialog.html
+msgid "<strong>Calendar</strong>: The calendar button above the list unfolds the month. Click a day to open its note. Days with a note carry a dot; an empty day offers to create one. Arrow keys move between days, Page Up and Page Down between months."
+msgstr ""
+"<strong>Calendrier</strong> : le bouton calendrier au-dessus de la liste "
+"déplie le mois. Cliquez sur un jour pour ouvrir sa note. Les "
+"jours qui ont une note portent un point ; un jour vide propose d’en créer "
+"une. Les flèches passent d’un jour à l’autre, Page préc. et Page suiv. d’un "
+"mois à l’autre."
+
+#: ui/templates/notes/ui/partials/help_dialog.html
 msgid "<strong>Auto-folder</strong>: A dedicated \"Journal\" folder is created the first time you use it."
 msgstr ""
 "<strong>Dossier automatique</strong> : un dossier « Journal » dédié "
@@ -319,3 +328,15 @@ msgstr ""
 #: ui/templates/notes/ui/partials/sidebar.html
 msgid "Graph"
 msgstr "Graphe"
+
+#: ui/templates/notes/ui/partials/journal_calendar.html
+msgid "Previous month"
+msgstr "Mois précédent"
+
+#: ui/templates/notes/ui/partials/journal_calendar.html
+msgid "Next month"
+msgstr "Mois suivant"
+
+#: ui/templates/notes/ui/partials/journal_calendar.html
+msgid "Create note"
+msgstr "Créer la note"

@@ -6,13 +6,14 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 
 const { loadScripts } = require('../../../common/tests/js/loader');
+const { NOTES_SCRIPTS } = require('./notes_scripts');
 const { sidebarPreferenceStub } = require('../../../core/tests/js/sidebar_preference_stub');
 
 function loadNotes(reply = { ok: true, status: 200 }) {
   const puts = [];
   const ctx = loadScripts([
     'workspace/core/static/core/js/user_settings.js',
-    'workspace/notes/ui/static/notes/ui/js/notes.js',
+    ...NOTES_SCRIPTS,
   ], {
     getCSRFToken: () => 'csrf-token',
     setTimeout: (fn) => fn(),

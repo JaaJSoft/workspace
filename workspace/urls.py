@@ -55,6 +55,7 @@ api_urlpatterns = [
     # API endpoints
     path("", include("workspace.core.urls")),
     path("", include("workspace.files.urls")),
+    path("", include("workspace.notes.urls")),
     path("", include("workspace.users.urls")),
     path("", include("workspace.dashboard.urls")),
     path("", include("workspace.chat.urls")),

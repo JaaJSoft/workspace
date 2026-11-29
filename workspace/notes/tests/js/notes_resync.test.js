@@ -7,12 +7,13 @@
 
 const assert = require('node:assert');
 const { test } = require('node:test');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
+const { NOTES_SCRIPTS } = require('./notes_scripts');
 const { sidebarPreferenceStub } = require('../../../core/tests/js/sidebar_preference_stub');
 
 function makeApp(view) {
   const calls = { sidebar: 0, urls: [] };
-  const ctx = loadScript('workspace/notes/ui/static/notes/ui/js/notes.js', {
+  const ctx = loadScripts(NOTES_SCRIPTS, {
     fetch: (url) => {
       calls.urls.push(url);
       return Promise.resolve({

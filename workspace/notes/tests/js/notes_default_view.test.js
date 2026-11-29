@@ -8,11 +8,12 @@
 const assert = require('node:assert');
 const { test } = require('node:test');
 
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
+const { NOTES_SCRIPTS } = require('./notes_scripts');
 const { sidebarPreferenceStub } = require('../../../core/tests/js/sidebar_preference_stub');
 
 function loadNotes(embeddedPrefs) {
-  return loadScript('workspace/notes/ui/static/notes/ui/js/notes.js', {
+  return loadScripts(NOTES_SCRIPTS, {
     fetch: () => Promise.resolve({ ok: false }),
     sidebarPreference: sidebarPreferenceStub(),
     addEventListener: () => {},

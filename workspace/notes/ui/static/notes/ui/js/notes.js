@@ -4,6 +4,7 @@ window._notesPrefsDefaults = {
     compactList: false,
     showFolders: true,
     showJournal: true,
+    journalCalendar: false,
     showGroupFolders: true,
     defaultView: 'all',
     sortBy: 'modified',
@@ -179,6 +180,9 @@ window.notesApp = function notesApp(config) {
         _journalRun: 0,
         togglingFavorite: false,
 
+        // Month calendar of the journal view
+        ...window.notesJournalCalendarMixin({ weekStart: config.weekStart }),
+
         // Filters
         filters: {
             search: '',
@@ -233,6 +237,7 @@ window.notesApp = function notesApp(config) {
                             if (self.selectedNote && self.selectedNote.uuid === e.detail.uuid) {
                                 self.selectedNote.name = e.detail.name;
                             }
+                            if (self.activeView === 'journal') self.calLoadMonth();
                         })
                         .catch(function() {});
                 });
@@ -674,6 +679,12 @@ window.notesApp = function notesApp(config) {
                 || this.activeView !== 'journal' || this.activeId !== journalUuid;
 
             this.activeId = journalUuid;
+            // Alongside the list, not after it: both are one request.
+            if (restoring && this.calMonth) {
+                this.calLoadMonth();
+            } else {
+                this.calReset();
+            }
             await this.loadNotes(this._buildNotesUrl(0));
             if (restoring || left()) return;
 
@@ -698,6 +709,8 @@ window.notesApp = function notesApp(config) {
                 if (left()) return;
                 if (todayNote) {
                     this.notes.unshift(todayNote);
+                    // The month asked for before the note existed would leave today unmarked.
+                    this.calLoadMonth();
                 }
             }
 
@@ -849,6 +862,8 @@ window.notesApp = function notesApp(config) {
             const note = await this._createMdFile(name, parentUuid);
             if (note) {
                 this.notes.unshift(note);
+                // A note named after a day is a mark the month on screen does not have yet.
+                if (this.activeView === 'journal') this.calLoadMonth();
                 await this.selectNote(note);
             }
         },
@@ -870,6 +885,7 @@ window.notesApp = function notesApp(config) {
 
             if (resp.ok) {
                 this.selectedNote.name = newName;
+                if (this.activeView === 'journal') this.calLoadMonth();
             }
         },
 
@@ -900,6 +916,7 @@ window.notesApp = function notesApp(config) {
             if (await this._fileOperation('trash', this.selectedNote.uuid)) {
                 const uuid = this.selectedNote.uuid;
                 this.notes = this.notes.filter(function(n) { return n.uuid !== uuid; });
+                this.calForget(uuid);
                 this.closeNote();
             }
         },
@@ -1035,6 +1052,7 @@ window.notesApp = function notesApp(config) {
                     return self._fileOperation('trash', uuid).then(function(trashed) {
                         if (!trashed) return;
                         self.notes = self.notes.filter(function(n) { return n.uuid !== uuid; });
+                        self.calForget(uuid);
                         if (self.selectedNote && self.selectedNote.uuid === uuid) {
                             self.teardownViewerPanel();
                             self.closeNote();
@@ -1067,6 +1085,7 @@ window.notesApp = function notesApp(config) {
                         self.closeNote();
                     }
                 }
+                this.calForget(uuid);
                 this.refreshSidebar();
             }
         },
@@ -1432,10 +1451,17 @@ window.notesApp = function notesApp(config) {
             this.loadNotes(this._buildNotesUrl());
         },
 
+        // The refresh button: the list, and the marked days the journal shows next to it.
+        refreshNotes() {
+            this.applyFilters();
+            if (this.activeView === 'journal') this.calLoadMonth();
+        },
+
         async resync() {
             this.refreshSidebar();
             // The graph owns its own data and is not driven by loadNotes().
             if (this.activeView === 'graph') return;
+            if (this.activeView === 'journal') this.calLoadMonth();
             // Built aside and swapped in whole: going through loadNotes() would
             // empty the list, and the scroller would jump back to the top. Every
             // page the user had scrolled through is reloaded, not just the first,

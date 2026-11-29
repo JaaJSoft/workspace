@@ -106,3 +106,34 @@ class NotesIndexViewTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'id="notes-prefs-data"')
         self.assertEqual(resp.context["notes_prefs"]["showTags"], False)
+
+
+class JournalWeekStartTests(TestCase):
+    """The journal calendar starts its weeks where the user's calendar does."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="ws", password="p")
+        self.client.force_login(self.user)
+
+    def tearDown(self):
+        cache.clear()
+
+    def _week_start(self):
+        resp = self.client.get("/notes?view=journal")
+        self.assertEqual(resp.status_code, 200)
+        return resp.context["week_start"]
+
+    def test_monday_by_default(self):
+        self.assertEqual(self._week_start(), 1)
+
+    def test_the_calendar_preference_is_followed(self):
+        set_setting(self.user, "calendar", "preferences", {"firstDay": 0})
+
+        self.assertEqual(self._week_start(), 0)
+        self.assertIn(b"weekStart: 0 }", self.client.get("/notes").content)
+
+    def test_a_stored_value_out_of_range_falls_back_to_monday(self):
+        for value in (7, -1, "0", True, None):
+            with self.subTest(value=value):
+                set_setting(self.user, "calendar", "preferences", {"firstDay": value})
+                self.assertEqual(self._week_start(), 1)

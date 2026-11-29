@@ -7,13 +7,14 @@
 const assert = require('node:assert');
 const { test } = require('node:test');
 
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
+const { NOTES_SCRIPTS } = require('./notes_scripts');
 const { sidebarPreferenceStub } = require('../../../core/tests/js/sidebar_preference_stub');
 
 const NOTES_ROOT = '11111111-1111-1111-1111-111111111111';
 
 function loadNotes(fetchStub) {
-  return loadScript('workspace/notes/ui/static/notes/ui/js/notes.js', {
+  return loadScripts(NOTES_SCRIPTS, {
     fetch: fetchStub || (() => Promise.resolve({ ok: false })),
     sidebarPreference: sidebarPreferenceStub(),
     addEventListener: () => {},

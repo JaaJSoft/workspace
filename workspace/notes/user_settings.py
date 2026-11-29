@@ -11,6 +11,7 @@ class NotesPreferences(Preferences):
     compactList = serializers.BooleanField()
     showFolders = serializers.BooleanField()
     showJournal = serializers.BooleanField()
+    journalCalendar = serializers.BooleanField()
     showGroupFolders = serializers.BooleanField()
     defaultView = serializers.ChoiceField(choices=("all", "recent", "journal"))
     sortBy = serializers.ChoiceField(choices=("modified", "created", "name"))

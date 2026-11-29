@@ -178,6 +178,21 @@ class UserDetailTests(UserTestMixin, APITestCase):
         self.assertEqual(data["status"], "away")
         self.assertIsNotNone(data["last_seen_at"])
 
+    def test_someone_invisible_reads_like_someone_who_left(self):
+        # The sighting stops moving the moment they hide: it must not follow
+        # what they do afterwards, nor go missing, which would give them away.
+        from workspace.users.services import presence
+
+        presence.touch(self.bob.pk)
+        before = self.client.get(self._url(self.bob.pk)).json()
+        self.assertEqual(before["status"], "online")
+        presence.set_manual_status(self.bob.pk, "invisible")
+        presence.touch(self.bob.pk)
+        after = self.client.get(self._url(self.bob.pk)).json()
+        self.assertEqual(after["status"], "offline")
+        self.assertEqual(after["last_seen_at"], before["last_seen_at"])
+        self.assertNotIn("manual_status", after)
+
     def test_an_assistant_reads_as_one(self):
         from workspace.ai.models import BotProfile
 

@@ -14,6 +14,7 @@ job - and a handler queueing one passes it to ``apply_async``.
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 
 from django.core.exceptions import ValidationError
 
@@ -41,11 +42,13 @@ def has_handlers(action) -> bool:
     return bool(_HANDLERS.get(str(action)))
 
 
-def run_handlers(event_uuid, content_hash=None) -> None:
+def run_handlers(event_uuid, content_hash=None, saved_at=None) -> None:
     """Load the FileEvent and run every handler registered for its action.
 
-    With *content_hash*, only while the file still holds that content: a
-    write since then queued the handlers again, for its own bytes.
+    With *content_hash* and *saved_at*, only while the file still holds that
+    content and the event still carries that time: a write since then queued
+    the handlers again. The hash alone misses a write back to earlier bytes,
+    and the time alone misses another person's write, which adds an event.
     """
     from ..models import FileEvent
 
@@ -56,7 +59,16 @@ def run_handlers(event_uuid, content_hash=None) -> None:
         return
     if content_hash is not None and event.file.content_hash != content_hash:
         return
+    if saved_at is not None and event.created_at != _parse_instant(saved_at):
+        return
     run_event_handlers(event, NORMAL_PRIORITY)
+
+
+def _parse_instant(value):
+    try:
+        return datetime.fromisoformat(value)
+    except TypeError, ValueError:
+        return None
 
 
 def run_event_handlers(event, priority) -> None:

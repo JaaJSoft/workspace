@@ -203,7 +203,10 @@ class NoteSaveDispatchTests(TestCase):
         )
         later.assert_called_once_with(
             (str(event.uuid),),
-            {"content_hash": self.note.content_hash},
+            {
+                "content_hash": self.note.content_hash,
+                "saved_at": event.created_at.isoformat(),
+            },
             countdown=SETTLE_SECONDS,
         )
 
@@ -226,6 +229,22 @@ class NoteSaveDispatchTests(TestCase):
 
         pipeline.assert_called_once()
         index.assert_called_once()
+
+    def _pipeline_runs(self, later):
+        with patch("workspace.files.tasks.process_file.apply_async") as pipeline:
+            for call in later.call_args_list:
+                run_file_event_handlers(*call.args[0], **call.args[1])
+        return pipeline.call_count
+
+    def test_a_save_reverted_to_earlier_content_runs_the_pipeline_once(self):
+        later, _ = self._dispatches("# A\n", "# B\n", "# A\n")
+
+        self.assertEqual(self._pipeline_runs(later), 1)
+
+    def test_identical_saves_run_the_pipeline_once(self):
+        later, _ = self._dispatches("# Same\n", "# Same\n")
+
+        self.assertEqual(self._pipeline_runs(later), 1)
 
 
 @override_settings(CELERY_TASK_ALWAYS_EAGER=True)

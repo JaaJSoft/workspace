@@ -3,7 +3,7 @@ from django.http import Http404
 from django.utils import timezone
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, extend_schema_view
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.generics import ListCreateAPIView, RetrieveUpdateDestroyAPIView
 from rest_framework.parsers import JSONParser, MultiPartParser
@@ -36,6 +36,9 @@ from ..services.reading import read_thread
 from ..services.rendering import render_message_body
 from ..services.sending import MessageRefused, send_message
 from .context import ConversationMixin, MessageMixin
+
+# What a reaction is made of: the column it is stored in holds 32 characters.
+EMOJI = serializers.CharField(max_length=32)
 
 
 def _serialized(message_pk):
@@ -219,9 +222,10 @@ class ReactionView(MessageMixin, LinkView):
     queryset = Message.objects.none()
 
     def get_object(self):
-        emoji = self.kwargs["emoji"]
-        if len(emoji) > 32:
-            raise Http404
+        try:
+            EMOJI.run_validation(self.kwargs["emoji"])
+        except ValidationError as refusal:
+            raise ValidationError({"emoji": refusal.detail}) from None
         return self.live_message()
 
     def perform_link(self, message, data):

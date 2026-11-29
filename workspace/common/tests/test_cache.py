@@ -88,6 +88,15 @@ class BuildKeyTests(TestCase):
             _build_key("MyView", request2, per_user=True),
         )
 
+    def test_every_value_of_a_repeated_param_is_in_the_key(self):
+        def key(query_string):
+            request = factory.get(f"/api/v1/test?{query_string}")
+            request.user = self.user
+            return _build_key("MyView", request, per_user=True)
+
+        self.assertNotEqual(key("type=a&type=b"), key("type=b"))
+        self.assertEqual(key("type=a&type=b"), key("type=b&type=a"))
+
     def test_anonymous_user_no_user_segment(self):
         from django.contrib.auth.models import AnonymousUser
 

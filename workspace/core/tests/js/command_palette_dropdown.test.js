@@ -7,11 +7,12 @@ const { test, describe, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadScripts } = require('../../../common/tests/js/loader');
 
+const NOTES = { slug: 'notes', name: 'Notes', icon: 'notebook-pen', color: 'success' };
 const COMMANDS = [
-  { name: 'Notes', keywords: ['notes', 'markdown'], icon: 'notebook-pen', color: 'success', url: '/notes', kind: 'navigate', module_slug: 'notes', order: 1 },
-  { name: 'New note', keywords: ['new note', 'create note'], icon: 'file-plus', color: 'success', url: '/notes?action=new', kind: 'action', module_slug: 'notes', order: 2 },
-  { name: "Today's journal", keywords: ['journal', 'daily', 'diary'], icon: 'book-open', color: 'success', url: '/notes?view=journal', kind: 'action', module_slug: 'notes', order: 3 },
-  { name: 'Mail', keywords: ['mail', 'inbox'], icon: 'mail', color: 'info', url: '/mail', kind: 'navigate', module_slug: 'mail', order: 4 },
+  { name: 'Notes', keywords: ['notes', 'markdown'], icon: 'notebook-pen', url: '/notes', kind: 'navigate', module: NOTES, order: 1 },
+  { name: 'New note', keywords: ['new note', 'create note'], icon: 'file-plus', url: '/notes?action=new', kind: 'action', module: NOTES, order: 2 },
+  { name: "Today's journal", keywords: ['journal', 'daily', 'diary'], icon: 'book-open', url: '/notes?view=journal', kind: 'action', module: NOTES, order: 3 },
+  { name: 'Mail', keywords: ['mail', 'inbox'], icon: 'mail', url: '/mail', kind: 'navigate', module: { slug: 'mail', name: 'Mail', icon: 'mail', color: 'info' }, order: 4 },
 ];
 
 // Arrays built inside the vm carry that realm's prototypes; normalize before
@@ -166,7 +167,7 @@ describe('searching in command mode', () => {
     palette.search();
     palette.query = '>';
     palette.search();
-    resolveFetch({ json: async () => ({ commands: [], results: [{ uuid: 'x' }] }) });
+    resolveFetch({ json: async () => ([{ uuid: 'x' }]) });
     await new Promise((r) => setTimeout(r, 0));
     assert.equal(palette.commands.length, COMMANDS.length);
     assert.deepEqual(Array.from(palette.results), []);
@@ -257,8 +258,20 @@ describe('the states the panel can be in while a search runs', () => {
     assert.equal(palette.showSkeleton(), true);
   });
 
+  test('a search lists the commands matching it from the page, next to what the server found', async () => {
+    const { palette, fetchCalls } = boot({ fetchImpl: () => ok([{ uuid: 'a' }]) });
+    palette.query = 'notes';
+    palette.search();
+    await new Promise((r) => setTimeout(r, 0));
+
+    assert.deepEqual(fetchCalls, ['/api/v1/search?q=notes&scope=all']);
+    assert.equal(palette.results.length, 1);
+    assert.deepEqual(names(palette), COMMANDS.filter((c) => /notes/i.test(c.name)).map((c) => c.name));
+    assert.ok(palette.commands.length > 0);
+  });
+
   test('refining a query keeps the previous results on screen instead of skeletons', async () => {
-    const { palette } = boot({ fetchImpl: () => ok({ results: [{ uuid: 'a' }] }) });
+    const { palette } = boot({ fetchImpl: () => ok([{ uuid: 'a' }]) });
     palette.query = 'note';
     palette.search();
     await new Promise((r) => setTimeout(r, 0));
@@ -311,7 +324,7 @@ describe('when the search endpoint fails', () => {
     const { palette } = boot({
       fetchImpl: () => (fail
         ? Promise.reject(new Error('offline'))
-        : Promise.resolve({ ok: true, json: async () => ({ results: [{ uuid: 'a' }] }) })),
+        : Promise.resolve({ ok: true, json: async () => [{ uuid: 'a' }] })),
     });
     palette.query = 'notes';
     palette.search();
@@ -426,7 +439,7 @@ describe('the "Mine only" switch', () => {
   test('an empty result under "Mine only" offers to search everything', async () => {
     const { palette } = boot({
       scope: 'mine',
-      fetchImpl: () => Promise.resolve({ ok: true, json: () => ({ commands: [], results: [] }) }),
+      fetchImpl: () => Promise.resolve({ ok: true, json: () => [] }),
     });
     palette.query = 'budget';
     palette.search();

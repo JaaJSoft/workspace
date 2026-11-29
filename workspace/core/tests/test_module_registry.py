@@ -246,13 +246,6 @@ class CommandTests(TestCase):
         reg.register_commands([self._make_cmd()])
         self.assertEqual(reg.search_commands("zzzzz"), [])
 
-    def test_command_payload_carries_the_module_color(self):
-        reg = ModuleRegistry()
-        reg.register(_make_module("chat", color="sky"))
-        payload = reg.command_payload(self._make_cmd())
-        self.assertEqual(payload["color"], "sky")
-        self.assertEqual(payload["name"], "New Chat")
-
 
 class ModulePreviewAndVisibilityTests(TestCase):
     def test_module_info_preview_defaults_false(self):

@@ -272,10 +272,11 @@ window.commandPaletteDropdown = function () {
           if (!response.ok) throw new Error(`search responded ${response.status}`);
           return response.json();
         })
-        .then(data => {
-          if (data === null || requestId !== this._searchRequestId) return;
-          this.commands = data.commands || [];
-          this.results = data.results || [];
+        .then(results => {
+          if (results === null || requestId !== this._searchRequestId) return;
+          // The page holds every command the user can run: no second request.
+          this.commands = filterCommands(this.searchQuery);
+          this.results = results;
           this.loading = false;
         })
         .catch(() => {

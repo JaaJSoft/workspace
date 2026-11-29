@@ -2,25 +2,34 @@ from django.urls import path
 
 from workspace.core.views.activity import (
     ActivityDailyCountsView,
-    ActivityRecentView,
+    ActivityEventListView,
+    ActivitySourceListView,
     ActivityStatsView,
 )
 from workspace.core.views.changelog import changelog_partial
 from workspace.core.views.csp_report import CspReportView
 from workspace.core.views.i18n import WorkspaceJavaScriptCatalog
 from workspace.core.views.incoming import incoming
-from workspace.core.views.modules import ModulesView
+from workspace.core.views.modules import CommandListView, ModulesView
 from workspace.core.views.offline import offline_page
 from workspace.core.views.search import UnifiedSearchView
 from workspace.core.views.sse import global_stream, stream_snapshot
 
 urlpatterns = [
     path("api/v1/modules", ModulesView.as_view(), name="modules-list"),
+    path("api/v1/modules/commands", CommandListView.as_view(), name="commands-list"),
     path("api/v1/search", UnifiedSearchView.as_view(), name="unified-search"),
     path("api/v1/stream", global_stream, name="global-sse-stream"),
     path("api/v1/stream/snapshot", stream_snapshot, name="sse-stream-snapshot"),
     path(
-        "api/v1/activity/recents", ActivityRecentView.as_view(), name="activity-recent"
+        "api/v1/activity/events",
+        ActivityEventListView.as_view(),
+        name="activity-events",
+    ),
+    path(
+        "api/v1/activity/sources",
+        ActivitySourceListView.as_view(),
+        name="activity-sources",
     ),
     path(
         "api/v1/activity/daily-counts",

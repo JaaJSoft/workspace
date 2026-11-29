@@ -4,12 +4,10 @@ from django.conf import settings
 from django.utils.functional import SimpleLazyObject
 
 from workspace.core.changelog import get_latest_version
-from workspace.core.module_registry import SearchScope, registry
-from workspace.core.services.module_visibility import (
-    current_module,
-    filter_visible_commands,
-    visible_modules,
-)
+from workspace.core.module_registry import SearchScope
+from workspace.core.serializers import CommandSerializer
+from workspace.core.services.module_visibility import current_module, visible_modules
+from workspace.core.services.search import list_commands
 from workspace.core.setting_keys import (
     CHANGELOG_LAST_SEEN_VERSION,
     MODULE,
@@ -88,12 +86,9 @@ def workspace_modules(request):
         "workspace_search_scope": search_scope,
         "workspace_apple_keyboard": apple_keyboard(request),
         "workspace_switcher_modules": switcher_modules,
-        "workspace_commands": [
-            registry.command_payload(c)
-            for c in filter_visible_commands(
-                request.user, registry.get_active_commands()
-            )
-        ],
+        "workspace_commands": CommandSerializer(
+            list_commands(request.user), many=True
+        ).data,
         "APP_VERSION": settings.APP_VERSION,
         "CHANGELOG_UNREAD": changelog_unread,
         "ONBOARDING_PENDING": onboarding_pending,

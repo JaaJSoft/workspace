@@ -1,131 +1,137 @@
-from datetime import date
-
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from django.contrib.auth import get_user_model
+from django.utils.translation import gettext as _
+from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework.exceptions import ValidationError
+from rest_framework.generics import ListAPIView
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from workspace.core.activity_registry import activity_registry
+from workspace.core.serializers import (
+    ActivityEventSerializer,
+    ActivityEventsQuerySerializer,
+    ActivitySourceSerializer,
+    DailyCountSerializer,
+    DailyCountsQuerySerializer,
+    SourceStatsSerializer,
+    WhoseActivitySerializer,
+)
 from workspace.core.services.activity import (
-    allowed_activity_sources,
-    get_recent_events,
+    MAX_ACTIVITY_OFFSET,
+    EventFeed,
+    get_daily_count_rows,
+    get_source_stats,
     get_sources,
-    get_visible_usage_stats,
-    serialize_timestamps,
 )
 
 
-def _target_user(request):
-    """Whose activity is asked for and who is looking, as (user_id, viewer_id).
-    The caller's own activity has no viewer."""
-    raw = request.query_params.get("user_id")
-    if not raw:
-        return request.user.id, None
-    try:
-        return int(raw), request.user.id
-    except ValueError:
-        raise ValidationError({"user_id": "A valid integer is required."}) from None
+class _UncountedFeed(EventFeed):
+    """A feed the paginator cannot count or read past its depth: each of its
+    modules would have to be read whole."""
+
+    def __getitem__(self, page):
+        if page.start > MAX_ACTIVITY_OFFSET:
+            raise ValidationError(
+                {
+                    "offset": [
+                        _("The feed is read %(depth)s events deep at most.")
+                        % {"depth": MAX_ACTIVITY_OFFSET}
+                    ]
+                }
+            )
+        return super().__getitem__(page)
+
+    def count(self):
+        raise ValidationError({"count": [_("The activity feed cannot be counted.")]})
 
 
-class ActivityRecentView(APIView):
-    @extend_schema(
-        tags=["Activity"],
-        summary="Recent activity events",
-        parameters=[
-            OpenApiParameter(name="user_id", type=int, required=False),
-            OpenApiParameter(name="source", type=str, required=False),
-            OpenApiParameter(name="limit", type=int, required=False),
-            OpenApiParameter(name="offset", type=int, required=False),
-        ],
+@extend_schema(tags=["Activity"])
+@extend_schema_view(
+    get=extend_schema(
+        summary="List what happened, newest first",
+        description=(
+            "The events of every module the caller can see, merged. The feed "
+            "is paged but cannot be counted."
+        ),
+        parameters=[ActivityEventsQuerySerializer],
     )
-    def get(self, request):
-        user_id, viewer_id = _target_user(request)
+)
+class ActivityEventListView(ListAPIView):
+    serializer_class = ActivityEventSerializer
+    filter_backends = []
 
-        source = request.query_params.get("source")
-
-        try:
-            limit = int(request.query_params.get("limit", 10))
-        except TypeError, ValueError:
-            limit = 10
-        limit = max(1, min(limit, 50))
-
-        try:
-            offset = int(request.query_params.get("offset", 0))
-        except TypeError, ValueError:
-            offset = 0
-        offset = max(0, offset)
-
-        events = get_recent_events(
+    def list(self, request, *args, **kwargs):
+        asked = ActivityEventsQuerySerializer(
+            data=request.query_params, context=self.get_serializer_context()
+        )
+        asked.is_valid(raise_exception=True)
+        user_id, viewer_id = asked.whose()
+        feed = _UncountedFeed(
             user_id=user_id,
             viewer_id=viewer_id,
-            source=source,
-            limit=limit,
-            offset=offset,
+            sources=asked.validated_data.get("source") or None,
+            search=asked.validated_data.get("q") or None,
             visible_to=request.user,
         )
-        serialize_timestamps(events)
+        events = self.paginate_queryset(feed)
+        actor_ids = {event["actor"]["id"] for event in events if event.get("actor")}
+        context = {
+            **self.get_serializer_context(),
+            "sources": {source["slug"]: source for source in get_sources()},
+            "actors": get_user_model().objects.in_bulk(actor_ids),
+        }
+        rows = ActivityEventSerializer(events, many=True, context=context).data
+        return self.get_paginated_response(rows)
 
-        return Response({"events": events, "sources": get_sources(request.user)})
+
+@extend_schema(tags=["Activity"])
+class ActivitySourceListView(APIView):
+    @extend_schema(
+        summary="List the modules publishing activity",
+        responses=ActivitySourceSerializer(many=True),
+    )
+    def get(self, request):
+        return Response(
+            ActivitySourceSerializer(get_sources(request.user), many=True).data
+        )
 
 
+@extend_schema(tags=["Activity"])
 class ActivityDailyCountsView(APIView):
     @extend_schema(
-        tags=["Activity"],
-        summary="Daily activity counts",
-        parameters=[
-            OpenApiParameter(name="user_id", type=int, required=False),
-            OpenApiParameter(name="date_from", type=str, required=True),
-            OpenApiParameter(name="date_to", type=str, required=True),
-        ],
+        summary="Count the events of each day of a window",
+        description="One row per day with activity, in date order.",
+        parameters=[DailyCountsQuerySerializer],
+        responses=DailyCountSerializer(many=True),
     )
     def get(self, request):
-        date_from_str = request.query_params.get("date_from")
-        date_to_str = request.query_params.get("date_to")
-
-        if not date_from_str or not date_to_str:
-            return Response(
-                {"error": "date_from and date_to are required"},
-                status=400,
-            )
-
-        try:
-            date_from = date.fromisoformat(date_from_str)
-            date_to = date.fromisoformat(date_to_str)
-        except ValueError:
-            return Response(
-                {"error": "Invalid date format. Use YYYY-MM-DD."},
-                status=400,
-            )
-
-        user_id, viewer_id = _target_user(request)
-
-        counts = activity_registry.get_daily_counts(
+        asked = DailyCountsQuerySerializer(
+            data=request.query_params, context={"request": request}
+        )
+        asked.is_valid(raise_exception=True)
+        user_id, viewer_id = asked.whose()
+        rows = get_daily_count_rows(
             user_id,
-            date_from,
-            date_to,
+            asked.validated_data["start"],
+            asked.validated_data["end"],
             viewer_id=viewer_id,
-            allowed_sources=allowed_activity_sources(request.user),
+            visible_to=request.user,
         )
-
-        return Response(
-            {
-                "counts": {day.isoformat(): count for day, count in counts.items()},
-            }
-        )
+        return Response(DailyCountSerializer(rows, many=True).data)
 
 
+@extend_schema(tags=["Activity"])
 class ActivityStatsView(APIView):
     @extend_schema(
-        tags=["Activity"],
-        summary="Activity statistics per provider",
-        parameters=[
-            OpenApiParameter(name="user_id", type=int, required=False),
-        ],
+        summary="Read the numbers each module publishes about a user",
+        description="One row per module with numbers to show, in module order.",
+        parameters=[WhoseActivitySerializer],
+        responses=SourceStatsSerializer(many=True),
     )
     def get(self, request):
-        user_id, viewer_id = _target_user(request)
-
-        stats = get_visible_usage_stats(
-            user_id, viewer_id=viewer_id, visible_to=request.user
+        asked = WhoseActivitySerializer(
+            data=request.query_params, context={"request": request}
         )
-        return Response(stats)
+        asked.is_valid(raise_exception=True)
+        user_id, viewer_id = asked.whose()
+        rows = get_source_stats(user_id, viewer_id=viewer_id, visible_to=request.user)
+        return Response(SourceStatsSerializer(rows, many=True).data)

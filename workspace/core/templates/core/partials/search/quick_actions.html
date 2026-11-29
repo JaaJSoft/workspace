@@ -22,7 +22,7 @@
       class="flex items-center gap-3 {% if size == 'lg' %}p-3{% else %}p-2{% endif %} hover:bg-base-200 rounded-lg cursor-pointer transition-colors"
     >
       <div
-        :class="`module-${cmd.color || 'slate'}`"
+        :class="`module-${cmd.module.color}`"
         class="bg-module/15 {% if size == 'lg' %}w-10 h-10{% else %}w-8 h-8{% endif %} rounded-lg flex items-center justify-center shrink-0"
       >
         <i

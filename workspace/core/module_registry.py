@@ -156,14 +156,28 @@ class ModuleRegistry:
             if provider.refines
         }
 
+    def search_providers(self) -> list[SearchProviderInfo]:
+        """The providers of the active modules, in registration order."""
+        return [
+            provider
+            for provider in self._search_providers.values()
+            if (module := self._modules.get(provider.module_slug)) and module.active
+        ]
+
     def search(
-        self, query: str, user, limit: int = 10, scope: str = SearchScope.ALL
+        self,
+        query: str,
+        user,
+        limit: int = 10,
+        scope: str = SearchScope.ALL,
+        types=None,
     ) -> list[dict]:
+        """The hits of every provider, or of the ones whose slug is in *types*."""
         results = []
-        for provider in self._search_providers.values():
-            module = self._modules.get(provider.module_slug)
-            if not module or not module.active:
+        for provider in self.search_providers():
+            if types is not None and provider.slug not in types:
                 continue
+            module = self._modules[provider.module_slug]
             try:
                 if provider.scoped:
                     hits = provider.search_fn(query, user, limit, scope=scope)
@@ -199,10 +213,6 @@ class ModuleRegistry:
             ),
             key=lambda c: c.order,
         )
-
-    def command_payload(self, cmd: CommandInfo) -> dict:
-        """The command as the palette JSON expects it, colored like its module."""
-        return asdict(cmd) | {"color": self._modules[cmd.module_slug].color}
 
     def search_commands(self, query: str) -> list[CommandInfo]:
         q = query.lower()

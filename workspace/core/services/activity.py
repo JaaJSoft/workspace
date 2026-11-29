@@ -136,6 +136,7 @@ def get_recent_events(
     user_id=None,
     viewer_id=None,
     source=None,
+    sources=None,
     exclude_user_id=None,
     search=None,
     limit=10,
@@ -148,6 +149,7 @@ def get_recent_events(
         user_id: Whose activity to fetch (None = all users).
         viewer_id: Who is viewing (for access filtering).
         source: Provider slug to filter by (None = all).
+        sources: Several provider slugs to keep, in place of *source*.
         exclude_user_id: Exclude events from this user (e.g. self).
         search: Text to filter events by (matches description, label, actor).
         limit: Max events to return.
@@ -160,12 +162,19 @@ def get_recent_events(
     """
     if offset > MAX_ACTIVITY_OFFSET:
         return []
-    allowed_sources = None
+    if sources is not None:
+        sources = set(sources)
+        if len(sources) == 1:
+            [source] = sources
+            sources = None
+    allowed_sources = sources
     if visible_to is not None:
         allowed = allowed_activity_sources(visible_to)
         if source is not None:
             if source not in allowed:
                 return []
+        elif sources is not None:
+            allowed_sources = sources & allowed
         else:
             allowed_sources = allowed
 
@@ -206,17 +215,47 @@ def _matches(event, query):
     )
 
 
+class EventFeed:
+    """The events ``get_recent_events`` answers for *filters*, as a list a
+    paginator slices: each slice is one read of the feed."""
+
+    def __init__(self, **filters):
+        self.filters = filters
+
+    def __getitem__(self, page):
+        return get_recent_events(
+            **self.filters, limit=page.stop - page.start, offset=page.start
+        )
+
+
+def get_source_stats(user_id, *, viewer_id=None, visible_to):
+    """The numbers each source *visible_to* can see publishes about *user_id*,
+    as ``{"source", "counts"}`` rows in source order. A source with no number
+    is left out."""
+    stats = get_visible_usage_stats(user_id, viewer_id=viewer_id, visible_to=visible_to)
+    return [
+        {"source": source, "counts": stats[source["slug"]]}
+        for source in get_sources(visible_to)
+        if stats.get(source["slug"])
+    ]
+
+
+def get_daily_count_rows(user_id, date_from, date_to, *, viewer_id=None, visible_to):
+    """The days of the window with activity, as ``{"date", "count"}`` rows in
+    date order."""
+    counts = get_daily_counts(
+        user_id,
+        date_from,
+        date_to,
+        viewer_id=viewer_id,
+        allowed_sources=allowed_activity_sources(visible_to),
+    )
+    return [{"date": day, "count": count} for day, count in sorted(counts.items())]
+
+
 def annotate_time_ago(events):
     """Add a human-readable 'time_ago' field to each event dict in place."""
     now = timezone.now()
     for event in events:
         event["time_ago"] = time_ago(event.get("timestamp"), now=now)
-    return events
-
-
-def serialize_timestamps(events):
-    """Convert datetime timestamps to ISO strings for JSON API responses."""
-    for event in events:
-        if hasattr(event.get("timestamp"), "isoformat"):
-            event["timestamp"] = event["timestamp"].isoformat()
     return events

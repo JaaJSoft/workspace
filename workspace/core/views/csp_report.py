@@ -3,9 +3,11 @@ import logging
 from urllib.parse import urlsplit, urlunsplit
 
 from django.core.exceptions import RequestDataTooBig
+from django.utils.translation import gettext_lazy
 from django.views.decorators.debug import sensitive_variables
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
+from rest_framework.exceptions import APIException, ParseError, UnsupportedMediaType
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -24,6 +26,12 @@ REPORT_CONTENT_TYPES = {"application/csp-report", "application/json"}
 
 class CspReportIpThrottle(IpRateThrottle):
     scope = "core.csp_report.ip"
+
+
+class ReportTooLarge(APIException):
+    status_code = status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+    default_detail = gettext_lazy("The report is too large.")
+    default_code = "report_too_large"
 
 
 def _loggable(uri):
@@ -67,7 +75,7 @@ class CspReportView(APIView):
     def post(self, request):
         content_type = request.content_type.split(";")[0].strip().lower()
         if content_type not in REPORT_CONTENT_TYPES:
-            return Response(status=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE)
+            raise UnsupportedMediaType(content_type)
 
         # Under WSGI (gunicorn), request.body reads at most Content-Length
         # bytes from the socket, so refusing on the declared length keeps an
@@ -75,9 +83,9 @@ class CspReportView(APIView):
         try:
             length = int(request.META.get("CONTENT_LENGTH") or 0)
         except ValueError:
-            return Response(status=status.HTTP_400_BAD_REQUEST)
+            raise ParseError from None
         if length > MAX_REPORT_BYTES:
-            return Response(status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
+            raise ReportTooLarge
 
         # That length is the client's word for it. ASGI reads the stream
         # whole whatever the header claims - or omits - and Django's own
@@ -86,16 +94,16 @@ class CspReportView(APIView):
         try:
             body = request.body
         except RequestDataTooBig:
-            return Response(status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
+            raise ReportTooLarge from None
         if len(body) > MAX_REPORT_BYTES:
-            return Response(status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
+            raise ReportTooLarge
 
         try:
             report = json.loads(body)["csp-report"]
         except ValueError, KeyError, TypeError:
-            return Response(status=status.HTTP_400_BAD_REQUEST)
+            raise ParseError from None
         if not isinstance(report, dict):
-            return Response(status=status.HTTP_400_BAD_REQUEST)
+            raise ParseError
 
         directive = str(
             report.get("effective-directive") or report.get("violated-directive") or ""

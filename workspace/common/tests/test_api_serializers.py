@@ -10,9 +10,11 @@ from rest_framework import serializers
 
 from workspace.common.serializers import (
     ApiModelSerializer,
+    CallerOrIdField,
     InstantField,
     SummaryField,
     UuidListSerializer,
+    ValuesField,
 )
 
 TOKYO = ZoneInfo("Asia/Tokyo")
@@ -176,3 +178,71 @@ class UuidListSerializerTests(SimpleTestCase):
         for uuids in ([], [one, one], ["nope"], [one] * 1001, "x"):
             with self.subTest(uuids=str(uuids)[:40]):
                 self.assertEqual(list(self._errors(uuids)), ["uuids"])
+
+
+class _Query(serializers.Serializer):
+    kind = ValuesField(
+        child=serializers.ChoiceField(choices=("a", "b", "c")), required=False
+    )
+    size = ValuesField(child=serializers.IntegerField(), required=False)
+    user = CallerOrIdField(required=False)
+
+
+class _Caller:
+    pk = 7
+
+
+class _Request:
+    user = _Caller()
+
+
+class QueryFieldTests(SimpleTestCase):
+    def _read(self, query_string):
+        from django.http import QueryDict
+
+        asked = _Query(data=QueryDict(query_string), context={"request": _Request()})
+        return asked, asked.is_valid()
+
+    def test_values_are_read_repeated_or_separated_by_commas(self):
+        for query_string in (
+            "kind=a&kind=b",
+            "kind=a,b",
+            "kind=a&kind=b,a",
+            "kind=a, b",
+        ):
+            with self.subTest(query_string=query_string):
+                asked, valid = self._read(query_string)
+                self.assertTrue(valid, asked.errors)
+                self.assertEqual(set(asked.validated_data["kind"]), {"a", "b"})
+
+    def test_each_value_is_read_by_the_child(self):
+        asked, valid = self._read("size=3,12")
+        self.assertTrue(valid, asked.errors)
+        self.assertEqual(asked.validated_data["size"], [3, 12])
+
+    def test_one_value_the_child_refuses_refuses_the_parameter(self):
+        for query_string in ("kind=a,z", "size=3,many"):
+            with self.subTest(query_string=query_string):
+                asked, valid = self._read(query_string)
+                self.assertFalse(valid)
+                self.assertEqual(list(asked.errors), [query_string.split("=")[0]])
+
+    def test_a_parameter_left_out_or_empty_holds_no_value(self):
+        asked, valid = self._read("")
+        self.assertTrue(valid)
+        self.assertNotIn("kind", asked.validated_data)
+        asked, valid = self._read("kind=")
+        self.assertTrue(valid)
+        self.assertEqual(asked.validated_data["kind"], [])
+
+    def test_the_word_me_names_the_caller(self):
+        asked, valid = self._read("user=me")
+        self.assertTrue(valid, asked.errors)
+        self.assertEqual(asked.validated_data["user"], 7)
+        asked, valid = self._read("user=12")
+        self.assertEqual(asked.validated_data["user"], 12)
+
+    def test_another_word_is_not_a_user(self):
+        asked, valid = self._read("user=him")
+        self.assertFalse(valid)
+        self.assertEqual(list(asked.errors), ["user"])

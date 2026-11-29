@@ -1,5 +1,4 @@
 import importlib.util
-from dataclasses import asdict
 from unittest.mock import patch
 
 from django.conf import settings
@@ -214,9 +213,12 @@ class ContextProcessorVisibilityTests(TestCase):
         return workspace_modules(request)
 
     @override_settings(PREVIEW_VISIBILITY="staff")
-    @patch("workspace.core.context_processors.registry")
+    @patch("workspace.core.serializers.registry")
+    @patch("workspace.core.services.search.registry")
     @patch("workspace.core.services.module_visibility.registry")
-    def test_preview_module_hidden_from_normal_user(self, svc_registry, cp_registry):
+    def test_preview_module_hidden_from_normal_user(
+        self, svc_registry, search_registry, serializer_registry
+    ):
         mods = [_module("files"), _module("lab", preview=True)]
         cmds = [
             CommandInfo(
@@ -229,11 +231,8 @@ class ContextProcessorVisibilityTests(TestCase):
             ),
         ]
         by_slug = {m.slug: m for m in mods}
-        cp_registry.get_active.return_value = mods
-        cp_registry.get_active_commands.return_value = cmds
-        cp_registry.command_payload.side_effect = lambda cmd: (
-            asdict(cmd) | {"color": by_slug[cmd.module_slug].color}
-        )
+        search_registry.get_active_commands.return_value = cmds
+        serializer_registry.get.side_effect = lambda s: by_slug.get(s)
         svc_registry.get_active.return_value = mods
         svc_registry.get.side_effect = lambda s: by_slug.get(s)
 
@@ -244,15 +243,18 @@ class ContextProcessorVisibilityTests(TestCase):
         staff_slugs = {m["slug"] for m in staff_ctx["workspace_active_modules"]}
         self.assertNotIn("lab", normal_slugs)
         self.assertIn("lab", staff_slugs)
-        normal_cmd_mods = {c["module_slug"] for c in normal_ctx["workspace_commands"]}
-        self.assertNotIn("lab", normal_cmd_mods)
+        self.assertEqual(normal_ctx["workspace_commands"], [])
+        self.assertEqual(
+            [c["module"]["slug"] for c in staff_ctx["workspace_commands"]], ["lab"]
+        )
 
-    @patch("workspace.core.context_processors.registry")
+    @patch("workspace.core.services.search.registry")
     @patch("workspace.core.services.module_visibility.registry")
-    def test_current_module_follows_the_request_path(self, svc_registry, cp_registry):
+    def test_current_module_follows_the_request_path(
+        self, svc_registry, search_registry
+    ):
         mods = [_module("files"), _module("notes")]
-        cp_registry.get_active.return_value = mods
-        cp_registry.get_active_commands.return_value = []
+        search_registry.get_active_commands.return_value = []
         svc_registry.get_active.return_value = mods
 
         request = self.factory.get("/notes/some-note")
@@ -264,12 +266,13 @@ class ContextProcessorVisibilityTests(TestCase):
             [m["slug"] for m in ctx["workspace_switcher_modules"]], ["files", "notes"]
         )
 
-    @patch("workspace.core.context_processors.registry")
+    @patch("workspace.core.services.search.registry")
     @patch("workspace.core.services.module_visibility.registry")
-    def test_current_module_is_none_on_the_home_page(self, svc_registry, cp_registry):
+    def test_current_module_is_none_on_the_home_page(
+        self, svc_registry, search_registry
+    ):
         mods = [_module("files")]
-        cp_registry.get_active.return_value = mods
-        cp_registry.get_active_commands.return_value = []
+        search_registry.get_active_commands.return_value = []
         svc_registry.get_active.return_value = mods
 
         ctx = self._ctx(self.normal)
@@ -278,12 +281,11 @@ class ContextProcessorVisibilityTests(TestCase):
             [m["slug"] for m in ctx["workspace_switcher_modules"]], ["files"]
         )
 
-    @patch("workspace.core.context_processors.registry")
+    @patch("workspace.core.services.search.registry")
     @patch("workspace.core.services.module_visibility.registry")
-    def test_switcher_modules_are_resolved_lazily(self, svc_registry, cp_registry):
+    def test_switcher_modules_are_resolved_lazily(self, svc_registry, search_registry):
         mods = [_module("files"), _module("notes")]
-        cp_registry.get_active.return_value = mods
-        cp_registry.get_active_commands.return_value = []
+        search_registry.get_active_commands.return_value = []
         svc_registry.get_active.return_value = mods
 
         request = self.factory.get("/notes/some-note")
@@ -356,8 +358,7 @@ class ModulesEndpointTests(TestCase):
 
     def _listed(self, user):
         self.client.force_login(user)
-        results = self.client.get("/api/v1/modules").json()["results"]
-        return {module["slug"] for module in results}
+        return {module["slug"] for module in self.client.get("/api/v1/modules").json()}
 
     def test_a_preview_module_is_listed_to_its_audience_only(self):
         self.assertTrue(self.previews)

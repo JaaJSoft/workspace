@@ -87,7 +87,7 @@
       >
         <div class="shrink-0">
           <div
-            :class="`module-${cmd.color || 'slate'}`"
+            :class="`module-${cmd.module.color}`"
             class="bg-module/15 text-module rounded-lg {% if size == 'lg' %}w-10 h-10{% else %}w-8 h-8{% endif %} flex items-center justify-center"
           >
             <i
@@ -127,7 +127,7 @@
     {% endcomment %}
     <template
       x-for="(result, index) in results"
-      :key="`${result.provider_slug}:${result.uuid}`"
+      :key="`${result.type}:${result.uuid}`"
     >
       <a
         :href="result.url"
@@ -138,11 +138,11 @@
       >
         <div class="avatar avatar-placeholder shrink-0">
           <div
-            :class="`module-${result.module_color || 'slate'}`"
+            :class="`module-${result.module.color}`"
             class="bg-module text-module-content rounded-full {% if size == 'lg' %}w-10 h-10{% else %}w-8 h-8{% endif %} flex items-center justify-center overflow-hidden"
           >
             <i
-              :data-lucide="result.type_icon || 'search'"
+              :data-lucide="result.icon || 'search'"
               class="{% if size == 'lg' %}w-5 h-5{% else %}w-4 h-4{% endif %}"
             ></i>
           </div>
@@ -161,9 +161,9 @@
           </div>
           <div class="text-xs text-base-content/60 flex items-center gap-2">
             <i
-              :data-lucide="result.type_icon || 'tag'"
+              :data-lucide="result.icon || 'tag'"
               class="w-3 h-3 shrink-0 text-module"
-              :class="`module-${result.module_color || 'slate'}`"
+              :class="`module-${result.module.color}`"
             ></i>
             <span
               class="truncate flex-1"

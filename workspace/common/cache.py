@@ -46,9 +46,13 @@ def _build_key(prefix, request, per_user):
     if per_user and hasattr(request, "user") and request.user.is_authenticated:
         parts.append(f"u:{request.user.pk}")
     raw_params = getattr(request, "query_params", None) or getattr(request, "GET", {})
-    params = raw_params.dict() if hasattr(raw_params, "dict") else dict(raw_params)
+    # Every value of a repeated parameter: ``type=a&type=b`` is not ``type=b``.
+    if hasattr(raw_params, "lists"):
+        params = [(k, v) for k, values in raw_params.lists() for v in values]
+    else:
+        params = list(dict(raw_params).items())
     if params:
-        raw = "&".join(f"{k}={v}" for k, v in sorted(params.items()))
+        raw = "&".join(f"{k}={v}" for k, v in sorted(params))
         parts.append(f"q:{hashlib.md5(raw.encode()).hexdigest()[:10]}")
     return ":".join(parts)
 

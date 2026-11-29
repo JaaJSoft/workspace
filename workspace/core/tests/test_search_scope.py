@@ -107,8 +107,10 @@ class UnifiedSearchScopeParamTests(TestCase):
     def test_missing_scope_searches_everything(self):
         self.assertEqual(self._scope_for(""), SearchScope.ALL)
 
-    def test_unknown_scope_searches_everything(self):
-        self.assertEqual(self._scope_for("&scope=shared"), SearchScope.ALL)
+    def test_an_unknown_scope_is_a_400_naming_it(self):
+        resp = self.client.get("/api/v1/search?q=doc&scope=shared")
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.json()), ["scope"])
 
     def test_each_scope_is_cached_apart(self):
         # The response cache keys on the query string; a scope read from the

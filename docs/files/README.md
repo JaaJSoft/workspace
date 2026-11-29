@@ -82,6 +82,7 @@ listing and opened behind a cover.
 The properties panel (*Properties*, or Ctrl+I) shows a file's size, dates,
 location and tags, who it is shared with and its public links, a comment
 thread, and an activity timeline: who created, renamed, moved or shared it.
+Saves by the same person a few minutes apart show as one *Updated* entry.
 PDFs and office documents add their title, author, subject, keywords, page
 count and authoring dates; audio and video files their length, codecs and
 dimensions.

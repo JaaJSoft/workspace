@@ -14,6 +14,7 @@ job - and a handler queueing one passes it to ``apply_async``.
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 
 from django.core.exceptions import ValidationError
 
@@ -41,8 +42,14 @@ def has_handlers(action) -> bool:
     return bool(_HANDLERS.get(str(action)))
 
 
-def run_handlers(event_uuid) -> None:
-    """Load the FileEvent and run every handler registered for its action."""
+def run_handlers(event_uuid, saved_at=None) -> None:
+    """Load the FileEvent and run every handler registered for its action.
+
+    With *saved_at*, only while the event is still the file's latest of its
+    action and still carries that time: a later write either renewed it or
+    added a newer one, and queued the handlers again. A content hash would
+    let an earlier write through when the bytes come back to what it wrote.
+    """
     from ..models import FileEvent
 
     try:
@@ -50,7 +57,25 @@ def run_handlers(event_uuid) -> None:
     except FileEvent.DoesNotExist, ValidationError, ValueError, TypeError:
         # Unknown or malformed event id (e.g. a non-UUID string): nothing to run.
         return
+    if saved_at is not None and not _is_latest(event, saved_at):
+        return
     run_event_handlers(event, NORMAL_PRIORITY)
+
+
+def _is_latest(event, saved_at):
+    from ..models import FileEvent
+
+    try:
+        saved_at = datetime.fromisoformat(saved_at)
+    except TypeError, ValueError:
+        return False
+    latest = (
+        FileEvent.objects.filter(file_id=event.file_id, action=event.action)
+        .order_by("-created_at")
+        .values_list("uuid", "created_at")
+        .first()
+    )
+    return latest == (event.uuid, saved_at)
 
 
 def run_event_handlers(event, priority) -> None:

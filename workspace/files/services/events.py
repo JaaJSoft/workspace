@@ -7,9 +7,11 @@ raw events into UI-ready timeline rows.
 """
 
 import logging
+from datetime import timedelta
 
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 
 from workspace.common.task_priority import LOW_PRIORITY
 
@@ -19,16 +21,35 @@ from ..queries import FilePermission, access_arms, accessible_file_ids
 logger = logging.getLogger(__name__)
 
 
-def record_event(file, actor, action, metadata=None, *, bulk=False):
+# A repeat of one of these actions by the same person, within this long of
+# the file's previous event, folds into that event instead of adding a row:
+# the note editor saves every few seconds while someone types.
+COALESCE_WINDOW = timedelta(minutes=5)
+_COALESCED_ACTIONS = frozenset({FileEvent.Action.CONTENT_REPLACED})
+
+# Longer than the note editor's 30 s save interval while someone keeps typing,
+# so a whole writing session reaches its handlers once, after its last save.
+SETTLE_SECONDS = 60
+
+
+def record_event(file, actor, action, metadata=None, *, bulk=False, settle=False):
     """Persist a single audit row for an action performed on a file.
 
     Failures are logged and swallowed - audit logging must never bring
     down the user's primary action (rename, share, ...). On success, the
     event's handlers are scheduled to run after the transaction commits.
 
+    A content replacement by the same actor shortly after the previous one
+    renews that event rather than adding one (``COALESCE_WINDOW``).
+
     ``bulk=True`` marks the event as one of many from a long job nobody
     waits on file by file (an import): the tasks it sets off go out at low
     priority, behind those of the files people are uploading.
+
+    ``settle=True`` holds the handlers back until the file's content has not
+    changed for ``SETTLE_SECONDS``: each write queues them late, with the
+    time it stamped on the event, and only the last write finds its event
+    still the file's latest, at that time.
     """
     if file is None:
         return None
@@ -39,21 +60,40 @@ def record_event(file, actor, action, metadata=None, *, bulk=False):
     state = getattr(file, "_state", None)
     if state is not None and state.adding:
         return None
+    if actor is not None and not actor.is_authenticated:
+        actor = None
     try:
-        event = FileEvent.objects.create(
-            file=file,
-            actor=actor if (actor is not None and actor.is_authenticated) else None,
-            action=action,
-            metadata=metadata or {},
-        )
+        event = _repeated_event(file, actor, action, metadata)
+        if event is None:
+            event = FileEvent.objects.create(
+                file=file, actor=actor, action=action, metadata=metadata or {}
+            )
+        else:
+            event.renew()
     except Exception:
         logger.exception("Failed to record file event %s for file %s", action, file.pk)
         return None
-    _schedule_dispatch(event, bulk=bulk)
+    _schedule_dispatch(event, bulk=bulk, settle=settle)
     return event
 
 
-def _schedule_dispatch(event, *, bulk):
+def _repeated_event(file, actor, action, metadata):
+    """The file's newest event when *action* by *actor* repeats it, else None."""
+    if action not in _COALESCED_ACTIONS or metadata:
+        return None
+    latest = FileEvent.objects.filter(file=file).order_by("-created_at").first()
+    if (
+        latest is None
+        or latest.action != action
+        or latest.actor_id != (actor.pk if actor is not None else None)
+        or latest.created_at < timezone.now() - COALESCE_WINDOW
+    ):
+        return None
+    latest.file = file
+    return latest
+
+
+def _schedule_dispatch(event, *, bulk, settle):
     """Run the event's handlers after the surrounding transaction commits.
 
     on_commit guarantees the worker sees committed data and that rolled-back
@@ -77,10 +117,18 @@ def _schedule_dispatch(event, *, bulk):
         from workspace.files.tasks import run_file_event_handlers
 
         event_uuid = str(event.uuid)
+        settled = {"saved_at": event.created_at.isoformat()} if settle else None
 
         def _enqueue_dispatch():
             try:
-                run_file_event_handlers.delay(event_uuid)
+                if settle:
+                    run_file_event_handlers.apply_async(
+                        (event_uuid,),
+                        settled,
+                        countdown=SETTLE_SECONDS,
+                    )
+                else:
+                    run_file_event_handlers.delay(event_uuid)
             except Exception:
                 logger.exception(
                     "Failed to enqueue file-event dispatch for %s", event_uuid

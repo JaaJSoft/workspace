@@ -48,8 +48,8 @@ def record_event(file, actor, action, metadata=None, *, bulk=False, settle=False
 
     ``settle=True`` holds the handlers back until the file's content has not
     changed for ``SETTLE_SECONDS``: each write queues them late, with the
-    hash it wrote and the time it stamped on the event, and only the last
-    write finds both still in place.
+    time it stamped on the event, and only the last write finds its event
+    still the file's latest, at that time.
     """
     if file is None:
         return None
@@ -117,14 +117,7 @@ def _schedule_dispatch(event, *, bulk, settle):
         from workspace.files.tasks import run_file_event_handlers
 
         event_uuid = str(event.uuid)
-        settled = (
-            {
-                "content_hash": event.file.content_hash,
-                "saved_at": event.created_at.isoformat(),
-            }
-            if settle
-            else None
-        )
+        settled = {"saved_at": event.created_at.isoformat()} if settle else None
 
         def _enqueue_dispatch():
             try:

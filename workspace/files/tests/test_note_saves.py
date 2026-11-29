@@ -181,16 +181,18 @@ class NoteSaveEventTests(TestCase):
 class NoteSaveDispatchTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="writer", password="pw")
+        self.other = User.objects.create_user(username="coeditor", password="pw")
         self.note = _note(self.user)
 
-    def _dispatches(self, *bodies, edit=True):
+    def _dispatches(self, *bodies, edit=True, by=None):
         with (
             patch.object(run_file_event_handlers, "apply_async") as later,
             patch.object(run_file_event_handlers, "delay") as now,
         ):
-            for body in bodies:
+            for n, body in enumerate(bodies):
+                user = by[n] if by else self.user
                 with self.captureOnCommitCallbacks(execute=True):
-                    _save(self.note, body, self.user, edit=edit)
+                    _save(self.note, body, user, edit=edit)
         return later, now
 
     def test_an_editor_save_queues_its_handlers_once_editing_settles(self):
@@ -203,10 +205,7 @@ class NoteSaveDispatchTests(TestCase):
         )
         later.assert_called_once_with(
             (str(event.uuid),),
-            {
-                "content_hash": self.note.content_hash,
-                "saved_at": event.created_at.isoformat(),
-            },
+            {"saved_at": event.created_at.isoformat()},
             countdown=SETTLE_SECONDS,
         )
 
@@ -243,6 +242,18 @@ class NoteSaveDispatchTests(TestCase):
 
     def test_identical_saves_run_the_pipeline_once(self):
         later, _ = self._dispatches("# Same\n", "# Same\n")
+
+        self.assertEqual(self._pipeline_runs(later), 1)
+
+    def test_identical_saves_by_two_people_run_the_pipeline_once(self):
+        later, _ = self._dispatches("# Same\n", "# Same\n", by=[self.user, self.other])
+
+        self.assertEqual(self._pipeline_runs(later), 1)
+
+    def test_two_people_reverting_to_earlier_content_run_the_pipeline_once(self):
+        later, _ = self._dispatches(
+            "# A\n", "# B\n", "# A\n", by=[self.user, self.other, self.user]
+        )
 
         self.assertEqual(self._pipeline_runs(later), 1)
 

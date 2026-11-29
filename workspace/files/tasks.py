@@ -382,11 +382,11 @@ def sync_folder(user_id, folder_uuid=None):
 
 
 @shared_task(name="files.run_file_event_handlers", priority=NORMAL_PRIORITY)
-def run_file_event_handlers(event_uuid, content_hash=None, saved_at=None):
+def run_file_event_handlers(event_uuid, saved_at=None):
     """Run the registered handlers for a recorded FileEvent (off-request)."""
     from workspace.files.services.event_dispatch import run_handlers
 
-    run_handlers(event_uuid, content_hash=content_hash, saved_at=saved_at)
+    run_handlers(event_uuid, saved_at=saved_at)
 
 
 @shared_task(name="files.process_file", priority=NORMAL_PRIORITY)

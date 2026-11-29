@@ -25,6 +25,7 @@ ROOT_SEGMENTS = {
     "calendars",
     "groups",
     "search",
+    "commands",
     "settings",
     "activity",
     "modules",

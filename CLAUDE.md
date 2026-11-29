@@ -320,7 +320,7 @@ One contract for the whole API, so a client that learned one module can guess th
 
 **Paths**
 
-- The first segment after `/api/v1` is the module (`/mail/...`, `/calendar/polls`, `/files/tags`). At the root: `/events`, `/calendars`, `/groups`, and what spans modules (`/search`, `/settings`, `/activity`, `/modules`, `/stream`, `/auth`).
+- The first segment after `/api/v1` is the module (`/mail/...`, `/calendar/polls`, `/files/tags`). At the root: `/events`, `/calendars`, `/groups`, and what spans modules (`/search`, `/commands`, `/settings`, `/activity`, `/modules`, `/stream`, `/auth`).
 - Kebab-case plural nouns. No verb for what an HTTP method already says: never `delete`, `remove`, `clear`, `list` or `search` in a path.
 - The resource a path addresses is `{uuid}`, a parent before it is `{<resource>_uuid}`. An integer id keeps `{user_id}`, a public link is `{token}`.
 - One parent at most. A resource with its own UUID is addressed without its ancestors: list and create under the parent (`/projects/{project_uuid}/tasks`), read, update and delete at `/projects/tasks/{uuid}`. A link identified by the pair keeps both (`/chat/conversations/{conversation_uuid}/members/{user_id}`).

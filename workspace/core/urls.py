@@ -17,7 +17,7 @@ from workspace.core.views.sse import global_stream, stream_snapshot
 
 urlpatterns = [
     path("api/v1/modules", ModulesView.as_view(), name="modules-list"),
-    path("api/v1/modules/commands", CommandListView.as_view(), name="commands-list"),
+    path("api/v1/commands", CommandListView.as_view(), name="commands-list"),
     path("api/v1/search", UnifiedSearchView.as_view(), name="unified-search"),
     path("api/v1/stream", global_stream, name="global-sse-stream"),
     path("api/v1/stream/snapshot", stream_snapshot, name="sse-stream-snapshot"),

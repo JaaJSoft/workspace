@@ -1,4 +1,4 @@
-"""What GET /search, /modules and /modules/commands take and answer."""
+"""What GET /search, /commands and /modules take and answer."""
 
 from dataclasses import replace
 from unittest.mock import patch
@@ -13,7 +13,7 @@ from workspace.core.module_registry import SearchScope, registry
 User = get_user_model()
 
 SEARCH = "/api/v1/search"
-COMMANDS = "/api/v1/modules/commands"
+COMMANDS = "/api/v1/commands"
 MODULES = "/api/v1/modules"
 SEARCH_MODULES = "workspace.core.services.search.search_modules"
 

@@ -426,7 +426,7 @@ class UnifiedSearchVisibilityTests(TestCase):
         resp = self.client.get("/api/v1/search?q=do")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual([r["module"]["slug"] for r in resp.json()], ["files"])
-        commands = self.client.get("/api/v1/modules/commands?q=la")
+        commands = self.client.get("/api/v1/commands?q=la")
         self.assertEqual(commands.status_code, 200)
         self.assertEqual(commands.json(), [])
 

@@ -270,6 +270,27 @@ describe('the states the panel can be in while a search runs', () => {
     assert.ok(palette.commands.length > 0);
   });
 
+  test('spaces around a query are not part of it', async () => {
+    const { palette, fetchCalls } = boot({ fetchImpl: () => ok([]) });
+    palette.query = '  notes ';
+    palette.search();
+    await new Promise((r) => setTimeout(r, 0));
+
+    assert.deepEqual(fetchCalls, ['/api/v1/search?q=notes&scope=all']);
+    assert.deepEqual(names(palette), ['Notes']);
+  });
+
+  test('a query too short once its spaces are gone searches nothing and lists no command', () => {
+    const { palette, fetchCalls } = boot({ fetchImpl: () => ok([]) });
+    palette.query = ' n ';
+    palette.search();
+
+    assert.deepEqual(fetchCalls, []);
+    assert.deepEqual(names(palette), []);
+    assert.equal(palette.showMinLengthHint(), true);
+    assert.equal(palette.showResults(), false);
+  });
+
   test('refining a query keeps the previous results on screen instead of skeletons', async () => {
     const { palette } = boot({ fetchImpl: () => ok([{ uuid: 'a' }]) });
     palette.query = 'note';

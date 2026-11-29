@@ -194,8 +194,13 @@ window.commandPaletteDropdown = function () {
       return this.query.length === 0;
     },
 
+    // What is searched for: the query without the spaces around it.
+    searchTerm() {
+      return this.query.trim();
+    },
+
     showResults() {
-      return this.isCommandMode() || this.query.length >= MIN_SEARCH_LENGTH;
+      return this.isCommandMode() || this.searchTerm().length >= MIN_SEARCH_LENGTH;
     },
 
     // Skeletons stand in for a panel that would otherwise collapse to nothing.
@@ -229,7 +234,7 @@ window.commandPaletteDropdown = function () {
 
     showMinLengthHint() {
       return !this.isCommandMode()
-        && this.query.length > 0 && this.query.length < MIN_SEARCH_LENGTH;
+        && this.query.length > 0 && this.searchTerm().length < MIN_SEARCH_LENGTH;
     },
 
     enterCommandMode() {
@@ -255,8 +260,8 @@ window.commandPaletteDropdown = function () {
         this.loading = false;
         return;
       }
-      this.searchQuery = this.query;
-      if (this.query.length < MIN_SEARCH_LENGTH) {
+      this.searchQuery = this.searchTerm();
+      if (this.searchQuery.length < MIN_SEARCH_LENGTH) {
         this.commands = [];
         this.results = [];
         this.activeIndex = -1;
@@ -265,7 +270,7 @@ window.commandPaletteDropdown = function () {
       }
 
       this.loading = true;
-      const q = encodeURIComponent(this.query);
+      const q = encodeURIComponent(this.searchQuery);
       fetch(`/api/v1/search?q=${q}&scope=${this.scope}`, { credentials: 'same-origin' })
         .then(response => {
           if (requestId !== this._searchRequestId) return null;

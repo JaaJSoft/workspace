@@ -367,15 +367,17 @@ window.chatConversationsMixin = function chatConversationsMixin() {
       }
       this.userSearchLoading = true;
       try {
-        const resp = await fetch(`/api/v1/users/search?q=${encodeURIComponent(q)}&limit=10`, {
+        // One row more than shown: the caller may be one of them.
+        const resp = await fetch(`/api/v1/users?q=${encodeURIComponent(q)}&limit=11`, {
           credentials: 'same-origin',
         });
         if (resp.ok) {
-          const data = await resp.json();
+          const users = await resp.json();
           const selectedIds = new Set(this.selectedUsers.map(u => u.id));
-          this.userSearchResults = (data.results || []).filter(
-            u => u.id !== this.currentUserId && !selectedIds.has(u.id)
-          );
+          this.userSearchResults = (users || [])
+            .filter(u => u.id !== this.currentUserId)
+            .slice(0, 10)
+            .filter(u => !selectedIds.has(u.id));
           this.userSearchHighlight = -1;
           this.userSearchShowDropdown = true;
         }

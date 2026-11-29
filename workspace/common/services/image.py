@@ -39,6 +39,18 @@ def process_image_to_webp(
     img = Image.open(image_file)
     img = ImageOps.exif_transpose(img)
 
+    # Pillow builds the square asked for whatever its size, so it is held to
+    # the picture: it starts inside it and is no larger. The pixel of slack
+    # is a cropper rounding each side on its own. A NaN fails every test.
+    fits = (
+        -1 <= crop_x < img.width
+        and -1 <= crop_y < img.height
+        and 0 < crop_w <= img.width + 1
+        and 0 < crop_h <= img.height + 1
+    )
+    if not fits:
+        raise ValueError("The crop does not fit the picture.")
+
     left = int(crop_x)
     top = int(crop_y)
     right = int(crop_x + crop_w)

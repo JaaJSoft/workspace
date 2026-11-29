@@ -4,12 +4,18 @@
  *
  * Usage: x-data="userSelector('my-event-name')"
  *
- * Remote mode (default) searches /api/v1/users/search. Passing a function as
+ * Remote mode (default) searches /api/v1/users. Passing a function as
  * `localUsers` switches to local mode: the getter's list is filtered
  * client-side on every keystroke (no minimum query length) and the dropdown
  * opens on focus with the full list. A getter (not an array) so the parent
  * component can exclude already-picked users reactively.
  */
+// The list of people includes the caller, whom a picker never offers.
+window.withoutCurrentUser = function withoutCurrentUser(users) {
+  const me = Number(document.body?.dataset?.userId);
+  return (users || []).filter((user) => user.id !== me);
+};
+
 window.userSelector = function userSelector(eventName, localUsers) {
   return {
     query: '',
@@ -53,12 +59,12 @@ window.userSelector = function userSelector(eventName, localUsers) {
       }
       this.loading = true;
       try {
-        const resp = await fetch(`/api/v1/users/search?q=${encodeURIComponent(q)}&limit=10`, {
+        // One row more than shown: the caller may be one of them.
+        const resp = await fetch(`/api/v1/users?q=${encodeURIComponent(q)}&limit=11`, {
           credentials: 'same-origin',
         });
         if (resp.ok) {
-          const data = await resp.json();
-          this.results = data.results || [];
+          this.results = window.withoutCurrentUser(await resp.json()).slice(0, 10);
           this.highlight = -1;
           this.showDropdown = true;
         }

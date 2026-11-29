@@ -127,4 +127,7 @@ class GroupAdmin(DjangoGroupAdmin, ModelAdmin):
 
 @admin.register(AuthToken)
 class AuthTokenAdmin(KnoxAuthTokenAdmin, ModelAdmin):
-    pass
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        # The API names a token by its label: one made here gets one too.
+        APITokenLabel.objects.get_or_create(auth_token=obj)

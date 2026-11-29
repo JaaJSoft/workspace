@@ -677,9 +677,13 @@ msgstr ""
 "être modifié ici."
 
 #: views.py
-msgid "Current password and new password are required."
-msgstr "Le mot de passe actuel et le nouveau mot de passe sont obligatoires."
+msgid "Setting not found."
+msgstr "Réglage introuvable."
 
 #: views.py
-msgid "Avatar updated successfully."
-msgstr "Avatar mis à jour."
+msgid "Body must be a JSON object of {key: value} pairs."
+msgstr "Le corps doit être un objet JSON de paires {clé: valeur}."
+
+#: serializers.py
+msgid "The expiry must be in the future."
+msgstr "L’expiration doit être dans le futur."

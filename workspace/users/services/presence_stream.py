@@ -64,9 +64,12 @@ def _query_instance_statuses() -> dict[int, str]:
     now = timezone.now()
     cutoff = now - presence_service.AWAY_THRESHOLD
 
+    # A deactivated account keeps its row, and the status it last chose with
+    # it: it reads offline, like an account that never existed.
     rows = UserPresence.objects.filter(
         Q(last_seen__gt=cutoff) & ~Q(manual_status="invisible")
-        | Q(manual_status__in=("busy", "away"))
+        | Q(manual_status__in=("busy", "away")),
+        user__is_active=True,
     ).values_list("user_id", "last_seen", "manual_status")
 
     statuses = {}

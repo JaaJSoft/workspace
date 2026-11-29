@@ -1,5 +1,3 @@
-import math
-
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.urls import reverse
@@ -10,7 +8,6 @@ from rest_framework import serializers
 
 from workspace.common.qr import QR_IMAGE_KINDS
 from workspace.common.serializers import ApiModelSerializer, SummaryField
-from workspace.common.services.image import SOURCE_TYPES
 from workspace.users.queries import pickable_users
 from workspace.users.serializers import GroupSummarySerializer, UserSummarySerializer
 
@@ -273,41 +270,3 @@ class QRCodeQuerySerializer(serializers.Serializer):
     kind = serializers.ChoiceField(
         choices=QR_IMAGE_KINDS, required=False, default="svg"
     )
-
-
-AVATAR_MAX_SIZE = 10 * 1024 * 1024
-
-
-class AvatarUploadSerializer(serializers.Serializer):
-    """The image, and the square of it to keep, in its own pixels."""
-
-    file = serializers.FileField(
-        help_text="A JPEG, PNG, WebP or GIF image, 10 MB at most."
-    )
-    crop_x = serializers.FloatField(required=False, default=0)
-    crop_y = serializers.FloatField(required=False, default=0)
-    crop_w = serializers.FloatField()
-    crop_h = serializers.FloatField()
-
-    def validate_file(self, image):
-        if image.content_type not in SOURCE_TYPES:
-            raise serializers.ValidationError(
-                _("Unsupported image type. Use JPEG, PNG, WebP, or GIF.")
-            )
-        if image.size > AVATAR_MAX_SIZE:
-            raise serializers.ValidationError(
-                _("Image too large. Maximum size is 10 MB.")
-            )
-        return image
-
-    def validate(self, attrs):
-        # Each side is named for itself: a client that sent one bad number
-        # learns which.
-        refused = {}
-        for key in ("crop_x", "crop_y", "crop_w", "crop_h"):
-            positive = attrs[key] > 0 or key in ("crop_x", "crop_y")
-            if not math.isfinite(attrs[key]) or not positive:
-                refused[key] = [_("Invalid crop coordinates.")]
-        if refused:
-            raise serializers.ValidationError(refused)
-        return attrs

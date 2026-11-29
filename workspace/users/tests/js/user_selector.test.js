@@ -59,3 +59,36 @@ test('remote mode: short query clears results, never fetches, focus is inert', a
   sel.openLocal();
   assert.equal(sel.showDropdown, false);
 });
+
+test('remote mode: lists the people the server found, without the caller', async () => {
+  const calls = [];
+  const ctx = loadScript('workspace/users/ui/static/users/ui/js/user_selector.js', {
+    document: { body: { dataset: { userId: '2' } } },
+    fetch: (url) => {
+      calls.push(url);
+      return Promise.resolve({
+        ok: true,
+        json: async () => [
+          { id: 1, username: 'alice' },
+          { id: 2, username: 'bob' },
+          { id: 3, username: 'carol' },
+        ],
+      });
+    },
+  });
+  const sel = ctx.userSelector('evt');
+  sel.query = 'élodie & co';
+  await sel.search();
+  assert.deepEqual(calls, ['/api/v1/users?q=%C3%A9lodie%20%26%20co&limit=11']);
+  assert.deepEqual(Array.from(sel.results, (user) => user.username), ['alice', 'carol']);
+  assert.equal(sel.showDropdown, true);
+});
+
+test('withoutCurrentUser keeps everyone on a page that names no caller', () => {
+  const ctx = loadScript('workspace/users/ui/static/users/ui/js/user_selector.js', {
+    document: { body: { dataset: {} } },
+  });
+  const users = [{ id: 1 }, { id: 2 }];
+  assert.equal(Array.from(ctx.withoutCurrentUser(users)).length, 2);
+  assert.equal(Array.from(ctx.withoutCurrentUser(null)).length, 0);
+});

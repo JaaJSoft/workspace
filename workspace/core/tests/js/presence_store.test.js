@@ -205,7 +205,7 @@ test('reading a status asks the server for it once, in one batch', async () => {
   env.flush();
   assert.equal(env.posts.length, 1);
   assert.equal(env.posts[0].url, '/api/v1/users/presence');
-  assert.deepStrictEqual(Array.from(env.posts[0].body.user_ids), [5, 6]);
+  assert.deepStrictEqual(Array.from(env.posts[0].body.ids), [5, 6]);
 
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(p.statusOf(5), 'online');
@@ -225,7 +225,7 @@ test('a stream reconnect sends every watched id again', () => {
   env.dispatch('sse:reconnect');
 
   assert.equal(env.posts.length, 2);
-  assert.deepStrictEqual(Array.from(env.posts[1].body.user_ids), [5, 6]);
+  assert.deepStrictEqual(Array.from(env.posts[1].body.ids), [5, 6]);
 });
 
 test('a presence_changes event applies the changes', () => {
@@ -267,6 +267,6 @@ test('a failed request is asked again on the next status read', async () => {
   await settle();
 
   assert.equal(env.posts.length, 2);
-  assert.deepStrictEqual(Array.from(env.posts[1].body.user_ids), [5]);
+  assert.deepStrictEqual(Array.from(env.posts[1].body.ids), [5]);
   assert.equal(env.store.statusOf(5), 'online');
 });

@@ -80,7 +80,7 @@
 
       <!-- Token list -->
       <div x-show="!loading && filteredTokens.length > 0" class="mt-2 space-y-2">
-        <template x-for="token in filteredTokens" :key="token.id">
+        <template x-for="token in filteredTokens" :key="token.uuid">
           <div
             class="flex items-center justify-between p-3 rounded-lg border border-base-300 bg-base-200/30 group/token"
           >
@@ -100,18 +100,18 @@
                   ></code>
                   <span>&middot;</span>
                   <span
-                    x-text="interpolate('{{ created_on_label|escapejs }}', { date: formatTokenDate(token.created) }, true)"
+                    x-text="interpolate('{{ created_on_label|escapejs }}', { date: formatTokenDate(token.created_at) }, true)"
                   ></span>
-                  <template x-if="token.expiry">
+                  <template x-if="token.expires_at">
                     <span>
                       <span>&middot;</span>
                       <span
-                        :class="new Date(token.expiry) < new Date() ? 'text-error' : ''"
-                        x-text="interpolate('{{ expires_on_label|escapejs }}', { date: formatTokenDate(token.expiry) }, true)"
+                        :class="new Date(token.expires_at) < new Date() ? 'text-error' : ''"
+                        x-text="interpolate('{{ expires_on_label|escapejs }}', { date: formatTokenDate(token.expires_at) }, true)"
                       ></span>
                     </span>
                   </template>
-                  <template x-if="!token.expiry">
+                  <template x-if="!token.expires_at">
                     <span>
                       <span>&middot;</span>
                       <span class="text-success/70">{% translate "No expiration" %}</span>
@@ -311,9 +311,9 @@
         this.creating = true;
         const csrfToken = getCSRFToken();
         const body = {
-          name: this.newName
+          name: this.newName,
+          expires_at: this.newExpiry ? this.expiryDate().toISOString() : null,
         };
-        if (this.newExpiry) body.expiry_days = parseInt(this.newExpiry);
 
         try {
           const res = await fetch('/api/v1/auth/tokens', {
@@ -332,8 +332,8 @@
             this.$refs.tokenCreatedDialog.showModal();
             await this.fetchTokens();
           } else {
-            const msgs = data.errors || ['{{ create_failed_message|escapejs }}'];
-            this.showFeedback('error', msgs.join(', '));
+            const msgs = Object.values(data || {}).flat();
+            this.showFeedback('error', msgs.length ? msgs.join(', ') : '{{ create_failed_message|escapejs }}');
             this.$refs.createDialog.close();
           }
         } catch (e) {
@@ -358,14 +358,14 @@
         if (!confirmed) return;
         const csrfToken = getCSRFToken();
         try {
-          const res = await fetch('/api/v1/auth/tokens/' + token.id, {
+          const res = await fetch('/api/v1/auth/tokens/' + token.uuid, {
             method: 'DELETE',
             headers: {
               'X-CSRFToken': csrfToken
             },
           });
           if (res.ok) {
-            this.tokens = this.tokens.filter(t => t.id !== token.id);
+            this.tokens = this.tokens.filter(t => t.uuid !== token.uuid);
             this.showFeedback('success', '{{ revoked_message|escapejs }}');
           } else {
             this.showFeedback('error', '{{ revoke_failed_message|escapejs }}');
@@ -402,10 +402,14 @@
         this.newExpiry = '';
       },
 
+      // The instant the lifetime picked in the dialog ends at.
+      expiryDate() {
+        return new Date(Date.now() + parseInt(this.newExpiry) * 86400000);
+      },
+
       expiryHint() {
         if (!this.newExpiry) return '{{ no_expiry_hint|escapejs }}';
-        const expiry = new Date(Date.now() + parseInt(this.newExpiry) * 86400000);
-        const date = expiry.toLocaleDateString(window.getUserLocale(), {
+        const date = this.expiryDate().toLocaleDateString(window.getUserLocale(), {
           timeZone: window.getUserTimeZone ? window.getUserTimeZone() : undefined,
           day: 'numeric',
           month: 'long',

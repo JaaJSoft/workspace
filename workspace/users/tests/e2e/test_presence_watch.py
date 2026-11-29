@@ -43,6 +43,6 @@ class PresenceWatchTests(PlaywrightTestCase):
                 """,
                 self.other.id,
             )
-        self.assertIn(self.other.id, request.value.post_data_json["user_ids"])
+        self.assertIn(self.other.id, request.value.post_data_json["ids"])
 
         self.page.wait_for_selector("#probe > .ring-error")

@@ -404,9 +404,10 @@ An invalid value answers 400 naming the parameter: a bad integer, UUID, date, en
   | `ApiModelSerializer`, `InstantField` | `common/serializers.py` | Instants in UTC with `Z`. Every model serializer of the API extends the first |
   | `SummaryField` | `common/serializers.py` | A relation: small object on read, identifier on write. `narrow=` says which rows the caller may name, and a writable field cannot be declared without it |
   | `UuidListSerializer` | `common/serializers.py` | `{"uuids": [...]}`, each named once, a thousand at most |
+  | `AvatarUploadSerializer` | `common/serializers.py` | A picture to set as an avatar: `file` and the square of it to keep, each refusal under its own field |
   | `BatchView`, `ReorderView`, `AvailableActionsView`, `LinkView` | `common/views.py` | The repeated patterns. Each refuses a row out of reach, runs in one transaction and answers as the table above says |
   | `Conflict` | `common/exceptions.py` | The 409 DRF has no class for |
-  | `UserSummarySerializer` | `users/serializers.py` | The one small object a user is shown as |
+  | `UserSummarySerializer`, `GroupSummarySerializer` | `users/serializers.py` | The one small object a user, and a group, is shown as |
 
   When a piece is missing, the first module that needs it writes it in `common`, not at home. `projects/views/tasks.py`, `projects/filters.py` and the `TaskSerializer` are the worked example of every piece above.
 - **A resource is DRF generic views** (`ListCreateAPIView`, `RetrieveUpdateDestroyAPIView`) or a ViewSet, so the lookup, the 404 with a body, the 201 with the full object, pagination and filtering are DRF's. `APIView` is for what is not a resource (an action, a computed view), and still declares its serializers. A generic view names its model with `queryset = Model.objects.none()`, which is all the schema reads, and narrows it in `get_queryset()` through the module's access helper: no `swagger_fake_view` guard. `notifications/views.py` is the worked example. A view of a resource addressed without its parent finds the parent from the row (`ProjectRowMixin` in `projects/views/context.py`), and answers a row of a parent out of reach like one that does not exist.

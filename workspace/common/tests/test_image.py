@@ -49,6 +49,26 @@ class ProcessImageToWebpTests(TestCase):
         img = Image.open(BytesIO(result))
         self.assertEqual(img.size, (256, 256))
 
+    def test_a_crop_that_does_not_fit_the_picture_is_refused(self):
+        # Pillow would build the square asked for whatever its size: a few
+        # bytes of upload could ask for hundreds of megabytes, or for a size
+        # no integer holds.
+        for crop in (
+            (0, 0, 20000, 20000),
+            (0, 0, 1e300, 10),
+            (1e308, 0, 1e308, 10),
+            (250, 0, 50, 50),
+            (0, -40, 50, 50),
+            (0, 0, float("nan"), 50),
+        ):
+            with self.subTest(crop=crop):
+                with self.assertRaises(ValueError):
+                    process_image_to_webp(self._make_image(), *crop)
+
+    def test_a_crop_a_pixel_past_the_edge_is_rounding_and_is_kept(self):
+        result = process_image_to_webp(self._make_image(), 100, 100, 101, 101)
+        self.assertEqual(Image.open(BytesIO(result)).size, (256, 256))
+
     def test_handles_rgba_image(self):
         buf = BytesIO()
         img = Image.new("RGBA", (200, 200), color=(255, 0, 0, 128))

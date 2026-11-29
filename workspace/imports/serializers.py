@@ -224,7 +224,12 @@ class RemoteEntrySerializer(serializers.Serializer):
     """A file or a folder of the remote tree."""
 
     remote_id = serializers.CharField(
-        source="id", help_text="What `path` takes to list it, when it is a folder."
+        source="id",
+        help_text="What the import recognises it by: an id that survives a "
+        "rename where the server gives one, else its path.",
+    )
+    path = serializers.CharField(
+        help_text="Where it is; what `path` takes to list it, when it is a folder."
     )
     name = serializers.CharField()
     is_dir = serializers.BooleanField()
@@ -346,6 +351,9 @@ class JobSerializer(ApiModelSerializer):
 
 class JobItemSerializer(ApiModelSerializer):
     type = serializers.CharField(source="kind")
+    remote_path = serializers.CharField(
+        source="path", help_text="Where the entry was on the remote."
+    )
     target = serializers.UUIDField(
         source="target_uuid",
         allow_null=True,
@@ -361,6 +369,7 @@ class JobItemSerializer(ApiModelSerializer):
             "uuid",
             "type",
             "remote_id",
+            "remote_path",
             "status",
             "target",
             "target_url",

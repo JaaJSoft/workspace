@@ -96,7 +96,7 @@ class MultistatusParsingTests(SimpleTestCase):
 
     def test_entries_are_relative_to_the_dav_root_and_decoded(self):
         entries = list(
-            _parse_multistatus(NEXTCLOUD_MULTISTATUS, self.source._entry_id_from_href)
+            _parse_multistatus(NEXTCLOUD_MULTISTATUS, self.source._entry_path_from_href)
         )
         self.assertEqual(
             [e.id for e in entries],
@@ -107,7 +107,7 @@ class MultistatusParsingTests(SimpleTestCase):
 
     def test_file_properties(self):
         entries = list(
-            _parse_multistatus(NEXTCLOUD_MULTISTATUS, self.source._entry_id_from_href)
+            _parse_multistatus(NEXTCLOUD_MULTISTATUS, self.source._entry_path_from_href)
         )
         pdf = entries[1]
         self.assertFalse(pdf.is_dir)
@@ -118,14 +118,14 @@ class MultistatusParsingTests(SimpleTestCase):
 
     def test_directory_has_no_size_and_no_mime(self):
         entries = list(
-            _parse_multistatus(NEXTCLOUD_MULTISTATUS, self.source._entry_id_from_href)
+            _parse_multistatus(NEXTCLOUD_MULTISTATUS, self.source._entry_path_from_href)
         )
         self.assertIsNone(entries[0].size)
         self.assertEqual(entries[0].mime_type, "")
 
     def test_entries_without_a_200_propstat_are_dropped(self):
         entries = list(
-            _parse_multistatus(NEXTCLOUD_MULTISTATUS, self.source._entry_id_from_href)
+            _parse_multistatus(NEXTCLOUD_MULTISTATUS, self.source._entry_path_from_href)
         )
         self.assertNotIn("/Documents/broken", [e.id for e in entries])
 
@@ -137,11 +137,11 @@ class MultistatusParsingTests(SimpleTestCase):
         )
 
         with self.assertRaises(ProviderError):
-            list(_parse_multistatus(body, self.source._entry_id_from_href))
+            list(_parse_multistatus(body, self.source._entry_path_from_href))
 
     def test_garbage_is_a_provider_error(self):
         with self.assertRaises(ProviderError):
-            list(_parse_multistatus(b"<html>nope", self.source._entry_id_from_href))
+            list(_parse_multistatus(b"<html>nope", self.source._entry_path_from_href))
 
     def test_list_dir_skips_the_collection_itself(self):
         transport = httpx2.MockTransport(
@@ -356,7 +356,7 @@ class AgainstOurOwnServerTests(TestCase):
 
     def test_lists_root_and_nested_folders(self):
         source = self._source()
-        root = {e.name: e for e in source.list_dir(source.ROOT_ID)}
+        root = {e.name: e for e in source.list_dir(source.ROOT_PATH)}
         self.assertEqual(set(root), {"Documents", "root.md"})
         self.assertTrue(root["Documents"].is_dir)
         self.assertEqual(root["root.md"].size, 6)

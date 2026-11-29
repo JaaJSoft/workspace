@@ -264,6 +264,7 @@ class ConnectionsApiTests(ImportsApiTestCase):
             entries[2],
             {
                 "remote_id": "/A.txt",
+                "path": "/A.txt",
                 "name": "A.txt",
                 "is_dir": False,
                 "size": 1,
@@ -277,7 +278,10 @@ class ConnectionsApiTests(ImportsApiTestCase):
         response = self.client.get(
             f"{BASE}/connections/{conn.uuid}/entries", {"path": "alpha/"}
         )
-        self.assertEqual([e["remote_id"] for e in response.json()], ["/alpha/deep.txt"])
+        self.assertEqual(
+            [(e["remote_id"], e["path"]) for e in response.json()],
+            [("/alpha/deep.txt", "/alpha/deep.txt")],
+        )
 
     def test_entries_refuse_dot_segments(self):
         conn = self.connection()

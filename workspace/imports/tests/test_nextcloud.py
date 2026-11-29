@@ -7,6 +7,7 @@ from workspace.imports.models import ImportConnection
 from workspace.imports.providers.base import KIND_CONTACTS, KIND_FILES, ProviderError
 from workspace.imports.providers.carddav import CardDavSource
 from workspace.imports.providers.nextcloud import (
+    NextcloudFileSource,
     NextcloudMetadataSource,
     NextcloudProvider,
     _instance_root,
@@ -188,6 +189,21 @@ def _multistatus(*hrefs):
     )
 
 
+def _files_with_ids(*members):
+    """A filter-files answer giving each ``(href, file id)`` its id."""
+    body = "".join(
+        f"<d:response><d:href>{href}</d:href>"
+        "<d:propstat><d:status>HTTP/1.1 200 OK</d:status>"
+        f"<d:prop><oc:fileid>{file_id}</oc:fileid></d:prop></d:propstat></d:response>"
+        for href, file_id in members
+    )
+    return (
+        '<?xml version="1.0"?>'
+        '<d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+        f"{body}</d:multistatus>"
+    )
+
+
 def _systemtags(*tags):
     body = "".join(
         f"<d:response><d:href>/remote.php/dav/systemtags/{tag_id}</d:href>"
@@ -237,6 +253,23 @@ class MetadataSourceTests(SimpleTestCase):
             seen["url"], "https://cloud.example.org/remote.php/dav/files/alice/"
         )
         self.assertIn("<oc:favorite>1</oc:favorite>", seen["body"])
+
+    def test_favorites_are_read_as_the_file_ids_the_listing_gives(self):
+        seen = {}
+
+        def handler(request):
+            seen["body"] = request.content.decode()
+            return httpx2.Response(
+                207,
+                content=_files_with_ids(
+                    ("/remote.php/dav/files/alice/Docs/", "17"),
+                    ("/remote.php/dav/files/alice/Docs/report.pdf", "42"),
+                ),
+            )
+
+        with self._source(handler) as source:
+            self.assertEqual(list(source.favorites()), ["17", "42"])
+        self.assertIn("<oc:fileid/>", seen["body"])
 
     def test_tags_skip_the_ones_the_user_cannot_see(self):
         def handler(request):
@@ -319,6 +352,16 @@ class MetadataSourceTests(SimpleTestCase):
             self.assertEqual(list(source.tagged("4")), ["/a.txt"])
         self.assertIn("<oc:systemtag>4</oc:systemtag>", seen["body"])
 
+    def test_tagged_entries_are_read_as_file_ids(self):
+        def handler(request):
+            return httpx2.Response(
+                207,
+                content=_files_with_ids(("/remote.php/dav/files/alice/a.txt", "9")),
+            )
+
+        with self._source(handler) as source:
+            self.assertEqual(list(source.tagged("4")), ["9"])
+
     def test_a_member_reporting_its_own_error_is_not_a_match(self):
         def handler(request):
             return httpx2.Response(
@@ -340,18 +383,19 @@ class MetadataSourceTests(SimpleTestCase):
             self.assertEqual(list(source.favorites()), ["/kept.txt"])
 
     def test_a_member_whose_property_lookup_failed_is_still_a_match(self):
-        """The filter matched the resource; the 404 is about the etag we asked
-        for alongside, so dropping it would lose a real favorite."""
+        """The filter matched the resource; the 404 is about the file id we
+        asked for alongside, so dropping it would lose a real favorite - the
+        path stands in for the id, as it does in the listing."""
 
         def handler(request):
             return httpx2.Response(
                 207,
                 content=(
                     '<?xml version="1.0"?>'
-                    '<d:multistatus xmlns:d="DAV:">'
+                    '<d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
                     "<d:response><d:href>/remote.php/dav/files/alice/a.txt</d:href>"
                     "<d:propstat><d:status>HTTP/1.1 404 Not Found</d:status>"
-                    "<d:prop><d:getetag/></d:prop></d:propstat></d:response>"
+                    "<d:prop><oc:fileid/></d:prop></d:propstat></d:response>"
                     "</d:multistatus>"
                 ),
             )
@@ -483,3 +527,90 @@ class ContactSourceTests(SimpleTestCase):
             with NextcloudProvider().contact_source(conn) as source:
                 books = list(source.address_books())
         self.assertEqual([b.id for b in books], ["/contacts"])
+
+
+_LISTING = b"""<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+  <d:response>
+    <d:href>/remote.php/dav/files/alice/Docs/</d:href>
+    <d:propstat><d:status>HTTP/1.1 200 OK</d:status><d:prop>
+      <d:resourcetype><d:collection/></d:resourcetype><oc:fileid>10</oc:fileid>
+    </d:prop></d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/remote.php/dav/files/alice/Docs/report.pdf</d:href>
+    <d:propstat><d:status>HTTP/1.1 200 OK</d:status><d:prop>
+      <d:resourcetype/><d:getetag>&quot;e1&quot;</d:getetag>
+      <oc:fileid>12</oc:fileid>
+    </d:prop></d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/remote.php/dav/files/alice/Docs/Archive/</d:href>
+    <d:propstat><d:status>HTTP/1.1 200 OK</d:status><d:prop>
+      <d:resourcetype><d:collection/></d:resourcetype><oc:fileid>13</oc:fileid>
+    </d:prop></d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/remote.php/dav/files/alice/Docs/no-id.txt</d:href>
+    <d:propstat><d:status>HTTP/1.1 200 OK</d:status><d:prop>
+      <d:resourcetype/>
+    </d:prop></d:propstat>
+    <d:propstat><d:status>HTTP/1.1 404 Not Found</d:status><d:prop>
+      <oc:fileid/>
+    </d:prop></d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/remote.php/dav/files/alice/Docs/odd-id.txt</d:href>
+    <d:propstat><d:status>HTTP/1.1 200 OK</d:status><d:prop>
+      <d:resourcetype/><oc:fileid>/etc/passwd</oc:fileid>
+    </d:prop></d:propstat>
+  </d:response>
+</d:multistatus>
+"""
+
+
+class FileSourceTests(SimpleTestCase):
+    BASE = "https://cloud.example.org/remote.php/dav/files/alice"
+
+    def _list(self, path):
+        seen = {}
+
+        def handler(request):
+            seen["body"] = request.content.decode()
+            seen["url"] = str(request.url)
+            return httpx2.Response(207, content=_LISTING)
+
+        conn = _connection(self.BASE)
+        client = httpx2.Client(
+            base_url=conn.base_url, transport=httpx2.MockTransport(handler)
+        )
+        with NextcloudFileSource(conn, client=client) as source:
+            return list(source.list_dir(path)), seen
+
+    def test_entries_are_identified_by_their_file_id(self):
+        entries, seen = self._list("/Docs")
+        self.assertEqual(
+            [(e.id, e.path) for e in entries[:2]],
+            [("12", "/Docs/report.pdf"), ("13", "/Docs/Archive")],
+        )
+        self.assertIn("<oc:fileid/>", seen["body"])
+        self.assertEqual(seen["url"], f"{self.BASE}/Docs/")
+
+    def test_the_listed_folder_itself_is_left_out(self):
+        entries, _seen = self._list("/Docs")
+        self.assertNotIn("/Docs", [e.path for e in entries])
+
+    def test_an_entry_without_a_usable_file_id_is_identified_by_its_path(self):
+        entries, _seen = self._list("/Docs")
+        self.assertEqual(
+            [(e.id, e.path) for e in entries[2:]],
+            [
+                ("/Docs/no-id.txt", "/Docs/no-id.txt"),
+                ("/Docs/odd-id.txt", "/Docs/odd-id.txt"),
+            ],
+        )
+
+    def test_the_provider_lists_files_through_it(self):
+        source = NextcloudProvider().file_source(_connection(self.BASE))
+        self.assertIsInstance(source, NextcloudFileSource)
+        source.close()

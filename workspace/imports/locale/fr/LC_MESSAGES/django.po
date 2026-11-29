@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-21 09:48+0000\n"
+"POT-Creation-Date: 2026-11-28 15:44+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -50,6 +50,11 @@ msgid "An address book is picked twice."
 msgstr "Un carnet d’adresses est choisi deux fois."
 
 #: importers/contacts.py
+msgid "Address books, with their contact groups as lists."
+msgstr ""
+"Carnets d’adresses, avec leurs groupes de contacts sous forme de listes."
+
+#: importers/contacts.py
 #, python-format
 msgid "%(count)s contact added"
 msgid_plural "%(count)s contacts added"
@@ -57,7 +62,7 @@ msgstr[0] "%(count)s contact ajouté"
 msgstr[1] "%(count)s contacts ajoutés"
 msgstr[2] "%(count)s contacts ajoutés"
 
-#: importers/contacts.py
+#: importers/contacts.py importers/files.py
 #, python-format
 msgid "%(count)s updated"
 msgid_plural "%(count)s updated"
@@ -119,8 +124,36 @@ msgid "Could not store the contact."
 msgstr "Impossible d’enregistrer le contact."
 
 #: importers/files.py
+msgid "Keep both (rename the imported one)"
+msgstr "Garder les deux (renommer le fichier importé)"
+
+#: importers/files.py
+msgid "keep both"
+msgstr "garder les deux"
+
+#: importers/files.py
+msgid "Keep mine (skip the imported one)"
+msgstr "Garder le mien (ignorer le fichier importé)"
+
+#: importers/files.py
+msgid "keep mine"
+msgstr "garder le mien"
+
+#: importers/files.py
+msgid "Replace mine with the imported one"
+msgstr "Remplacer le mien par le fichier importé"
+
+#: importers/files.py
+msgid "replace mine"
+msgstr "remplacer le mien"
+
+#: importers/files.py
 msgid "Destination folder not found."
 msgstr "Dossier de destination introuvable."
+
+#: importers/files.py
+msgid "Folders and files, with their dates."
+msgstr "Dossiers et fichiers, avec leurs dates."
 
 #: importers/files.py
 #, python-format
@@ -129,6 +162,14 @@ msgid_plural "%(count)s files"
 msgstr[0] "%(count)s fichier"
 msgstr[1] "%(count)s fichiers"
 msgstr[2] "%(count)s fichiers"
+
+#: importers/files.py
+#, python-format
+msgid "%(count)s moved"
+msgid_plural "%(count)s moved"
+msgstr[0] "%(count)s déplacé"
+msgstr[1] "%(count)s déplacés"
+msgstr[2] "%(count)s déplacés"
 
 #: importers/files.py
 #, python-format
@@ -153,6 +194,11 @@ msgid_plural "%(count)s tags"
 msgstr[0] "%(count)s étiquette"
 msgstr[1] "%(count)s étiquettes"
 msgstr[2] "%(count)s étiquettes"
+
+#: importers/files.py
+#, python-format
+msgid "%(summary)s - favorites and tags not imported: %(reason)s"
+msgstr "%(summary)s - favoris et étiquettes non importés : %(reason)s"
 
 #: importers/files.py
 #, python-format
@@ -210,14 +256,78 @@ msgstr ""
 msgid "Could not store the file."
 msgstr "Impossible d’enregistrer le fichier."
 
-#: providers/webdav.py
+#: models.py
+msgctxt "import status"
+msgid "pending"
+msgstr "en attente"
+
+#: models.py
+msgctxt "import status"
+msgid "running"
+msgstr "en cours"
+
+#: models.py
+msgctxt "import status"
+msgid "completed"
+msgstr "terminé"
+
+#: models.py
+msgctxt "import status"
+msgid "failed"
+msgstr "échoué"
+
+#: models.py
+msgctxt "import status"
+msgid "cancelled"
+msgstr "annulé"
+
+#: models.py
+msgctxt "sign-in status"
+msgid "pending"
+msgstr "en attente"
+
+#: models.py
+msgctxt "sign-in status"
+msgid "completed"
+msgstr "terminée"
+
+#: models.py
+msgctxt "sign-in status"
+msgid "failed"
+msgstr "échouée"
+
+#: providers/nextcloud.py
+#, python-format
+msgid "%(host)s answered the sign-in request with too much data."
+msgstr "%(host)s a répondu à la demande de connexion avec trop de données."
+
+#: providers/nextcloud.py
 #, python-format
 msgid ""
-"'%(host)s' answered HTTP %(code)s to %(method)s %(url)s instead of a "
-"multistatus."
+"%(host)s did not answer as a Nextcloud server offering sign-in. Use an app "
+"password instead."
 msgstr ""
-"« %(host)s » a répondu HTTP %(code)s à %(method)s %(url)s au lieu d’un "
-"multistatus."
+"%(host)s n’a pas répondu comme un serveur Nextcloud qui propose la "
+"connexion. Utilisez plutôt un mot de passe d’application."
+
+#: providers/nextcloud.py
+#, python-format
+msgid ""
+"%(host)s pointed the sign-in to another server. Check the address, or use an "
+"app password instead."
+msgstr ""
+"%(host)s a renvoyé la connexion vers un autre serveur. Vérifiez l’adresse, "
+"ou utilisez plutôt un mot de passe d’application."
+
+#: providers/nextcloud.py
+#, python-format
+msgid "%(host)s answered with HTTP %(code)s."
+msgstr "%(host)s a répondu HTTP %(code)s."
+
+#: providers/nextcloud.py providers/webdav.py
+#, python-format
+msgid "The server answered with HTTP %(code)s."
+msgstr "Le serveur a répondu HTTP %(code)s."
 
 #: providers/webdav.py
 msgid "The server rejected the username or password."
@@ -227,11 +337,6 @@ msgstr "Le serveur a refusé le nom d’utilisateur ou le mot de passe."
 #, python-format
 msgid "'%(path)s' does not exist on the server."
 msgstr "« %(path)s » n’existe pas sur le serveur."
-
-#: providers/webdav.py
-#, python-format
-msgid "The server answered with HTTP %(code)s."
-msgstr "Le serveur a répondu HTTP %(code)s."
 
 #: providers/webdav.py
 #, python-format
@@ -247,6 +352,15 @@ msgstr "%(host)s n’a pas répondu à temps."
 #, python-format
 msgid "Could not reach %(host)s."
 msgstr "Impossible de joindre %(host)s."
+
+#: providers/webdav.py
+#, python-format
+msgid ""
+"'%(host)s' answered HTTP %(code)s to %(method)s %(url)s instead of a "
+"multistatus."
+msgstr ""
+"« %(host)s » a répondu HTTP %(code)s à %(method)s %(url)s au lieu d’un "
+"multistatus."
 
 #: providers/webdav.py
 #, python-format
@@ -276,6 +390,12 @@ msgstr ""
 "de passe."
 
 #: serializers.py
+msgid "This provider has no sign-in flow: connect it with a password."
+msgstr ""
+"Ce fournisseur ne propose pas de connexion par sa propre page : connectez-le "
+"avec un mot de passe."
+
+#: serializers.py
 msgid "The path must not contain '.' or '..' segments."
 msgstr "Le chemin ne doit pas contenir de segments « . » ou « .. »."
 
@@ -283,6 +403,19 @@ msgstr "Le chemin ne doit pas contenir de segments « . » ou « .. »."
 #, python-format
 msgid "Unknown provider '%(slug)s'."
 msgstr "Fournisseur inconnu : « %(slug)s »."
+
+#: services/connections.py
+#, python-format
+msgid "%(provider)s does not provide contacts."
+msgstr "%(provider)s ne fournit pas de contacts."
+
+#: services/connections.py
+msgid ""
+"An import is running on this connection - stop it before removing the "
+"connection."
+msgstr ""
+"Un import est en cours sur cette connexion : arrêtez-le avant de la "
+"supprimer."
 
 #: services/jobs.py
 msgid "Invalid import options."
@@ -296,10 +429,6 @@ msgstr "Choisissez au moins un type de données à importer."
 #, python-format
 msgid "This server cannot import %(kinds)s."
 msgstr "Ce serveur ne sait pas importer %(kinds)s."
-
-#: services/jobs.py
-msgid "The account this import runs for is no longer active."
-msgstr "Le compte pour lequel cet import s’exécute n’est plus actif."
 
 #: services/jobs.py
 #, python-format
@@ -327,6 +456,10 @@ msgid "Unexpected error, see the server logs."
 msgstr "Erreur inattendue, consultez les journaux du serveur."
 
 #: services/jobs.py
+msgid "The account this import runs for is no longer active."
+msgstr "Le compte pour lequel cet import s’exécute n’est plus actif."
+
+#: services/jobs.py
 #, python-format
 msgid "Import from %(name)s finished"
 msgstr "Import depuis %(name)s terminé"
@@ -345,6 +478,17 @@ msgstr "Import depuis %(name)s annulé"
 #, python-format
 msgid "%(kind)s: %(summary)s"
 msgstr "%(kind)s : %(summary)s"
+
+#: services/login_flows.py
+#, python-format
+msgid "%(provider)s has no sign-in flow: connect it with a password."
+msgstr ""
+"%(provider)s ne propose pas de connexion par sa propre page : connectez-le "
+"avec un mot de passe."
+
+#: services/login_flows.py
+msgid "The sign-in expired. Start it again."
+msgstr "La connexion a expiré. Recommencez."
 
 #: services/network_policy.py
 msgid ""
@@ -454,6 +598,14 @@ msgid "URL"
 msgstr "URL"
 
 #: ui/templates/imports/ui/index.html
+msgid "Use an app password instead"
+msgstr "Utiliser plutôt un mot de passe d’application"
+
+#: ui/templates/imports/ui/index.html
+msgid "Open the sign-in page again"
+msgstr "Rouvrir la page de connexion"
+
+#: ui/templates/imports/ui/index.html
 msgctxt "remote account"
 msgid "Username"
 msgstr "Nom d’utilisateur"
@@ -497,18 +649,6 @@ msgstr "Importer dans"
 #: ui/templates/imports/ui/index.html
 msgid "When a file with the same name exists"
 msgstr "Si un fichier du même nom existe"
-
-#: ui/templates/imports/ui/index.html
-msgid "Keep both (rename the imported one)"
-msgstr "Garder les deux (renommer le fichier importé)"
-
-#: ui/templates/imports/ui/index.html
-msgid "Keep mine (skip the imported one)"
-msgstr "Garder le mien (ignorer le fichier importé)"
-
-#: ui/templates/imports/ui/index.html
-msgid "Replace mine with the imported one"
-msgstr "Remplacer le mien par le fichier importé"
 
 #: ui/templates/imports/ui/index.html
 msgid "Put everything in a folder named"
@@ -582,135 +722,3 @@ msgstr ""
 #: ui/templates/imports/ui/index.html
 msgid "Start the import"
 msgstr "Lancer l’import"
-
-#: importers/files.py
-#, python-format
-msgid "%(summary)s - favorites and tags not imported: %(reason)s"
-msgstr "%(summary)s - favoris et étiquettes non importés : %(reason)s"
-
-#: services/connections.py
-#, python-format
-msgid "%(provider)s does not provide contacts."
-msgstr "%(provider)s ne fournit pas de contacts."
-
-#: services/connections.py
-msgid ""
-"An import is running on this connection - stop it before removing the "
-"connection."
-msgstr ""
-"Un import est en cours sur cette connexion : arrêtez-le avant de la "
-"supprimer."
-
-#: importers/files.py
-msgid "Folders and files, with their dates."
-msgstr "Dossiers et fichiers, avec leurs dates."
-
-#: importers/contacts.py
-msgid "Address books, with their contact groups as lists."
-msgstr ""
-"Carnets d’adresses, avec leurs groupes de contacts sous forme de listes."
-
-#: models.py
-msgctxt "import status"
-msgid "pending"
-msgstr "en attente"
-
-#: models.py
-msgctxt "import status"
-msgid "running"
-msgstr "en cours"
-
-#: models.py
-msgctxt "import status"
-msgid "completed"
-msgstr "terminé"
-
-#: models.py
-msgctxt "import status"
-msgid "failed"
-msgstr "échoué"
-
-#: models.py
-msgctxt "import status"
-msgid "cancelled"
-msgstr "annulé"
-
-#: importers/files.py
-msgid "keep both"
-msgstr "garder les deux"
-
-#: importers/files.py
-msgid "keep mine"
-msgstr "garder le mien"
-
-#: importers/files.py
-msgid "replace mine"
-msgstr "remplacer le mien"
-
-#: models.py
-msgctxt "sign-in status"
-msgid "pending"
-msgstr "en attente"
-
-#: models.py
-msgctxt "sign-in status"
-msgid "completed"
-msgstr "terminée"
-
-#: models.py
-msgctxt "sign-in status"
-msgid "failed"
-msgstr "échouée"
-
-#: providers/nextcloud.py
-#, python-format
-msgid "%(host)s answered the sign-in request with too much data."
-msgstr "%(host)s a répondu à la demande de connexion avec trop de données."
-
-#: providers/nextcloud.py
-#, python-format
-msgid ""
-"%(host)s did not answer as a Nextcloud server offering sign-in. Use an app "
-"password instead."
-msgstr ""
-"%(host)s n’a pas répondu comme un serveur Nextcloud qui propose la "
-"connexion. Utilisez plutôt un mot de passe d’application."
-
-#: providers/nextcloud.py
-#, python-format
-msgid ""
-"%(host)s pointed the sign-in to another server. Check the address, or use an "
-"app password instead."
-msgstr ""
-"%(host)s a renvoyé la connexion vers un autre serveur. Vérifiez l’adresse, "
-"ou utilisez plutôt un mot de passe d’application."
-
-#: providers/nextcloud.py
-#, python-format
-msgid "%(host)s answered with HTTP %(code)s."
-msgstr "%(host)s a répondu HTTP %(code)s."
-
-#: serializers.py
-msgid "This provider has no sign-in flow: connect it with a password."
-msgstr ""
-"Ce fournisseur ne propose pas de connexion par sa propre page : connectez-le "
-"avec un mot de passe."
-
-#: services/login_flows.py
-#, python-format
-msgid "%(provider)s has no sign-in flow: connect it with a password."
-msgstr ""
-"%(provider)s ne propose pas de connexion par sa propre page : connectez-le "
-"avec un mot de passe."
-
-#: services/login_flows.py
-msgid "The sign-in expired. Start it again."
-msgstr "La connexion a expiré. Recommencez."
-
-#: ui/templates/imports/ui/index.html
-msgid "Use an app password instead"
-msgstr "Utiliser plutôt un mot de passe d’application"
-
-#: ui/templates/imports/ui/index.html
-msgid "Open the sign-in page again"
-msgstr "Rouvrir la page de connexion"

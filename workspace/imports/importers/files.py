@@ -356,9 +356,13 @@ class FilesImporter(Importer):
                     folder = self._place_folder(ctx, entry, local_parent)
                     subfolders.append([entry.path, str(folder.uuid)])
                     continue
-                if ctx.handled_here(entry.id):
-                    continue
                 record = ctx.imported(entry.id, entry.path)
+                # Done by this job, unless a move it was following stopped
+                # short: then the record is still at the old remote path.
+                if ctx.handled_here(entry.id) and (
+                    record is None or record.path == entry.path
+                ):
+                    continue
                 local = self._imported_node(ctx, record, File.NodeType.FILE)
                 if local is not None and self._same_version(ctx, entry):
                     if record.remote_id != entry.id or record.path != entry.path:
@@ -683,7 +687,9 @@ class FilesImporter(Importer):
         recorded through *after_step* as soon as it is: storage moves the
         bytes as a step runs, so a transaction around both could take a row
         back and leave its bytes behind, and a step left unrecorded would
-        read, on the next run, as a move the user made.
+        read, on the next run, as a move the user made. That still happens to
+        a worker killed between a step and its record, and errs the safe way:
+        the node stays where the step put it and is no longer followed.
         """
         owner = ctx.owner
         moves = node.parent_id != (parent.pk if parent else None)

@@ -441,6 +441,24 @@ class FollowingRetriesTests(RemoteIdentityTestCase):
         self.assertEqual(self._node("final.pdf").uuid, report.uuid)
         self.assertEqual(self._content(report), b"content of report.pdf")
 
+    def test_a_move_stopped_halfway_is_finished_by_the_same_job(self):
+        """The next slice of the job that stopped picks the move up, although
+        the entry is already recorded done in that job."""
+        self._run(self._job())
+        report = self._node("report.pdf")
+        self.provider.tree["/"].append(_file("12", "/final.pdf"))
+        self.provider.tree["/Docs"] = [_folder("13", "/Docs/Archive")]
+        job = self._job()
+
+        with (
+            patch.object(tree, "rename", side_effect=DatabaseError("busy")),
+            self.assertRaises(DatabaseError),
+        ):
+            self._run(job)
+        self._run(job)
+
+        self.assertEqual(self._node("final.pdf").uuid, report.uuid)
+
     def test_a_user_move_to_where_a_followed_move_would_stop_halfway_is_kept(self):
         """Moved to the folder the remote moved it to, under its old name: the
         user's doing, not an interrupted move of the import's own."""

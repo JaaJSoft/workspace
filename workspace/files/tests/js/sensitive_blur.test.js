@@ -123,21 +123,106 @@ test('a refused reveal option is put back', async () => {
   assert.equal(errors.length, 1);
 });
 
-test('a refusal arriving after a later change of the same option leaves the later one', async () => {
-  const pending = [];
-  const { store, errors } = createStore({
-    save: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
-  });
+// A save the test settles by hand: each call is recorded with its value.
+function manualSave() {
+  const calls = [];
+  const save = (key, value) => new Promise((resolve, reject) => calls.push({ key, value, resolve, reject }));
+  return { calls, save };
+}
+
+// Lets the store's promise chain move on after a write settled.
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('a change made while a write is in flight waits for it, and only the latest one is sent', async () => {
+  const { calls, save } = manualSave();
+  const { store } = createStore({ save });
+
+  const first = store.commit(0);
+  await settle();
+  store.commit(1);
+  const last = store.commit(4);
+  await settle();
+
+  assert.deepEqual(calls.map((c) => c.value), ['strict']);
+
+  calls[0].resolve();
+  await first;
+  await settle();
+
+  assert.deepEqual(calls.map((c) => c.value), ['strict', 'off']);
+
+  calls[1].resolve();
+  await last;
+  assert.equal(store.value, 'off');
+});
+
+test('when every pending write is refused, the last saved value comes back', async () => {
+  const { calls, save } = manualSave();
+  const { store, root, errors } = createStore({ save });
+
+  const first = store.commit(4);
+  await settle();
+  const last = store.commit(3);
+  calls[0].reject(new Error('500'));
+  await first;
+  await settle();
+  calls[1].reject(new Error('500'));
+  await last;
+
+  assert.equal(store.value, 'standard');
+  assert.equal(root.get('data-blur-sensitive'), '3');
+  assert.equal(errors.length, 1);
+});
+
+test('a refused write superseded by a saved one leaves the saved one', async () => {
+  const { calls, save } = manualSave();
+  const { store, root, errors } = createStore({ save });
 
   const first = store.setReveal('reveal_on_hover', true);
-  const second = store.setReveal('reveal_on_hover', false);
-  pending[1].resolve();
-  await second;
-  pending[0].reject(new Error('500'));
+  await settle();
+  const last = store.setReveal('reveal_on_hover', false);
+  calls[0].reject(new Error('500'));
   await first;
+  await settle();
+  calls[1].resolve();
+  await last;
 
   assert.equal(store.reveal_on_hover, false);
+  assert.equal(root.get('data-reveal-sensitive-on-hover'), null);
   assert.equal(errors.length, 0);
+});
+
+test('changes made before the first write left are sent as one', async () => {
+  const { calls, save } = manualSave();
+  const { store } = createStore({ save });
+
+  store.commit(0);
+  const last = store.commit(4);
+  await settle();
+
+  assert.deepEqual(calls.map((c) => c.value), ['off']);
+  calls[0].resolve();
+  await last;
+});
+
+test('a refusal landing during a drag puts the preference back but keeps the preview on the page', async () => {
+  const { calls, save } = manualSave();
+  const { store, root } = createStore({ save });
+
+  const saving = store.commit(4);
+  await settle();
+  store.preview(0);
+  calls[0].reject(new Error('400'));
+  await saving;
+
+  assert.equal(store.value, 'standard');
+  assert.equal(store.label(), 'strict');
+  assert.equal(root.get('data-blur-sensitive'), '1');
+
+  await store.commit(2);
+
+  assert.equal(root.get('data-blur-sensitive'), '3');
+  assert.equal(calls.length, 1);
 });
 
 test('the page store starts from the rendered settings and writes the core settings', async () => {

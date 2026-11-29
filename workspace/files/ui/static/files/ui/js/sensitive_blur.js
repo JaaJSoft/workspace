@@ -25,6 +25,14 @@ window.createSensitiveBlur = function createSensitiveBlur({ initial, root, save,
     // The step under the thumb while the slider is dragged.
     draft: null,
     _versions: {},
+    // Per option: the value the server last accepted, and the tail of its
+    // queue of writes.
+    _saved: {
+      value: initial.value,
+      reveal_on_hover: !!initial.reveal_on_hover,
+      reveal_in_viewer: !!initial.reveal_in_viewer,
+    },
+    _writes: {},
 
     isOff() {
       return this.value === 'off';
@@ -61,7 +69,7 @@ window.createSensitiveBlur = function createSensitiveBlur({ initial, root, save,
         this._applyBlur(this.value);
         return Promise.resolve();
       }
-      return this._save('value', 'sensitive_blur', choice.value, (v) => this._applyBlur(v));
+      return this._save('value', 'sensitive_blur', choice.value, (v) => this._showBlur(v));
     },
 
     setReveal(option, enabled) {
@@ -69,20 +77,39 @@ window.createSensitiveBlur = function createSensitiveBlur({ initial, root, save,
       return this._save(option, key, !!enabled, (v) => root.toggleAttribute(attribute, v));
     },
 
-    // Applied at once; a refused write puts the previous value back, unless
-    // a later write of the same option went out meanwhile.
+    // Applied at once, written in the background. The writes of one option
+    // go out one at a time, and a change made while one is in flight
+    // replaces whatever was waiting behind it: nothing orders two requests
+    // on the server, so the last value chosen could otherwise be stored
+    // before an older one. When the latest write is refused, the option
+    // goes back to the last value the server accepted.
     _save(field, key, value, apply) {
-      const previous = this[field];
       const version = (this._versions[field] || 0) + 1;
       this._versions[field] = version;
       this[field] = value;
       apply(value);
-      return save(key, value).catch(() => {
-        if (this._versions[field] !== version) return;
-        this[field] = previous;
-        apply(previous);
-        notifyError();
-      });
+      const isLatest = () => this._versions[field] === version;
+      const write = () => {
+        if (!isLatest()) return undefined;
+        return save(key, value).then(
+          () => { this._saved[field] = value; },
+          () => {
+            if (!isLatest()) return;
+            this[field] = this._saved[field];
+            apply(this[field]);
+            notifyError();
+          },
+        );
+      };
+      this._writes[field] = (this._writes[field] || Promise.resolve()).then(write);
+      return this._writes[field];
+    },
+
+    // What the page shows for a blur value: the step under the thumb while
+    // the slider is dragged, so a write settling meanwhile leaves the
+    // preview alone.
+    _showBlur(value) {
+      this._applyBlur(this.draft === null ? value : this.choices[this.draft].value);
     },
 
     // Its value is the lowest level the preference blurs, its step + 1; the

@@ -484,6 +484,32 @@ class FollowingRetriesTests(RemoteIdentityTestCase):
         self._run(self._job())
         self.assertEqual(self._node("final-v2.pdf").uuid, report.uuid)
 
+    def test_an_announced_step_survives_a_new_version_before_the_next_run(self):
+        """The entry changed on the remote too before the run after the lost
+        record: updating its content keeps what the step had announced."""
+        self._run(self._job())
+        report = self._node("report.pdf")
+        self.provider.tree["/Docs"][0] = _file("12", "/Docs/final.pdf")
+        real_rename = tree.rename
+
+        def rename_then_die(*args, **kwargs):
+            real_rename(*args, **kwargs)
+            raise DatabaseError("worker lost")
+
+        with (
+            patch.object(tree, "rename", side_effect=rename_then_die),
+            self.assertRaises(DatabaseError),
+        ):
+            self._run(self._job())
+        self.provider.tree["/Docs"][0] = _file("12", "/Docs/final.pdf", etag="e2")
+        self.provider.contents = {"/Docs/final.pdf": b"second version"}
+        self._run(self._job())
+        self.assertEqual(self._content(report), b"second version")
+
+        self.provider.tree["/Docs"][0] = _file("12", "/Docs/final-v2.pdf", etag="e2")
+        self._run(self._job())
+        self.assertEqual(self._node("final-v2.pdf").uuid, report.uuid)
+
     def test_a_user_move_to_where_a_followed_move_would_stop_halfway_is_kept(self):
         """Moved to the folder the remote moved it to, under its old name: the
         user's doing, not an interrupted move of the import's own."""

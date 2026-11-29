@@ -797,6 +797,10 @@ class FilesImporter(Importer):
                     remote_path=record.path,
                     target_parent=left_at[0],
                     target_name=left_at[1],
+                    # A step announced and never recorded stays announced:
+                    # following the rename below settles it.
+                    pending_parent=record.pending_parent,
+                    pending_name=record.pending_name,
                 )
         if record.path != entry.path:
             self._record_known(ctx, entry, ctx.imported(entry.id), parent, node)

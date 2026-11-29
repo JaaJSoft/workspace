@@ -2,9 +2,11 @@ from io import BytesIO
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
 from PIL import Image
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -350,6 +352,29 @@ class PasswordTests(UserTestMixin, APITestCase):
         self.assertEqual(list(resp.json()), ["new_password"])
         self.assertGreater(len(resp.json()["new_password"]), 1)
 
+    @override_settings(
+        PASSWORD_HASHERS=[
+            "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+            "django.contrib.auth.hashers.MD5PasswordHasher",
+        ]
+    )
+    def test_a_refused_change_leaves_the_stored_hash_alone(self):
+        # A hash due for an upgrade: checking the current password must not
+        # rewrite it, or the session no longer matches and is signed out.
+        stored = make_password("Str0ngP@ss!", hasher="md5")
+        User.objects.filter(pk=self.user.pk).update(password=stored)
+        self.user.refresh_from_db()
+        self.client.force_authenticate(self.user)
+
+        resp = self.client.put(
+            self.URL, {**self.CHANGE, "new_password": "123"}, format="json"
+        )
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.json()), ["new_password"])
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.password, stored)
+
     def test_successful_change_answers_204(self):
         resp = self.client.put(self.URL, self.CHANGE, format="json")
         self.assertEqual(resp.status_code, 204)
@@ -502,6 +527,13 @@ class UserAvatarTests(UserTestMixin, APITestCase):
                 resp = self._put(**overrides)
                 self.assertEqual(resp.status_code, 400)
                 self.assertEqual(list(resp.json()), [field])
+
+    def test_a_crop_far_larger_than_the_picture_is_refused(self):
+        for overrides in ({"crop_w": 20000, "crop_h": 20000}, {"crop_w": "1e300"}):
+            with self.subTest(overrides=overrides):
+                resp = self._put(**overrides)
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(list(resp.json()), ["file"])
 
     def test_malformed_image_returns_400(self):
         # Bytes pass the content-type/size guards but PIL can't decode them
@@ -906,6 +938,19 @@ class MembershipListTests(UserTestMixin, APITestCase):
         )
         resp = self.client.get(self.URL)
         self.assertTrue(resp.data[0]["has_folder"])
+
+    def test_a_file_at_the_root_of_a_group_is_not_its_folder(self):
+        group = Group.objects.create(name="Team")
+        self.user.groups.add(group)
+        File.objects.create(
+            owner=self.user,
+            name="notes.txt",
+            node_type=File.NodeType.FILE,
+            group=group,
+            parent=None,
+        )
+        resp = self.client.get(self.URL)
+        self.assertFalse(resp.json()[0]["has_folder"])
 
     def test_does_not_return_other_users_groups(self):
         other = User.objects.create_user(username="other", password="pass")

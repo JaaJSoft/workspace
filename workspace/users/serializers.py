@@ -1,4 +1,5 @@
 from django.contrib.auth import password_validation
+from django.contrib.auth.hashers import check_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.urls import reverse
 from django.utils import timezone
@@ -86,7 +87,10 @@ class PasswordChangeSerializer(serializers.Serializer):
     new_password = serializers.CharField(trim_whitespace=False, write_only=True)
 
     def validate_current_password(self, value):
-        if not self.context["request"].user.check_password(value):
+        # Not `user.check_password()`: it saves a stored hash that needs an
+        # upgrade, which signs the session out when the change is then
+        # refused for another reason.
+        if not check_password(value, self.context["request"].user.password):
             raise serializers.ValidationError(_("Current password is incorrect."))
         return value
 
@@ -119,6 +123,16 @@ class PresenceWatchSerializer(serializers.Serializer):
     )
 
 
+# The status of each user asked about, keyed by id. A map has no field to
+# declare, so its schema is written out; it lives here with the rest of the
+# contract.
+PRESENCE_MAP_SCHEMA = {
+    "type": "object",
+    "additionalProperties": {"type": "string", "enum": PRESENCE_STATUSES},
+    "description": "The status of each user asked about, keyed by id.",
+}
+
+
 class GroupSummarySerializer(serializers.Serializer):
     """A group as every API answer shows one: the group of a project, of an
     address book, of a share."""
@@ -145,6 +159,15 @@ class SettingValueSerializer(serializers.Serializer):
     """The body of a single-setting write. A null or missing value removes it."""
 
     value = serializers.JSONField(allow_null=True, required=False, default=None)
+
+
+# A module's settings as `{key: value}`. The keys and the type of each value
+# are the module's own, declared in its `user_settings.py`.
+MODULE_SETTINGS_SCHEMA = {
+    "type": "object",
+    "additionalProperties": {},
+    "description": "Every setting stored in the module, keyed by its name.",
+}
 
 
 class APITokenSerializer(ApiModelSerializer):

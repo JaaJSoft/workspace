@@ -22,6 +22,12 @@ def pickable_users():
     return get_user_model().objects.filter(is_active=True, bot_profile__isnull=True)
 
 
+def readable_users():
+    """Accounts anyone signed in can read: the active ones, assistants
+    included. A deactivated account answers like one that never existed."""
+    return get_user_model().objects.filter(is_active=True)
+
+
 def nameable_groups(user, *, already_named=None):
     """The groups *user* may name: list in a picker, share with, attach.
 
@@ -98,6 +104,9 @@ def memberships(user):
     from workspace.files.models import File
 
     folder = File.objects.filter(
-        group_id=OuterRef("pk"), parent__isnull=True, deleted_at__isnull=True
+        group_id=OuterRef("pk"),
+        node_type=File.NodeType.FOLDER,
+        parent__isnull=True,
+        deleted_at__isnull=True,
     )
     return user.groups.annotate(has_folder=Exists(folder)).order_by(Lower("name"), "pk")

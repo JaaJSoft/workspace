@@ -59,11 +59,12 @@ window.userSelector = function userSelector(eventName, localUsers) {
       }
       this.loading = true;
       try {
-        const resp = await fetch(`/api/v1/users?q=${encodeURIComponent(q)}&limit=10`, {
+        // One row more than shown: the caller may be one of them.
+        const resp = await fetch(`/api/v1/users?q=${encodeURIComponent(q)}&limit=11`, {
           credentials: 'same-origin',
         });
         if (resp.ok) {
-          this.results = window.withoutCurrentUser(await resp.json());
+          this.results = window.withoutCurrentUser(await resp.json()).slice(0, 10);
           this.highlight = -1;
           this.showDropdown = true;
         }

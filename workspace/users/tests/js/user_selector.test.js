@@ -79,7 +79,7 @@ test('remote mode: lists the people the server found, without the caller', async
   const sel = ctx.userSelector('evt');
   sel.query = 'élodie & co';
   await sel.search();
-  assert.deepEqual(calls, ['/api/v1/users?q=%C3%A9lodie%20%26%20co&limit=10']);
+  assert.deepEqual(calls, ['/api/v1/users?q=%C3%A9lodie%20%26%20co&limit=11']);
   assert.deepEqual(Array.from(sel.results, (user) => user.username), ['alice', 'carol']);
   assert.equal(sel.showDropdown, true);
 });

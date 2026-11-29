@@ -35,11 +35,13 @@ from .queries import (
     memberships,
     nameable_groups,
     pickable_users,
+    readable_users,
     user_settings,
     user_tokens,
 )
 from .serializers import (
-    PRESENCE_STATUSES,
+    MODULE_SETTINGS_SCHEMA,
+    PRESENCE_MAP_SCHEMA,
     APITokenCreatedSerializer,
     APITokenSerializer,
     GroupSummarySerializer,
@@ -101,7 +103,7 @@ class UserDetailView(RetrieveAPIView):
     lookup_url_kwarg = "user_id"
 
     def get_queryset(self):
-        return User.objects.filter(is_active=True)
+        return readable_users()
 
 
 @extend_schema(tags=["Users"])
@@ -206,16 +208,13 @@ class UserAvatarRetrieveView(CacheControlMixin, APIView):
         description="Serve the avatar image for a given user. A bot without one gets the default bot picture; anyone else gets 404.",
         responses={
             (200, "image/webp"): OpenApiTypes.BINARY,
+            (200, "image/svg+xml"): OpenApiTypes.BINARY,
             304: OpenApiResponse(description="Not modified"),
             404: OpenApiResponse(description="No avatar found"),
         },
     )
     def get(self, request, user_id):
-        user = (
-            User.objects.filter(pk=user_id, is_active=True)
-            .values("bot_profile")
-            .first()
-        )
+        user = readable_users().filter(pk=user_id).values("bot_profile").first()
         if user is None:
             return HttpResponse(status=404)
         path = avatar_service.get_avatar_path(user_id)
@@ -305,12 +304,7 @@ class UserPresenceView(GenericAPIView):
             "them to the users the caller's SSE streams follow: later "
             "changes arrive as `presence.presence_changes` events."
         ),
-        responses={
-            200: {
-                "type": "object",
-                "additionalProperties": {"type": "string", "enum": PRESENCE_STATUSES},
-            }
-        },
+        responses={200: PRESENCE_MAP_SCHEMA},
     )
     def post(self, request):
         body = self.get_serializer(data=request.data)
@@ -396,7 +390,8 @@ class SettingDetailView(APIView):
         settings_map = get_module_settings(request.user, module)
         if key not in settings_map:
             raise _setting_not_found()
-        return Response({"module": module, "key": key, "value": settings_map[key]})
+        setting = {"module": module, "key": key, "value": settings_map[key]}
+        return Response(SettingSerializer(setting).data)
 
     @extend_schema(
         summary="Create or update a setting",
@@ -419,7 +414,8 @@ class SettingDetailView(APIView):
             )
         except serializers.ValidationError as error:
             raise serializers.ValidationError({"value": error.detail[key]}) from None
-        return Response({"module": module, "key": key, "value": stored[key]})
+        setting = {"module": module, "key": key, "value": stored[key]}
+        return Response(SettingSerializer(setting).data)
 
     @extend_schema(summary="Delete a setting", responses={204: None})
     def delete(self, request, module, key):
@@ -428,15 +424,6 @@ class SettingDetailView(APIView):
         ):
             raise _setting_not_found()
         return Response(status=status.HTTP_204_NO_CONTENT)
-
-
-# A module's settings as `{key: value}`. The keys and the type of each value
-# are the module's own, declared in its `user_settings.py`.
-_MODULE_SETTINGS = {
-    "type": "object",
-    "additionalProperties": {},
-    "description": "Every setting stored in the module, keyed by its name.",
-}
 
 
 @extend_schema(tags=["Settings"])
@@ -454,7 +441,7 @@ class SettingsModuleView(APIView):
 
     @extend_schema(
         summary="Get all settings in a module",
-        responses={200: _MODULE_SETTINGS},
+        responses={200: MODULE_SETTINGS_SCHEMA},
     )
     def get(self, request, module):
         return Response(get_module_settings(request.user, module))
@@ -467,8 +454,8 @@ class SettingsModuleView(APIView):
             "Nothing is written when one value is refused. Answers the full "
             "state of the module after the update."
         ),
-        request={"application/json": _MODULE_SETTINGS},
-        responses={200: _MODULE_SETTINGS},
+        request={"application/json": MODULE_SETTINGS_SCHEMA},
+        responses={200: MODULE_SETTINGS_SCHEMA},
     )
     def patch(self, request, module):
         data = request.data

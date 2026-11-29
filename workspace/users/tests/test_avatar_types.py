@@ -30,4 +30,8 @@ class AvatarTypesTest(TestCase):
             content_type=MULTIPART_CONTENT,
         )
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(list(response.json()), ["file"])
+        # The type is what is refused, before anything tries to read the bytes.
+        self.assertEqual(
+            response.json(),
+            {"file": ["Unsupported image type. Use JPEG, PNG, WebP, or GIF."]},
+        )

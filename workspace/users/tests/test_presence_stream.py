@@ -70,6 +70,16 @@ class InstanceStatusesTests(PresenceStreamResetMixin, TestCase):
         # Offline (auto, stale) users are omitted.
         self.assertNotIn(self.offline_user.id, statuses)
 
+    def test_a_deactivated_account_is_offline_whatever_it_last_chose(self):
+        for user in (self.online_user, self.busy_user):
+            user.is_active = False
+            user.save(update_fields=["is_active"])
+        with mock.patch.object(presence_stream, "bot_user_ids", return_value=[]):
+            statuses = presence_stream._query_instance_statuses()
+        self.assertNotIn(self.online_user.id, statuses)
+        self.assertNotIn(self.busy_user.id, statuses)
+        self.assertEqual(statuses[self.manual_away.id], "away")
+
     def test_bots_are_marked_as_bots(self):
         with mock.patch.object(presence_stream, "bot_user_ids", return_value=[42]):
             statuses = presence_stream._query_instance_statuses()

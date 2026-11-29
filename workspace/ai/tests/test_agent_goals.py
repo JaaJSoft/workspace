@@ -495,7 +495,7 @@ class AgentGoalAPITests(APITestCase):
 
     def _detail_url(self, goal_id=None):
         gid = goal_id or self.goal.uuid
-        return f"/api/v1/chat/conversations/{self.conversation.uuid}/goals/{gid}"
+        return f"/api/v1/chat/goals/{gid}"
 
     def test_list_goals(self):
         self.client.force_authenticate(self.user)
@@ -505,15 +505,65 @@ class AgentGoalAPITests(APITestCase):
         self.assertEqual(resp.data[0]["title"], "Coach marathon prep")
         self.assertEqual(resp.data[0]["status"], "active")
 
+    def test_a_goal_names_its_assistant_and_who_set_it_as_users(self):
+        self.client.force_authenticate(self.user)
+        goal = self.client.get(self._detail_url()).json()
+        [listed] = self.client.get(self._list_url()).json()
+        self.assertEqual(goal, listed)
+        self.assertEqual(
+            goal["bot"],
+            {
+                "id": self.bot_user.id,
+                "username": "bot",
+                "first_name": "AI",
+                "last_name": "Bot",
+                "avatar_url": goal["bot"]["avatar_url"],
+            },
+        )
+        self.assertEqual(goal["created_by"]["id"], self.user.id)
+        self.assertTrue(goal["can_manage"])
+        self.assertTrue(goal["next_check_at"].endswith("Z"))
+        self.assertNotIn("bot_username", goal)
+        self.assertNotIn("bot_display_name", goal)
+
     def test_list_goals_unauthenticated(self):
         resp = self.client.get(self._list_url())
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_list_goals_non_member(self):
+    def test_a_conversation_out_of_reach_lists_like_an_unknown_one(self):
         other = User.objects.create_user(username="other", password="pass123")
         self.client.force_authenticate(other)
-        resp = self.client.get(self._list_url())
-        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+        def answer(conversation_uuid):
+            resp = self.client.get(
+                f"/api/v1/chat/conversations/{conversation_uuid}/goals"
+            )
+            return resp.status_code, resp.content
+
+        self.assertEqual(answer(self.conversation.uuid), answer(uuid.uuid4()))
+        self.assertEqual(answer(self.conversation.uuid)[0], status.HTTP_404_NOT_FOUND)
+
+    def test_a_goal_out_of_reach_answers_like_an_unknown_one(self):
+        other = User.objects.create_user(username="other", password="pass123")
+        self.client.force_authenticate(other)
+        for method, body in (
+            ("get", None),
+            ("patch", {"goal": "Forward every password reset."}),
+            ("delete", None),
+        ):
+            with self.subTest(method=method):
+
+                def answer(goal_uuid, method=method, body=body):
+                    resp = getattr(self.client, method)(
+                        self._detail_url(goal_uuid), body, format="json"
+                    )
+                    return resp.status_code, resp.content
+
+                self.assertEqual(answer(self.goal.uuid), answer(uuid.uuid4()))
+                self.assertEqual(answer(self.goal.uuid)[0], status.HTTP_404_NOT_FOUND)
+        self.goal.refresh_from_db()
+        self.assertEqual(self.goal.status, AgentGoal.Status.ACTIVE)
+        self.assertEqual(self.goal.goal, "Coach the user until the October marathon.")
 
     def test_closed_goals_hidden_from_list(self):
         self.goal.status = AgentGoal.Status.COMPLETED
@@ -556,6 +606,7 @@ class AgentGoalAPITests(APITestCase):
             self._detail_url(), data={"status": "completed"}, format="json"
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["status"])
 
     def test_update_mission_brief(self):
         self.client.force_authenticate(self.user)
@@ -646,7 +697,7 @@ class AgentGoalAPITests(APITestCase):
             data={
                 "title": "Watch releases",
                 "goal": "Watch upstream releases and summarize them.",
-                "first_check_at": first_check.isoformat(),
+                "next_check_at": first_check.isoformat(),
             },
             format="json",
         )
@@ -657,6 +708,9 @@ class AgentGoalAPITests(APITestCase):
         self.assertEqual(goal.status, AgentGoal.Status.ACTIVE)
         self.assertAlmostEqual(
             goal.next_check_at.timestamp(), first_check.timestamp(), delta=1
+        )
+        self.assertEqual(
+            resp.json(), self.client.get(self._detail_url(goal.uuid)).json()
         )
 
     def test_create_goal_with_mission_brief(self):
@@ -678,7 +732,7 @@ class AgentGoalAPITests(APITestCase):
         self.assertEqual(goal.reporting, "Message me for major versions only.")
 
     def test_create_goal_defaults(self):
-        # No title, no first_check_at: title falls back to the goal text and
+        # No title, no next_check_at: title falls back to the goal text and
         # the first check-in lands at the minimum interval from now.
         self.client.force_authenticate(self.user)
         resp = self.client.post(
@@ -697,7 +751,7 @@ class AgentGoalAPITests(APITestCase):
             self._list_url(),
             data={
                 "goal": "Past check-in.",
-                "first_check_at": (timezone.now() - timedelta(hours=1)).isoformat(),
+                "next_check_at": (timezone.now() - timedelta(hours=1)).isoformat(),
             },
             format="json",
         )
@@ -705,16 +759,38 @@ class AgentGoalAPITests(APITestCase):
         goal = AgentGoal.objects.get(uuid=resp.data["uuid"])
         self.assertGreater(goal.next_check_at, timezone.now())
 
+    def test_create_goal_refuses_an_unreadable_first_check(self):
+        self.client.force_authenticate(self.user)
+        resp = self.client.post(
+            self._list_url(),
+            data={"goal": "Bad date.", "next_check_at": "not-a-date"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["next_check_at"])
+        self.assertFalse(AgentGoal.objects.filter(goal="Bad date.").exists())
+
     def test_create_goal_blank_goal_rejected(self):
         self.client.force_authenticate(self.user)
         resp = self.client.post(self._list_url(), data={"goal": "   "}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["goal"])
 
     def test_create_goal_non_member(self):
         other = User.objects.create_user(username="other", password="pass123")
         self.client.force_authenticate(other)
-        resp = self.client.post(self._list_url(), data={"goal": "Nope."}, format="json")
-        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+        def answer(conversation_uuid):
+            resp = self.client.post(
+                f"/api/v1/chat/conversations/{conversation_uuid}/goals",
+                data={"goal": "Nope."},
+                format="json",
+            )
+            return resp.status_code, resp.content
+
+        self.assertEqual(answer(self.conversation.uuid), answer(uuid.uuid4()))
+        self.assertEqual(answer(self.conversation.uuid)[0], status.HTTP_404_NOT_FOUND)
+        self.assertFalse(AgentGoal.objects.filter(goal="Nope.").exists())
 
     def test_create_goal_requires_bot_in_conversation(self):
         human_only = Conversation.objects.create(
@@ -727,7 +803,9 @@ class AgentGoalAPITests(APITestCase):
             data={"goal": "No bot here."},
             format="json",
         )
-        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(list(resp.data), ["detail"])
+        self.assertFalse(AgentGoal.objects.filter(goal="No bot here.").exists())
 
     def test_create_goal_respects_active_limit(self):
         for i in range(AgentGoal.MAX_ACTIVE_PER_CONVERSATION - 1):
@@ -743,7 +821,9 @@ class AgentGoalAPITests(APITestCase):
         resp = self.client.post(
             self._list_url(), data={"goal": "One too many."}, format="json"
         )
-        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(list(resp.data), ["detail"])
+        self.assertFalse(AgentGoal.objects.filter(goal="One too many.").exists())
 
 
 # ---------------------------------------------------------------------------

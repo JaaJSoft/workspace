@@ -43,10 +43,7 @@ class AgentGoalOwnershipTests(BotTaskOwnershipMixin, APITestCase):
             goal="Report good listings.",
             next_check_at=self.soon,
         )
-        self.url = (
-            f"/api/v1/chat/conversations/{self.conversation.uuid}/goals/"
-            f"{self.goal.uuid}"
-        )
+        self.url = f"/api/v1/chat/goals/{self.goal.uuid}"
 
     def test_other_member_cannot_rewrite_the_goal(self):
         self.client.force_authenticate(self.bob)
@@ -94,10 +91,7 @@ class ScheduledMessageOwnershipTests(BotTaskOwnershipMixin, APITestCase):
             scheduled_at=self.soon,
             next_run_at=self.soon,
         )
-        self.url = (
-            f"/api/v1/chat/conversations/{self.conversation.uuid}/schedules/"
-            f"{self.schedule.uuid}"
-        )
+        self.url = f"/api/v1/chat/schedules/{self.schedule.uuid}"
 
     def test_other_member_cannot_rewrite_the_schedule(self):
         self.client.force_authenticate(self.bob)

@@ -50,8 +50,8 @@ class AttachmentDownloadTests(APITestCase):
             size=9,
         )
 
-    def url(self, uuid):
-        return f"/api/v1/chat/attachments/{uuid}"
+    def url(self, uuid, bytes_as="content"):
+        return f"/api/v1/chat/attachments/{uuid}/{bytes_as}"
 
     def _consume(self, response):
         # FileResponse is a streaming response - consume it so the file handle
@@ -76,6 +76,30 @@ class AttachmentDownloadTests(APITestCase):
         self.assertEqual(resp["Cache-Control"], "private, max-age=604800, immutable")
         self.assertEqual(resp["Accept-Ranges"], "bytes")
         self._consume(resp)
+
+    def test_the_download_path_answers_the_same_bytes_as_a_file_to_save(self):
+        self.client.force_authenticate(self.owner)
+        resp = self.client.get(self.url(self.attachment.uuid, "download"))
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp["Content-Type"], "application/pdf")
+        self.assertTrue(resp["Content-Disposition"].startswith("attachment"))
+        self.assertIn('filename="doc.pdf"', resp["Content-Disposition"])
+        self.assertEqual(b"".join(resp.streaming_content), b"pdf-bytes")
+
+    def test_the_attachment_itself_answers_json(self):
+        self.client.force_authenticate(self.member)
+        resp = self.client.get(f"/api/v1/chat/attachments/{self.attachment.uuid}")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        attachment = resp.json()
+        self.assertEqual(attachment["uuid"], str(self.attachment.uuid))
+        self.assertEqual(attachment["original_name"], "doc.pdf")
+        self.assertEqual(attachment["message"], str(self.message.uuid))
+        self.assertEqual(attachment["author"]["id"], self.owner.id)
+        self.assertEqual(attachment["content_url"], self.url(self.attachment.uuid))
+        self.assertEqual(
+            attachment["download_url"], self.url(self.attachment.uuid, "download")
+        )
+        self.assertNotIn("url", attachment)
 
     def test_range_request_returns_206_partial(self):
         """Video attachments need 206 for seeking; pdf-bytes is enough to pin behavior."""
@@ -107,16 +131,23 @@ class AttachmentDownloadTests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self._consume(resp)
 
-    def test_outsider_rejected(self):
-        # Both "not found" and "not member" return 404 to avoid leaking existence
-        self.client.force_authenticate(self.outsider)
-        resp = self.client.get(self.url(self.attachment.uuid))
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+    def test_an_attachment_out_of_reach_answers_like_an_unknown_one(self):
+        missing = "00000000-0000-0000-0000-000000000000"
+        for user in (self.outsider, self.left_user):
+            self.client.force_authenticate(user)
+            for path in ("", "/content", "/download"):
+                with self.subTest(user=user.username, path=path):
 
-    def test_user_who_left_is_rejected(self):
-        self.client.force_authenticate(self.left_user)
-        resp = self.client.get(self.url(self.attachment.uuid))
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+                    def answer(attachment_uuid, path=path):
+                        resp = self.client.get(
+                            f"/api/v1/chat/attachments/{attachment_uuid}{path}"
+                        )
+                        return resp.status_code, resp.content
+
+                    self.assertEqual(answer(self.attachment.uuid), answer(missing))
+                    self.assertEqual(
+                        answer(self.attachment.uuid)[0], status.HTTP_404_NOT_FOUND
+                    )
 
     def test_unknown_uuid_returns_404(self):
         self.client.force_authenticate(self.owner)

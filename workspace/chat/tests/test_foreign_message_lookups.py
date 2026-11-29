@@ -51,32 +51,70 @@ class ForeignRowsAnswerLikeAbsentOnesTests(TestCase):
     def tearDown(self):
         cache.clear()
 
-    def _answers(self, method, url_name, kwarg, foreign_uuid, **kwargs):
+    def _answers(self, method, url_name, foreign_uuid, **kwargs):
+        """The answer about a foreign row and about an absent one: equal 404s."""
         call = getattr(self.client, method)
-        foreign = call(reverse(url_name, kwargs={kwarg: foreign_uuid}), **kwargs)
-        absent = call(reverse(url_name, kwargs={kwarg: uuid.uuid4()}), **kwargs)
+        path = kwargs.pop("path", {})
+        foreign = call(
+            reverse(url_name, kwargs={"uuid": foreign_uuid, **path}), **kwargs
+        )
+        absent = call(
+            reverse(url_name, kwargs={"uuid": uuid.uuid4(), **path}), **kwargs
+        )
+        self.assertEqual(foreign.status_code, 404)
         return (foreign.status_code, foreign.content), (
             absent.status_code,
             absent.content,
         )
 
-    def test_toggling_a_reaction(self):
+    def test_reading_a_message(self):
+        for url_name in ("chat-message-detail", "chat-message-readers"):
+            with self.subTest(url_name=url_name):
+                foreign, absent = self._answers("get", url_name, self.message.uuid)
+                self.assertEqual(foreign, absent)
+
+    def test_editing_a_message(self):
         foreign, absent = self._answers(
-            "post",
-            "chat-reaction-toggle",
-            "message_id",
+            "patch",
+            "chat-message-detail",
             self.message.uuid,
-            data={"emoji": "👍"},
+            data={"body": "rewritten"},
             content_type="application/json",
+        )
+
+        self.assertEqual(foreign, absent)
+        self.message.refresh_from_db()
+        self.assertEqual(self.message.body, "private")
+
+    def test_deleting_a_message(self):
+        foreign, absent = self._answers(
+            "delete", "chat-message-detail", self.message.uuid
+        )
+
+        self.assertEqual(foreign, absent)
+        self.message.refresh_from_db()
+        self.assertIsNone(self.message.deleted_at)
+
+    def test_reacting_to_a_message(self):
+        foreign, absent = self._answers(
+            "put", "chat-message-reaction", self.message.uuid, path={"emoji": "👍"}
         )
 
         self.assertEqual(foreign, absent)
         self.assertFalse(Reaction.objects.filter(message=self.message).exists())
 
-    def test_pinning_a_message(self):
+    def test_taking_a_reaction_off_a_message(self):
+        Reaction.objects.create(message=self.message, user=self.mallory, emoji="👍")
+
         foreign, absent = self._answers(
-            "post", "chat-message-pin-toggle", "message_id", self.message.uuid
+            "delete", "chat-message-reaction", self.message.uuid, path={"emoji": "👍"}
         )
+
+        self.assertEqual(foreign, absent)
+        self.assertTrue(Reaction.objects.filter(message=self.message).exists())
+
+    def test_pinning_a_message(self):
+        foreign, absent = self._answers("put", "chat-message-pin", self.message.uuid)
 
         self.assertEqual(foreign, absent)
         self.assertFalse(PinnedMessage.objects.filter(message=self.message).exists())
@@ -86,28 +124,21 @@ class ForeignRowsAnswerLikeAbsentOnesTests(TestCase):
             conversation=self.conversation, message=self.message, pinned_by=self.alice
         )
 
-        foreign, absent = self._answers(
-            "delete", "chat-message-pin-toggle", "message_id", self.message.uuid
-        )
+        foreign, absent = self._answers("delete", "chat-message-pin", self.message.uuid)
 
         self.assertEqual(foreign, absent)
         self.assertTrue(PinnedMessage.objects.filter(message=self.message).exists())
 
     def test_saving_an_attachment_to_files(self):
         foreign, absent = self._answers(
-            "post",
-            "chat-attachment-save-to-files",
-            "attachment_id",
-            self.attachment.uuid,
+            "post", "chat-attachment-save-to-files", self.attachment.uuid
         )
 
         self.assertEqual(foreign, absent)
         self.assertFalse(File.objects.filter(owner=self.mallory).exists())
 
     def test_marking_a_thread_read(self):
-        foreign, absent = self._answers(
-            "post", "chat-thread-read", "root_uuid", self.message.uuid
-        )
+        foreign, absent = self._answers("post", "chat-thread-read", self.message.uuid)
 
         self.assertEqual(foreign, absent)
         participant = ThreadParticipant.objects.get(

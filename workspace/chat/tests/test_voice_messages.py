@@ -36,7 +36,7 @@ class VoiceMessageIngestTests(APITestCase):
     def test_audio_only_webm_pins_the_audio_viewer(self):
         resp = self.client.post(
             self.url,
-            {"files": self._webm("audio/webm;codecs=opus"), "duration": "12.5"},
+            {"file": self._webm("audio/webm;codecs=opus"), "duration": "12.5"},
             format="multipart",
         )
         self.assertEqual(resp.status_code, 201, resp.data)
@@ -51,7 +51,7 @@ class VoiceMessageIngestTests(APITestCase):
         the detector to fix a rendering problem."""
         self.client.post(
             self.url,
-            {"files": self._webm("audio/webm"), "duration": "3"},
+            {"file": self._webm("audio/webm"), "duration": "3"},
             format="multipart",
         )
         att = MessageAttachment.objects.get()
@@ -61,7 +61,7 @@ class VoiceMessageIngestTests(APITestCase):
 
     def test_webm_declared_video_is_not_pinned(self):
         resp = self.client.post(
-            self.url, {"files": self._webm("video/webm")}, format="multipart"
+            self.url, {"file": self._webm("video/webm")}, format="multipart"
         )
         self.assertEqual(resp.status_code, 201, resp.data)
         att = MessageAttachment.objects.get()
@@ -73,19 +73,20 @@ class VoiceMessageIngestTests(APITestCase):
         resp = self.client.post(
             self.url,
             {
-                "files": [self._webm("audio/webm"), self._webm("audio/webm")],
+                "file": [self._webm("audio/webm"), self._webm("audio/webm")],
                 "duration": "5",
             },
             format="multipart",
         )
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.data), ["duration"])
         self.assertEqual(MessageAttachment.objects.count(), 0)
 
     def test_duration_rejected_on_a_non_audio_file(self):
         resp = self.client.post(
             self.url,
             {
-                "files": SimpleUploadedFile(
+                "file": SimpleUploadedFile(
                     "note.txt", b"hello world\n" * 40, content_type="text/plain"
                 ),
                 "duration": "5",
@@ -93,32 +94,35 @@ class VoiceMessageIngestTests(APITestCase):
             format="multipart",
         )
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.data), ["duration"])
         self.assertEqual(MessageAttachment.objects.count(), 0)
 
     @override_settings(CHAT_VOICE_MAX_SECONDS=10)
     def test_duration_over_the_limit_is_rejected(self):
         resp = self.client.post(
             self.url,
-            {"files": self._webm("audio/webm"), "duration": "11"},
+            {"file": self._webm("audio/webm"), "duration": "11"},
             format="multipart",
         )
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.data), ["duration"])
         self.assertEqual(MessageAttachment.objects.count(), 0)
 
     def test_zero_duration_is_rejected(self):
         resp = self.client.post(
             self.url,
-            {"files": self._webm("audio/webm"), "duration": "0"},
+            {"file": self._webm("audio/webm"), "duration": "0"},
             format="multipart",
         )
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.data), ["duration"])
         self.assertEqual(MessageAttachment.objects.count(), 0)
 
     def test_audio_without_duration_is_accepted(self):
         """A shared file carries no client-measured duration; the browser reads
         it from the container header."""
         resp = self.client.post(
-            self.url, {"files": self._webm("audio/webm")}, format="multipart"
+            self.url, {"file": self._webm("audio/webm")}, format="multipart"
         )
         self.assertEqual(resp.status_code, 201, resp.data)
         self.assertIsNone(MessageAttachment.objects.get().duration_seconds)
@@ -126,7 +130,7 @@ class VoiceMessageIngestTests(APITestCase):
     def test_serializer_exposes_the_audio_fields(self):
         self.client.post(
             self.url,
-            {"files": self._webm("audio/webm"), "duration": "8"},
+            {"file": self._webm("audio/webm"), "duration": "8"},
             format="multipart",
         )
         resp = self.client.get(self.url)
@@ -158,7 +162,7 @@ class VoiceMessageViewerTests(APITestCase):
         self.client.post(
             self.url,
             {
-                "files": SimpleUploadedFile(
+                "file": SimpleUploadedFile(
                     "voice.webm", WEBM_HEADER, content_type="audio/webm"
                 ),
                 "duration": "4",
@@ -222,7 +226,7 @@ class VoiceMessageSaveToFilesTests(APITestCase):
 
     def _send(self, content_type, duration=None):
         payload = {
-            "files": SimpleUploadedFile(
+            "file": SimpleUploadedFile(
                 "voice.webm", WEBM_HEADER, content_type=content_type
             )
         }
@@ -240,7 +244,7 @@ class VoiceMessageSaveToFilesTests(APITestCase):
             f"/api/v1/chat/attachments/{att.uuid}/save-to-files", {}, format="json"
         )
         self.assertEqual(resp.status_code, 201, resp.data)
-        return File.objects.get(uuid=resp.data["file_uuid"])
+        return File.objects.get(uuid=resp.data["uuid"])
 
     def test_saving_a_voice_message_keeps_the_audio_pin(self):
         att = self._send("audio/webm", duration="6")

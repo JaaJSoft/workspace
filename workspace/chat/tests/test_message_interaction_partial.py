@@ -210,34 +210,15 @@ class MessageInteractionQueryCountTests(TestCase):
         from django.conf import settings as dj_settings
         from django.db import connection, reset_queries
 
-        from workspace.chat.serializers import MessageSerializer
+        from workspace.chat.serializers import (
+            MessageSerializer,
+            with_message_relations,
+        )
 
         def _serialize(n):
-            from django.db.models import Prefetch
-
-            from workspace.chat.models import Reaction
-
             Message.objects.filter(conversation=self.conv).delete()
             self._seed_messages(n)
-            qs = (
-                Message.objects.filter(conversation=self.conv)
-                .select_related(
-                    "author",
-                    "author__bot_profile",
-                    "reply_to",
-                    "reply_to__author",
-                    "interaction",
-                    "interaction__interacted_by",
-                )
-                .prefetch_related(
-                    Prefetch(
-                        "reactions",
-                        queryset=Reaction.objects.select_related("user"),
-                    ),
-                    "attachments",
-                    "link_previews__preview",
-                )
-            )
+            qs = with_message_relations(Message.objects.filter(conversation=self.conv))
             reset_queries()
             data = MessageSerializer(qs, many=True).data
             return len(connection.queries), len(data)

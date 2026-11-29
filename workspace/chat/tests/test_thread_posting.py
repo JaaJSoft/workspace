@@ -32,9 +32,9 @@ class ThreadPostingTests(TestCase):
         self.client.force_authenticate(user=user)
         payload = {"body": body}
         if reply_to is not None:
-            payload["reply_to_uuid"] = str(reply_to.uuid)
+            payload["reply_to"] = str(reply_to.uuid)
         url = reverse(
-            "chat-messages", kwargs={"conversation_id": self.conversation.uuid}
+            "chat-messages", kwargs={"conversation_uuid": self.conversation.uuid}
         )
         return self.client.post(url, payload, format="json")
 
@@ -113,9 +113,9 @@ class ThreadDeletionTests(TestCase):
         self.client.force_authenticate(user=self.bob)
         resp = self.client.post(
             reverse(
-                "chat-messages", kwargs={"conversation_id": self.conversation.uuid}
+                "chat-messages", kwargs={"conversation_uuid": self.conversation.uuid}
             ),
-            {"body": body, "reply_to_uuid": str(self.root.uuid)},
+            {"body": body, "reply_to": str(self.root.uuid)},
             format="json",
         )
         return Message.objects.get(uuid=resp.data["uuid"])
@@ -123,13 +123,7 @@ class ThreadDeletionTests(TestCase):
     def _delete(self, message, user):
         self.client.force_authenticate(user=user)
         return self.client.delete(
-            reverse(
-                "chat-message-detail",
-                kwargs={
-                    "conversation_id": self.conversation.uuid,
-                    "message_id": message.uuid,
-                },
-            )
+            reverse("chat-message-detail", kwargs={"uuid": message.uuid})
         )
 
     def test_deleting_the_latest_reply_rewinds_the_root_counters(self):
@@ -197,10 +191,10 @@ class ThreadReplyDeletionAccountingTests(TestCase):
         self.client.force_authenticate(user=user)
         payload = {"body": body}
         if reply_to is not None:
-            payload["reply_to_uuid"] = str(reply_to.uuid)
+            payload["reply_to"] = str(reply_to.uuid)
         resp = self.client.post(
             reverse(
-                "chat-messages", kwargs={"conversation_id": self.conversation.uuid}
+                "chat-messages", kwargs={"conversation_uuid": self.conversation.uuid}
             ),
             payload,
             format="json",
@@ -212,13 +206,7 @@ class ThreadReplyDeletionAccountingTests(TestCase):
     def _delete(self, message, user):
         self.client.force_authenticate(user=user)
         return self.client.delete(
-            reverse(
-                "chat-message-detail",
-                kwargs={
-                    "conversation_id": self.conversation.uuid,
-                    "message_id": message.uuid,
-                },
-            )
+            reverse("chat-message-detail", kwargs={"uuid": message.uuid})
         )
 
     def _badge(self, user):
@@ -235,7 +223,7 @@ class ThreadReplyDeletionAccountingTests(TestCase):
     def _read_thread(self, user):
         self.client.force_authenticate(user=user)
         return self.client.post(
-            reverse("chat-thread-read", kwargs={"root_uuid": self.root.uuid})
+            reverse("chat-thread-read", kwargs={"uuid": self.root.uuid})
         )
 
     def test_deleting_a_reply_leaves_non_participants_badges_alone(self):
@@ -269,7 +257,7 @@ class ThreadReplyDeletionAccountingTests(TestCase):
         self._delete(reply, self.bob)
         resp = self._read_thread(self.alice)
 
-        self.assertEqual(resp.json()["cleared"], 0)
+        self.assertEqual(resp.status_code, 204)
         self.assertEqual(self._badge(self.alice), 1)
 
     def test_deleting_an_already_read_reply_does_not_move_the_badge(self):
@@ -313,9 +301,9 @@ class ThreadNotificationWiringTests(TestCase):
             self.client.post(
                 reverse(
                     "chat-messages",
-                    kwargs={"conversation_id": self.conversation.uuid},
+                    kwargs={"conversation_uuid": self.conversation.uuid},
                 ),
-                {"body": "a reply", "reply_to_uuid": str(self.root.uuid)},
+                {"body": "a reply", "reply_to": str(self.root.uuid)},
                 format="json",
             )
         # called first: call_args is None when the fan-out never ran, and the

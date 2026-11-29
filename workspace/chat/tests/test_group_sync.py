@@ -5,7 +5,8 @@ from rest_framework.test import APIRequestFactory
 
 from workspace.ai.models import BotProfile
 from workspace.chat.models import Conversation, ConversationMember
-from workspace.chat.serializers import ConversationDetailSerializer
+from workspace.chat.serializers import ConversationSerializer
+from workspace.chat.services.conversation_rows import conversation_row
 from workspace.chat.services.group_sync import (
     create_group_conversation,
     resync_conversation_members,
@@ -26,16 +27,18 @@ class ConversationGroupsModelTests(TestCase):
         conv.groups.add(self.team)
         self.assertEqual(list(self.team.conversations.all()), [conv])
 
-    def test_detail_serializer_exposes_groups(self):
+    def test_the_serializer_exposes_groups(self):
         conv = Conversation.objects.create(
             kind=Conversation.Kind.GROUP, title="Chan", created_by=self.user
         )
+        ConversationMember.objects.create(conversation=conv, user=self.user)
         conv.groups.add(self.team)
         # The serializer labels the avatar from the viewer's point of view,
         # so it needs the request the same way a view would give it one.
         request = APIRequestFactory().get("/")
         request.user = self.user
-        data = ConversationDetailSerializer(conv, context={"request": request}).data
+        row = conversation_row(self.user, conv.pk)
+        data = ConversationSerializer(row, context={"request": request}).data
         self.assertEqual(data["groups"], [{"id": self.team.pk, "name": "Team A"}])
 
 

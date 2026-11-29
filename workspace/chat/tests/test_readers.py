@@ -1,3 +1,5 @@
+import uuid
+
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
@@ -7,29 +9,29 @@ from .test_chat import ChatTestMixin
 
 
 class MessageReadersTests(ChatTestMixin, APITestCase):
-    """Tests for GET /api/v1/chat/conversations/<id>/messages/<id>/readers"""
+    """Tests for GET /api/v1/chat/messages/<uuid>/readers"""
 
-    def _url(self, conv_uuid, msg_uuid):
-        return f"/api/v1/chat/conversations/{conv_uuid}/messages/{msg_uuid}/readers"
+    def _url(self, msg_uuid):
+        return f"/api/v1/chat/messages/{msg_uuid}/readers"
 
-    def test_readers_empty_when_nobody_read(self):
-        self.client.force_authenticate(self.creator)
-        msg = Message.objects.create(
+    def _message(self):
+        return Message.objects.create(
             conversation=self.group,
             author=self.creator,
             body="Hello",
         )
-        resp = self.client.get(self._url(self.group.uuid, msg.uuid))
+
+    def test_nobody_has_read_at_first(self):
+        self.client.force_authenticate(self.creator)
+        resp = self.client.get(self._url(self._message().uuid))
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.data["read_count"], 0)
-        self.assertEqual(len(resp.data["not_read"]), 1)
+        self.assertEqual(
+            [(r["user"]["username"], r["read_at"]) for r in resp.data],
+            [("member", None)],
+        )
 
     def test_readers_after_mark_read(self):
-        msg = Message.objects.create(
-            conversation=self.group,
-            author=self.creator,
-            body="Hello",
-        )
+        msg = self._message()
         membership = ConversationMember.objects.get(
             conversation=self.group,
             user=self.member,
@@ -38,30 +40,49 @@ class MessageReadersTests(ChatTestMixin, APITestCase):
         membership.save(update_fields=["last_read_at"])
 
         self.client.force_authenticate(self.creator)
-        resp = self.client.get(self._url(self.group.uuid, msg.uuid))
+        resp = self.client.get(self._url(msg.uuid))
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.data["read_count"], 1)
-        self.assertEqual(resp.data["readers"][0]["username"], "member")
+        [reader] = resp.json()
+        self.assertEqual(
+            reader["user"],
+            {
+                "id": self.member.id,
+                "username": "member",
+                "first_name": "",
+                "last_name": "",
+                "avatar_url": reader["user"]["avatar_url"],
+            },
+        )
+        self.assertTrue(reader["read_at"].endswith("Z"))
+
+    def test_someone_who_read_before_the_message_has_not_read_it(self):
+        ConversationMember.objects.filter(
+            conversation=self.group, user=self.member
+        ).update(last_read_at=timezone.now())
+        msg = self._message()
+
+        self.client.force_authenticate(self.creator)
+        resp = self.client.get(self._url(msg.uuid))
+        self.assertEqual([r["read_at"] for r in resp.data], [None])
 
     def test_author_excluded_from_readers(self):
         self.client.force_authenticate(self.creator)
-        msg = Message.objects.create(
-            conversation=self.group,
-            author=self.creator,
-            body="Hello",
-        )
-        resp = self.client.get(self._url(self.group.uuid, msg.uuid))
-        user_ids = [r["user_id"] for r in resp.data["readers"]] + [
-            r["user_id"] for r in resp.data["not_read"]
-        ]
-        self.assertNotIn(self.creator.id, user_ids)
+        resp = self.client.get(self._url(self._message().uuid))
+        self.assertNotIn(self.creator.id, [r["user"]["id"] for r in resp.data])
 
-    def test_non_member_forbidden(self):
+    def test_a_message_out_of_reach_answers_like_an_unknown_one(self):
+        msg = self._message()
         self.client.force_authenticate(self.outsider)
-        msg = Message.objects.create(
-            conversation=self.group,
-            author=self.creator,
-            body="Hello",
-        )
-        resp = self.client.get(self._url(self.group.uuid, msg.uuid))
-        self.assertEqual(resp.status_code, 403)
+
+        def answer(msg_uuid):
+            resp = self.client.get(self._url(msg_uuid))
+            return resp.status_code, resp.content
+
+        self.assertEqual(answer(msg.uuid), answer(uuid.uuid4()))
+        self.assertEqual(answer(msg.uuid)[0], 404)
+
+    def test_a_deleted_message_has_no_readers_to_list(self):
+        msg = self._message()
+        Message.objects.filter(pk=msg.pk).update(deleted_at=timezone.now())
+        self.client.force_authenticate(self.creator)
+        self.assertEqual(self.client.get(self._url(msg.uuid)).status_code, 404)

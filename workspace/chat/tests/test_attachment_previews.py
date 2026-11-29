@@ -36,7 +36,7 @@ class AttachmentPreviewsTests(APITestCase):
             f"/api/v1/chat/conversations/{self.conv.pk}/messages",
             {
                 "body": "",
-                "files": [
+                "file": [
                     SimpleUploadedFile("shot.png", _png(), content_type="image/png"),
                     SimpleUploadedFile(
                         "bundle.zip", b"PK\x03\x04", content_type="application/zip"
@@ -63,7 +63,7 @@ class AttachmentPreviewsTests(APITestCase):
         html = response.content.decode()
         self.assertIn('<div id="fp-1" class="file-preview-slot">', html)
         self.assertIn("file-preview-image", html)
-        self.assertIn(f'src="/api/v1/chat/attachments/{self.image.uuid}"', html)
+        self.assertIn(f'src="/api/v1/chat/attachments/{self.image.uuid}/content"', html)
         self.assertIn('<div id="fp-2" class="file-preview-slot">', html)
         self.assertIn("file-preview-card", html)
         self.assertIn("bundle.zip", html)

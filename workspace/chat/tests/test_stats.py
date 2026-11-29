@@ -1,3 +1,5 @@
+import uuid
+
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -17,10 +19,15 @@ class ConversationStatsTests(ChatTestMixin, APITestCase):
         resp = self.client.get(self.url(self.group.uuid))
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_outsider_cannot_view_stats(self):
+    def test_a_conversation_the_caller_is_not_in_answers_like_an_unknown_one(self):
         self.client.force_authenticate(self.outsider)
-        resp = self.client.get(self.url(self.group.uuid))
-        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+        def answer(conv_id):
+            resp = self.client.get(self.url(conv_id))
+            return resp.status_code, resp.content
+
+        self.assertEqual(answer(self.group.uuid), answer(uuid.uuid4()))
+        self.assertEqual(answer(self.group.uuid)[0], status.HTTP_404_NOT_FOUND)
 
     def test_member_can_view_stats(self):
         self.client.force_authenticate(self.member)
@@ -61,14 +68,18 @@ class ConversationStatsTests(ChatTestMixin, APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data["message_count"], 3)
         self.assertEqual(resp.data["reaction_count"], 2)
-        self.assertIsNotNone(resp.data["first_message_at"])
-        self.assertIsNotNone(resp.data["last_message_at"])
-        # Creator has 2 messages, member has 1
-        per_member = {
-            e["username"]: e["count"] for e in resp.data["messages_per_member"]
-        }
-        self.assertEqual(per_member["creator"], 2)
-        self.assertEqual(per_member["member"], 1)
+        self.assertTrue(resp.data["first_message_at"].endswith("Z"))
+        self.assertTrue(resp.data["last_message_at"].endswith("Z"))
+        # Creator has 2 messages, member has 1: the busiest first, each as
+        # every user is shown.
+        self.assertEqual(
+            [(e["user"]["id"], e["count"]) for e in resp.data["messages_per_member"]],
+            [(self.creator.id, 2), (self.member.id, 1)],
+        )
+        self.assertEqual(
+            sorted(resp.data["messages_per_member"][0]["user"]),
+            ["avatar_url", "first_name", "id", "last_name", "username"],
+        )
 
     def test_deleted_messages_excluded(self):
         Message.objects.create(
@@ -117,7 +128,19 @@ class UnreadCountModelTests(ChatTestMixin, APITestCase):
         return f"/api/v1/chat/conversations/{conv_id}/read"
 
     def _detail_url(self, conv_id, msg_id):
-        return f"/api/v1/chat/conversations/{conv_id}/messages/{msg_id}"
+        return f"/api/v1/chat/messages/{msg_id}"
+
+    def test_marking_a_conversation_the_caller_is_not_in_answers_like_an_unknown_one(
+        self,
+    ):
+        self.client.force_authenticate(self.outsider)
+
+        def answer(conv_id):
+            resp = self.client.post(self._read_url(conv_id))
+            return resp.status_code, resp.content
+
+        self.assertEqual(answer(self.group.uuid), answer(uuid.uuid4()))
+        self.assertEqual(answer(self.group.uuid)[0], status.HTTP_404_NOT_FOUND)
 
     # -- Send message increments --------------------------------
 
@@ -191,7 +214,8 @@ class UnreadCountModelTests(ChatTestMixin, APITestCase):
 
         self.client.force_authenticate(self.member)
         resp = self.client.post(self._read_url(self.group.uuid))
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(resp.content, b"")
 
         self.assertEqual(self._get_unread(self.member, self.group), 0)
 
@@ -255,7 +279,8 @@ class UnreadCountModelTests(ChatTestMixin, APITestCase):
         # Member marks conversation as read
         self.client.force_authenticate(self.member)
         resp = self.client.post(self._read_url(self.group.uuid))
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(resp.content, b"")
 
         # Notification should now be marked as read
         notif.refresh_from_db()
@@ -386,10 +411,10 @@ class UnreadCountModelTests(ChatTestMixin, APITestCase):
         # Re-add member
         resp = self.client.post(
             f"/api/v1/chat/conversations/{self.group.uuid}/members",
-            {"user_ids": [self.member.id]},
+            {"user": self.member.id},
             format="json",
         )
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
 
         self.assertEqual(self._get_unread(self.member, self.group), 0)
 

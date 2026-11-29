@@ -1,5 +1,6 @@
-"""Tests for workspace.chat.services.avatar and the GroupAvatar* views."""
+"""Tests for workspace.chat.services.avatar and the group avatar view."""
 
+import uuid
 from io import BytesIO
 from unittest import mock
 
@@ -225,85 +226,68 @@ def _make_test_image():
     return buf
 
 
-class GroupAvatarUploadTests(ChatTestMixin, APITestCase):
-    """Tests for POST /api/v1/chat/conversations/<id>/avatar"""
+def _put_avatar(client, conversation_uuid, image=None):
+    return client.put(
+        f"/api/v1/chat/conversations/{conversation_uuid}/avatar",
+        {
+            "file": image or _make_test_image(),
+            "crop_x": 0,
+            "crop_y": 0,
+            "crop_w": 100,
+            "crop_h": 100,
+        },
+        format="multipart",
+    )
 
-    def url(self, conv_id):
-        return f"/api/v1/chat/conversations/{conv_id}/avatar"
+
+class GroupAvatarUploadTests(ChatTestMixin, APITestCase):
+    """Tests for PUT /api/v1/chat/conversations/<uuid>/avatar"""
 
     def test_unauthenticated_rejected(self):
-        image = _make_test_image()
-        resp = self.client.post(
-            self.url(self.group.uuid),
-            {
-                "image": image,
-                "crop_x": 0,
-                "crop_y": 0,
-                "crop_w": 100,
-                "crop_h": 100,
-            },
-            format="multipart",
-        )
+        resp = _put_avatar(self.client, self.group.uuid)
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_outsider_cannot_upload(self):
+    def test_a_group_the_caller_is_not_in_answers_like_an_unknown_one(self):
         self.client.force_authenticate(self.outsider)
-        image = _make_test_image()
-        resp = self.client.post(
-            self.url(self.group.uuid),
-            {
-                "image": image,
-                "crop_x": 0,
-                "crop_y": 0,
-                "crop_w": 100,
-                "crop_h": 100,
-            },
-            format="multipart",
-        )
-        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
-    def _post_avatar(self):
-        return self.client.post(
-            self.url(self.group.uuid),
-            {
-                "image": _make_test_image(),
-                "crop_x": 0,
-                "crop_y": 0,
-                "crop_w": 100,
-                "crop_h": 100,
-            },
-            format="multipart",
-        )
+        def answer(conversation_uuid):
+            resp = _put_avatar(self.client, conversation_uuid)
+            return resp.status_code, resp.content
+
+        self.assertEqual(answer(self.group.uuid), answer(uuid.uuid4()))
+        self.assertEqual(answer(self.group.uuid)[0], status.HTTP_404_NOT_FOUND)
+        self.group.refresh_from_db()
+        self.assertFalse(self.group.has_avatar)
 
     def test_admin_can_upload(self):
         self.client.force_authenticate(self.creator)
-        resp = self._post_avatar()
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        resp = _put_avatar(self.client, self.group.uuid)
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(resp.content, b"")
         self.group.refresh_from_db()
         self.assertTrue(self.group.has_avatar)
 
+    def test_the_conversation_then_names_where_its_avatar_is(self):
+        self.client.force_authenticate(self.creator)
+        url = f"/api/v1/chat/conversations/{self.group.uuid}"
+        self.assertIsNone(self.client.get(url).data["avatar_url"])
+        _put_avatar(self.client, self.group.uuid)
+        self.assertEqual(self.client.get(url).data["avatar_url"], f"{url}/avatar")
+
     def test_member_cannot_upload(self):
         self.client.force_authenticate(self.member)
-        resp = self._post_avatar()
+        resp = _put_avatar(self.client, self.group.uuid)
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
         self.group.refresh_from_db()
         self.assertFalse(self.group.has_avatar)
 
-    def test_dm_returns_400(self):
+    def test_a_dm_has_no_avatar(self):
         self.client.force_authenticate(self.creator)
-        image = _make_test_image()
-        resp = self.client.post(
-            self.url(self.dm.uuid),
-            {
-                "image": image,
-                "crop_x": 0,
-                "crop_y": 0,
-                "crop_w": 100,
-                "crop_h": 100,
-            },
-            format="multipart",
-        )
-        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        resp = _put_avatar(self.client, self.dm.uuid)
+        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(list(resp.data), ["detail"])
+        self.dm.refresh_from_db()
+        self.assertFalse(self.dm.has_avatar)
 
     def test_malformed_image_returns_400(self):
         # Bytes pass the content-type/size guards but PIL can't decode them
@@ -315,22 +299,28 @@ class GroupAvatarUploadTests(ChatTestMixin, APITestCase):
             b"not-actually-a-png",
             content_type="image/png",
         )
-        resp = self.client.post(
-            self.url(self.group.uuid),
-            {
-                "image": bad,
-                "crop_x": 0,
-                "crop_y": 0,
-                "crop_w": 100,
-                "crop_h": 100,
-            },
-            format="multipart",
+        resp = _put_avatar(self.client, self.group.uuid, bad)
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["file"])
+
+    def test_a_request_without_an_image_or_with_an_empty_crop_names_the_field(self):
+        self.client.force_authenticate(self.creator)
+        url = f"/api/v1/chat/conversations/{self.group.uuid}/avatar"
+        crop = {"crop_x": 0, "crop_y": 0, "crop_w": 100, "crop_h": 100}
+        resp = self.client.put(url, crop, format="multipart")
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["file"])
+        resp = self.client.put(
+            url, {**crop, "file": _make_test_image(), "crop_w": 0}, format="multipart"
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["crop_w"])
+        self.group.refresh_from_db()
+        self.assertFalse(self.group.has_avatar)
 
 
 class GroupAvatarDeleteTests(ChatTestMixin, APITestCase):
-    """Tests for DELETE /api/v1/chat/conversations/<id>/avatar"""
+    """Tests for DELETE /api/v1/chat/conversations/<uuid>/avatar"""
 
     def url(self, conv_id):
         return f"/api/v1/chat/conversations/{conv_id}/avatar"
@@ -338,23 +328,13 @@ class GroupAvatarDeleteTests(ChatTestMixin, APITestCase):
     def _upload_avatar(self):
         """Helper to upload an avatar as creator first."""
         self.client.force_authenticate(self.creator)
-        image = _make_test_image()
-        self.client.post(
-            self.url(self.group.uuid),
-            {
-                "image": image,
-                "crop_x": 0,
-                "crop_y": 0,
-                "crop_w": 100,
-                "crop_h": 100,
-            },
-            format="multipart",
-        )
+        _put_avatar(self.client, self.group.uuid)
 
     def test_admin_can_delete(self):
         self._upload_avatar()
         resp = self.client.delete(self.url(self.group.uuid))
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(resp.content, b"")
         self.group.refresh_from_db()
         self.assertFalse(self.group.has_avatar)
 
@@ -366,21 +346,25 @@ class GroupAvatarDeleteTests(ChatTestMixin, APITestCase):
         self.group.refresh_from_db()
         self.assertTrue(self.group.has_avatar)
 
-    def test_outsider_cannot_delete(self):
+    def test_a_group_the_caller_is_not_in_answers_like_an_unknown_one(self):
         self._upload_avatar()
         self.client.force_authenticate(self.outsider)
-        resp = self.client.delete(self.url(self.group.uuid))
-        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+        def answer(conversation_uuid):
+            resp = self.client.delete(self.url(conversation_uuid))
+            return resp.status_code, resp.content
+
+        self.assertEqual(answer(self.group.uuid), answer(uuid.uuid4()))
+        self.assertEqual(answer(self.group.uuid)[0], status.HTTP_404_NOT_FOUND)
+        self.group.refresh_from_db()
+        self.assertTrue(self.group.has_avatar)
 
 
 class GroupAvatarRetrieveTests(ChatTestMixin, APITestCase):
-    """Tests for GET /api/v1/chat/conversations/<id>/avatar/image"""
-
-    def upload_url(self, conv_id):
-        return f"/api/v1/chat/conversations/{conv_id}/avatar"
+    """Tests for GET /api/v1/chat/conversations/<uuid>/avatar"""
 
     def retrieve_url(self, conv_id):
-        return f"/api/v1/chat/conversations/{conv_id}/avatar/image"
+        return f"/api/v1/chat/conversations/{conv_id}/avatar"
 
     def test_404_when_no_avatar(self):
         resp = self.client.get(self.retrieve_url(self.group.uuid))
@@ -388,18 +372,7 @@ class GroupAvatarRetrieveTests(ChatTestMixin, APITestCase):
 
     def test_retrieve_after_upload(self):
         self.client.force_authenticate(self.creator)
-        image = _make_test_image()
-        self.client.post(
-            self.upload_url(self.group.uuid),
-            {
-                "image": image,
-                "crop_x": 0,
-                "crop_y": 0,
-                "crop_w": 100,
-                "crop_h": 100,
-            },
-            format="multipart",
-        )
+        _put_avatar(self.client, self.group.uuid)
         self.client.logout()
         resp = self.client.get(self.retrieve_url(self.group.uuid))
         self.assertEqual(resp.status_code, 200)
@@ -408,18 +381,7 @@ class GroupAvatarRetrieveTests(ChatTestMixin, APITestCase):
     def test_cache_control_uses_swr(self):
         """Avatar response opts into stale-while-revalidate with a private cache."""
         self.client.force_authenticate(self.creator)
-        image = _make_test_image()
-        self.client.post(
-            self.upload_url(self.group.uuid),
-            {
-                "image": image,
-                "crop_x": 0,
-                "crop_y": 0,
-                "crop_w": 100,
-                "crop_h": 100,
-            },
-            format="multipart",
-        )
+        _put_avatar(self.client, self.group.uuid)
         self.client.logout()
         resp = self.client.get(self.retrieve_url(self.group.uuid))
         self.assertEqual(resp.status_code, 200)
@@ -428,3 +390,13 @@ class GroupAvatarRetrieveTests(ChatTestMixin, APITestCase):
         self.assertIn("max-age=300", cc)
         self.assertIn("stale-while-revalidate=86400", cc)
         self.assertIn("ETag", resp)
+
+    def test_an_unchanged_avatar_answers_304(self):
+        self.client.force_authenticate(self.creator)
+        _put_avatar(self.client, self.group.uuid)
+        first = self.client.get(self.retrieve_url(self.group.uuid))
+        b"".join(first.streaming_content)
+        resp = self.client.get(
+            self.retrieve_url(self.group.uuid), HTTP_IF_NONE_MATCH=first["ETag"]
+        )
+        self.assertEqual(resp.status_code, 304)

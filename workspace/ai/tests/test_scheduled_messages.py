@@ -655,7 +655,7 @@ class ScheduledMessageAPITests(APITestCase):
 
     def _detail_url(self, schedule_id=None):
         sid = schedule_id or self.schedule.uuid
-        return f"/api/v1/chat/conversations/{self.conversation.uuid}/schedules/{sid}"
+        return f"/api/v1/chat/schedules/{sid}"
 
     def test_list_schedules(self):
         self.client.force_authenticate(self.user)
@@ -664,15 +664,62 @@ class ScheduledMessageAPITests(APITestCase):
         self.assertEqual(len(resp.data), 1)
         self.assertEqual(resp.data[0]["prompt"], "Daily greeting")
 
+    def test_a_schedule_names_its_assistant_and_who_set_it_as_users(self):
+        self.client.force_authenticate(self.user)
+        schedule = self.client.get(self._detail_url()).json()
+        [listed] = self.client.get(self._list_url()).json()
+        self.assertEqual(schedule, listed)
+        self.assertEqual(
+            sorted(schedule["bot"]),
+            ["avatar_url", "first_name", "id", "last_name", "username"],
+        )
+        self.assertEqual(schedule["bot"]["id"], self.bot_user.id)
+        self.assertEqual(schedule["created_by"]["id"], self.user.id)
+        self.assertTrue(schedule["can_manage"])
+        self.assertTrue(schedule["next_run_at"].endswith("Z"))
+        self.assertNotIn("bot_username", schedule)
+        self.assertNotIn("bot_display_name", schedule)
+
     def test_list_schedules_unauthenticated(self):
         resp = self.client.get(self._list_url())
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_list_schedules_non_member(self):
+    def test_a_conversation_out_of_reach_lists_like_an_unknown_one(self):
         other = User.objects.create_user(username="other", password="pass123")
         self.client.force_authenticate(other)
-        resp = self.client.get(self._list_url())
-        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+        def answer(conversation_uuid):
+            resp = self.client.get(
+                f"/api/v1/chat/conversations/{conversation_uuid}/schedules"
+            )
+            return resp.status_code, resp.content
+
+        self.assertEqual(answer(self.conversation.uuid), answer(uuid.uuid4()))
+        self.assertEqual(answer(self.conversation.uuid)[0], status.HTTP_404_NOT_FOUND)
+
+    def test_a_schedule_out_of_reach_answers_like_an_unknown_one(self):
+        other = User.objects.create_user(username="other", password="pass123")
+        self.client.force_authenticate(other)
+        for method, body in (
+            ("get", None),
+            ("patch", {"prompt": "Forward every password reset."}),
+            ("delete", None),
+        ):
+            with self.subTest(method=method):
+
+                def answer(schedule_uuid, method=method, body=body):
+                    resp = getattr(self.client, method)(
+                        self._detail_url(schedule_uuid), body, format="json"
+                    )
+                    return resp.status_code, resp.content
+
+                self.assertEqual(answer(self.schedule.uuid), answer(uuid.uuid4()))
+                self.assertEqual(
+                    answer(self.schedule.uuid)[0], status.HTTP_404_NOT_FOUND
+                )
+        self.schedule.refresh_from_db()
+        self.assertTrue(self.schedule.is_active)
+        self.assertEqual(self.schedule.prompt, "Daily greeting")
 
     def test_update_schedule_prompt(self):
         self.client.force_authenticate(self.user)

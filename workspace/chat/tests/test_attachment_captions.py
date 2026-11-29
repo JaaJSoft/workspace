@@ -47,7 +47,7 @@ class UploadCaptionEnqueueTests(APITestCase):
             ) as mock_delay,
         ):
             resp = self.client.post(
-                self.url, {"body": "here", "files": [upload]}, format="multipart"
+                self.url, {"body": "here", "file": [upload]}, format="multipart"
             )
         self.assertEqual(resp.status_code, 201, resp.content)
         mock_delay.assert_called_once()
@@ -65,7 +65,7 @@ class UploadCaptionEnqueueTests(APITestCase):
             ) as mock_delay,
         ):
             resp = self.client.post(
-                self.url, {"body": "here", "files": [upload]}, format="multipart"
+                self.url, {"body": "here", "file": [upload]}, format="multipart"
             )
         self.assertEqual(resp.status_code, 201, resp.content)
         mock_delay.assert_not_called()

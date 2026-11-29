@@ -297,7 +297,7 @@ class MessageListApiTests(APITestCase):
 
     def test_without_a_limit_one_page_comes_back(self):
         # A conversation has no size limit: the default page bounds the answer.
-        with patch("workspace.chat.views.messages.PAGE_SIZE", 5):
+        with patch("workspace.common.pagination.ListPagination.default_limit", 5):
             response = self.get()
         self.assertEqual(len(response.data), 5)
         self.assertEqual(response["X-Has-More"], "true")

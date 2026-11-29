@@ -1,5 +1,6 @@
 """Tests for POST /api/v1/chat/conversations/<uuid>/regenerate-title."""
 
+import uuid
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -50,21 +51,34 @@ class ConversationRegenerateTitleViewTests(APITestCase):
         resp = self.client.post(self.url(self.bot_conv))
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_non_member_returns_404(self):
+    def test_a_conversation_the_caller_is_not_in_answers_like_an_unknown_one(self):
         self.client.force_authenticate(self.other)
-        resp = self.client.post(self.url(self.bot_conv))
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
 
-    def test_non_bot_conversation_returns_400(self):
+        def answer(conversation_uuid):
+            resp = self.client.post(
+                f"/api/v1/chat/conversations/{conversation_uuid}/regenerate-title"
+            )
+            return resp.status_code, resp.content
+
+        self.assertEqual(answer(self.bot_conv.uuid), answer(uuid.uuid4()))
+        self.assertEqual(answer(self.bot_conv.uuid)[0], status.HTTP_404_NOT_FOUND)
+
+    @patch("workspace.ai.tasks.chat.generate_conversation_title.apply_async")
+    def test_a_conversation_without_an_assistant_is_a_conflict(self, mock_apply_async):
         self.client.force_authenticate(self.user)
         resp = self.client.post(self.url(self.human_conv))
-        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(list(resp.data), ["detail"])
+        mock_apply_async.assert_not_called()
 
-    def test_conversation_without_messages_returns_400(self):
+    @patch("workspace.ai.tasks.chat.generate_conversation_title.apply_async")
+    def test_a_conversation_without_messages_is_a_conflict(self, mock_apply_async):
         Message.objects.filter(conversation=self.bot_conv).delete()
         self.client.force_authenticate(self.user)
         resp = self.client.post(self.url(self.bot_conv))
-        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(list(resp.data), ["detail"])
+        mock_apply_async.assert_not_called()
 
     @patch("workspace.ai.tasks.chat.generate_conversation_title.apply_async")
     def test_dispatches_forced_title_generation_ahead_of_automatic_titles(
@@ -73,6 +87,7 @@ class ConversationRegenerateTitleViewTests(APITestCase):
         self.client.force_authenticate(self.user)
         resp = self.client.post(self.url(self.bot_conv))
         self.assertEqual(resp.status_code, status.HTTP_202_ACCEPTED)
+        self.assertEqual(resp.content, b"")
         mock_apply_async.assert_called_once_with(
             [str(self.bot_conv.uuid)], {"force": True}, priority=INTERACTIVE_PRIORITY
         )

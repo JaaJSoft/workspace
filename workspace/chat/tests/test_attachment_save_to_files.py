@@ -44,8 +44,8 @@ class AttachmentSaveToFilesTests(APITestCase):
         )
         self.url = f"/api/v1/chat/attachments/{self.attachment.uuid}/save-to-files"
 
-    def test_malformed_folder_id_returns_400(self):
-        """Regression: folder_id was passed straight to File.objects.get(uuid=...)
+    def test_malformed_folder_returns_400(self):
+        """Regression: the folder was passed straight to File.objects.get(uuid=...)
         without validation. A non-UUID string raised ValueError from the UUIDField
         cleaning layer, slipped past `except File.DoesNotExist:`, and surfaced as
         500. Must validate and return 4xx.
@@ -53,17 +53,39 @@ class AttachmentSaveToFilesTests(APITestCase):
         self.client.force_authenticate(self.user)
         resp = self.client.post(
             self.url,
-            data={"folder_id": "not-a-uuid"},
+            data={"folder": "not-a-uuid"},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["folder"])
+        self.assertFalse(File.objects.filter(owner=self.user).exists())
 
     def test_save_to_root_succeeds(self):
-        """Sanity: omitting folder_id saves the attachment at the root."""
+        """Sanity: omitting the folder, or naming none, saves the attachment
+        at the root. The answer is the file, as the files API shows it."""
         self.client.force_authenticate(self.user)
-        resp = self.client.post(self.url, data={}, format="json")
-        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
-        self.assertIn("file_uuid", resp.data)
+        for body in ({}, {"folder": None}):
+            with self.subTest(body=body):
+                resp = self.client.post(self.url, data=body, format="json")
+                self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+                saved = File.objects.get(uuid=resp.data["uuid"])
+                self.assertIsNone(saved.parent_id)
+                self.assertEqual(resp.data["name"], saved.name)
+                self.assertNotIn("file_uuid", resp.data)
+                self.assertNotIn("detail", resp.data)
+
+    def test_saving_twice_keeps_both_files(self):
+        """A second save met the name of the first and answered 500."""
+        self.client.force_authenticate(self.user)
+        first = self.client.post(self.url, data={}, format="json")
+        second = self.client.post(self.url, data={}, format="json")
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(second.status_code, status.HTTP_201_CREATED)
+        self.assertNotEqual(first.data["uuid"], second.data["uuid"])
+        names = set(File.objects.filter(owner=self.user).values_list("name", flat=True))
+        self.assertEqual(len(names), 2)
+        self.assertIn("doc.pdf", names)
 
     def test_save_creates_independent_copy(self):
         """The saved file must be a real copy of the attachment blob, not a
@@ -78,7 +100,7 @@ class AttachmentSaveToFilesTests(APITestCase):
         resp = self.client.post(self.url, data={}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
 
-        saved = File.objects.get(uuid=resp.data["file_uuid"])
+        saved = File.objects.get(uuid=resp.data["uuid"])
         self.assertNotEqual(saved.content.name, self.attachment.file.name)
         with saved.content.open("rb") as f:
             self.assertEqual(f.read(), b"pdf")
@@ -130,7 +152,11 @@ class SaveToFilesTargetFolderTests(APITestCase):
         self.client.force_authenticate(self.user)
 
     def _save(self, folder_uuid):
-        return self.client.post(self.url, {"folder_id": str(folder_uuid)}, "json")
+        return self.client.post(self.url, {"folder": str(folder_uuid)}, "json")
+
+    def _answer(self, folder_uuid):
+        resp = self._save(folder_uuid)
+        return resp.status_code, resp.content.replace(str(folder_uuid).encode(), b"?")
 
     def test_a_folder_of_a_group_the_user_left_answers_like_a_missing_one(self):
         from uuid import uuid4
@@ -140,20 +166,18 @@ class SaveToFilesTargetFolderTests(APITestCase):
         own_folder = tree.create_folder(self.user, "Mine", parent=self.group_root)
         self.user.groups.remove(self.team)
 
-        left = self._save(own_folder.uuid)
-        missing = self._save(uuid4())
+        left = self._answer(own_folder.uuid)
 
-        self.assertEqual(
-            (left.status_code, left.content), (missing.status_code, missing.content)
-        )
-        self.assertEqual(left.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(left, self._answer(uuid4()))
+        self.assertEqual(left[0], status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(self._save(own_folder.uuid).data), ["folder"])
         self.assertFalse(File.objects.filter(parent=own_folder).exists())
 
     def test_a_folder_of_the_user_group_is_a_valid_target(self):
         response = self._save(self.group_root.uuid)
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        saved = File.objects.get(uuid=response.data["file_uuid"])
+        saved = File.objects.get(uuid=response.data["uuid"])
         self.assertEqual(saved.parent_id, self.group_root.pk)
         self.assertEqual(saved.group_id, self.team.pk)
 
@@ -169,7 +193,10 @@ class SaveToFilesTargetFolderTests(APITestCase):
             permission=FileShare.Permission.READ_WRITE,
         )
 
-        response = self._save(theirs.uuid)
+        from uuid import uuid4
 
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        refused = self._answer(theirs.uuid)
+
+        self.assertEqual(refused, self._answer(uuid4()))
+        self.assertEqual(refused[0], status.HTTP_400_BAD_REQUEST)
         self.assertFalse(File.objects.filter(parent=theirs).exists())

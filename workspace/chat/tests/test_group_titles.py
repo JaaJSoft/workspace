@@ -32,7 +32,7 @@ class GroupCreationTitleTests(APITestCase):
     def test_a_group_created_without_a_title_is_named_after_its_members(self):
         resp = self.client.post(
             self.URL,
-            {"member_ids": [self.sam.id, self.jordan.id]},
+            {"members": [self.sam.id, self.jordan.id]},
             format="json",
         )
 
@@ -43,7 +43,7 @@ class GroupCreationTitleTests(APITestCase):
     def test_a_supplied_title_is_kept(self):
         resp = self.client.post(
             self.URL,
-            {"member_ids": [self.sam.id, self.jordan.id], "title": "Product Launch"},
+            {"members": [self.sam.id, self.jordan.id], "title": "Product Launch"},
             format="json",
         )
 
@@ -59,7 +59,7 @@ class GroupCreationTitleTests(APITestCase):
         """
         resp = self.client.post(
             self.URL,
-            {"member_ids": [self.sam.id, self.jordan.id]},
+            {"members": [self.sam.id, self.jordan.id]},
             format="json",
         )
         conversation = Conversation.objects.get(uuid=resp.json()["uuid"])
@@ -91,7 +91,7 @@ class CreationResponseOrderTests(APITestCase):
     def test_the_fresh_payload_matches_a_later_read(self):
         created = self.client.post(
             self.URL,
-            {"member_ids": [u.id for u in self.others], "title": "Product Launch"},
+            {"members": [u.id for u in self.others], "title": "Product Launch"},
             format="json",
         ).json()
 

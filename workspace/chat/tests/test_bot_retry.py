@@ -17,7 +17,7 @@ from workspace.chat.models import (
 User = get_user_model()
 
 
-@patch("workspace.chat.views.conversations._trigger_bot_response")
+@patch("workspace.chat.services.bot_replies.trigger_bot_response")
 class BotRetryTests(APITestCase):
     def setUp(self):
         self.alice = User.objects.create_user(username="alice", password="x")
@@ -43,21 +43,55 @@ class BotRetryTests(APITestCase):
     def retry(self):
         with self.captureOnCommitCallbacks(execute=True):
             return self.client.post(
-                reverse(
-                    "chat-bot-retry",
-                    kwargs={
-                        "conversation_id": self.conv.uuid,
-                        "message_id": self.failed.uuid,
-                    },
-                )
+                reverse("chat-message-retry", kwargs={"uuid": self.failed.uuid})
             )
 
     def test_the_retried_message_is_gone_and_the_bot_runs_again(self, trigger):
         resp = self.retry()
 
-        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(resp.content, b"")
         self.assertFalse(Message.objects.filter(pk=self.failed.pk).exists())
         trigger.assert_called_once()
+
+    def test_a_message_that_is_not_the_assistant_s_cannot_be_retried(self, trigger):
+        own = Message.objects.get(conversation=self.conv, author=self.alice)
+
+        resp = self.client.post(
+            reverse("chat-message-retry", kwargs={"uuid": own.uuid})
+        )
+
+        self.assertEqual(resp.status_code, 409)
+        self.assertEqual(list(resp.data), ["detail"])
+        self.assertTrue(Message.objects.filter(pk=own.pk).exists())
+        trigger.assert_not_called()
+
+    def test_without_a_message_of_the_caller_there_is_nothing_to_answer(self, trigger):
+        Message.objects.filter(conversation=self.conv, author=self.alice).delete()
+
+        resp = self.retry()
+
+        self.assertEqual(resp.status_code, 409)
+        self.assertTrue(Message.objects.filter(pk=self.failed.pk).exists())
+        trigger.assert_not_called()
+
+    def test_a_message_out_of_reach_answers_like_an_unknown_one(self, trigger):
+        import uuid
+
+        self.client.force_authenticate(
+            User.objects.create_user(username="eve", password="x")
+        )
+
+        def answer(message_uuid):
+            resp = self.client.post(
+                reverse("chat-message-retry", kwargs={"uuid": message_uuid})
+            )
+            return resp.status_code, resp.content
+
+        self.assertEqual(answer(self.failed.uuid), answer(uuid.uuid4()))
+        self.assertEqual(answer(self.failed.uuid)[0], 404)
+        self.assertTrue(Message.objects.filter(pk=self.failed.pk).exists())
+        trigger.assert_not_called()
 
     def test_its_attachment_blobs_are_discarded(self, trigger):
         attachment = MessageAttachment.objects.create(

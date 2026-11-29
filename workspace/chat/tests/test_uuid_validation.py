@@ -24,11 +24,20 @@ class MessagesPagingParamsTests(ChatTestMixin, APITestCase):
     def url(self):
         return f"/api/v1/chat/conversations/{self.group.pk}/messages"
 
-    def test_malformed_paging_params_answer_a_list(self):
+    def test_malformed_paging_params_are_refused_by_name(self):
         self.client.force_authenticate(self.creator)
-        resp = self.client.get(self.url(), {"limit": "abc", "offset": "-1"})
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertIsInstance(resp.data, list)
+        for param, value in (
+            ("limit", "abc"),
+            ("limit", "0"),
+            ("limit", "1001"),
+            ("offset", "-1"),
+            ("offset", "abc"),
+            ("count", "maybe"),
+        ):
+            with self.subTest(param=param, value=value):
+                resp = self.client.get(self.url(), {param: value})
+                self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(list(resp.data), [param])
 
 
 class MessagesUIMessageParamTests(ChatTestMixin, APITestCase):

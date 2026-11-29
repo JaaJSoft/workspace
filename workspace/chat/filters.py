@@ -4,6 +4,7 @@ from django import forms
 from django.db.models import Q
 from django_filters import rest_framework as filters
 
+from workspace.common.datetimes import local_date_range
 from workspace.common.filters import (
     BooleanFilter,
     KeyFilter,
@@ -54,7 +55,14 @@ class MessageFilter(filters.FilterSet):
     )
     author = MultiValueFilter(child=forms.IntegerField(), allow_me=True)
     author_username = KeyFilter(field_name="author__username")
-    created = filters.DateFromToRangeFilter(field_name="created_at")
+    # Two filters rather than a range: a day that cannot be read is refused
+    # under the parameter that held it.
+    created_after = filters.DateFilter(
+        method="from_day", help_text="Sent that day or later, in the caller's timezone."
+    )
+    created_before = filters.DateFilter(
+        method="to_day", help_text="Sent that day or earlier, in the caller's timezone."
+    )
     has_attachments = BooleanFilter(
         field_name="attachments", lookup_expr="isnull", exclude=True, distinct=True
     )
@@ -87,6 +95,14 @@ class MessageFilter(filters.FilterSet):
     class Meta:
         model = Message
         fields = []
+
+    def from_day(self, queryset, name, day):
+        start, _end = local_date_range(day, day)
+        return queryset.filter(created_at__gte=start)
+
+    def to_day(self, queryset, name, day):
+        _start, end = local_date_range(day, day)
+        return queryset.filter(created_at__lt=end)
 
     def search(self, queryset, name, value):
         value = value.strip()

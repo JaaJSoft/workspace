@@ -29,7 +29,8 @@ class CallDiagnosticSignalTests(TestCase):
             {"lane": "to_callee", "signal": signal, "run_id": "run-123"},
             format="json",
         )
-        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(resp.content, b"")
 
         # Echo lands in the sender's own mailbox...
         events = drain_events(self.user.id)
@@ -55,7 +56,7 @@ class CallDiagnosticSignalTests(TestCase):
             {"lane": "to_callee", "signal": signal, "run_id": "run-xyz"},
             format="json",
         )
-        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_code, 204)
 
         provider = ChatSSEProvider(self.user, None)
         events = provider.poll(None)
@@ -73,6 +74,7 @@ class CallDiagnosticSignalTests(TestCase):
             format="json",
         )
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.data), ["lane"])
         self.assertEqual(drain_events(self.user.id), [])
 
     def test_invalid_signal_type_rejected(self):
@@ -83,6 +85,7 @@ class CallDiagnosticSignalTests(TestCase):
             format="json",
         )
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.data), ["signal"])
 
     def test_missing_run_id_rejected(self):
         self.client.force_authenticate(self.user)
@@ -92,6 +95,7 @@ class CallDiagnosticSignalTests(TestCase):
             format="json",
         )
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.data), ["run_id"])
 
     def tearDown(self):
         from django.core.cache import cache

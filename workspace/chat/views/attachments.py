@@ -5,7 +5,6 @@ from django.core.files.storage import default_storage
 from django.http import Http404
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import status
-from rest_framework.exceptions import ValidationError
 from rest_framework.generics import ListAPIView, RetrieveAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -167,7 +166,11 @@ class AttachmentSaveToFilesView(APIView):
     )
     def post(self, request, uuid):
         from workspace.files.models import File
-        from workspace.files.queries import accessible_files_q, can_create_in
+        from workspace.files.queries import (
+            accessible_files_q,
+            annotate_for_serializer,
+            can_create_in,
+        )
         from workspace.files.serializers import FileSerializer
         from workspace.files.services import tree
 
@@ -185,7 +188,7 @@ class AttachmentSaveToFilesView(APIView):
             ).first()
             # A folder the user may not write into answers like a missing one.
             if parent is None or not can_create_in(request.user, parent):
-                raise ValidationError({"folder": [unknown(folder).detail[0]]})
+                raise unknown(folder, "folder")
 
         # Only the opening of the source blob is guarded: a vanished blob is
         # the attachment missing. A storage failure while writing the copy
@@ -211,8 +214,13 @@ class AttachmentSaveToFilesView(APIView):
                 # here - carry the source's over.
                 viewer=attachment.viewer,
                 acting_user=request.user,
+                # Saved twice, or over a file of that name: both are kept.
+                keep_both=True,
             )
+        saved = annotate_for_serializer(
+            File.objects.filter(pk=file_obj.pk), request.user
+        ).get()
         return Response(
-            FileSerializer(file_obj, context={"request": request}).data,
+            FileSerializer(saved, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
         )

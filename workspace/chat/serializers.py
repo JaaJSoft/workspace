@@ -40,12 +40,14 @@ UNREAD_COUNTS_SCHEMA = {
 }
 
 
-def unknown(value):
-    """Refuse *value* in the words an identifier naming nothing gets."""
+def unknown(value, field=None):
+    """The refusal of *value* in the words an identifier naming nothing gets:
+    one out of the caller's reach reads like one that does not exist. A view
+    names the *field* of the body it came in."""
     message = serializers.PrimaryKeyRelatedField.default_error_messages[
         "does_not_exist"
-    ]
-    return serializers.ValidationError(message.format(pk_value=value))
+    ].format(pk_value=value)
+    return serializers.ValidationError(message if field is None else {field: [message]})
 
 
 class ConversationMemberSerializer(ApiModelSerializer):

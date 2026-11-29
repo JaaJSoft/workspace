@@ -2,7 +2,6 @@ from django.conf import settings
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
-from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -84,7 +83,7 @@ class CallSignalView(ConversationMixin, APIView):
         body.is_valid(raise_exception=True)
         recipient = body.validated_data["recipient"]
         if not is_active_member(recipient, conversation_uuid):
-            raise ValidationError({"recipient": [unknown(recipient).detail[0]]})
+            raise unknown(recipient, "recipient")
         # A signal belongs to a call: its envelope carries the session, which
         # the page filters on. Without a call there is nothing to signal.
         session = calls.get_active_call(conversation_uuid)

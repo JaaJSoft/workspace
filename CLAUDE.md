@@ -376,7 +376,7 @@ An invalid value answers 400 naming the parameter: a bad integer, UUID, date, en
 - The identifier is `uuid`; `id` is the integer of a user or a group.
 - A relation is a small object on read (identifier plus what displaying it takes: name, color, avatar) and its identifier on write, under the same field name.
 - A resource always carries the same keys: `null`, `[]` or `""` for an empty one, never a missing key.
-- A write names a field the way the read returns it. Booleans are `is_x` or `has_x`.
+- A write names a field the way the read returns it. Booleans are `is_x` or `has_x`. One saying what the caller may do to the resource is `can_x` (`can_clear`, `can_manage`): it changes from one reader to the next, where `is_x` describes the resource itself.
 - An instant is UTC with `Z`. A calendar day (a due date, an all-day event) is a date alone.
 - An enum value is a lowercase snake_case singular string, the same on read, on write and as a filter. Never an integer or a translated label.
 - A link to another endpoint is a path without host in a field ending in `_url`. A bare `url` is the resource's page in the web app.

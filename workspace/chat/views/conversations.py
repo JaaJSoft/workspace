@@ -86,7 +86,7 @@ def _people(request, ids, field):
     for user_id in ids:
         user = users.get(user_id)
         if user is None or not can_add_users(request.user, [user]):
-            raise ValidationError({field: [unknown(user_id).detail[0]]})
+            raise unknown(user_id, field)
     return [users[user_id] for user_id in dict.fromkeys(ids)]
 
 
@@ -144,7 +144,7 @@ class ConversationListView(CacheControlMixin, ListCreateAPIView):
         }
         for group_id in ids:
             if group_id not in groups:
-                raise ValidationError({"groups": [unknown(group_id).detail[0]]})
+                raise unknown(group_id, "groups")
         # In the order asked: a blank title falls back on the first group's name.
         ordered = [groups[group_id] for group_id in dict.fromkeys(ids)]
         return create_group_conversation(self.request.user, ordered, title)
@@ -270,7 +270,7 @@ class MemberListView(ConversationMixin, ListCreateAPIView):
         body.is_valid(raise_exception=True)
         user = body.validated_data["user"]
         if not can_add_users(request.user, [user]):
-            raise ValidationError({"user": [unknown(user.pk).detail[0]]})
+            raise unknown(user.pk, "user")
         if not can_join_group([user]):
             raise ValidationError({"user": [BOTS_ONLY_IN_DIRECT_CONVERSATIONS]})
         member, added = add_member(conversation, user)

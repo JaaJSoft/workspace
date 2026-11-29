@@ -100,9 +100,7 @@ class MessageListView(CacheControlMixin, ConversationMixin, ListCreateAPIView):
                 deleted_at__isnull=True,
             ).first()
             if reply_to is None:
-                raise ValidationError(
-                    {"reply_to": [unknown(data["reply_to"]).detail[0]]}
-                )
+                raise unknown(data["reply_to"], "reply_to")
         try:
             message = send_message(
                 Conversation.objects.get(pk=self.conversation_uuid),

@@ -240,7 +240,7 @@
           name: m.name,
           type: m.type,
           isImage: !!m.is_image,
-          src: ATTACHMENT_URL + m.uuid,
+          src: `${ATTACHMENT_URL}${m.uuid}/content`,
         }));
         const files = attachmentsData?.files || [];
         attachmentsAnchor.replaceWith(this._attachmentsFragment({

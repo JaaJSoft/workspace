@@ -92,20 +92,27 @@ window.chatPanelsMixin = function chatPanelsMixin() {
         this.conversationMedia = [];
         this.conversationMediaTotal = 0;
       }
-      const offset = append ? this.conversationMedia.length : 0;
+      const params = new URLSearchParams({
+        offset: append ? this.conversationMedia.length : 0,
+        limit: 24,
+        count: 'true',
+      });
+      // The panel's "all" is the list unfiltered.
+      const type = { images: 'media', files: 'file' }[this.mediaFilter];
+      if (type) params.set('type', type);
       try {
         const resp = await fetch(
-          `/api/v1/chat/conversations/${conversationId}/media?type=${this.mediaFilter}&offset=${offset}&limit=24`,
+          `/api/v1/chat/conversations/${conversationId}/attachments?${params}`,
           { credentials: 'same-origin' },
         );
         if (resp.ok) {
-          const data = await resp.json();
+          const page = await resp.json();
           if (append) {
-            this.conversationMedia.push(...data.results);
+            this.conversationMedia.push(...page);
           } else {
-            this.conversationMedia = data.results;
+            this.conversationMedia = page;
           }
-          this.conversationMediaTotal = data.total;
+          this.conversationMediaTotal = Number(resp.headers.get('X-Total-Count')) || 0;
         }
       } catch (e) {
         console.error('Failed to load conversation media', e);
@@ -175,6 +182,16 @@ window.chatPanelsMixin = function chatPanelsMixin() {
       this.searchMessages();
     },
 
+    // The first and last day the date filter asks for, in the reader's
+    // timezone; either may be empty.
+    _searchDays() {
+      const range = this.searchFilterDateRange;
+      if (range === 'custom') return [this.searchFilterDateFrom, this.searchFilterDateTo];
+      const daysBack = { today: 0, '7d': 7, '30d': 30 }[range];
+      if (daysBack === undefined) return ['', ''];
+      return [window.userTzDayKey(new Date(Date.now() - daysBack * 86400000)), ''];
+    },
+
     async searchMessages() {
       const q = (this.searchQuery || '').trim();
       const filtersActive = this.hasActiveSearchFilters();
@@ -186,26 +203,22 @@ window.chatPanelsMixin = function chatPanelsMixin() {
 
       this.searchLoading = true;
       try {
-        const params = new URLSearchParams();
+        // The search is the message list, filtered: what was deleted is left out.
+        const params = new URLSearchParams({ deleted: 'false', limit: 50 });
         if (q.length >= 2) params.set('q', q);
         if (this.searchFilterAuthor) params.set('author', this.searchFilterAuthor);
-        if (this.searchFilterDateRange && this.searchFilterDateRange !== 'custom') {
-          params.set('date_range', this.searchFilterDateRange);
-        }
-        if (this.searchFilterDateRange === 'custom') {
-          if (this.searchFilterDateFrom) params.set('date_from', this.searchFilterDateFrom);
-          if (this.searchFilterDateTo) params.set('date_to', this.searchFilterDateTo);
-        }
-        if (this.searchFilterHasFiles) params.set('has_files', 'true');
-        if (this.searchFilterHasImages) params.set('has_images', 'true');
+        const [after, before] = this._searchDays();
+        if (after) params.set('created_after', after);
+        if (before) params.set('created_before', before);
+        if (this.searchFilterHasFiles) params.set('has_attachments', 'true');
+        if (this.searchFilterHasImages) params.set('attachment_type', 'media');
 
         const resp = await fetch(
-          `/api/v1/chat/conversations/${this.activeConversation.uuid}/messages/search?${params}`,
+          `/api/v1/chat/conversations/${this.activeConversation.uuid}/messages?${params}`,
           { credentials: 'same-origin' }
         );
         if (resp.ok) {
-          const data = await resp.json();
-          this.searchResults = data.results || [];
+          this.searchResults = await resp.json();
           this.searchHighlight = -1;
         }
       } catch (e) {

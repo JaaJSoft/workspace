@@ -18,7 +18,7 @@
 
   <audio
     x-ref="audio"
-    src="/api/v1/chat/attachments/{{ att.uuid }}"
+    src="{% url 'chat-attachment-content' att.uuid %}"
     preload="metadata"
     @loadedmetadata="onMetadata()"
     @timeupdate="currentTime = $refs.audio.currentTime"
@@ -85,7 +85,7 @@
     <span class="truncate text-xs font-medium flex-1 min-w-0">{{ att.original_name }}</span>
     <span class="text-[0.65rem] opacity-60 shrink-0">{{ att.size|filesizeformat }}</span>
     <a
-      href="/api/v1/chat/attachments/{{ att.uuid }}"
+      href="{% url 'chat-attachment-download' att.uuid %}"
       download="{{ att.original_name }}"
       class="btn btn-ghost btn-xs btn-square shrink-0"
       title="{% translate 'Download' %}"

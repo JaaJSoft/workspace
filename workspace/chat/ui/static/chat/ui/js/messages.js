@@ -434,12 +434,12 @@ window.chatMessagesMixin = function chatMessagesMixin() {
         if (files.length > 0) {
           const formData = new FormData();
           formData.append('body', body);
-          if (replyToUuid) formData.append('reply_to_uuid', replyToUuid);
+          if (replyToUuid) formData.append('reply_to', replyToUuid);
           for (const f of files) {
-            formData.append('files', f);
+            formData.append('file', f);
           }
           for (const wf of wsFiles) {
-            formData.append('file_uuids', wf.uuid);
+            formData.append('files', wf.uuid);
           }
           resp = await fetch(
             `/api/v1/chat/conversations/${this.activeConversation.uuid}/messages`,
@@ -452,8 +452,8 @@ window.chatMessagesMixin = function chatMessagesMixin() {
           );
         } else {
           const payload = { body };
-          if (replyToUuid) payload.reply_to_uuid = replyToUuid;
-          if (wsFiles.length > 0) payload.file_uuids = wsFiles.map(f => f.uuid);
+          if (replyToUuid) payload.reply_to = replyToUuid;
+          if (wsFiles.length > 0) payload.files = wsFiles.map(f => f.uuid);
           resp = await fetch(
             `/api/v1/chat/conversations/${this.activeConversation.uuid}/messages`,
             {
@@ -533,9 +533,9 @@ window.chatMessagesMixin = function chatMessagesMixin() {
 
       const formData = new FormData();
       formData.append('body', '');
-      formData.append('files', file);
+      formData.append('file', file);
       formData.append('duration', String(duration));
-      if (replyToUuid) formData.append('reply_to_uuid', replyToUuid);
+      if (replyToUuid) formData.append('reply_to', replyToUuid);
 
       try {
         const resp = await fetch(
@@ -734,7 +734,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
 
       try {
         const resp = await fetch(
-          `/api/v1/chat/conversations/${this.activeConversation.uuid}/messages/${this.editingMessageUuid}`,
+          `/api/v1/chat/messages/${this.editingMessageUuid}`,
           {
             method: 'PATCH',
             headers: {
@@ -788,7 +788,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
 
       try {
         const resp = await fetch(
-          `/api/v1/chat/conversations/${this.activeConversation.uuid}/messages/${msgUuid}`,
+          `/api/v1/chat/messages/${msgUuid}`,
           {
             method: 'DELETE',
             headers: { 'X-CSRFToken': getCSRFToken() },
@@ -816,18 +816,23 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     },
 
     // ── Reactions ──────────────────────────────────────────
+    // Whether the reader already put *emoji* on the message: its chip says so.
+    _hasOwnReaction(messageId, emoji) {
+      return Array.from(document.querySelectorAll('[data-reaction-of]')).some(
+        chip => chip.dataset.reactionOf === messageId
+          && chip.dataset.emoji === emoji && chip.dataset.mine === 'true',
+      );
+    },
+
+    // Puts the reaction, or takes it off when the reader already had it.
     async toggleReaction(messageId, emoji) {
       try {
         const resp = await fetch(
-          `/api/v1/chat/messages/${messageId}/reactions`,
+          `/api/v1/chat/messages/${messageId}/reactions/${encodeURIComponent(emoji)}`,
           {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-CSRFToken': getCSRFToken(),
-            },
+            method: this._hasOwnReaction(messageId, emoji) ? 'DELETE' : 'PUT',
+            headers: { 'X-CSRFToken': getCSRFToken() },
             credentials: 'same-origin',
-            body: JSON.stringify({ emoji }),
           }
         );
 
@@ -869,11 +874,15 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     // ── Message pinning ──────────────────────────────────────
     async loadPinnedMessages(conversationId) {
       try {
-        const resp = await fetch(`/api/v1/chat/conversations/${conversationId}/pinned-messages`, {
-          credentials: 'same-origin',
-        });
+        const resp = await fetch(
+          `/api/v1/chat/conversations/${conversationId}/messages?pinned=true&limit=1000`,
+          { credentials: 'same-origin' },
+        );
         if (resp.ok) {
-          this.pinnedMessages = await resp.json();
+          // The last one pinned first, whatever the age of the messages.
+          this.pinnedMessages = (await resp.json()).sort(
+            (a, b) => b.pinned_at.localeCompare(a.pinned_at),
+          );
         }
       } catch (e) {
         console.error('Failed to load pinned messages', e);
@@ -884,7 +893,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
       if (!this.activeConversation) return;
       try {
         const resp = await fetch(`/api/v1/chat/messages/${messageId}/pin`, {
-          method: 'POST',
+          method: 'PUT',
           headers: { 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
         });
@@ -906,7 +915,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
           headers: { 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
         });
-        if (resp.ok || resp.status === 204) {
+        if (resp.ok) {
           await this.loadPinnedMessages(this.activeConversation.uuid);
           await this._refreshCurrentMessages();
           this._notifyPeerSurface();

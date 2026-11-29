@@ -139,7 +139,7 @@ test('promptSaveAttachmentToFiles posts the chosen folder', async () => {
   await comp.promptSaveAttachmentToFiles('/api/v1/chat/attachments/a1/save-to-files');
   assert.equal(fetchCalls.length, 1);
   assert.equal(fetchCalls[0].url, '/api/v1/chat/attachments/a1/save-to-files');
-  assert.equal(fetchCalls[0].opts.body, '{"folder_id":"folder-1"}');
+  assert.equal(fetchCalls[0].opts.body, '{"folder":"folder-1"}');
   assert.ok(dialogCalls.some((c) => c.kind === 'message'));
 });
 

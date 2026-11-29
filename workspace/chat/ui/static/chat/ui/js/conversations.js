@@ -76,12 +76,22 @@ window.chatConversationsMixin = function chatConversationsMixin() {
     conversationSearch: '',
 
     // ── List loading ─────────────────────────────────────────
+    // The list is paged: every page is read, so the sidebar holds them all.
     async loadConversations() {
+      const PAGE = 200;
       try {
-        const resp = await fetch('/api/v1/chat/conversations', { credentials: 'same-origin' });
-        if (resp.ok) {
-          this.conversations = await resp.json();
+        const loaded = [];
+        for (;;) {
+          const resp = await fetch(
+            `/api/v1/chat/conversations?limit=${PAGE}&offset=${loaded.length}`,
+            { credentials: 'same-origin' },
+          );
+          if (!resp.ok) return;
+          const page = await resp.json();
+          loaded.push(...page);
+          if (resp.headers.get('X-Has-More') !== 'true' || page.length === 0) break;
         }
+        this.conversations = loaded;
       } catch (e) {
         console.error('Failed to load conversations', e);
       }
@@ -464,10 +474,10 @@ window.chatConversationsMixin = function chatConversationsMixin() {
 
       let payload;
       if (fromGroups) {
-        payload = { group_ids: this.selectedGroups.map(g => g.id) };
+        payload = { groups: this.selectedGroups.map(g => g.id) };
         if (this.newConvTitle.trim()) payload.title = this.newConvTitle.trim();
       } else {
-        payload = { member_ids: this.selectedUsers.map(u => u.id) };
+        payload = { members: this.selectedUsers.map(u => u.id) };
         if (this.selectedUsers.length >= 2 && this.newConvTitle.trim()) {
           payload.title = this.newConvTitle.trim();
         }
@@ -488,7 +498,10 @@ window.chatConversationsMixin = function chatConversationsMixin() {
           const conv = await resp.json();
           this.$refs.newConvDialog.close();
 
-          this.conversations.unshift(conv);
+          // A direct message that already existed comes back as it is.
+          if (!this.conversations.find(c => c.uuid === conv.uuid)) {
+            this.conversations.unshift(conv);
+          }
           this.refreshConversationList();
           await this.selectConversation(conv);
         }
@@ -507,7 +520,7 @@ window.chatConversationsMixin = function chatConversationsMixin() {
             'X-CSRFToken': getCSRFToken(),
           },
           credentials: 'same-origin',
-          body: JSON.stringify({ member_ids: [userId] }),
+          body: JSON.stringify({ members: [userId] }),
         });
         if (resp.ok) {
           const conv = await resp.json();
@@ -558,8 +571,14 @@ window.chatConversationsMixin = function chatConversationsMixin() {
     },
 
     // ── Notification level ───────────────────────────────────
+    // The level is the reader's own: it sits on their membership.
+    ownMembership(conv) {
+      const members = (conv || this.activeConversation)?.members || [];
+      return members.find(m => m.user.id === this.currentUserId) || null;
+    },
+
     notificationLevel(conv) {
-      return (conv || this.activeConversation)?.notification_level || 'all';
+      return this.ownMembership(conv)?.notification_level || 'all';
     },
 
     notificationLevelLabel(conv) {
@@ -568,26 +587,30 @@ window.chatConversationsMixin = function chatConversationsMixin() {
 
     async setNotificationLevel(level) {
       const conv = this.activeConversation;
-      if (!conv) return;
-      const previous = conv.notification_level;
+      const own = this.ownMembership(conv);
+      if (!conv || !own) return;
+      const previous = own.notification_level;
       // Optimistic: the dropdown closes on click, so a round trip before the
       // icon updates reads as a dead button.
-      conv.notification_level = level;
+      own.notification_level = level;
       try {
-        const resp = await fetch(`/api/v1/chat/conversations/${conv.uuid}/notification-level`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRFToken': getCSRFToken(),
+        const resp = await fetch(
+          `/api/v1/chat/conversations/${conv.uuid}/members/${this.currentUserId}`,
+          {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRFToken': getCSRFToken(),
+            },
+            credentials: 'same-origin',
+            body: JSON.stringify({ notification_level: level }),
           },
-          credentials: 'same-origin',
-          body: JSON.stringify({ level }),
-        });
+        );
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const listed = this.conversations.find(c => c.uuid === conv.uuid);
+        const listed = this.ownMembership(this.conversations.find(c => c.uuid === conv.uuid));
         if (listed) listed.notification_level = level;
       } catch (e) {
-        conv.notification_level = previous;
+        own.notification_level = previous;
         console.error('Failed to set notification level', e);
         window.AppAlert.error(gettext('Could not change the notification level'));
       }
@@ -597,11 +620,11 @@ window.chatConversationsMixin = function chatConversationsMixin() {
     async pinConversation(uuid) {
       try {
         const resp = await fetch(`/api/v1/chat/conversations/${uuid}/pin`, {
-          method: 'POST',
+          method: 'PUT',
           headers: { 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
         });
-        if (resp.ok || resp.status === 201) {
+        if (resp.ok) {
           const conv = this.conversations.find(c => c.uuid === uuid);
           if (conv) conv.is_pinned = true;
           this.refreshConversationList();
@@ -618,7 +641,7 @@ window.chatConversationsMixin = function chatConversationsMixin() {
           headers: { 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
         });
-        if (resp.ok || resp.status === 204) {
+        if (resp.ok) {
           const conv = this.conversations.find(c => c.uuid === uuid);
           if (conv) conv.is_pinned = false;
           this.refreshConversationList();
@@ -671,14 +694,14 @@ window.chatConversationsMixin = function chatConversationsMixin() {
       order.splice(newTgtIdx, 0, srcUuid);
 
       try {
-        await fetch('/api/v1/chat/conversations/pin-reorder', {
+        await fetch('/api/v1/chat/conversations/reorder', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'X-CSRFToken': getCSRFToken(),
           },
           credentials: 'same-origin',
-          body: JSON.stringify({ order }),
+          body: JSON.stringify({ uuids: order }),
         });
         this.refreshConversationList();
       } catch (e) {

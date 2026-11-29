@@ -157,7 +157,7 @@ window.conversationAvatarInitials = function conversationAvatarInitials(initials
       const img = document.createElement('img');
       const bust = (this.getAttribute('bust') || '').trim();
       const query = bust === '' ? '' : `?t=${encodeURIComponent(bust)}`;
-      img.src = `/api/v1/chat/conversations/${encodeURIComponent(uuid)}/avatar/image${query}`;
+      img.src = `/api/v1/chat/conversations/${encodeURIComponent(uuid)}/avatar${query}`;
       img.alt = this.getAttribute('name') || '';
       img.loading = 'lazy';
       img.decoding = 'async';

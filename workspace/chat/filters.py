@@ -69,6 +69,12 @@ class MessageFilter(filters.FilterSet):
     pinned = BooleanFilter(
         field_name="pinned_in", lookup_expr="isnull", exclude=True, distinct=True
     )
+    deleted = BooleanFilter(
+        field_name="deleted_at",
+        lookup_expr="isnull",
+        exclude=True,
+        help_text="`false` leaves out what is left of the deleted messages.",
+    )
     thread_root = MultiValueFilter(
         child=forms.UUIDField(),
         allow_none=True,

@@ -32,7 +32,9 @@ class TaskFilter(filters.FilterSet):
 class MemoryFilter(filters.FilterSet):
     q = TextSearchFilter(fields=("key", "content"))
     bot = MultiValueFilter(
-        child=forms.IntegerField(), help_text="The assistants whose memories to read."
+        child=forms.IntegerField(),
+        allow_me=True,
+        help_text="The assistants whose memories to read.",
     )
     bot_username = KeyFilter(field_name="bot__username")
 

@@ -322,6 +322,7 @@ class TaskCreationTests(MailFixtureMixin, APITestCase):
         self.assertFalse(AITask.objects.exists())
 
     def test_a_row_of_someone_else_is_refused_like_one_that_does_not_exist(self):
+        # A refusal quotes the id it was sent, the one part that may differ.
         def refusal(field, value, **body):
             resp = self.client.post(TASKS, {**body, field: str(value)}, format="json")
             return resp.status_code, resp.content.replace(str(value).encode(), b"<id>")
@@ -729,6 +730,11 @@ class MemoryListFilterTests(APITestCase):
         ):
             with self.subTest(params=params):
                 self.assertEqual(self._keys(**params), expected)
+
+    def test_the_word_me_is_taken_like_on_every_filter_on_a_user(self):
+        # Nobody is their own assistant: alone it matches nothing.
+        self.assertEqual(self._keys(bot="me"), [])
+        self.assertEqual(self._keys(bot=f"me,{self.other_bot.pk}"), ["city"])
 
     def test_the_list_is_paged(self):
         resp = self.client.get("/api/v1/ai/memories", {"limit": 2})

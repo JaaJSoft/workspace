@@ -1,10 +1,15 @@
 """A remote entry is recognised by its id, not by where it is: a rename, a move
 or an edit on the remote between two runs never ends up as a second copy."""
 
+from unittest.mock import patch
+
 from django.core.files.base import ContentFile
+from django.test import override_settings
 
 from workspace.files.models import File, FileFavorite, FileTag
-from workspace.files.services import tree
+from workspace.files.services import quota, tree
+from workspace.files.services.locking import LockConflict
+from workspace.imports.importers import files as files_importer
 from workspace.imports.models import ImportJobItem
 from workspace.imports.providers.base import RemoteEntry
 
@@ -337,6 +342,23 @@ class RecordedBeforeIdsTests(RemoteIdentityTestCase):
         self.assertEqual(self.provider.last_source.opened, ["/Docs/report.pdf"])
         self.assertEqual(len(self._nodes("report.pdf")), 1)
 
+    def test_an_entry_without_an_id_at_a_path_an_id_took_over_is_new(self):
+        """The server gave no file id for this one, so its id is its path: the
+        row recorded under that path no longer speaks for it."""
+        self._run(self._job())
+        report = self._node("report.pdf")
+
+        self.provider.tree["/Docs"][0] = _file("12", "/Docs/report-final.pdf")
+        self.provider.tree["/Docs"].append(
+            _file("/Docs/report.pdf", "/Docs/report.pdf", etag="other")
+        )
+        self.provider.contents = {"/Docs/report.pdf": b"another file"}
+        self._run(self._job())
+
+        self.assertEqual(self._node("report-final.pdf").uuid, report.uuid)
+        self.assertEqual(self._content(report), b"content of report.pdf")
+        self.assertEqual(self._content(self._node("report.pdf")), b"another file")
+
     def test_favorites_and_tags_still_land_on_the_imported_files(self):
         self.provider.favorites = ["12", "10"]
         self.provider.tags = [("1", "Work", ["11"])]
@@ -357,4 +379,95 @@ class RecordedBeforeIdsTests(RemoteIdentityTestCase):
                 )
             ),
             [("readme.txt", "Work")],
+        )
+
+
+class FollowingRetriesTests(RemoteIdentityTestCase):
+    """A move the import could not make is made on a later run."""
+
+    def test_a_rename_refused_for_a_lock_is_made_on_the_next_run(self):
+        self._run(self._job())
+        report = self._node("report.pdf")
+        self.provider.tree["/Docs"][0] = _file("12", "/Docs/report-final.pdf")
+
+        with patch.object(tree, "rename", side_effect=LockConflict("locked")):
+            self._run(self._job())
+        self.assertEqual(self._node("report.pdf").uuid, report.uuid)
+
+        self._run(self._job())
+        self.assertEqual(self._node("report-final.pdf").uuid, report.uuid)
+
+    def test_a_rename_refused_after_the_move_leaves_the_file_readable(self):
+        """Moving and renaming are two steps: when the second fails, the file
+        is where the first put it, its bytes with it, and the next run
+        finishes the job."""
+        self._run(self._job())
+        report = self._node("report.pdf")
+        root = self._node("Nextcloud import")
+        self.provider.tree["/"].append(_file("12", "/final.pdf"))
+        self.provider.tree["/Docs"] = [_folder("13", "/Docs/Archive")]
+
+        with patch.object(tree, "rename", side_effect=OSError("disk")):
+            self._run(self._job())
+        report.refresh_from_db()
+        self.assertEqual((report.parent_id, report.name), (root.uuid, "report.pdf"))
+        self.assertEqual(self._content(report), b"content of report.pdf")
+
+        self._run(self._job())
+        self.assertEqual(self._node("final.pdf").uuid, report.uuid)
+        self.assertEqual(self._content(report), b"content of report.pdf")
+
+    def test_a_rename_the_user_makes_during_a_download_is_kept(self):
+        self._run(self._job())
+        report = self._node("report.pdf")
+        self.provider.tree["/Docs"][0] = _file("12", "/Docs/final.pdf", etag="e2")
+        real_update = files_importer.update_content
+
+        def user_renames_meanwhile(*args, **kwargs):
+            tree.rename(
+                File.objects.get(pk=report.pk), "mine.pdf", acting_user=self.user
+            )
+            return real_update(*args, **kwargs)
+
+        with patch.object(
+            files_importer, "update_content", side_effect=user_renames_meanwhile
+        ):
+            self._run(self._job())
+
+        self.assertEqual(self._node("mine.pdf").uuid, report.uuid)
+        self.assertEqual(self._nodes("final.pdf"), [])
+
+
+class QuotaOfANewVersionTests(RemoteIdentityTestCase):
+    def test_a_new_version_counts_only_what_it_adds(self):
+        self.provider.tree["/Docs"][0] = _file("12", "/Docs/report.pdf", size=1000)
+        self.provider.contents = {"/Docs/report.pdf": b"x" * 1000}
+        self._run(self._job())
+
+        self.provider.tree["/Docs"][0] = _file(
+            "12", "/Docs/report.pdf", etag="e2", size=1010
+        )
+        self.provider.contents = {"/Docs/report.pdf": b"y" * 1010}
+        used = quota.personal_usage(self.user)
+        with override_settings(STORAGE_QUOTA_BYTES=used + 100):
+            job = self._job()
+            self._run(job)
+
+        self.assertEqual(job.stats["files"].get("updated"), 1, job.stats)
+        self.assertEqual(self._content(self._node("report.pdf")), b"y" * 1010)
+
+
+class MetadataByPathTests(RemoteIdentityTestCase):
+    def test_a_favorite_read_by_path_lands_on_a_file_recorded_by_id(self):
+        """A metadata answer missing the file id names the entry by path."""
+        self.provider.favorites = ["/Docs/report.pdf"]
+        self._run(self._job())
+
+        self.assertEqual(
+            list(
+                FileFavorite.objects.filter(owner=self.user).values_list(
+                    "file__name", flat=True
+                )
+            ),
+            ["report.pdf"],
         )

@@ -199,16 +199,17 @@ class ImportContext:
         the id - the rows written before the provider handed out ids that
         survive a rename. Such a row answers until an id takes over its
         target: then the path is somebody else's, should another entry turn
-        up there.
+        up there - an entry without an id of its own included.
         """
         entry = self._known.get(remote_id)
-        if entry is not None or not path or path == remote_id:
-            return entry
-        entry = self._known.get(path)
+        if entry is None and path and path != remote_id:
+            entry = self._known.get(path)
+            if entry is not None and not entry.keyed_by_path:
+                return None
         if (
-            entry is None
-            or not entry.keyed_by_path
-            or entry.target_uuid in self._claimed
+            entry is not None
+            and entry.keyed_by_path
+            and entry.target_uuid in self._claimed
         ):
             return None
         return entry

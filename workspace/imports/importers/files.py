@@ -14,6 +14,7 @@ from django.conf import settings
 from django.core.exceptions import SuspiciousFileOperation, ValidationError
 from django.core.files.base import File as DjangoFile
 from django.db import DataError, IntegrityError, transaction
+from django.db.models import Q
 from django.template.defaultfilters import filesizeformat
 from django.urls import reverse
 from django.utils.translation import gettext as _
@@ -285,7 +286,7 @@ class FilesImporter(Importer):
                         if self._same_version(ctx, entry):
                             unchanged += 1
                         else:
-                            total_bytes += entry.size or 0
+                            total_bytes += self._incoming_bytes(ctx, entry)
             except ProviderError as exc:
                 raise JobFailed(
                     _("Could not list '%(path)s': %(error)s")
@@ -565,6 +566,18 @@ class FilesImporter(Importer):
             and record.fingerprint == entry.fingerprint
         )
 
+    def _incoming_bytes(self, ctx, entry):
+        """What fetching the entry adds to the quota: all of it for a new file,
+        only the growth for a new version, which replaces the file an earlier
+        run made."""
+        size = entry.size or 0
+        local = self._imported_node(
+            ctx, ctx.imported(entry.id, entry.path), File.NodeType.FILE
+        )
+        if local is None:
+            return size
+        return max(size - (local.size or 0), 0)
+
     def _imported_node(self, ctx, record, node_type):
         """The local node an earlier run produced for the entry, if it is still
         there and still the same kind of node."""
@@ -607,10 +620,12 @@ class FilesImporter(Importer):
         recorded where it is now, under the id it has now.
 
         The move and its record commit together: a move the record missed
-        would read, on the next run, as one the user made.
+        would read, on the next run, as one the user made. A move that could
+        not be made keeps the remote path it was made for, so the next run
+        tries again.
         """
         with transaction.atomic():
-            left_at = self._follow(ctx, record, node, parent, entry)
+            left_at, settled = self._follow(ctx, record, node, parent, entry)
             ctx.report_item(
                 entry.id,
                 ImportJobItem.Status.DONE,
@@ -618,7 +633,7 @@ class FilesImporter(Importer):
                 # A folder is never an entry already imported: it is walked
                 # again on every run.
                 fingerprint="" if entry.is_dir else entry.fingerprint,
-                remote_path=entry.path,
+                remote_path=entry.path if settled else record.path,
                 target_parent=left_at[0],
                 target_name=left_at[1],
             )
@@ -627,33 +642,45 @@ class FilesImporter(Importer):
         """Put *node* where the remote has the entry now, if the remote moved or
         renamed it and the user has not moved or renamed the local copy since.
 
-        Returns where the import leaves the node, ``(parent uuid, name)``: what
-        the next run compares the node with to tell the user's moves from its
-        own. A node the user moved keeps the location the import last gave
-        it, so it is never taken back.
+        Returns where the import leaves the node, ``(parent uuid, name)`` -
+        what the next run compares the node with to tell the user's moves from
+        its own - and whether the node is where it should be. A node the user
+        moved keeps the location the import last gave it, so it is never
+        taken back.
         """
+        # As stored now: the user may have moved it while the bytes came in.
+        node.refresh_from_db(fields=["parent", "name"])
         here = (node.parent_id, node.name)
         left_at = _left_at(record, node)
         if here != left_at:
-            return left_at
+            return left_at, True
         if record.path == entry.path:
-            return here
-        name = canonical_name(safe_local_name(entry.name))
-        if (node.parent_id, node.name) != (parent.pk if parent else None, name):
-            self._relocate(ctx, node, parent, name, entry)
-        return (node.parent_id, node.name)
+            return here, True
+        wanted = (
+            parent.pk if parent else None,
+            canonical_name(safe_local_name(entry.name)),
+        )
+        if here != wanted:
+            self._relocate(ctx, node, parent, wanted[1], entry)
+        here = (node.parent_id, node.name)
+        return here, here == wanted
 
     def _relocate(self, ctx, node, parent, name, entry):
         """Move and rename *node* to *name* under *parent*, or leave it where it
         is when the destination cannot take it - a name taken by another node
-        there, a folder moved into itself."""
+        there, a folder moved into itself.
+
+        The move and the rename are two steps, each consistent on its own: a
+        rename refused after the move leaves the node, bytes and row alike,
+        in its new folder, for the next run to rename.
+        """
         owner = ctx.owner
         moves = node.parent_id != (parent.pk if parent else None)
         renames = node.name != name
         if find_node_conflict(owner, parent, name, exclude_pk=node.pk) is not None:
             return
-        # Two steps, each needing its own name free: moving first keeps the
-        # old name in the new folder, renaming first the new name in the old.
+        # Each step needs its own name free: moving first keeps the old name
+        # in the new folder, renaming first the new name in the old.
         move_first = not (
             moves
             and renames
@@ -666,20 +693,18 @@ class FilesImporter(Importer):
         try:
             if moves:
                 tree.validate_move_target(node, parent, owner)
-            with transaction.atomic():
-                if moves and move_first:
-                    tree.move(node, parent, acting_user=owner)
-                if renames:
-                    tree.rename(node, name, acting_user=owner)
-                if moves and not move_first:
-                    tree.move(node, parent, acting_user=owner)
+            if moves and move_first:
+                tree.move(node, parent, acting_user=owner)
+            if renames:
+                tree.rename(node, name, acting_user=owner)
+            if moves and not move_first:
+                tree.move(node, parent, acting_user=owner)
         except (
             QuotaExceeded,
             LockConflict,
             tree.MovedMeanwhile,
             *_STORAGE_ERRORS,
         ) as exc:
-            # The local copy stays where it was; the content is still checked.
             node.refresh_from_db(fields=["parent", "name"])
             logger.info(
                 "Import left %s in place: %s", scrub(entry.path[:200]), scrub(str(exc))
@@ -862,19 +887,26 @@ class FilesImporter(Importer):
         the retention purge dropped, or whose local file was deleted, is left
         alone rather than guessed at from its path.
         """
-        found = dict(
+        remote_ids = set(remote_ids)
+        rows = (
             ImportJobItem.objects.filter(
+                Q(remote_id__in=remote_ids) | Q(remote_path__in=remote_ids),
                 job__connection_id=ctx.connection.pk,
                 kind=self.kind,
                 status=ImportJobItem.Status.DONE,
-                remote_id__in=set(remote_ids),
             )
             .exclude(target_uuid=None)
             # Two imports of the same remote entry: the newest local copy
             # is the one the user is looking at.
             .order_by("created_at")
-            .values_list("remote_id", "target_uuid")
+            .values_list("remote_id", "remote_path", "target_uuid")
         )
+        found = {}
+        for remote_id, remote_path, target in rows:
+            # A server that could not give an entry's id names it by path.
+            for key in (remote_id, remote_path):
+                if key in remote_ids:
+                    found[key] = target
         alive = self.live_targets(ctx.owner, set(found.values()))
         return {rid: target for rid, target in found.items() if target in alive}
 

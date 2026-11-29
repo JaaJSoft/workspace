@@ -88,6 +88,27 @@ class BuildKeyTests(TestCase):
             _build_key("MyView", request2, per_user=True),
         )
 
+    def _key(self, query_string):
+        request = factory.get(f"/api/v1/test?{query_string}")
+        request.user = self.user
+        return _build_key("MyView", request, per_user=True)
+
+    def test_every_value_of_a_repeated_param_is_in_the_key(self):
+        key = self._key
+        self.assertNotEqual(key("type=a&type=b"), key("type=b"))
+
+    def test_the_order_of_a_repeated_param_is_in_the_key(self):
+        # A field reading one value takes the last: the two are two requests.
+        self.assertNotEqual(
+            self._key("limit=1&limit=10"), self._key("limit=10&limit=1")
+        )
+        self.assertEqual(self._key("q=a&limit=1"), self._key("limit=1&q=a"))
+
+    def test_a_value_holding_a_separator_is_not_two_params(self):
+        self.assertNotEqual(
+            self._key("q=a%26type%3Db&type=c"), self._key("q=a&type=b&type=c")
+        )
+
     def test_anonymous_user_no_user_segment(self):
         from django.contrib.auth.models import AnonymousUser
 

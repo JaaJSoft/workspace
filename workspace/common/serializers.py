@@ -7,10 +7,12 @@ from django.db import models
 from django.utils import timezone
 from django.utils.translation import gettext as _
 from drf_spectacular.extensions import OpenApiSerializerFieldExtension
-from drf_spectacular.plumbing import build_basic_type
+from drf_spectacular.plumbing import build_array_type, build_basic_type
 from drf_spectacular.types import OpenApiTypes
 from rest_framework import serializers
+from rest_framework.fields import empty
 
+from .filters import ME
 from .services.image import SOURCE_TYPES
 
 
@@ -95,6 +97,51 @@ class SummaryFieldSchema(OpenApiSerializerFieldExtension):
         key = self.target.queryset.model._meta.pk
         is_uuid = isinstance(key, models.UUIDField)
         return build_basic_type(OpenApiTypes.UUID if is_uuid else OpenApiTypes.INT)
+
+
+class ValuesField(serializers.Field):
+    """A query parameter taking several values, repeated (``type=a&type=b``)
+    or separated by commas (``type=a,b``): what ``MultiValueFilter`` reads
+    for a ``FilterSet``, for a view whose list is no queryset. *child* reads
+    each value; an empty parameter is no value at all.
+    """
+
+    def __init__(self, *, child, **kwargs):
+        self.child = child
+        super().__init__(**kwargs)
+
+    def get_value(self, dictionary):
+        if self.field_name not in dictionary:
+            return empty
+        if hasattr(dictionary, "getlist"):
+            return dictionary.getlist(self.field_name)
+        return dictionary[self.field_name]
+
+    def to_internal_value(self, data):
+        chunks = data if isinstance(data, list | tuple) else [data]
+        parts = (part.strip() for chunk in chunks for part in str(chunk).split(","))
+        return [self.child.run_validation(part) for part in parts if part]
+
+    def to_representation(self, value):
+        return [self.child.to_representation(item) for item in value]
+
+
+class ValuesFieldSchema(OpenApiSerializerFieldExtension):
+    target_class = ValuesField
+
+    def map_serializer_field(self, auto_schema, direction):
+        return build_array_type(
+            auto_schema._map_serializer_field(self.target.child, direction)
+        )
+
+
+class CallerOrIdField(serializers.IntegerField):
+    """A query parameter naming one user: an id, or ``me`` for the caller."""
+
+    def to_internal_value(self, data):
+        if data == ME:
+            return self.context["request"].user.pk
+        return super().to_internal_value(data)
 
 
 # ``{"uuids": [...]}``: the rows a request is about, each named once. Capped

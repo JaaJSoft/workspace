@@ -36,6 +36,7 @@ For global (non-user-specific) view caching::
 
 import hashlib
 from functools import wraps
+from urllib.parse import urlencode
 
 from django.core.cache import cache
 from rest_framework.response import Response
@@ -46,9 +47,15 @@ def _build_key(prefix, request, per_user):
     if per_user and hasattr(request, "user") and request.user.is_authenticated:
         parts.append(f"u:{request.user.pk}")
     raw_params = getattr(request, "query_params", None) or getattr(request, "GET", {})
-    params = raw_params.dict() if hasattr(raw_params, "dict") else dict(raw_params)
+    # Every value of a repeated parameter, in the order sent: ``type=a&type=b``
+    # is not ``type=b``, and a field reading one value takes the last.
+    if hasattr(raw_params, "lists"):
+        params = [(k, v) for k, values in sorted(raw_params.lists()) for v in values]
+    else:
+        params = sorted(dict(raw_params).items())
     if params:
-        raw = "&".join(f"{k}={v}" for k, v in sorted(params.items()))
+        # Encoded, or a value holding ``&`` would read as two parameters.
+        raw = urlencode(params)
         parts.append(f"q:{hashlib.md5(raw.encode()).hexdigest()[:10]}")
     return ":".join(parts)
 

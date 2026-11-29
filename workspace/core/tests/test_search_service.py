@@ -5,14 +5,17 @@ these helpers, so the visibility filter is pinned here rather than once per
 caller.
 """
 
-from dataclasses import asdict
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 
 from workspace.core.module_registry import CommandInfo, ModuleInfo, SearchScope
-from workspace.core.services.search import search_commands, search_modules
+from workspace.core.services.search import (
+    list_commands,
+    search_modules,
+    search_types,
+)
 
 User = get_user_model()
 
@@ -58,7 +61,7 @@ class SearchModulesTests(TestCase):
         search_modules("  alpha  ", self.user, limit=4)
 
         mock_registry.search.assert_called_once_with(
-            "alpha", self.user, 4, scope=SearchScope.ALL
+            "alpha", self.user, 4, scope=SearchScope.ALL, types=None
         )
 
     @patch("workspace.core.services.search.registry")
@@ -68,8 +71,29 @@ class SearchModulesTests(TestCase):
         search_modules("alpha", self.user, scope=SearchScope.MINE)
 
         mock_registry.search.assert_called_once_with(
-            "alpha", self.user, 10, scope=SearchScope.MINE
+            "alpha", self.user, 10, scope=SearchScope.MINE, types=None
         )
+
+    @patch("workspace.core.services.search.registry")
+    def test_the_kinds_asked_for_are_forwarded_to_the_registry(self, mock_registry):
+        mock_registry.search.return_value = []
+
+        search_modules("alpha", self.user, types=["files", "notes"])
+
+        mock_registry.search.assert_called_once_with(
+            "alpha", self.user, 10, scope=SearchScope.ALL, types=["files", "notes"]
+        )
+
+    @override_settings(PREVIEW_VISIBILITY="none")
+    def test_the_kinds_of_a_hidden_module_are_not_among_the_ones_to_ask_for(self):
+        from workspace.core.module_registry import registry
+
+        kinds = search_types(self.user)
+
+        self.assertIn("files", kinds)
+        for provider in registry.search_providers():
+            hidden = registry.get(provider.module_slug).preview
+            self.assertEqual(provider.slug in kinds, not hidden, provider.slug)
 
     @override_settings(PREVIEW_VISIBILITY="none")
     @patch("workspace.core.services.module_visibility.registry")
@@ -107,32 +131,32 @@ class SearchCommandsTests(TestCase):
         cls.user = User.objects.create_user(username="bob", password="pass")
 
     @patch("workspace.core.services.search.registry")
-    def test_short_query_never_reaches_the_registry(self, mock_registry):
-        self.assertEqual(search_commands("a", self.user), [])
+    def test_without_a_query_every_command_is_listed(self, mock_registry):
+        mock_registry.get_active_commands.return_value = [_command("files")]
+
+        commands = list_commands(self.user, "  ")
+
+        self.assertEqual([c.module_slug for c in commands], ["files"])
         mock_registry.search_commands.assert_not_called()
 
     @override_settings(PREVIEW_VISIBILITY="none")
     @patch("workspace.core.services.module_visibility.registry")
     @patch("workspace.core.services.search.registry")
-    def test_commands_are_serialized_and_filtered(
+    def test_commands_of_a_hidden_module_are_left_out(
         self, mock_registry, mock_visibility_registry
     ):
         mock_registry.search_commands.return_value = [
             _command("files"),
             _command("lab"),
         ]
-        mock_registry.command_payload.side_effect = lambda cmd: (
-            asdict(cmd) | {"color": "indigo"}
-        )
         mock_visibility_registry.get.side_effect = lambda slug: _module(
             slug, preview=slug == "lab"
         )
 
-        commands = search_commands("fil", self.user)
+        commands = list_commands(self.user, "fil")
 
-        self.assertEqual(len(commands), 1)
-        self.assertEqual(commands[0]["module_slug"], "files")
-        self.assertEqual(commands[0]["url"], "/files")
+        mock_registry.search_commands.assert_called_once_with("fil")
+        self.assertEqual([c.url for c in commands], ["/files"])
 
 
 def _hit(uuid, provider_slug, module_slug=None):

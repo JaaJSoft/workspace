@@ -42,13 +42,24 @@ def _drop_refined(hits: list[dict]) -> list[dict]:
     return [hit for hit in hits if not is_superseded(hit)]
 
 
+def search_types(user) -> list[str]:
+    """The kinds of result a search can answer *user* with: the slugs of the
+    providers whose module they can see."""
+    return [
+        provider.slug
+        for provider in registry.search_providers()
+        if is_module_slug_visible(user, provider.module_slug)
+    ]
+
+
 def search_modules(
-    query, user, limit=DEFAULT_LIMIT, scope=SearchScope.ALL
+    query, user, limit=DEFAULT_LIMIT, scope=SearchScope.ALL, types=None
 ) -> list[dict]:
     """Provider hits for *query*, restricted to modules *user* can see.
 
     *scope* narrows the providers that support it (``SearchScope.MINE``
     drops what the user reaches through someone else); the others ignore it.
+    *types* keeps the hits of those providers only.
 
     *limit* is per provider, so the returned list holds up to
     ``limit * <number of registered providers>`` entries - fewer once
@@ -64,16 +75,15 @@ def search_modules(
         return []
     visible = [
         hit
-        for hit in registry.search(query, user, limit, scope=scope)
+        for hit in registry.search(query, user, limit, scope=scope, types=types)
         if is_module_slug_visible(user, hit["module_slug"])
     ]
     return _drop_refined(visible)
 
 
-def search_commands(query, user) -> list[dict]:
-    """Command palette entries matching *query*, filtered the same way."""
+def list_commands(user, query="") -> list:
+    """The palette's commands *user* can run: every one in palette order, or
+    with *query* the matches on a name then the matches on a keyword."""
     query = (query or "").strip()
-    if len(query) < MIN_QUERY_LENGTH:
-        return []
-    commands = filter_visible_commands(user, registry.search_commands(query))
-    return [registry.command_payload(cmd) for cmd in commands]
+    found = registry.search_commands(query) if query else registry.get_active_commands()
+    return filter_visible_commands(user, found)

@@ -380,28 +380,36 @@ class UnifiedSearchVisibilityTests(TestCase):
         cache.clear()
 
     @override_settings(PREVIEW_VISIBILITY="none")
+    @patch("workspace.core.serializers.registry")
     @patch("workspace.core.services.module_visibility.registry")
     @patch("workspace.core.services.search.registry")
     def test_hidden_module_results_and_commands_filtered(
-        self, mock_registry, mock_visibility_registry
+        self, mock_registry, mock_visibility_registry, mock_serializer_registry
     ):
-        mock_registry.refinements.return_value = {}
-        mock_registry.search.return_value = [
-            {
-                "uuid": "u1",
-                "provider_slug": "files",
-                "module_slug": "files",
-                "name": "doc",
-            },
-            {
-                "uuid": "u2",
-                "provider_slug": "lab",
-                "module_slug": "lab",
-                "name": "secret",
-            },
-        ]
+        def hit(uuid, slug, name):
+            return {
+                "uuid": uuid,
+                "provider_slug": slug,
+                "module_slug": slug,
+                "name": name,
+                "url": f"/{slug}/{uuid}",
+                "type_icon": "file",
+                "matched_value": name,
+                "match_type": "name",
+                "date": None,
+                "tags": [],
+            }
+
         from workspace.core.module_registry import CommandInfo
 
+        def modules(slug):
+            return _module(slug, preview=slug == "lab")
+
+        mock_registry.refinements.return_value = {}
+        mock_registry.search.return_value = [
+            hit("u1", "files", "doc"),
+            hit("u2", "lab", "secret"),
+        ]
         mock_registry.search_commands.return_value = [
             CommandInfo(
                 name="Lab",
@@ -412,17 +420,15 @@ class UnifiedSearchVisibilityTests(TestCase):
                 module_slug="lab",
             ),
         ]
-        mock_visibility_registry.get.side_effect = lambda slug: _module(
-            slug, preview=slug == "lab"
-        )
+        mock_visibility_registry.get.side_effect = modules
+        mock_serializer_registry.get.side_effect = modules
 
         resp = self.client.get("/api/v1/search?q=do")
         self.assertEqual(resp.status_code, 200)
-        body = resp.json()
-        result_slugs = {r["module_slug"] for r in body["results"]}
-        self.assertEqual(result_slugs, {"files"})
-        self.assertEqual(body["commands"], [])
-        self.assertEqual(body["count"], 1)
+        self.assertEqual([r["module"]["slug"] for r in resp.json()], ["files"])
+        commands = self.client.get("/api/v1/commands?q=la")
+        self.assertEqual(commands.status_code, 200)
+        self.assertEqual(commands.json(), [])
 
 
 # ── Cross-provider deduplication ────────────────────────────────

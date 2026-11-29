@@ -52,12 +52,12 @@ class ModuleNamesLanguageTests(TestCase):
 
     def test_modules_api_answers_each_reader_in_their_language(self):
         set_setting(self.user, "core", "language", "fr")
-        french = self.client.get("/api/v1/modules").json()["results"]
+        french = self.client.get("/api/v1/modules").json()
         self.assertIn("Calendrier", [module["name"] for module in french])
 
         reader = User.objects.create_user(username="dana", password="pass")
         self.client.force_login(reader)
-        english = self.client.get("/api/v1/modules").json()["results"]
+        english = self.client.get("/api/v1/modules").json()
         self.assertIn("Calendar", [module["name"] for module in english])
         self.assertNotIn("Calendrier", [module["name"] for module in english])
 

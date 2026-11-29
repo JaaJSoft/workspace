@@ -425,3 +425,20 @@ msgstr ""
 #: templates/core/partials/search/search_results.html
 msgid "Search everything"
 msgstr "Tout rechercher"
+
+#: serializers.py
+msgid "The window ends before it starts."
+msgstr "La fenêtre se termine avant de commencer."
+
+#: views/activity.py
+#, python-format
+msgid "The feed is read %(depth)s events deep at most."
+msgstr "Le fil se lit sur %(depth)s événements au plus."
+
+#: views/activity.py
+msgid "The activity feed cannot be counted."
+msgstr "Le fil d’activité ne peut pas être compté."
+
+#: views/csp_report.py
+msgid "The report is too large."
+msgstr "Le rapport est trop volumineux."

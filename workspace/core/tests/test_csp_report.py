@@ -202,6 +202,7 @@ class CspReportViewTests(TestCase):
         with self.assertNoLogs(LOGGER):
             response = self.post(csp_report(), content_type="text/plain")
         self.assertEqual(response.status_code, 415)
+        self.assertEqual(list(response.json()), ["detail"])
 
     def test_a_malformed_report_is_refused(self):
         for body in (
@@ -210,7 +211,9 @@ class CspReportViewTests(TestCase):
             json.dumps({"csp-report": []}),
         ):
             with self.subTest(body=body), self.assertNoLogs(LOGGER):
-                self.assertEqual(self.post(body).status_code, 400)
+                response = self.post(body)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(list(response.json()), ["detail"])
 
     def test_one_address_cannot_flood_the_log(self):
         with patch.dict(

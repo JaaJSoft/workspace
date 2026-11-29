@@ -174,8 +174,11 @@ window.notesJournalCalendarMixin = function notesJournalCalendarMixin(config) {
                 // A pick still waiting for its month would offer its day once
                 // folded, and a month still on its way would overwrite what
                 // changes meanwhile: drop both, unfolding loads the month again.
+                // Notes made while folded are not in the marks either, so no
+                // day counts as empty again until that month has answered.
                 this._calPickGen++;
                 this._calGen++;
+                this._calLoaded = null;
                 this.calLoading = false;
             } else if (this.calMonth) {
                 this.calLoadMonth();

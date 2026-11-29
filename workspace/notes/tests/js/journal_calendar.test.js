@@ -359,6 +359,28 @@ test('a month answering after the calendar folded and a note was deleted does no
   assert.equal(app.calDays().find((d) => d.key === '2026-11-03').hasNote, false);
 });
 
+test('after unfolding, a day waits for its month before it counts as empty', async () => {
+  const unfolded = held();
+  const uuid = '44444444-4444-4444-8444-444444444444';
+  const { app } = makeApp({ entryQueue: [jsonResponse([]), unfolded.promise] });
+  app.notes = [{ uuid, name: '2026-11-20.md', parent: JOURNAL }];
+  await app.calReset();
+
+  // Folded while a note of the 20th is created elsewhere, then unfolded.
+  app.calToggle();
+  app.calToggle();
+  const picking = app.calPick('2026-11-20');
+  await Promise.resolve();
+
+  assert.equal(app.calPending, null);
+
+  unfolded.answer([{ uuid, name: '2026-11-20.md', date: '2026-11-20' }]);
+  await picking;
+
+  assert.equal(app.calPending, null);
+  assert.deepEqual(app.selected, [uuid]);
+});
+
 test('a month answering after a delete does not bring the mark back', async () => {
   const stale = held();
   const { app, requests } = makeApp({

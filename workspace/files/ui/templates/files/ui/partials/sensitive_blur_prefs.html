@@ -13,7 +13,10 @@ separator from the rows above included.
     <div>
       <div class="flex items-center justify-between gap-2">
         <span class="text-sm">{% translate "Blur sensitive content" %}</span>
-        <span class="text-xs text-base-content/60" x-text="$store.sensitiveBlur.label()"></span>
+        <span
+          class="text-xs text-base-content/60"
+          x-text="$store.sensitiveBlur.label()"
+        ></span>
       </div>
       <input
         type="range"
@@ -28,7 +31,10 @@ separator from the rows above included.
         @change="$store.sensitiveBlur.commit($event.target.valueAsNumber)"
         data-testid="sensitive-blur-slider"
       />
-      <div class="flex justify-between text-xs text-base-content/50" aria-hidden="true">
+      <div
+        class="flex justify-between text-xs text-base-content/50"
+        aria-hidden="true"
+      >
         {% with first=sensitive_blur.choices|first last=sensitive_blur.choices|last %}
           <span>{{ first.label }}</span>
           <span>{{ last.label }}</span>

@@ -166,6 +166,12 @@ class ImportJobItem(models.Model):
     # ``target_name`` is empty when nothing was recorded.
     target_parent = models.UUIDField(null=True, blank=True)
     target_name = models.TextField(blank=True, default="")
+    # Where a step of a move the job is making is about to put the target,
+    # written before the step: a worker lost between the step and its record
+    # leaves the target there, and the next run knows who put it there.
+    # ``pending_name`` is empty when no step is under way.
+    pending_parent = models.UUIDField(null=True, blank=True)
+    pending_name = models.TextField(blank=True, default="")
     error = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 

@@ -627,7 +627,7 @@ class FilesImporter(Importer):
         so the next run tries again.
         """
 
-        def report(left_at, remote_path):
+        def report(left_at, remote_path, pending=(None, "")):
             ctx.report_item(
                 entry.id,
                 ImportJobItem.Status.DONE,
@@ -638,19 +638,21 @@ class FilesImporter(Importer):
                 remote_path=remote_path,
                 target_parent=left_at[0],
                 target_name=left_at[1],
+                pending_parent=pending[0],
+                pending_name=pending[1],
             )
 
+        def step_recorder(going_to):
+            # Written before the step, rewritten after it: the record always
+            # says where the import has the node, or is about to.
+            report((node.parent_id, node.name), record.path, going_to)
+
         left_at, settled = self._follow(
-            ctx,
-            record,
-            node,
-            parent,
-            entry,
-            after_step=lambda: report((node.parent_id, node.name), record.path),
+            ctx, record, node, parent, entry, step_recorder=step_recorder
         )
         report(left_at, entry.path if settled else record.path)
 
-    def _follow(self, ctx, record, node, parent, entry, *, after_step):
+    def _follow(self, ctx, record, node, parent, entry, *, step_recorder):
         """Put *node* where the remote has the entry now, if the remote moved or
         renamed it and the user has not moved or renamed the local copy since.
 
@@ -665,6 +667,9 @@ class FilesImporter(Importer):
         node.refresh_from_db(fields=["parent", "name"])
         here = (node.parent_id, node.name)
         left_at = _left_at(record, node)
+        if record.pending_name and here == (record.pending_parent, record.pending_name):
+            # A step the import announced and made, then lost the record of.
+            left_at = here
         if here != left_at:
             return left_at, True
         if record.path == entry.path:
@@ -674,22 +679,22 @@ class FilesImporter(Importer):
             canonical_name(safe_local_name(entry.name)),
         )
         if here != wanted:
-            self._relocate(ctx, node, parent, wanted[1], entry, after_step)
+            self._relocate(ctx, node, parent, wanted[1], entry, step_recorder)
         here = (node.parent_id, node.name)
         return here, here == wanted
 
-    def _relocate(self, ctx, node, parent, name, entry, after_step):
+    def _relocate(self, ctx, node, parent, name, entry, step_recorder):
         """Move and rename *node* to *name* under *parent*, or leave it where it
         is when the destination cannot take it - a name taken by another node
         there, a folder moved into itself.
 
-        The move and the rename are two steps, each committed on its own and
-        recorded through *after_step* as soon as it is: storage moves the
-        bytes as a step runs, so a transaction around both could take a row
-        back and leave its bytes behind, and a step left unrecorded would
-        read, on the next run, as a move the user made. That still happens to
-        a worker killed between a step and its record, and errs the safe way:
-        the node stays where the step put it and is no longer followed.
+        The move and the rename are two steps, each committed on its own:
+        storage moves the bytes as a step runs, so a transaction around both
+        could take a row back and leave its bytes behind. *step_recorder*
+        records where each step is taking the node before it runs, and where
+        it left it once it has, so the next run never takes a place the
+        import gave the node, even one it never got to record, for a move
+        the user made.
         """
         owner = ctx.owner
         moves = node.parent_id != (parent.pk if parent else None)
@@ -707,19 +712,33 @@ class FilesImporter(Importer):
             owner, node.parent, name, exclude_pk=node.pk
         ):
             return
+        parent_id = parent.pk if parent else None
         steps = []
         if moves and move_first:
-            steps.append(lambda: tree.move(node, parent, acting_user=owner))
+            steps.append(
+                (
+                    (parent_id, node.name),
+                    lambda: tree.move(node, parent, acting_user=owner),
+                )
+            )
         if renames:
-            steps.append(lambda: tree.rename(node, name, acting_user=owner))
+            steps.append(
+                (
+                    (parent_id if move_first else node.parent_id, name),
+                    lambda: tree.rename(node, name, acting_user=owner),
+                )
+            )
         if moves and not move_first:
-            steps.append(lambda: tree.move(node, parent, acting_user=owner))
+            steps.append(
+                ((parent_id, name), lambda: tree.move(node, parent, acting_user=owner))
+            )
         try:
             if moves:
                 tree.validate_move_target(node, parent, owner)
-            for step in steps:
+            for going_to, step in steps:
+                step_recorder(going_to)
                 step()
-                after_step()
+                step_recorder((None, ""))
         except (
             QuotaExceeded,
             LockConflict,

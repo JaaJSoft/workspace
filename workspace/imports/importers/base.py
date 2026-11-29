@@ -64,6 +64,8 @@ class ImportedEntry:
     remote_path: str = ""
     target_parent: uuid.UUID | None = None
     target_name: str = ""
+    pending_parent: uuid.UUID | None = None
+    pending_name: str = ""
 
     @property
     def path(self) -> str:
@@ -172,6 +174,8 @@ class ImportContext:
                 "remote_path",
                 "target_parent",
                 "target_name",
+                "pending_parent",
+                "pending_name",
             )
         )
         targets = {row[2] for row in rows}
@@ -225,6 +229,8 @@ class ImportContext:
         remote_path="",
         target_parent=None,
         target_name="",
+        pending_parent=None,
+        pending_name="",
     ):
         """Record what became of an entry. *remote_path* is only stored when
         it says more than the id."""
@@ -241,6 +247,8 @@ class ImportContext:
                 "remote_path": remote_path,
                 "target_parent": target_parent,
                 "target_name": target_name,
+                "pending_parent": pending_parent,
+                "pending_name": pending_name,
             },
         )
         if status == ImportJobItem.Status.DONE:
@@ -253,6 +261,8 @@ class ImportContext:
                     remote_path,
                     target_parent,
                     target_name,
+                    pending_parent,
+                    pending_name,
                 )
                 self._known[remote_id] = entry
                 if not entry.keyed_by_path:

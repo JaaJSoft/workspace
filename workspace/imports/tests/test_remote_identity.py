@@ -459,6 +459,31 @@ class FollowingRetriesTests(RemoteIdentityTestCase):
 
         self.assertEqual(self._node("final.pdf").uuid, report.uuid)
 
+    def test_a_step_whose_record_never_came_is_still_known_as_the_imports(self):
+        """A worker that dies right after a step, before recording it: the
+        place was announced before the step, so the next run still knows the
+        node is where the import put it, and keeps following it."""
+        self._run(self._job())
+        report = self._node("report.pdf")
+        self.provider.tree["/Docs"][0] = _file("12", "/Docs/final.pdf")
+        real_rename = tree.rename
+
+        def rename_then_die(*args, **kwargs):
+            real_rename(*args, **kwargs)
+            raise DatabaseError("worker lost")
+
+        with (
+            patch.object(tree, "rename", side_effect=rename_then_die),
+            self.assertRaises(DatabaseError),
+        ):
+            self._run(self._job())
+        self._run(self._job())
+        self.assertEqual(self._node("final.pdf").uuid, report.uuid)
+
+        self.provider.tree["/Docs"][0] = _file("12", "/Docs/final-v2.pdf")
+        self._run(self._job())
+        self.assertEqual(self._node("final-v2.pdf").uuid, report.uuid)
+
     def test_a_user_move_to_where_a_followed_move_would_stop_halfway_is_kept(self):
         """Moved to the folder the remote moved it to, under its old name: the
         user's doing, not an interrupted move of the import's own."""

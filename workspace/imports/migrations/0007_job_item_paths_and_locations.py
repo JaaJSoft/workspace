@@ -25,4 +25,14 @@ class Migration(migrations.Migration):
             name="target_parent",
             field=models.UUIDField(blank=True, null=True),
         ),
+        migrations.AddField(
+            model_name="importjobitem",
+            name="pending_name",
+            field=models.TextField(blank=True, default=""),
+        ),
+        migrations.AddField(
+            model_name="importjobitem",
+            name="pending_parent",
+            field=models.UUIDField(blank=True, null=True),
+        ),
     ]

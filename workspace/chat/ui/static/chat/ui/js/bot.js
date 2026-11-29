@@ -53,6 +53,21 @@ window.chatBotMixin = function chatBotMixin() {
       }
     },
 
+    // An assistant is shown under its full name, or its username without one.
+    botName(bot) {
+      return `${bot.first_name || ''} ${bot.last_name || ''}`.trim() || bot.username;
+    },
+
+    // The assistants the picker lists for what was typed in its filter.
+    filteredBots() {
+      const q = (this.botFilter || '').toLowerCase();
+      if (!q) return this.availableBots;
+      return this.availableBots.filter((bot) => (
+        this.botName(bot).toLowerCase().includes(q)
+        || (bot.description || '').toLowerCase().includes(q)
+      ));
+    },
+
     async startBotConversation(bot) {
       this.showBotPicker = false;
       try {
@@ -64,7 +79,7 @@ window.chatBotMixin = function chatBotMixin() {
           },
           credentials: 'same-origin',
           body: JSON.stringify({
-            member_ids: [bot.user_id],
+            member_ids: [bot.id],
           }),
         });
         if (!resp.ok) throw new Error('Failed to create conversation');
@@ -140,17 +155,17 @@ window.chatBotMixin = function chatBotMixin() {
       if (!conv || conv.kind === 'group') return false;
       if (conv.is_bot_conversation) return true;
       if (!conv.members) return false;
-      return conv.members.some(m => this.availableBots.some(b => b.user_id === m.user.id));
+      return conv.members.some(m => this.availableBots.some(b => b.id === m.user.id));
     },
 
     isBotMessage(msg) {
-      return this.availableBots.some(b => b.user_id === msg.author?.id);
+      return this.availableBots.some(b => b.id === msg.author?.id);
     },
 
     _getBotMember() {
       if (!this.activeConversation?.members) return null;
       return this.activeConversation.members.find(m =>
-        this.availableBots.some(b => b.user_id === m.user.id)
+        this.availableBots.some(b => b.id === m.user.id)
       );
     },
 
@@ -238,7 +253,7 @@ window.chatBotMixin = function chatBotMixin() {
       this.loadingBotMemories = true;
       this.botMemories = [];
       try {
-        const resp = await fetch(`/api/v1/ai/memories?bot_id=${botMember.user.id}`, {
+        const resp = await fetch(`/api/v1/ai/memories?bot=${botMember.user.id}&limit=1000`, {
           credentials: 'same-origin',
         });
         if (resp.ok) this.botMemories = await resp.json();

@@ -71,7 +71,7 @@ msgstr[2] "%(count)s événements extraits."
 msgid "Unknown action: %(action)s"
 msgstr "Action inconnue : %(action)s"
 
-#: tasks/mail.py views.py
+#: tasks/mail.py
 msgid "Mail message not found."
 msgstr "E-mail introuvable."
 
@@ -87,18 +87,14 @@ msgstr[0] "%(count)s e-mail classé"
 msgstr[1] "%(count)s d’e-mails classés"
 msgstr[2] "%(count)s e-mails classés"
 
-#: views.py
+#: services/task_requests.py views.py
 msgid "AI is not configured."
 msgstr "L’IA n’est pas configurée."
 
-#: views.py
+#: services/task_requests.py
 msgid "Mail AI features are disabled in your settings."
 msgstr "Les fonctions d’IA de la messagerie sont désactivées dans vos paramètres."
 
-#: views.py
+#: services/task_requests.py
 msgid "A classification task is already in progress. Try again later."
 msgstr "Un classement est déjà en cours. Réessayez plus tard."
-
-#: views.py
-msgid "Task not found."
-msgstr "Tâche introuvable."

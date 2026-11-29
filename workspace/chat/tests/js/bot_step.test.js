@@ -304,7 +304,7 @@ test('a human message does not clear an announced generation', async () => {
   // Only the bot's own message ends a generation.
   const { app } = buildAppWithConversations();
   Object.assign(app, {
-    availableBots: [{ user_id: 7 }],
+    availableBots: [{ id: 7 }],
     conversations: [],
     _bumpConversationUnread: () => {},
   });

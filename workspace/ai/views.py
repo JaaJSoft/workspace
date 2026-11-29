@@ -1,425 +1,157 @@
-import logging
-
-from django.utils.translation import gettext as _
-from drf_spectacular.utils import extend_schema
+from django.contrib.auth import get_user_model
+from django.utils.translation import gettext_lazy
+from drf_spectacular.utils import (
+    PolymorphicProxySerializer,
+    extend_schema,
+    extend_schema_view,
+)
 from rest_framework import status
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import APIException, PermissionDenied, Throttled
+from rest_framework.generics import (
+    ListAPIView,
+    ListCreateAPIView,
+    RetrieveAPIView,
+    RetrieveUpdateDestroyAPIView,
+)
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
-from .models import AITask, BotProfile, UserMemory
+from .filters import MemoryFilter, TaskFilter
+from .models import AITask, UserMemory
+from .queries import usable_bots, user_memories, user_tasks
 from .serializers import (
+    TASK_REQUESTS,
     AITaskSerializer,
-    BotProfileSerializer,
-    ClassifyRequestSerializer,
-    ComposeRequestSerializer,
-    EditorActionRequestSerializer,
-    ReplyRequestSerializer,
-    SummarizeRequestSerializer,
+    BotSerializer,
+    TaskRequestSerializer,
     UserMemorySerializer,
 )
+from .services import task_requests
 
-logger = logging.getLogger(__name__)
+
+class AIUnavailable(APIException):
+    """The server has no AI provider: nothing a request can change."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_detail = gettext_lazy("AI is not configured.")
+    default_code = "ai_unavailable"
 
 
-class BotListView(APIView):
-    """GET /api/v1/ai/bots - List available AI bots."""
+@extend_schema(tags=["AI"])
+@extend_schema_view(
+    get=extend_schema(summary="List the assistants the caller may talk to")
+)
+class BotListView(ListAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = get_user_model().objects.none()
+    serializer_class = BotSerializer
+    # The assistants of an instance, listed whole.
+    pagination_class = None
+
+    def get_queryset(self):
+        return usable_bots(self.request.user).order_by("username", "pk")
+
+
+class TaskRowsMixin:
+    """The tasks started for the caller."""
 
     permission_classes = [IsAuthenticated]
+    queryset = AITask.objects.none()
+    serializer_class = AITaskSerializer
+    lookup_field = "uuid"
 
-    @extend_schema(tags=["AI"], responses=BotProfileSerializer(many=True))
-    def get(self, request):
-        bots = BotProfile.accessible_by(request.user).select_related("user")
-        serializer = BotProfileSerializer(bots, many=True)
-        return Response(serializer.data)
+    def get_queryset(self):
+        return user_tasks(self.request.user).order_by("-created_at", "-uuid")
 
 
-class SummarizeView(APIView):
-    """POST /api/v1/ai/tasks/mail/summarize - Start email summarization."""
-
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(
-        tags=["AI"],
-        request=SummarizeRequestSerializer,
+@extend_schema(tags=["AI"])
+@extend_schema_view(
+    get=extend_schema(summary="List the caller's AI tasks, newest first"),
+    post=extend_schema(
+        summary="Start an AI task",
+        description=(
+            "`type` says what to do, and which other fields the body takes. "
+            "Answers 202 with the task, to read again until its status is "
+            "`completed` or `failed`. Refused with 503 on a server without "
+            "AI, 403 when the caller switched this use of AI off, and 429 "
+            "for a sorting of the mailbox asked again within five minutes."
+        ),
+        request=PolymorphicProxySerializer(
+            component_name="AITaskRequest",
+            serializers=[*TASK_REQUESTS.values()],
+            resource_type_field_name="type",
+        ),
         responses={202: AITaskSerializer},
-    )
-    def post(self, request):
-        from workspace.ai.client import is_ai_enabled
-
-        if not is_ai_enabled():
-            return Response(
-                {"detail": _("AI is not configured.")},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
-
-        from workspace.mail.services.ai_settings import is_mail_ai_feature_enabled
-
-        if not is_mail_ai_feature_enabled(request.user, "manual"):
-            return Response(
-                {"detail": _("Mail AI features are disabled in your settings.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        serializer = SummarizeRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        from workspace.mail.models import MailMessage
-
-        message_id = serializer.validated_data["message_id"]
-        if not MailMessage.objects.filter(
-            pk=message_id, account__owner=request.user
-        ).exists():
-            return Response(
-                {"detail": _("Mail message not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        from workspace.ai.services.dispatch import dispatch
-
-        ai_task = dispatch(
-            owner=request.user,
-            task_type=AITask.TaskType.SUMMARIZE,
-            input_data={"message_id": str(message_id)},
-        )
-
-        return Response(
-            AITaskSerializer(ai_task).data,
-            status=status.HTTP_202_ACCEPTED,
-        )
-
-
-class ComposeView(APIView):
-    """POST /api/v1/ai/tasks/mail/compose - Start email composition."""
-
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(
-        tags=["AI"],
-        request=ComposeRequestSerializer,
-        responses={202: AITaskSerializer},
-    )
-    def post(self, request):
-        from workspace.ai.client import is_ai_enabled
-
-        if not is_ai_enabled():
-            return Response(
-                {"detail": _("AI is not configured.")},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
-
-        from workspace.mail.services.ai_settings import is_mail_ai_feature_enabled
-
-        if not is_mail_ai_feature_enabled(request.user, "manual"):
-            return Response(
-                {"detail": _("Mail AI features are disabled in your settings.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        serializer = ComposeRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        input_data = {
-            "instructions": serializer.validated_data["instructions"],
-            "context": serializer.validated_data.get("context", ""),
-        }
-        if serializer.validated_data.get("account_id"):
-            input_data["account_id"] = str(serializer.validated_data["account_id"])
-
-        from workspace.ai.services.dispatch import dispatch
-
-        ai_task = dispatch(
-            owner=request.user,
-            task_type=AITask.TaskType.COMPOSE,
-            input_data=input_data,
-        )
-
-        return Response(
-            AITaskSerializer(ai_task).data,
-            status=status.HTTP_202_ACCEPTED,
-        )
-
-
-class ReplyView(APIView):
-    """POST /api/v1/ai/tasks/mail/reply - Generate an email reply."""
-
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(
-        tags=["AI"],
-        request=ReplyRequestSerializer,
-        responses={202: AITaskSerializer},
-    )
-    def post(self, request):
-        from workspace.ai.client import is_ai_enabled
-
-        if not is_ai_enabled():
-            return Response(
-                {"detail": _("AI is not configured.")},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
-
-        from workspace.mail.services.ai_settings import is_mail_ai_feature_enabled
-
-        if not is_mail_ai_feature_enabled(request.user, "manual"):
-            return Response(
-                {"detail": _("Mail AI features are disabled in your settings.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        serializer = ReplyRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        from workspace.mail.models import MailMessage
-
-        message_id = serializer.validated_data["message_id"]
-        if not MailMessage.objects.filter(
-            pk=message_id, account__owner=request.user
-        ).exists():
-            return Response(
-                {"detail": _("Mail message not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        from workspace.ai.services.dispatch import dispatch
-
-        ai_task = dispatch(
-            owner=request.user,
-            task_type=AITask.TaskType.REPLY,
-            input_data={
-                "message_id": str(message_id),
-                "instructions": serializer.validated_data["instructions"],
-            },
-        )
-
-        return Response(
-            AITaskSerializer(ai_task).data,
-            status=status.HTTP_202_ACCEPTED,
-        )
-
-
-class EditorActionView(APIView):
-    """POST /api/v1/ai/tasks/editor - Run an AI action on editor content."""
-
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(
-        tags=["AI"],
-        request=EditorActionRequestSerializer,
-        responses={202: AITaskSerializer},
-    )
-    def post(self, request):
-        from workspace.ai.client import is_ai_enabled
-
-        if not is_ai_enabled():
-            return Response(
-                {"detail": _("AI is not configured.")},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
-
-        serializer = EditorActionRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        data = serializer.validated_data
-        input_data = {
-            "action": data["action"],
-            "content": data["content"],
-            "language": data.get("language", ""),
-            "filename": data.get("filename", ""),
-        }
-        if data.get("instructions"):
-            input_data["instructions"] = data["instructions"]
-
-        from workspace.ai.services.dispatch import dispatch
-
-        ai_task = dispatch(
-            owner=request.user,
-            task_type=AITask.TaskType.EDITOR,
-            input_data=input_data,
-        )
-
-        return Response(
-            AITaskSerializer(ai_task).data,
-            status=status.HTTP_202_ACCEPTED,
-        )
-
-
-class ClassifyView(APIView):
-    """POST /api/v1/ai/tasks/mail/classify - Start batch email classification."""
-
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(
-        tags=["AI"],
-        request=ClassifyRequestSerializer,
-        responses={202: AITaskSerializer},
-    )
-    def post(self, request):
-        from datetime import timedelta
-
-        from django.utils import timezone
-
-        from workspace.ai.client import is_ai_enabled
-
-        if not is_ai_enabled():
-            return Response(
-                {"detail": _("AI is not configured.")},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
-
-        from workspace.mail.services.ai_settings import is_mail_ai_feature_enabled
-
-        if not is_mail_ai_feature_enabled(request.user, "classify"):
-            return Response(
-                {"detail": _("Mail AI features are disabled in your settings.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        serializer = ClassifyRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        from workspace.mail.models import MailFolder, MailMessage
-        from workspace.mail.queries import folder_group_ids, user_account_ids
-
-        account_ids = user_account_ids(request.user)
-        account_id = serializer.validated_data.get("account_id")
-        folder_id = serializer.validated_data.get("folder_id")
-
-        # Access control
-        if account_id:
-            if not account_ids.filter(pk=account_id).exists():
-                return Response(status=status.HTTP_404_NOT_FOUND)
-            account_ids = account_ids.filter(pk=account_id)
-
-        folder = None
-        if folder_id:
-            try:
-                folder = MailFolder.objects.get(
-                    uuid=folder_id, account_id__in=account_ids
-                )
-            except MailFolder.DoesNotExist:
-                return Response(status=status.HTTP_404_NOT_FOUND)
-
-        # Rate limit: 1 per user per 5 minutes
-        cutoff = timezone.now() - timedelta(minutes=5)
-        if AITask.objects.filter(
-            owner=request.user,
-            task_type=AITask.TaskType.CLASSIFY,
-            status__in=[
-                AITask.Status.PENDING,
-                AITask.Status.PROCESSING,
-                AITask.Status.COMPLETED,
-            ],
-            created_at__gte=cutoff,
-        ).exists():
-            return Response(
-                {
-                    "detail": _(
-                        "A classification task is already in progress. Try again later."
-                    )
-                },
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
-
-        # Collect unclassified inbox messages (no labels assigned yet)
-        qs = MailMessage.objects.filter(
-            account_id__in=account_ids,
-            deleted_at__isnull=True,
-        ).filter(
-            message_labels__isnull=True,
-        )
-        if folder:
-            qs = qs.filter(folder_id__in=folder_group_ids(folder))
-        else:
-            qs = qs.filter(folder__folder_type="inbox")
-
-        message_uuids = list(qs.values_list("uuid", flat=True)[:500])
-
-        from workspace.ai.services.dispatch import dispatch
-
-        ai_task = dispatch(
-            owner=request.user,
-            task_type=AITask.TaskType.CLASSIFY,
-            input_data={
-                "message_uuids": [str(u) for u in message_uuids],
-                # A user-triggered backfill is not news about the user's own
-                # action - see _notify_for_notifying_labels.
-                "suppress_notifications": True,
-            },
-        )
-
-        return Response(
-            AITaskSerializer(ai_task).data,
-            status=status.HTTP_202_ACCEPTED,
-        )
-
-
-class TaskDetailView(APIView):
-    """GET /api/v1/ai/tasks/<uuid> - Get task status and result."""
-
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(tags=["AI"], responses=AITaskSerializer)
-    def get(self, request, task_id):
+    ),
+)
+class TaskListView(TaskRowsMixin, ListCreateAPIView):
+    filterset_class = TaskFilter
+
+    def create(self, request, *args, **kwargs):
+        context = self.get_serializer_context()
         try:
-            ai_task = AITask.objects.get(pk=task_id, owner=request.user)
-        except AITask.DoesNotExist:
-            return Response(
-                {"detail": _("Task not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-        return Response(AITaskSerializer(ai_task).data)
+            # Asked first: without AI, no body is worth checking.
+            task_requests.check_allowed(request.user)
+            named = TaskRequestSerializer(data=request.data, context=context)
+            named.is_valid(raise_exception=True)
+            task_type = named.validated_data["type"]
+            task_requests.check_allowed(request.user, task_type)
+            body = TASK_REQUESTS[task_type](data=request.data, context=context)
+            body.is_valid(raise_exception=True)
+            fields = dict(body.validated_data)
+            fields.pop("type")
+            task = task_requests.start_task(request.user, task_type, **fields)
+        except task_requests.AIUnavailable as refusal:
+            raise AIUnavailable(refusal.args[0]) from None
+        except task_requests.FeatureDisabled as refusal:
+            raise PermissionDenied(refusal.args[0]) from None
+        except task_requests.TooSoon as refusal:
+            raise Throttled(detail=refusal.args[0]) from None
+        return Response(self.get_serializer(task).data, status=status.HTTP_202_ACCEPTED)
 
 
-class MemoryListView(APIView):
-    """GET /api/v1/ai/memories - List current user's memories."""
-
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(tags=["AI"], responses=UserMemorySerializer(many=True))
-    def get(self, request):
-        memories = UserMemory.objects.filter(user=request.user).select_related("bot")
-        bot_id = request.query_params.get("bot_id")
-        if bot_id:
-            try:
-                memories = memories.filter(bot_id=int(bot_id))
-            except ValueError:
-                return Response(
-                    {"bot_id": "Must be an integer."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-        serializer = UserMemorySerializer(memories, many=True)
-        return Response(serializer.data)
+@extend_schema(tags=["AI"])
+@extend_schema_view(get=extend_schema(summary="Get an AI task and its result"))
+class TaskDetailView(TaskRowsMixin, RetrieveAPIView):
+    pass
 
 
-class MemoryDetailView(APIView):
-    """PATCH/DELETE /api/v1/ai/memories/<uuid>"""
+class MemoryRowsMixin:
+    """What the assistants remember about the caller."""
 
     permission_classes = [IsAuthenticated]
+    queryset = UserMemory.objects.none()
+    serializer_class = UserMemorySerializer
+    lookup_field = "uuid"
 
-    def _get_memory(self, request, pk):
-        try:
-            return UserMemory.objects.get(pk=pk, user=request.user)
-        except UserMemory.DoesNotExist:
-            return None
+    def get_queryset(self):
+        return (
+            user_memories(self.request.user)
+            .select_related("bot")
+            .order_by("key", "uuid")
+        )
 
-    @extend_schema(
-        tags=["AI"], request=UserMemorySerializer, responses=UserMemorySerializer
-    )
-    def patch(self, request, pk):
-        memory = self._get_memory(request, pk)
-        if not memory:
-            raise NotFound
-        serializer = UserMemorySerializer(memory, data=request.data, partial=True)
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(serializer.data)
 
-    @extend_schema(tags=["AI"])
-    def delete(self, request, pk):
-        memory = self._get_memory(request, pk)
-        if not memory:
-            raise NotFound
-        memory.delete()
-        return Response(status=status.HTTP_204_NO_CONTENT)
+@extend_schema(tags=["AI"])
+@extend_schema_view(
+    get=extend_schema(summary="List what the assistants remember about the caller")
+)
+class MemoryListView(MemoryRowsMixin, ListAPIView):
+    filterset_class = MemoryFilter
+
+
+@extend_schema(tags=["AI"])
+@extend_schema_view(
+    get=extend_schema(summary="Get a memory"),
+    patch=extend_schema(summary="Correct a memory"),
+    delete=extend_schema(summary="Make an assistant forget a memory"),
+)
+class MemoryDetailView(MemoryRowsMixin, RetrieveUpdateDestroyAPIView):
+    http_method_names = ["get", "patch", "delete", "head", "options"]
+
+    def perform_update(self, serializer):
+        memory = serializer.instance
+        changed = serializer.validated_data
+        for name, value in changed.items():
+            setattr(memory, name, value)
+        memory.save(update_fields=[*changed, "updated_at"])

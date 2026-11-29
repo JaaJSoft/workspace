@@ -84,7 +84,7 @@ class BotCancelView(APIView):
 
         cancelled = AITask.objects.filter(
             task_type=AITask.TaskType.CHAT,
-            status__in=[AITask.Status.PENDING, AITask.Status.PROCESSING],
+            status__in=[AITask.Status.PENDING, AITask.Status.RUNNING],
             input_data__conversation_id=str(conversation_id),
         ).update(
             status=AITask.Status.FAILED,

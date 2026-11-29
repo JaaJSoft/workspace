@@ -133,7 +133,9 @@ const AppDialog = {
     });
   },
 
-  message({ title = gettext('Message'), message = gettext('Done.'), okLabel = gettext('OK'), icon = '', iconClass = '' } = {}) {
+  // `html` is shown in place of `message`: markup the server rendered and
+  // escaped, never text from a person or a model.
+  message({ title = gettext('Message'), message = gettext('Done.'), html = '', okLabel = gettext('OK'), icon = '', iconClass = '' } = {}) {
     return new Promise((resolve) => {
       const dialog = document.getElementById('app-dialog-message');
       const iconEl = document.getElementById('app-dialog-message-icon');
@@ -143,7 +145,10 @@ const AppDialog = {
 
       this._setIcon(iconEl, icon, iconClass);
       titleEl.textContent = title;
-      messageEl.textContent = message;
+      if (html) messageEl.innerHTML = html;
+      else messageEl.textContent = message;
+      // Rendered blocks carry their own spacing.
+      messageEl.classList.toggle('whitespace-pre-line', !html);
       okBtn.textContent = okLabel;
 
       const onClose = () => {

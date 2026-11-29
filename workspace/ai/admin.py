@@ -188,7 +188,7 @@ class AITaskAdmin(ModelAdmin):
         description="Status",
         label={
             AITask.Status.PENDING: "info",
-            AITask.Status.PROCESSING: "warning",
+            AITask.Status.RUNNING: "warning",
             AITask.Status.COMPLETED: "success",
             AITask.Status.FAILED: "danger",
         },

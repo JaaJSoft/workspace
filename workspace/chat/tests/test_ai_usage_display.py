@@ -63,7 +63,7 @@ class RenderAiUsageTagTests(TestCase):
         )
 
     def test_pending_task_is_not_shown(self):
-        self._task(status=AITask.Status.PROCESSING)
+        self._task(status=AITask.Status.RUNNING)
 
         self.assertIsNone(render_ai_usage(self.message)["usage"])
 

@@ -88,7 +88,9 @@ class SummaryFieldSchema(OpenApiSerializerFieldExtension):
     target_class = SummaryField
 
     def map_serializer_field(self, auto_schema, direction):
-        if direction == "response":
+        # A read-only one has no queryset, and is the small object in a
+        # request body too: the schema lists it there, marked read-only.
+        if direction == "response" or self.target.read_only:
             return auto_schema.resolve_serializer(self.target.summary, direction).ref
         key = self.target.queryset.model._meta.pk
         is_uuid = isinstance(key, models.UUIDField)

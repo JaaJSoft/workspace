@@ -1,6 +1,6 @@
 """AITask lifecycle: the transitions every worker goes through.
 
-A task moves PENDING -> PROCESSING -> COMPLETED or FAILED, and several actors
+A task moves PENDING -> RUNNING -> COMPLETED or FAILED, and several actors
 write those transitions at once: the worker running it, a duplicate Celery
 delivery of the same job, the user cancelling from the chat. Each transition
 is therefore a conditional ``UPDATE`` on the status it expects, and whoever
@@ -25,7 +25,7 @@ from workspace.users.services.settings import get_user_language
 
 logger = logging.getLogger(__name__)
 
-OPEN_STATUSES = (AITask.Status.PENDING, AITask.Status.PROCESSING)
+OPEN_STATUSES = (AITask.Status.PENDING, AITask.Status.RUNNING)
 
 # What a run records on its task besides the transition itself.
 OUTCOME_FIELDS = (
@@ -46,17 +46,17 @@ class TaskNotPending(Exception):
 
 
 def claim_task(ai_task):
-    """Move *ai_task* from PENDING to PROCESSING; False when it was not pending.
+    """Move *ai_task* from PENDING to RUNNING; False when it was not pending.
 
-    A redelivered job finds the row PROCESSING or already closed, and a cancel
+    A redelivered job finds the row RUNNING or already closed, and a cancel
     that landed while the job waited in the queue has closed it: neither may
     run the task again.
     """
     claimed = AITask.objects.filter(pk=ai_task.pk, status=AITask.Status.PENDING).update(
-        status=AITask.Status.PROCESSING
+        status=AITask.Status.RUNNING
     )
     if claimed:
-        ai_task.status = AITask.Status.PROCESSING
+        ai_task.status = AITask.Status.RUNNING
     return bool(claimed)
 
 
@@ -81,7 +81,7 @@ def close_task(ai_task, status, **values):
 
 @contextmanager
 def ai_task_lifecycle(task_id, *, log_label):
-    """Run an AITask through PROCESSING -> COMPLETED/FAILED.
+    """Run an AITask through RUNNING -> COMPLETED/FAILED.
 
     Yields the loaded AITask. The caller assigns ``result``, ``model_used``,
     ``prompt_tokens``, ``completion_tokens``, ``raw_messages`` etc. on the

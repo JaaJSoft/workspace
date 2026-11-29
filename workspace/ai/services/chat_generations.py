@@ -21,6 +21,6 @@ def active_chat_tasks():
     cutoff = timezone.now() - timedelta(seconds=settings.CELERY_TASK_TIME_LIMIT)
     return AITask.objects.filter(
         task_type=AITask.TaskType.CHAT,
-        status__in=[AITask.Status.PENDING, AITask.Status.PROCESSING],
+        status__in=[AITask.Status.PENDING, AITask.Status.RUNNING],
         created_at__gte=cutoff,
     )

@@ -241,7 +241,7 @@ def run_agent_goal_check(self, goal_id: str, claim_token: str):
     ai_task = AITask.objects.create(
         owner=bot_user,
         task_type=AITask.TaskType.AGENT,
-        status=AITask.Status.PROCESSING,
+        status=AITask.Status.RUNNING,
         input_data={
             "goal_id": goal_id,
             "conversation_id": str(conversation.pk),

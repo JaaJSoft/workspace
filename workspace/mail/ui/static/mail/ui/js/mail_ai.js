@@ -12,13 +12,13 @@ window.mailAiMixin = function mailAiMixin() {
       this.aiSummarizing = true;
       this.aiSummary = null;
       try {
-        const resp = await fetch('/api/v1/ai/tasks/mail/summarize', {
+        const resp = await fetch('/api/v1/ai/tasks', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'X-CSRFToken': getCSRFToken(),
           },
-          body: JSON.stringify({ message_id: message.uuid }),
+          body: JSON.stringify({ type: 'summarize', message: message.uuid }),
         });
         if (!resp.ok) {
           const err = await resp.json();
@@ -93,13 +93,17 @@ window.mailAiMixin = function mailAiMixin() {
       this.aiComposing = true;
 
       const isReply = this.compose.is_reply && this.compose.reply_message_id;
-      const endpoint = isReply ? '/api/v1/ai/tasks/mail/reply' : '/api/v1/ai/tasks/mail/compose';
       const body = isReply
-        ? { message_id: this.compose.reply_message_id, instructions: this.aiComposePrompt }
-        : { instructions: this.aiComposePrompt, context: this.compose.body, account_id: this.compose.account_id };
+        ? { type: 'reply', message: this.compose.reply_message_id, instructions: this.aiComposePrompt }
+        : {
+          type: 'compose',
+          instructions: this.aiComposePrompt,
+          context: this.compose.body,
+          account: this.compose.account_id || null,
+        };
 
       try {
-        const resp = await fetch(endpoint, {
+        const resp = await fetch('/api/v1/ai/tasks', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

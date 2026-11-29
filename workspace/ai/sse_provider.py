@@ -125,7 +125,7 @@ class AISSEProvider(SSEProvider):
     def get_initial_events(self):
         tasks = AITask.objects.filter(
             owner=self.user,
-            status__in=[AITask.Status.PENDING, AITask.Status.PROCESSING],
+            status__in=[AITask.Status.PENDING, AITask.Status.RUNNING],
         ).values("uuid", "task_type", "status")
 
         if not tasks:

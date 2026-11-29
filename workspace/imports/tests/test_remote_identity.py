@@ -436,6 +436,10 @@ class FollowingRetriesTests(RemoteIdentityTestCase):
         report.refresh_from_db()
         self.assertEqual((report.parent_id, report.name), (root.uuid, "report.pdf"))
         self.assertEqual(self._content(report), b"content of report.pdf")
+        # Halfway there, by the import's own hand: the next run finishes it.
+        self._run(self._job())
+        self.assertEqual(self._node("final.pdf").uuid, report.uuid)
+        self.assertEqual(self._content(report), b"content of report.pdf")
 
     def test_a_move_whose_record_was_lost_is_still_followed_later(self):
         """A node found exactly where the remote has it was put there by the

@@ -660,9 +660,14 @@ class FilesImporter(Importer):
             # Where the remote has it, whoever put it there - the import
             # itself, on a run that stopped before recording it, included.
             return here, True
+        # Moved but not renamed, or renamed but not moved: the two places a
+        # relocation of the import's own stops at when a run ends between
+        # its steps, before the record.
+        halfway = {(wanted[0], left_at[1]), (left_at[0], wanted[1])}
         if here != left_at:
-            return left_at, True
-        if record.path == entry.path:
+            if record.path == entry.path or here not in halfway:
+                return left_at, True
+        elif record.path == entry.path:
             return here, True
         self._relocate(ctx, node, parent, wanted[1], entry)
         here = (node.parent_id, node.name)

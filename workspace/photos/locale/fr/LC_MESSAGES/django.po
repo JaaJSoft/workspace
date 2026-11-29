@@ -1221,18 +1221,6 @@ msgid "Tag photos automatically"
 msgstr "Étiqueter les photos automatiquement"
 
 #: ui/templates/photos/ui/partials/preferences_content.html
-msgid "Blur sensitive photos"
-msgstr "Flouter les photos sensibles"
-
-#: ui/templates/photos/ui/partials/preferences_content.html
-msgid "Unblur on hover"
-msgstr "Retirer le flou au survol"
-
-#: ui/templates/photos/ui/partials/preferences_content.html
-msgid "Show in the viewer without asking"
-msgstr "Afficher dans la visionneuse sans demander"
-
-#: ui/templates/photos/ui/partials/preferences_content.html
 msgid "Show locations on a map"
 msgstr "Afficher les lieux sur une carte"
 

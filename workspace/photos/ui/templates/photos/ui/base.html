@@ -97,7 +97,6 @@
   {{ import_folder|json_script:"photos-import-folder-data" }}
   {{ library_extensions|json_script:"photos-library-extensions-data" }}
   {{ photos_prefs|json_script:"photos-prefs-data" }}
-  {{ sensitive_blur_choices|json_script:"photos-sensitive-blur-choices" }}
   {{ album_share_roles|json_script:"photos-album-share-roles" }}
   {{ hidden_folders|json_script:"photos-hidden-folders-data" }}
   <input id="photos-import-input" type="file" class="hidden" multiple accept="{% for extension in library_extensions %}.{{ extension }}{% if not forloop.last %},{% endif %}{% endfor %}" @change="onImportInput($event)" />
@@ -234,5 +233,6 @@
   {# The Map page's; any page can swap it in. Leaflet comes with the properties panel's Photo section. #}
   <script src="{% static 'photos/ui/js/vendor/supercluster/supercluster.js' %}"></script>
   <script src="{% static 'photos/ui/js/library_map.js' %}"></script>
+  {% include "files/ui/partials/sensitive_blur_data.html" %}
   <script src="{% static 'photos/ui/js/photos.js' %}"></script>
 {% endblock %}

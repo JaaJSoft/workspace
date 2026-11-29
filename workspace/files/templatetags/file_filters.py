@@ -4,7 +4,12 @@ from django import template
 from django.utils.html import conditional_escape, format_html_join
 from django.utils.safestring import mark_safe
 
-from workspace.files.sensitivity import DEFAULT_BLUR, blur_from
+from workspace.files.sensitivity import (
+    DEFAULT_BLUR,
+    blur_from,
+    blur_settings,
+    sensitivity_available,
+)
 from workspace.files.services.image_edits import versioned_thumbnail_url
 from workspace.files.services.thumbnails.generation import (
     THUMBNAIL_MAX_SIZE,
@@ -18,6 +23,16 @@ register = template.Library()
 def default_blur_from():
     """The lowest sensitivity level the default BlurPreference blurs."""
     return blur_from(DEFAULT_BLUR)
+
+
+@register.simple_tag(takes_context=True)
+def sensitive_blur_settings(context):
+    """The signed-in user's blur preferences (files.sensitivity.blur_settings),
+    None when nothing on this instance can be sensitive."""
+    request = context.get("request")
+    if request is None or not sensitivity_available():
+        return None
+    return blur_settings(request.user)
 
 
 @register.filter

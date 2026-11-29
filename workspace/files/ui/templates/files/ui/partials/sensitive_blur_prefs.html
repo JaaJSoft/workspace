@@ -1,0 +1,53 @@
+{% comment %}
+The blur of sensitive previews, in a module's Preferences panel: one core
+setting for the whole of Workspace (files/sensitivity.py), so the panel of
+every module shows the same value. Reads the `sensitiveBlur` store, which the
+page loads with sensitive_blur_data.html; renders nothing without it, its
+separator from the rows above included.
+{% endcomment %}
+{% load i18n file_filters %}
+{% sensitive_blur_settings as sensitive_blur %}
+{% if sensitive_blur %}
+  <hr class="border-base-300" />
+  <div class="space-y-3" data-testid="sensitive-blur-prefs">
+    <div>
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-sm">{% translate "Blur sensitive content" %}</span>
+        <span
+          class="text-xs text-base-content/60"
+          x-text="$store.sensitiveBlur.label()"
+        ></span>
+      </div>
+      <input
+        type="range"
+        min="0"
+        max="{{ sensitive_blur.choices|length|add:'-1' }}"
+        step="1"
+        class="range range-xs range-module w-full mt-1"
+        aria-label="{% translate 'Blur sensitive content' %}"
+        :value="$store.sensitiveBlur.step()"
+        :aria-valuetext="$store.sensitiveBlur.label()"
+        @input="$store.sensitiveBlur.preview($event.target.valueAsNumber)"
+        @change="$store.sensitiveBlur.commit($event.target.valueAsNumber)"
+        data-testid="sensitive-blur-slider"
+      />
+      <div
+        class="flex justify-between text-xs text-base-content/50"
+        aria-hidden="true"
+      >
+        {% with first=sensitive_blur.choices|first last=sensitive_blur.choices|last %}
+          <span>{{ first.label }}</span>
+          <span>{{ last.label }}</span>
+        {% endwith %}
+      </div>
+      <p class="text-xs text-base-content/50 mt-1">{% translate "Applies to all of Workspace" %}</p>
+    </div>
+    <div class="pl-4 space-y-3" x-show="!$store.sensitiveBlur.isOff()">
+      {# A touch screen has no hover: the toggle would do nothing there. #}
+      <div class="[@media(hover:none)]:hidden">
+        {% include "ui/partials/pref_toggle.html" with label=_("Unblur on hover") state="$store.sensitiveBlur.reveal_on_hover" change="$store.sensitiveBlur.setReveal('reveal_on_hover', $event.target.checked)" accent="toggle-module" %}
+      </div>
+      {% include "ui/partials/pref_toggle.html" with label=_("Show in the viewer without asking") state="$store.sensitiveBlur.reveal_in_viewer" change="$store.sensitiveBlur.setReveal('reveal_in_viewer', $event.target.checked)" accent="toggle-module" %}
+    </div>
+  </div>
+{% endif %}

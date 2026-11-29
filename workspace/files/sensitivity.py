@@ -19,7 +19,11 @@ from django.db.models import IntegerField, Value
 from django.utils.translation import gettext_lazy as _
 
 from workspace.core.setting_keys import MODULE as CORE_MODULE
-from workspace.core.setting_keys import SENSITIVE_BLUR
+from workspace.core.setting_keys import (
+    REVEAL_SENSITIVE_IN_VIEWER,
+    REVEAL_SENSITIVE_ON_HOVER,
+    SENSITIVE_BLUR,
+)
 from workspace.users.services.settings import get_module_settings
 
 from .models import File
@@ -66,6 +70,27 @@ def blur_preference(user):
     )
 
 
+def blur_choices():
+    """The steps of the blur slider, strictest first, as ``{value, label}``."""
+    return [{"value": value, "label": label} for value, label in BlurPreference.choices]
+
+
+def blur_settings(user):
+    """What the blur preferences widget starts from: *user*'s preference, its
+    two softenings, and the slider's steps. The softenings only read as on
+    when stored as a real ``True``: a value written before the API checked
+    it must not reveal anything."""
+    core_settings = (
+        get_module_settings(user, CORE_MODULE) if user.is_authenticated else {}
+    )
+    return {
+        "value": parse_blur_preference(core_settings.get(SENSITIVE_BLUR)).value,
+        "reveal_on_hover": core_settings.get(REVEAL_SENSITIVE_ON_HOVER) is True,
+        "reveal_in_viewer": core_settings.get(REVEAL_SENSITIVE_IN_VIEWER) is True,
+        "choices": blur_choices(),
+    }
+
+
 def is_blurred(level, preference):
     """Whether a file of sensitivity *level* is blurred under *preference*."""
     threshold = blur_from(preference)
@@ -88,6 +113,12 @@ _provider = None
 def register_sensitivity_provider(provider):
     global _provider
     _provider = provider
+
+
+def sensitivity_available():
+    """Whether a module stores sensitivity levels: without one nothing is
+    ever blurred, and the blur preferences have nothing to act on."""
+    return _provider is not None
 
 
 def with_sensitivity(files_qs):

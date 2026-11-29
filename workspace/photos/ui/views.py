@@ -107,7 +107,6 @@ from workspace.photos.services.preferences import (
     default_scope_token,
     display_preferences,
     resolve_scope,
-    sensitive_blur_choices,
     show_hidden,
     show_map,
 )
@@ -642,7 +641,6 @@ def _render_page(request, template, context):
         )
         context["library_extensions"] = library_extensions()
         context["photos_prefs"] = display_preferences(request.user)
-        context["sensitive_blur_choices"] = sensitive_blur_choices()
         context["album_share_roles"] = share_role_choices()
         context["hidden_folders"] = [
             hidden_folder_data(folder) for folder in hidden_folders(request.user)

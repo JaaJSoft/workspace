@@ -1548,6 +1548,22 @@ msgstr "Dernier enregistrement le %(date)s"
 msgid "New name"
 msgstr "Nouveau nom"
 
+#: ui/templates/files/ui/partials/sensitive_blur_prefs.html
+msgid "Blur sensitive content"
+msgstr "Flouter le contenu sensible"
+
+#: ui/templates/files/ui/partials/sensitive_blur_prefs.html
+msgid "Applies to all of Workspace"
+msgstr "S’applique à tout Workspace"
+
+#: ui/templates/files/ui/partials/sensitive_blur_prefs.html
+msgid "Unblur on hover"
+msgstr "Retirer le flou au survol"
+
+#: ui/templates/files/ui/partials/sensitive_blur_prefs.html
+msgid "Show in the viewer without asking"
+msgstr "Afficher dans la visionneuse sans demander"
+
 #: ui/templates/files/ui/partials/sensitive_viewer.html
 msgid "Sensitive content"
 msgstr "Contenu sensible"

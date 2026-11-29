@@ -697,13 +697,6 @@ class SensitivePreviewTests(TestCase):
         self.assertIn('data-blur-sensitive="3"', html.split("<head>")[0])
         self.assertIn("sensitive-cover", html)
 
-    def test_the_preferences_panel_offers_the_five_steps(self):
-        html = self.client.get("/photos").content.decode()
-
-        self.assertIn('id="photos-sensitive-blur"', html)
-        self.assertIn('max="4"', html)
-        self.assertIn("photos-sensitive-blur-choices", html)
-
 
 class SensitiveHealthCardTests(TestCase):
     def setUp(self):

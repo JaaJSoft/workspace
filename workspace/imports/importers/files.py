@@ -619,26 +619,34 @@ class FilesImporter(Importer):
         folder met again at all: the local node follows it, and the entry is
         recorded where it is now, under the id it has now.
 
-        Each step of the move commits on its own, before the record: the bytes
-        move on storage as the step runs, so a transaction around the steps
-        could take a row back and leave its bytes behind. A move that could
-        not be made keeps the remote path it was made for, so the next run
-        tries again.
+        A move that could not be made keeps the remote path it was made for,
+        so the next run tries again.
         """
-        left_at, settled = self._follow(ctx, record, node, parent, entry)
-        ctx.report_item(
-            entry.id,
-            ImportJobItem.Status.DONE,
-            target_uuid=node.uuid,
-            # A folder is never an entry already imported: it is walked
-            # again on every run.
-            fingerprint="" if entry.is_dir else entry.fingerprint,
-            remote_path=entry.path if settled else record.path,
-            target_parent=left_at[0],
-            target_name=left_at[1],
-        )
 
-    def _follow(self, ctx, record, node, parent, entry):
+        def report(left_at, remote_path):
+            ctx.report_item(
+                entry.id,
+                ImportJobItem.Status.DONE,
+                target_uuid=node.uuid,
+                # A folder is never an entry already imported: it is walked
+                # again on every run.
+                fingerprint="" if entry.is_dir else entry.fingerprint,
+                remote_path=remote_path,
+                target_parent=left_at[0],
+                target_name=left_at[1],
+            )
+
+        left_at, settled = self._follow(
+            ctx,
+            record,
+            node,
+            parent,
+            entry,
+            after_step=lambda: report((node.parent_id, node.name), record.path),
+        )
+        report(left_at, entry.path if settled else record.path)
+
+    def _follow(self, ctx, record, node, parent, entry, *, after_step):
         """Put *node* where the remote has the entry now, if the remote moved or
         renamed it and the user has not moved or renamed the local copy since.
 
@@ -646,41 +654,36 @@ class FilesImporter(Importer):
         what the next run compares the node with to tell the user's moves from
         its own - and whether the node is where it should be. A node the user
         moved keeps the location the import last gave it, so it is never
-        taken back.
+        taken back. Only what was recorded tells the two apart: a place alone
+        says nothing of who put the node there.
         """
         # As stored now: the user may have moved it while the bytes came in.
         node.refresh_from_db(fields=["parent", "name"])
         here = (node.parent_id, node.name)
         left_at = _left_at(record, node)
+        if here != left_at:
+            return left_at, True
+        if record.path == entry.path:
+            return here, True
         wanted = (
             parent.pk if parent else None,
             canonical_name(safe_local_name(entry.name)),
         )
-        if here == wanted:
-            # Where the remote has it, whoever put it there - the import
-            # itself, on a run that stopped before recording it, included.
-            return here, True
-        # Moved but not renamed, or renamed but not moved: the two places a
-        # relocation of the import's own stops at when a run ends between
-        # its steps, before the record.
-        halfway = {(wanted[0], left_at[1]), (left_at[0], wanted[1])}
-        if here != left_at:
-            if record.path == entry.path or here not in halfway:
-                return left_at, True
-        elif record.path == entry.path:
-            return here, True
-        self._relocate(ctx, node, parent, wanted[1], entry)
+        if here != wanted:
+            self._relocate(ctx, node, parent, wanted[1], entry, after_step)
         here = (node.parent_id, node.name)
         return here, here == wanted
 
-    def _relocate(self, ctx, node, parent, name, entry):
+    def _relocate(self, ctx, node, parent, name, entry, after_step):
         """Move and rename *node* to *name* under *parent*, or leave it where it
         is when the destination cannot take it - a name taken by another node
         there, a folder moved into itself.
 
-        The move and the rename are two steps, each consistent on its own: a
-        rename refused after the move leaves the node, bytes and row alike,
-        in its new folder, for the next run to rename.
+        The move and the rename are two steps, each committed on its own and
+        recorded through *after_step* as soon as it is: storage moves the
+        bytes as a step runs, so a transaction around both could take a row
+        back and leave its bytes behind, and a step left unrecorded would
+        read, on the next run, as a move the user made.
         """
         owner = ctx.owner
         moves = node.parent_id != (parent.pk if parent else None)
@@ -698,15 +701,19 @@ class FilesImporter(Importer):
             owner, node.parent, name, exclude_pk=node.pk
         ):
             return
+        steps = []
+        if moves and move_first:
+            steps.append(lambda: tree.move(node, parent, acting_user=owner))
+        if renames:
+            steps.append(lambda: tree.rename(node, name, acting_user=owner))
+        if moves and not move_first:
+            steps.append(lambda: tree.move(node, parent, acting_user=owner))
         try:
             if moves:
                 tree.validate_move_target(node, parent, owner)
-            if moves and move_first:
-                tree.move(node, parent, acting_user=owner)
-            if renames:
-                tree.rename(node, name, acting_user=owner)
-            if moves and not move_first:
-                tree.move(node, parent, acting_user=owner)
+            for step in steps:
+                step()
+                after_step()
         except (
             QuotaExceeded,
             LockConflict,

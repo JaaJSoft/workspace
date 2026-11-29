@@ -441,18 +441,21 @@ class FollowingRetriesTests(RemoteIdentityTestCase):
         self.assertEqual(self._node("final.pdf").uuid, report.uuid)
         self.assertEqual(self._content(report), b"content of report.pdf")
 
-    def test_a_move_whose_record_was_lost_is_still_followed_later(self):
-        """A node found exactly where the remote has it was put there by the
-        import, even when the record of that move never made it."""
+    def test_a_user_move_to_where_a_followed_move_would_stop_halfway_is_kept(self):
+        """Moved to the folder the remote moved it to, under its old name: the
+        user's doing, not an interrupted move of the import's own."""
         self._run(self._job())
         report = self._node("report.pdf")
-        self.provider.tree["/Docs"][0] = _file("12", "/Docs/final.pdf")
-        tree.rename(report, "final.pdf", acting_user=self.user)
+        root = self._node("Nextcloud import")
+        tree.move(report, root, acting_user=self.user)
+        self.provider.tree["/"].append(_file("12", "/final.pdf"))
+        self.provider.tree["/Docs"] = [_folder("13", "/Docs/Archive")]
+
         self._run(self._job())
 
-        self.provider.tree["/Docs"][0] = _file("12", "/Docs/final-v2.pdf")
-        self._run(self._job())
-        self.assertEqual(self._node("final-v2.pdf").uuid, report.uuid)
+        report.refresh_from_db()
+        self.assertEqual((report.parent_id, report.name), (root.uuid, "report.pdf"))
+        self.assertEqual(self._nodes("final.pdf"), [])
 
     def test_a_rename_the_user_makes_during_a_download_is_kept(self):
         self._run(self._job())

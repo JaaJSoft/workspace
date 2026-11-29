@@ -9,9 +9,8 @@ raw events into UI-ready timeline rows.
 import logging
 from datetime import timedelta
 
-from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, Min, Q
+from django.db.models import Q
 from django.utils import timezone
 
 from workspace.common.task_priority import LOW_PRIORITY
@@ -21,9 +20,6 @@ from ..queries import FilePermission, access_arms, accessible_file_ids
 
 logger = logging.getLogger(__name__)
 
-
-# How many events a file's timeline lists, newest first.
-TIMELINE_EVENTS_LIMIT = 200
 
 # A repeat of one of these actions by the same person, within this long of
 # the file's previous event, folds into that event instead of adding a row:
@@ -140,36 +136,6 @@ def _schedule_dispatch(event, *, bulk, settle):
         transaction.on_commit(_enqueue_dispatch)
     except Exception:
         logger.exception("Failed to schedule dispatch for file event %s", event.uuid)
-
-
-def purge_expired_events():
-    """Delete the events no surface shows any more; return how many went.
-
-    An event goes once it is older than ``FILES_EVENT_RETENTION_DAYS``, which
-    covers the activity feeds and the profile heatmap, and is not one of the
-    ``TIMELINE_EVENTS_LIMIT`` newest of its file, which the file's timeline
-    lists whatever their age. A file's newest event always stays, and its
-    ``last_event_at`` keeps pointing at a real event.
-    """
-    cutoff = timezone.now() - timedelta(days=settings.FILES_EVENT_RETENTION_DAYS)
-    crowded = list(
-        FileEvent.objects.order_by()
-        .values("file_id")
-        .annotate(count=Count("pk"), oldest=Min("created_at"))
-        .filter(count__gt=TIMELINE_EVENTS_LIMIT, oldest__lt=cutoff)
-        .values_list("file_id", flat=True)
-    )
-    deleted = 0
-    for file_id in crowded:
-        events = FileEvent.objects.filter(file_id=file_id)
-        shown = list(
-            events.order_by("-created_at").values_list("pk", flat=True)[
-                :TIMELINE_EVENTS_LIMIT
-            ]
-        )
-        count, _ = events.filter(created_at__lt=cutoff).exclude(pk__in=shown).delete()
-        deleted += count
-    return deleted
 
 
 # Who else holds the file and which public links reach it: the properties

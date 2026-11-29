@@ -217,18 +217,6 @@ def purge_trash():
     }
 
 
-@shared_task(name="files.purge_events", priority=BACKGROUND_PRIORITY)
-def purge_events():
-    """Delete the file events past FILES_EVENT_RETENTION_DAYS that no
-    timeline lists any more."""
-    from workspace.files.services.events import purge_expired_events
-
-    deleted = purge_expired_events()
-    if deleted:
-        logger.info("Purged %d file events past retention", deleted)
-    return {"deleted": deleted}
-
-
 @shared_task(name="files.settle_relocations", priority=BACKGROUND_PRIORITY)
 def settle_relocations():
     """Finish or undo the moves a dead worker or a rolled-back transaction

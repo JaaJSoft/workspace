@@ -59,15 +59,45 @@ def masters_in_range(masters, range_start=None, range_end=None):
     return masters
 
 
+def _served_as(masters, names):
+    """``{name: master}`` for each of *names* one of *masters* is served as.
+
+    A master is served under its ``dav_name``, or as ``<uuid>.ics`` when it
+    has none.
+    """
+    names = {name for name in names if name}
+    uuids = {
+        name: parse_uuid_or_none(name.removesuffix(".ics"))
+        for name in names
+        if name.endswith(".ics")
+    }
+    named, unnamed = {}, {}
+    for master in masters.filter(
+        Q(dav_name__in=names)
+        | Q(dav_name="", uuid__in=[uuid for uuid in uuids.values() if uuid])
+    ):
+        if master.dav_name:
+            named[master.dav_name] = master
+        else:
+            unnamed[master.uuid] = master
+    found = {}
+    for name in names:
+        master = named.get(name) or unnamed.get(uuids.get(name))
+        if master is not None:
+            found[name] = master
+    return found
+
+
 def find_object(calendar, name):
     """The master served as *name* in *calendar*, or None."""
     masters = Event.objects.filter(calendar=calendar, recurrence_parent__isnull=True)
-    master = masters.filter(dav_name=name).first()
-    if master is None and name.endswith(".ics"):
-        uuid = parse_uuid_or_none(name.removesuffix(".ics"))
-        if uuid is not None:
-            master = masters.filter(uuid=uuid, dav_name="").first()
-    return master
+    return _served_as(masters, [name]).get(name)
+
+
+def find_objects(calendar, names):
+    """``{name: master}`` for the *names* served in *calendar*, exceptions
+    prefetched."""
+    return _served_as(calendar_masters(calendar), names)
 
 
 @transaction.atomic

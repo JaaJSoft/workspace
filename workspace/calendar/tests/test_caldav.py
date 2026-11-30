@@ -618,6 +618,45 @@ def _daily(uid, overrides):
 
 
 class QueryCountTests(CalDavTestCase):
+    def test_multiget_costs_the_same_whatever_it_names(self):
+        names = []
+        for index in range(6):
+            self.put(f"object-{index}.ics", _daily(f"uid-{index}", 2))
+            native = Event.objects.create(
+                calendar=self.calendar,
+                owner=self.user,
+                title=f"Native {index}",
+                start=datetime(2026, 11, 2 + index, 9, tzinfo=UTC),
+            )
+            names += [f"object-{index}.ics", f"{native.uuid}.ics"]
+        missing = f"{self.calendar_path}missing.ics"
+
+        def queries(count):
+            hrefs = [f"{self.calendar_path}{name}" for name in names[: 2 * count]]
+            body = (
+                '<c:calendar-multiget xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
+                "<d:prop><d:getetag/><c:calendar-data/></d:prop>"
+                f"{''.join(f'<d:href>{href}</d:href>' for href in [*hrefs, missing])}"
+                "</c:calendar-multiget>"
+            )
+            with CaptureQueriesContext(connection) as captured:
+                response = self.dav(
+                    "REPORT", self.calendar_path, body.encode(), Depth="1"
+                )
+            entries = self.responses(response)
+            self.assertEqual(set(entries), {*hrefs, missing})
+            self.assertEqual(
+                entries[missing].findtext(f"{D}status"), "HTTP/1.1 404 Not Found"
+            )
+            for href in hrefs:
+                self.assertIn(
+                    "BEGIN:VEVENT", entries[href].findtext(f".//{C}calendar-data")
+                )
+            return len(captured)
+
+        queries(1)
+        self.assertEqual(queries(6), queries(3))
+
     def test_a_put_dropping_overrides_costs_the_same_whatever_their_number(self):
         def queries(count):
             name = f"series-{count}.ics"

@@ -1899,15 +1899,15 @@ msgstr "Confirmés"
 msgid "This link has expired."
 msgstr "Ce lien a expiré."
 
-#: views/album_sharing.py
+#: serializers.py
 msgid "The expiry must be in the future."
 msgstr "L’expiration doit être dans le futur."
 
-#: views/album_sharing.py
+#: serializers.py
 msgid "The owner already holds the album."
 msgstr "Le propriétaire a déjà accès à l’album."
 
-#: views/albums.py
+#: serializers.py
 msgid "The cover must be a photo of the album."
 msgstr "La couverture doit être une photo de l’album."
 
@@ -1915,15 +1915,15 @@ msgstr "La couverture doit être une photo de l’album."
 msgid "Too late to undo."
 msgstr "Trop tard pour annuler."
 
-#: views/capture_details.py
+#: serializers.py
 msgid "Nothing to change."
 msgstr "Rien à modifier."
 
-#: views/capture_details.py
+#: serializers.py
 msgid "A shift needs a number of minutes other than 0."
 msgstr "Le décalage doit être différent de zéro."
 
-#: views/capture_details.py
+#: views/media.py
 msgid "One or more photos cannot be corrected."
 msgstr "Une ou plusieurs photos ne peuvent pas être corrigées."
 

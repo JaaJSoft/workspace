@@ -89,9 +89,9 @@ class AlbumListView(ListCreateAPIView):
         return _albums(self.request.user)
 
     def perform_create(self, serializer):
-        serializer.instance = create_album(
-            self.request.user, **serializer.validated_data
-        )
+        # A cover is one of the album's photos: a new album has none to name.
+        values = {k: v for k, v in serializer.validated_data.items() if k != "cover"}
+        serializer.instance = create_album(self.request.user, **values)
 
 
 @extend_schema(tags=["Photos - Albums"])

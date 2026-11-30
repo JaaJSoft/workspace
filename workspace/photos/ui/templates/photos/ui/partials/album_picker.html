@@ -64,7 +64,7 @@
               <span class="block truncate font-medium" x-text="album.title"></span>
               <span
                 class="block text-xs text-base-content/60"
-                x-text="interpolate(ngettext('%(count)s item', '%(count)s items', album.count), { count: album.count }, true)"
+                x-text="interpolate(ngettext('%(count)s item', '%(count)s items', album.item_count), { count: album.item_count }, true)"
               ></span>
             </span>
           </button>

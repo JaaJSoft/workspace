@@ -4,7 +4,7 @@
 // folder GET/POST/PUT /api/v1/photos/import-folder answers for.
 
 const PHOTOS_IMPORT_API = '/api/v1/photos/import-folder';
-const PHOTOS_IMPORT_BY_DATE_API = '/api/v1/photos/import-folder/by-date';
+const PHOTOS_IMPORT_SORT_API = '/api/v1/photos/import-folder/sort';
 // The most uuids the by-date endpoint takes in one report.
 const PHOTOS_IMPORT_BY_DATE_BATCH = 500;
 const PHOTOS_PENDING_URL = '/photos/pending';
@@ -60,7 +60,7 @@ window.photosImportMixin = function photosImportMixin() {
     importFolderLabel() {
       const folder = this.importFolder;
       if (!folder) return '';
-      return folder.group ? `${folder.path} (${folder.group})` : folder.path;
+      return folder.group ? `${folder.path} (${folder.group.name})` : folder.path;
     },
 
     // The server says where the folder sits under the WebDAV mount, and
@@ -97,7 +97,7 @@ window.photosImportMixin = function photosImportMixin() {
       // Resolved per batch: the default folder is only created once something goes into it.
       let folder;
       try {
-        const response = await fetch(PHOTOS_IMPORT_API, {
+        const response = await fetch(`${PHOTOS_IMPORT_API}/ensure`, {
           method: 'POST',
           headers: { 'X-CSRFToken': getCSRFToken() },
         });
@@ -112,7 +112,7 @@ window.photosImportMixin = function photosImportMixin() {
       const firstRow = uploads.items.length;
       // Cameras reuse names (IMG_0001.JPG): a clash keeps both, never replaces.
       uploads.add(
-        media.map((file) => ({ file, folderId: folder.uuid, onConflict: 'rename' }))
+        media.map((file) => ({ file, folderId: folder.folder.uuid, onConflict: 'rename' }))
       );
       for (const row of uploads.items.slice(firstRow)) this._importedRows.add(row.id);
     },
@@ -146,10 +146,10 @@ window.photosImportMixin = function photosImportMixin() {
         for (const row of batch) this._sortingRows.add(row.id);
         let ok = false;
         try {
-          const response = await fetch(PHOTOS_IMPORT_BY_DATE_API, {
+          const response = await fetch(PHOTOS_IMPORT_SORT_API, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-            body: JSON.stringify({ files: batch.map((row) => row.uuid) }),
+            body: JSON.stringify({ uuids: batch.map((row) => row.uuid) }),
           });
           ok = response.ok;
         } catch (_) {
@@ -185,7 +185,7 @@ window.photosImportMixin = function photosImportMixin() {
         });
         const body = await response.json().catch(() => ({}));
         if (!response.ok) {
-          window.AppAlert.error(body.folder || gettext('Could not save the import folder'));
+          window.AppAlert.error(gettext('Could not save the import folder'));
           return;
         }
         this.importFolder = body;

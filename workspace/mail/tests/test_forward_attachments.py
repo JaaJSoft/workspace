@@ -1,4 +1,4 @@
-"""Attaching the attachments of a stored message via ``attachment_uuids``.
+"""Attaching the attachments of a stored message via ``attachments``.
 
 A forward carries the original's attachments by uuid, on send and on draft
 save alike. The uuids resolve through the user's own accounts only, and one
@@ -69,15 +69,15 @@ class _ForwardSetup(APITestCase):
 @patch("workspace.mail.services.imap_messages.append_to_sent")
 @patch("workspace.mail.services.smtp.connect_smtp")
 class SendForwardedAttachmentsTests(_ForwardSetup):
-    def _send(self, attachment_uuids):
+    def _send(self, attachments):
         return self.client.post(
             "/api/v1/mail/messages/send",
             {
-                "account_id": str(self.account.uuid),
+                "account": str(self.account.uuid),
                 "to": ["bob@example.com"],
                 "subject": "Fwd: Numbers",
                 "body_text": "see below",
-                "attachment_uuids": [str(u) for u in attachment_uuids],
+                "attachments": [str(u) for u in attachments],
             },
             format="json",
         )
@@ -91,7 +91,7 @@ class SendForwardedAttachmentsTests(_ForwardSetup):
 
         resp = self._send([original.uuid])
 
-        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         (part,) = _parts_named(server.message, "report.pdf")
         self.assertEqual(part.get_payload(decode=True), PDF)
         self.assertEqual(part.get_content_type(), "application/pdf")
@@ -107,6 +107,7 @@ class SendForwardedAttachmentsTests(_ForwardSetup):
         unknown = self._send([uuid.uuid4()])
 
         self.assertEqual(hidden.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("attachments", hidden.data)
         self.assertEqual(
             (hidden.status_code, hidden.content),
             (unknown.status_code, unknown.content),
@@ -142,15 +143,15 @@ class SendForwardedAttachmentsTests(_ForwardSetup):
 
 @patch("workspace.mail.services.imap_messages.save_draft")
 class DraftForwardedAttachmentsTests(_ForwardSetup):
-    def _save(self, attachment_uuids):
+    def _save(self, attachments):
         return self.client.post(
             "/api/v1/mail/drafts",
             {
-                "account_id": str(self.account.uuid),
+                "account": str(self.account.uuid),
                 "to": ["bob@example.com"],
                 "subject": "Fwd: Numbers",
                 "body_text": "see below",
-                "attachment_uuids": [str(u) for u in attachment_uuids],
+                "attachments": [str(u) for u in attachments],
             },
             format="json",
         )

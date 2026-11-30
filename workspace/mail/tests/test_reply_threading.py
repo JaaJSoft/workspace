@@ -11,6 +11,7 @@ read from the DB: a client-supplied header value would let a caller graft
 a reply onto any thread, including another account's.
 """
 
+import uuid
 from email import message_from_string
 from unittest.mock import patch
 
@@ -54,7 +55,7 @@ class ReplyThreadingTests(TestCase):
 
     def _send(self, **extra):
         payload = {
-            "account_id": str(self.account.uuid),
+            "account": str(self.account.uuid),
             "to": ["bob@example.com"],
             "subject": "Re: Hello",
             "body_text": "sure",
@@ -73,7 +74,7 @@ class ReplyThreadingTests(TestCase):
         return server.message
 
     def test_sent_reply_carries_in_reply_to_and_references(self):
-        msg = self._send(reply_message_id=str(self.parent.uuid))
+        msg = self._send(in_reply_to=str(self.parent.uuid))
         self.assertEqual(
             msg["In-Reply-To"],
             "<parent@example.com>",
@@ -87,7 +88,7 @@ class ReplyThreadingTests(TestCase):
         from workspace.mail.services.imap_parse import _parse_message
         from workspace.mail.services.threads import get_thread
 
-        raw = self._send(reply_message_id=str(self.parent.uuid)).as_string()
+        raw = self._send(in_reply_to=str(self.parent.uuid)).as_string()
         sent_folder = MailFolder.objects.create(
             account=self.account, name="Sent", folder_type="sent"
         )
@@ -121,27 +122,34 @@ class ReplyThreadingTests(TestCase):
             date=timezone.now(),
         )
 
-        msg = self._send(reply_message_id=str(foreign.uuid))
+        msg = self._send(in_reply_to=str(foreign.uuid))
+        self.assertEqual(self.response.status_code, 204)
         self.assertIsNone(msg["In-Reply-To"])
-        self.assertIsNone(self.response.data["answered_message_id"])
         foreign.refresh_from_db()
         self.assertFalse(foreign.is_answered)
 
-    def test_the_response_names_the_message_marked_answered(self):
-        """The composer marks this one in the list, not the one its own
-        state names: that state may have moved on during the send."""
-        self._send(reply_message_id=str(self.parent.uuid))
+    def test_a_parent_that_does_not_exist_is_left_out_like_a_foreign_one(self):
+        msg = self._send(in_reply_to=str(uuid.uuid4()))
 
-        self.assertEqual(self.response.status_code, 201)
-        self.assertEqual(self.response.data["answered_message_id"], self.parent.uuid)
-        self.assertEqual(
-            self.response.json()["answered_message_id"], str(self.parent.uuid)
-        )
+        self.assertEqual(self.response.status_code, 204)
+        self.assertIsNone(msg["In-Reply-To"])
+
+    def test_the_answered_message_is_marked_answered(self):
+        self._send(in_reply_to=str(self.parent.uuid))
+
+        self.assertEqual(self.response.status_code, 204)
+        self.assertEqual(self.response.content, b"")
+        self.parent.refresh_from_db()
+        self.assertTrue(self.parent.is_answered)
+        answered = self.client.get(f"/api/v1/mail/messages/{self.parent.uuid}")
+        self.assertIs(answered.data["is_answered"], True)
 
     def test_a_fresh_message_answers_nothing(self):
         self._send()
 
-        self.assertIsNone(self.response.data["answered_message_id"])
+        self.assertEqual(self.response.status_code, 204)
+        self.parent.refresh_from_db()
+        self.assertFalse(self.parent.is_answered)
 
     @patch("workspace.mail.services.imap_messages.save_draft")
     def test_saved_draft_reply_carries_threading_headers(self, mock_save):
@@ -150,11 +158,11 @@ class ReplyThreadingTests(TestCase):
         self.client.post(
             "/api/v1/mail/drafts",
             {
-                "account_id": str(self.account.uuid),
+                "account": str(self.account.uuid),
                 "to": ["bob@example.com"],
                 "subject": "Re: Hello",
                 "body_text": "later",
-                "reply_message_id": str(self.parent.uuid),
+                "in_reply_to": str(self.parent.uuid),
             },
             format="json",
         )

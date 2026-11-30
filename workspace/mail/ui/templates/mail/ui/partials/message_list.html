@@ -34,17 +34,17 @@
     type="button"
     class="btn btn-ghost btn-sm lg:btn-xs btn-square"
     @click="refreshFolder()"
-    :disabled="unifiedInbox ? accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account_id || selectedLabel?.account_id] === true"
+    :disabled="unifiedInbox ? accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account.uuid || selectedLabel?.account.uuid] === true"
     title="{% translate "Refresh" %}"
   >
     <i
       data-lucide="refresh-cw"
       class="w-3.5 h-3.5"
-      x-show="unifiedInbox ? !accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account_id || selectedLabel?.account_id] !== true"
+      x-show="unifiedInbox ? !accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account.uuid || selectedLabel?.account.uuid] !== true"
     ></i>
     <span
       class="loading loading-spinner loading-xs"
-      x-show="unifiedInbox ? accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account_id || selectedLabel?.account_id] === true"
+      x-show="unifiedInbox ? accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account.uuid || selectedLabel?.account.uuid] === true"
       x-cloak
     ></span>
   </button>
@@ -302,7 +302,7 @@
         <div x-show="unifiedInbox && accounts.length > 1" x-cloak class="mt-0.5">
           <span
             class="badge badge-ghost badge-xs truncate max-w-40"
-            x-text="_getAccountEmail(msg.account_id)"
+            x-text="_getAccountEmail(msg.account.uuid)"
           ></span>
         </div>
         <!-- Snippet -->

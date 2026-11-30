@@ -67,7 +67,7 @@ Registering the OAuth client is a **one-time, instance-wide job for the administ
 
 Useful to know before touching the Google console, because it explains what Google needs to be told:
 
-1. The user clicks **Connect with Google**, which opens a popup on `/api/v1/mail/oauth2/authorize?provider=google`.
+1. The user clicks **Connect with Google**, which opens a popup on `/mail/oauth2/authorize?provider=google`.
 2. Workspace redirects that popup to Google's consent screen with `access_type=offline` and `prompt=consent`, so Google always returns a **refresh token**.
 3. Google sends the browser back to `https://<your-domain>/mail/oauth2/callback` with an authorization code.
 4. Workspace exchanges the code for tokens, reads the mailbox address from Google's userinfo endpoint, and creates the account pre-filled with `imap.gmail.com:993` (SSL) and `smtp.gmail.com:587` (STARTTLS).

@@ -3,72 +3,69 @@ import logging
 from django.conf import settings
 from django.utils import timezone
 from django.utils.translation import gettext as _
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
+from rest_framework.generics import GenericAPIView
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
 from workspace.common.closing import close_all
-from workspace.common.exceptions import Conflict
+from workspace.common.exceptions import BadGateway, Conflict
 from workspace.common.logging import scrub
 
-from ..queries import reachable_account, reachable_message
+from ..models import MailFolder, MailMessage
+from ..queries import live_messages, message_rows
 from ..serializers import (
     ComposePrefillSerializer,
+    ComposeQuerySerializer,
     DraftSaveSerializer,
-    MailMessageDetailSerializer,
+    MailMessageSerializer,
     SendEmailSerializer,
 )
 
 logger = logging.getLogger(__name__)
 
 
-class AttachmentRefused(Exception):
-    """An attachment of the request cannot go out; the message is not built."""
-
-    def __init__(self, detail):
-        super().__init__(detail)
-        self.detail = detail
-
-    def response(self):
-        return Response({"detail": self.detail}, status=status.HTTP_400_BAD_REQUEST)
-
-
-def _outgoing_attachments(user, uploads=(), file_uuids=(), attachment_uuids=()):
+def _outgoing_attachments(user, uploads=(), files=(), attachments=()):
     """The attachments of an outgoing message, and the handles to close after.
 
-    `file_uuids` name Files nodes, `attachment_uuids` the attachments of the
-    user's stored messages. Either list is all-or-nothing: one identifier the
-    user cannot reach refuses the message with the answer an unknown one
-    gets. Raises AttachmentRefused, with every opened handle closed.
+    *files* name Files nodes, *attachments* the attachments of the user's
+    stored messages. Either list is all or nothing: one identifier the user
+    cannot reach refuses its field with the answer an unknown one gets. Every
+    opened handle is closed before a refusal is raised.
     """
     from workspace.files.queries import resolve_accessible_files
 
     from ..queries import resolve_reachable_attachments
 
-    ws_files = resolve_accessible_files(user, file_uuids)
-    if ws_files is None:
-        raise AttachmentRefused(
-            _("One or more workspace files not found or not accessible.")
+    own_files = resolve_accessible_files(user, files)
+    if own_files is None:
+        raise ValidationError(
+            {"files": [_("One or more workspace files not found or not accessible.")]}
         )
-    mail_attachments = resolve_reachable_attachments(user, attachment_uuids)
-    if mail_attachments is None:
-        raise AttachmentRefused(_("One or more attachments not found."))
+    stored = resolve_reachable_attachments(user, attachments)
+    if stored is None:
+        raise ValidationError(
+            {"attachments": [_("One or more attachments not found.")]}
+        )
 
-    sources = [
-        (ws_file.name, ws_file.mime_type, ws_file.content) for ws_file in ws_files
-    ] + [(item.filename, item.content_type, item.content) for item in mail_attachments]
+    sources = [(item.name, item.mime_type, item.content) for item in own_files] + [
+        (item.filename, item.content_type, item.content) for item in stored
+    ]
     total_size = (
         sum(upload.size for upload in uploads)
-        + sum(ws_file.size or 0 for ws_file in ws_files)
-        + sum(item.size or 0 for item in mail_attachments)
+        + sum(item.size or 0 for item in own_files)
+        + sum(item.size or 0 for item in stored)
     )
     if total_size > settings.MAIL_MAX_ATTACHMENTS_SIZE:
         limit_mb = settings.MAIL_MAX_ATTACHMENTS_SIZE / (1024 * 1024)
-        raise AttachmentRefused(
-            _("Attachments are limited to %(limit)s MB per email.")
-            % {"limit": f"{limit_mb:g}"}
+        raise ValidationError(
+            {
+                "detail": _("Attachments are limited to %(limit)s MB per email.")
+                % {"limit": f"{limit_mb:g}"}
+            }
         )
 
     handles = []
@@ -77,8 +74,11 @@ def _outgoing_attachments(user, uploads=(), file_uuids=(), attachment_uuids=()):
             handle = content.open("rb")
         except FileNotFoundError, OSError:
             close_all(handles)
-            raise AttachmentRefused(
-                _('File "%(name)s" content is unavailable.') % {"name": name}
+            raise ValidationError(
+                {
+                    "detail": _('File "%(name)s" content is unavailable.')
+                    % {"name": name}
+                }
             ) from None
         handle.name = name
         handle.content_type = content_type
@@ -86,193 +86,194 @@ def _outgoing_attachments(user, uploads=(), file_uuids=(), attachment_uuids=()):
     return [*uploads, *handles], handles
 
 
-@extend_schema(tags=["Mail - Messages"])
-class MailSendView(APIView):
+class _ComposeView(GenericAPIView):
     permission_classes = [IsAuthenticated]
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
 
-    @extend_schema(summary="Send an email", request=SendEmailSerializer)
+
+@extend_schema(tags=["Mail - Messages"])
+class MailSendView(_ComposeView):
+    serializer_class = SendEmailSerializer
+
+    @extend_schema(
+        summary="Send a message",
+        description=(
+            "Answers 204 once the server of the account took it. The copy "
+            "kept in the Sent folder arrives with the next sync; one that "
+            "did not land there is not a failed send."
+        ),
+        responses={204: None},
+    )
     def post(self, request):
-        ser = SendEmailSerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
-        d = ser.validated_data
-
-        account = reachable_account(request.user, d["account_id"])
-        if account is None:
-            return Response(
-                {"detail": _("Account not found")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        body = self.get_serializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = body.validated_data
+        account = data["account"]
 
         from ..services.sending import deliver_email
 
+        attachments, handles = _outgoing_attachments(
+            request.user,
+            uploads=data.get("file", []),
+            files=data["files"],
+            attachments=data["attachments"],
+        )
         try:
-            attachments, handles = _outgoing_attachments(
-                request.user,
-                uploads=request.FILES.getlist("attachments", []),
-                file_uuids=d["file_uuids"],
-                attachment_uuids=d["attachment_uuids"],
-            )
-        except AttachmentRefused as refusal:
-            return refusal.response()
-
-        try:
-            # A Sent copy that did not land is not a failed send: deliver_email
-            # reports it through `archived`, and the response stays 201.
-            delivery = deliver_email(
+            deliver_email(
                 account=account,
-                to=d["to"],
-                subject=d["subject"],
-                body_html=d["body_html"],
-                body_text=d["body_text"],
-                cc=d.get("cc"),
-                bcc=d.get("bcc"),
-                reply_to=d.get("reply_to"),
+                to=data["to"],
+                subject=data["subject"],
+                body_html=data["body_html"],
+                body_text=data["body_text"],
+                cc=data["cc"],
+                bcc=data["bcc"],
+                reply_to=data["reply_to"],
                 attachments=attachments,
-                reply_message_id=d.get("reply_message_id"),
+                reply_message_id=data["in_reply_to"],
             )
-            return Response(
-                {"status": "sent", "answered_message_id": delivery.answered},
-                status=status.HTTP_201_CREATED,
-            )
-        except Exception as e:
-            # Use logger.error + scrub(str(e)) instead of logger.exception:
-            # the latter would include the raw traceback which can contain
-            # un-scrubbed exception text (e.g. an IMAP/SMTP server response
-            # with embedded \r\n).
+        except Exception as error:
+            # logger.error and scrub() rather than logger.exception: the
+            # traceback would carry what the server answered, raw.
             logger.error(
-                "Failed to send email from %s: %s", scrub(account.email), scrub(str(e))
+                "Failed to send email from %s: %s",
+                scrub(account.email),
+                scrub(str(error)),
             )
-            return Response(
-                {"status": "error", "error": _("Failed to send email")},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
+            raise BadGateway(_("Failed to send email")) from None
         finally:
             close_all(handles)
-
-
-@extend_schema(tags=["Mail - Messages"])
-class MailDraftView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(summary="Save a draft email", request=DraftSaveSerializer)
-    def post(self, request):
-        ser = DraftSaveSerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
-        d = ser.validated_data
-
-        account = reachable_account(request.user, d["account_id"])
-        if account is None:
-            return Response(
-                {"detail": _("Account not found")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        from ..services.drafts import save_composed_draft
-
-        try:
-            attachments, handles = _outgoing_attachments(
-                request.user, attachment_uuids=d["attachment_uuids"]
-            )
-        except AttachmentRefused as refusal:
-            return refusal.response()
-
-        try:
-            mail_msg = save_composed_draft(
-                account,
-                to=d.get("to"),
-                subject=d.get("subject", ""),
-                body_html=d.get("body_html", ""),
-                body_text=d.get("body_text", ""),
-                cc=d.get("cc"),
-                bcc=d.get("bcc"),
-                reply_to=d.get("reply_to"),
-                attachments=attachments,
-                reply_message_id=d.get("reply_message_id"),
-                replace_draft_uuid=d.get("draft_id"),
-            )
-            if mail_msg:
-                return Response(
-                    MailMessageDetailSerializer(mail_msg).data,
-                    status=status.HTTP_201_CREATED,
-                )
-            return Response(
-                {"detail": _("Failed to save draft")},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
-        except Exception as e:
-            # See comment in MailSendView above re: logger.error vs exception.
-            logger.error(
-                "Failed to save draft for %s: %s", scrub(account.email), scrub(str(e))
-            )
-            return Response(
-                {"detail": _("Failed to save draft")},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
-        finally:
-            close_all(handles)
-
-    @extend_schema(summary="Delete a draft email")
-    def delete(self, request, uuid=None):
-        if not uuid:
-            return Response(status=status.HTTP_400_BAD_REQUEST)
-
-        msg = reachable_message(request.user, uuid)
-        if msg is None:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-
-        from ..services.imap_messages import delete_draft
-
-        try:
-            delete_draft(msg.account, msg)
-        except Exception as e:
-            logger.warning(
-                "Failed to delete draft on IMAP for %s: %s", msg.uuid, scrub(str(e))
-            )
-            # Fall back to a local soft-delete so the user gets immediate
-            # feedback. delete_draft would have set deleted_at after the IMAP
-            # call but never reached that line due to the exception, leaving
-            # the draft active in DB while the user thinks it was removed.
-            # The next sync will reconcile if the server still has the message.
-            if msg.deleted_at is None:
-                msg.deleted_at = timezone.now()
-                msg.save(update_fields=["deleted_at", "updated_at"])
-
-        from ..services.counts import refresh_folder_counts
-
-        refresh_folder_counts(msg.folder)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-COMPOSE_MODES = ("reply", "reply_all", "forward", "draft")
+@extend_schema(tags=["Mail - Messages"])
+class MailDraftListView(_ComposeView):
+    serializer_class = DraftSaveSerializer
+
+    @extend_schema(
+        summary="Save a draft",
+        description=(
+            "In the Drafts folder of the account. `replaces` names an earlier "
+            "draft this one supersedes: a server cannot edit a message, so "
+            "the answer is another message, with its own uuid."
+        ),
+        responses={201: MailMessageSerializer},
+    )
+    def post(self, request):
+        body = self.get_serializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = body.validated_data
+        account = data["account"]
+
+        from ..services.drafts import save_composed_draft
+
+        attachments, handles = _outgoing_attachments(
+            request.user, attachments=data["attachments"]
+        )
+        failed = BadGateway(_("Failed to save draft"))
+        try:
+            draft = save_composed_draft(
+                account,
+                to=data["to"],
+                subject=data["subject"],
+                body_html=data["body_html"],
+                body_text=data["body_text"],
+                cc=data["cc"],
+                bcc=data["bcc"],
+                reply_to=data["reply_to"],
+                attachments=attachments,
+                reply_message_id=data["in_reply_to"],
+                replace_draft_uuid=data["replaces"],
+            )
+        except Exception as error:
+            logger.error(
+                "Failed to save draft for %s: %s",
+                scrub(account.email),
+                scrub(str(error)),
+            )
+            raise failed from None
+        finally:
+            close_all(handles)
+        # No Drafts folder on the account, or the server refused the copy.
+        if draft is None:
+            raise failed
+        row = message_rows(MailMessage.objects.filter(pk=draft.pk)).get()
+        return Response(
+            MailMessageSerializer(row, context=self.get_serializer_context()).data,
+            status=status.HTTP_201_CREATED,
+        )
 
 
 @extend_schema(tags=["Mail - Messages"])
-class MailComposePrefillView(APIView):
+class MailDraftDetailView(GenericAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = MailMessage.objects.none()
+    lookup_field = "uuid"
+
+    def get_queryset(self):
+        # A message filed anywhere else is no draft: deleting it here would
+        # take it off its server for good, past the Trash.
+        return (
+            live_messages(self.request.user)
+            .filter(folder__folder_type=MailFolder.FolderType.DRAFTS)
+            .select_related("account", "folder")
+        )
+
+    @extend_schema(
+        summary="Delete a draft",
+        description=(
+            "For good: a draft does not go through the Trash. A message that "
+            "is not in a Drafts folder answers like one that does not exist."
+        ),
+        responses={204: None},
+    )
+    def delete(self, request, uuid):
+        draft = self.get_object()
+
+        from ..services.counts import refresh_folder_counts
+        from ..services.imap_messages import delete_draft
+
+        try:
+            delete_draft(draft.account, draft)
+        except Exception as error:
+            logger.warning(
+                "Failed to delete draft on IMAP for %s: %s",
+                draft.uuid,
+                scrub(str(error)),
+            )
+            # The draft is retired here all the same, so its author sees it
+            # go: delete_draft never reached that write. The next sync brings
+            # it back if the server still has it.
+            if draft.deleted_at is None:
+                draft.deleted_at = timezone.now()
+                draft.save(update_fields=["deleted_at", "updated_at"])
+        refresh_folder_counts(draft.folder)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema(tags=["Mail - Messages"])
+class MailComposePrefillView(GenericAPIView):
     """What the compose dialog opens with to answer or forward a message, or
     to go on with a draft of the Drafts folder."""
 
     permission_classes = [IsAuthenticated]
+    queryset = MailMessage.objects.none()
+    serializer_class = ComposePrefillSerializer
+    lookup_field = "uuid"
+
+    def get_queryset(self):
+        return live_messages(self.request.user).select_related("account", "folder")
 
     @extend_schema(
         summary="Prefill a reply, a reply to all, a forward or a resumed draft",
-        parameters=[
-            OpenApiParameter("mode", enum=COMPOSE_MODES, required=True),
-        ],
-        responses=ComposePrefillSerializer,
+        parameters=[ComposeQuerySerializer],
     )
     def get(self, request, uuid):
-        from ..models import MailFolder
         from ..services.compose import build_draft, build_forward, build_reply
 
-        mode = request.query_params.get("mode")
-        if mode not in COMPOSE_MODES:
-            return Response(
-                {"detail": _("Unknown compose mode")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        message = reachable_message(request.user, uuid)
-        if message is None:
-            return Response(status=status.HTTP_404_NOT_FOUND)
+        query = ComposeQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        mode = query.validated_data["mode"]
+        message = self.get_object()
 
         if mode == "draft":
             if message.folder.folder_type != MailFolder.FolderType.DRAFTS:
@@ -283,6 +284,6 @@ class MailComposePrefillView(APIView):
         else:
             prefill = build_reply(message, request.user, reply_all=mode == "reply_all")
         return Response(
-            ComposePrefillSerializer(prefill).data,
+            self.get_serializer(prefill).data,
             headers={"Cache-Control": "private, no-store"},
         )

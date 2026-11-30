@@ -33,14 +33,10 @@ window.mailAccountsMixin = function mailAccountsMixin() {
           body: { email },
         });
 
-        if (res.ok) {
-          const data = await res.json();
-          this.newAccount.imap_host = data.imap_host;
-          this.newAccount.imap_port = data.imap_port;
-          this.newAccount.imap_use_ssl = data.imap_use_ssl;
-          this.newAccount.smtp_host = data.smtp_host;
-          this.newAccount.smtp_port = data.smtp_port;
-          this.newAccount.smtp_use_tls = data.smtp_use_tls;
+        // Every setting is null when the domain publishes nothing.
+        const data = res.ok ? await res.json() : null;
+        if (data && data.imap_host) {
+          Object.assign(this.newAccount, data);
           if (!this.newAccount.username) {
             this.newAccount.username = email;
           }
@@ -64,7 +60,7 @@ window.mailAccountsMixin = function mailAccountsMixin() {
       const left = (screen.width - w) / 2;
       const top = (screen.height - h) / 2;
       window.open(
-        `/api/v1/mail/oauth2/authorize?provider=${provider}`,
+        `/mail/oauth2/authorize?provider=${encodeURIComponent(provider)}`,
         'oauth2',
         `width=${w},height=${h},left=${left},top=${top}`,
       );
@@ -104,23 +100,24 @@ window.mailAccountsMixin = function mailAccountsMixin() {
     async syncAccount(uuid) {
       this.syncingAccounts[uuid] = true;
       try {
+        // Read before queueing: the sync is over once the account has moved
+        // past this, and a copy held by the page may be older than the row.
+        const before = await this._fetch(`/api/v1/mail/accounts/${uuid}`);
+        const queuedAt = before.ok ? (await before.json()).updated_at : null;
         const res = await this._fetch(`/api/v1/mail/accounts/${uuid}/sync`, { method: 'POST' });
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
           await AppDialog.message({
             title: pgettext('dialog title', 'Sync'),
-            message: data.detail || data.error || gettext('Failed to sync account'),
+            message: data.detail || gettext('Failed to sync account'),
             icon: 'alert-triangle',
             iconClass: 'bg-error/10 text-error',
           });
           return;
         }
-        if (res.status === 202) {
-          const { updated_at: queuedAt } = await res.json();
-          await this._waitForAccountSync(uuid, queuedAt);
-        }
+        if (queuedAt) await this._waitForAccountSync(uuid, queuedAt);
         await this.loadFolders(uuid);
-        if (this.selectedFolder?.account_id === uuid) {
+        if (this.selectedFolder?.account.uuid === uuid) {
           await this.loadMessages();
         }
       } finally {
@@ -166,18 +163,36 @@ window.mailAccountsMixin = function mailAccountsMixin() {
     },
 
     async testAccount(uuid) {
-      const res = await this._fetch(`/api/v1/mail/accounts/${uuid}/test`, { method: 'POST' });
-      if (res.ok) {
-        const data = await res.json();
-        const imapStatus = data.imap.success ? 'OK' : interpolate(gettext('Failed: %(error)s'), { error: data.imap.error }, true);
-        const smtpStatus = data.smtp.success ? 'OK' : interpolate(gettext('Failed: %(error)s'), { error: data.smtp.error }, true);
+      let res = null;
+      try {
+        res = await this._fetch(`/api/v1/mail/accounts/${uuid}/test`, { method: 'POST' });
+      } catch (e) {}
+      // The test answers 200 whatever the servers said: anything else is the
+      // test itself that did not run.
+      if (!res || !res.ok) {
+        const data = res ? await res.json().catch(() => ({})) : {};
         await AppDialog.message({
           title: gettext('Connection Test'),
-          message: `IMAP: ${imapStatus}\nSMTP: ${smtpStatus}`,
-          icon: data.imap.success && data.smtp.success ? 'check-circle' : 'alert-triangle',
-          iconClass: data.imap.success && data.smtp.success ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning',
+          message: data.detail || gettext('The connection test could not run.'),
+          icon: 'alert-triangle',
+          iconClass: 'bg-error/10 text-error',
         });
+        return;
       }
+      // The account, with what each server answered: null when it let it in.
+      const account = await res.json();
+      const idx = this.accounts.findIndex(a => a.uuid === uuid);
+      if (idx !== -1) this.accounts[idx] = { ...this.accounts[idx], ...account };
+      const status = (error) => (error === null
+        ? 'OK'
+        : interpolate(gettext('Failed: %(error)s'), { error }, true));
+      const passed = account.imap_error === null && account.smtp_error === null;
+      await AppDialog.message({
+        title: gettext('Connection Test'),
+        message: `IMAP: ${status(account.imap_error)}\nSMTP: ${status(account.smtp_error)}`,
+        icon: passed ? 'check-circle' : 'alert-triangle',
+        iconClass: passed ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning',
+      });
     },
 
     async removeAccount(uuid) {
@@ -217,7 +232,7 @@ window.mailAccountsMixin = function mailAccountsMixin() {
 
       this.accounts = this.accounts.filter(a => a.uuid !== uuid);
       delete this.folders[uuid];
-      if (this.selectedFolder?.account_id === uuid) {
+      if (this.selectedFolder?.account.uuid === uuid) {
         this.selectedFolder = null;
         this.messages = [];
         this.selectedMessage = null;
@@ -233,10 +248,10 @@ window.mailAccountsMixin = function mailAccountsMixin() {
         display_name: account.display_name || '',
         imap_host: account.imap_host,
         imap_port: account.imap_port,
-        imap_use_ssl: account.imap_use_ssl,
+        has_imap_ssl: account.has_imap_ssl,
         smtp_host: account.smtp_host,
         smtp_port: account.smtp_port,
-        smtp_use_tls: account.smtp_use_tls,
+        has_smtp_starttls: account.has_smtp_starttls,
         username: account.username,
         password: '',
       };

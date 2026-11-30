@@ -467,7 +467,7 @@ function mailApp() {
     // calendar day, so it is shown in UTC (where it parses) with no time.
     formatEventDate(event) {
       if (!event?.start) return '';
-      if (!event.all_day) return this.formatFullDate(event.start);
+      if (!event.is_all_day) return this.formatFullDate(event.start);
       return new Date(event.start).toLocaleDateString(window.getUserLocale(), {
         timeZone: 'UTC', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
       });
@@ -489,20 +489,21 @@ function mailApp() {
 function _defaultNewAccount() {
   return {
     email: '', display_name: '',
-    imap_host: '', imap_port: 993, imap_use_ssl: true,
-    smtp_host: '', smtp_port: 587, smtp_use_tls: true,
+    imap_host: '', imap_port: 993, has_imap_ssl: true,
+    smtp_host: '', smtp_port: 587, has_smtp_starttls: true,
     username: '', password: '',
   };
 }
 
 function _defaultCompose() {
   return {
-    account_id: '', to: [], cc: [], bcc: [],
-    subject: '', body: '', is_reply: false, reply_message_id: null,
+    account: '', to: [], cc: [], bcc: [],
+    subject: '', body: '', is_reply: false, in_reply_to: null,
     // Attachments of a stored message, sent by uuid (a forward's originals).
     mail_attachments: [],
     sending: false, error: '',
-    draft_id: null, saving: false, last_saved: null,
+    // The draft on the server that the next save supersedes.
+    replaces: null, saving: false, last_saved: null,
     _saveTimer: null, _sigBlock: '',
     // What the last draft save stored, to skip saving it again unchanged.
     _savedFingerprint: null,
@@ -521,22 +522,22 @@ function _parseEmails(str) {
 /**
  * Flatten recipient suggestions into dropdown rows: one row per address, a
  * person's addresses grouped under its name, addresses in `existing` (a Set of
- * lowercased emails already added) dropped. `sectionStart` marks the first row
- * of each kind, where the dropdown draws its heading.
+ * lowercased emails already added) dropped. `kind` is the type of the
+ * suggestion (person, account, history) and `type` the one of the address
+ * (work, home). `sectionStart` marks the first row of each kind, where the
+ * dropdown draws its heading.
  */
 function _recipientRows(suggestions, existing) {
   const rows = [];
   for (const s of suggestions) {
-    if (s.kind === 'person') {
-      const emails = s.emails.filter(e => !existing.has(e.value.toLowerCase()));
-      emails.forEach((e, i) => rows.push({
-        kind: 'person', key: `person-${s.uuid}-${e.value}`,
-        uuid: s.uuid, name: s.name, email: e.value, type: e.type,
-        user_id: s.user_id, avatar_url: s.avatar_url, first: i === 0,
-      }));
-    } else if (!existing.has(s.email.toLowerCase())) {
-      rows.push({ ...s, key: `${s.kind}-${s.email}`, first: true, person_uuid: null, promoting: false });
-    }
+    const emails = s.emails.filter(e => !existing.has(e.value.toLowerCase()));
+    emails.forEach((e, i) => rows.push({
+      kind: s.type, key: `${s.type}-${s.person || ''}-${e.value}`,
+      uuid: s.person, name: s.name, email: e.value, type: e.type,
+      user_id: s.user ? s.user.id : null, username: s.user ? s.user.username : '',
+      avatar_url: s.avatar_url, count: s.count, first: i === 0,
+      person_uuid: null, promoting: false,
+    }));
   }
   rows.forEach((row, i) => { row.sectionStart = i === 0 || rows[i - 1].kind !== row.kind; });
   return rows;

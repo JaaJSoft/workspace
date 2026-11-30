@@ -34,18 +34,29 @@ function makeApp(server) {
       'workspace/mail/ui/static/mail/ui/js/mail_rules_form.js',
       'workspace/mail/ui/static/mail/ui/js/mail.js',
     ],
-    { document: { getElementById: () => null }, sidebarPreference: sidebarPreferenceStub() },
+    {
+      URLSearchParams,
+      document: { getElementById: () => null },
+      sidebarPreference: sidebarPreferenceStub(),
+    },
   );
   const app = ctx.mailApp();
   app.accounts = [];
   app.unifiedInbox = true;
   app.requested = [];
   app._fetch = async (url) => {
-    const page = Number(new URL(url, 'http://x').searchParams.get('page'));
+    const page = pageOf(url);
     app.requested.push(page);
     return server(page);
   };
   return app;
+}
+
+// The page a list URL asks for, from its offset.
+function pageOf(url) {
+  const params = new URL(url, 'http://x').searchParams;
+  assert.equal(params.get('limit'), String(PAGE_SIZE));
+  return Number(params.get('offset')) / PAGE_SIZE + 1;
 }
 
 // Answers like GET /api/v1/mail/messages over `rows()`, read at request time.
@@ -53,14 +64,14 @@ function listing(rows, { failing = [] } = {}) {
   return async (page) => {
     if (failing.includes(page)) return { ok: false, json: async () => ({}) };
     const all = rows();
+    const headers = {
+      'x-total-count': String(all.length),
+      'x-has-more': String(page * PAGE_SIZE < all.length),
+    };
     return {
       ok: true,
-      json: async () => ({
-        results: all.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
-        count: all.length,
-        page,
-        page_size: PAGE_SIZE,
-      }),
+      headers: { get: (name) => headers[name.toLowerCase()] ?? null },
+      json: async () => all.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
     };
   };
 }
@@ -157,12 +168,14 @@ test('a list that shrank below its loaded pages stops at the last one left', asy
   let rows = mails(120, 1);
   const app = await scrolledToPageTwo(listing(() => rows));
   rows = mails(30, 1);
+  app.requested = [];
 
   await app.loadMessages();
 
   assert.equal(app.messages.length, 30);
   assert.equal(app.currentPage, 1);
   assert.equal(app.hasMoreMessages, false);
+  assert.deepEqual(Array.from(app.requested), [1], 'the first page said none follows');
 });
 
 test('a list on its first page is refreshed with one request', async () => {
@@ -181,8 +194,7 @@ test('a page that throws after another selection loaded applies nothing', async 
   const server = app._fetch;
   const other = [{ uuid: 'other-folder-mail' }];
   app._fetch = async (url) => {
-    const page = Number(new URL(url, 'http://x').searchParams.get('page'));
-    if (page === 1) return server(url);
+    if (pageOf(url) === 1) return server(url);
     // A folder switch commits its list while page 2 is in flight.
     app._messagesRequestId += 1;
     app.messages = other;

@@ -362,14 +362,14 @@
       <template x-if="oauthProviders.length > 0">
         <div>
           <div class="space-y-2">
-            <template x-for="p in oauthProviders" :key="p.provider">
+            <template x-for="p in oauthProviders" :key="p.slug">
               <button
                 type="button"
                 class="btn btn-outline w-full btn-sm gap-2"
-                @click="startOAuth(p.provider)"
+                @click="startOAuth(p.slug)"
               >
                 <!-- Google logo -->
-                <template x-if="p.provider === 'google'">
+                <template x-if="p.slug === 'google'">
                   <svg
                     class="w-4 h-4"
                     viewBox="0 0 24 24"
@@ -382,7 +382,7 @@
                   </svg>
                 </template>
                 <!-- Microsoft logo -->
-                <template x-if="p.provider === 'microsoft'">
+                <template x-if="p.slug === 'microsoft'">
                   <svg
                     class="w-4 h-4"
                     viewBox="0 0 23 23"
@@ -395,7 +395,7 @@
                   </svg>
                 </template>
                 <!-- Generic provider icon -->
-                <template x-if="p.provider !== 'google' && p.provider !== 'microsoft'">
+                <template x-if="p.slug !== 'google' && p.slug !== 'microsoft'">
                   <i data-lucide="key-round" class="w-4 h-4"></i>
                 </template>
                 <span>
@@ -466,7 +466,7 @@
           <label class="fieldset w-full min-w-0">
             <div class="fieldset-legend"><span>{% translate "Security" context "mail server connection" %}</span></div>
             <select
-              x-model.boolean="newAccount.imap_use_ssl"
+              x-model.boolean="newAccount.has_imap_ssl"
               class="select select-sm w-full min-w-0"
             >
               <option value="true">SSL/TLS</option>
@@ -496,7 +496,7 @@
           <label class="fieldset w-full min-w-0">
             <div class="fieldset-legend"><span>{% translate "Security" context "mail server connection" %}</span></div>
             <select
-              x-model.boolean="newAccount.smtp_use_tls"
+              x-model.boolean="newAccount.has_smtp_starttls"
               class="select select-sm w-full min-w-0"
             >
               <option value="false">SSL/TLS</option>
@@ -582,7 +582,7 @@
                 <span>{% translate "Security" context "mail server connection" %}</span>
               </div>
               <select
-                x-model.boolean="editAccount.imap_use_ssl"
+                x-model.boolean="editAccount.has_imap_ssl"
                 class="select select-sm w-full min-w-0"
               >
                 <option value="true">SSL/TLS</option>
@@ -614,7 +614,7 @@
                 <span>{% translate "Security" context "mail server connection" %}</span>
               </div>
               <select
-                x-model.boolean="editAccount.smtp_use_tls"
+                x-model.boolean="editAccount.has_smtp_starttls"
                 class="select select-sm w-full min-w-0"
               >
                 <option value="false">SSL/TLS</option>

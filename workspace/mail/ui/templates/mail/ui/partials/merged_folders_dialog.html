@@ -18,7 +18,7 @@ mergedGroupsAccount, both filled by _showMergedFolders.
           <div>
             <p class="flex items-center gap-2 text-sm font-medium mb-1">
               <i
-                :data-lucide="group.canonical.icon || folderIcon(group.canonical.folder_type)"
+                :data-lucide="group.canonical.icon || folderIcon(group.canonical.type)"
                 class="w-4 h-4 shrink-0 text-base-content/50"
               ></i>
               <span class="truncate" x-text="group.canonical.display_name"></span>

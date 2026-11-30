@@ -16,10 +16,10 @@ const { loadScripts } = require('../../../common/tests/js/loader');
 
 function _defaultCompose() {
   return {
-    account_id: '', to: [], cc: [], bcc: [],
-    subject: '', body: '', is_reply: false, reply_message_id: null,
+    account: '', to: [], cc: [], bcc: [],
+    subject: '', body: '', is_reply: false, in_reply_to: null,
     mail_attachments: [], sending: false, error: '',
-    draft_id: null, saving: false, last_saved: null,
+    replaces: null, saving: false, last_saved: null,
     _saveTimer: null, _sigBlock: '',
   };
 }
@@ -54,38 +54,43 @@ const ctx = loadScripts([
   document: { getElementById: () => ({ showModal() {}, close() {} }) },
 });
 
-const ROW = { uuid: 'msg-1', account_id: 'acct-1', subject: 'Numbers', snippet: 'see att' };
-const DETAIL = { ...ROW, body_text: 'see attached', cc_addresses: [{ email: 'carol@example.com' }] };
+const ROW = { uuid: 'msg-1', account: { uuid: 'acct-1' }, subject: 'Numbers', snippet: 'see att' };
+const DETAIL = { ...ROW, body: { text: 'see attached' }, cc_addresses: [{ email: 'carol@example.com' }] };
+
+const ACCOUNT = { uuid: 'acct-1', email: 'me@example.com', display_name: 'Me' };
 
 const PREFILLS = {
   reply: {
-    account_id: 'acct-1',
+    account: ACCOUNT,
     to: ['alice@example.com'],
     cc: [],
     subject: 'Re: Numbers',
     body_text: '\n-- \nMe\n\n\n---\nOn Wednesday, Alice wrote:\n> see attached',
     signature_block: '\n-- \nMe\n',
-    reply_message_id: 'msg-1',
+    in_reply_to: 'msg-1',
+    replaces: null,
     attachments: [],
   },
   reply_all: {
-    account_id: 'acct-1',
+    account: ACCOUNT,
     to: ['alice@example.com', 'bob@example.com'],
     cc: ['carol@example.com'],
     subject: 'Re: Numbers',
     body_text: '\n-- \nMe\n\n\n---\nOn Wednesday, Alice wrote:\n> see attached',
     signature_block: '\n-- \nMe\n',
-    reply_message_id: 'msg-1',
+    in_reply_to: 'msg-1',
+    replaces: null,
     attachments: [],
   },
   forward: {
-    account_id: 'acct-1',
+    account: ACCOUNT,
     to: [],
     cc: [],
     subject: 'Fwd: Numbers',
     body_text: '\n-- \nMe\n\n\n---\nForwarded message from Alice:\n\nsee attached',
     signature_block: '\n-- \nMe\n',
-    reply_message_id: null,
+    in_reply_to: null,
+    replaces: null,
     attachments: [
       { uuid: 'att-a', filename: 'a.pdf', size: 1 },
       { uuid: 'att-b', filename: 'b.pdf', size: 1 },
@@ -151,8 +156,9 @@ for (const [mode, method] of entryPoints) {
       assert.equal(app.compose.subject, expected.subject);
       assert.equal(app.compose.body, expected.body_text, 'the body is not signed a second time');
       assert.equal(app.compose._sigBlock, expected.signature_block);
-      assert.equal(app.compose.account_id, expected.account_id);
-      assert.equal(app.compose.reply_message_id, expected.reply_message_id);
+      assert.equal(app.compose.account, expected.account.uuid);
+      assert.equal(app.compose.in_reply_to, expected.in_reply_to);
+      assert.equal(app.compose.replaces, null);
       assert.deepEqual(Array.from(app.compose.mail_attachments, (a) => a.uuid), expected.attachments.map((a) => a.uuid));
     });
   }
@@ -224,8 +230,8 @@ test('send and draft save carry the forwarded attachments that were kept', async
   await app._saveDraft();
 
   const [send, draft] = app.requests;
-  assert.deepEqual(send.options.body.getAll('attachment_uuids'), ['att-b']);
-  assert.deepEqual(Array.from(draft.options.body.attachment_uuids), ['att-b']);
+  assert.deepEqual(send.options.body.getAll('attachments'), ['att-b']);
+  assert.deepEqual(Array.from(draft.options.body.attachments), ['att-b']);
 });
 
 test('a restored localStorage draft keeps its forwarded attachments and parent', async () => {
@@ -236,5 +242,5 @@ test('a restored localStorage draft keeps its forwarded attachments and parent',
 
   await app.replyTo(ROW);
   app._saveComposeToLocalStorage();
-  assert.equal(app._getLocalStorageDraft().reply_message_id, 'msg-1');
+  assert.equal(app._getLocalStorageDraft().in_reply_to, 'msg-1');
 });

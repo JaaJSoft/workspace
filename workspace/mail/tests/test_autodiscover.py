@@ -345,10 +345,10 @@ class AutodiscoverViewTests(APITestCase):
             {
                 "imap_host": "imap.example.com",
                 "imap_port": 993,
-                "imap_use_ssl": True,
+                "has_imap_ssl": True,
                 "smtp_host": "smtp.example.com",
                 "smtp_port": 587,
-                "smtp_use_tls": True,
+                "has_smtp_starttls": True,
             },
         )
 
@@ -362,7 +362,7 @@ class AutodiscoverViewTests(APITestCase):
                 self.url, {"email": "me@example.com"}, format="json"
             ).json()
         self.assertEqual(data["smtp_port"], 465)
-        self.assertFalse(data["smtp_use_tls"])
+        self.assertIs(data["has_smtp_starttls"], False)
 
     def test_starttls_imap_is_not_flagged_as_implicit_tls(self):
         starttls = PROVIDER_FILE.replace(
@@ -375,17 +375,29 @@ class AutodiscoverViewTests(APITestCase):
                 self.url, {"email": "me@example.com"}, format="json"
             ).json()
         self.assertEqual(data["imap_port"], 143)
-        self.assertFalse(data["imap_use_ssl"])
+        self.assertIs(data["has_imap_ssl"], False)
 
-    def test_unknown_domain_is_a_404(self):
+    def test_a_domain_publishing_nothing_answers_every_setting_null(self):
         with FakeWeb({}):
             resp = self.client.post(
                 self.url, {"email": "me@example.com"}, format="json"
             )
-        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(
+            resp.json(),
+            {
+                "imap_host": None,
+                "imap_port": None,
+                "has_imap_ssl": None,
+                "smtp_host": None,
+                "smtp_port": None,
+                "has_smtp_starttls": None,
+            },
+        )
 
     def test_missing_or_malformed_email_is_a_400(self):
         for payload in ({}, {"email": ""}, {"email": "no-at-sign"}):
             with self.subTest(payload=payload):
                 resp = self.client.post(self.url, payload, format="json")
                 self.assertEqual(resp.status_code, 400)
+                self.assertIn("email", resp.data)

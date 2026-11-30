@@ -22,7 +22,7 @@ Params:
       @click="{{ model }} = f.uuid;{% if on_change %} {{ on_change }};{% endif %}"
     >
       <span class="shrink-0" :class="f.color || ''">
-        <i :data-lucide="f.icon || folderIcon(f.folder_type)" class="w-4 h-4"></i>
+        <i :data-lucide="f.icon || folderIcon(f.type)" class="w-4 h-4"></i>
       </span>
       <span class="truncate" x-text="f.display_name"></span>
     </button>

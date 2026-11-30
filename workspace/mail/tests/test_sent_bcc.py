@@ -65,7 +65,7 @@ class SendBccArchivalTests(TestCase):
         resp = self.client.post(
             "/api/v1/mail/messages/send",
             {
-                "account_id": str(self.account.uuid),
+                "account": str(self.account.uuid),
                 "to": ["bob@example.com"],
                 "subject": "Sent with bcc",
                 "body_text": "hi",
@@ -73,7 +73,7 @@ class SendBccArchivalTests(TestCase):
             },
             format="json",
         )
-        self.assertEqual(resp.status_code, 201)
+        self.assertEqual(resp.status_code, 204)
 
         self.assertEqual(server.transactions, 1)
         self.assertIsNone(

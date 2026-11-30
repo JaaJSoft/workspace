@@ -21,12 +21,12 @@ window.mailRulesMixin = function mailRulesMixin() {
 
     // Open the rules dialog and pre-fill the form with a "from = sender"
     // condition derived from the given message. The account is resolved
-    // from msg.account_id so the new rule is created on the right account.
+    // from msg.account so the new rule is created on the right account.
     async openRuleFromMessage(msg) {
       if (!msg) return;
       const email = (msg.from_address && msg.from_address.email) || '';
       if (!email) return;
-      const account = this.accounts.find(a => a.uuid === msg.account_id);
+      const account = this.accounts.find(a => a.uuid === msg.account.uuid);
       if (!account) return;
 
       await this.showRules(account);
@@ -120,17 +120,17 @@ window.mailRulesMixin = function mailRulesMixin() {
     },
 
     async rulesMove(rule, delta) {
-      // Use array index, not rule.position: legacy rules may all carry
-      // position 0 (the server then falls back to created_at for display).
-      // The reorder endpoint renumbers atomically from any starting state,
-      // so sending the target index always converges.
+      // The whole order of the account, as the list shows it: older rules
+      // may all carry position 0, and naming every rule renumbers them.
       const idx = this.rulesList.findIndex(r => r.uuid === rule.uuid);
       const target = idx + delta;
       if (idx === -1 || target < 0 || target >= this.rulesList.length) return;
-      const resp = await fetch(`/api/v1/mail/rules/${rule.uuid}/reorder`, {
+      const uuids = this.rulesList.map(r => r.uuid);
+      uuids.splice(target, 0, uuids.splice(idx, 1)[0]);
+      const resp = await fetch('/api/v1/mail/rules/reorder', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-        body: JSON.stringify({ position: target }),
+        body: JSON.stringify({ uuids }),
       });
       if (resp.ok) await this._loadRules();
     },
@@ -197,7 +197,7 @@ window.mailRulesMixin = function mailRulesMixin() {
         const resp = await fetch(`/api/v1/mail/rules/${this.rulesApplying.uuid}/apply`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-          body: JSON.stringify({ folder_id: this.rulesApplyFolderId, dry_run: dryRun }),
+          body: JSON.stringify({ folder: this.rulesApplyFolderId, is_dry_run: dryRun }),
         });
         if (!resp.ok) return null;
         return await resp.json();

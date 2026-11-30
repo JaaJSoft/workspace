@@ -1,70 +1,99 @@
 import logging
 
 from django.core.files.base import File as DjangoFile
-from django.utils.translation import gettext as _
-from drf_spectacular.utils import OpenApiResponse, extend_schema
+from django.http import Http404
+from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import status
+from rest_framework.generics import GenericAPIView, RetrieveAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
 from workspace.common.http_ranges import serve_with_ranges
 from workspace.common.logging import scrub
 
 from ..models import MailAttachment
-from ..queries import user_account_ids
-from ..serializers import SaveAttachmentToFilesSerializer
+from ..queries import user_attachments
+from ..serializers import MailAttachmentSerializer, SaveAttachmentToFilesSerializer
 
 logger = logging.getLogger(__name__)
 
+_BYTES = {(200, "application/octet-stream"): bytes}
+
+
+class _AttachmentView(GenericAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = MailAttachment.objects.none()
+    serializer_class = MailAttachmentSerializer
+    lookup_field = "uuid"
+
+    def get_queryset(self):
+        return user_attachments(self.request.user)
+
 
 @extend_schema(tags=["Mail - Messages"])
-class MailAttachmentDownloadView(APIView):
-    permission_classes = [IsAuthenticated]
+@extend_schema_view(get=extend_schema(summary="Get an attachment"))
+class MailAttachmentDetailView(_AttachmentView, RetrieveAPIView):
+    pass
 
-    @extend_schema(summary="Download an attachment")
+
+class _AttachmentBytesView(_AttachmentView):
+    as_download = False
+
     def get(self, request, uuid):
+        attachment = self.get_object()
+        # A vanished blob (storage cleanup, migration, manual deletion) is the
+        # attachment missing. Any other storage failure surfaces as a 5xx.
         try:
-            attachment = MailAttachment.objects.select_related(
-                "message__account",
-            ).get(
-                uuid=uuid,
-                message__account_id__in=user_account_ids(request.user),
-            )
-        except MailAttachment.DoesNotExist:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-
-        # A vanished blob (storage cleanup, migration, manual deletion) would
-        # otherwise propagate as a bare 500. 404 is more truthful and mirrors
-        # MailAttachmentSaveToFilesView below.
-        try:
-            src = attachment.content.open("rb")
+            source = attachment.content.open("rb")
         except FileNotFoundError:
-            return Response(status=status.HTTP_404_NOT_FOUND)
+            raise Http404 from None
 
-        size = attachment.size or getattr(src, "size", 0)
+        size = attachment.size or getattr(source, "size", 0)
         if not size:
-            src.seek(0, 2)
-            size = src.tell()
-            src.seek(0)
+            source.seek(0, 2)
+            size = source.tell()
+            source.seek(0)
+        name = {
+            "attachment_filename" if self.as_download else "inline_filename": (
+                attachment.filename
+            )
+        }
         # Range support lets download managers resume an interrupted save and
         # lets the browser stream a previewable attachment (PDF, video, etc.).
         return serve_with_ranges(
             request,
-            file_handle=src,
+            file_handle=source,
             file_size=size,
             content_type=attachment.content_type,
-            attachment_filename=attachment.filename,
             cache_control="private, max-age=2592000, immutable",
+            **name,
         )
 
 
 @extend_schema(tags=["Mail - Messages"])
-class MailAttachmentSaveToFilesView(APIView):
-    permission_classes = [IsAuthenticated]
+@extend_schema_view(
+    get=extend_schema(
+        summary="Read an attachment",
+        description="Its bytes, for showing in place. Takes a `Range` header.",
+        responses=_BYTES,
+    )
+)
+class MailAttachmentContentView(_AttachmentBytesView):
+    pass
 
+
+@extend_schema(tags=["Mail - Messages"])
+@extend_schema_view(
+    get=extend_schema(summary="Download an attachment", responses=_BYTES)
+)
+class MailAttachmentDownloadView(_AttachmentBytesView):
+    as_download = True
+
+
+@extend_schema(tags=["Mail - Messages"])
+class MailAttachmentSaveToFilesView(_AttachmentView):
     @extend_schema(
-        summary="Copy a mail attachment into the caller's files",
+        summary="Copy an attachment into the caller's files",
         request=SaveAttachmentToFilesSerializer,
         responses={201: OpenApiResponse(description="The file created.")},
     )
@@ -74,18 +103,7 @@ class MailAttachmentSaveToFilesView(APIView):
         from workspace.files.serializers import FileSerializer
         from workspace.files.services import tree
 
-        try:
-            attachment = MailAttachment.objects.select_related(
-                "message__account",
-            ).get(
-                uuid=uuid,
-                message__account_id__in=user_account_ids(request.user),
-            )
-        except MailAttachment.DoesNotExist:
-            return Response(
-                {"detail": _("Attachment not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        attachment = self.get_object()
         body = SaveAttachmentToFilesSerializer(
             data=request.data, context={"request": request}
         )
@@ -101,10 +119,7 @@ class MailAttachmentSaveToFilesView(APIView):
                 "Mail attachment blob missing for %s",
                 scrub(attachment.content.name or attachment.filename),
             )
-            return Response(
-                {"detail": _("Attachment not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            raise Http404 from None
         except OSError:
             logger.exception(
                 "Could not open mail attachment %s",

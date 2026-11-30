@@ -20,13 +20,13 @@ window.mailLabelsMixin = function mailLabelsMixin() {
 
     showLabelModal(accountId, label) {
       this.labelModal = {
-        accountId: label ? label.account_id : accountId,
+        accountId: label ? label.account.uuid : accountId,
         uuid: label?.uuid || null,
         name: label?.name || '',
         description: label?.description || '',
         color: label?.color || 'ghost',
         icon: label?.icon || '',
-        notifyOnApply: label?.notify_on_apply || false,
+        notifyOnApply: label?.is_notifying || false,
         saving: false,
         error: '',
       };
@@ -58,8 +58,8 @@ window.mailLabelsMixin = function mailLabelsMixin() {
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
           body: JSON.stringify(isEdit
-            ? { name: m.name.trim(), description: m.description.trim(), color: m.color, icon: m.icon, notify_on_apply: m.notifyOnApply }
-            : { account_id: m.accountId, name: m.name.trim(), description: m.description.trim(), color: m.color, icon: m.icon, notify_on_apply: m.notifyOnApply }
+            ? { name: m.name.trim(), description: m.description.trim(), color: m.color, icon: m.icon, is_notifying: m.notifyOnApply }
+            : { account: m.accountId, name: m.name.trim(), description: m.description.trim(), color: m.color, icon: m.icon, is_notifying: m.notifyOnApply }
           ),
         });
         if (resp.ok) {
@@ -173,15 +173,16 @@ window.mailLabelsMixin = function mailLabelsMixin() {
         }
       }
 
-      const method = adding ? 'POST' : 'DELETE';
       try {
-        await Promise.all(ids.map(async msgId => {
-          const res = await this._fetch(`/api/v1/mail/messages/${msgId}/labels`, {
-            method,
-            body: { label_ids: [label.uuid] },
-          });
-          if (!res.ok) throw new Error('Toggle label failed');
-        }));
+        const res = await this._fetch('/api/v1/mail/messages/batch', {
+          method: 'POST',
+          body: {
+            action: adding ? 'add_label' : 'remove_label',
+            uuids: ids,
+            data: { label: label.uuid },
+          },
+        });
+        if (!res.ok) throw new Error('Toggle label failed');
       } catch (e) {
         // Rollback the optimistic mutation so the UI doesn't lie.
         for (const { msg, prevLabels } of snapshots) {
@@ -220,12 +221,10 @@ window.mailLabelsMixin = function mailLabelsMixin() {
             if (!msg.is_read) label.unread_count = (label.unread_count || 0) + 1;
           }
         }
-        await Promise.all(ids.map(msgId =>
-          this._fetch(`/api/v1/mail/messages/${msgId}/labels`, {
-            method: 'POST',
-            body: { label_ids: [label.uuid] },
-          })
-        ));
+        await this._fetch('/api/v1/mail/messages/batch', {
+          method: 'POST',
+          body: { action: 'add_label', uuids: ids, data: { label: label.uuid } },
+        });
       } catch (e) {
         console.warn('Label drop failed:', e);
       }

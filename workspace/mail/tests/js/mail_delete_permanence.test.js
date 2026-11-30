@@ -31,32 +31,39 @@ function makeApp(folders) {
   return app;
 }
 
-const INBOX = { uuid: 'inbox-uuid', folder_type: 'inbox', aliases: [] };
+const INBOX = { uuid: 'inbox-uuid', type: 'inbox', aliases: [] };
 const TRASH = {
   uuid: 'trash-uuid',
-  folder_type: 'trash',
+  type: 'trash',
   aliases: [{ uuid: 'corbeille-uuid', display_name: 'Corbeille' }],
 };
 
+// A message as the list gives it: its account and its folder are small objects.
+const msgIn = (folderUuid) => ({
+  uuid: 'm1',
+  account: { uuid: 'acc1' },
+  folder: { uuid: folderUuid },
+});
+
 test('a message outside Trash goes to Trash', () => {
   const app = makeApp({ acc1: [INBOX, TRASH] });
-  assert.equal(app._deleteIsPermanent({ account_id: 'acc1', folder_id: 'inbox-uuid' }), false);
+  assert.equal(app._deleteIsPermanent(msgIn('inbox-uuid')), false);
 });
 
 test('a message in Trash, or in a folder merged into it, is deleted for good', () => {
   const app = makeApp({ acc1: [INBOX, TRASH] });
-  assert.equal(app._deleteIsPermanent({ account_id: 'acc1', folder_id: 'trash-uuid' }), true);
-  assert.equal(app._deleteIsPermanent({ account_id: 'acc1', folder_id: 'corbeille-uuid' }), true);
+  assert.equal(app._deleteIsPermanent(msgIn('trash-uuid')), true);
+  assert.equal(app._deleteIsPermanent(msgIn('corbeille-uuid')), true);
 });
 
 test('an account without a Trash folder deletes for good', () => {
   const app = makeApp({ acc1: [INBOX] });
-  assert.equal(app._deleteIsPermanent({ account_id: 'acc1', folder_id: 'inbox-uuid' }), true);
+  assert.equal(app._deleteIsPermanent(msgIn('inbox-uuid')), true);
 });
 
 test('an account whose folders are not loaded keeps the Trash wording', () => {
   const app = makeApp({});
-  assert.equal(app._deleteIsPermanent({ account_id: 'acc1', folder_id: 'inbox-uuid' }), false);
+  assert.equal(app._deleteIsPermanent(msgIn('inbox-uuid')), false);
 });
 
 // "Confirm before delete" turned off skips the dialog for a move to Trash,
@@ -89,18 +96,21 @@ function makeDeletingApp(folders, prefs) {
   const app = ctx.mailApp();
   app.folders = folders;
   const deleted = [];
-  app._fetch = async (url) => { deleted.push(url); return { ok: true }; };
+  app._fetch = async (url, opts = {}) => {
+    deleted.push(`${opts.method} ${url}`);
+    return { ok: true, status: 204 };
+  };
   return { app, confirms, deleted };
 }
 
-const IN_INBOX = { uuid: 'm1', account_id: 'acc1', folder_id: 'inbox-uuid' };
-const IN_TRASH = { uuid: 'm1', account_id: 'acc1', folder_id: 'trash-uuid' };
+const IN_INBOX = msgIn('inbox-uuid');
+const IN_TRASH = msgIn('trash-uuid');
 
 test('a move to Trash asks first by default', async () => {
   const { app, confirms, deleted } = makeDeletingApp({ acc1: [INBOX, TRASH] }, {});
   await app.deleteMessage(IN_INBOX);
   assert.equal(confirms.length, 1);
-  assert.equal(deleted.length, 1);
+  assert.deepEqual(deleted, ['DELETE /api/v1/mail/messages/m1']);
 });
 
 test('a move to Trash goes straight through when confirming is turned off', async () => {

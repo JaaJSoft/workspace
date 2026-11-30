@@ -1,36 +1,57 @@
 'use strict';
 
-// The sync endpoint only queues the work (202 + the account's updated_at at
-// that moment). syncAccount() keeps the spinner up until the account row moves
-// past that timestamp, and only then reloads folders and messages.
+// The sync endpoint only queues the work (202, no body). syncAccount() reads
+// the account's updated_at before queueing, keeps the spinner up until the
+// account row moves past that timestamp, and only then reloads folders and
+// messages.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadScript } = require('../../../common/tests/js/loader');
 
+const STALE_AT = '2026-09-27T09:00:00.000000Z';
 const QUEUED_AT = '2026-09-27T10:00:00.000000Z';
 const DONE_AT = '2026-09-27T10:00:05.123456Z';
 
-function jsonResponse(status, body) {
-  return { status, ok: status >= 200 && status < 300, json: async () => body };
+// Without a body, reading one fails as it does in a browser.
+function response(status, body) {
+  return {
+    status,
+    ok: status >= 200 && status < 300,
+    json: async () => {
+      if (body === undefined) throw new SyntaxError('Unexpected end of JSON input');
+      return body;
+    },
+  };
 }
 
-function makeApp(accountSnapshots, syncResponse = jsonResponse(202, { status: 'queued', updated_at: QUEUED_AT })) {
-  const calls = { polls: 0, folders: 0, messages: 0, spinnerDuringReload: null, dialogs: [] };
+// The read before queueing answers `before`; every read after the sync was
+// queued is a poll, answered from `accountSnapshots` (the last one repeats).
+function makeApp(accountSnapshots, {
+  syncResponse = response(202),
+  before = response(200, { uuid: 'acc-1', updated_at: QUEUED_AT }),
+} = {}) {
+  const calls = { requests: [], polls: 0, folders: 0, messages: 0, spinnerDuringReload: null, dialogs: [] };
   const ctx = loadScript('workspace/mail/ui/static/mail/ui/js/mail_accounts.js', {
     AppDialog: { async message(opts) { calls.dialogs.push(opts); } },
   });
   const app = ctx.mailAccountsMixin();
+  let queued = false;
   Object.assign(app, {
-    accounts: [{ uuid: 'acc-1', updated_at: QUEUED_AT, expanded: true }],
+    accounts: [{ uuid: 'acc-1', updated_at: STALE_AT, expanded: true }],
     syncingAccounts: {},
-    selectedFolder: { account_id: 'acc-1' },
+    selectedFolder: { account: { uuid: 'acc-1' } },
     async _syncPollDelay() {},
     async _fetch(url, opts = {}) {
-      if (opts.method === 'POST') return syncResponse;
+      calls.requests.push(`${opts.method || 'GET'} ${url}`);
+      if (opts.method === 'POST') {
+        queued = true;
+        return syncResponse;
+      }
+      if (!queued) return before;
       const snapshot = accountSnapshots[Math.min(calls.polls, accountSnapshots.length - 1)];
       calls.polls++;
-      return snapshot instanceof Error ? Promise.reject(snapshot) : jsonResponse(200, snapshot);
+      return snapshot instanceof Error ? Promise.reject(snapshot) : response(200, snapshot);
     },
     async loadFolders() {
       calls.folders++;
@@ -55,6 +76,32 @@ test('syncAccount polls until updated_at moves, then reloads', async () => {
   assert.equal(calls.messages, 1);
   assert.equal(calls.spinnerDuringReload, true);
   assert.equal(app.syncingAccounts['acc-1'], false);
+});
+
+test('the account is read before the sync is queued, then polled', async () => {
+  const { app, calls } = makeApp([{ uuid: 'acc-1', updated_at: DONE_AT }]);
+
+  await app.syncAccount('acc-1');
+
+  assert.deepEqual(calls.requests, [
+    'GET /api/v1/mail/accounts/acc-1',
+    'POST /api/v1/mail/accounts/acc-1/sync',
+    'GET /api/v1/mail/accounts/acc-1',
+  ]);
+});
+
+test('the wait starts from the row the server holds, not from the page copy', async () => {
+  // The page's account is older than the row: a poll answering the row as it
+  // was when the sync was queued is not a finished sync.
+  const { app, calls } = makeApp([
+    { uuid: 'acc-1', updated_at: QUEUED_AT },
+    { uuid: 'acc-1', updated_at: DONE_AT },
+  ]);
+
+  await app.syncAccount('acc-1');
+
+  assert.equal(calls.polls, 2);
+  assert.equal(app.accounts[0].updated_at, DONE_AT);
 });
 
 test('the finished account replaces the stale one, keeping UI fields', async () => {
@@ -88,8 +135,18 @@ test('a sync that never lands gives up instead of spinning forever', async () =>
   assert.equal(app.syncingAccounts['acc-1'], false);
 });
 
+test('a sync queued for an account that could not be read reloads without waiting', async () => {
+  const { app, calls } = makeApp([], { before: response(500, {}) });
+
+  await app.syncAccount('acc-1');
+
+  assert.equal(calls.polls, 0);
+  assert.equal(calls.folders, 1);
+  assert.equal(app.syncingAccounts['acc-1'], false);
+});
+
 test('a refused sync shows the server detail and reloads nothing', async () => {
-  const { app, calls } = makeApp([], jsonResponse(409, { detail: 'Account is inactive' }));
+  const { app, calls } = makeApp([], { syncResponse: response(409, { detail: 'Account is inactive' }) });
 
   await app.syncAccount('acc-1');
 
@@ -100,11 +157,20 @@ test('a refused sync shows the server detail and reloads nothing', async () => {
   assert.equal(app.syncingAccounts['acc-1'], false);
 });
 
-test('a sync that could not be queued shows the error field', async () => {
-  const { app, calls } = makeApp([], jsonResponse(503, { status: 'error', error: 'Sync could not be queued' }));
+test('a sync that could not be queued shows the server detail', async () => {
+  const { app, calls } = makeApp([], { syncResponse: response(503, { detail: 'Sync could not be queued' }) });
 
   await app.syncAccount('acc-1');
 
   assert.equal(calls.dialogs[0].message, 'Sync could not be queued');
+  assert.equal(calls.folders, 0);
+});
+
+test('a refusal that carries no sentence falls back to the generic one', async () => {
+  const { app, calls } = makeApp([], { syncResponse: response(502) });
+
+  await app.syncAccount('acc-1');
+
+  assert.equal(calls.dialogs[0].message, 'Failed to sync account');
   assert.equal(calls.folders, 0);
 });

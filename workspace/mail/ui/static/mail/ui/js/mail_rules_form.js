@@ -76,7 +76,7 @@ window.mailRulesFormMixin = function mailRulesFormMixin() {
         this.rulesEditing = {
           name: '',
           is_enabled: true,
-          stop_processing: false,
+          is_final: false,
           conditions: {},
           actions: [],
         };
@@ -150,7 +150,7 @@ window.mailRulesFormMixin = function mailRulesFormMixin() {
       return {
         name: this.rulesEditing.name,
         is_enabled: this.rulesEditing.is_enabled,
-        stop_processing: this.rulesEditing.stop_processing,
+        is_final: this.rulesEditing.is_final,
         conditions,
         actions,
       };
@@ -174,7 +174,7 @@ window.mailRulesFormMixin = function mailRulesFormMixin() {
           resp = await fetch('/api/v1/mail/rules', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-            body: JSON.stringify({ account_id: this.rulesAccount.uuid, ...body }),
+            body: JSON.stringify({ account: this.rulesAccount.uuid, ...body }),
           });
         }
         if (!resp.ok) {

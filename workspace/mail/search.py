@@ -95,7 +95,7 @@ def search_contacts(query, user, limit):
     account_filter = Q(account_id__in=user_account_ids(user))
     results = []
     for contact in history_suggestions(account_filter, query)[:limit]:
-        name, email = contact["name"], contact["email"]
+        name, email = contact["name"], contact["emails"][0]["value"]
         display = f"{name} <{email}>" if name else email
         uid = hashlib.md5(email.encode()).hexdigest()
         results.append(

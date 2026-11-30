@@ -338,7 +338,7 @@ One contract for the whole API, so a client that learned one module can guess th
 | State that is one field | `PATCH` that field | 200, the full object |
 | Action with side effects (send, sync, complete a sprint) | `POST /{uuid}/<verb>`, or `POST /<collection>/<verb>` when it acts on the collection as a whole (`/notifications/mark-all-read`) | 204, or 200 with the resource when it changed |
 | Yes/no link between the caller and a resource (pin, favorite, watch, reaction) | `PUT` sets it, `DELETE` removes it, both idempotent - never a toggle | 204 |
-| Batch | `POST /<resources>/batch` with `{"action", "uuids", "data"}`, all or nothing | 200 with the bare array of changed resources, 204 for a delete. One unknown or unreachable uuid: 400 naming it, nothing applied |
+| Batch | `POST /<resources>/batch` with `{"action", "uuids", "data"}`, all or nothing | 200 with the bare array of changed resources, 204 for a delete. One unknown or unreachable uuid: 400 naming it, nothing applied. A batch whose rows change on a remote server (messages of a mailbox) cannot be undone: it still refuses the whole request on one unknown uuid, then answers the rows that changed, leaving out those the server refused |
 | Reorder | `POST /<collection>/reorder` with `{"uuids": [...]}`, the full ordered list | 204 |
 | Which actions are available | `POST /<resources>/available-actions` with `{"uuids": [...]}` | 200, an object keyed by uuid |
 | Long job (import, copy, archive) | `POST` creates a tracking resource, read with `GET` | 202 with `{"uuid", "status", "progress", "error"}`; `status` is `pending`, `running`, `completed`, `failed` or `cancelled`; `progress` is a number from 0 to 1 the server computes, `null` while it cannot tell (before the job starts, while it lists what there is to do). What a module counts on top goes in fields of its own (`stats`). A bare "wake the sync" answers 202 with no body |
@@ -384,7 +384,7 @@ An invalid value answers 400 naming the parameter: a bad integer, UUID, date, en
 **Errors**
 
 - `{"detail": "..."}` for the request as a whole, `{"<field>": ["..."]}` for validation: what DRF produces. Every error has a body, and `detail` is translated to the caller's language - a script relies on the status code.
-- 400: malformed or invalid. 404: absent or not visible to the caller. 403: visible, action refused. 409: valid, refused by the current state (a sprint already active, the last admin leaving). A value another row already holds is a validation error on its field, a 400. 423 and 412 stay with file locks and conditional writes. 429: the same costly work was asked for a moment ago (a second sorting of a mailbox within five minutes). 503: the server lacks what the request needs and nothing in the request can change that (no AI provider configured). Never 422.
+- 400: malformed or invalid. 404: absent or not visible to the caller. 403: visible, action refused. 409: valid, refused by the current state (a sprint already active, the last admin leaving). A value another row already holds is a validation error on its field, a 400. 423 and 412 stay with file locks and conditional writes. 429: the same costly work was asked for a moment ago (a second sorting of a mailbox within five minutes). 502: a server this one had to reach for the request failed or refused (the mail server would not rename the folder): nothing in the request is wrong, and the same request may pass later. 503: the server lacks what the request needs and nothing in the request can change that (no AI provider configured). Never 422.
 
 **Binary content**
 
@@ -406,8 +406,8 @@ An invalid value answers 400 naming the parameter: a bad integer, UUID, date, en
   | `UuidListSerializer` | `common/serializers.py` | `{"uuids": [...]}`, each named once, a thousand at most |
   | `ValuesField`, `CallerOrIdField` | `common/serializers.py` | The query string of a view whose list is no queryset: several values repeated or separated by commas, a user named by id or by `me` |
   | `AvatarUploadSerializer` | `common/serializers.py` | A picture to set as an avatar: `file` and the square of it to keep, each refusal under its own field |
-  | `BatchView`, `ReorderView`, `AvailableActionsView`, `LinkView` | `common/views.py` | The repeated patterns. Each refuses a row out of reach, runs in one transaction and answers as the table above says |
-  | `Conflict` | `common/exceptions.py` | The 409 DRF has no class for |
+  | `BatchView`, `ReorderView`, `AvailableActionsView`, `LinkView` | `common/views.py` | The repeated patterns. Each refuses a row out of reach, runs in one transaction and answers as the table above says. `BatchView.atomic = False` is for the batch that goes through a remote server |
+  | `Conflict`, `BadGateway` | `common/exceptions.py` | The 409 and the 502 DRF has no class for |
   | `UserSummarySerializer`, `GroupSummarySerializer` | `users/serializers.py` | The one small object a user, and a group, is shown as |
 
   When a piece is missing, the first module that needs it writes it in `common`, not at home. `projects/views/tasks.py`, `projects/filters.py` and the `TaskSerializer` are the worked example of every piece above.

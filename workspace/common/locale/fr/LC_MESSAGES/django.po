@@ -1259,3 +1259,7 @@ msgstr "Maj"
 msgctxt "keyboard key"
 msgid "Space"
 msgstr "Espace"
+
+#: exceptions.py
+msgid "A server this request depends on did not answer."
+msgstr "Un serveur dont dépend cette requête n’a pas répondu."

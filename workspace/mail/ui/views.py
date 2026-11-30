@@ -5,7 +5,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 
 from workspace.common.prefetch import prefetchable
 from workspace.mail.queries import user_accounts
-from workspace.mail.serializers import MailAccountSerializer
+from workspace.mail.serializers import MailAccountSerializer, OAuthProviderSerializer
 from workspace.mail.services.ai_settings import (
     MAIL_AI_FEATURES,
     is_mail_ai_feature_enabled,
@@ -34,7 +34,9 @@ def index(request):
         "mail/ui/index.html",
         {
             "accounts": MailAccountSerializer(accounts, many=True).data,
-            "oauth_providers": get_available_providers(),
+            "oauth_providers": OAuthProviderSerializer(
+                get_available_providers(), many=True
+            ).data,
             "mail_ai_features": {
                 f: is_mail_ai_feature_enabled(request.user, f) for f in MAIL_AI_FEATURES
             },

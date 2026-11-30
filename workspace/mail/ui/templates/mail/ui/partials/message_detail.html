@@ -14,7 +14,7 @@
     <div class="mb-4">
       <span :class="selectedFolder?.color || 'text-warning'" class="opacity-60">
         <i
-          :data-lucide="selectedFolder?.icon || folderIcon(selectedFolder?.folder_type)"
+          :data-lucide="selectedFolder?.icon || folderIcon(selectedFolder?.type)"
           class="w-16 h-16 mx-auto"
         ></i>
       </span>
@@ -27,7 +27,7 @@
     <!-- Account -->
     <p
       class="text-sm text-base-content/50 mb-4"
-      x-text="accounts.find(a => a.uuid === selectedFolder?.account_id)?.display_name || accounts.find(a => a.uuid === selectedFolder?.account_id)?.email || ''"
+      x-text="accounts.find(a => a.uuid === selectedFolder?.account.uuid)?.display_name || accounts.find(a => a.uuid === selectedFolder?.account.uuid)?.email || ''"
     ></p>
     <!-- Stats -->
     <div
@@ -39,7 +39,7 @@
       </span>
       <span
         class="flex items-center gap-1.5"
-        x-show="selectedFolder?.unread_count > 0 && !['sent', 'drafts'].includes(selectedFolder?.folder_type)"
+        x-show="selectedFolder?.unread_count > 0 && !['sent', 'drafts'].includes(selectedFolder?.type)"
       >
         <i data-lucide="circle-dot" class="w-4 h-4 text-module"></i>
         <span
@@ -371,7 +371,7 @@
       <template x-for="att in listedAttachments()" :key="att.uuid">
         <div class="group/att relative flex items-center">
           <a
-            :href="'/api/v1/mail/attachments/' + att.uuid"
+            :href="att.download_url"
             class="flex items-center gap-1.5 px-2 py-1 rounded-lg border border-base-300 bg-base-200 text-xs hover:bg-base-300 transition-colors"
             download
           >
@@ -483,7 +483,7 @@
         </div>
       </template>
 
-      <template x-if="messageDetail.body_html">
+      <template x-if="messageDetail.body.html">
         <div>
           {% comment %}
             One line: the why sits behind the info icon, trusting the sender
@@ -493,7 +493,7 @@
             open the menu too, but that click hides the notice.
           {% endcomment %}
           <div
-            x-show="messageDetail.has_remote_images && !mailImagesAllowed()"
+            x-show="messageDetail.body.has_remote_images && !mailImagesAllowed()"
             class="mb-3 flex items-center gap-1.5 rounded-lg border border-base-300 bg-base-200/60 py-1 pl-3 pr-1 text-sm"
           >
             <i
@@ -556,7 +556,7 @@
             </div>
           </div>
           <div
-            x-show="messageDetail.has_remote_images && messageDetail.sender_trusted"
+            x-show="messageDetail.body.has_remote_images && messageDetail.is_sender_trusted"
             class="mb-3 flex flex-wrap items-center gap-x-2 text-xs text-base-content/60"
           >
             <span>{% translate "Images from this sender are always shown." %}</span>
@@ -576,10 +576,10 @@
           ></iframe>
         </div>
       </template>
-      <template x-if="!messageDetail.body_html && messageDetail.body_text">
+      <template x-if="!messageDetail.body.html && messageDetail.body.text">
         <pre
           class="mail-body-text whitespace-pre-wrap text-sm font-sans"
-          x-text="messageDetail.body_text"
+          x-text="messageDetail.body.text"
         ></pre>
       </template>
     </div>

@@ -109,11 +109,11 @@ window.mailBodyFrameMixin = function mailBodyFrameMixin() {
   return {
     mailImagesAllowed() {
       const msg = this.messageDetail;
-      return !!msg && (!!msg.sender_trusted || this.imagesShownFor === msg.uuid);
+      return !!msg && (!!msg.is_sender_trusted || this.imagesShownFor === msg.uuid);
     },
 
     renderMailBody(frame) {
-      const html = this.messageDetail?.body_html || '';
+      const html = this.messageDetail?.body?.html || '';
       const allowImages = this.mailImagesAllowed();
       const doc = mailFrameDocument(html, {
         allowImages,
@@ -143,12 +143,17 @@ window.mailBodyFrameMixin = function mailBodyFrameMixin() {
       }).observe(frame);
     },
 
+    // The attachments the body shows as pictures, named by the body.
+    _isEmbedded(att) {
+      return (this.messageDetail?.body?.embedded_attachments || []).includes(att.uuid);
+    },
+
     hasEmbeddedImages() {
-      return (this.messageDetail?.attachments || []).some((att) => att.embedded);
+      return (this.messageDetail?.attachments || []).some((att) => this._isEmbedded(att));
     },
 
     listedAttachments() {
-      return (this.messageDetail?.attachments || []).filter((att) => !att.embedded);
+      return (this.messageDetail?.attachments || []).filter((att) => !this._isEmbedded(att));
     },
 
     showMailImages() {
@@ -167,12 +172,16 @@ window.mailBodyFrameMixin = function mailBodyFrameMixin() {
       const msg = this.messageDetail;
       const email = msg?.from_address?.email;
       if (!email) return;
-      const res = await this._fetch('/api/v1/mail/trusted-senders', {
-        method: trusted ? 'POST' : 'DELETE',
-        body: { email },
-      });
+      const res = await this._fetch(
+        `/api/v1/mail/trusted-senders/${encodeURIComponent(email)}`,
+        { method: trusted ? 'PUT' : 'DELETE' },
+      );
       if (!res.ok) return;
-      msg.sender_trusted = trusted;
+      msg.is_sender_trusted = trusted;
+      // The rows of the list carry it too, for every message of this sender.
+      for (const row of this.messages || []) {
+        if (row.from_address?.email === email) row.is_sender_trusted = trusted;
+      }
       if (!trusted && this.imagesShownFor === msg.uuid) this.imagesShownFor = null;
     },
   };

@@ -92,14 +92,14 @@ window.mailAiMixin = function mailAiMixin() {
       if (!this.aiComposePrompt.trim()) return;
       this.aiComposing = true;
 
-      const isReply = this.compose.is_reply && this.compose.reply_message_id;
+      const isReply = this.compose.is_reply && this.compose.in_reply_to;
       const body = isReply
-        ? { type: 'reply', message: this.compose.reply_message_id, instructions: this.aiComposePrompt }
+        ? { type: 'reply', message: this.compose.in_reply_to, instructions: this.aiComposePrompt }
         : {
           type: 'compose',
           instructions: this.aiComposePrompt,
           context: this.compose.body,
-          account: this.compose.account_id || null,
+          account: this.compose.account || null,
         };
 
       try {

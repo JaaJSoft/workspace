@@ -390,6 +390,23 @@ class MoveFolderTests(IMAPFolderServiceMixin, TestCase):
         self.assertEqual(folder.name, "Archive/&AMk-tudes")
         self.assertEqual(folder.display_name, "Études")
 
+    def test_a_move_under_another_name_is_one_rename(self):
+        folder = self._folder("Old/Work", "Work")
+        self._folder("Old/Work/Projects", "Projects")
+        self.server.mailbox("Archive")
+
+        move_folder(self.account, folder, "Archive", "Études")
+
+        self.assertEqual(
+            self.server.named("rename"),
+            [("rename", "Old/Work", "Archive/&AMk-tudes")],
+        )
+        folder.refresh_from_db()
+        self.assertEqual(
+            (folder.name, folder.display_name), ("Archive/&AMk-tudes", "Études")
+        )
+        self.assertIn("Archive/&AMk-tudes/Projects", self._names())
+
     def test_move_folder_to_root_uses_wire_leaf(self):
         """Moving to root (no parent) must also use the wire-encoded leaf."""
         folder = self._folder("Old/&AMk-tudes", "Études")

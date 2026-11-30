@@ -48,7 +48,7 @@ class InlineImages:
         if attachment is None:
             return None
         self.embedded.add(attachment.uuid)
-        return reverse("mail-attachment-download", kwargs={"uuid": attachment.uuid})
+        return reverse("mail-attachment-content", kwargs={"uuid": attachment.uuid})
 
     def note(self, tag, attr, value):
         self.resolve(tag, attr, value)

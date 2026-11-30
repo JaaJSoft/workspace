@@ -16,10 +16,10 @@ const { loadScripts } = require('../../../common/tests/js/loader');
 
 function _defaultCompose() {
   return {
-    account_id: '', to: [], cc: [], bcc: [],
-    subject: '', body: '', is_reply: false, reply_message_id: null,
+    account: '', to: [], cc: [], bcc: [],
+    subject: '', body: '', is_reply: false, in_reply_to: null,
     mail_attachments: [], sending: false, error: '',
-    draft_id: null, saving: false, last_saved: null,
+    replaces: null, saving: false, last_saved: null,
     _saveTimer: null, _sigBlock: '', _savedFingerprint: null,
   };
 }
@@ -54,19 +54,19 @@ const ctx = loadScripts([
   document: { getElementById: () => ({ showModal() {}, close() {} }) },
 });
 
-const DRAFT_ROW = { uuid: 'draft-1', account_id: 'acct-1', subject: 'Re: Numbers' };
+const DRAFT_ROW = { uuid: 'draft-1', account: { uuid: 'acct-1' }, subject: 'Re: Numbers' };
 
 const PREFILL = {
-  account_id: 'acct-1',
+  account: { uuid: 'acct-1', email: 'me@example.com', display_name: 'Me' },
   to: ['alice@example.com'],
   cc: [],
   bcc: ['dave@example.com'],
   subject: 'Re: Numbers',
   body_text: 'Got them.\n-- \nMe\n',
   signature_block: '\n-- \nMe\n',
-  reply_message_id: 'msg-1',
+  in_reply_to: 'msg-1',
   attachments: [{ uuid: 'att-1', filename: 'agenda.pdf', size: 40 }],
-  draft_id: 'draft-1',
+  replaces: 'draft-1',
 };
 
 // The prefill endpoint answers PREFILL; a draft save answers the next
@@ -81,6 +81,7 @@ function makeInstance({ prefill = PREFILL, holdSaves = false } = {}) {
     compose: _defaultCompose(),
     accounts: [{ uuid: 'acct-1', email: 'me@example.com', signature: 'Me' }],
     showCcBcc: false,
+    messages: [],
     messageDetail: null,
     closed: 0,
     requests,
@@ -94,7 +95,7 @@ function makeInstance({ prefill = PREFILL, holdSaves = false } = {}) {
         saves += 1;
         const saved = {
           uuid: `draft-${saves + 1}`,
-          attachments: Array.from(options.body.attachment_uuids, (uuid, i) => (
+          attachments: Array.from(options.body.attachments, (uuid, i) => (
             { uuid: `${uuid}-v${saves + 1}`, filename: `file-${i}`, size: 1, embedded: false }
           )),
         };
@@ -102,7 +103,12 @@ function makeInstance({ prefill = PREFILL, holdSaves = false } = {}) {
         if (!holdSaves) return Promise.resolve(response);
         return new Promise((resolve) => heldSaves.push(() => resolve(response)));
       }
-      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+      // A send and a draft delete answer 204: there is no body to read.
+      return Promise.resolve({
+        ok: true,
+        status: 204,
+        json: () => Promise.reject(new SyntaxError('Unexpected end of JSON input')),
+      });
     },
     closeMessage() { this.closed += 1; this.messageDetail = null; },
     appendAttachmentsTo() {},
@@ -131,8 +137,9 @@ test('Edit draft opens the draft as the server read it, signed once', async () =
   assert.equal(app.compose.subject, 'Re: Numbers');
   assert.equal(app.compose.body, 'Got them.\n-- \nMe\n');
   assert.equal(app.compose._sigBlock, '\n-- \nMe\n');
-  assert.equal(app.compose.reply_message_id, 'msg-1');
-  assert.equal(app.compose.draft_id, 'draft-1');
+  assert.equal(app.compose.account, 'acct-1');
+  assert.equal(app.compose.in_reply_to, 'msg-1');
+  assert.equal(app.compose.replaces, 'draft-1');
   assert.deepEqual(Array.from(app.compose.mail_attachments, (a) => a.uuid), ['att-1']);
 });
 
@@ -144,7 +151,7 @@ test('an empty draft opens as it is, without offering a local one instead', asyn
   await app.editDraft(DRAFT_ROW);
 
   assert.equal(confirms.length, 0);
-  assert.equal(app.compose.draft_id, 'draft-1');
+  assert.equal(app.compose.replaces, 'draft-1');
   localStorageStub.removeItem('mail_compose_draft');
 });
 
@@ -166,11 +173,12 @@ test('saving an edited draft replaces it, then a second save replaces the new on
   await app._saveDraft();
 
   const [first] = draftSaves(app);
-  assert.equal(first.options.body.draft_id, 'draft-1');
-  assert.equal(first.options.body.reply_message_id, 'msg-1');
+  assert.equal(first.options.body.account, 'acct-1');
+  assert.equal(first.options.body.replaces, 'draft-1');
+  assert.equal(first.options.body.in_reply_to, 'msg-1');
   assert.deepEqual(Array.from(first.options.body.bcc), ['dave@example.com']);
-  assert.deepEqual(Array.from(first.options.body.attachment_uuids), ['att-1']);
-  assert.equal(app.compose.draft_id, 'draft-2');
+  assert.deepEqual(Array.from(first.options.body.attachments), ['att-1']);
+  assert.equal(app.compose.replaces, 'draft-2');
   assert.equal(app.closed, 1, 'the reader no longer shows the deleted draft');
 
   await app._saveDraft();
@@ -179,8 +187,8 @@ test('saving an edited draft replaces it, then a second save replaces the new on
   app.compose.subject = 'Re: Numbers (final)';
   await app._saveDraft();
   const second = draftSaves(app)[1];
-  assert.equal(second.options.body.draft_id, 'draft-2');
-  assert.deepEqual(Array.from(second.options.body.attachment_uuids), ['att-1-v2'],
+  assert.equal(second.options.body.replaces, 'draft-2');
+  assert.deepEqual(Array.from(second.options.body.attachments), ['att-1-v2'],
     'the attachments are read from the draft that replaced the first one');
 });
 
@@ -222,9 +230,10 @@ test('sending a resumed draft carries its attachments and deletes it', async () 
   await app.sendEmail();
 
   const send = app.requests.find((r) => r.url === '/api/v1/mail/messages/send');
-  assert.deepEqual(send.options.body.getAll('attachment_uuids'), ['att-1']);
+  assert.deepEqual(send.options.body.getAll('account'), ['acct-1']);
+  assert.deepEqual(send.options.body.getAll('attachments'), ['att-1']);
   assert.deepEqual(send.options.body.getAll('bcc'), ['dave@example.com']);
-  assert.deepEqual(send.options.body.getAll('reply_message_id'), ['msg-1']);
+  assert.deepEqual(send.options.body.getAll('in_reply_to'), ['msg-1']);
   assert.ok(app.requests.some((r) => r.url === '/api/v1/mail/drafts/draft-1' && r.options.method === 'DELETE'));
   assert.equal(app.closed, 1);
 });
@@ -241,7 +250,7 @@ test('an edit to a draft holding only Bcc recipients is saved on close', async (
   const [save] = draftSaves(app);
   assert.ok(save, 'the edit was saved');
   assert.deepEqual(Array.from(save.options.body.bcc), ['dave@example.com', 'erin@example.com']);
-  assert.equal(save.options.body.draft_id, 'draft-1');
+  assert.equal(save.options.body.replaces, 'draft-1');
 });
 
 test('a send started while a save is out deletes the draft that save stored', async () => {
@@ -259,7 +268,7 @@ test('a send started while a save is out deletes the draft that save stored', as
   await sending;
 
   const send = app.requests.find((r) => r.url === '/api/v1/mail/messages/send');
-  assert.deepEqual(send.options.body.getAll('attachment_uuids'), ['att-1-v2']);
+  assert.deepEqual(send.options.body.getAll('attachments'), ['att-1-v2']);
   const deleted = app.requests.filter((r) => r.options?.method === 'DELETE').map((r) => r.url);
   assert.deepEqual(deleted, ['/api/v1/mail/drafts/draft-2']);
   assert.equal(localStorageStub.getItem('mail_compose_draft'), null, 'nothing restores the sent draft');

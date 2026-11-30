@@ -41,7 +41,7 @@ class DraftSaveBccTests(TestCase):
         self.client.post(
             "/api/v1/mail/drafts",
             {
-                "account_id": str(self.account.uuid),
+                "account": str(self.account.uuid),
                 "to": ["bob@example.com"],
                 "subject": "Draft with bcc",
                 "body_text": "hi",

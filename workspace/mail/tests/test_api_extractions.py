@@ -1,3 +1,4 @@
+import uuid
 from datetime import UTC, datetime
 
 from django.contrib.auth import get_user_model
@@ -72,12 +73,18 @@ class ExtractionsDeleteTests(APITestCase):
         resp = self.client.delete(url)
         self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
 
-    def test_other_users_extraction_returns_404(self):
+    def test_other_users_extraction_answers_like_an_unknown_one(self):
         other = User.objects.create_user(username="o", password="p")
         self.client.force_authenticate(other)
-        url = f"/api/v1/mail/extractions/{self.ex.uuid}"
-        resp = self.client.delete(url)
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+        hidden = self.client.delete(f"/api/v1/mail/extractions/{self.ex.uuid}")
+        unknown = self.client.delete(f"/api/v1/mail/extractions/{uuid.uuid4()}")
+        self.assertEqual(hidden.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (unknown.status_code, unknown.content)
+        )
+        self.ex.refresh_from_db()
+        self.assertEqual(self.ex.status, MailExtraction.Status.DETECTED)
+        self.assertTrue(Event.objects.filter(pk=self.event.pk).exists())
 
     def test_unauthenticated_returns_401_or_403(self):
         self.client.force_authenticate(None)

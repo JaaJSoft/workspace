@@ -1,3 +1,4 @@
+import uuid
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -124,19 +125,174 @@ class MailFolderListTests(MailTestMixin, APITestCase):
         self.client.force_authenticate(self.user)
         resp = self.client.get(self.url, {"account": self.account.uuid})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        inbox_data = next(f for f in resp.data if f["folder_type"] == "inbox")
+        inbox_data = next(f for f in resp.data if f["type"] == "inbox")
         self.assertEqual(inbox_data["icon"], "star")
         self.assertEqual(inbox_data["color"], "text-info")
 
-    def test_list_folders_requires_account_param(self):
+    def test_list_without_a_filter_spans_the_callers_accounts(self):
+        second = MailAccount.objects.create(
+            owner=self.user,
+            email="second@example.com",
+            imap_host="imap.example.com",
+            smtp_host="smtp.example.com",
+            username="second@example.com",
+        )
+        MailFolder.objects.create(account=second, name="INBOX", folder_type="inbox")
+
         self.client.force_authenticate(self.user)
         resp = self.client.get(self.url)
-        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
 
-    def test_cannot_list_other_user_folders(self):
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [(f["account"]["email"], f["name"]) for f in resp.data],
+            [
+                ("second@example.com", "INBOX"),
+                ("user@example.com", "INBOX"),
+                ("user@example.com", "MyFolder"),
+                ("user@example.com", "Sent"),
+            ],
+        )
+        self.assertNotIn("X-Has-More", resp)
+
+    def test_other_users_account_lists_like_an_unknown_one(self):
         self.client.force_authenticate(self.user)
-        resp = self.client.get(self.url, {"account": self.other_account.uuid})
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+        hidden = self.client.get(self.url, {"account": self.other_account.uuid})
+        unknown = self.client.get(self.url, {"account": uuid.uuid4()})
+        self.assertEqual(hidden.status_code, status.HTTP_200_OK)
+        self.assertEqual(hidden.data, [])
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (unknown.status_code, unknown.content)
+        )
+
+    def test_filter_by_account_email(self):
+        self.client.force_authenticate(self.user)
+        resp = self.client.get(self.url, {"account_email": "USER@example.com"})
+        self.assertEqual(len(resp.data), 3)
+        resp = self.client.get(self.url, {"account_email": "other@example.com"})
+        self.assertEqual(resp.data, [])
+
+    def test_filter_by_type(self):
+        self.client.force_authenticate(self.user)
+        resp = self.client.get(self.url, {"type": "inbox,sent"})
+        self.assertEqual({f["name"] for f in resp.data}, {"INBOX", "Sent"})
+
+    def test_unknown_type_returns_400(self):
+        self.client.force_authenticate(self.user)
+        resp = self.client.get(self.url, {"type": "bogus"})
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("type", resp.data)
+
+    def test_a_folder_reads_its_account_and_parent(self):
+        child = MailFolder.objects.create(
+            account=self.account,
+            name="MyFolder/Child",
+            display_name="Child",
+            folder_type="other",
+        )
+        self.client.force_authenticate(self.user)
+
+        resp = self.client.get(f"{self.url}/{child.uuid}")
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            resp.data["account"],
+            {
+                "uuid": str(self.account.uuid),
+                "email": "user@example.com",
+                "display_name": "",
+            },
+        )
+        self.assertEqual(
+            resp.data["parent"],
+            {
+                "uuid": str(self.custom.uuid),
+                "name": "MyFolder",
+                "display_name": "MyFolder",
+                "type": "other",
+            },
+        )
+        root = self.client.get(f"{self.url}/{self.custom.uuid}")
+        self.assertIsNone(root.data["parent"])
+
+    def test_a_parent_the_list_leaves_out_is_still_named(self):
+        MailFolder.objects.filter(pk=self.custom.pk).update(is_hidden=True)
+        child = MailFolder.objects.create(
+            account=self.account,
+            name="MyFolder/Child",
+            display_name="Child",
+            folder_type="other",
+        )
+        self.client.force_authenticate(self.user)
+
+        resp = self.client.get(self.url)
+
+        row = next(f for f in resp.data if f["uuid"] == str(child.uuid))
+        self.assertEqual(row["parent"]["uuid"], str(self.custom.uuid))
+
+    def test_the_delimiter_of_the_account_cuts_the_path(self):
+        MailAccount.objects.filter(pk=self.account.pk).update(imap_delimiter=".")
+        MailFolder.objects.create(
+            account=self.account, name="INBOX.Receipts", display_name="Receipts"
+        )
+        slashed = MailFolder.objects.create(
+            account=self.account, name="MyFolder/Child", display_name="MyFolder/Child"
+        )
+        self.client.force_authenticate(self.user)
+
+        resp = self.client.get(self.url)
+
+        parents = {f["name"]: f["parent"] for f in resp.data}
+        self.assertEqual(parents["INBOX.Receipts"]["uuid"], str(self.inbox.uuid))
+        self.assertIsNone(parents[slashed.name])
+
+    def test_query_count_does_not_grow_with_the_folders(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self.client.force_authenticate(self.user)
+
+        def queries():
+            with CaptureQueriesContext(connection) as captured:
+                resp = self.client.get(self.url, {"include_aliases": "true"})
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+            return len(captured)
+
+        queries()
+        before = queries()
+        second = MailAccount.objects.create(
+            owner=self.user,
+            email="second@example.com",
+            imap_host="imap.example.com",
+            smtp_host="smtp.example.com",
+            username="second@example.com",
+        )
+        for account in (self.account, second):
+            root = MailFolder.objects.create(
+                account=account, name="Work", display_name="Work"
+            )
+            for index in range(3):
+                MailFolder.objects.create(
+                    account=account,
+                    name=f"Work/Sub{index}",
+                    display_name=f"Sub{index}",
+                )
+                MailFolder.objects.create(
+                    account=account,
+                    name=f"Alias{index}",
+                    display_name=f"Alias{index}",
+                    alias_of=root,
+                )
+
+        self.assertEqual(queries(), before)
+
+    def test_other_users_folder_reads_like_an_unknown_one(self):
+        self.client.force_authenticate(self.user)
+        hidden = self.client.get(f"{self.url}/{self.other_folder.uuid}")
+        unknown = self.client.get(f"{self.url}/{uuid.uuid4()}")
+        self.assertEqual(hidden.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (unknown.status_code, unknown.content)
+        )
 
     def test_malformed_account_id_returns_400(self):
         """Non-UUID account param on a collection endpoint must return 400
@@ -156,7 +312,7 @@ class MailFolderCreateTests(MailTestMixin, APITestCase):
         resp = self.client.post(self.url, {}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
-    @patch("workspace.mail.services.imap_folders.create_folder")
+    @patch("workspace.mail.services.folder_changes.create_folder")
     def test_create_folder(self, mock_create):
         folder = MailFolder.objects.create(
             account=self.account,
@@ -170,8 +326,8 @@ class MailFolderCreateTests(MailTestMixin, APITestCase):
         resp = self.client.post(
             self.url,
             {
-                "account_id": str(self.account.uuid),
-                "name": "NewFolder",
+                "account": str(self.account.uuid),
+                "display_name": "NewFolder",
             },
             format="json",
         )
@@ -179,33 +335,104 @@ class MailFolderCreateTests(MailTestMixin, APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         self.assertEqual(resp.data["name"], "NewFolder")
         self.assertEqual(resp.data["display_name"], "NewFolder")
-        mock_create.assert_called_once_with(self.account, "NewFolder", parent_name="")
+        self.assertEqual(resp.data["account"]["uuid"], str(self.account.uuid))
+        mock_create.assert_called_once_with(self.account, "NewFolder", "")
 
-    def test_create_folder_missing_name(self):
+    @patch("workspace.mail.services.folder_changes.create_folder")
+    def test_a_folder_cannot_be_created_merged(self, mock_create):
+        """`alias_of` was accepted and ignored: the folder was created on its
+        own, and nothing in the answer but its null said so."""
         self.client.force_authenticate(self.user)
         resp = self.client.post(
             self.url,
             {
-                "account_id": str(self.account.uuid),
+                "account": str(self.account.uuid),
+                "display_name": "NewFolder",
+                "alias_of": str(self.sent.uuid),
+            },
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            resp.data, {"alias_of": ["A folder is merged once it has been created."]}
+        )
+        mock_create.assert_not_called()
+
+    @patch("workspace.mail.services.folder_changes.create_folder")
+    def test_a_folder_created_with_a_null_alias_is_a_plain_folder(self, mock_create):
+        mock_create.return_value = self.custom
+        self.client.force_authenticate(self.user)
+
+        resp = self.client.post(
+            self.url,
+            {
+                "account": str(self.account.uuid),
+                "display_name": "NewFolder",
+                "alias_of": None,
+            },
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+
+    def test_create_folder_missing_display_name(self):
+        self.client.force_authenticate(self.user)
+        resp = self.client.post(
+            self.url,
+            {
+                "account": str(self.account.uuid),
             },
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("display_name", resp.data)
 
-    def test_create_folder_other_user_account(self):
-        self.client.force_authenticate(self.user)
-        resp = self.client.post(
+    def _create(self, **body):
+        return self.client.post(
             self.url,
-            {
-                "account_id": str(self.other_account.uuid),
-                "name": "Hacked",
-            },
+            {"account": str(self.account.uuid), "display_name": "Sub", **body},
             format="json",
         )
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_create_in_other_users_account_answers_like_an_unknown_one(self):
+        self.client.force_authenticate(self.user)
+        absent = uuid.uuid4()
+
+        hidden = self._create(account=str(self.other_account.uuid))
+        unknown = self._create(account=str(absent))
+
+        self.assertEqual(hidden.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("account", hidden.data)
+        self.assertEqual(
+            (hidden.status_code, hidden.content),
+            (
+                unknown.status_code,
+                unknown.content.replace(
+                    str(absent).encode(), str(self.other_account.uuid).encode()
+                ),
+            ),
+        )
+        self.assertFalse(MailFolder.objects.filter(display_name="Sub").exists())
+
+    def test_create_under_other_users_folder_answers_like_an_unknown_parent(self):
+        self.client.force_authenticate(self.user)
+        absent = uuid.uuid4()
+
+        hidden = self._create(parent=str(self.other_folder.uuid))
+        unknown = self._create(parent=str(absent))
+
+        self.assertEqual(hidden.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("parent", hidden.data)
+        self.assertEqual(
+            hidden.content,
+            unknown.content.replace(
+                str(absent).encode(), str(self.other_folder.uuid).encode()
+            ),
+        )
 
     @patch(
-        "workspace.mail.services.imap_folders.create_folder",
+        "workspace.mail.services.folder_changes.create_folder",
         side_effect=Exception("IMAP error"),
     )
     def test_create_folder_imap_failure(self, mock_create):
@@ -213,12 +440,13 @@ class MailFolderCreateTests(MailTestMixin, APITestCase):
         resp = self.client.post(
             self.url,
             {
-                "account_id": str(self.account.uuid),
-                "name": "BadFolder",
+                "account": str(self.account.uuid),
+                "display_name": "BadFolder",
             },
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_502_BAD_GATEWAY)
+        self.assertEqual(resp.data, {"detail": "Failed to create folder"})
 
 
 # ---------- Folder Update (Icon/Color) ----------
@@ -328,7 +556,7 @@ class MailFolderRenameTests(MailTestMixin, APITestCase):
     def _url(self, folder):
         return f"/api/v1/mail/folders/{folder.uuid}"
 
-    @patch("workspace.mail.services.imap_folders.rename_folder")
+    @patch("workspace.mail.services.folder_changes.rename_folder")
     def test_rename_folder(self, mock_rename):
         def side_effect(account, folder, new_name):
             folder.name = new_name
@@ -354,7 +582,9 @@ class MailFolderRenameTests(MailTestMixin, APITestCase):
     def test_rename_same_name_no_imap_call(self):
         """Renaming to the same name should not call IMAP."""
         self.client.force_authenticate(self.user)
-        with patch("workspace.mail.services.imap_folders.rename_folder") as mock_rename:
+        with patch(
+            "workspace.mail.services.folder_changes.rename_folder"
+        ) as mock_rename:
             resp = self.client.patch(
                 self._url(self.custom),
                 {
@@ -366,7 +596,7 @@ class MailFolderRenameTests(MailTestMixin, APITestCase):
             mock_rename.assert_not_called()
 
     @patch(
-        "workspace.mail.services.imap_folders.rename_folder",
+        "workspace.mail.services.folder_changes.rename_folder",
         side_effect=Exception("IMAP error"),
     )
     def test_rename_imap_failure(self, mock_rename):
@@ -379,13 +609,16 @@ class MailFolderRenameTests(MailTestMixin, APITestCase):
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_502_BAD_GATEWAY)
+        self.assertEqual(resp.data, {"detail": "Failed to rename folder"})
         # Folder should not have been renamed locally
         self.custom.refresh_from_db()
         self.assertEqual(self.custom.display_name, "MyFolder")
 
     def test_rename_with_icon_combined(self):
         """Icon/color and rename can be sent together."""
-        with patch("workspace.mail.services.imap_folders.rename_folder") as mock_rename:
+        with patch(
+            "workspace.mail.services.folder_changes.rename_folder"
+        ) as mock_rename:
 
             def side_effect(account, folder, new_name):
                 folder.name = new_name
@@ -449,7 +682,7 @@ class MailFolderNamesOnTheServerTests(MailTestMixin, APITestCase):
     def test_create_sends_the_typed_name_in_modified_utf7(self):
         resp = self.client.post(
             self.list_url,
-            {"account_id": str(self.account.uuid), "name": "Réunions & co"},
+            {"account": str(self.account.uuid), "display_name": "Réunions & co"},
             format="json",
         )
 
@@ -459,26 +692,27 @@ class MailFolderNamesOnTheServerTests(MailTestMixin, APITestCase):
         self.assertIn("R&AOk-unions &- co", self.server.mailboxes)
 
     def test_create_under_a_parent_with_a_non_ascii_name(self):
-        self._nested("R&AOk-unions", "Réunions")
+        parent = self._nested("R&AOk-unions", "Réunions")
 
         resp = self.client.post(
             self.list_url,
             {
-                "account_id": str(self.account.uuid),
-                "name": "Été",
-                "parent_name": "R&AOk-unions",
+                "account": str(self.account.uuid),
+                "display_name": "Été",
+                "parent": str(parent.uuid),
             },
             format="json",
         )
 
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         self.assertEqual(resp.data["display_name"], "Été")
+        self.assertEqual(resp.data["parent"]["uuid"], str(parent.uuid))
         self.assertIn("R&AOk-unions/&AMk-t&AOk-", self.server.mailboxes)
 
     def test_create_refused_by_the_server_leaves_no_row(self):
         resp = self.client.post(
             self.list_url,
-            {"account_id": str(self.account.uuid), "name": "MyFolder"},
+            {"account": str(self.account.uuid), "display_name": "MyFolder"},
             format="json",
         )
 
@@ -539,27 +773,102 @@ class MailFolderNamesOnTheServerTests(MailTestMixin, APITestCase):
         self.assertEqual(self.custom.display_name, "MyFolder")
         self.assertIn("MyFolder", self.server.mailboxes)
 
+    def test_move_under_a_parent_renames_the_mailbox_on_the_server(self):
+        parent = self._nested("Work", "Work")
+
+        resp = self.client.patch(
+            self._url(self.custom), {"parent": str(parent.uuid)}, format="json"
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        self.assertEqual(resp.data["name"], "Work/MyFolder")
+        self.assertEqual(resp.data["display_name"], "MyFolder")
+        self.assertEqual(resp.data["parent"]["uuid"], str(parent.uuid))
+        self.assertIn("Work/MyFolder", self.server.mailboxes)
+        self.assertNotIn("MyFolder", self.server.mailboxes)
+
+    def test_move_to_the_root_with_a_null_parent(self):
+        self._nested("Work", "Work")
+        nested = self._nested("Work/Projects", "Projects")
+
+        resp = self.client.patch(self._url(nested), {"parent": None}, format="json")
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        self.assertEqual(resp.data["name"], "Projects")
+        self.assertIsNone(resp.data["parent"])
+        self.assertIn("Projects", self.server.mailboxes)
+
+    def test_naming_the_parent_it_already_has_sends_nothing(self):
+        parent = self._nested("Work", "Work")
+        nested = self._nested("Work/Projects", "Projects")
+
+        resp = self.client.patch(
+            self._url(nested), {"parent": str(parent.uuid)}, format="json"
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.server.commands, [])
+
+    def test_move_and_rename_in_one_request(self):
+        parent = self._nested("Work", "Work")
+
+        resp = self.client.patch(
+            self._url(self.custom),
+            {"parent": str(parent.uuid), "display_name": "Renamed"},
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        self.assertEqual(resp.data["name"], "Work/Renamed")
+        self.assertIn("Work/Renamed", self.server.mailboxes)
+
+    def test_move_into_itself_or_its_own_subfolder_is_refused_on_parent(self):
+        child = self._nested("MyFolder/Child", "Child")
+
+        for target in (self.custom, child):
+            resp = self.client.patch(
+                self._url(self.custom), {"parent": str(target.uuid)}, format="json"
+            )
+            self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertEqual(
+                resp.data, {"parent": ["A folder cannot be moved into itself."]}
+            )
+        self.assertEqual(self.server.commands, [])
+
+    def test_move_refused_by_the_server_answers_502_and_changes_nothing(self):
+        parent = self._nested("Work", "Work")
+        self.server.fail("rename")
+
+        resp = self.client.patch(
+            self._url(self.custom), {"parent": str(parent.uuid)}, format="json"
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_502_BAD_GATEWAY)
+        self.assertEqual(resp.data, {"detail": "Failed to move folder"})
+        self.custom.refresh_from_db()
+        self.assertEqual(self.custom.name, "MyFolder")
+
 
 # ---------- Folder Move ----------
 
 
 class MailFolderMoveTests(MailTestMixin, APITestCase):
-    """Tests for PATCH /api/v1/mail/folders/<uuid> (move via parent_name)"""
+    """Tests for PATCH /api/v1/mail/folders/<uuid> (move via parent)"""
 
     def _url(self, folder):
         return f"/api/v1/mail/folders/{folder.uuid}"
 
-    @patch("workspace.mail.services.imap_folders.move_folder")
+    @patch("workspace.mail.services.folder_changes.move_folder")
     def test_move_folder_to_parent(self, mock_move):
         """Move a root folder under another folder."""
-        MailFolder.objects.create(
+        work = MailFolder.objects.create(
             account=self.account,
             name="Work",
             display_name="Work",
             folder_type="other",
         )
 
-        def side_effect(account, folder, new_parent_name):
+        def side_effect(account, folder, new_parent_name, new_display_name):
             folder.name = f"{new_parent_name}/{folder.display_name}"
             folder.display_name = folder.display_name
             folder.save(update_fields=["name", "display_name", "updated_at"])
@@ -571,17 +880,44 @@ class MailFolderMoveTests(MailTestMixin, APITestCase):
         resp = self.client.patch(
             self._url(self.custom),
             {
-                "parent_name": "Work",
+                "parent": str(work.uuid),
             },
             format="json",
         )
 
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        mock_move.assert_called_once_with(self.account, self.custom, "Work")
+        mock_move.assert_called_once_with(self.account, self.custom, "Work", None)
 
-    @patch("workspace.mail.services.imap_folders.move_folder")
+    @patch("workspace.mail.services.folder_changes.rename_folder")
+    @patch("workspace.mail.services.folder_changes.move_folder")
+    def test_a_move_and_a_rename_are_one_command(self, mock_move, mock_rename):
+        """Two commands could be refused between them: the folder would have
+        moved for a request answered as failed."""
+        work = MailFolder.objects.create(
+            account=self.account, name="Work", display_name="Work", folder_type="other"
+        )
+        mock_move.side_effect = lambda account, folder, parent, name: folder
+
+        self.client.force_authenticate(self.user)
+        resp = self.client.patch(
+            self._url(self.custom),
+            {"parent": str(work.uuid), "display_name": "Renamed"},
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        mock_move.assert_called_once_with(self.account, self.custom, "Work", "Renamed")
+        mock_rename.assert_not_called()
+
+    @patch("workspace.mail.services.folder_changes.move_folder")
     def test_move_folder_to_root(self, mock_move):
-        """Move a subfolder to root using empty parent_name."""
+        """Move a subfolder to root using a null parent."""
+        MailFolder.objects.create(
+            account=self.account,
+            name="Work",
+            display_name="Work",
+            folder_type="other",
+        )
         subfolder = MailFolder.objects.create(
             account=self.account,
             name="Work/Projects",
@@ -589,7 +925,7 @@ class MailFolderMoveTests(MailTestMixin, APITestCase):
             folder_type="other",
         )
 
-        def side_effect(account, folder, new_parent_name):
+        def side_effect(account, folder, new_parent_name, new_display_name):
             folder.name = folder.display_name
             folder.save(update_fields=["name", "display_name", "updated_at"])
             return folder
@@ -600,13 +936,13 @@ class MailFolderMoveTests(MailTestMixin, APITestCase):
         resp = self.client.patch(
             self._url(subfolder),
             {
-                "parent_name": "",
+                "parent": None,
             },
             format="json",
         )
 
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        mock_move.assert_called_once_with(self.account, subfolder, "")
+        mock_move.assert_called_once_with(self.account, subfolder, "", None)
 
     def test_cannot_move_special_folder(self):
         """Special folders (inbox, sent, etc.) cannot be moved."""
@@ -614,38 +950,110 @@ class MailFolderMoveTests(MailTestMixin, APITestCase):
         resp = self.client.patch(
             self._url(self.inbox),
             {
-                "parent_name": "SomeParent",
+                "parent": str(self.custom.uuid),
             },
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("special folder", resp.data["detail"].lower())
+        self.assertEqual(resp.data, {"parent": ["Cannot move a special folder"]})
 
     @patch(
-        "workspace.mail.services.imap_folders.move_folder",
+        "workspace.mail.services.folder_changes.move_folder",
         side_effect=Exception("IMAP error"),
     )
     def test_move_imap_failure(self, mock_move):
+        destination = MailFolder.objects.create(
+            account=self.account,
+            name="Destination",
+            display_name="Destination",
+            folder_type="other",
+        )
         self.client.force_authenticate(self.user)
         resp = self.client.patch(
             self._url(self.custom),
             {
-                "parent_name": "Destination",
+                "parent": str(destination.uuid),
             },
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_502_BAD_GATEWAY)
+        self.assertEqual(resp.data, {"detail": "Failed to move folder"})
 
     def test_cannot_move_other_user_folder(self):
         self.client.force_authenticate(self.user)
         resp = self.client.patch(
             self._url(self.other_folder),
             {
-                "parent_name": "Hacked",
+                "parent": str(self.custom.uuid),
             },
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_move_under_other_users_folder_answers_like_an_unknown_parent(self):
+        self.client.force_authenticate(self.user)
+        absent = uuid.uuid4()
+
+        hidden = self.client.patch(
+            self._url(self.custom),
+            {"parent": str(self.other_folder.uuid)},
+            format="json",
+        )
+        unknown = self.client.patch(
+            self._url(self.custom), {"parent": str(absent)}, format="json"
+        )
+
+        self.assertEqual(hidden.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            (hidden.status_code, hidden.content),
+            (
+                unknown.status_code,
+                unknown.content.replace(
+                    str(absent).encode(), str(self.other_folder.uuid).encode()
+                ),
+            ),
+        )
+
+    def test_move_under_a_folder_of_another_own_account_is_refused(self):
+        second = MailAccount.objects.create(
+            owner=self.user,
+            email="second@example.com",
+            imap_host="imap.example.com",
+            smtp_host="smtp.example.com",
+            username="second@example.com",
+        )
+        elsewhere = MailFolder.objects.create(
+            account=second, name="Elsewhere", display_name="Elsewhere"
+        )
+        self.client.force_authenticate(self.user)
+
+        resp = self.client.patch(
+            self._url(self.custom), {"parent": str(elsewhere.uuid)}, format="json"
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            resp.data, {"parent": ["The parent is a folder of another account."]}
+        )
+
+    def test_the_account_of_a_folder_cannot_be_changed(self):
+        second = MailAccount.objects.create(
+            owner=self.user,
+            email="second@example.com",
+            imap_host="imap.example.com",
+            smtp_host="smtp.example.com",
+            username="second@example.com",
+        )
+        self.client.force_authenticate(self.user)
+
+        resp = self.client.patch(
+            self._url(self.custom), {"account": str(second.uuid)}, format="json"
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("account", resp.data)
+        self.custom.refresh_from_db()
+        self.assertEqual(self.custom.account_id, self.account.pk)
 
 
 # ---------- Folder Delete ----------
@@ -661,7 +1069,7 @@ class MailFolderDeleteTests(MailTestMixin, APITestCase):
         resp = self.client.delete(self._url(self.custom))
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
-    @patch("workspace.mail.services.imap_folders.delete_folder")
+    @patch("workspace.mail.services.folder_changes.delete_folder")
     def test_delete_custom_folder(self, mock_delete):
         self.client.force_authenticate(self.user)
         resp = self.client.delete(self._url(self.custom))
@@ -685,13 +1093,15 @@ class MailFolderDeleteTests(MailTestMixin, APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
 
     @patch(
-        "workspace.mail.services.imap_folders.delete_folder",
+        "workspace.mail.services.folder_changes.delete_folder",
         side_effect=Exception("IMAP error"),
     )
     def test_delete_imap_failure(self, mock_delete):
         self.client.force_authenticate(self.user)
         resp = self.client.delete(self._url(self.custom))
         self.assertEqual(resp.status_code, status.HTTP_502_BAD_GATEWAY)
+        self.assertEqual(resp.data, {"detail": "Failed to delete folder"})
+        self.assertTrue(MailFolder.objects.filter(pk=self.custom.pk).exists())
 
     def test_delete_nonexistent_folder(self):
         self.client.force_authenticate(self.user)
@@ -728,9 +1138,9 @@ class MailFolderHideTests(MailTestMixin, APITestCase):
             self._url(self.inbox), {"is_hidden": True}, format="json"
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("special folder", resp.data["detail"].lower())
+        self.assertEqual(resp.data, {"is_hidden": ["Cannot hide a special folder"]})
 
-    @patch("workspace.mail.services.imap_folders.rename_folder")
+    @patch("workspace.mail.services.folder_changes.rename_folder")
     def test_invalid_is_hidden_skips_imap_rename(self, mock_rename):
         """A PATCH with both display_name (which would trigger an IMAP rename)
         AND is_hidden=true on a special folder must reject WITHOUT performing
@@ -773,7 +1183,7 @@ class MailFolderHideTests(MailTestMixin, APITestCase):
         self.assertNotIn(str(self.custom.uuid), uuids)
         self.assertEqual(len(resp.data), 2)
 
-    def test_show_hidden_includes_all(self):
+    def test_include_hidden_includes_all(self):
         self.custom.is_hidden = True
         self.custom.save()
         self.client.force_authenticate(self.user)
@@ -781,7 +1191,7 @@ class MailFolderHideTests(MailTestMixin, APITestCase):
             self.list_url,
             {
                 "account": self.account.uuid,
-                "show_hidden": "true",
+                "include_hidden": "true",
             },
         )
         uuids = [f["uuid"] for f in resp.data]
@@ -868,8 +1278,8 @@ class MailFolderMarkReadTests(MailTestMixin, APITestCase):
 
         self.client.force_authenticate(self.user)
         resp = self.client.post(self._url(self.inbox))
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["updated"], 3)
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(resp.content, b"")
 
         self.inbox.refresh_from_db()
         self.assertEqual(self.inbox.unread_count, 0)
@@ -880,8 +1290,7 @@ class MailFolderMarkReadTests(MailTestMixin, APITestCase):
     def test_mark_all_read_no_messages(self):
         self.client.force_authenticate(self.user)
         resp = self.client.post(self._url(self.inbox))
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["updated"], 0)
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
 
     def test_cannot_mark_other_user_folder(self):
         self.client.force_authenticate(self.user)
@@ -910,7 +1319,7 @@ class MailFolderMarkReadTests(MailTestMixin, APITestCase):
         self.client.force_authenticate(self.user)
         resp = self.client.post(self._url(self.inbox))
 
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         label.refresh_from_db()
         self.assertEqual(label.unread_count, 0)
 
@@ -944,21 +1353,26 @@ class MailFolderMarkReadTests(MailTestMixin, APITestCase):
         self.client.force_authenticate(self.user)
         resp = self.client.post(self._url(self.inbox))
 
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["updated"], 1)
-        self.assertIs(resp.data["synced"], False)
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         msg.refresh_from_db()
         self.assertTrue(msg.is_read)
 
-    def test_reports_synced_when_the_server_took_the_flags(self):
+    def test_the_service_reports_synced_when_the_server_took_the_flags(self):
+        from workspace.mail.services.triage import mark_folder_read
+
         MailMessage.objects.create(
             account=self.account, folder=self.inbox, imap_uid=100
         )
 
-        self.client.force_authenticate(self.user)
-        resp = self.client.post(self._url(self.inbox))
+        self.assertEqual(mark_folder_read(self.inbox), (1, True))
 
-        self.assertIs(resp.data["synced"], True)
+    def test_other_users_folder_answers_like_an_unknown_one(self):
+        self.client.force_authenticate(self.user)
+        hidden = self.client.post(self._url(self.other_folder))
+        unknown = self.client.post(f"/api/v1/mail/folders/{uuid.uuid4()}/mark-read")
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (unknown.status_code, unknown.content)
+        )
 
     def test_no_server_round_trip_when_nothing_is_unread(self):
         self.client.force_authenticate(self.user)
@@ -1038,27 +1452,27 @@ class MarkUidsReadImapTests(MailTestMixin, TestCase):
 
 
 class MailFolderAiClassifyTests(MailTestMixin, APITestCase):
-    """Tests for PATCH /api/v1/mail/folders/<uuid> (ai_classify_disabled)."""
+    """Tests for PATCH /api/v1/mail/folders/<uuid> (is_ai_classified)."""
 
     def _url(self, folder):
         return f"/api/v1/mail/folders/{folder.uuid}"
 
-    def test_default_is_false(self):
+    def test_a_folder_is_classified_by_default(self):
         self.client.force_authenticate(self.user)
         resp = self.client.get(f"/api/v1/mail/folders?account={self.account.uuid}")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         inbox = next(f for f in resp.data if f["uuid"] == str(self.inbox.uuid))
-        self.assertFalse(inbox["ai_classify_disabled"])
+        self.assertIs(inbox["is_ai_classified"], True)
 
     def test_disable_classification(self):
         self.client.force_authenticate(self.user)
         resp = self.client.patch(
             self._url(self.inbox),
-            {"ai_classify_disabled": True},
+            {"is_ai_classified": False},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertTrue(resp.data["ai_classify_disabled"])
+        self.assertIs(resp.data["is_ai_classified"], False)
         self.inbox.refresh_from_db()
         self.assertTrue(self.inbox.ai_classify_disabled)
 
@@ -1069,10 +1483,11 @@ class MailFolderAiClassifyTests(MailTestMixin, APITestCase):
         self.client.force_authenticate(self.user)
         resp = self.client.patch(
             self._url(self.inbox),
-            {"ai_classify_disabled": False},
+            {"is_ai_classified": True},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertIs(resp.data["is_ai_classified"], True)
         self.inbox.refresh_from_db()
         self.assertFalse(self.inbox.ai_classify_disabled)
 
@@ -1081,7 +1496,7 @@ class MailFolderAiClassifyTests(MailTestMixin, APITestCase):
         self.client.force_authenticate(self.user)
         resp = self.client.patch(
             self._url(self.sent),
-            {"ai_classify_disabled": True},
+            {"is_ai_classified": False},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
@@ -1122,15 +1537,32 @@ class MailFolderListMergeTests(MailTestMixin, APITestCase):
         resp = self.client.get(self.url, {"account": self.account.uuid})
         sent = next(f for f in resp.data if f["name"] == "Sent")
         self.assertEqual(
-            sent["aliases"], [{"uuid": str(self.alias.uuid), "display_name": "Envoyes"}]
+            sent["aliases"],
+            [
+                {
+                    "uuid": str(self.alias.uuid),
+                    "name": "Envoyes",
+                    "display_name": "Envoyes",
+                    "type": "sent",
+                }
+            ],
         )
+        self.assertIsNone(sent["alias_of"])
 
     def test_alias_reports_its_canonical(self):
         resp = self.client.get(
             self.url, {"account": self.account.uuid, "include_aliases": "true"}
         )
         alias = next(f for f in resp.data if f["name"] == "Envoyes")
-        self.assertEqual(str(alias["alias_of"]), str(self.sent.uuid))
+        self.assertEqual(
+            alias["alias_of"],
+            {
+                "uuid": str(self.sent.uuid),
+                "name": "Sent",
+                "display_name": "Sent",
+                "type": "sent",
+            },
+        )
 
     def test_counts_are_summed_over_the_group(self):
         MailFolder.objects.filter(pk=self.sent.pk).update(
@@ -1147,98 +1579,190 @@ class MailFolderListMergeTests(MailTestMixin, APITestCase):
 
 
 class MailFolderMergeApiTests(MailTestMixin, APITestCase):
-    """POST/DELETE /api/v1/mail/folders/<uuid>/merge"""
+    """PATCH /api/v1/mail/folders/<uuid> with alias_of merges and detaches."""
 
     def setUp(self):
         super().setUp()
         self.client.force_authenticate(self.user)
 
     def url(self, folder):
-        return f"/api/v1/mail/folders/{folder.uuid}/merge"
+        return f"/api/v1/mail/folders/{folder.uuid}"
 
-    def test_merge_returns_the_canonical(self):
-        resp = self.client.post(
-            self.url(self.custom), {"into": str(self.sent.uuid)}, format="json"
-        )
+    def merge(self, folder, into):
+        target = None if into is None else str(getattr(into, "uuid", into))
+        return self.client.patch(self.url(folder), {"alias_of": target}, format="json")
+
+    def test_merge_answers_the_folder_under_its_canonical(self):
+        resp = self.merge(self.custom, self.sent)
+
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["uuid"], str(self.sent.uuid))
+        self.assertEqual(resp.data["uuid"], str(self.custom.uuid))
         self.assertEqual(
-            resp.data["aliases"],
-            [{"uuid": str(self.custom.uuid), "display_name": "MyFolder"}],
+            resp.data["alias_of"],
+            {
+                "uuid": str(self.sent.uuid),
+                "name": "Sent",
+                "display_name": "Sent",
+                "type": "sent",
+            },
         )
         self.custom.refresh_from_db()
         self.assertEqual(self.custom.alias_of_id, self.sent.pk)
 
-    def test_cross_account_merge_returns_404(self):
-        resp = self.client.post(
-            self.url(self.custom), {"into": str(self.other_folder.uuid)}, format="json"
+        canonical = self.client.get(self.url(self.sent))
+        self.assertEqual(
+            [alias["uuid"] for alias in canonical.data["aliases"]],
+            [str(self.custom.uuid)],
         )
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_merge_into_other_users_folder_answers_like_an_unknown_one(self):
+        absent = uuid.uuid4()
+
+        hidden = self.merge(self.custom, self.other_folder)
+        unknown = self.merge(self.custom, absent)
+
+        self.assertEqual(hidden.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("alias_of", hidden.data)
+        self.assertEqual(
+            (hidden.status_code, hidden.content),
+            (
+                unknown.status_code,
+                unknown.content.replace(
+                    str(absent).encode(), str(self.other_folder.uuid).encode()
+                ),
+            ),
+        )
+        self.custom.refresh_from_db()
+        self.assertIsNone(self.custom.alias_of_id)
+
+    def test_merge_across_own_accounts_is_refused_on_alias_of(self):
+        second = MailAccount.objects.create(
+            owner=self.user,
+            email="second@example.com",
+            imap_host="imap.example.com",
+            smtp_host="smtp.example.com",
+            username="second@example.com",
+        )
+        elsewhere = MailFolder.objects.create(
+            account=second, name="Elsewhere", display_name="Elsewhere"
+        )
+
+        resp = self.merge(self.custom, elsewhere)
+
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            resp.data, {"alias_of": ["Only folders of the same account can be merged"]}
+        )
 
     def test_self_merge_returns_400(self):
-        resp = self.client.post(
-            self.url(self.custom), {"into": str(self.custom.uuid)}, format="json"
-        )
+        resp = self.merge(self.custom, self.custom)
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(resp.data["detail"], "A folder cannot be merged into itself")
+        self.assertEqual(
+            resp.data, {"alias_of": ["A folder cannot be merged into itself"]}
+        )
 
     def test_chained_merge_returns_400(self):
-        self.client.post(
-            self.url(self.custom), {"into": str(self.sent.uuid)}, format="json"
-        )
+        self.merge(self.custom, self.sent)
         extra = MailFolder.objects.create(
             account=self.account,
             name="Extra",
             display_name="Extra",
             folder_type="other",
         )
-        resp = self.client.post(
-            self.url(extra), {"into": str(self.custom.uuid)}, format="json"
-        )
+        resp = self.merge(extra, self.custom)
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(
-            resp.data["detail"], "The target folder is already merged into another one"
+            resp.data,
+            {"alias_of": ["The target folder is already merged into another one"]},
         )
 
-    def test_rejected_merges_carry_distinct_details(self):
-        """Each invariant names itself, so a client can tell them apart."""
-        self_merge = self.client.post(
-            self.url(self.custom), {"into": str(self.custom.uuid)}, format="json"
-        )
-        self.client.post(
-            self.url(self.custom), {"into": str(self.sent.uuid)}, format="json"
-        )
-        extra = MailFolder.objects.create(
-            account=self.account,
-            name="Extra2",
-            display_name="Extra2",
-            folder_type="other",
-        )
-        chained = self.client.post(
-            self.url(extra), {"into": str(self.custom.uuid)}, format="json"
-        )
-        self.assertNotEqual(self_merge.data["detail"], chained.data["detail"])
+    def test_merging_a_folder_that_has_aliases_returns_400(self):
+        self.merge(self.custom, self.sent)
 
-    def test_missing_into_returns_400(self):
-        resp = self.client.post(self.url(self.custom), {}, format="json")
+        resp = self.merge(self.sent, self.inbox)
+
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            resp.data,
+            {"alias_of": ["Unmerge this folder's own aliases before merging it"]},
+        )
+
+    def test_a_refused_merge_renames_nothing_on_the_server(self):
+        with patch(
+            "workspace.mail.services.folder_changes.rename_folder"
+        ) as mock_rename:
+            resp = self.client.patch(
+                self.url(self.custom),
+                {"alias_of": str(self.custom.uuid), "display_name": "Renamed"},
+                format="json",
+            )
+
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        mock_rename.assert_not_called()
+
+    @patch(
+        "workspace.mail.services.folder_changes.rename_folder",
+        side_effect=Exception("IMAP error"),
+    )
+    def test_a_refused_rename_merges_nothing(self, _rename):
+        for changes in (
+            {"alias_of": str(self.sent.uuid)},
+            {"is_hidden": True, "icon": "rocket"},
+        ):
+            with self.subTest(changes=changes):
+                resp = self.client.patch(
+                    self.url(self.custom),
+                    {**changes, "display_name": "Renamed"},
+                    format="json",
+                )
+
+                self.assertEqual(resp.status_code, status.HTTP_502_BAD_GATEWAY)
+                self.custom.refresh_from_db()
+                self.assertEqual(
+                    (self.custom.alias_of, self.custom.is_hidden, self.custom.icon),
+                    (None, False, None),
+                )
+
+    @patch(
+        "workspace.mail.services.folder_changes.rename_folder",
+        side_effect=Exception("IMAP error"),
+    )
+    def test_a_refused_rename_unmerges_nothing(self, _rename):
+        self.merge(self.custom, self.sent)
+
+        resp = self.client.patch(
+            self.url(self.custom),
+            {"alias_of": None, "display_name": "Renamed"},
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_502_BAD_GATEWAY)
+        self.custom.refresh_from_db()
+        self.assertEqual(self.custom.alias_of, self.sent)
+
+    def test_malformed_alias_of_returns_400(self):
+        resp = self.merge(self.custom, "not-a-uuid")
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("alias_of", resp.data)
 
     def test_unmerge_detaches(self):
-        self.client.post(
-            self.url(self.custom), {"into": str(self.sent.uuid)}, format="json"
-        )
+        self.merge(self.custom, self.sent)
 
-        resp = self.client.delete(self.url(self.custom))
+        resp = self.merge(self.custom, None)
 
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertIsNone(resp.data["alias_of"])
         self.custom.refresh_from_db()
         self.assertIsNone(self.custom.alias_of_id)
 
+    def test_detaching_a_folder_that_is_not_merged_changes_nothing(self):
+        resp = self.merge(self.custom, None)
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertIsNone(resp.data["alias_of"])
+
     def test_other_users_folder_returns_404(self):
-        resp = self.client.post(
-            self.url(self.other_folder), {"into": str(self.sent.uuid)}, format="json"
-        )
+        resp = self.merge(self.other_folder, self.sent)
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
 
 
@@ -1256,7 +1780,7 @@ class MailFolderDeletePromotesAliasTests(MailTestMixin, APITestCase):
         )
         self.client.force_authenticate(self.user)
 
-    @patch("workspace.mail.services.imap_folders.delete_folder")
+    @patch("workspace.mail.services.folder_changes.delete_folder")
     def test_alias_survives_as_a_standalone_folder(self, delete_folder):
         resp = self.client.delete(f"/api/v1/mail/folders/{self.custom.uuid}")
 

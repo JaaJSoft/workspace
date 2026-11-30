@@ -6,7 +6,7 @@ request, the refusal of a row the caller cannot see, the transaction and the
 answer are written here once.
 """
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 from django.db import IntegrityError, transaction
 from drf_spectacular.utils import (
@@ -91,6 +91,11 @@ class BatchView(GenericAPIView):
     Everything runs in one transaction: an exception raised from a
     ``perform_`` method - a ``ValidationError`` naming the rows that refuse
     the change - leaves no row changed.
+
+    A batch whose rows change on a remote server (a mailbox) cannot be undone
+    and must not hold a transaction across the network: it sets ``atomic``
+    to False, still refuses the whole request on one unknown uuid, and
+    answers the rows it changed, leaving out those the server refused.
     """
 
     # The component the schema names the request after: "Task" gives TaskBatch.
@@ -98,6 +103,7 @@ class BatchView(GenericAPIView):
     batch_actions = {}
     # The rows answered are the ones the request named, never a page of them.
     pagination_class = None
+    atomic = True
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -133,7 +139,7 @@ class BatchView(GenericAPIView):
             data=request.data, context=self.get_serializer_context()
         )
         body.is_valid(raise_exception=True)
-        with transaction.atomic():
+        with transaction.atomic() if self.atomic else nullcontext():
             rows = rows_in_order(self.get_queryset(), body.validated_data["uuids"])
             changed = getattr(self, f"perform_{action}")(
                 rows, body.validated_data.get("data", {})

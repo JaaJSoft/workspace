@@ -504,17 +504,17 @@ class MessageListMarksNotificationsReadTests(MailNotifyBase):
     def test_the_unified_inbox_view_marks_them_too(self):
         message = self.make_message(uid=1)
         notif = self.make_notification(message)
-        resp = self.client.get("/api/v1/mail/messages?inbox=all")
+        resp = self.client.get("/api/v1/mail/messages?folder_type=inbox")
         self.assertEqual(resp.status_code, 200)
         notif.refresh_from_db()
         self.assertIsNotNone(notif.read_at)
 
     def test_a_message_on_another_page_keeps_its_notification(self):
-        # page_size is 50; only the first page is marked.
+        # A page holds 50 rows; only the first page is marked.
         messages = [self.make_message(uid=i) for i in range(60)]
         oldest = min(messages, key=lambda m: m.imap_uid)
         notif = self.make_notification(oldest)
-        self.client.get(f"/api/v1/mail/messages?folder={self.inbox.uuid}&page=1")
+        self.client.get(f"/api/v1/mail/messages?folder={self.inbox.uuid}")
         notif.refresh_from_db()
         self.assertIsNone(notif.read_at)
 

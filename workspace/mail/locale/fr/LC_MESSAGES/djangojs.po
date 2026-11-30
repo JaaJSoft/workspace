@@ -276,13 +276,6 @@ msgstr ""
 "Supprimer l’étiquette « %(name)s » ? Les messages ne seront pas supprimés."
 
 #: ui/static/mail/ui/js/mail_messages.js
-msgid ""
-"The mail server refused this change. It will be undone at the next sync."
-msgstr ""
-"Le serveur de messagerie a refusé ce changement. Il sera annulé à la "
-"prochaine synchronisation."
-
-#: ui/static/mail/ui/js/mail_messages.js
 msgid "Permanently delete this message? It cannot be recovered."
 msgstr "Supprimer définitivement ce message ? Il ne pourra pas être récupéré."
 
@@ -392,6 +385,21 @@ msgid "Some messages could not be moved."
 msgstr "Certains messages n’ont pas pu être déplacés."
 
 #: ui/static/mail/ui/js/mail_messages.js
+msgid "Some messages could not be deleted."
+msgstr "Certains messages n’ont pas pu être supprimés."
+
+#: ui/static/mail/ui/js/mail_messages.js
+msgid "The action could not be applied."
+msgstr "L’action n’a pas pu être appliquée."
+
+#: ui/static/mail/ui/js/mail_messages.js
+msgid ""
+"The mail server refused this change. It will be undone at the next sync."
+msgstr ""
+"Le serveur de messagerie a refusé ce changement. Il sera annulé à la "
+"prochaine synchronisation."
+
+#: ui/static/mail/ui/js/mail_messages.js
 msgid "Failed to load the headers."
 msgstr "Impossible de charger les en-têtes."
 
@@ -406,3 +414,7 @@ msgstr "Impossible de copier les en-têtes."
 #: ui/static/mail/ui/js/mail_accounts.js
 msgid "Last sync failed"
 msgstr "Échec de la dernière synchronisation"
+
+#: ui/static/mail/ui/js/mail_accounts.js
+msgid "The connection test could not run."
+msgstr "Le test de connexion n’a pas pu être lancé."

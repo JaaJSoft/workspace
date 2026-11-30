@@ -5,13 +5,15 @@ const assert = require('node:assert/strict');
 const { loadScript } = require('../../../common/tests/js/loader');
 
 // Build a mailApp-like instance from the rules mixin with just enough state
-// and stubbed globals (fetch / getCSRFToken / AppDialog) for the apply flow.
-// `fetchImpl` lets each test decide what the apply endpoint returns.
+// and stubbed globals (fetch / getCSRFToken / AppDialog) for the list side of
+// the rules dialog: applying a rule to a folder, and ordering the rules.
+// `fetchImpl` lets each test decide what the endpoints return.
 function makeApp(fetchImpl) {
   const ctx = loadScript('workspace/mail/ui/static/mail/ui/js/mail_rules.js', {
     fetch: fetchImpl,
     getCSRFToken: () => 'csrf',
     AppDialog: { confirm: async () => true },
+    document: { getElementById: () => ({ showModal() {} }) },
   });
   const app = ctx.mailRulesMixin();
   Object.assign(app, {
@@ -36,4 +38,163 @@ test('rulesRunApply clears a stale preview even when the apply returns nothing',
   await app.rulesRunApply();
 
   assert.equal(app.rulesApplyResult, null);
+});
+
+// Records what the rules dialog sends and answers from `routes`, keyed by
+// "METHOD path"; anything else answers 200 with an empty list.
+function recordingFetch(routes = {}) {
+  const requests = [];
+  const fetchImpl = async (url, opts = {}) => {
+    const request = { url, method: opts.method || 'GET' };
+    if (opts.body !== undefined) request.body = JSON.parse(opts.body);
+    requests.push(request);
+    const answer = routes[`${request.method} ${url}`];
+    return answer ? answer() : { ok: true, status: 200, json: async () => [] };
+  };
+  return { requests, fetchImpl };
+}
+
+const APPLY_URL = '/api/v1/mail/rules/rule-1/apply';
+const applyResult = (extra = {}) => () => ({
+  ok: true,
+  status: 200,
+  json: async () => ({ scanned: 500, matched: 7, applied: 0, imap_failed: 0, total: 1200, is_capped: true, ...extra }),
+});
+
+test('a preview posts the folder as a dry run and keeps what the server found', async () => {
+  const { requests, fetchImpl } = recordingFetch({ [`POST ${APPLY_URL}`]: applyResult() });
+  const app = makeApp(fetchImpl);
+
+  await app.rulesPreviewApply();
+
+  assert.deepEqual(requests, [
+    { url: APPLY_URL, method: 'POST', body: { folder: 'folder-1', is_dry_run: true } },
+  ]);
+  assert.equal(app.rulesApplyResult.matched, 7);
+  assert.equal(app.rulesApplyResult.is_capped, true);
+  assert.equal(app.rulesApplyResult.applied_run, false);
+  assert.equal(app.rulesApplyBusy, false);
+});
+
+test('a real apply posts is_dry_run false, then refreshes what it changed', async () => {
+  const { requests, fetchImpl } = recordingFetch({ [`POST ${APPLY_URL}`]: applyResult({ applied: 7 }) });
+  const app = makeApp(fetchImpl);
+  const refreshed = [];
+  app.loadFolders = async (uuid) => { refreshed.push(`folders ${uuid}`); };
+  app.loadMessages = async () => { refreshed.push('messages'); };
+
+  await app.rulesRunApply();
+
+  assert.deepEqual(requests[0].body, { folder: 'folder-1', is_dry_run: false });
+  assert.equal(app.rulesApplyResult.applied_run, true);
+  assert.deepEqual(refreshed, ['folders acc-1', 'messages']);
+});
+
+test('an apply that changed nothing refreshes nothing', async () => {
+  const { fetchImpl } = recordingFetch({ [`POST ${APPLY_URL}`]: applyResult({ applied: 0 }) });
+  const app = makeApp(fetchImpl);
+  let refreshed = 0;
+  app.loadFolders = async () => { refreshed += 1; };
+  app.loadMessages = async () => { refreshed += 1; };
+
+  await app.rulesRunApply();
+
+  assert.equal(refreshed, 0);
+});
+
+test('an apply with no folder picked sends nothing', async () => {
+  const { requests, fetchImpl } = recordingFetch();
+  const app = makeApp(fetchImpl);
+  app.rulesApplyFolderId = '';
+
+  await app.rulesPreviewApply();
+
+  assert.deepEqual(requests, []);
+});
+
+// ----- Order -----
+//
+// Older rules may all sit at position 0: a move names every rule of the
+// account, in the order the list should have.
+
+const REORDER_URL = '/api/v1/mail/rules/reorder';
+const LIST_URL = '/api/v1/mail/rules?account=acc-1';
+const ruleList = () => ['a', 'b', 'c'].map((uuid) => ({ uuid, name: uuid }));
+const noContent = () => ({ ok: true, status: 204 });
+
+test('moving a rule up posts the whole order of the account, then reloads it', async () => {
+  const { requests, fetchImpl } = recordingFetch({ [`POST ${REORDER_URL}`]: noContent });
+  const app = makeApp(fetchImpl);
+  app.rulesList = ruleList();
+
+  await app.rulesMove(app.rulesList[2], -1);
+
+  assert.deepEqual(requests, [
+    { url: REORDER_URL, method: 'POST', body: { uuids: ['a', 'c', 'b'] } },
+    { url: LIST_URL, method: 'GET' },
+  ]);
+});
+
+test('moving a rule down posts the whole order too', async () => {
+  const { requests, fetchImpl } = recordingFetch({ [`POST ${REORDER_URL}`]: noContent });
+  const app = makeApp(fetchImpl);
+  app.rulesList = ruleList();
+
+  await app.rulesMove(app.rulesList[0], 1);
+
+  assert.deepEqual(requests[0].body, { uuids: ['b', 'a', 'c'] });
+});
+
+test('a rule already at the edge, or not in the list, sends nothing', async () => {
+  const { requests, fetchImpl } = recordingFetch();
+  const app = makeApp(fetchImpl);
+  app.rulesList = ruleList();
+
+  await app.rulesMove(app.rulesList[0], -1);
+  await app.rulesMove(app.rulesList[2], 1);
+  await app.rulesMove({ uuid: 'gone' }, 1);
+
+  assert.deepEqual(requests, []);
+  assert.equal(app.rulesCanMoveUp(app.rulesList[0]), false);
+  assert.equal(app.rulesCanMoveDown(app.rulesList[2]), false);
+  assert.equal(app.rulesCanMoveDown(app.rulesList[0]), true);
+});
+
+test('a refused move keeps the list as it is', async () => {
+  const { requests, fetchImpl } = recordingFetch({
+    [`POST ${REORDER_URL}`]: () => ({ ok: false, status: 400 }),
+  });
+  const app = makeApp(fetchImpl);
+  app.rulesList = ruleList();
+
+  await app.rulesMove(app.rulesList[1], 1);
+
+  assert.equal(requests.length, 1, 'the list is not asked for again');
+  assert.deepEqual(app.rulesList.map((r) => r.uuid), ['a', 'b', 'c']);
+});
+
+test('a rule made from a message belongs to the account of the message', async () => {
+  const { requests, fetchImpl } = recordingFetch();
+  const app = makeApp(fetchImpl);
+  let opened = false;
+  Object.assign(app, {
+    accounts: [{ uuid: 'acc-1' }, { uuid: 'acc-2' }],
+    folders: { 'acc-2': [] },
+    labels: { 'acc-2': [] },
+    rulesForm: {},
+    rulesEditing: null,
+    rulesOpenForm() { opened = true; this.rulesEditing = { name: '' }; },
+  });
+
+  await app.openRuleFromMessage({
+    uuid: 'm1',
+    account: { uuid: 'acc-2' },
+    from_address: { name: 'Alice', email: 'alice@example.com' },
+  });
+
+  assert.equal(app.rulesAccount.uuid, 'acc-2');
+  assert.deepEqual(requests, [{ url: '/api/v1/mail/rules?account=acc-2', method: 'GET' }]);
+  assert.equal(opened, true);
+  assert.deepEqual({ ...app.rulesForm.simpleCondition }, { field: 'from', op: 'equals', value: 'alice@example.com' });
+  assert.equal(app.rulesEditing.name, 'From Alice');
 });

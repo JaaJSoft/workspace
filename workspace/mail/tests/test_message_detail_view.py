@@ -1,9 +1,11 @@
-"""Regression tests for MailMessageDetailView (_get_message helper).
+"""Regression tests for MailMessageDetailView.
 
 Pins down that GET/PATCH/DELETE on /api/v1/mail/messages/<uuid> never operate
 on soft-deleted messages, since they are not user-visible and acting on them
 would re-introduce stale state on the next sync.
 """
+
+import uuid
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -56,8 +58,28 @@ class MessageDetailSoftDeletedTests(TestCase):
         self.deleted_msg.refresh_from_db()
         self.assertFalse(self.deleted_msg.is_starred)
 
+    def test_every_route_of_a_soft_deleted_message_answers_like_an_unknown_one(self):
+        for method, suffix in (
+            ("get", ""),
+            ("patch", ""),
+            ("delete", ""),
+            ("get", "/body"),
+            ("get", "/headers"),
+            ("get", "/download"),
+            ("get", "/compose?mode=reply"),
+        ):
+            call = getattr(self.client, method)
+            hidden = call(f"{self._url()}{suffix}")
+            unknown = call(f"/api/v1/mail/messages/{uuid.uuid4()}{suffix}")
+            self.assertEqual(hidden.status_code, 404, (method, suffix))
+            self.assertEqual(
+                (hidden.status_code, hidden.content),
+                (unknown.status_code, unknown.content),
+                (method, suffix),
+            )
 
-class MessageDetailBodyIsCleanedOnReadTests(TestCase):
+
+class MessageBodyIsCleanedOnReadTests(TestCase):
     """A body stored before the allow-list last changed renders under today's."""
 
     def test_a_stored_link_target_and_script_are_dropped(self):
@@ -84,7 +106,7 @@ class MessageDetailBodyIsCleanedOnReadTests(TestCase):
         client = APIClient()
         client.force_authenticate(user=user)
 
-        body = client.get(f"/api/v1/mail/messages/{message.uuid}").json()["body_html"]
+        body = client.get(f"/api/v1/mail/messages/{message.uuid}/body").json()["html"]
 
         self.assertEqual(
             body,

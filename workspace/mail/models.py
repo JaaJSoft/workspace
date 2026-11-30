@@ -59,6 +59,11 @@ class MailAccount(models.Model):
     is_active = models.BooleanField(default=True)
     last_sync_at = models.DateTimeField(null=True, blank=True)
     last_sync_error = models.TextField(blank=True, default="")
+    # The last connection test: when it ran, and what each server answered,
+    # null for one that let the account in.
+    last_checked_at = models.DateTimeField(null=True, blank=True)
+    imap_error = models.CharField(max_length=500, null=True, blank=True)
+    smtp_error = models.CharField(max_length=500, null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

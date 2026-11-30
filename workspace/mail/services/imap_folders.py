@@ -105,10 +105,16 @@ def rename_folder(account, folder, new_display_name):
     return _rename(account, folder, new_name)
 
 
-def move_folder(account, folder, new_parent_name):
-    """Move an IMAP folder under a new parent (or to root)."""
+def move_folder(account, folder, new_parent_name, new_display_name=None):
+    """Move an IMAP folder under a new parent (or to root).
+
+    With `new_display_name` it takes that name on the way, in the same
+    RENAME: the server does both or neither.
+    """
     delimiter = account.imap_delimiter or "/"
     leaf = folder.name.rsplit(delimiter, 1)[-1]
+    if new_display_name is not None:
+        leaf = encode_name(new_display_name)
     if new_parent_name:
         new_name = f"{new_parent_name}{delimiter}{leaf}"
     else:

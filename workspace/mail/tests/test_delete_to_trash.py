@@ -167,6 +167,7 @@ class MessageDeleteTests(DeleteToTrashMixin, TestCase):
         self._refuse_the_transfer()
         resp = self._delete()
         self.assertEqual(resp.status_code, 502)
+        self.assertEqual(resp.json(), {"detail": "Failed to move the message to trash"})
         self.assert_left_in_the_inbox()
 
 
@@ -206,29 +207,36 @@ class MessageDeleteWithoutExtensionsTests(DeleteToTrashMixin, TestCase):
 class BatchDeleteTests(DeleteToTrashMixin, TestCase):
     def _delete(self):
         return self.client.post(
-            "/api/v1/mail/messages/batch-action",
-            {"message_ids": [str(self.msg.uuid)], "action": "delete"},
+            "/api/v1/mail/messages/batch",
+            {"uuids": [str(self.msg.uuid)], "action": "delete"},
             format="json",
         )
 
     def test_batch_delete_from_inbox_moves_to_trash(self):
         resp = self._delete()
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json()["processed"], 1)
+        (row,) = resp.json()
+        self.assertEqual(row["uuid"], str(self.msg.uuid))
+        self.assertEqual(row["folder"]["uuid"], str(self.trash.uuid))
         self.assert_moved_to_trash()
         self.trash.refresh_from_db()
         self.assertEqual(self.trash.message_count, 1)
 
     def test_batch_delete_from_trash_expunges(self):
         self._file_under(self.trash)
-        self._delete()
+        resp = self._delete()
+        # Deleted for good, and answered as it was: only a message the server
+        # refused is left out.
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual([row["uuid"] for row in resp.json()], [str(self.msg.uuid)])
         self.assert_expunged("Trash")
         self.assertEqual(self.server.uids("Trash"), [OTHER_TRASH_UID])
 
-    def test_refused_transfer_is_not_counted(self):
+    def test_refused_transfer_is_left_out_of_the_answer(self):
         self._refuse_the_transfer()
         resp = self._delete()
-        self.assertEqual(resp.json()["processed"], 0)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), [])
         self.assert_left_in_the_inbox()
 
 

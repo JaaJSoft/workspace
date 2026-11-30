@@ -1,10 +1,16 @@
+from django.db.models import Prefetch
+
 from .models import (
     MailAccount,
     MailAttachment,
+    MailExtraction,
     MailFolder,
     MailLabel,
     MailMessage,
+    MailMessageLabel,
     MailRule,
+    MailRuleLog,
+    MailTrustedSender,
 )
 
 
@@ -41,6 +47,58 @@ def user_messages(user):
 def user_rules(user):
     """Rules of the user's accounts."""
     return MailRule.objects.filter(account_id__in=user_account_ids(user))
+
+
+def live_messages(user):
+    """The user's messages that were not deleted: what a list shows."""
+    return user_messages(user).filter(deleted_at__isnull=True)
+
+
+def message_rows(messages):
+    """*messages* with what serializing one takes loaded, and without the
+    bodies, which only ``/body`` reads."""
+    return (
+        messages.select_related("account", "folder")
+        .defer("body_text", "body_html")
+        .prefetch_related(
+            "attachments",
+            Prefetch(
+                "message_labels",
+                queryset=MailMessageLabel.objects.select_related("label").order_by(
+                    "label__position", "label__name"
+                ),
+            ),
+            Prefetch(
+                "extractions",
+                queryset=MailExtraction.objects.filter(
+                    status=MailExtraction.Status.DETECTED
+                ).prefetch_related("target"),
+                to_attr="detected_extractions",
+            ),
+        )
+    )
+
+
+def user_attachments(user):
+    """The attachments of the user's messages."""
+    return MailAttachment.objects.filter(message__account_id__in=user_account_ids(user))
+
+
+def user_extractions(user):
+    """What was extracted from the user's messages."""
+    return MailExtraction.objects.filter(
+        mail_message__account_id__in=user_account_ids(user)
+    )
+
+
+def user_rule_logs(user):
+    """The runs of the user's rules."""
+    return MailRuleLog.objects.filter(rule__account_id__in=user_account_ids(user))
+
+
+def user_trusted_senders(user):
+    """The senders whose remote images the user lets load."""
+    return MailTrustedSender.objects.filter(owner=user)
 
 
 def reachable_message(user, uuid):

@@ -7,6 +7,7 @@ An address shows up once, under the first source that has it.
 
 from collections import Counter, defaultdict
 
+from django.contrib.auth import get_user_model
 from django.db.models import Q
 
 from workspace.common.text import fold_text
@@ -21,9 +22,22 @@ HISTORY_LIMIT = 15
 # Messages scanned for correspondents, most recent first.
 HISTORY_SCAN = 500
 
-KIND_PERSON = "person"
-KIND_ACCOUNT = "account"
-KIND_HISTORY = "history"
+TYPE_PERSON = "person"
+TYPE_ACCOUNT = "account"
+TYPE_HISTORY = "history"
+
+
+def _suggestion(type, name, emails, person=None, user=None, avatar_url=None, count=0):
+    """One suggestion, the same keys whatever its source."""
+    return {
+        "type": type,
+        "name": name,
+        "emails": emails,
+        "person": person,
+        "user": user,
+        "avatar_url": avatar_url,
+        "count": count,
+    }
 
 
 def _person_suggestion(person, needle):
@@ -31,18 +45,19 @@ def _person_suggestion(person, needle):
     # The address the query names comes first: it is the one being typed.
     folded = fold_text(needle)
     emails.sort(key=lambda e: folded not in fold_text(e["value"]))
-    return {
-        "kind": KIND_PERSON,
-        "uuid": str(person.uuid),
-        "name": person.display_name,
-        "emails": [{"value": e["value"], "type": e.get("type", "")} for e in emails],
-        "user_id": person.linked_user_id,
-        "avatar_url": (
+    return _suggestion(
+        TYPE_PERSON,
+        person.display_name,
+        [{"value": e["value"], "type": e.get("type", "")} for e in emails],
+        person=person.uuid,
+        # The id for now: person_suggestions loads the accounts in one query.
+        user=person.linked_user_id,
+        avatar_url=(
             f"/api/v1/people/{person.uuid}/avatar?v={int(person.updated_at.timestamp())}"
             if person.has_avatar
             else None
         ),
-    }
+    )
 
 
 def person_suggestions(user, needle):
@@ -55,18 +70,22 @@ def person_suggestions(user, needle):
             suggestions.append(_person_suggestion(person, needle))
             if len(suggestions) == PERSON_LIMIT:
                 break
+    linked = get_user_model().objects.in_bulk(
+        [s["user"] for s in suggestions if s["user"] is not None]
+    )
+    for suggestion in suggestions:
+        suggestion["user"] = linked.get(suggestion["user"])
     return suggestions
 
 
 def account_suggestions(user, query):
     return [
-        {
-            "kind": KIND_ACCOUNT,
-            "user_id": account.pk,
-            "username": account.username,
-            "name": account.get_full_name() or account.username,
-            "email": account.email,
-        }
+        _suggestion(
+            TYPE_ACCOUNT,
+            account.get_full_name() or account.username,
+            [{"value": account.email, "type": ""}],
+            user=account,
+        )
         for account in search_people(
             query, requesting_user=user, limit=ACCOUNT_LIMIT, with_email=True
         )
@@ -116,7 +135,7 @@ def history_suggestions(account_filter, query):
         name_counter = email_names.get(email)
         name = name_counter.most_common(1)[0][0] if name_counter else ""
         results.append(
-            {"kind": KIND_HISTORY, "name": name, "email": email, "count": count}
+            _suggestion(TYPE_HISTORY, name, [{"value": email, "type": ""}], count=count)
         )
     return results
 
@@ -125,16 +144,19 @@ def recipient_suggestions(user, query, account_filter):
     needle = query.lower()
     persons = person_suggestions(user, needle)
     taken = {e["value"].lower() for p in persons for e in p["emails"]}
-    linked = {p["user_id"] for p in persons if p["user_id"] is not None}
+    linked = {p["user"].pk for p in persons if p["user"] is not None}
+
+    def address(suggestion):
+        return suggestion["emails"][0]["value"].lower()
 
     accounts = [
         a
         for a in account_suggestions(user, query)
-        if a["user_id"] not in linked and a["email"].lower() not in taken
+        if a["user"].pk not in linked and address(a) not in taken
     ]
-    taken.update(a["email"].lower() for a in accounts)
+    taken.update(address(a) for a in accounts)
 
     history = [
-        h for h in history_suggestions(account_filter, query) if h["email"] not in taken
+        h for h in history_suggestions(account_filter, query) if address(h) not in taken
     ]
     return [*persons, *accounts, *history[:HISTORY_LIMIT]]

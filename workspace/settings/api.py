@@ -99,6 +99,10 @@ SPECTACULAR_SETTINGS = {
         "ConversationKindEnum": "workspace.chat.models.Conversation.Kind",
         "ConversationRoleEnum": "workspace.chat.models.ConversationMember.Role",
         "MessageKindEnum": "workspace.chat.models.Message.Kind",
+        "MailFolderTypeEnum": "workspace.mail.models.MailFolder.FolderType",
+        # The actions the batches of two modules share.
+        "BatchDeleteActionEnum": [("delete", "delete")],
+        "BatchEditActionEnum": [("edit", "edit")],
     },
     "TAGS": [
         {

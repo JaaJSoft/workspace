@@ -63,8 +63,8 @@ class InlineImageFixtures(TestCase):
             is_inline=is_inline,
         )
 
-    def _detail(self, message):
-        response = self.client.get(f"/api/v1/mail/messages/{message.uuid}")
+    def _body(self, message):
+        response = self.client.get(f"/api/v1/mail/messages/{message.uuid}/body")
         self.assertEqual(response.status_code, 200)
         return response.json()
 
@@ -92,24 +92,24 @@ class CidResolvedOnReadTests(InlineImageFixtures):
         message = self._message('<p>Hi</p><img src="cid:logo@example.com" alt="Logo">')
         logo = self._attachment(message, "logo@example.com")
 
-        body = self._detail(message)["body_html"]
+        body = self._body(message)["html"]
 
-        self.assertIn(f'src="/api/v1/mail/attachments/{logo.uuid}"', body)
+        self.assertIn(f'src="/api/v1/mail/attachments/{logo.uuid}/content"', body)
         self.assertNotIn("cid:", body)
 
     def test_a_percent_encoded_cid_resolves(self):
         message = self._message('<img src="cid:logo%40example.com">')
         logo = self._attachment(message, "logo@example.com")
 
-        body = self._detail(message)["body_html"]
+        body = self._body(message)["html"]
 
-        self.assertIn(f"/api/v1/mail/attachments/{logo.uuid}", body)
+        self.assertIn(f"/api/v1/mail/attachments/{logo.uuid}/content", body)
 
     def test_an_unknown_cid_is_stripped(self):
         message = self._message('<img src="cid:missing@example.com" alt="gone">')
         self._attachment(message, "logo@example.com")
 
-        body = self._detail(message)["body_html"]
+        body = self._body(message)["html"]
 
         self.assertEqual(body, '<img alt="gone">')
 
@@ -118,7 +118,7 @@ class CidResolvedOnReadTests(InlineImageFixtures):
         other = self._message("<p>Other</p>", uid=2)
         theirs = self._attachment(other, "theirs@example.com")
 
-        body = self._detail(message)["body_html"]
+        body = self._body(message)["html"]
 
         self.assertNotIn(str(theirs.uuid), body)
         self.assertNotIn("src=", body)
@@ -127,22 +127,18 @@ class CidResolvedOnReadTests(InlineImageFixtures):
         message = self._message('<a href="cid:logo@example.com">logo</a>')
         self._attachment(message, "logo@example.com")
 
-        body = self._detail(message)["body_html"]
+        body = self._body(message)["html"]
 
         self.assertNotIn("href", body)
         self.assertIn(">logo</a>", body)
 
-    def test_the_pictures_the_body_shows_are_marked_embedded(self):
+    def test_the_pictures_the_body_shows_are_listed_as_embedded(self):
         message = self._message('<img src="cid:logo@example.com">')
         logo = self._attachment(message, "logo@example.com")
-        report = self._attachment(message, "", filename="report.pdf", is_inline=False)
-        unused = self._attachment(message, "unused@example.com", filename="unused.png")
+        self._attachment(message, "", filename="report.pdf", is_inline=False)
+        self._attachment(message, "unused@example.com", filename="unused.png")
 
-        attachments = {a["uuid"]: a for a in self._detail(message)["attachments"]}
-
-        self.assertTrue(attachments[str(logo.uuid)]["embedded"])
-        self.assertFalse(attachments[str(report.uuid)]["embedded"])
-        self.assertFalse(attachments[str(unused.uuid)]["embedded"])
+        self.assertEqual(self._body(message)["embedded_attachments"], [str(logo.uuid)])
 
     def test_a_cid_naming_a_file_that_is_not_an_image_stays_an_attachment(self):
         message = self._message('<img src="cid:report@example.com" alt="report">')
@@ -156,17 +152,17 @@ class CidResolvedOnReadTests(InlineImageFixtures):
             is_inline=True,
         )
 
-        detail = self._detail(message)
+        body = self._body(message)
 
-        self.assertEqual(detail["body_html"], '<img alt="report">')
-        attachments = {a["uuid"]: a for a in detail["attachments"]}
-        self.assertFalse(attachments[str(report.uuid)]["embedded"])
+        self.assertEqual(body["html"], '<img alt="report">')
+        self.assertNotIn(str(report.uuid), body["embedded_attachments"])
+        self.assertEqual(body["embedded_attachments"], [])
 
     def test_cid_pictures_are_not_remote(self):
         message = self._message('<img src="cid:logo@example.com">')
         self._attachment(message, "logo@example.com")
 
-        self.assertFalse(self._detail(message)["has_remote_images"])
+        self.assertFalse(self._body(message)["has_remote_images"])
 
 
 class CidIsNotRemoteTests(TestCase):

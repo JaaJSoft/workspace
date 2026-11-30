@@ -139,85 +139,103 @@ class UnifiedInboxTestMixin:
 
 
 class UnifiedInboxListTests(UnifiedInboxTestMixin, APITestCase):
-    """Tests for GET /api/v1/mail/messages?inbox=all"""
+    """Tests for GET /api/v1/mail/messages?folder_type=inbox"""
+
+    INBOX = {"folder_type": "inbox"}
+
+    def _subjects(self, resp):
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.content)
+        return {m["subject"] for m in resp.data}
 
     def test_unauthenticated_rejected(self):
-        resp = self.client.get(URL, {"inbox": "all"})
+        resp = self.client.get(URL, self.INBOX)
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_returns_messages_from_all_inbox_folders(self):
         self.client.force_authenticate(self.user)
-        resp = self.client.get(URL, {"inbox": "all"})
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        subjects = {m["subject"] for m in resp.data["results"]}
-        self.assertIn("Hello from account1", subjects)
-        self.assertIn("Read message", subjects)
-        self.assertIn("Hello from account2", subjects)
-        self.assertEqual(resp.data["count"], 3)
+        resp = self.client.get(URL, {**self.INBOX, "count": "true"})
+        self.assertEqual(
+            self._subjects(resp),
+            {"Hello from account1", "Read message", "Hello from account2"},
+        )
+        self.assertEqual(resp["X-Total-Count"], "3")
+        self.assertEqual(
+            {m["account"]["email"] for m in resp.data},
+            {"alice@example.com", "bob@work.com"},
+        )
 
     def test_excludes_non_inbox_folders(self):
         self.client.force_authenticate(self.user)
-        resp = self.client.get(URL, {"inbox": "all"})
-        subjects = {m["subject"] for m in resp.data["results"]}
-        self.assertNotIn("Sent message", subjects)
+        resp = self.client.get(URL, self.INBOX)
+        self.assertNotIn("Sent message", self._subjects(resp))
 
     def test_excludes_other_user_messages(self):
         self.client.force_authenticate(self.user)
-        resp = self.client.get(URL, {"inbox": "all"})
-        subjects = {m["subject"] for m in resp.data["results"]}
-        self.assertNotIn("Other user message", subjects)
+        resp = self.client.get(URL, self.INBOX)
+        self.assertNotIn("Other user message", self._subjects(resp))
 
     def test_excludes_soft_deleted_messages(self):
         self.client.force_authenticate(self.user)
-        resp = self.client.get(URL, {"inbox": "all"})
-        subjects = {m["subject"] for m in resp.data["results"]}
-        self.assertNotIn("Deleted", subjects)
+        resp = self.client.get(URL, self.INBOX)
+        self.assertNotIn("Deleted", self._subjects(resp))
+
+    def test_several_folder_types(self):
+        self.client.force_authenticate(self.user)
+        resp = self.client.get(URL, {"folder_type": "inbox,sent"})
+        self.assertEqual(len(self._subjects(resp)), 4)
+
+    def test_unknown_folder_type_returns_400(self):
+        self.client.force_authenticate(self.user)
+        resp = self.client.get(URL, {"folder_type": "all"})
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("folder_type", resp.data)
 
     def test_filter_unread(self):
         self.client.force_authenticate(self.user)
-        resp = self.client.get(URL, {"inbox": "all", "unread": "true"})
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 2)
-        self.assertTrue(all(not m["is_read"] for m in resp.data["results"]))
+        resp = self.client.get(URL, {**self.INBOX, "read": "false"})
+        self.assertEqual(
+            self._subjects(resp), {"Hello from account1", "Hello from account2"}
+        )
+        self.assertTrue(all(not m["is_read"] for m in resp.data))
 
     def test_filter_starred(self):
         self.client.force_authenticate(self.user)
-        resp = self.client.get(URL, {"inbox": "all", "starred": "true"})
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
-        self.assertEqual(resp.data["results"][0]["subject"], "Hello from account2")
+        resp = self.client.get(URL, {**self.INBOX, "starred": "true"})
+        self.assertEqual(self._subjects(resp), {"Hello from account2"})
 
-    def test_filter_unread_false_does_not_filter(self):
-        """Regression: ?unread=false used to apply the unread filter because
-        the truthiness check treated any non-empty string as True. Must now
-        return both read and unread messages."""
+    def test_filter_read_true_lists_the_read_messages_only(self):
+        """Regression: a boolean was read by truthiness, so the string
+        "false" applied the filter "true" asks for. Each value keeps its half."""
         self.client.force_authenticate(self.user)
-        resp = self.client.get(URL, {"inbox": "all", "unread": "false"})
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 3)
+        resp = self.client.get(URL, {**self.INBOX, "read": "true"})
+        self.assertEqual(self._subjects(resp), {"Read message"})
 
-    def test_filter_unread_zero_does_not_filter(self):
-        """?unread=0 must not apply the filter either."""
+    def test_filter_read_takes_zero_and_one(self):
         self.client.force_authenticate(self.user)
-        resp = self.client.get(URL, {"inbox": "all", "unread": "0"})
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 3)
+        unread = self.client.get(URL, {**self.INBOX, "read": "0"})
+        read = self.client.get(URL, {**self.INBOX, "read": "1"})
+        self.assertEqual(len(self._subjects(unread)), 2)
+        self.assertEqual(self._subjects(read), {"Read message"})
+
+    def test_malformed_boolean_returns_400(self):
+        self.client.force_authenticate(self.user)
+        for parameter in ("read", "starred", "has_attachments"):
+            resp = self.client.get(URL, {**self.INBOX, parameter: "maybe"})
+            self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn(parameter, resp.data)
 
     def test_filter_search(self):
         self.client.force_authenticate(self.user)
-        resp = self.client.get(URL, {"inbox": "all", "search": "account2"})
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
+        resp = self.client.get(URL, {**self.INBOX, "q": "account2"})
+        self.assertEqual(self._subjects(resp), {"Hello from account2"})
 
-    def test_pagination_metadata(self):
+    def test_paging_is_said_by_headers(self):
         self.client.force_authenticate(self.user)
-        resp = self.client.get(URL, {"inbox": "all", "page": "1"})
+        resp = self.client.get(URL, self.INBOX)
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertIn("count", resp.data)
-        self.assertIn("page", resp.data)
-        self.assertIn("page_size", resp.data)
-        self.assertEqual(resp.data["page"], 1)
-        self.assertEqual(resp.data["page_size"], 50)
+        self.assertIsInstance(resp.data, list)
+        self.assertEqual(resp["X-Has-More"], "false")
+        self.assertNotIn("X-Total-Count", resp)
 
     def test_no_accounts_returns_empty(self):
         """User with no mail accounts gets an empty result."""
@@ -227,50 +245,50 @@ class UnifiedInboxListTests(UnifiedInboxTestMixin, APITestCase):
             password="pass123",
         )
         self.client.force_authenticate(user_no_mail)
-        resp = self.client.get(URL, {"inbox": "all"})
+        resp = self.client.get(URL, {**self.INBOX, "count": "true"})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 0)
-        self.assertEqual(resp.data["results"], [])
+        self.assertEqual(resp.data, [])
+        self.assertEqual(resp["X-Total-Count"], "0")
 
-    def test_missing_params_returns_400(self):
-        """Calling without folder, label, or inbox=all returns 400."""
+    def test_without_a_filter_lists_every_message_of_the_callers_accounts(self):
         self.client.force_authenticate(self.user)
         resp = self.client.get(URL)
-        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            self._subjects(resp),
+            {
+                "Hello from account1",
+                "Read message",
+                "Hello from account2",
+                "Sent message",
+            },
+        )
 
-    def test_invalid_page_non_numeric_falls_back_to_1(self):
-        """A non-numeric page param must not crash the view with a 500 -
-        fall back to page 1 instead."""
+    def test_malformed_offset_returns_400(self):
+        """A paging value that cannot be read must not crash the view with a
+        500, nor answer a page the caller did not ask for."""
         self.client.force_authenticate(self.user)
-        resp = self.client.get(URL, {"inbox": "all", "page": "abc"})
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["page"], 1)
+        for offset in ("abc", "-3"):
+            resp = self.client.get(URL, {**self.INBOX, "offset": offset})
+            self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("offset", resp.data)
 
-    def test_invalid_page_zero_falls_back_to_1(self):
-        """page=0 would compute offset=-50 and trigger Django's
-        'Negative indexing is not supported' assertion - fall back to 1."""
+    def test_malformed_limit_returns_400(self):
         self.client.force_authenticate(self.user)
-        resp = self.client.get(URL, {"inbox": "all", "page": "0"})
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["page"], 1)
+        for limit in ("abc", "0", "-3", "1001"):
+            resp = self.client.get(URL, {**self.INBOX, "limit": limit})
+            self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("limit", resp.data)
 
-    def test_invalid_page_negative_falls_back_to_1(self):
-        """A negative page value must not produce a negative offset."""
-        self.client.force_authenticate(self.user)
-        resp = self.client.get(URL, {"inbox": "all", "page": "-3"})
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["page"], 1)
-
-    def test_malformed_folder_id_returns_400(self):
-        """Non-UUID folder_id must not crash with ValidationError -> 500.
-        On a collection endpoint, a malformed filter UUID is a client error
-        (400), distinct from a well-formed UUID that doesn't resolve (404)."""
+    def test_malformed_folder_returns_400(self):
+        """A non-UUID folder must not crash with ValidationError -> 500."""
         self.client.force_authenticate(self.user)
         resp = self.client.get(URL, {"folder": "not-a-uuid"})
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("folder", resp.data)
 
-    def test_malformed_label_id_returns_400(self):
+    def test_malformed_label_returns_400(self):
         """Same as above for ?label=."""
         self.client.force_authenticate(self.user)
         resp = self.client.get(URL, {"label": "not-a-uuid"})
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("label", resp.data)

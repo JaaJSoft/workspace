@@ -10,10 +10,10 @@ const { loadScript } = require('../../../common/tests/js/loader');
 
 function _defaultCompose() {
   return {
-    account_id: '', to: [], cc: [], bcc: [],
-    subject: '', body: '', is_reply: false, reply_message_id: null,
+    account: '', to: [], cc: [], bcc: [],
+    subject: '', body: '', is_reply: false, in_reply_to: null,
     mail_attachments: [], sending: false, error: '',
-    draft_id: null, saving: false, last_saved: null,
+    replaces: null, saving: false, last_saved: null,
     _saveTimer: null, _sigBlock: '',
   };
 }
@@ -69,7 +69,7 @@ function setup() {
 }
 
 function fillCompose(instance) {
-  instance.compose.account_id = 'acc-1';
+  instance.compose.account = 'acc-1';
   instance.compose.to = ['bob@example.com'];
   instance.compose.subject = 'Hello';
   instance.compose.body = 'Draft body';
@@ -81,7 +81,7 @@ const deletes = (requests) => requests.filter((r) => r.method === 'DELETE').map(
 test('discarding saves nothing and deletes the draft an autosave stored', async () => {
   const { instance, localStorage } = setup();
   fillCompose(instance);
-  instance.compose.draft_id = 'draft-1';
+  instance.compose.replaces = 'draft-1';
   localStorage.setItem('mail_compose_draft', '{}');
 
   await instance.discardCompose();
@@ -114,7 +114,7 @@ test('a draft stored by an autosave still in flight is deleted too', async () =>
 
   assert.deepEqual(deletes(instance.requests), ['/api/v1/mail/drafts/draft-late']);
   assert.equal(localStorage.getItem('mail_compose_draft'), null);
-  assert.equal(instance.compose.draft_id, null, 'the next compose must not inherit the id');
+  assert.equal(instance.compose.replaces, null, 'the next compose must not inherit the draft');
   assert.ok(instance.refreshedAccounts.length > 0);
   assert.ok(instance.refreshedAccounts.every((id) => id === 'acc-1'));
 });

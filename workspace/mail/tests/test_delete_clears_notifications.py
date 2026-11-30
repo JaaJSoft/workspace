@@ -67,8 +67,8 @@ class BatchDeleteClearsNotificationTests(DeleteClearsNotificationsMixin, TestCas
     @patch("workspace.mail.services.imap_messages.delete_message")
     def test_batch_deleting_the_message_marks_its_notification_read(self, _mock_delete):
         resp = self.client.post(
-            "/api/v1/mail/messages/batch-action",
-            {"message_ids": [str(self.msg.uuid)], "action": "delete"},
+            "/api/v1/mail/messages/batch",
+            {"uuids": [str(self.msg.uuid)], "action": "delete"},
             format="json",
         )
         self.assertEqual(resp.status_code, 200)

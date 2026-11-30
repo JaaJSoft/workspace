@@ -1,272 +1,208 @@
 import logging
 
-from django.db import transaction
+from django.http import Http404
 from django.utils.translation import gettext as _
-from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import status
+from drf_spectacular.utils import extend_schema, extend_schema_view
+from rest_framework.exceptions import ValidationError
+from rest_framework.generics import (
+    GenericAPIView,
+    ListAPIView,
+    ListCreateAPIView,
+    RetrieveUpdateDestroyAPIView,
+)
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
-from workspace.common.uuids import parse_uuid_or_none
+from workspace.common.views import ReorderView
 
-from ..models import MailFolder, MailMessage, MailRule, MailRuleLog
-from ..queries import reachable_account, user_account_ids, user_rules
+from ..filters import RuleFilter
+from ..models import MailRule, MailRuleLog
+from ..queries import reachable_message, user_rule_logs, user_rules
 from ..serializers import (
+    MailRuleApplyResultSerializer,
     MailRuleApplySerializer,
-    MailRuleCreateSerializer,
     MailRuleLogSerializer,
-    MailRuleReorderSerializer,
     MailRuleSerializer,
+    MailRuleTestResultSerializer,
     MailRuleTestSerializer,
-    MailRuleUpdateSerializer,
 )
 from ..services.rules.conditions import evaluate_node
 from ..services.rules.engine import apply_rule_to_folder
 from ..services.rules.schema import SchemaError, parse_conditions
+from .context import unknown, write_columns
 
 logger = logging.getLogger(__name__)
 
 
-def _get_user_account(request, account_id):
-    """Return (account, error_response). One of them is None."""
-    if not account_id:
-        return None, Response(
-            {
-                "detail": _("The %(parameter)s query parameter is required.")
-                % {"parameter": "account"}
-            },
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-    account_uuid = parse_uuid_or_none(account_id)
-    if account_uuid is None:
-        return None, Response(
-            {
-                "detail": _('"%(parameter)s" must be a valid UUID.')
-                % {"parameter": "account"}
-            },
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-    account = reachable_account(request.user, account_uuid)
-    if account is None:
-        return None, Response(status=status.HTTP_404_NOT_FOUND)
-    return account, None
-
-
-def _get_user_rule(request, uuid):
-    return user_rules(request.user).select_related("account").filter(uuid=uuid).first()
-
-
-@extend_schema(tags=["Mail - Rules"])
-class MailRuleListView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(
-        summary="List rules for a mail account",
-        parameters=[OpenApiParameter("account", str, required=True)],
+def _rules(user):
+    return (
+        user_rules(user)
+        .select_related("account")
+        .order_by("account__email", "position", "created_at", "uuid")
     )
-    def get(self, request):
-        account, err = _get_user_account(request, request.query_params.get("account"))
-        if err:
-            return err
-        rules = MailRule.objects.filter(account=account).order_by(
-            "position", "created_at"
-        )
-        return Response(MailRuleSerializer(rules, many=True).data)
-
-    @extend_schema(summary="Create a rule", request=MailRuleCreateSerializer)
-    def post(self, request):
-        ser = MailRuleCreateSerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
-        data = ser.validated_data
-
-        account = reachable_account(request.user, data["account_id"])
-        if account is None:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-
-        # Default to end of the list so newly-created rules don't stack at
-        # position 0 (which causes ordering ambiguity and breaks the
-        # up/down move buttons that rely on `position` being contiguous).
-        position = data.get("position")
-        if position is None or position == 0:
-            position = MailRule.objects.filter(account=account).count()
-        rule = MailRule.objects.create(
-            account=account,
-            name=data["name"],
-            is_enabled=data.get("is_enabled", True),
-            stop_processing=data.get("stop_processing", False),
-            position=position,
-            conditions=data["conditions"],
-            actions=data["actions"],
-        )
-        return Response(MailRuleSerializer(rule).data, status=status.HTTP_201_CREATED)
 
 
 @extend_schema(tags=["Mail - Rules"])
-class MailRuleDetailView(APIView):
+@extend_schema_view(
+    get=extend_schema(
+        summary="List the rules of the caller's accounts",
+        description="In the order each account runs them.",
+    ),
+    post=extend_schema(
+        summary="Create a rule", description="It runs after the others of its account."
+    ),
+)
+class MailRuleListView(ListCreateAPIView):
     permission_classes = [IsAuthenticated]
+    queryset = MailRule.objects.none()
+    serializer_class = MailRuleSerializer
+    filterset_class = RuleFilter
+    pagination_class = None
 
-    @extend_schema(summary="Get rule details")
-    def get(self, request, uuid):
-        rule = _get_user_rule(request, uuid)
-        if not rule:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-        return Response(MailRuleSerializer(rule).data)
+    def get_queryset(self):
+        return _rules(self.request.user)
 
-    @extend_schema(summary="Update a rule", request=MailRuleUpdateSerializer)
-    def patch(self, request, uuid):
-        rule = _get_user_rule(request, uuid)
-        if not rule:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-        ser = MailRuleUpdateSerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
-        update_fields = ["updated_at"]
-        for key, value in ser.validated_data.items():
-            setattr(rule, key, value)
-            update_fields.append(key)
-        rule.save(update_fields=update_fields)
-        return Response(MailRuleSerializer(rule).data)
-
-    @extend_schema(summary="Delete a rule")
-    def delete(self, request, uuid):
-        rule = _get_user_rule(request, uuid)
-        if not rule:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-        rule.delete()
-        return Response(status=status.HTTP_204_NO_CONTENT)
+    def perform_create(self, serializer):
+        account = serializer.validated_data["account"]
+        # After the others: rules stacked at position 0 have no order.
+        serializer.save(position=MailRule.objects.filter(account=account).count())
 
 
 @extend_schema(tags=["Mail - Rules"])
-class MailRuleReorderView(APIView):
+@extend_schema_view(
+    get=extend_schema(summary="Get a rule"),
+    patch=extend_schema(summary="Change a rule"),
+    delete=extend_schema(summary="Delete a rule"),
+)
+class MailRuleDetailView(RetrieveUpdateDestroyAPIView):
     permission_classes = [IsAuthenticated]
+    queryset = MailRule.objects.none()
+    serializer_class = MailRuleSerializer
+    lookup_field = "uuid"
+    http_method_names = ["get", "patch", "delete", "head", "options"]
 
-    @extend_schema(
-        summary="Move a rule to a new position", request=MailRuleReorderSerializer
+    def get_queryset(self):
+        return _rules(self.request.user)
+
+    def perform_update(self, serializer):
+        write_columns(serializer.instance, serializer.validated_data)
+
+
+@extend_schema(tags=["Mail - Rules"])
+@extend_schema_view(
+    post=extend_schema(
+        summary="Reorder the rules of an account",
+        description="Every rule of one account, in the order to run them.",
     )
-    def post(self, request, uuid):
-        rule = _get_user_rule(request, uuid)
-        if not rule:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-        ser = MailRuleReorderSerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
-        target = ser.validated_data["position"]
+)
+class MailRuleReorderView(ReorderView):
+    permission_classes = [IsAuthenticated]
+    queryset = MailRule.objects.none()
 
-        with transaction.atomic():
-            siblings = list(
-                MailRule.objects.select_for_update()
-                .filter(account=rule.account)
-                .exclude(pk=rule.pk)
-                .order_by("position", "created_at")
+    def get_queryset(self):
+        return user_rules(self.request.user)
+
+    def perform_reorder(self, rules, data):
+        accounts = {rule.account_id for rule in rules}
+        whole = (
+            len(accounts) == 1
+            and len(rules) == MailRule.objects.filter(account_id__in=accounts).count()
+        )
+        if not whole:
+            raise ValidationError(
+                {"uuids": [_("Name every rule of one account, in the order to keep.")]}
             )
-            siblings.insert(min(target, len(siblings)), rule)
-            for index, item in enumerate(siblings):
-                if item.position != index:
-                    item.position = index
-            MailRule.objects.bulk_update(siblings, ["position"])
-
-        rule.refresh_from_db()
-        return Response(MailRuleSerializer(rule).data)
+        for position, rule in enumerate(rules):
+            rule.position = position
+        MailRule.objects.bulk_update(rules, ["position"])
 
 
 @extend_schema(tags=["Mail - Rules"])
-class MailRuleTestView(APIView):
+class MailRuleTestView(GenericAPIView):
     permission_classes = [IsAuthenticated]
+    serializer_class = MailRuleTestSerializer
 
     @extend_schema(
-        summary="Dry-run a condition tree against an existing message",
-        request=MailRuleTestSerializer,
+        summary="Try conditions on a message",
+        description="Those of a rule, or the ones given. Nothing is applied.",
+        responses=MailRuleTestResultSerializer,
     )
     def post(self, request):
-        ser = MailRuleTestSerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
+        body = self.get_serializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = body.validated_data
 
-        try:
-            message = MailMessage.objects.select_related("folder").get(
-                uuid=ser.validated_data["message_id"],
-                account_id__in=user_account_ids(request.user),
-                deleted_at__isnull=True,
-            )
-        except MailMessage.DoesNotExist:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-
-        if "rule_id" in ser.validated_data:
-            rule = _get_user_rule(request, ser.validated_data["rule_id"])
+        message = reachable_message(request.user, data["message"])
+        if message is None:
+            raise unknown(data["message"], "message")
+        if "rule" in data:
+            rule = user_rules(request.user).filter(pk=data["rule"]).first()
             if rule is None:
-                return Response(status=status.HTTP_404_NOT_FOUND)
+                raise unknown(data["rule"], "rule")
             conditions = rule.conditions
         else:
-            conditions = ser.validated_data["conditions"]
+            conditions = data["conditions"]
 
         try:
-            node = parse_conditions(conditions)
-            matched = evaluate_node(node, message)
+            matched = evaluate_node(parse_conditions(conditions), message)
         except SchemaError:
-            # Avoid surfacing the raw Pydantic exception (CodeQL info-exposure).
-            return Response(
-                {"detail": _("Invalid conditions payload.")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        return Response({"matched": matched, "message_id": str(message.uuid)})
+            # The parser's own words would expose its internals.
+            raise ValidationError(
+                {"conditions": [_("Invalid conditions payload.")]}
+            ) from None
+        return Response(MailRuleTestResultSerializer({"is_match": matched}).data)
 
 
 @extend_schema(tags=["Mail - Rules"])
-class MailRuleLogsView(APIView):
+class MailRuleApplyView(GenericAPIView):
     permission_classes = [IsAuthenticated]
+    queryset = MailRule.objects.none()
+    serializer_class = MailRuleApplySerializer
+    lookup_field = "uuid"
+
+    def get_queryset(self):
+        return user_rules(self.request.user).select_related("account")
 
     @extend_schema(
-        summary="Paginated audit logs for a rule",
-        parameters=[OpenApiParameter("page", int, required=False)],
-    )
-    def get(self, request, uuid):
-        rule = _get_user_rule(request, uuid)
-        if not rule:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-        try:
-            page = int(request.query_params.get("page", 1))
-            if page < 1:
-                page = 1
-        except TypeError, ValueError:
-            page = 1
-        page_size = 50
-        offset = (page - 1) * page_size
-
-        qs = MailRuleLog.objects.filter(rule=rule).select_related("message")
-        total = qs.count()
-        logs = qs.order_by("-created_at")[offset : offset + page_size]
-        return Response(
-            {
-                "results": MailRuleLogSerializer(logs, many=True).data,
-                "count": total,
-                "page": page,
-                "page_size": page_size,
-            }
-        )
-
-
-@extend_schema(tags=["Mail - Rules"])
-class MailRuleApplyView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(
-        summary="Apply a rule to all messages in a folder (preview or real)",
-        request=MailRuleApplySerializer,
+        summary="Run a rule on the messages of a folder",
+        description=(
+            "On the most recent ones, whether the rule is enabled or not. "
+            "With `is_dry_run`, only counts what it would match."
+        ),
+        responses=MailRuleApplyResultSerializer,
     )
     def post(self, request, uuid):
-        rule = _get_user_rule(request, uuid)
-        if not rule:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-        ser = MailRuleApplySerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
-        try:
-            folder = MailFolder.objects.get(
-                uuid=ser.validated_data["folder_id"],
-                account=rule.account,
-            )
-        except MailFolder.DoesNotExist:
-            return Response(status=status.HTTP_404_NOT_FOUND)
+        rule = self.get_object()
+        body = self.get_serializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        folder = body.validated_data["folder"]
+        # A folder of another account answers like one that is not there.
+        if folder.account_id != rule.account_id:
+            raise unknown(folder.pk, "folder")
         result = apply_rule_to_folder(
-            rule,
-            folder,
-            dry_run=ser.validated_data["dry_run"],
+            rule, folder, dry_run=body.validated_data["is_dry_run"]
         )
-        return Response(result)
+        return Response(MailRuleApplyResultSerializer(result).data)
+
+
+@extend_schema(tags=["Mail - Rules"])
+@extend_schema_view(
+    get=extend_schema(
+        summary="List what a rule did", description="The most recent run first."
+    )
+)
+class MailRuleLogListView(ListAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = MailRuleLog.objects.none()
+    serializer_class = MailRuleLogSerializer
+
+    def get_queryset(self):
+        rule = self.kwargs["rule_uuid"]
+        if not user_rules(self.request.user).filter(pk=rule).exists():
+            raise Http404
+        return (
+            user_rule_logs(self.request.user)
+            .filter(rule_id=rule)
+            .select_related("message")
+            .order_by("-created_at", "-uuid")
+        )

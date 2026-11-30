@@ -2,14 +2,11 @@
 
 import logging
 
+from django.contrib.auth.decorators import login_required
 from django.http import HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils.translation import gettext as _
-from drf_spectacular.utils import extend_schema
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.response import Response
-from rest_framework.views import APIView
 
 from workspace.mail.models import MailAccount
 from workspace.mail.queries import user_accounts
@@ -17,7 +14,6 @@ from workspace.mail.serializers import MailAccountSerializer
 from workspace.mail.services.oauth2 import (
     build_authorize_url,
     exchange_code,
-    get_available_providers,
     get_provider_config,
     resolve_account_email,
 )
@@ -25,38 +21,28 @@ from workspace.mail.services.oauth2 import (
 logger = logging.getLogger(__name__)
 
 
-@extend_schema(tags=["Mail - Accounts"])
-class OAuthProvidersView(APIView):
-    """List OAuth2 providers that are configured and available."""
+@login_required
+def oauth2_authorize(request):
+    """Start the sign-in at a provider: redirect to its authorization page.
 
-    permission_classes = [IsAuthenticated]
+    A page of the browser, not a route of the API: the answer comes back to
+    ``oauth2_callback`` with the state kept in the session.
+    """
+    provider = request.GET.get("provider", "")
+    config = get_provider_config(provider)
+    if not config:
+        return HttpResponseBadRequest(_("Unknown provider"))
 
-    def get(self, request):
-        return Response(get_available_providers())
+    callback_url = request.build_absolute_uri(
+        reverse("mail_ui:mail-oauth2-callback"),
+    )
+    authorize_url, state = build_authorize_url(provider, callback_url)
 
+    # Store state and provider in session for validation on callback
+    request.session["oauth2_state"] = state
+    request.session["oauth2_provider"] = provider
 
-@extend_schema(tags=["Mail - Accounts"])
-class OAuthAuthorizeView(APIView):
-    """Start OAuth2 flow: redirect to provider's authorization page."""
-
-    permission_classes = [IsAuthenticated]
-
-    def get(self, request):
-        provider = request.query_params.get("provider", "")
-        config = get_provider_config(provider)
-        if not config:
-            return HttpResponseBadRequest(_("Unknown provider"))
-
-        callback_url = request.build_absolute_uri(
-            reverse("mail_ui:mail-oauth2-callback"),
-        )
-        authorize_url, state = build_authorize_url(provider, callback_url)
-
-        # Store state and provider in session for validation on callback
-        request.session["oauth2_state"] = state
-        request.session["oauth2_provider"] = provider
-
-        return HttpResponseRedirect(authorize_url)
+    return HttpResponseRedirect(authorize_url)
 
 
 def oauth2_callback(request):

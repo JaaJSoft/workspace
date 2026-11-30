@@ -3,20 +3,65 @@
 // move messages, move dialog, archive and spam, original message (headers,
 // .eml), message navigation.
 
-// Kept outside the component so Alpine never wraps the DOM node in a proxy.
-let mailUnsyncedAlert = null;
+// Rows asked for at a time.
+const MAIL_PAGE_SIZE = 50;
+
+// What the batch endpoint takes for each action of the page.
+const MAIL_BATCH_REQUESTS = {
+  mark_read: { action: 'edit', data: { is_read: true } },
+  mark_unread: { action: 'edit', data: { is_read: false } },
+  star: { action: 'edit', data: { is_starred: true } },
+  unstar: { action: 'edit', data: { is_starred: false } },
+  delete: { action: 'delete' },
+  archive: { action: 'archive' },
+  spam: { action: 'spam' },
+  not_spam: { action: 'not_spam' },
+};
+
+let mailRefusedAlert = null;
 
 window.mailMessagesMixin = function mailMessagesMixin() {
   return {
-    // A flag change answered `synced: false` stays applied here, but the
-    // server refused it and the next sync puts its value back. One warning
-    // at a time: opening messages on an unreachable server would stack them.
-    _warnIfUnsynced(data) {
-      if (!data || data.synced !== false) return;
-      if (mailUnsyncedAlert && mailUnsyncedAlert.isConnected) return;
-      mailUnsyncedAlert = window.AppAlert.warning(
+    // A flag the server refused stays applied here, and the next sync puts
+    // its value back. One warning at a time: opening messages on an
+    // unreachable server would stack them.
+    _warnServerRefused() {
+      if (mailRefusedAlert && mailRefusedAlert.isConnected) return;
+      mailRefusedAlert = window.AppAlert.warning(
         gettext('The mail server refused this change. It will be undone at the next sync.'),
       );
+    },
+
+    // One change on several messages. Answers those that changed: a message
+    // its server refused, or one that had nowhere to go, is left out. Throws
+    // when the request is refused as a whole, as it is when one of the
+    // messages no longer exists.
+    async _batchMessages(request, uuids) {
+      const res = await this._fetch('/api/v1/mail/messages/batch', {
+        method: 'POST',
+        body: { ...request, uuids },
+      });
+      if (!res.ok) throw new Error('Batch refused');
+      return res.json();
+    },
+
+    // Through the batch even for one message: only its answer says that a
+    // server refused.
+    async _flagMessages(uuids, flags) {
+      const changed = await this._batchMessages({ action: 'edit', data: flags }, uuids);
+      if (changed.length < uuids.length) this._warnServerRefused();
+    },
+
+    // The message as the server holds it now, with its body, or null. Not
+    // the row of the list: a summary or an event card dismissed since the
+    // list was read is still on it.
+    async _fetchMessage(uuid) {
+      const [res, bodyRes] = await Promise.all([
+        this._fetch(`/api/v1/mail/messages/${uuid}`),
+        this._fetch(`/api/v1/mail/messages/${uuid}/body`),
+      ]);
+      if (!res.ok || !bodyRes.ok) return null;
+      return { ...(await res.json()), body: await bodyRes.json() };
     },
 
     // ----- Messages -----
@@ -30,19 +75,32 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       // unchanged until the response commits, avoiding "skipped page" bugs
       // when a fetch fails or is superseded mid-flight.
       const p = page !== undefined ? page : this.currentPage;
-      let url;
+      const params = new URLSearchParams();
       if (this.unifiedInbox) {
-        url = `/api/v1/mail/messages?inbox=all&page=${p}`;
+        // The Inbox of every account at once.
+        params.set('folder_type', 'inbox');
       } else if (this.selectedLabel) {
-        url = `/api/v1/mail/messages?label=${this.selectedLabel.uuid}&page=${p}`;
+        params.set('label', this.selectedLabel.uuid);
       } else {
-        url = `/api/v1/mail/messages?folder=${this.selectedFolder.uuid}&page=${p}`;
+        params.set('folder', this.selectedFolder.uuid);
       }
-      if (this.filters.search) url += `&search=${encodeURIComponent(this.filters.search)}`;
-      if (this.filters.unread) url += '&unread=1';
-      if (this.filters.starred) url += '&starred=1';
-      if (this.filters.attachments) url += '&attachments=1';
-      return url;
+      if (this.filters.search) params.set('q', this.filters.search);
+      if (this.filters.unread) params.set('read', 'false');
+      if (this.filters.starred) params.set('starred', 'true');
+      if (this.filters.attachments) params.set('has_attachments', 'true');
+      params.set('limit', MAIL_PAGE_SIZE);
+      params.set('offset', (p - 1) * MAIL_PAGE_SIZE);
+      params.set('count', 'true');
+      return `/api/v1/mail/messages?${params}`;
+    },
+
+    // A page of the list: its rows, how many the list holds, whether one follows.
+    async _readMessagePage(res) {
+      return {
+        rows: await res.json(),
+        total: Number(res.headers.get('X-Total-Count')) || 0,
+        hasMore: res.headers.get('X-Has-More') === 'true',
+      };
     },
 
     async loadMessages() {
@@ -73,26 +131,26 @@ window.mailMessagesMixin = function mailMessagesMixin() {
           // A page that fails ends the list there: loadMoreMessages asks
           // for it again on the next scroll.
           if (!res.ok) break;
-          const data = await res.json();
+          const data = await this._readMessagePage(res);
           if (!isCurrent()) return;
-          if (page > 1 && !data.results.length) break;
+          if (page > 1 && !data.rows.length) break;
           // A message arriving between two pages pushes the last row of one
           // to the top of the next.
-          for (const msg of data.results) {
+          for (const msg of data.rows) {
             if (seen.has(msg.uuid)) continue;
             seen.add(msg.uuid);
             rows.push(msg);
           }
           kept = page;
           last = data;
-          if (data.results.length < data.page_size) break;
+          if (!data.hasMore) break;
         }
         // A page that threw leaves the loop without the checks above.
         if (!kept || !isCurrent()) return;
         this.messages = rows;
         this.currentPage = kept;
-        this.totalMessages = last.count;
-        this.hasMoreMessages = last.count > kept * last.page_size;
+        this.totalMessages = last.total;
+        this.hasMoreMessages = last.hasMore;
       } finally {
         // Always clear the spinner, even on early return / network throw.
         // Gated on isCurrent so a stale closure doesn't reset a flag the
@@ -117,11 +175,11 @@ window.mailMessagesMixin = function mailMessagesMixin() {
         const res = await this._fetch(this._buildMessagesUrl(nextPage));
         if (!isCurrent()) return;
         if (res.ok) {
-          const data = await res.json();
+          const data = await this._readMessagePage(res);
           if (!isCurrent()) return;
-          this.messages = [...this.messages, ...data.results];
+          this.messages = [...this.messages, ...data.rows];
           this.currentPage = nextPage;
-          this.hasMoreMessages = data.count > nextPage * data.page_size;
+          this.hasMoreMessages = data.hasMore;
         }
       } finally {
         if (isCurrent()) this.loadingMoreMessages = false;
@@ -171,18 +229,14 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       const url = this._mailUrl(msg.uuid);
       if (wasOpen) window.navHistory.replace(url);
       else window.navHistory.push(url);
-      const res = await this._fetch(`/api/v1/mail/messages/${msg.uuid}`);
+      const data = await this._fetchMessage(msg.uuid);
       // Bail if the user has selected another message in the meantime: a late
-      // detail fetch must not overwrite messageDetail/aiSummary for a different
+      // answer must not overwrite messageDetail/aiSummary for a different
       // selection, nor mark the wrong message read via toggleRead.
       if (this.selectedMessage?.uuid !== msg.uuid) return;
-      if (res.ok) {
-        const data = await res.json();
-        if (this.selectedMessage?.uuid !== msg.uuid) return;
+      if (data) {
         this.messageDetail = data;
-        if (this.messageDetail.ai_summary_html) {
-          this.aiSummary = this.messageDetail.ai_summary_html;
-        }
+        if (data.ai_summary_html) this.aiSummary = data.ai_summary_html;
         // Auto-mark as read
         if (!msg.is_read) {
           this.toggleRead(this.messageDetail, true);
@@ -201,8 +255,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       this._resetAi();
       const opening = isValidUuid(uuid) ? uuid : null;
       this._openingMessageUuid = opening;
-      const res = opening ? await this._fetch(`/api/v1/mail/messages/${uuid}`) : null;
-      const data = res && res.ok ? await res.json() : null;
+      const data = opening ? await this._fetchMessage(uuid) : null;
       // A later open, close or restore took over while this one was in flight.
       if (this._openingMessageUuid !== opening) return;
       this._openingMessageUuid = null;
@@ -214,8 +267,8 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       if (!adoptFolder) return;
       let folder = null;
       if (data) {
-        await this.loadFolders(data.account_id);
-        folder = this._resolveFolderUuid(data.account_id, data.folder_id);
+        await this.loadFolders(data.account.uuid);
+        folder = this._resolveFolderUuid(data.account.uuid, data.folder.uuid);
       }
       this.unifiedInbox = !folder;
       this.selectedFolder = folder;
@@ -249,17 +302,17 @@ window.mailMessagesMixin = function mailMessagesMixin() {
 
     /**
      * Adjust unread count on the relevant folder and labels for a message.
-     * @param {object} msg - message object (needs account_id, folder_id, labels)
+     * @param {object} msg - message object (needs account, folder, labels)
      * @param {number} delta - +1 (became unread) or -1 (became read / removed)
      */
     _adjustUnreadCount(msg, delta) {
-      const accountId = msg.account_id || this.selectedFolder?.account_id || this.selectedLabel?.account_id;
+      const accountId = msg.account?.uuid || this.selectedFolder?.account.uuid || this.selectedLabel?.account.uuid;
       // Folder unread count
       if (this.selectedFolder) {
         this.selectedFolder.unread_count = Math.max(0, (this.selectedFolder.unread_count || 0) + delta);
       } else if (this.unifiedInbox) {
         const accFolders = this.folders[accountId] || [];
-        const folder = accFolders.find(f => f.uuid === msg.folder_id);
+        const folder = accFolders.find(f => f.uuid === msg.folder?.uuid);
         if (folder) folder.unread_count = Math.max(0, (folder.unread_count || 0) + delta);
       }
       // Label unread counts
@@ -306,12 +359,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
         this._adjustUnreadCount(ref, newVal ? -1 : 1);
       }
       try {
-        const res = await this._fetch(`/api/v1/mail/messages/${msg.uuid}`, {
-          method: 'PATCH',
-          body: { is_read: newVal },
-        });
-        if (!res.ok) throw new Error('PATCH failed');
-        this._warnIfUnsynced(await res.json().catch(() => null));
+        await this._flagMessages([msg.uuid], { is_read: newVal });
       } catch (e) {
         // Rollback the optimistic mutation so the UI doesn't lie.
         if (changed) {
@@ -332,12 +380,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       msg.is_starred = newVal;
       if (listMsg && listMsg !== msg) listMsg.is_starred = newVal;
       try {
-        const res = await this._fetch(`/api/v1/mail/messages/${msg.uuid}`, {
-          method: 'PATCH',
-          body: { is_starred: newVal },
-        });
-        if (!res.ok) throw new Error('PATCH failed');
-        this._warnIfUnsynced(await res.json().catch(() => null));
+        await this._flagMessages([msg.uuid], { is_starred: newVal });
       } catch (e) {
         msg.is_starred = !newVal;
         if (listMsg && listMsg !== msg) listMsg.is_starred = !newVal;
@@ -351,12 +394,12 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     // folders are not loaded, so a hidden Trash reads as "none": the dialog
     // then warns of a permanent delete that is not one, never the reverse.
     _deleteIsPermanent(msg) {
-      const accountId = msg.account_id || this.selectedFolder?.account_id;
+      const accountId = msg.account?.uuid || this.selectedFolder?.account.uuid;
       const folders = this.folders[accountId];
       if (!folders) return false;
-      const folder = this._resolveFolderUuid(accountId, msg.folder_id);
-      if (folder?.folder_type === 'trash') return true;
-      return !folders.some(f => f.folder_type === 'trash');
+      const folder = this._resolveFolderUuid(accountId, msg.folder?.uuid);
+      if (folder?.type === 'trash') return true;
+      return !folders.some(f => f.type === 'trash');
     },
 
     async deleteMessage(msg) {
@@ -448,20 +491,26 @@ window.mailMessagesMixin = function mailMessagesMixin() {
         this.selectedMessages = [];
       }
 
-      const body = { message_ids: msgUuids, action };
-      if (action === 'move' && targetFolderId) {
-        body.target_folder_id = targetFolderId;
-      }
+      const request = action === 'move'
+        ? { action: 'edit', data: { folder: targetFolderId } }
+        : MAIL_BATCH_REQUESTS[action];
       try {
-        const res = await this._fetch('/api/v1/mail/messages/batch-action', {
-          method: 'POST',
-          body,
-        });
-        if (!res.ok) throw new Error('Batch action failed');
-        this._warnIfUnsynced(await res.json().catch(() => null));
+        const changed = await this._batchMessages(request, msgUuids);
+        if (changed.length < msgUuids.length) {
+          if (action === 'move') {
+            window.AppAlert.error(gettext('Some messages could not be moved.'));
+            await this.loadMessages();
+          } else if (action === 'delete') {
+            window.AppAlert.error(gettext('Some messages could not be deleted.'));
+            await this.loadMessages();
+          } else {
+            this._warnServerRefused();
+          }
+        }
       } catch (e) {
         // Rolling back optimistic flag/remove changes for an arbitrary batch
         // is fragile; reload from the server to reconcile.
+        window.AppAlert.error(gettext('The action could not be applied.'));
         await this.loadMessages();
       } finally {
         this.batchInProgress = false;
@@ -544,14 +593,13 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     },
 
     _getMsgCtxAccountLabels() {
-      // Prefer the right-clicked message's account_id over the selection
+      // Prefer the right-clicked message's account over the selection
       // context: in the unified ("All inboxes") view, both selectedFolder
       // and selectedLabel are null, so falling back to them would leave
-      // the labels submenu empty. Each message carries its own account_id
-      // (MailMessageListSerializer), which is the right source of truth.
-      const accountId = this.msgCtx.msg?.account_id
-        || this.selectedFolder?.account_id
-        || this.selectedLabel?.account_id;
+      // the labels submenu empty. Each message carries its own account.
+      const accountId = this.msgCtx.msg?.account?.uuid
+        || this.selectedFolder?.account.uuid
+        || this.selectedLabel?.account.uuid;
       return accountId ? (this.labels[accountId] || []) : [];
     },
 
@@ -571,18 +619,20 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       // Optimistic UI update
       this._optimisticRemoveMessages(msgUuids);
       try {
-        const res = await this._fetch('/api/v1/mail/messages/batch-action', {
-          method: 'POST',
-          body: {
-            message_ids: msgUuids,
-            action: 'move',
-            target_folder_id: targetFolder.uuid,
-          },
-        });
-        if (!res.ok) throw new Error('Move failed');
+        const moved = await this._batchMessages(
+          { action: 'edit', data: { folder: targetFolder.uuid } },
+          msgUuids,
+        );
+        // One left where it was is missing from the answer, and was removed
+        // from the list above. Put it back.
+        if (moved.length < msgUuids.length) {
+          window.AppAlert.error(gettext('Some messages could not be moved.'));
+          await this.loadMessages();
+        }
       } catch (e) {
         // Reinserting removed messages at their original positions in a paged
         // list is fragile; reload to reconcile with the server.
+        window.AppAlert.error(gettext('The action could not be applied.'));
         await this.loadMessages();
       } finally {
         this.batchInProgress = false;
@@ -619,31 +669,31 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     // tell: hidden folders are not loaded, and a hidden Archive or Spam only
     // makes the server more willing than this, never less.
     _messageFolderType(msg) {
-      const accountId = msg.account_id || this.selectedFolder?.account_id;
-      return this._resolveFolderUuid(accountId, msg.folder_id)?.folder_type || null;
+      const accountId = msg.account?.uuid || this.selectedFolder?.account.uuid;
+      return this._resolveFolderUuid(accountId, msg.folder?.uuid)?.type || null;
     },
 
     _accountHasFolderType(accountId, type) {
-      return (this.folders[accountId] || []).some(f => f.folder_type === type);
+      return (this.folders[accountId] || []).some(f => f.type === type);
     },
 
     canArchive(msg) {
       if (!msg) return false;
       const type = this._messageFolderType(msg);
       if (this.filingRules.archive_refused_from.includes(type)) return false;
-      const accountId = msg.account_id || this.selectedFolder?.account_id;
+      const accountId = msg.account?.uuid || this.selectedFolder?.account.uuid;
       if (this._accountHasFolderType(accountId, 'archive')) return true;
       // Gmail keeps every message in All Mail: there, archiving is taking a
       // message out of the Inbox. Elsewhere the server creates the Archive.
       const account = this.accounts.find(a => a.uuid === accountId);
-      return !account?.archives_in_all_mail || type === 'inbox';
+      return !account?.has_all_mail_archive || type === 'inbox';
     },
 
     canReportSpam(msg) {
       if (!msg) return false;
       const type = this._messageFolderType(msg);
       if (this.filingRules.spam_refused_from.includes(type)) return false;
-      return this._accountHasFolderType(msg.account_id || this.selectedFolder?.account_id, 'spam');
+      return this._accountHasFolderType(msg.account?.uuid || this.selectedFolder?.account.uuid, 'spam');
     },
 
     canMarkNotSpam(msg) {
@@ -662,23 +712,19 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       const accountIds = new Set(
         this.messages
           .filter(m => msgUuids.includes(m.uuid))
-          .map(m => m.account_id || this.selectedFolder?.account_id)
+          .map(m => m.account?.uuid || this.selectedFolder?.account.uuid)
           .filter(Boolean),
       );
       if (this.messageDetail && msgUuids.includes(this.messageDetail.uuid)) {
-        accountIds.add(this.messageDetail.account_id);
+        accountIds.add(this.messageDetail.account.uuid);
       }
       this._optimisticRemoveMessages(msgUuids);
       try {
-        const res = await this._fetch('/api/v1/mail/messages/batch-action', {
-          method: 'POST',
-          body: { message_ids: msgUuids, action },
-        });
-        if (!res.ok) throw new Error(`${action} failed`);
-        const data = await res.json();
-        // A message the server left where it was (refused, or nowhere to go)
-        // was removed from the list above: put it back.
-        if (data.processed < msgUuids.length) {
+        // One the server left where it was (refused, or nowhere to go) is
+        // missing from the answer, and was removed from the list above. Put
+        // it back.
+        const moved = await this._batchMessages(MAIL_BATCH_REQUESTS[action], msgUuids);
+        if (moved.length < msgUuids.length) {
           window.AppAlert.error(gettext('Some messages could not be moved.'));
           await this.loadMessages();
         }
@@ -719,7 +765,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
 
     // ----- Original message: headers and .eml -----
     originalUrl(msg) {
-      return `/api/v1/mail/messages/${msg.uuid}/original`;
+      return `/api/v1/mail/messages/${msg.uuid}/download`;
     },
 
     async showHeaders(msg) {

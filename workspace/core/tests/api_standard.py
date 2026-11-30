@@ -48,12 +48,13 @@ MODULE_SEGMENTS = {
     "vault",
 }
 # Parameters that are not the identifier of a resource.
-PLAIN_PARAMETERS = {"token", "module", "key", "emoji"}
+PLAIN_PARAMETERS = {"token", "module", "key", "emoji", "email"}
 # A link identified by the pair keeps both: a row of its own has no uuid to
 # be addressed by, so its path names the two rows it ties.
 PAIR_LINKS = {
     "/api/v1/people/lists/{list_uuid}/members/{uuid}",
     "/api/v1/chat/messages/{uuid}/reactions/{emoji}",
+    "/api/v1/mail/messages/{message_uuid}/labels/{uuid}",
 }
 BANNED_SEGMENTS = {
     "delete",

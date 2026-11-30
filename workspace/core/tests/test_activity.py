@@ -582,7 +582,59 @@ class ActivityServiceTests(TestCase):
             )
 
         self.assertEqual(result, [])
-        self.assertEqual(depths, [200, 400, 800])
+        self.assertEqual(depths, [200, 800])
+
+    def test_a_search_matching_nothing_reads_the_feed_in_three_rounds_at_most(self):
+        from unittest.mock import patch
+
+        from workspace.core.services import activity as activity_service
+
+        depths = []
+
+        def registry(user_id, limit, offset, **kwargs):
+            depths.append(limit)
+            return [{"label": "edit", "description": "x", "actor": None}] * limit
+
+        with patch.object(
+            activity_service.activity_registry,
+            "get_recent_events",
+            side_effect=registry,
+        ):
+            activity_service.get_recent_events(viewer_id=1, search="nowhere", limit=50)
+
+        self.assertLessEqual(len(depths), 3)
+        self.assertEqual(depths[-1], activity_service.SEARCH_SCAN_LIMIT)
+
+    def test_a_search_answers_the_matches_among_the_newest_scanned_events(self):
+        from unittest.mock import patch
+
+        from workspace.core.services import activity as activity_service
+
+        feed = [
+            {"label": "edit", "description": f"note {n}", "actor": None}
+            for n in range(6000)
+        ]
+        for n in range(0, 6000, 250):
+            feed[n]["description"] = f"report {n}"
+
+        def registry(user_id, limit, offset, **kwargs):
+            return feed[offset : offset + limit]
+
+        def search(limit, offset):
+            with patch.object(
+                activity_service.activity_registry,
+                "get_recent_events",
+                side_effect=registry,
+            ):
+                result = activity_service.get_recent_events(
+                    viewer_id=1, search="report", limit=limit, offset=offset
+                )
+            return [e["description"] for e in result]
+
+        scanned = [f"report {n}" for n in range(0, 5000, 250)]
+        self.assertEqual(search(limit=10, offset=5), scanned[5:15])
+        self.assertEqual(search(limit=50, offset=0), scanned)
+        self.assertEqual(search(limit=3, offset=0), scanned[:3])
 
     def test_search_filter_handles_null_actor(self):
         """Search filter must also tolerate actor=None."""

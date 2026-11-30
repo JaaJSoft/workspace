@@ -103,6 +103,12 @@ SPECTACULAR_SETTINGS = {
         # The actions the batches of two modules share.
         "BatchDeleteActionEnum": [("delete", "delete")],
         "BatchEditActionEnum": [("edit", "edit")],
+        # And those the batches of one module share.
+        "BatchHideActionEnum": [("hide", "hide")],
+        "BatchUnhideActionEnum": [("unhide", "unhide")],
+        "BatchConfirmActionEnum": [("confirm", "confirm")],
+        "BatchRejectActionEnum": [("reject", "reject")],
+        "BatchAssignActionEnum": [("assign", "assign")],
     },
     "TAGS": [
         {

@@ -1,212 +1,239 @@
 from django.urls import path
-from rest_framework.routers import SimpleRouter
 
 from .views import (
-    actions,
     album_files,
     album_links,
     album_sharing,
     albums,
     appearances,
-    capture_details,
     faces,
     hidden,
     import_folder,
-    library_map,
+    media,
     video_frames,
 )
 
-router = SimpleRouter(trailing_slash=False)
-router.register(
-    r"api/v1/photos/clusters", faces.FaceClusterViewSet, basename="photos-cluster"
-)
-router.register(r"api/v1/photos/faces", faces.FaceViewSet, basename="photos-face")
+P = "api/v1/photos"
+SHARED = f"{P}/albums/shared/<str:token>"
 
 urlpatterns = [
+    # The library.
+    path(f"{P}/media", media.MediaListView.as_view(), name="photos-media"),
+    path(f"{P}/media/batch", media.MediaBatchView.as_view(), name="photos-media-batch"),
+    path(f"{P}/media/map", media.MediaMapView.as_view(), name="photos-media-map"),
     path(
-        "api/v1/photos/map",
-        library_map.LibraryMapView.as_view(),
-        name="photo-library-map",
+        f"{P}/media/<uuid:uuid>",
+        media.MediaDetailView.as_view(),
+        name="photos-media-detail",
+    ),
+    # Albums.
+    path(f"{P}/albums", albums.AlbumListView.as_view(), name="photo-albums"),
+    path(
+        f"{P}/albums/available-actions",
+        albums.AlbumAvailableActionsView.as_view(),
+        name="photo-album-available-actions",
     ),
     path(
-        "api/v1/photos/albums",
-        albums.AlbumListView.as_view(),
-        name="photo-albums",
+        f"{P}/albums/shares/<uuid:uuid>",
+        album_sharing.AlbumShareDetailView.as_view(),
+        name="photo-album-share-detail",
     ),
     path(
-        "api/v1/photos/albums/actions",
-        actions.AlbumActionsView.as_view(),
-        name="photo-album-actions",
-    ),
-    path(
-        "api/v1/photos/albums/<uuid:uuid>",
-        albums.AlbumDetailView.as_view(),
-        name="photo-album-detail",
-    ),
-    path(
-        "api/v1/photos/albums/<uuid:uuid>/items",
-        albums.AlbumItemsView.as_view(),
-        name="photo-album-items",
-    ),
-    path(
-        "api/v1/photos/albums/<uuid:uuid>/items/remove",
-        albums.AlbumItemsRemoveView.as_view(),
-        name="photo-album-items-remove",
-    ),
-    path(
-        "api/v1/photos/albums/<uuid:uuid>/reorder",
-        albums.AlbumReorderView.as_view(),
-        name="photo-album-reorder",
-    ),
-    path(
-        "api/v1/photos/albums/<uuid:uuid>/shares",
-        album_sharing.AlbumSharesView.as_view(),
-        name="photo-album-shares",
-    ),
-    path(
-        "api/v1/photos/albums/<uuid:uuid>/leave",
-        album_sharing.AlbumLeaveView.as_view(),
-        name="photo-album-leave",
-    ),
-    path(
-        "api/v1/photos/albums/<uuid:uuid>/links",
-        album_sharing.AlbumLinksView.as_view(),
-        name="photo-album-links",
-    ),
-    path(
-        "api/v1/photos/albums/<uuid:uuid>/links/<uuid:link_uuid>",
+        f"{P}/albums/links/<uuid:uuid>",
         album_sharing.AlbumLinkDetailView.as_view(),
         name="photo-album-link-detail",
     ),
     path(
-        "api/v1/photos/albums/<uuid:uuid>/download",
-        album_files.AlbumDownloadView.as_view(),
-        name="photo-album-download",
-    ),
-    path(
-        "api/v1/photos/albums/<uuid:uuid>/files/<uuid:file_uuid>/thumbnail",
-        album_files.AlbumFileThumbnailView.as_view(),
-        name="photo-album-file-thumbnail",
-    ),
-    path(
-        "api/v1/photos/albums/<uuid:uuid>/files/<uuid:file_uuid>/content",
-        album_files.AlbumFileContentView.as_view(),
-        name="photo-album-file-content",
-    ),
-    path(
-        "api/v1/photos/albums/<uuid:uuid>/files/<uuid:file_uuid>/download",
-        album_files.AlbumFileDownloadView.as_view(),
-        name="photo-album-file-download",
-    ),
-    path(
-        "api/v1/photos/shared/<str:token>/verify",
+        f"{SHARED}/verify",
         album_links.AlbumLinkVerifyView.as_view(),
         name="photo-album-link-verify",
     ),
     path(
-        "api/v1/photos/shared/<str:token>/download",
+        f"{SHARED}/download",
         album_links.AlbumLinkArchiveView.as_view(),
         name="photo-album-link-archive",
     ),
     path(
-        "api/v1/photos/shared/<str:token>/files/<uuid:file_uuid>/thumbnail",
+        f"{SHARED}/items/<uuid:uuid>/thumbnail",
         album_links.AlbumLinkThumbnailView.as_view(),
         name="photo-album-link-thumbnail",
     ),
     path(
-        "api/v1/photos/shared/<str:token>/files/<uuid:file_uuid>/content",
+        f"{SHARED}/items/<uuid:uuid>/content",
         album_links.AlbumLinkContentView.as_view(),
         name="photo-album-link-content",
     ),
     path(
-        "api/v1/photos/shared/<str:token>/files/<uuid:file_uuid>/download",
+        f"{SHARED}/items/<uuid:uuid>/download",
         album_links.AlbumLinkDownloadView.as_view(),
         name="photo-album-link-download",
     ),
     path(
-        "api/v1/photos/capture-details",
-        capture_details.CaptureDetailsView.as_view(),
-        name="photos-capture-details",
+        f"{P}/albums/<uuid:uuid>",
+        albums.AlbumDetailView.as_view(),
+        name="photo-album-detail",
     ),
     path(
-        "api/v1/photos/hidden",
-        hidden.HiddenFilesView.as_view(),
-        name="photos-hidden",
+        f"{P}/albums/<uuid:uuid>/leave",
+        album_sharing.AlbumLeaveView.as_view(),
+        name="photo-album-leave",
     ),
     path(
-        "api/v1/photos/hidden/remove",
-        hidden.HiddenFilesRemoveView.as_view(),
-        name="photos-hidden-remove",
+        f"{P}/albums/<uuid:uuid>/download",
+        album_files.AlbumDownloadView.as_view(),
+        name="photo-album-download",
     ),
     path(
-        "api/v1/photos/hidden/folders",
-        hidden.HiddenFoldersView.as_view(),
-        name="photos-hidden-folders",
+        f"{P}/albums/<uuid:album_uuid>/items",
+        albums.AlbumItemListView.as_view(),
+        name="photo-album-items",
     ),
     path(
-        "api/v1/photos/import-folder",
+        f"{P}/albums/<uuid:album_uuid>/items/batch",
+        albums.AlbumItemBatchView.as_view(),
+        name="photo-album-items-batch",
+    ),
+    path(
+        f"{P}/albums/<uuid:album_uuid>/items/move",
+        albums.AlbumItemMoveView.as_view(),
+        name="photo-album-items-move",
+    ),
+    path(
+        f"{P}/albums/<uuid:album_uuid>/items/<uuid:uuid>",
+        albums.AlbumItemView.as_view(),
+        name="photo-album-item",
+    ),
+    path(
+        f"{P}/albums/<uuid:album_uuid>/items/<uuid:uuid>/thumbnail",
+        album_files.AlbumItemThumbnailView.as_view(),
+        name="photo-album-item-thumbnail",
+    ),
+    path(
+        f"{P}/albums/<uuid:album_uuid>/items/<uuid:uuid>/content",
+        album_files.AlbumItemContentView.as_view(),
+        name="photo-album-item-content",
+    ),
+    path(
+        f"{P}/albums/<uuid:album_uuid>/items/<uuid:uuid>/download",
+        album_files.AlbumItemDownloadView.as_view(),
+        name="photo-album-item-download",
+    ),
+    path(
+        f"{P}/albums/<uuid:album_uuid>/shares",
+        album_sharing.AlbumShareListView.as_view(),
+        name="photo-album-shares",
+    ),
+    path(
+        f"{P}/albums/<uuid:album_uuid>/links",
+        album_sharing.AlbumLinkListView.as_view(),
+        name="photo-album-links",
+    ),
+    # What the caller hid from their library.
+    path(f"{P}/hidden", hidden.HiddenListView.as_view(), name="photos-hidden"),
+    path(
+        f"{P}/hidden/batch",
+        hidden.HiddenBatchView.as_view(),
+        name="photos-hidden-batch",
+    ),
+    path(
+        f"{P}/hidden/<uuid:uuid>",
+        hidden.HiddenView.as_view(),
+        name="photos-hidden-detail",
+    ),
+    # The folder imports go to.
+    path(
+        f"{P}/import-folder",
         import_folder.ImportFolderView.as_view(),
         name="photos-import-folder",
     ),
     path(
-        "api/v1/photos/import-folder/by-date",
-        import_folder.ImportByDateView.as_view(),
-        name="photos-import-by-date",
+        f"{P}/import-folder/ensure",
+        import_folder.ImportFolderEnsureView.as_view(),
+        name="photos-import-folder-ensure",
     ),
     path(
-        "api/v1/photos/persons",
-        faces.FacePersonsView.as_view(),
-        name="photos-face-persons",
+        f"{P}/import-folder/sort",
+        import_folder.ImportFolderSortView.as_view(),
+        name="photos-import-folder-sort",
+    ),
+    # Faces.
+    path(
+        f"{P}/persons", faces.FacePersonListView.as_view(), name="photos-face-persons"
     ),
     path(
-        "api/v1/photos/faces/actions",
-        faces.FaceActionsView.as_view(),
-        name="photos-face-actions",
+        f"{P}/clusters",
+        faces.FaceClusterListView.as_view(),
+        name="photos-clusters",
     ),
     path(
-        "api/v1/photos/faces/batch",
-        faces.FaceBatchView.as_view(),
-        name="photos-face-batch",
+        f"{P}/clusters/<uuid:uuid>",
+        faces.FaceClusterDetailView.as_view(),
+        name="photos-cluster-detail",
     ),
     path(
-        "api/v1/photos/faces/undo",
-        faces.FaceUndoView.as_view(),
-        name="photos-face-undo",
+        f"{P}/clusters/<uuid:uuid>/merge",
+        faces.FaceClusterMergeView.as_view(),
+        name="photos-cluster-merge",
     ),
     path(
-        "api/v1/photos/faces/status",
-        faces.FaceStatusView.as_view(),
-        name="photos-face-status",
+        f"{P}/clusters/<uuid:uuid>/review",
+        faces.FaceClusterReviewView.as_view(),
+        name="photos-cluster-review",
     ),
     path(
-        "api/v1/photos/faces/<uuid:pk>/crop",
+        f"{P}/clusters/<uuid:uuid>/use-cover-as-avatar",
+        faces.FaceClusterAvatarView.as_view(),
+        name="photos-cluster-avatar",
+    ),
+    path(f"{P}/faces", faces.FaceListView.as_view(), name="photos-faces"),
+    path(
+        f"{P}/faces/available-actions",
+        faces.FaceAvailableActionsView.as_view(),
+        name="photos-face-available-actions",
+    ),
+    path(f"{P}/faces/batch", faces.FaceBatchView.as_view(), name="photos-face-batch"),
+    path(f"{P}/faces/undo", faces.FaceUndoView.as_view(), name="photos-face-undo"),
+    path(
+        f"{P}/faces/status", faces.FaceStatusView.as_view(), name="photos-face-status"
+    ),
+    path(
+        f"{P}/faces/<uuid:uuid>",
+        faces.FaceDetailView.as_view(),
+        name="photos-face-detail",
+    ),
+    path(
+        f"{P}/faces/<uuid:uuid>/reject",
+        faces.FaceRejectView.as_view(),
+        name="photos-face-reject",
+    ),
+    path(
+        f"{P}/faces/<uuid:uuid>/confirm",
+        faces.FaceConfirmView.as_view(),
+        name="photos-face-confirm",
+    ),
+    path(
+        f"{P}/faces/<uuid:uuid>/crop",
         faces.FaceCropView.as_view(),
         name="photos-face-crop",
     ),
     path(
-        "api/v1/photos/appearances/batch",
+        f"{P}/appearances/batch",
         appearances.AppearanceBatchView.as_view(),
         name="photos-appearance-batch",
     ),
     path(
-        "api/v1/photos/appearances/undo",
+        f"{P}/appearances/undo",
         appearances.AppearanceUndoView.as_view(),
         name="photos-appearance-undo",
     ),
     path(
-        "api/v1/photos/appearances/<uuid:pk>/crop",
+        f"{P}/appearances/<uuid:uuid>/crop",
         appearances.AppearanceCropView.as_view(),
         name="photos-appearance-crop",
     ),
     path(
-        "api/v1/photos/frames/<uuid:pk>",
+        f"{P}/frames/<uuid:uuid>",
         video_frames.VideoFrameView.as_view(),
         name="photos-video-frame",
     ),
-    path(
-        "api/v1/photos/files/<uuid:file_uuid>/faces",
-        faces.PhotoFacesView.as_view(),
-        name="photos-file-faces",
-    ),
-    *router.urls,
 ]

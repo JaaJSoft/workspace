@@ -210,14 +210,15 @@ def _save_undo(user, faces):
 def undo(user, token):
     """Put the faces of the batch *token* names back as they were.
 
-    Returns how many faces went back. A face that can no longer go back (its
-    photo gained another face of that person since) stays where it is.
+    Returns the uuids of the faces that went back. A face that can no longer
+    go back (its photo gained another face of that person since) stays where
+    it is.
     """
     state = take_state(_UNDO_KIND, user, token)
     saved = {row["uuid"]: row for row in state["faces"]}
     faces = list(Face.objects.filter(owner=user, pk__in=list(saved)))
     touched = {f.cluster_id for f in faces} - {None}
-    restored = 0
+    restored = []
     with transaction.atomic():
         _recreate_clusters(user, state["clusters"])
         # Every face leaves first: two faces of the batch swapping places
@@ -237,7 +238,7 @@ def undo(user, token):
                     )
             except IntegrityError, PhotoAlreadyInCluster:
                 continue
-            restored += 1
+            restored.append(face.pk)
         _restore_covers(state["clusters"])
         names_changed(user.pk)
     touched |= {row["uuid"] for row in state["clusters"]}

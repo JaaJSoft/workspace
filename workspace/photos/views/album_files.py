@@ -1,4 +1,4 @@
-"""Album-scoped file endpoints: an album's photos, served through the album.
+"""The bytes of an album's photos, served through the album.
 
 A member may see items they cannot open in Files (``queries.album_files``),
 so these endpoints serve them after checking the file is an item of that
@@ -11,60 +11,39 @@ The helpers at the top are shared with the public link endpoints
 
 from django.core.files.storage import default_storage
 from django.db.models import F
-from django.http import FileResponse, StreamingHttpResponse
-from django.utils.translation import gettext
-from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
+from django.http import FileResponse, Http404, StreamingHttpResponse
+from django.utils.translation import gettext as _
+from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
+from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
 from workspace.common.http_ranges import safe_filename, serve_with_ranges
-from workspace.common.uuids import (
-    BatchTooLarge,
-    MalformedUuid,
-    UuidBatchError,
-    parse_uuid_batch,
-)
+from workspace.common.serializers import UuidListSerializer
+from workspace.common.views import rows_in_order
 from workspace.files.services.image_edits import downloads_edited
-from workspace.files.services.thumbnails.generation import (
-    THUMBNAIL_SIZES,
-    parse_thumbnail_size,
-    thumbnail_variant_path,
-)
+from workspace.files.services.thumbnails.generation import thumbnail_variant_path
 
-from ..actions import album_action_allowed
-from ..queries import (
-    album_files,
-    reachable_album,
-)
+from ..queries import album_files
+from ..serializers import ThumbnailQuerySerializer
 from ..services.album_renditions import (
     RenditionBusy,
     RenditionUnavailable,
     rendition,
 )
+from .context import AlbumContextMixin
 
-# One request's worth of a selection; the whole album has no limit.
-MAX_FILES = 2000
-
-THUMBNAIL_SIZE_PARAMETER = OpenApiParameter(
-    "size",
-    int,
-    enum=list(THUMBNAIL_SIZES),
-    description="Longest side in pixels; defaults to the largest.",
-)
+_BYTES = {200: OpenApiResponse(description="The bytes.")}
 
 
 def thumbnail_response(request, file_obj, *, cache_control):
     """*file_obj*'s WebP thumbnail at the ``?size=`` asked for, a 400 for a
     size there is none of, or a 404 when it has none."""
-    size = parse_thumbnail_size(request.query_params.get("size"))
-    if size is None:
-        return Response(status=status.HTTP_400_BAD_REQUEST)
-    path = (
-        thumbnail_variant_path(file_obj.uuid, size) if file_obj.has_thumbnail else None
-    )
-    if path is None:
-        return Response(status=status.HTTP_404_NOT_FOUND)
+    query = ThumbnailQuerySerializer(data=request.query_params)
+    query.is_valid(raise_exception=True)
+    if not file_obj.has_thumbnail:
+        raise Http404
+    path = thumbnail_variant_path(file_obj.uuid, query.validated_data["size"])
     response = FileResponse(default_storage.open(path, "rb"), content_type="image/webp")
     response["Cache-Control"] = cache_control
     return response
@@ -74,7 +53,7 @@ def content_response(request, file_obj, *, attachment=False):
     """*file_obj*'s bytes, inline or as a download, with Range support so a
     video can seek and a download resume."""
     if not file_obj.content:
-        return Response(status=status.HTTP_404_NOT_FOUND)
+        raise Http404
     # A download is the photo as everyone sees it; inline, the viewer applies
     # the edit itself.
     if attachment and downloads_edited(file_obj):
@@ -86,7 +65,7 @@ def content_response(request, file_obj, *, attachment=False):
     try:
         handle = file_obj.content.open("rb")
     except OSError:
-        return Response(status=status.HTTP_404_NOT_FOUND)
+        raise Http404 from None
     name = {"attachment_filename" if attachment else "inline_filename": file_obj.name}
     return serve_with_ranges(
         request,
@@ -105,10 +84,12 @@ def rendition_response(request, file_obj):
     try:
         path, content_type = rendition(file_obj)
     except RenditionUnavailable:
-        return Response(status=status.HTTP_404_NOT_FOUND)
+        raise Http404 from None
     except RenditionBusy:
         return Response(
-            status=status.HTTP_503_SERVICE_UNAVAILABLE, headers={"Retry-After": "5"}
+            {"detail": _("This is being prepared. Try again in a moment.")},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            headers={"Retry-After": "5"},
         )
     stem = file_obj.name.rsplit(".", 1)[0]
     extension = path.rsplit(".", 1)[-1]
@@ -161,119 +142,85 @@ def archive_response(files, title):
     return response
 
 
-def _album_and_file(request, uuid, file_uuid):
-    """The album and its item *file_uuid* as the caller sees them, or None
-    for either when out of reach."""
-    album = reachable_album(request.user, uuid)
-    if album is None:
-        return None, None
-    files = album_files(request.user, album).select_related("media_item")
-    return album, files.filter(uuid=file_uuid).first()
+class _ItemBytesView(AlbumContextMixin, GenericAPIView):
+    """The item of the URL as the caller sees it in the album, or a 404."""
 
-
-@extend_schema(tags=["Photos - Album files"])
-class AlbumFileThumbnailView(APIView):
-    @extend_schema(
-        summary="Thumbnail of an album photo",
-        parameters=[THUMBNAIL_SIZE_PARAMETER],
-        responses={200: OpenApiResponse(description="WebP thumbnail.")},
-    )
-    def get(self, request, uuid, file_uuid):
-        _, file_obj = _album_and_file(request, uuid, file_uuid)
+    def item(self):
+        files = album_files(self.request.user, self.album).select_related("media_item")
+        file_obj = files.filter(pk=self.kwargs["uuid"]).first()
         if file_obj is None:
-            return Response(status=status.HTTP_404_NOT_FOUND)
+            raise Http404
+        return file_obj
+
+
+@extend_schema(tags=["Photos - Albums"])
+class AlbumItemThumbnailView(_ItemBytesView):
+    @extend_schema(
+        summary="Thumbnail of a photo of an album",
+        parameters=[ThumbnailQuerySerializer],
+        responses=_BYTES,
+    )
+    def get(self, request, *args, **kwargs):
         return thumbnail_response(
-            request, file_obj, cache_control="private, max-age=3600"
+            request, self.item(), cache_control="private, max-age=3600"
         )
 
 
-@extend_schema(tags=["Photos - Album files"])
-class AlbumFileContentView(APIView):
+@extend_schema(tags=["Photos - Albums"])
+class AlbumItemContentView(_ItemBytesView):
     @extend_schema(
-        summary="An album photo or video, inline",
+        summary="A photo or a video of an album, inline",
         description=(
             "For the viewer: Range requests let a video seek. A caller the "
             "album does not let download gets a rendition without metadata "
             "instead of the original."
         ),
-        responses={200: OpenApiResponse(description="The file's bytes.")},
+        responses=_BYTES,
     )
-    def get(self, request, uuid, file_uuid):
-        album, file_obj = _album_and_file(request, uuid, file_uuid)
-        if file_obj is None:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-        if not album_action_allowed("download", request.user, album):
+    def get(self, request, *args, **kwargs):
+        file_obj = self.item()
+        if not self.allows("download"):
             return rendition_response(request, file_obj)
         return content_response(request, file_obj)
 
 
-@extend_schema(tags=["Photos - Album files"])
-class AlbumFileDownloadView(APIView):
+@extend_schema(tags=["Photos - Albums"])
+class AlbumItemDownloadView(_ItemBytesView):
+    album_action = "download"
+
     @extend_schema(
-        summary="Download an album photo or video",
+        summary="Download a photo or a video of an album",
         description="Offered by the album's download action.",
-        responses={200: OpenApiResponse(description="The original file.")},
+        responses=_BYTES,
     )
-    def get(self, request, uuid, file_uuid):
-        album, file_obj = _album_and_file(request, uuid, file_uuid)
-        if file_obj is None:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-        if not album_action_allowed("download", request.user, album):
-            return Response(status=status.HTTP_403_FORBIDDEN)
-        return content_response(request, file_obj, attachment=True)
+    def get(self, request, *args, **kwargs):
+        return content_response(request, self.item(), attachment=True)
 
 
-@extend_schema(tags=["Photos - Album files"])
-class AlbumDownloadView(APIView):
+@extend_schema(tags=["Photos - Albums"])
+class AlbumDownloadView(AlbumContextMixin, GenericAPIView):
+    serializer_class = UuidListSerializer
+    album_kwarg = "uuid"
+    album_action = "download"
+
     @extend_schema(
         summary="Download an album as a zip",
         description="Every photo and video the caller sees in the album, streamed.",
-        responses={200: OpenApiResponse(description="A zip archive.")},
+        responses=_BYTES,
     )
-    def get(self, request, uuid):
-        album = reachable_album(request.user, uuid)
-        if album is None:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-        if not album_action_allowed("download", request.user, album):
-            return Response(status=status.HTTP_403_FORBIDDEN)
-        return archive_response(album_files(request.user, album), album.title)
+    def get(self, request, *args, **kwargs):
+        return archive_response(album_files(request.user, self.album), self.album.title)
 
     @extend_schema(
         summary="Download photos of an album as a zip",
-        description="`files`: photos and videos of the album, as the caller sees it.",
-        request={
-            "application/json": {
-                "type": "object",
-                "properties": {
-                    "files": {
-                        "type": "array",
-                        "items": {"type": "string", "format": "uuid"},
-                    }
-                },
-                "required": ["files"],
-            }
-        },
-        responses={200: OpenApiResponse(description="A zip archive.")},
+        description="`uuids`: photos and videos of the album, as the caller sees it.",
+        responses=_BYTES,
     )
-    def post(self, request, uuid):
-        album = reachable_album(request.user, uuid)
-        if album is None:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-        if not album_action_allowed("download", request.user, album):
-            return Response(status=status.HTTP_403_FORBIDDEN)
-        try:
-            uuids = set(
-                parse_uuid_batch(request.data, key="files", max_items=MAX_FILES)
-            )
-        except BatchTooLarge:
-            detail = gettext("Too many files (max %(max)s).") % {"max": MAX_FILES}
-        except MalformedUuid:
-            detail = "Malformed UUID in files."
-        except UuidBatchError:
-            detail = "files must be a non-empty list."
-        else:
-            files = album_files(request.user, album).filter(uuid__in=uuids)
-            if files.count() != len(uuids):
-                return Response(status=status.HTTP_404_NOT_FOUND)
-            return archive_response(files, album.title)
-        return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
+    def post(self, request, *args, **kwargs):
+        body = self.get_serializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        files = album_files(request.user, self.album)
+        rows = rows_in_order(files, body.validated_data["uuids"])
+        return archive_response(
+            files.filter(pk__in=[row.pk for row in rows]), self.album.title
+        )

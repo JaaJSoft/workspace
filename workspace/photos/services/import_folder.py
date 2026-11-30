@@ -83,8 +83,8 @@ def ensure_import_folder(user):
 
 
 def import_folder_data(user, folder):
-    """What the page shows of *user*'s import folder; None is the default one,
-    not created yet.
+    """What the API answers about *user*'s import folder, for
+    ``ImportFolderSerializer``; None is the default one, not created yet.
 
     ``dav_path`` is where a phone backup app writes into it, under the WebDAV
     mount: offered for a personal folder only.
@@ -92,17 +92,17 @@ def import_folder_data(user, folder):
     if folder is None:
         name = default_name(user)
         return {
-            "uuid": None,
+            "folder": None,
             "name": name,
             "path": name,
             "group": None,
             "dav_path": personal_dav_path(name),
         }
     return {
-        "uuid": str(folder.uuid),
+        "folder": folder,
         "name": folder.name,
         "path": folder.path or folder.name,
-        "group": folder.group.name if folder.group_id else None,
+        "group": folder.group if folder.group_id else None,
         "dav_path": None if folder.group_id else dav_path(folder),
     }
 

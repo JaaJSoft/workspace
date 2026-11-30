@@ -23,3 +23,22 @@ class BadGateway(APIException):
     status_code = status.HTTP_502_BAD_GATEWAY
     default_detail = _("A server this request depends on did not answer.")
     default_code = "bad_gateway"
+
+
+class Gone(APIException):
+    """The row existed and is gone for good: a public link past its expiry,
+    an undo asked for after its window closed. The same request will never
+    pass, which is what tells it from a 404."""
+
+    status_code = status.HTTP_410_GONE
+    default_detail = _("This is no longer available.")
+    default_code = "gone"
+
+
+class Unavailable(APIException):
+    """The server lacks what the request needs and nothing in the request can
+    change that: no AI provider, no face grouping, no map tiles."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_detail = _("This server does not offer this.")
+    default_code = "unavailable"

@@ -6,7 +6,7 @@ from drf_spectacular.utils import (
     extend_schema_view,
 )
 from rest_framework import status
-from rest_framework.exceptions import APIException, PermissionDenied, Throttled
+from rest_framework.exceptions import PermissionDenied, Throttled
 from rest_framework.generics import (
     ListAPIView,
     ListCreateAPIView,
@@ -15,6 +15,8 @@ from rest_framework.generics import (
 )
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+
+from workspace.common.exceptions import Unavailable
 
 from .filters import MemoryFilter, TaskFilter
 from .models import AITask, UserMemory
@@ -29,10 +31,9 @@ from .serializers import (
 from .services import task_requests
 
 
-class AIUnavailable(APIException):
+class AIUnavailable(Unavailable):
     """The server has no AI provider: nothing a request can change."""
 
-    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     default_detail = gettext_lazy("AI is not configured.")
     default_code = "ai_unavailable"
 

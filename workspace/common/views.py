@@ -96,6 +96,11 @@ class BatchView(GenericAPIView):
     and must not hold a transaction across the network: it sets ``atomic``
     to False, still refuses the whole request on one unknown uuid, and
     answers the rows it changed, leaving out those the server refused.
+
+    A batch that skips the rows unable to take the change, where skipping
+    them is the point (a review of faces), has more to say than the rows it
+    changed: it names the serializer of its answer in ``batch_answer``, and
+    its ``perform_`` methods return what that serializer reads.
     """
 
     # The component the schema names the request after: "Task" gives TaskBatch.
@@ -104,6 +109,7 @@ class BatchView(GenericAPIView):
     # The rows answered are the ones the request named, never a page of them.
     pagination_class = None
     atomic = True
+    batch_answer = None
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -126,7 +132,10 @@ class BatchView(GenericAPIView):
                 serializers=cls.batch_requests,
                 resource_type_field_name="action",
             ),
-            responses={200: cls.serializer_class(many=True), 204: None},
+            responses={
+                200: cls.batch_answer or cls.serializer_class(many=True),
+                204: None,
+            },
         )(cls)
 
     def post(self, request, *args, **kwargs):
@@ -146,6 +155,9 @@ class BatchView(GenericAPIView):
             )
         if changed is None:
             return Response(status=status.HTTP_204_NO_CONTENT)
+        if self.batch_answer is not None:
+            answer = self.batch_answer(changed, context=self.get_serializer_context())
+            return Response(answer.data)
         return Response(self.get_serializer(changed, many=True).data)
 
 

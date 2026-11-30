@@ -96,8 +96,8 @@ class _ShareOfAlbumMixin(AlbumContextMixin):
     lookup_field = "uuid"
     album_action = "share"
 
-    def resolve_album(self, uuid, **kwargs):
-        share = AlbumShare.objects.filter(pk=uuid).values("album_id").first()
+    def resolve_album(self, **kwargs):
+        share = AlbumShare.objects.filter(pk=kwargs["uuid"]).values("album_id").first()
         if share is None:
             return None
         return reachable_album(self.request.user, share["album_id"])
@@ -192,8 +192,8 @@ class AlbumLinkDetailView(AlbumContextMixin, DestroyAPIView):
     lookup_field = "uuid"
     album_action = "share"
 
-    def resolve_album(self, uuid, **kwargs):
-        link = AlbumLink.objects.filter(pk=uuid).values("album_id").first()
+    def resolve_album(self, **kwargs):
+        link = AlbumLink.objects.filter(pk=kwargs["uuid"]).values("album_id").first()
         if link is None:
             return None
         return reachable_album(self.request.user, link["album_id"])

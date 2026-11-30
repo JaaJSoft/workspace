@@ -66,8 +66,16 @@ class ComposePrefillViewTests(TestCase):
     def test_reply(self):
         resp = self._get(self.message.uuid, "reply")
         self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp["Cache-Control"], "private, no-store")
         data = resp.json()
-        self.assertEqual(data["account_id"], str(self.account.uuid))
+        self.assertEqual(
+            data["account"],
+            {
+                "uuid": str(self.account.uuid),
+                "email": "me@example.com",
+                "display_name": "",
+            },
+        )
         self.assertEqual(data["to"], ["alice@example.com"])
         self.assertEqual(data["cc"], [])
         self.assertEqual(data["subject"], "Re: Numbers")
@@ -77,7 +85,7 @@ class ComposePrefillViewTests(TestCase):
             "\n-- \nMe\n\n\n---\nOn Wednesday, March 4, 2026, 09:15, Alice wrote:\n"
             "> See attached.",
         )
-        self.assertEqual(data["reply_message_id"], str(self.message.uuid))
+        self.assertEqual(data["in_reply_to"], str(self.message.uuid))
         self.assertEqual(data["attachments"], [])
 
     def test_reply_all_keeps_the_cc_recipients(self):
@@ -100,7 +108,7 @@ class ComposePrefillViewTests(TestCase):
         data = self._get(self.message.uuid, "forward").json()
         self.assertEqual(data["to"], [])
         self.assertEqual(data["subject"], "Fwd: Numbers")
-        self.assertIsNone(data["reply_message_id"])
+        self.assertIsNone(data["in_reply_to"])
         self.assertEqual(
             data["attachments"],
             [{"uuid": str(report.uuid), "filename": "report.pdf", "size": 1200}],
@@ -134,25 +142,29 @@ class ComposePrefillViewTests(TestCase):
         self.assertEqual(
             data,
             {
-                "account_id": str(self.account.uuid),
+                "account": {
+                    "uuid": str(self.account.uuid),
+                    "email": "me@example.com",
+                    "display_name": "",
+                },
                 "to": ["alice@example.com"],
                 "cc": [],
                 "bcc": ["dave@example.com"],
                 "subject": "Re: Numbers",
                 "body_text": "Got them.\n-- \nMe\n",
                 "signature_block": "\n-- \nMe\n",
-                "reply_message_id": str(self.message.uuid),
+                "in_reply_to": str(self.message.uuid),
                 "attachments": [
                     {"uuid": str(agenda.uuid), "filename": "agenda.pdf", "size": 40}
                 ],
-                "draft_id": str(draft.uuid),
+                "replaces": str(draft.uuid),
             },
         )
 
     def test_reply_and_forward_resume_no_draft(self):
         for mode in ("reply", "forward"):
             data = self._get(self.message.uuid, mode).json()
-            self.assertIsNone(data["draft_id"], mode)
+            self.assertIsNone(data["replaces"], mode)
             self.assertEqual(data["bcc"], [], mode)
 
     def test_only_a_message_of_the_drafts_folder_is_edited(self):
@@ -178,7 +190,9 @@ class ComposePrefillViewTests(TestCase):
         self.assertEqual(hidden.status_code, 404)
 
     def test_unknown_mode_is_refused(self):
-        self.assertEqual(self._get(self.message.uuid, "redirect").status_code, 400)
+        refused = self._get(self.message.uuid, "redirect")
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("mode", refused.json())
         self.assertEqual(
             self.client.get(
                 f"/api/v1/mail/messages/{self.message.uuid}/compose"

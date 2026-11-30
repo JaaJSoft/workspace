@@ -6,9 +6,16 @@ from django.test import TestCase
 
 from workspace.calendar.models import Calendar, Event
 from workspace.mail.models import MailAccount, MailExtraction, MailFolder, MailMessage
-from workspace.mail.serializers import MailMessageDetailSerializer
+from workspace.mail.queries import message_rows
+from workspace.mail.serializers import MailMessageSerializer
 
 User = get_user_model()
+
+
+def _serialized(message):
+    """*message* as a route answers it: loaded the way the views load a row."""
+    row = message_rows(MailMessage.objects.filter(pk=message.pk)).get()
+    return MailMessageSerializer(row).data
 
 
 class MailAiSummaryHtmlEscapingTests(TestCase):
@@ -40,7 +47,7 @@ class MailAiSummaryHtmlEscapingTests(TestCase):
             date=datetime.now(UTC),
             ai_summary=summary,
         )
-        return MailMessageDetailSerializer(message).data["ai_summary_html"]
+        return _serialized(message)["ai_summary_html"]
 
     def test_raw_html_is_escaped(self):
         html = self._summary_html("Hi <img src=x onerror=alert(1)> there")
@@ -52,7 +59,7 @@ class MailAiSummaryHtmlEscapingTests(TestCase):
         self.assertIn("<strong>bold</strong>", html)
 
 
-class MailMessageDetailExtractionsTests(TestCase):
+class MailMessageExtractionsTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="s", password="p")
         self.account = MailAccount.objects.create(
@@ -87,7 +94,7 @@ class MailMessageDetailExtractionsTests(TestCase):
             start=datetime(2026, 6, 1, 12, tzinfo=UTC),
         )
 
-    def test_detail_includes_extractions(self):
+    def test_a_message_includes_its_extractions(self):
         MailExtraction.objects.create(
             mail_message=self.message,
             kind=MailExtraction.Kind.EVENT,
@@ -95,12 +102,12 @@ class MailMessageDetailExtractionsTests(TestCase):
             target_object_id=self.event.uuid,
         )
 
-        data = MailMessageDetailSerializer(self.message).data
+        data = _serialized(self.message)
         self.assertEqual(len(data["extractions"]), 1)
         self.assertEqual(data["extractions"][0]["kind"], "event")
         self.assertEqual(data["extractions"][0]["target"]["title"], "X")
 
-    def test_dismissed_extractions_excluded_from_detail(self):
+    def test_dismissed_extractions_are_left_out(self):
         MailExtraction.objects.create(
             mail_message=self.message,
             kind=MailExtraction.Kind.EVENT,
@@ -108,5 +115,5 @@ class MailMessageDetailExtractionsTests(TestCase):
             target_content_type=ContentType.objects.get_for_model(Event),
             target_object_id=self.event.uuid,
         )
-        data = MailMessageDetailSerializer(self.message).data
+        data = _serialized(self.message)
         self.assertEqual(data["extractions"], [])

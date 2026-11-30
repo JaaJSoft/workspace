@@ -28,6 +28,7 @@ from ..queries import (
     canonical_folder_id,
     live_messages,
     message_rows,
+    user_messages,
 )
 from ..serializers import (
     MailMessageSerializer,
@@ -131,7 +132,10 @@ class MailMessageDetailView(RetrieveUpdateDestroyAPIView):
         if "ai_summary" in changes:
             message.ai_summary = changes["ai_summary"]
             message.save(update_fields=["ai_summary", "updated_at"])
-        serializer.instance = self.get_queryset().get(pk=message.pk)
+        # Not the live rows: a move retires the row when the server does not
+        # say which UID the copy took, and it is still what the request changed.
+        rows = message_rows(user_messages(self.request.user))
+        serializer.instance = rows.get(pk=message.pk)
 
     def perform_destroy(self, message):
         try:

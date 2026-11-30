@@ -15,7 +15,7 @@ from workspace.mail.tests.imap_fake import FULL, fake_imap
 
 User = get_user_model()
 
-URL = "/api/v1/mail/messages/batch-action"
+URL = "/api/v1/mail/messages/batch"
 
 
 def make_account(owner, email="user@example.com", **fields):
@@ -55,8 +55,15 @@ class FilingTestCase(TestCase):
     def post(self, action, *messages):
         return self.client.post(
             URL,
-            {"message_ids": [str(m.uuid) for m in messages], "action": action},
+            {"uuids": [str(m.uuid) for m in messages], "action": action},
             format="json",
+        )
+
+    def assertChanged(self, resp, *messages):
+        """The answer holds *messages*, the ones the action moved, and no other."""
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(
+            [row["uuid"] for row in resp.data], [str(m.uuid) for m in messages]
         )
 
 
@@ -69,7 +76,7 @@ class ArchiveTests(FilingTestCase):
 
         resp = self.post("archive", msg)
 
-        self.assertEqual(resp.data, {"processed": 1})
+        self.assertChanged(resp, msg)
         self.assertEqual(server.uids("INBOX"), [])
         self.assertEqual(len(server.uids("Archive")), 1)
         msg.refresh_from_db()
@@ -86,7 +93,7 @@ class ArchiveTests(FilingTestCase):
 
         resp = self.post("archive", msg)
 
-        self.assertEqual(resp.data, {"processed": 0})
+        self.assertChanged(resp)
         self.assertEqual(server.uids("INBOX"), [42])
         msg.refresh_from_db()
         self.assertEqual((msg.folder_id, msg.imap_uid), (self.inbox.pk, 42))
@@ -97,7 +104,7 @@ class ArchiveTests(FilingTestCase):
 
         resp = self.post("archive", msg)
 
-        self.assertEqual(resp.data, {"processed": 1})
+        self.assertChanged(resp, msg)
         archive = MailFolder.objects.get(account=self.account, name="Archive")
         self.assertEqual(archive.folder_type, "archive")
         self.assertEqual(len(server.uids("Archive")), 1)
@@ -111,7 +118,7 @@ class ArchiveTests(FilingTestCase):
 
         resp = self.post("archive", first, second)
 
-        self.assertEqual(resp.data, {"processed": 2})
+        self.assertChanged(resp, first, second)
         self.assertEqual(len(server.named("create")), 1)
         self.assertEqual(len(server.uids("Archive")), 2)
 
@@ -141,7 +148,7 @@ class ArchiveTests(FilingTestCase):
 
         resp = self.post("archive", msg)
 
-        self.assertEqual(resp.data, {"processed": 1})
+        self.assertChanged(resp, msg)
         self.assertEqual(len(server.uids("Archive")), 1)
         msg.refresh_from_db()
         self.assertEqual(msg.folder.name, "Archive")
@@ -159,7 +166,7 @@ class ArchiveTests(FilingTestCase):
 
         resp = self.post("archive", *messages)
 
-        self.assertEqual(resp.data, {"processed": 0})
+        self.assertChanged(resp)
         self.assertEqual(server.named("move", "copy", "create"), [])
 
     def test_a_selection_across_accounts_goes_to_each_ones_archive(self):
@@ -177,23 +184,46 @@ class ArchiveTests(FilingTestCase):
 
         resp = self.post("archive", first, second)
 
-        self.assertEqual(resp.data, {"processed": 2})
+        self.assertChanged(resp, first, second)
         first.refresh_from_db()
         second.refresh_from_db()
         self.assertEqual(first.folder_id, own_archive.pk)
         self.assertEqual(second.folder_id, other_archive.pk)
 
-    def test_ignores_another_users_message(self):
+    def test_another_users_message_refuses_the_selection(self):
         stranger = User.objects.create_user(username="stranger", password="pass")
         account = make_account(stranger, email="stranger@example.com")
         inbox = make_folder(account, "INBOX", "inbox")
+        make_folder(self.account, "Archive", "archive")
         server = self.enterContext(fake_imap())
+        server.mailbox("Archive")
+        own = self.deliver(server, self.inbox, 41)
         msg = self.deliver(server, inbox, 42)
+
+        resp = self.post("archive", own, msg)
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn(str(msg.uuid), resp.data["uuids"][0])
+        self.assertEqual(server.uids("INBOX"), [41, 42])
+        self.assertEqual(server.commands, [])
+
+    def test_the_answer_shows_the_message_in_its_new_folder(self):
+        archive = make_folder(self.account, "Archive", "archive")
+        server = self.enterContext(fake_imap())
+        server.mailbox("Archive")
+        msg = self.deliver(server, self.inbox, 42)
 
         resp = self.post("archive", msg)
 
-        self.assertEqual(resp.data, {"processed": 0})
-        self.assertEqual(server.uids("INBOX"), [42])
+        self.assertEqual(
+            resp.data[0]["folder"],
+            {
+                "uuid": str(archive.uuid),
+                "name": "Archive",
+                "display_name": "Archive",
+                "type": "archive",
+            },
+        )
 
 
 class ArchiveIntoAllMailTests(FilingTestCase):
@@ -210,7 +240,7 @@ class ArchiveIntoAllMailTests(FilingTestCase):
 
         resp = self.post("archive", msg)
 
-        self.assertEqual(resp.data, {"processed": 1})
+        self.assertChanged(resp)
         self.assertEqual(server.uids("INBOX"), [])
         self.assertEqual(server.named("create"), [])
         msg.refresh_from_db()
@@ -223,7 +253,7 @@ class ArchiveIntoAllMailTests(FilingTestCase):
 
         resp = self.post("archive", msg)
 
-        self.assertEqual(resp.data, {"processed": 0})
+        self.assertChanged(resp)
         msg.refresh_from_db()
         self.assertIsNone(msg.deleted_at)
 
@@ -234,7 +264,7 @@ class ArchiveIntoAllMailTests(FilingTestCase):
 
         resp = self.post("archive", msg)
 
-        self.assertEqual(resp.data, {"processed": 0})
+        self.assertChanged(resp)
         self.assertEqual(server.uids("Projects"), [42])
         msg.refresh_from_db()
         self.assertIsNone(msg.deleted_at)
@@ -264,7 +294,7 @@ class SpamTests(FilingTestCase):
 
         resp = self.post("spam", msg)
 
-        self.assertEqual(resp.data, {"processed": 1})
+        self.assertChanged(resp, msg)
         self.assertEqual(len(server.uids("Junk")), 1)
         msg.refresh_from_db()
         self.assertEqual(msg.folder_id, self.spam.pk)
@@ -275,7 +305,7 @@ class SpamTests(FilingTestCase):
 
         resp = self.post("not_spam", msg)
 
-        self.assertEqual(resp.data, {"processed": 1})
+        self.assertChanged(resp, msg)
         self.assertEqual(server.uids("Junk"), [])
         self.assertEqual(len(server.uids("INBOX")), 1)
         msg.refresh_from_db()
@@ -287,7 +317,7 @@ class SpamTests(FilingTestCase):
 
         resp = self.post("not_spam", msg)
 
-        self.assertEqual(resp.data, {"processed": 0})
+        self.assertChanged(resp)
         self.assertEqual(server.named("move", "copy"), [])
 
     def test_report_spam_leaves_what_it_does_not_apply_to(self):
@@ -301,7 +331,7 @@ class SpamTests(FilingTestCase):
 
         resp = self.post("spam", *messages)
 
-        self.assertEqual(resp.data, {"processed": 0})
+        self.assertChanged(resp)
         self.assertEqual(server.named("move", "copy"), [])
 
     def test_report_spam_on_an_account_without_spam_folder(self):
@@ -311,7 +341,7 @@ class SpamTests(FilingTestCase):
 
         resp = self.post("spam", msg)
 
-        self.assertEqual(resp.data, {"processed": 0})
+        self.assertChanged(resp)
         self.assertEqual(server.named("move", "copy", "create"), [])
 
 

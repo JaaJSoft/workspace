@@ -51,7 +51,7 @@ class OriginalMessageTests(TestCase):
 
     def original(self, message_uuid=None):
         return self.client.get(
-            f"/api/v1/mail/messages/{message_uuid or self.msg.uuid}/original"
+            f"/api/v1/mail/messages/{message_uuid or self.msg.uuid}/download"
         )
 
     def headers(self, message_uuid=None):
@@ -75,6 +75,8 @@ class OriginalMessageTests(TestCase):
         resp = self.headers()
 
         self.assertEqual(resp.status_code, 200)
+        self.assertEqual(list(resp.json()), ["headers"])
+        self.assertEqual(resp["Cache-Control"], "private, no-store")
         headers = resp.json()["headers"]
         self.assertIn("Received: from mx.example.com by imap.example.com", headers)
         self.assertIn("Message-ID: <report@example.com>", headers)
@@ -117,8 +119,11 @@ class OriginalMessageTests(TestCase):
     def test_a_server_that_refuses_answers_bad_gateway(self):
         self.server.fail("fetch")
 
-        self.assertEqual(self.original().status_code, 502)
-        self.assertEqual(self.headers().status_code, 502)
+        for resp in (self.original(), self.headers()):
+            self.assertEqual(resp.status_code, 502)
+            self.assertEqual(
+                resp.json(), {"detail": "Failed to fetch the message from the server"}
+            )
 
 
 class EmlFilenameTests(SimpleTestCase):

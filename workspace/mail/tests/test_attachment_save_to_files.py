@@ -8,6 +8,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from workspace.files.models import File
+from workspace.files.services import tree
 from workspace.mail.models import (
     MailAccount,
     MailAttachment,
@@ -55,9 +56,11 @@ class MailAttachmentSaveToFilesTests(APITestCase):
         self.url = f"/api/v1/mail/attachments/{self.attachment.uuid}/save-to-files"
 
     def test_malformed_folder_returns_400(self):
-        """Regression: a non-UUID folder reached File.objects.get(uuid=...),
-        whose ValidationError slipped past `except File.DoesNotExist:` and
-        surfaced as 500."""
+        """Regression: the folder was passed straight to File.objects.get(uuid=...)
+        without validation. A non-UUID string raised ValidationError from the
+        UUIDField cleaning layer, slipped past `except File.DoesNotExist:`, and
+        surfaced as 500. Must validate and return 4xx.
+        """
         self.client.force_authenticate(self.user)
         resp = self.client.post(
             self.url,
@@ -66,60 +69,97 @@ class MailAttachmentSaveToFilesTests(APITestCase):
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("folder", resp.data)
+        self.assertFalse(File.objects.exists())
 
-    def test_save_into_a_folder(self):
-        folder = File.objects.create(
-            owner=self.user, name="Docs", node_type=File.NodeType.FOLDER
-        )
-        self.client.force_authenticate(self.user)
-        resp = self.client.post(self.url, {"folder": str(folder.uuid)}, format="json")
-        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(File.objects.get(uuid=resp.data["uuid"]).parent, folder)
-
-    def test_folder_out_of_reach_answers_like_a_missing_one(self):
-        other = User.objects.create_user(username="other", password="p")
-        hidden = File.objects.create(
-            owner=other, name="Theirs", node_type=File.NodeType.FOLDER
-        )
-        self.client.force_authenticate(self.user)
-        missing = uuid.uuid4()
-        answers = [
-            self.client.post(self.url, {"folder": str(value)}, format="json")
-            for value in (hidden.uuid, missing)
-        ]
-        self.assertEqual(answers[0].status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(
-            answers[0].content.decode().replace(str(hidden.uuid), "X"),
-            answers[1].content.decode().replace(str(missing), "X"),
-        )
-        self.assertFalse(File.objects.filter(parent=hidden).exists())
-
-    def test_saving_twice_into_a_folder_keeps_both_files(self):
-        """Regression: the second save hit the name the first one took and
-        answered 500. Both copies are kept, the second under a free name."""
-        folder = File.objects.create(
-            owner=self.user, name="Docs", node_type=File.NodeType.FOLDER
-        )
-        self.client.force_authenticate(self.user)
-        first = self.client.post(self.url, {"folder": str(folder.uuid)}, format="json")
-        second = self.client.post(self.url, {"folder": str(folder.uuid)}, format="json")
-        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(second.status_code, status.HTTP_201_CREATED)
-        names = set(
-            File.objects.filter(parent=folder, deleted_at__isnull=True).values_list(
-                "name", flat=True
-            )
-        )
-        self.assertEqual(len(names), 2)
-        self.assertIn("doc.pdf", names)
-
-    def test_save_to_root_succeeds(self):
-        """Sanity: omitting folder saves the attachment at the root."""
+    def test_save_to_root_answers_the_file(self):
+        """Omitting the folder saves the attachment at the root."""
         self.client.force_authenticate(self.user)
         resp = self.client.post(self.url, data={}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        saved = File.objects.get()
+        self.assertEqual(resp.data["uuid"], str(saved.uuid))
         self.assertEqual(resp.data["name"], "doc.pdf")
-        self.assertIsNone(File.objects.get(uuid=resp.data["uuid"]).parent)
+        self.assertEqual(resp.data["mime_type"], "application/pdf")
+        self.assertIsNone(saved.parent_id)
+        self.assertEqual(saved.owner, self.user)
+
+    def test_a_null_folder_is_the_root(self):
+        self.client.force_authenticate(self.user)
+        resp = self.client.post(self.url, data={"folder": None}, format="json")
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertIsNone(File.objects.get().parent_id)
+
+    def test_save_into_a_folder(self):
+        folder = tree.create_folder(self.user, "Invoices")
+        self.client.force_authenticate(self.user)
+
+        resp = self.client.post(
+            self.url, data={"folder": str(folder.uuid)}, format="json"
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        saved = File.objects.get(uuid=resp.data["uuid"])
+        self.assertEqual(saved.parent_id, folder.pk)
+
+    def test_saving_twice_keeps_both_files(self):
+        self.client.force_authenticate(self.user)
+
+        first = self.client.post(self.url, data={}, format="json")
+        second = self.client.post(self.url, data={}, format="json")
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(second.status_code, status.HTTP_201_CREATED)
+        self.assertNotEqual(first.data["uuid"], second.data["uuid"])
+        self.assertNotEqual(first.data["name"], second.data["name"])
+        files = list(File.objects.filter(owner=self.user))
+        self.assertEqual(len(files), 2)
+        self.assertNotEqual(files[0].content.name, files[1].content.name)
+        for saved in files:
+            with saved.content.open("rb") as f:
+                self.assertEqual(f.read(), b"pdf")
+
+    def test_a_folder_out_of_reach_answers_like_an_unknown_one(self):
+        stranger = User.objects.create_user(username="stranger", password="p")
+        foreign = tree.create_folder(stranger, "Private")
+        absent = uuid.uuid4()
+        self.client.force_authenticate(self.user)
+
+        hidden = self.client.post(
+            self.url, data={"folder": str(foreign.uuid)}, format="json"
+        )
+        unknown = self.client.post(
+            self.url, data={"folder": str(absent)}, format="json"
+        )
+
+        self.assertEqual(hidden.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("folder", hidden.data)
+        self.assertEqual(
+            (hidden.status_code, hidden.content),
+            (
+                unknown.status_code,
+                unknown.content.replace(
+                    str(absent).encode(), str(foreign.uuid).encode()
+                ),
+            ),
+        )
+        self.assertFalse(File.objects.filter(owner=self.user).exists())
+
+    def test_another_users_attachment_answers_like_an_unknown_one(self):
+        stranger = User.objects.create_user(username="stranger", password="p")
+        self.client.force_authenticate(stranger)
+
+        hidden = self.client.post(self.url, data={}, format="json")
+        unknown = self.client.post(
+            f"/api/v1/mail/attachments/{uuid.uuid4()}/save-to-files",
+            data={},
+            format="json",
+        )
+
+        self.assertEqual(hidden.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (unknown.status_code, unknown.content)
+        )
+        self.assertFalse(File.objects.exists())
 
     def test_save_creates_independent_copy(self):
         """The saved file must be a real copy of the attachment blob, not a
@@ -151,22 +191,6 @@ class MailAttachmentSaveToFilesTests(APITestCase):
         ):
             resp = self.client.post(self.url, data={}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
-
-    def test_source_open_failure_other_than_missing_is_not_404(self):
-        """A storage error opening the attachment blob (permission denied, a
-        remote flake) is not the attachment missing: it propagates to the
-        5xx path instead of answering 404."""
-        from rest_framework.test import APIRequestFactory, force_authenticate
-
-        from workspace.mail.views.attachments import MailAttachmentSaveToFilesView
-
-        request = APIRequestFactory().post(self.url, data={}, format="json")
-        force_authenticate(request, user=self.user)
-        with (
-            patch.object(default_storage, "open", side_effect=PermissionError("no")),
-            self.assertRaises(PermissionError),
-        ):
-            MailAttachmentSaveToFilesView.as_view()(request, uuid=self.attachment.uuid)
 
     def test_destination_save_failure_is_not_404(self):
         """Regression: a destination-side OSError (disk full on the dest

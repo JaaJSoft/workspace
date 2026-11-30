@@ -439,14 +439,59 @@ class OAuthProvidersViewTest(TestCase):
         OAUTH_GENERIC_CLIENT_SECRET="",
     )
     def test_returns_available_providers(self):
-        from workspace.mail.views.oauth2 import OAuthProvidersView
-
-        request = self.factory.get("/api/v1/mail/oauth2/providers")
-        request.user = self.user
-        response = OAuthProvidersView.as_view()(request)
+        self.client.force_login(self.user)
+        response = self.client.get("/api/v1/mail/oauth-providers")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]["provider"], "google")
+        self.assertEqual(response.json(), [{"slug": "google", "name": "Google"}])
+
+    @override_settings(
+        OAUTH_GOOGLE_CLIENT_ID="",
+        OAUTH_GOOGLE_CLIENT_SECRET="",
+        OAUTH_MICROSOFT_CLIENT_ID="",
+        OAUTH_MICROSOFT_CLIENT_SECRET="",
+        OAUTH_GENERIC_CLIENT_ID="",
+        OAUTH_GENERIC_CLIENT_SECRET="",
+    )
+    def test_no_provider_configured_answers_an_empty_list(self):
+        self.client.force_login(self.user)
+        response = self.client.get("/api/v1/mail/oauth-providers")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [])
+
+    def test_unauthenticated_rejected(self):
+        response = self.client.get("/api/v1/mail/oauth-providers")
+        self.assertIn(response.status_code, (401, 403))
+
+
+class OAuthAuthorizeViewTest(TestCase):
+    """The redirect to the provider is a page of the browser, behind the login."""
+
+    url = "/mail/oauth2/authorize"
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="authzuser", password="pass")
+
+    @override_settings(OAUTH_GOOGLE_CLIENT_ID="gid", OAUTH_GOOGLE_CLIENT_SECRET="gsec")
+    def test_redirects_to_the_provider_and_keeps_the_state_in_the_session(self):
+        self.client.force_login(self.user)
+
+        response = self.client.get(self.url, {"provider": "google"})
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("accounts.google.com", response["Location"])
+        session = self.client.session
+        self.assertEqual(session["oauth2_provider"], "google")
+        self.assertIn(session["oauth2_state"], response["Location"])
+
+    def test_unknown_provider_400(self):
+        self.client.force_login(self.user)
+        response = self.client.get(self.url, {"provider": "nope"})
+        self.assertEqual(response.status_code, 400)
+
+    def test_anonymous_is_sent_to_the_login_page(self):
+        response = self.client.get(self.url, {"provider": "google"})
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login", response["Location"])
 
 
 class OAuthCallbackTest(TestCase):

@@ -1,25 +1,48 @@
+import uuid
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from workspace.mail.models import MailAccount, MailFolder, MailMessage, MailRule
+from workspace.mail.models import (
+    MailAccount,
+    MailFolder,
+    MailMessage,
+    MailRule,
+    MailRuleLog,
+)
 
 User = get_user_model()
+
+FROM_NEWS = {"field": "from", "op": "contains", "value": "@news.com"}
+
+
+def _account(owner, email):
+    return MailAccount.objects.create(
+        owner=owner, email=email, imap_host="x", smtp_host="x", username=email
+    )
 
 
 class _Base(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="vu", password="p")
-        self.account = MailAccount.objects.create(
-            owner=self.user,
-            email="v@x.com",
-            imap_host="x",
-            smtp_host="x",
-            username="v@x.com",
-        )
+        self.account = _account(self.user, "v@x.com")
         self.label = self.account.labels.first()
+        self.other = User.objects.create_user(username="o", password="p")
+        self.other_account = _account(self.other, "o@x.com")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
+
+    def assertSameAnswer(self, hidden, unknown, hidden_uuid=None, unknown_uuid=None):
+        """A row out of reach answers like one that does not exist."""
+        content = unknown.content
+        if hidden_uuid is not None:
+            content = content.replace(
+                str(unknown_uuid).encode(), str(hidden_uuid).encode()
+            )
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (unknown.status_code, content)
+        )
 
 
 class MailRuleCRUDTests(_Base):
@@ -28,95 +51,199 @@ class MailRuleCRUDTests(_Base):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.data, [])
 
-    def test_list_other_user_account_404(self):
-        other = User.objects.create_user(username="o", password="p")
-        other_acc = MailAccount.objects.create(
-            owner=other,
-            email="o@x.com",
-            imap_host="x",
-            smtp_host="x",
-            username="o@x.com",
+    def test_list_without_a_filter_spans_the_callers_accounts_in_run_order(self):
+        second = _account(self.user, "a@x.com")
+        MailRule.objects.create(account=self.account, name="late", position=1)
+        MailRule.objects.create(account=self.account, name="early", position=0)
+        MailRule.objects.create(account=second, name="elsewhere", position=0)
+        MailRule.objects.create(account=self.other_account, name="leak")
+
+        resp = self.client.get("/api/v1/mail/rules")
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(
+            [rule["name"] for rule in resp.data], ["elsewhere", "early", "late"]
         )
-        resp = self.client.get(f"/api/v1/mail/rules?account={other_acc.uuid}")
-        self.assertEqual(resp.status_code, 404)
+        self.assertNotIn("X-Has-More", resp)
+
+    def test_filter_by_account_email(self):
+        second = _account(self.user, "a@x.com")
+        MailRule.objects.create(account=self.account, name="here")
+        MailRule.objects.create(account=second, name="elsewhere")
+
+        resp = self.client.get("/api/v1/mail/rules?account_email=A@x.com")
+
+        self.assertEqual([rule["name"] for rule in resp.data], ["elsewhere"])
+
+    def test_filter_by_enabled(self):
+        MailRule.objects.create(account=self.account, name="on")
+        MailRule.objects.create(account=self.account, name="off", is_enabled=False)
+
+        on = self.client.get("/api/v1/mail/rules?enabled=true")
+        off = self.client.get("/api/v1/mail/rules?enabled=false")
+        bad = self.client.get("/api/v1/mail/rules?enabled=maybe")
+
+        self.assertEqual([rule["name"] for rule in on.data], ["on"])
+        self.assertEqual([rule["name"] for rule in off.data], ["off"])
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn("enabled", bad.data)
+
+    def test_other_users_account_lists_like_an_unknown_one(self):
+        MailRule.objects.create(account=self.other_account, name="leak")
+        hidden = self.client.get(
+            f"/api/v1/mail/rules?account={self.other_account.uuid}"
+        )
+        unknown = self.client.get(f"/api/v1/mail/rules?account={uuid.uuid4()}")
+        self.assertEqual(hidden.status_code, 200)
+        self.assertEqual(hidden.data, [])
+        self.assertSameAnswer(hidden, unknown)
 
     def test_list_malformed_account_400(self):
         resp = self.client.get("/api/v1/mail/rules?account=not-a-uuid")
         self.assertEqual(resp.status_code, 400)
+        self.assertIn("account", resp.data)
 
-    def test_create_rule(self):
-        resp = self.client.post(
+    def _create(self, **body):
+        return self.client.post(
             "/api/v1/mail/rules",
             {
-                "account_id": str(self.account.uuid),
+                "account": str(self.account.uuid),
                 "name": "r1",
-                "conditions": {"field": "from", "op": "contains", "value": "@news.com"},
+                "conditions": FROM_NEWS,
                 "actions": [{"type": "add_label", "label_id": str(self.label.uuid)}],
+                **body,
             },
             format="json",
         )
+
+    def test_create_rule(self):
+        resp = self._create()
         self.assertEqual(resp.status_code, 201, resp.data)
         self.assertEqual(resp.data["name"], "r1")
+        self.assertEqual(
+            resp.data["account"],
+            {"uuid": str(self.account.uuid), "email": "v@x.com", "display_name": ""},
+        )
+        self.assertIs(resp.data["is_final"], False)
         self.assertTrue(
             MailRule.objects.filter(account=self.account, name="r1").exists()
         )
 
+    def test_a_new_rule_runs_after_the_others_of_its_account(self):
+        MailRule.objects.create(account=self.account, name="first", position=0)
+        MailRule.objects.create(account=self.account, name="second", position=1)
+
+        resp = self._create(name="third", position=0)
+
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["position"], 2)
+
+    def test_create_final_rule_persists_it(self):
+        resp = self._create(is_final=True)
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertIs(resp.data["is_final"], True)
+        self.assertTrue(MailRule.objects.get(name="r1").stop_processing)
+
     def test_create_invalid_conditions_400(self):
-        resp = self.client.post(
-            "/api/v1/mail/rules",
-            {
-                "account_id": str(self.account.uuid),
-                "name": "r1",
-                "conditions": {"field": "BOGUS", "op": "contains", "value": "x"},
-                "actions": [{"type": "mark_read"}],
-            },
-            format="json",
+        resp = self._create(
+            conditions={"field": "BOGUS", "op": "contains", "value": "x"},
+            actions=[{"type": "mark_read"}],
         )
         self.assertEqual(resp.status_code, 400)
+        self.assertIn("conditions", resp.data)
 
     def test_create_no_actions_400(self):
-        resp = self.client.post(
-            "/api/v1/mail/rules",
-            {
-                "account_id": str(self.account.uuid),
-                "name": "r1",
-                "conditions": {"field": "from", "op": "contains", "value": "x"},
-                "actions": [],
-            },
-            format="json",
-        )
+        resp = self._create(actions=[])
         self.assertEqual(resp.status_code, 400)
+        self.assertIn("actions", resp.data)
+
+    def test_create_in_other_users_account_answers_like_an_unknown_one(self):
+        absent = uuid.uuid4()
+
+        hidden = self._create(account=str(self.other_account.uuid))
+        unknown = self._create(account=str(absent))
+
+        self.assertEqual(hidden.status_code, 400)
+        self.assertIn("account", hidden.data)
+        self.assertSameAnswer(hidden, unknown, self.other_account.uuid, absent)
+        self.assertFalse(MailRule.objects.exists())
 
     def test_get_detail(self):
         rule = MailRule.objects.create(account=self.account, name="r")
         resp = self.client.get(f"/api/v1/mail/rules/{rule.uuid}")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.data["name"], "r")
-
-    def test_get_other_user_rule_404(self):
-        other = User.objects.create_user(username="oo", password="p")
-        other_acc = MailAccount.objects.create(
-            owner=other,
-            email="oo@x.com",
-            imap_host="x",
-            smtp_host="x",
-            username="oo@x.com",
+        self.assertEqual(
+            set(resp.data),
+            {
+                "uuid",
+                "account",
+                "name",
+                "is_enabled",
+                "position",
+                "is_final",
+                "conditions",
+                "actions",
+                "last_matched_at",
+                "match_count",
+                "created_at",
+                "updated_at",
+            },
         )
-        rule = MailRule.objects.create(account=other_acc, name="leak")
-        resp = self.client.get(f"/api/v1/mail/rules/{rule.uuid}")
-        self.assertEqual(resp.status_code, 404)
+
+    def test_other_users_rule_answers_like_an_unknown_one(self):
+        rule = MailRule.objects.create(account=self.other_account, name="leak")
+        for method in (self.client.get, self.client.patch, self.client.delete):
+            hidden = method(f"/api/v1/mail/rules/{rule.uuid}")
+            unknown = method(f"/api/v1/mail/rules/{uuid.uuid4()}")
+            self.assertEqual(hidden.status_code, 404)
+            self.assertSameAnswer(hidden, unknown)
+        self.assertTrue(MailRule.objects.filter(pk=rule.pk).exists())
 
     def test_patch_rule(self):
         rule = MailRule.objects.create(account=self.account, name="old")
         resp = self.client.patch(
             f"/api/v1/mail/rules/{rule.uuid}",
-            {"name": "new", "is_enabled": False},
+            {"name": "new", "is_enabled": False, "is_final": True},
             format="json",
         )
         self.assertEqual(resp.status_code, 200)
+        self.assertIs(resp.data["is_final"], True)
         rule.refresh_from_db()
         self.assertEqual(rule.name, "new")
         self.assertFalse(rule.is_enabled)
+        self.assertTrue(rule.stop_processing)
+
+    def test_patch_does_not_move_the_rule(self):
+        rule = MailRule.objects.create(account=self.account, name="r", position=3)
+        resp = self.client.patch(
+            f"/api/v1/mail/rules/{rule.uuid}", {"position": 0}, format="json"
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["position"], 3)
+
+    def test_patch_keeps_the_counters_a_run_wrote_meanwhile(self):
+        rule = MailRule.objects.create(account=self.account, name="old")
+        stale = MailRule.objects.get(pk=rule.pk)
+        MailRule.objects.filter(pk=rule.pk).update(match_count=7)
+
+        from workspace.mail.views.context import write_columns
+
+        write_columns(stale, {"name": "new"})
+
+        rule.refresh_from_db()
+        self.assertEqual((rule.name, rule.match_count), ("new", 7))
+
+    def test_the_account_of_a_rule_cannot_be_changed(self):
+        second = _account(self.user, "a@x.com")
+        rule = MailRule.objects.create(account=self.account, name="r")
+        resp = self.client.patch(
+            f"/api/v1/mail/rules/{rule.uuid}",
+            {"account": str(second.uuid)},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("account", resp.data)
 
     def test_delete_rule(self):
         rule = MailRule.objects.create(account=self.account, name="r")
@@ -126,59 +253,82 @@ class MailRuleCRUDTests(_Base):
 
 
 class MailRuleReorderTests(_Base):
-    def test_reorder_to_position_zero(self):
-        a = MailRule.objects.create(account=self.account, name="a", position=0)
-        b = MailRule.objects.create(account=self.account, name="b", position=1)
-        c = MailRule.objects.create(account=self.account, name="c", position=2)
-        resp = self.client.post(
-            f"/api/v1/mail/rules/{c.uuid}/reorder",
-            {"position": 0},
-            format="json",
-        )
-        self.assertEqual(resp.status_code, 200, resp.data)
-        a.refresh_from_db()
-        b.refresh_from_db()
-        c.refresh_from_db()
-        self.assertEqual(c.position, 0)
-        self.assertEqual(a.position, 1)
-        self.assertEqual(b.position, 2)
+    url = "/api/v1/mail/rules/reorder"
 
-    def test_reorder_to_higher_position(self):
-        a = MailRule.objects.create(account=self.account, name="a", position=0)
-        b = MailRule.objects.create(account=self.account, name="b", position=1)
-        c = MailRule.objects.create(account=self.account, name="c", position=2)
-        resp = self.client.post(
-            f"/api/v1/mail/rules/{a.uuid}/reorder",
-            {"position": 2},
-            format="json",
-        )
-        self.assertEqual(resp.status_code, 200)
-        a.refresh_from_db()
-        b.refresh_from_db()
-        c.refresh_from_db()
-        self.assertEqual(b.position, 0)
-        self.assertEqual(c.position, 1)
-        self.assertEqual(a.position, 2)
+    def setUp(self):
+        super().setUp()
+        self.a = MailRule.objects.create(account=self.account, name="a", position=0)
+        self.b = MailRule.objects.create(account=self.account, name="b", position=1)
+        self.c = MailRule.objects.create(account=self.account, name="c", position=2)
 
-    def test_reorder_other_user_rule_404(self):
-        other = User.objects.create_user(username="oo", password="p")
-        other_acc = MailAccount.objects.create(
-            owner=other,
-            email="oo@x.com",
-            imap_host="x",
-            smtp_host="x",
-            username="oo@x.com",
-        )
-        r = MailRule.objects.create(account=other_acc, name="leak")
-        resp = self.client.post(
-            f"/api/v1/mail/rules/{r.uuid}/reorder",
-            {"position": 0},
+    def _reorder(self, *rules):
+        return self.client.post(
+            self.url,
+            {"uuids": [str(getattr(rule, "uuid", rule)) for rule in rules]},
             format="json",
         )
-        self.assertEqual(resp.status_code, 404)
+
+    def _positions(self):
+        return dict(
+            MailRule.objects.filter(account=self.account).values_list(
+                "name", "position"
+            )
+        )
+
+    def test_reorder_takes_the_order_given(self):
+        resp = self._reorder(self.c, self.a, self.b)
+        self.assertEqual(resp.status_code, 204, resp.content)
+        self.assertEqual(resp.content, b"")
+        self.assertEqual(self._positions(), {"c": 0, "a": 1, "b": 2})
+
+    def test_the_list_follows_the_new_order(self):
+        self._reorder(self.b, self.c, self.a)
+        resp = self.client.get("/api/v1/mail/rules")
+        self.assertEqual([rule["name"] for rule in resp.data], ["b", "c", "a"])
+
+    def test_leaving_a_rule_out_is_refused(self):
+        resp = self._reorder(self.c, self.a)
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("uuids", resp.data)
+        self.assertEqual(self._positions(), {"a": 0, "b": 1, "c": 2})
+
+    def test_rules_of_two_accounts_are_refused(self):
+        second = _account(self.user, "a@x.com")
+        elsewhere = MailRule.objects.create(account=second, name="elsewhere")
+
+        resp = self._reorder(self.c, self.a, self.b, elsewhere)
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("uuids", resp.data)
+        self.assertEqual(self._positions(), {"a": 0, "b": 1, "c": 2})
+
+    def test_other_users_rule_refuses_the_lot_like_an_unknown_one(self):
+        leak = MailRule.objects.create(account=self.other_account, name="leak")
+        absent = uuid.uuid4()
+
+        hidden = self._reorder(self.c, self.a, self.b, leak)
+        unknown = self._reorder(self.c, self.a, self.b, absent)
+
+        self.assertEqual(hidden.status_code, 400)
+        self.assertSameAnswer(hidden, unknown, leak.uuid, absent)
+        self.assertEqual(self._positions(), {"a": 0, "b": 1, "c": 2})
+
+    def test_other_users_rules_cannot_be_reordered(self):
+        first = MailRule.objects.create(account=self.other_account, name="first")
+        second = MailRule.objects.create(
+            account=self.other_account, name="second", position=1
+        )
+
+        resp = self._reorder(second, first)
+
+        self.assertEqual(resp.status_code, 400)
+        second.refresh_from_db()
+        self.assertEqual(second.position, 1)
 
 
 class MailRuleTestEndpointTests(_Base):
+    url = "/api/v1/mail/rules/test"
+
     def setUp(self):
         super().setUp()
         self.folder = MailFolder.objects.create(
@@ -193,91 +343,101 @@ class MailRuleTestEndpointTests(_Base):
             from_email="a@news.com",
             subject="News",
         )
-
-    def test_dry_run_with_conditions_match(self):
-        resp = self.client.post(
-            "/api/v1/mail/rules/test",
-            {
-                "message_id": str(self.msg.uuid),
-                "conditions": {"field": "from", "op": "contains", "value": "@news.com"},
-            },
-            format="json",
+        other_folder = MailFolder.objects.create(
+            account=self.other_account, name="INBOX", folder_type="inbox"
         )
-        self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertTrue(resp.data["matched"])
+        self.other_msg = MailMessage.objects.create(
+            account=self.other_account, folder=other_folder, imap_uid=1
+        )
 
-    def test_dry_run_with_conditions_no_match(self):
-        resp = self.client.post(
-            "/api/v1/mail/rules/test",
-            {
-                "message_id": str(self.msg.uuid),
-                "conditions": {
-                    "field": "from",
-                    "op": "contains",
-                    "value": "@other.com",
-                },
-            },
-            format="json",
+    def _test(self, **body):
+        return self.client.post(
+            self.url, {"message": str(self.msg.uuid), **body}, format="json"
+        )
+
+    def test_conditions_that_match(self):
+        resp = self._test(conditions=FROM_NEWS)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data, {"is_match": True})
+
+    def test_conditions_that_do_not_match(self):
+        resp = self._test(
+            conditions={"field": "from", "op": "contains", "value": "@other.com"}
         )
         self.assertEqual(resp.status_code, 200)
-        self.assertFalse(resp.data["matched"])
+        self.assertEqual(resp.data, {"is_match": False})
 
-    def test_dry_run_with_rule_id(self):
+    def test_the_conditions_of_a_rule(self):
         rule = MailRule.objects.create(
             account=self.account,
             name="r",
             conditions={"field": "subject", "op": "contains", "value": "News"},
             actions=[{"type": "mark_read"}],
         )
-        resp = self.client.post(
-            "/api/v1/mail/rules/test",
-            {
-                "message_id": str(self.msg.uuid),
-                "rule_id": str(rule.uuid),
-            },
-            format="json",
-        )
+        resp = self._test(rule=str(rule.uuid))
         self.assertEqual(resp.status_code, 200)
-        self.assertTrue(resp.data["matched"])
+        self.assertEqual(resp.data, {"is_match": True})
 
-    def test_dry_run_other_user_message_404(self):
-        other = User.objects.create_user(username="oo", password="p")
-        other_acc = MailAccount.objects.create(
-            owner=other,
-            email="oo@x.com",
-            imap_host="x",
-            smtp_host="x",
-            username="oo@x.com",
+    def test_nothing_is_applied(self):
+        rule = MailRule.objects.create(
+            account=self.account,
+            name="r",
+            conditions=FROM_NEWS,
+            actions=[{"type": "mark_read"}],
         )
-        other_folder = MailFolder.objects.create(
-            account=other_acc,
-            name="INBOX",
-            folder_type="inbox",
-        )
-        bad_msg = MailMessage.objects.create(
-            account=other_acc,
-            folder=other_folder,
-            imap_uid=1,
-        )
-        resp = self.client.post(
-            "/api/v1/mail/rules/test",
-            {
-                "message_id": str(bad_msg.uuid),
-                "conditions": {"field": "from", "op": "contains", "value": "x"},
-            },
-            format="json",
-        )
-        self.assertEqual(resp.status_code, 404)
+        self._test(rule=str(rule.uuid))
+        self.msg.refresh_from_db()
+        rule.refresh_from_db()
+        self.assertFalse(self.msg.is_read)
+        self.assertEqual(rule.match_count, 0)
+        self.assertFalse(MailRuleLog.objects.exists())
 
-    def test_dry_run_must_provide_rule_or_conditions(self):
-        resp = self.client.post(
-            "/api/v1/mail/rules/test",
-            {
-                "message_id": str(self.msg.uuid),
-            },
-            format="json",
+    def test_other_users_message_answers_like_an_unknown_one(self):
+        absent = uuid.uuid4()
+
+        hidden = self._test(message=str(self.other_msg.uuid), conditions=FROM_NEWS)
+        unknown = self._test(message=str(absent), conditions=FROM_NEWS)
+
+        self.assertEqual(hidden.status_code, 400)
+        self.assertIn("message", hidden.data)
+        self.assertSameAnswer(hidden, unknown, self.other_msg.uuid, absent)
+
+    def test_other_users_rule_answers_like_an_unknown_one(self):
+        leak = MailRule.objects.create(
+            account=self.other_account, name="leak", conditions=FROM_NEWS
         )
+        absent = uuid.uuid4()
+
+        hidden = self._test(rule=str(leak.uuid))
+        unknown = self._test(rule=str(absent))
+
+        self.assertEqual(hidden.status_code, 400)
+        self.assertIn("rule", hidden.data)
+        self.assertSameAnswer(hidden, unknown, leak.uuid, absent)
+
+    def test_a_deleted_message_answers_like_an_unknown_one(self):
+        from django.utils import timezone
+
+        MailMessage.objects.filter(pk=self.msg.pk).update(deleted_at=timezone.now())
+        resp = self._test(conditions=FROM_NEWS)
         self.assertEqual(resp.status_code, 400)
+        self.assertIn("message", resp.data)
+
+    def test_must_provide_rule_or_conditions(self):
+        resp = self._test()
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("rule", resp.data)
+
+    def test_invalid_conditions_400(self):
+        resp = self._test(conditions={"field": "BOGUS", "op": "contains", "value": "x"})
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("conditions", resp.data)
+
+    def test_a_rule_whose_stored_conditions_cannot_be_read_400(self):
+        rule = MailRule.objects.create(account=self.account, name="empty")
+        resp = self._test(rule=str(rule.uuid))
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.data, {"conditions": ["Invalid conditions payload."]})
 
 
 class MailRuleLogsEndpointTests(_Base):
@@ -289,47 +449,98 @@ class MailRuleLogsEndpointTests(_Base):
             folder_type="inbox",
         )
         self.msg = MailMessage.objects.create(
-            account=self.account,
-            folder=self.folder,
-            imap_uid=1,
+            account=self.account, folder=self.folder, imap_uid=1, subject="Hello"
         )
         self.rule = MailRule.objects.create(account=self.account, name="r")
+        self.url = f"/api/v1/mail/rules/{self.rule.uuid}/logs"
+
+    def _log(self, count=1, rule=None):
+        return MailRuleLog.objects.bulk_create(
+            [
+                MailRuleLog(
+                    rule=rule or self.rule,
+                    rule_name_snapshot="r",
+                    message=self.msg,
+                    actions_applied=[{"type": "mark_read", "ok": True}],
+                )
+                for _ in range(count)
+            ]
+        )
 
     def test_logs_empty(self):
-        resp = self.client.get(f"/api/v1/mail/rules/{self.rule.uuid}/logs")
+        resp = self.client.get(self.url)
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.data["results"], [])
-        self.assertEqual(resp.data["count"], 0)
+        self.assertEqual(resp.data, [])
+        self.assertEqual(resp["X-Has-More"], "false")
 
-    def test_logs_paginated(self):
-        from workspace.mail.models import MailRuleLog
+    def test_a_log_reads_its_rule_name_message_and_actions(self):
+        (log,) = self._log()
 
-        for _ in range(75):
-            MailRuleLog.objects.create(
-                rule=self.rule,
-                rule_name_snapshot="r",
-                message=self.msg,
-                actions_applied=[{"type": "mark_read", "ok": True}],
-            )
-        resp = self.client.get(f"/api/v1/mail/rules/{self.rule.uuid}/logs")
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.data["count"], 75)
-        self.assertEqual(len(resp.data["results"]), 50)
-        resp2 = self.client.get(f"/api/v1/mail/rules/{self.rule.uuid}/logs?page=2")
-        self.assertEqual(len(resp2.data["results"]), 25)
+        resp = self.client.get(self.url)
 
-    def test_logs_other_user_rule_404(self):
-        other = User.objects.create_user(username="oo", password="p")
-        other_acc = MailAccount.objects.create(
-            owner=other,
-            email="oo@x.com",
-            imap_host="x",
-            smtp_host="x",
-            username="oo@x.com",
+        (row,) = resp.json()
+        self.assertEqual(row["uuid"], str(log.uuid))
+        self.assertEqual(row["rule_name"], "r")
+        self.assertEqual(
+            row["message"], {"uuid": str(self.msg.uuid), "subject": "Hello"}
         )
-        r = MailRule.objects.create(account=other_acc, name="r")
-        resp = self.client.get(f"/api/v1/mail/rules/{r.uuid}/logs")
-        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(row["actions_applied"], [{"type": "mark_read", "ok": True}])
+        self.assertTrue(row["created_at"].endswith("Z"))
+
+    def test_logs_are_paged(self):
+        self._log(75)
+
+        first = self.client.get(self.url, {"count": "true"})
+        second = self.client.get(self.url, {"offset": 50})
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(len(first.data), 50)
+        self.assertEqual(first["X-Has-More"], "true")
+        self.assertEqual(first["X-Total-Count"], "75")
+        self.assertEqual(len(second.data), 25)
+        self.assertEqual(second["X-Has-More"], "false")
+        self.assertNotIn("X-Total-Count", second)
+        self.assertFalse(
+            {row["uuid"] for row in first.data} & {row["uuid"] for row in second.data}
+        )
+
+    def test_limit_past_the_maximum_400(self):
+        resp = self.client.get(self.url, {"limit": 1001})
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("limit", resp.data)
+
+    def test_only_the_logs_of_the_rule_are_listed(self):
+        elsewhere = MailRule.objects.create(account=self.account, name="elsewhere")
+        self._log(2)
+        self._log(3, rule=elsewhere)
+
+        resp = self.client.get(self.url)
+
+        self.assertEqual(len(resp.data), 2)
+
+    def test_query_count_does_not_grow_with_the_page(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self._log(1)
+        self.client.get(self.url)
+        with CaptureQueriesContext(connection) as one:
+            self.client.get(self.url)
+        self._log(4)
+        with CaptureQueriesContext(connection) as five:
+            self.client.get(self.url)
+
+        self.assertEqual(len(one), len(five))
+
+    def test_other_users_rule_answers_like_an_unknown_one(self):
+        leak = MailRule.objects.create(account=self.other_account, name="r")
+        self._log(1, rule=leak)
+
+        hidden = self.client.get(f"/api/v1/mail/rules/{leak.uuid}/logs")
+        unknown = self.client.get(f"/api/v1/mail/rules/{uuid.uuid4()}/logs")
+
+        self.assertEqual(hidden.status_code, 404)
+        self.assertSameAnswer(hidden, unknown)
 
 
 class MailRuleApplyTests(_Base):
@@ -344,10 +555,10 @@ class MailRuleApplyTests(_Base):
         self.rule = MailRule.objects.create(
             account=self.account,
             name="r",
-            conditions={"field": "from", "op": "contains", "value": "@news.com"},
+            conditions=FROM_NEWS,
             actions=[{"type": "add_label", "label_id": str(self.label.uuid)}],
         )
-        MailMessage.objects.create(
+        self.msg = MailMessage.objects.create(
             account=self.account,
             folder=self.folder,
             imap_uid=1,
@@ -355,74 +566,88 @@ class MailRuleApplyTests(_Base):
             from_email="n@news.com",
             subject="hi",
         )
-
-    def test_dry_run_ok(self):
-        resp = self.client.post(
-            f"/api/v1/mail/rules/{self.rule.uuid}/apply",
-            {"folder_id": str(self.folder.uuid), "dry_run": True},
-            format="json",
-        )
-        self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(resp.data["matched"], 1)
-        self.assertEqual(resp.data["applied"], 0)
-
-    def test_real_apply_ok(self):
-        resp = self.client.post(
-            f"/api/v1/mail/rules/{self.rule.uuid}/apply",
-            {"folder_id": str(self.folder.uuid), "dry_run": False},
-            format="json",
-        )
-        self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(resp.data["applied"], 1)
-
-    def test_missing_folder_id_400(self):
-        resp = self.client.post(
-            f"/api/v1/mail/rules/{self.rule.uuid}/apply",
-            {},
-            format="json",
-        )
-        self.assertEqual(resp.status_code, 400)
-
-    def test_other_user_rule_404(self):
-        other = User.objects.create_user(username="o2", password="p")
-        other_acc = MailAccount.objects.create(
-            owner=other,
-            email="o2@x.com",
-            imap_host="x",
-            smtp_host="x",
-            username="o2@x.com",
-        )
-        other_rule = MailRule.objects.create(
-            account=other_acc,
-            name="r",
-            conditions={"field": "from", "op": "contains", "value": "@x.com"},
-            actions=[{"type": "mark_read"}],
-        )
-        resp = self.client.post(
-            f"/api/v1/mail/rules/{other_rule.uuid}/apply",
-            {"folder_id": str(self.folder.uuid)},
-            format="json",
-        )
-        self.assertEqual(resp.status_code, 404)
-
-    def test_folder_of_other_account_404(self):
-        other = User.objects.create_user(username="o3", password="p")
-        other_acc = MailAccount.objects.create(
-            owner=other,
-            email="o3@x.com",
-            imap_host="x",
-            smtp_host="x",
-            username="o3@x.com",
-        )
-        other_folder = MailFolder.objects.create(
-            account=other_acc,
+        self.other_folder = MailFolder.objects.create(
+            account=self.other_account,
             name="INBOX",
             display_name="Inbox",
             folder_type="inbox",
         )
-        resp = self.client.post(
-            f"/api/v1/mail/rules/{self.rule.uuid}/apply",
-            {"folder_id": str(other_folder.uuid)},
-            format="json",
+        self.url = f"/api/v1/mail/rules/{self.rule.uuid}/apply"
+
+    def _apply(self, folder, url=None, **body):
+        return self.client.post(
+            url or self.url, {"folder": str(folder), **body}, format="json"
         )
-        self.assertEqual(resp.status_code, 404)
+
+    def test_dry_run_counts_without_applying(self):
+        resp = self._apply(self.folder.uuid, is_dry_run=True)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(
+            resp.data,
+            {
+                "scanned": 1,
+                "total": 1,
+                "matched": 1,
+                "applied": 0,
+                "imap_failed": 0,
+                "is_capped": False,
+            },
+        )
+        self.assertEqual(self.msg.message_labels.count(), 0)
+
+    def test_real_apply_ok(self):
+        resp = self._apply(self.folder.uuid, is_dry_run=False)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["applied"], 1)
+        self.assertEqual(self.msg.message_labels.get().label, self.label)
+
+    def test_applies_unless_asked_for_a_dry_run(self):
+        resp = self._apply(self.folder.uuid)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["applied"], 1)
+
+    def test_missing_folder_400(self):
+        resp = self.client.post(self.url, {}, format="json")
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("folder", resp.data)
+
+    def test_other_users_rule_answers_like_an_unknown_one(self):
+        other_rule = MailRule.objects.create(
+            account=self.other_account,
+            name="r",
+            conditions={"field": "from", "op": "contains", "value": "@x.com"},
+            actions=[{"type": "mark_read"}],
+        )
+
+        hidden = self._apply(
+            self.folder.uuid, url=f"/api/v1/mail/rules/{other_rule.uuid}/apply"
+        )
+        unknown = self._apply(
+            self.folder.uuid, url=f"/api/v1/mail/rules/{uuid.uuid4()}/apply"
+        )
+
+        self.assertEqual(hidden.status_code, 404)
+        self.assertSameAnswer(hidden, unknown)
+
+    def test_other_users_folder_answers_like_an_unknown_one(self):
+        absent = uuid.uuid4()
+
+        hidden = self._apply(self.other_folder.uuid)
+        unknown = self._apply(absent)
+
+        self.assertEqual(hidden.status_code, 400)
+        self.assertIn("folder", hidden.data)
+        self.assertSameAnswer(hidden, unknown, self.other_folder.uuid, absent)
+
+    def test_folder_of_another_own_account_answers_like_an_unknown_one(self):
+        second = _account(self.user, "a@x.com")
+        elsewhere = MailFolder.objects.create(
+            account=second, name="INBOX", folder_type="inbox"
+        )
+        absent = uuid.uuid4()
+
+        hidden = self._apply(elsewhere.uuid)
+        unknown = self._apply(absent)
+
+        self.assertEqual(hidden.status_code, 400)
+        self.assertSameAnswer(hidden, unknown, elsewhere.uuid, absent)

@@ -6,11 +6,16 @@ from workspace.mail.models import MailAccount, MailFolder, MailMessage
 
 User = get_user_model()
 
-URL = "/api/v1/mail/contacts/autocomplete"
+URL = "/api/v1/mail/recipients"
+
+
+def _email(suggestion):
+    """The address a suggestion writes to first."""
+    return suggestion["emails"][0]["value"]
 
 
 class AutocompleteTestMixin:
-    """Common setup for contact autocomplete tests."""
+    """Common setup for the recipient suggestion tests."""
 
     def setUp(self):
         self.user = User.objects.create_user(
@@ -105,26 +110,29 @@ class QueryValidationTests(AutocompleteTestMixin, APITestCase):
         super().setUp()
         self.client.force_authenticate(self.user)
 
-    def test_missing_query_returns_empty(self):
-        resp = self.client.get(URL)
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.json(), [])
+    def assertRefused(self, query):
+        resp = self.client.get(URL, query)
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["q"])
 
-    def test_single_char_returns_empty(self):
+    def test_missing_query_is_refused(self):
+        self.assertRefused({})
+
+    def test_single_char_is_refused(self):
         self._create_message()
-        resp = self.client.get(URL, {"q": "a"})
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.json(), [])
+        self.assertRefused({"q": "a"})
 
-    def test_empty_query_returns_empty(self):
-        resp = self.client.get(URL, {"q": ""})
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.json(), [])
+    def test_empty_query_is_refused(self):
+        self.assertRefused({"q": ""})
 
-    def test_whitespace_query_returns_empty(self):
-        resp = self.client.get(URL, {"q": "  "})
+    def test_whitespace_query_is_refused(self):
+        self.assertRefused({"q": "  "})
+
+    def test_two_characters_are_enough(self):
+        self._create_message(from_name="Al", from_email="al@example.com")
+        resp = self.client.get(URL, {"q": "al"})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.json(), [])
+        self.assertEqual([_email(c) for c in resp.json()], ["al@example.com"])
 
 
 class BasicSearchTests(AutocompleteTestMixin, APITestCase):
@@ -140,7 +148,7 @@ class BasicSearchTests(AutocompleteTestMixin, APITestCase):
         resp = self.client.get(URL, {"q": "alice"})
         data = resp.json()
         self.assertEqual(len(data), 1)
-        self.assertEqual(data[0]["email"], "alice@example.com")
+        self.assertEqual(_email(data[0]), "alice@example.com")
         self.assertEqual(data[0]["name"], "Alice")
 
     def test_match_to_address(self):
@@ -150,7 +158,7 @@ class BasicSearchTests(AutocompleteTestMixin, APITestCase):
         resp = self.client.get(URL, {"q": "bob"})
         data = resp.json()
         self.assertEqual(len(data), 1)
-        self.assertEqual(data[0]["email"], "bob@example.com")
+        self.assertEqual(_email(data[0]), "bob@example.com")
 
     def test_match_cc_address(self):
         self._create_message(
@@ -159,7 +167,7 @@ class BasicSearchTests(AutocompleteTestMixin, APITestCase):
         resp = self.client.get(URL, {"q": "carol"})
         data = resp.json()
         self.assertEqual(len(data), 1)
-        self.assertEqual(data[0]["email"], "carol@example.com")
+        self.assertEqual(_email(data[0]), "carol@example.com")
 
     def test_match_by_name(self):
         self._create_message(
@@ -169,7 +177,7 @@ class BasicSearchTests(AutocompleteTestMixin, APITestCase):
         resp = self.client.get(URL, {"q": "dupont"})
         data = resp.json()
         self.assertEqual(len(data), 1)
-        self.assertEqual(data[0]["email"], "jp@example.com")
+        self.assertEqual(_email(data[0]), "jp@example.com")
         self.assertEqual(data[0]["name"], "Jean-Pierre Dupont")
 
     def test_case_insensitive(self):
@@ -180,7 +188,7 @@ class BasicSearchTests(AutocompleteTestMixin, APITestCase):
         resp = self.client.get(URL, {"q": "alice"})
         data = resp.json()
         self.assertEqual(len(data), 1)
-        self.assertEqual(data[0]["email"], "alice@example.com")
+        self.assertEqual(_email(data[0]), "alice@example.com")
 
     def test_no_match_returns_empty(self):
         self._create_message(
@@ -196,7 +204,7 @@ class BasicSearchTests(AutocompleteTestMixin, APITestCase):
         )
         resp = self.client.get(URL, {"q": "francois"})
         self.assertEqual(
-            [(c["name"], c["email"]) for c in resp.json()],
+            [(c["name"], _email(c)) for c in resp.json()],
             [("François Dupré", "f.dupre@example.com")],
         )
 
@@ -205,12 +213,12 @@ class BasicSearchTests(AutocompleteTestMixin, APITestCase):
             to_addresses=[{"name": "Hélène Côté", "email": "hc@example.com"}],
         )
         resp = self.client.get(URL, {"q": "helene cote"})
-        self.assertEqual([c["email"] for c in resp.json()], ["hc@example.com"])
+        self.assertEqual([_email(c) for c in resp.json()], ["hc@example.com"])
 
     def test_accented_capital_matches_its_lowercase(self):
         self._create_message(from_name="Élodie", from_email="e@example.com")
         resp = self.client.get(URL, {"q": "élodie"})
-        self.assertEqual([c["email"] for c in resp.json()], ["e@example.com"])
+        self.assertEqual([_email(c) for c in resp.json()], ["e@example.com"])
 
 
 class DeduplicationTests(AutocompleteTestMixin, APITestCase):
@@ -301,9 +309,9 @@ class FrequencySortTests(AutocompleteTestMixin, APITestCase):
         resp = self.client.get(URL, {"q": "freq.com"})
         data = resp.json()
         self.assertEqual(len(data), 2)
-        self.assertEqual(data[0]["email"], "bob@freq.com")
+        self.assertEqual(_email(data[0]), "bob@freq.com")
         self.assertEqual(data[0]["count"], 3)
-        self.assertEqual(data[1]["email"], "alice@freq.com")
+        self.assertEqual(_email(data[1]), "alice@freq.com")
         self.assertEqual(data[1]["count"], 1)
 
     def test_max_15_results(self):
@@ -323,7 +331,7 @@ class AccountFilterTests(AutocompleteTestMixin, APITestCase):
         super().setUp()
         self.client.force_authenticate(self.user)
 
-    def test_filter_by_account_id(self):
+    def test_filter_by_account(self):
         self._create_message(
             imap_uid=1,
             account=self.account,
@@ -345,18 +353,38 @@ class AccountFilterTests(AutocompleteTestMixin, APITestCase):
 
         # With account filter: only one
         resp = self.client.get(
-            URL, {"q": "filter.com", "account_id": str(self.account.uuid)}
+            URL, {"q": "filter.com", "account": str(self.account.uuid)}
         )
         data = resp.json()
         self.assertEqual(len(data), 1)
-        self.assertEqual(data[0]["email"], "alice@filter.com")
+        self.assertEqual(_email(data[0]), "alice@filter.com")
 
-    def test_malformed_account_id_returns_400(self):
-        """A non-UUID account_id must be rejected with 400 - passing it
+    def test_malformed_account_returns_400(self):
+        """A non-UUID account must be rejected with 400 - passing it
         straight to Q(account__uuid=...) crashes deep in Django's UUIDField
         cleaning layer and surfaces as a bare 500."""
-        resp = self.client.get(URL, {"q": "whatever", "account_id": "not-a-uuid"})
+        resp = self.client.get(URL, {"q": "whatever", "account": "not-a-uuid"})
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("account", resp.data)
+
+    def test_other_users_account_derives_no_history_like_an_unknown_one(self):
+        import uuid
+
+        self._create_message(
+            imap_uid=1,
+            account=self.other_account,
+            folder=self.other_inbox,
+            from_name="Secret",
+            from_email="secret@hidden.com",
+        )
+        hidden = self.client.get(
+            URL, {"q": "secret", "account": str(self.other_account.uuid)}
+        )
+        unknown = self.client.get(URL, {"q": "secret", "account": str(uuid.uuid4())})
+        self.assertEqual(hidden.json(), [])
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (unknown.status_code, unknown.content)
+        )
 
     def test_other_user_messages_not_visible(self):
         """Messages from another user's account should never appear."""
@@ -403,7 +431,7 @@ class MultipleFieldMatchTests(AutocompleteTestMixin, APITestCase):
             cc_addresses=[{"name": "Cc User", "email": "cc@multi.com"}],
         )
         resp = self.client.get(URL, {"q": "multi.com"})
-        emails = {c["email"] for c in resp.json()}
+        emails = {_email(c) for c in resp.json()}
         self.assertEqual(emails, {"from@multi.com", "to@multi.com", "cc@multi.com"})
 
     def test_post_filter_excludes_non_matching_contacts(self):
@@ -416,7 +444,7 @@ class MultipleFieldMatchTests(AutocompleteTestMixin, APITestCase):
         )
         resp = self.client.get(URL, {"q": "alice"})
         data = resp.json()
-        emails = [c["email"] for c in data]
+        emails = [_email(c) for c in data]
         self.assertIn("alice@example.com", emails)
         self.assertNotIn("nobody@other.com", emails)
 
@@ -434,13 +462,40 @@ class ResponseFormatTests(AutocompleteTestMixin, APITestCase):
         resp = self.client.get(URL, {"q": "test@format"})
         data = resp.json()
         self.assertEqual(len(data), 1)
-        contact = data[0]
-        self.assertIn("name", contact)
-        self.assertIn("email", contact)
-        self.assertIn("count", contact)
-        self.assertEqual(contact["name"], "Test User")
-        self.assertEqual(contact["email"], "test@format.com")
-        self.assertIsInstance(contact["count"], int)
+        self.assertEqual(
+            data[0],
+            {
+                "type": "history",
+                "name": "Test User",
+                "emails": [{"value": "test@format.com", "type": ""}],
+                "person": None,
+                "user": None,
+                "avatar_url": None,
+                "count": 1,
+            },
+        )
+
+    def test_every_suggestion_carries_the_same_keys(self):
+        from workspace.people.services.persons import create_person
+
+        User.objects.create_user(
+            username="shape", password="x", email="shape@corp.com", first_name="Shape"
+        )
+        create_person(
+            owner=self.user,
+            display_name="Shape Person",
+            emails=[{"value": "shape@friends.org", "type": "home"}],
+        )
+        self._create_message(from_name="Shape Sender", from_email="shape@vendor.com")
+
+        data = self.client.get(URL, {"q": "shape"}).json()
+
+        self.assertEqual([d["type"] for d in data], ["person", "account", "history"])
+        for suggestion in data:
+            self.assertEqual(
+                set(suggestion),
+                {"type", "name", "emails", "person", "user", "avatar_url", "count"},
+            )
 
 
 class AddressBookTests(AutocompleteTestMixin, APITestCase):
@@ -462,10 +517,12 @@ class AddressBookTests(AutocompleteTestMixin, APITestCase):
         self._create_message(from_name="Alice History", from_email="alice@old.com")
         person = self._person("Alice Martin", ("alice@new.com", "work"))
         data = self.client.get(URL, {"q": "alice"}).json()
-        self.assertEqual([d["kind"] for d in data], ["person", "history"])
-        self.assertEqual(data[0]["uuid"], str(person.uuid))
+        self.assertEqual([d["type"] for d in data], ["person", "history"])
+        self.assertEqual(data[0]["person"], str(person.uuid))
         self.assertEqual(data[0]["name"], "Alice Martin")
-        self.assertEqual(data[1]["email"], "alice@old.com")
+        self.assertIsNone(data[0]["user"])
+        self.assertEqual(data[0]["count"], 0)
+        self.assertEqual(_email(data[1]), "alice@old.com")
 
     def test_person_offers_every_email_matching_one_first(self):
         self._person(
@@ -483,7 +540,7 @@ class AddressBookTests(AutocompleteTestMixin, APITestCase):
     def test_person_matches_a_query_typed_without_accents(self):
         person = self._person("Hélène Dupré", ("helene@acme.com", "work"))
         data = self.client.get(URL, {"q": "dupre"}).json()
-        self.assertEqual([d.get("uuid") for d in data], [str(person.uuid)])
+        self.assertEqual([d["person"] for d in data], [str(person.uuid)])
 
     def test_person_email_matching_an_accented_query_comes_first(self):
         self._person(
@@ -506,7 +563,7 @@ class AddressBookTests(AutocompleteTestMixin, APITestCase):
         self.user.groups.add(team)
         self._person("Team Alice", ("alice@team.com", "work"), group=team)
         data = self.client.get(URL, {"q": "alice"}).json()
-        self.assertEqual(data[0]["kind"], "person")
+        self.assertEqual(data[0]["type"], "person")
 
     def test_someone_elses_persons_are_hidden(self):
         self._person(
@@ -518,15 +575,15 @@ class AddressBookTests(AutocompleteTestMixin, APITestCase):
         self._create_message(from_name="Alice", from_email="Alice@New.com")
         self._person("Alice Martin", ("alice@new.com", "work"))
         data = self.client.get(URL, {"q": "alice"}).json()
-        self.assertEqual([d["kind"] for d in data], ["person"])
+        self.assertEqual([d["type"] for d in data], ["person"])
 
     def test_history_survives_account_filter(self):
         """The account filter narrows history only, never the address book."""
         self._person("Alice Martin", ("alice@new.com", "work"))
         data = self.client.get(
-            URL, {"q": "alice", "account_id": str(self.account2.uuid)}
+            URL, {"q": "alice", "account": str(self.account2.uuid)}
         ).json()
-        self.assertEqual([d["kind"] for d in data], ["person"])
+        self.assertEqual([d["type"] for d in data], ["person"])
 
 
 class DirectoryTests(AutocompleteTestMixin, APITestCase):
@@ -547,18 +604,26 @@ class DirectoryTests(AutocompleteTestMixin, APITestCase):
             data,
             [
                 {
-                    "kind": "account",
-                    "user_id": self.carol.pk,
-                    "username": "carol",
+                    "type": "account",
                     "name": "Carol Danvers",
-                    "email": "carol@corp.com",
+                    "emails": [{"value": "carol@corp.com", "type": ""}],
+                    "person": None,
+                    "user": {
+                        "id": self.carol.pk,
+                        "username": "carol",
+                        "first_name": "Carol",
+                        "last_name": "Danvers",
+                        "avatar_url": f"/api/v1/users/{self.carol.pk}/avatar",
+                    },
+                    "avatar_url": None,
+                    "count": 0,
                 }
             ],
         )
 
     def test_account_matched_on_email(self):
         data = self.client.get(URL, {"q": "corp.com"}).json()
-        self.assertEqual([d["user_id"] for d in data], [self.carol.pk])
+        self.assertEqual([d["user"]["id"] for d in data], [self.carol.pk])
 
     def test_requesting_user_and_users_without_email_are_left_out(self):
         User.objects.create_user(username="acnomail", password="x")
@@ -574,7 +639,7 @@ class DirectoryTests(AutocompleteTestMixin, APITestCase):
         )
         self._create_message(from_name="Carlos", from_email="carlos@vendor.com")
         data = self.client.get(URL, {"q": "car"}).json()
-        self.assertEqual([d["kind"] for d in data], ["person", "account", "history"])
+        self.assertEqual([d["type"] for d in data], ["person", "account", "history"])
 
     def test_account_linked_to_a_listed_person_is_dropped(self):
         from workspace.people.services.persons import create_person
@@ -586,9 +651,11 @@ class DirectoryTests(AutocompleteTestMixin, APITestCase):
             linked_user=self.carol,
         )
         data = self.client.get(URL, {"q": "carol"}).json()
-        self.assertEqual([d["kind"] for d in data], ["person"])
+        self.assertEqual([d["type"] for d in data], ["person"])
+        self.assertEqual(data[0]["user"]["id"], self.carol.pk)
+        self.assertEqual(data[0]["user"]["username"], "carol")
 
     def test_history_row_of_an_account_address_is_dropped(self):
         self._create_message(from_name="Carol", from_email="carol@corp.com")
         data = self.client.get(URL, {"q": "carol"}).json()
-        self.assertEqual([d["kind"] for d in data], ["account"])
+        self.assertEqual([d["type"] for d in data], ["account"])

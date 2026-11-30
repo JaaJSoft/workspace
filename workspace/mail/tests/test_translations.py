@@ -76,12 +76,14 @@ class MailFolderLanguageTests(TestCase):
         response = self._hide_inbox()
         self.assertEqual(response.status_code, 400)
         self.assertEqual(
-            response.json()["detail"], "Impossible de masquer un dossier spécial"
+            response.json(), {"is_hidden": ["Impossible de masquer un dossier spécial"]}
         )
 
     def test_api_refusal_defaults_to_english(self):
         response = self._hide_inbox()
-        self.assertEqual(response.json()["detail"], "Cannot hide a special folder")
+        self.assertEqual(
+            response.json(), {"is_hidden": ["Cannot hide a special folder"]}
+        )
 
 
 class MailNotificationLanguageTests(TestCase):
@@ -128,8 +130,8 @@ class MailNotificationLanguageTests(TestCase):
 
 
 class MailQueryParameterRefusalLanguageTests(TestCase):
-    """A request the mail API refuses for a missing or malformed parameter
-    answers in the reader's language, like every other refusal."""
+    """A request the mail API refuses for a malformed parameter answers in
+    the reader's language, like every other refusal."""
 
     def setUp(self):
         self.user = User.objects.create_user(username="alix", password="pass")
@@ -139,37 +141,40 @@ class MailQueryParameterRefusalLanguageTests(TestCase):
     def tearDown(self):
         cache.clear()
 
-    def assertRefusedWith(self, url, detail):
+    def assertRefusedWith(self, url, parameter, message):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 400, url)
-        self.assertEqual(response.json()["detail"], detail, url)
-
-    def test_missing_account_is_refused_in_french(self):
-        for url in (
-            "/api/v1/mail/folders",
-            "/api/v1/mail/labels",
-            "/api/v1/mail/rules",
-        ):
-            self.assertRefusedWith(url, "Le paramètre account est obligatoire.")
+        self.assertEqual(response.json(), {parameter: [message]}, url)
 
     def test_malformed_uuid_is_refused_in_french(self):
         for url, parameter in (
             ("/api/v1/mail/folders?account=nope", "account"),
+            ("/api/v1/mail/labels?account=nope", "account"),
             ("/api/v1/mail/rules?account=nope", "account"),
             ("/api/v1/mail/messages?folder=nope", "folder"),
             ("/api/v1/mail/messages?label=nope", "label"),
-            ("/api/v1/mail/contacts/autocomplete?q=ab&account_id=nope", "account_id"),
         ):
-            self.assertRefusedWith(url, f"« {parameter} » doit être un UUID valide.")
-
-    def test_missing_message_scope_is_refused_in_french(self):
+            self.assertRefusedWith(url, parameter, "Saisissez un UUID valide.")
         self.assertRefusedWith(
-            "/api/v1/mail/messages",
-            "Un paramètre folder, label ou inbox=all est obligatoire.",
+            "/api/v1/mail/recipients?q=ab&account=nope",
+            "account",
+            "Doit être un UUID valide.",
+        )
+
+    def test_malformed_filter_value_is_refused_in_french(self):
+        self.assertRefusedWith(
+            "/api/v1/mail/messages?date_after=nope",
+            "date_after",
+            "Saisissez une date valide.",
+        )
+        self.assertRefusedWith(
+            "/api/v1/mail/messages?read=nope",
+            "read",
+            "Doit être un booléen valide.",
         )
 
     def test_unknown_oauth_provider_is_refused_in_french(self):
-        response = self.client.get("/api/v1/mail/oauth2/authorize?provider=nope")
+        response = self.client.get("/mail/oauth2/authorize?provider=nope")
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.content.decode(), "Fournisseur inconnu")
 
@@ -195,4 +200,4 @@ class MailQueryParameterRefusalLanguageTests(TestCase):
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["folder"], ["Doit être un UUID valide."])
+        self.assertEqual(response.json(), {"folder": ["Doit être un UUID valide."]})

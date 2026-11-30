@@ -15,11 +15,9 @@ from rest_framework.test import APITestCase
 from workspace.ai.tests.agents import tool_context
 from workspace.mail.ai_tools import MailToolProvider, SearchEmailsParams
 from workspace.mail.models import MailAccount, MailFolder, MailMessage
+from workspace.mail.queries import message_rows
 from workspace.mail.search import search_contacts, search_mail
-from workspace.mail.serializers import (
-    MailMessageDetailSerializer,
-    MailMessageListSerializer,
-)
+from workspace.mail.serializers import MailMessageSerializer
 from workspace.mail.services.addresses import (
     derive_recipients_text,
     recipient_summary,
@@ -162,25 +160,19 @@ class MailMessageSaveDerivationTests(MailFixtureMixin, TestCase):
 class FromAddressSerializerShapeTests(MailFixtureMixin, TestCase):
     """from_address is an API contract: always a {name, email} dict."""
 
-    def _list_data(self, msg):
-        return MailMessageListSerializer(msg).data
+    def _data(self, msg):
+        row = message_rows(MailMessage.objects.filter(pk=msg.pk)).get()
+        return MailMessageSerializer(row).data
 
-    def test_list_serializer_emits_name_email_shape(self):
-        data = self._list_data(self._create_message())
-        self.assertEqual(
-            data["from_address"],
-            {"name": "Alice Wonder", "email": "alice@example.com"},
-        )
-
-    def test_detail_serializer_emits_name_email_shape(self):
-        data = MailMessageDetailSerializer(self._create_message()).data
+    def test_serializer_emits_name_email_shape(self):
+        data = self._data(self._create_message())
         self.assertEqual(
             data["from_address"],
             {"name": "Alice Wonder", "email": "alice@example.com"},
         )
 
     def test_blank_sender_keeps_the_shape(self):
-        data = self._list_data(self._create_message(from_name="", from_email=""))
+        data = self._data(self._create_message(from_name="", from_email=""))
         self.assertEqual(data["from_address"], {"name": "", "email": ""})
 
 
@@ -195,10 +187,10 @@ class SenderSearchUsesFlatColumnsTests(MailFixtureMixin, APITestCase):
     def test_message_list_search_matches_sender_name(self):
         resp = self.client.get(
             "/api/v1/mail/messages",
-            {"folder": str(self.inbox.uuid), "search": "wonder"},
+            {"folder": str(self.inbox.uuid), "q": "wonder"},
         )
         self.assertEqual(resp.status_code, 200)
-        uuids = [m["uuid"] for m in resp.data["results"]]
+        uuids = [m["uuid"] for m in resp.data]
         self.assertIn(str(self.msg.uuid), uuids)
 
     def test_search_mail_matches_sender_email(self):
@@ -212,12 +204,18 @@ class SenderSearchUsesFlatColumnsTests(MailFixtureMixin, APITestCase):
         self.assertIn(str(self.msg.uuid), out)
         self.assertIn("Alice Wonder", json.loads(out)[0]["from"])
 
-    def test_contact_autocomplete_matches_sender(self):
-        resp = self.client.get("/api/v1/mail/contacts/autocomplete", {"q": "alice"})
+    def test_recipient_suggestions_match_sender(self):
+        resp = self.client.get("/api/v1/mail/recipients", {"q": "alice"})
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(
-            [(c["name"], c["email"]) for c in resp.data],
-            [("Alice Wonder", "alice@example.com")],
+            [(c["type"], c["name"], c["emails"]) for c in resp.json()],
+            [
+                (
+                    "history",
+                    "Alice Wonder",
+                    [{"value": "alice@example.com", "type": ""}],
+                )
+            ],
         )
 
     def test_search_contacts_matches_sender(self):
@@ -242,8 +240,8 @@ class RecipientSearchUsesFlatColumnTests(MailFixtureMixin, APITestCase):
         MailMessage.objects.filter(pk=self.msg.pk).update(recipients_text="")
         self.client.force_authenticate(user=self.user)
 
-    def test_autocomplete_prefilter_reads_recipients_text(self):
-        resp = self.client.get("/api/v1/mail/contacts/autocomplete", {"q": "bob"})
+    def test_recipients_prefilter_reads_recipients_text(self):
+        resp = self.client.get("/api/v1/mail/recipients", {"q": "bob"})
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.data, [])
 

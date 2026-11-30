@@ -18,6 +18,20 @@ from workspace.mail.tests.imap_fake import BARE, FULL, fake_imap
 
 User = get_user_model()
 
+URL = "/api/v1/mail/messages/batch"
+
+
+def _move(client, messages, folder):
+    return client.post(
+        URL,
+        {
+            "action": "edit",
+            "uuids": [str(message.uuid) for message in messages],
+            "data": {"folder": str(getattr(folder, "uuid", folder))},
+        },
+        format="json",
+    )
+
 
 class BatchMoveMixin:
     def setUp(self):
@@ -60,19 +74,11 @@ class BatchMoveIMAPFailureTests(BatchMoveMixin, TestCase):
         back creates a split-brain that the next sync mishandles."""
         mock_move.side_effect = RuntimeError("IMAP MOVE timeout")
 
-        resp = self.client.post(
-            "/api/v1/mail/messages/batch-action",
-            {
-                "message_ids": [str(self.msg.uuid)],
-                "action": "move",
-                "target_folder_id": str(self.archive.uuid),
-            },
-            format="json",
-        )
+        resp = _move(self.client, [self.msg], self.archive)
 
         self.assertEqual(resp.status_code, 200)
-        # processed should not count this message - the move did not actually happen.
-        self.assertEqual(resp.data.get("processed", 0), 0)
+        # The answer leaves this message out: the move did not actually happen.
+        self.assertEqual(resp.data, [])
 
         self.msg.refresh_from_db()
         self.assertEqual(
@@ -86,20 +92,154 @@ class BatchMoveIMAPFailureTests(BatchMoveMixin, TestCase):
         """Sanity check: when move_message succeeds, the folder is updated."""
         mock_move.return_value = 900
 
+        resp = _move(self.client, [self.msg], self.archive)
+
+        self.assertEqual(resp.status_code, 200)
+        (row,) = resp.data
+        self.assertEqual(row["uuid"], str(self.msg.uuid))
+        self.assertEqual(row["folder"]["uuid"], str(self.archive.uuid))
+        self.msg.refresh_from_db()
+        self.assertEqual(self.msg.folder_id, self.archive.pk)
+
+    @patch("workspace.mail.services.imap_messages.move_message", return_value=900)
+    def test_a_message_already_in_the_folder_is_left_out(self, mock_move):
+        already = MailMessage.objects.create(
+            account=self.account, folder=self.archive, imap_uid=7
+        )
+
+        resp = _move(self.client, [already, self.msg], self.archive)
+
+        self.assertEqual([row["uuid"] for row in resp.data], [str(self.msg.uuid)])
+        mock_move.assert_called_once()
+
+    @patch("workspace.mail.services.imap_messages.set_uids_flag")
+    @patch("workspace.mail.services.imap_messages.move_message", return_value=900)
+    def test_a_move_and_a_flag_in_one_request(self, mock_move, mock_store):
         resp = self.client.post(
-            "/api/v1/mail/messages/batch-action",
+            URL,
             {
-                "message_ids": [str(self.msg.uuid)],
-                "action": "move",
-                "target_folder_id": str(self.archive.uuid),
+                "action": "edit",
+                "uuids": [str(self.msg.uuid)],
+                "data": {"folder": str(self.archive.uuid), "is_read": True},
             },
             format="json",
         )
 
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.data.get("processed", 0), 1)
+        (row,) = resp.data
+        self.assertEqual(
+            (row["folder"]["uuid"], row["is_read"]), (str(self.archive.uuid), True)
+        )
+        # The flag goes to the mailbox the message is in now.
+        _account, folder, uids, _flag, _value = mock_store.call_args.args
+        self.assertEqual((folder, uids), (self.archive, [900]))
+
+    @patch("workspace.mail.services.imap_messages.set_uids_flag")
+    @patch("workspace.mail.services.imap_messages.move_message")
+    def test_a_refused_move_still_flags_the_message(self, mock_move, mock_store):
+        mock_move.side_effect = RuntimeError("IMAP MOVE timeout")
+
+        resp = self.client.post(
+            URL,
+            {
+                "action": "edit",
+                "uuids": [str(self.msg.uuid)],
+                "data": {"folder": str(self.archive.uuid), "is_starred": True},
+            },
+            format="json",
+        )
+
+        (row,) = resp.data
+        self.assertEqual(
+            (row["folder"]["uuid"], row["is_starred"]), (str(self.inbox.uuid), True)
+        )
+
+
+class BatchAcrossAccountsTests(BatchMoveMixin, TestCase):
+    """A selection of the unified inbox, each message on its account's server."""
+
+    def setUp(self):
+        super().setUp()
+        self.second = MailAccount.objects.create(
+            owner=self.user,
+            email="second@example.com",
+            imap_host="imap.second.example",
+            smtp_host="smtp.second.example",
+            username="second@example.com",
+        )
+        self.second_inbox = MailFolder.objects.create(
+            account=self.second, name="INBOX", folder_type="inbox"
+        )
+        self.second_trash = MailFolder.objects.create(
+            account=self.second, name="Trash", folder_type="trash"
+        )
+        self.trash = MailFolder.objects.create(
+            account=self.account, name="Trash", folder_type="trash"
+        )
+        self.second_msg = MailMessage.objects.create(
+            account=self.second, folder=self.second_inbox, imap_uid=5
+        )
+
+    def _refusing(self, account):
+        def move_message(asked, message, target):
+            if asked == account:
+                raise OSError("connection refused")
+            return 900
+
+        return patch(
+            "workspace.mail.services.imap_messages.move_message",
+            side_effect=move_message,
+        )
+
+    def test_delete_answers_the_messages_of_the_server_that_took_them(self):
+        with self._refusing(self.second):
+            resp = self.client.post(
+                URL,
+                {
+                    "action": "delete",
+                    "uuids": [str(self.second_msg.uuid), str(self.msg.uuid)],
+                },
+                format="json",
+            )
+
+        self.assertEqual(resp.status_code, 200, resp.content)
+        (row,) = resp.data
+        self.assertEqual(row["uuid"], str(self.msg.uuid))
+        self.assertEqual(row["folder"]["type"], "trash")
         self.msg.refresh_from_db()
-        self.assertEqual(self.msg.folder_id, self.archive.pk)
+        self.second_msg.refresh_from_db()
+        self.assertEqual(self.msg.folder_id, self.trash.pk)
+        self.assertEqual(self.second_msg.folder_id, self.second_inbox.pk)
+
+    def test_a_move_takes_the_messages_of_the_folders_account_only(self):
+        with self._refusing(None) as move_message:
+            resp = _move(self.client, [self.msg, self.second_msg], self.archive)
+
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual([row["uuid"] for row in resp.data], [str(self.msg.uuid)])
+        move_message.assert_called_once()
+        self.second_msg.refresh_from_db()
+        self.assertEqual(self.second_msg.folder_id, self.second_inbox.pk)
+
+    def test_deleting_from_the_trash_is_for_good_and_leaves_the_message_out(self):
+        trashed = MailMessage.objects.create(
+            account=self.account, folder=self.trash, imap_uid=9
+        )
+        with (
+            self._refusing(None),
+            patch("workspace.mail.services.imap_messages.delete_message") as expunge,
+        ):
+            resp = self.client.post(
+                URL,
+                {"action": "delete", "uuids": [str(trashed.uuid), str(self.msg.uuid)]},
+                format="json",
+            )
+
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual([row["uuid"] for row in resp.data], [str(self.msg.uuid)])
+        expunge.assert_called_once()
+        trashed.refresh_from_db()
+        self.assertIsNotNone(trashed.deleted_at)
 
 
 class BatchMoveOnTheServerTests(BatchMoveMixin, TestCase):
@@ -120,15 +260,7 @@ class BatchMoveOnTheServerTests(BatchMoveMixin, TestCase):
         self.second = MailMessage.objects.create(
             account=self.account, folder=self.inbox, imap_uid=43
         )
-        return self.client.post(
-            "/api/v1/mail/messages/batch-action",
-            {
-                "message_ids": [str(self.msg.uuid), str(self.second.uuid)],
-                "action": "move",
-                "target_folder_id": str(self.archive.uuid),
-            },
-            format="json",
-        )
+        return _move(self.client, [self.msg, self.second], self.archive)
 
     def assert_both_moved(self, server):
         self.assertEqual(server.uids("INBOX"), [self.OTHER_DELETED_UID])
@@ -142,7 +274,7 @@ class BatchMoveOnTheServerTests(BatchMoveMixin, TestCase):
 
         resp = self._move_both()
 
-        self.assertEqual(resp.data["processed"], 2)
+        self.assertEqual(len(resp.data), 2)
         self.assert_both_moved(server)
         self.assertEqual(len(server.named("move")), 2)
         self.assertEqual(server.named("copy", "expunge", "uid_expunge"), [])
@@ -156,7 +288,7 @@ class BatchMoveOnTheServerTests(BatchMoveMixin, TestCase):
 
         resp = self._move_both()
 
-        self.assertEqual(resp.data["processed"], 2)
+        self.assertEqual(len(resp.data), 2)
         self.assert_both_moved(server)
         self.assertEqual(
             server.named("uid_expunge"), [("uid_expunge", [42]), ("uid_expunge", [43])]
@@ -169,14 +301,14 @@ class BatchMoveOnTheServerTests(BatchMoveMixin, TestCase):
 
         resp = self._move_both()
 
-        self.assertEqual(resp.data["processed"], 0)
+        self.assertEqual(resp.data, [])
         self.assertEqual(server.uids("INBOX"), [self.OTHER_DELETED_UID, 42, 43])
         self.assertEqual(server.uids("Archive"), [899])
         self.assertEqual(MailMessage.objects.filter(folder=self.inbox).count(), 2)
 
 
 class BatchMoveMergeTests(APITestCase):
-    """POST /api/v1/mail/messages/batch-action with a merged target."""
+    """POST /api/v1/mail/messages/batch moving into a merged target."""
 
     def setUp(self):
         self.user = User.objects.create_user(
@@ -219,17 +351,10 @@ class BatchMoveMergeTests(APITestCase):
     def test_alias_target_files_into_the_canonical(self, move):
         msg = self._message(self.inbox, 1)
 
-        resp = self.client.post(
-            "/api/v1/mail/messages/batch-action",
-            {
-                "message_ids": [str(msg.uuid)],
-                "action": "move",
-                "target_folder_id": str(self.corbeille.uuid),
-            },
-            format="json",
-        )
+        resp = _move(self.client, [msg], self.corbeille)
 
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data[0]["folder"]["uuid"], str(self.trash.uuid))
         msg.refresh_from_db()
         self.assertEqual(msg.folder_id, self.trash.pk)
 
@@ -238,16 +363,9 @@ class BatchMoveMergeTests(APITestCase):
         """The message is already in the logical folder; no IMAP round trip."""
         msg = self._message(self.corbeille, 2)
 
-        self.client.post(
-            "/api/v1/mail/messages/batch-action",
-            {
-                "message_ids": [str(msg.uuid)],
-                "action": "move",
-                "target_folder_id": str(self.trash.uuid),
-            },
-            format="json",
-        )
+        resp = _move(self.client, [msg], self.trash)
 
+        self.assertEqual(resp.data, [])
         move.assert_not_called()
         msg.refresh_from_db()
         self.assertEqual(msg.folder_id, self.corbeille.pk)
@@ -257,15 +375,7 @@ class BatchMoveForeignTargetTests(BatchMoveMixin, TestCase):
     """Another user's folder answers exactly like a folder that does not exist."""
 
     def _move_to(self, target_uuid):
-        return self.client.post(
-            "/api/v1/mail/messages/batch-action",
-            {
-                "message_ids": [str(self.msg.uuid)],
-                "action": "move",
-                "target_folder_id": str(target_uuid),
-            },
-            format="json",
-        )
+        return _move(self.client, [self.msg], target_uuid)
 
     def test_foreign_target_answers_like_an_unknown_one(self):
         other = User.objects.create_user(username="moveother", password="pass")
@@ -280,13 +390,21 @@ class BatchMoveForeignTargetTests(BatchMoveMixin, TestCase):
             account=other_account, name="Archive", folder_type="archive"
         )
 
-        hidden = self._move_to(foreign.uuid)
-        unknown = self._move_to(uuid.uuid4())
+        absent = uuid.uuid4()
 
-        self.assertEqual(hidden.status_code, status.HTTP_404_NOT_FOUND)
+        hidden = self._move_to(foreign.uuid)
+        unknown = self._move_to(absent)
+
+        self.assertEqual(hidden.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("folder", hidden.data["data"])
         self.assertEqual(
             (hidden.status_code, hidden.content),
-            (unknown.status_code, unknown.content),
+            (
+                unknown.status_code,
+                unknown.content.replace(
+                    str(absent).encode(), str(foreign.uuid).encode()
+                ),
+            ),
         )
         self.msg.refresh_from_db()
         self.assertEqual(self.msg.folder_id, self.inbox.pk)

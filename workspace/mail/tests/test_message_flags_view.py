@@ -110,19 +110,16 @@ class MessageFlagsViewTests(MessageFlagsMixin, TestCase):
         self.message.refresh_from_db()
         self.assertTrue(self.message.is_starred)
 
-    def test_reports_whether_the_server_took_the_flag(self):
+    def test_answers_the_message_as_it_now_is(self):
         with patch("workspace.mail.services.imap_messages.mark_read"):
             resp = self.client.patch(self._url(), {"is_read": True}, format="json")
-        self.assertIs(resp.data["synced"], True)
 
-        with patch(
-            "workspace.mail.services.imap_messages.mark_unread",
-            side_effect=OSError("connection reset"),
-        ):
-            resp = self.client.patch(self._url(), {"is_read": False}, format="json")
-        self.assertIs(resp.data["synced"], False)
+        self.assertEqual(resp.data["uuid"], str(self.message.uuid))
+        self.assertIs(resp.data["is_read"], True)
+        self.assertEqual(resp.data["subject"], "Invoice")
+        self.assertNotIn("synced", resp.data)
 
-    def test_one_refused_flag_of_two_reports_unsynced(self):
+    def test_one_refused_flag_of_two_still_applies_both(self):
         with (
             patch("workspace.mail.services.imap_messages.mark_read"),
             patch(
@@ -134,7 +131,31 @@ class MessageFlagsViewTests(MessageFlagsMixin, TestCase):
                 self._url(), {"is_read": True, "is_starred": True}, format="json"
             )
 
-        self.assertIs(resp.data["synced"], False)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual((resp.data["is_read"], resp.data["is_starred"]), (True, True))
+        self.message.refresh_from_db()
+        self.assertTrue(self.message.is_read)
+        self.assertTrue(self.message.is_starred)
+
+    def test_what_a_message_says_of_itself_cannot_be_written(self):
+        with patch("workspace.mail.services.imap_messages.mark_read") as mark:
+            resp = self.client.patch(
+                self._url(),
+                {"subject": "Forged", "is_draft": True, "is_answered": True},
+                format="json",
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        self.message.refresh_from_db()
+        self.assertEqual(self.message.subject, "Invoice")
+        self.assertFalse(self.message.is_draft)
+        self.assertFalse(self.message.is_answered)
+        mark.assert_not_called()
+
+    def test_a_malformed_flag_400(self):
+        resp = self.client.patch(self._url(), {"is_read": "maybe"}, format="json")
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("is_read", resp.data)
 
     def test_marking_read_recomputes_the_label_counters(self):
         label = MailLabel.objects.get(account=self.account, name="Urgent")
@@ -154,6 +175,8 @@ class MessageFlagsViewTests(MessageFlagsMixin, TestCase):
             )
 
         self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["ai_summary"], "Pay before Friday.")
+        self.assertEqual(resp.data["ai_summary_html"], "<p>Pay before Friday.</p>\n")
         self.message.refresh_from_db()
         self.assertEqual(self.message.ai_summary, "Pay before Friday.")
         mark.assert_not_called()
@@ -171,35 +194,45 @@ class MessageFlagsOnTheServerTests(MessageFlagsMixin, TestCase):
         return self.server.flags("INBOX", self.message.imap_uid)
 
     def test_the_flags_reach_the_mailbox(self):
+        state = {"highestmodseq": 7}
+        MailFolder.objects.filter(pk=self.inbox.pk).update(remote_state=state)
+
         resp = self.client.patch(
             self._url(), {"is_read": True, "is_starred": False}, format="json"
         )
 
-        self.assertIs(resp.data["synced"], True)
+        self.assertEqual(resp.status_code, 200)
         self.assertEqual(self._server_flags(), {r"\Seen"})
+        self.inbox.refresh_from_db()
+        self.assertEqual(self.inbox.remote_state, state)
 
-    def test_a_store_answered_no_reports_unsynced(self):
+    def test_a_store_answered_no_keeps_the_flag_here_only(self):
         """Issue #1740: the answer to the STORE was not read, so a flag the
-        server refused was reported as synced."""
+        server refused was taken for written there."""
+        MailFolder.objects.filter(pk=self.inbox.pk).update(
+            remote_state={"highestmodseq": 7}
+        )
         self.server.fail("add_flags")
 
         resp = self.client.patch(self._url(), {"is_read": True}, format="json")
 
         self.assertEqual(resp.status_code, 200)
-        self.assertIs(resp.data["synced"], False)
         self.assertIs(resp.data["is_read"], True)
         self.assertEqual(self._server_flags(), {r"\Flagged"})
         self.message.refresh_from_db()
         self.assertTrue(self.message.is_read)
+        # The next sync has to read the mailbox to put the flag right.
+        self.inbox.refresh_from_db()
+        self.assertIsNone(self.inbox.remote_state)
 
-    def test_one_store_of_two_answered_no_reports_unsynced(self):
+    def test_one_store_of_two_answered_no_still_applies_both(self):
         self.server.fail("remove_flags")
 
         resp = self.client.patch(
             self._url(), {"is_read": True, "is_starred": False}, format="json"
         )
 
-        self.assertIs(resp.data["synced"], False)
+        self.assertEqual(resp.status_code, 200)
         self.assertEqual(self._server_flags(), {r"\Seen", r"\Flagged"})
         self.message.refresh_from_db()
         self.assertTrue(self.message.is_read)

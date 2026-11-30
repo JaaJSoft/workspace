@@ -192,7 +192,8 @@ class AccountHostTests(APITestCase):
         with patch("socket.create_connection", network):
             response = self.client.post(f"/api/v1/mail/accounts/{account.uuid}/test")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        for protocol in ("imap", "smtp"):
-            self.assertFalse(response.data[protocol]["success"])
-            self.assertIn("private network", response.data[protocol]["error"])
+        self.assertEqual(response.data["uuid"], str(account.uuid))
+        for field in ("imap_error", "smtp_error"):
+            self.assertIn("private network", response.data[field])
+        self.assertIsNotNone(response.data["last_checked_at"])
         self.assertEqual(network.dialed, [])

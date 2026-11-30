@@ -82,10 +82,9 @@ class AlbumShareListView(AlbumContextMixin, CacheControlMixin, ListCreateAPIView
             for column, name in _TARGETS.items()
             if values.get(column) is not None
         }
-        share, _created = share_album(
+        serializer.instance = share_album(
             self.album, role=values["role"], acting_user=self.request.user, **target
         )
-        serializer.instance = share
 
 
 class _ShareOfAlbumMixin(AlbumContextMixin):

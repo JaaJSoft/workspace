@@ -161,7 +161,7 @@ dev = [
     "odfpy>=1.4.1",
     # Writes the PDF fixtures of the document extraction tests (ai, common,
     # files). Never imported by application code: Tika reads PDFs.
-    "pypdf>=7.1.1",
+    "pypdf>=7.2.0",
     # A third-party CalDAV client, driven against a live server by the calendar
     # E2E suite: the server is tested with somebody else's reading of the RFCs.
     "caldav>=3.7.0",

@@ -81,20 +81,25 @@ def _write_slots(poll, slots, known=None):
     other is a new slot.
     """
     known = known or {}
+    new, kept = [], {}
     for position, proposed in enumerate(sorted(slots, key=lambda slot: slot["start"])):
         slot = known.get(proposed.get("uuid"))
         if slot is None:
-            PollSlot.objects.create(
-                poll=poll,
-                start=proposed["start"],
-                end=proposed.get("end"),
-                position=position,
+            new.append(
+                PollSlot(
+                    poll=poll,
+                    start=proposed["start"],
+                    end=proposed.get("end"),
+                    position=position,
+                )
             )
             continue
         slot.start = proposed["start"]
         slot.end = proposed.get("end")
         slot.position = position
-        slot.save(update_fields=["start", "end", "position"])
+        kept[slot.pk] = slot
+    PollSlot.objects.bulk_create(new)
+    PollSlot.objects.bulk_update(kept.values(), ["start", "end", "position"])
 
 
 def _set_invitees(poll, actor, user_ids):
@@ -216,26 +221,33 @@ def cast_votes(
                 "uuid", flat=True
             )
         )
-        for vote in votes:
-            if vote["slot"] not in live:
-                continue
-            if user is not None:
-                PollVote.objects.update_or_create(
-                    slot_id=vote["slot"],
-                    user=user,
-                    defaults={"choice": vote["choice"]},
-                )
-            else:
-                PollVote.objects.update_or_create(
-                    slot_id=vote["slot"],
-                    user=None,
-                    voter_token=voter_token,
-                    defaults={
-                        "choice": vote["choice"],
-                        "guest_name": guest_name,
-                        "guest_email": guest_email,
-                    },
-                )
+        # The last choice named for a slot wins.
+        choices = {
+            vote["slot"]: vote["choice"] for vote in votes if vote["slot"] in live
+        }
+        if user is not None:
+            voter = {"user": user}
+            fields = {}
+        else:
+            voter = {"user": None, "voter_token": voter_token}
+            fields = {"guest_name": guest_name, "guest_email": guest_email}
+        # Under the poll lock: no other vote lands between this read and the writes.
+        cast = {
+            vote.slot_id: vote
+            for vote in PollVote.objects.filter(slot_id__in=list(choices), **voter)
+        }
+        changed, new = [], []
+        for slot_id, choice in choices.items():
+            values = {"choice": choice, **fields}
+            vote = cast.get(slot_id)
+            if vote is None:
+                new.append(PollVote(slot_id=slot_id, **voter, **values))
+            elif any(getattr(vote, name) != value for name, value in values.items()):
+                for name, value in values.items():
+                    setattr(vote, name, value)
+                changed.append(vote)
+        PollVote.objects.bulk_update(changed, ["choice", *fields])
+        PollVote.objects.bulk_create(new)
 
     creator = poll.created_by
     if user is not None and creator.id == user.id:

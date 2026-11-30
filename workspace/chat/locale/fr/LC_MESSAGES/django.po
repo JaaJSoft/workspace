@@ -44,10 +44,6 @@ msgid "Message"
 msgstr "Message"
 
 #: serializers.py
-msgid "Provide exactly one of member_ids or group_ids."
-msgstr "Indiquez soit member_ids, soit group_ids."
-
-#: serializers.py
 msgid "Status can only be set to 'active' or 'paused'."
 msgstr "Le statut ne peut être que « active » ou « paused »."
 
@@ -1180,23 +1176,6 @@ msgstr "Aucune"
 msgid "No messages yet"
 msgstr "Aucun message pour l’instant"
 
-#: views/attachments.py
-msgid "Attachment not found."
-msgstr "Pièce jointe introuvable."
-
-#: views/attachments.py views/avatar.py views/conversations.py views/goals.py
-#: views/messages.py views/pins.py views/scheduled.py views/search.py
-msgid "Not a member of this conversation."
-msgstr "Vous n’êtes pas membre de cette conversation."
-
-#: views/attachments.py
-msgid "\"folder_id\" must be a valid UUID."
-msgstr "« folder_id » doit être un UUID valide."
-
-#: views/attachments.py
-msgid "File saved."
-msgstr "Fichier enregistré."
-
 #: views/avatar.py
 msgid "Avatars are only supported for group conversations."
 msgstr "Seules les conversations de groupe peuvent avoir un avatar."
@@ -1205,14 +1184,6 @@ msgstr "Seules les conversations de groupe peuvent avoir un avatar."
 msgid "Only group admins can change the avatar."
 msgstr "Seuls les administrateurs du groupe peuvent changer l’avatar."
 
-#: views/avatar.py
-msgid "Group avatar updated successfully."
-msgstr "Avatar du groupe mis à jour."
-
-#: views/avatar.py
-msgid "Group avatar removed."
-msgstr "Avatar du groupe supprimé."
-
 #: views/bots.py
 msgid "Only bot messages can be retried."
 msgstr "Seuls les messages d’un bot peuvent être relancés."
@@ -1220,10 +1191,6 @@ msgstr "Seuls les messages d’un bot peuvent être relancés."
 #: views/bots.py
 msgid "No user message found to retry."
 msgstr "Aucun message d’utilisateur à relancer."
-
-#: views/bots.py
-msgid "No active task found."
-msgstr "Aucune tâche en cours."
 
 #: views/bots.py
 msgid "Only AI conversations support title regeneration."
@@ -1242,22 +1209,8 @@ msgid "Call is full."
 msgstr "L’appel est complet."
 
 #: views/calls.py
-msgid "to_user_id (int) and signal (object) are required."
-msgstr "to_user_id (entier) et signal (objet) sont requis."
-
-#: views/calls.py
-msgid "Target is not a member."
-msgstr "Le destinataire n’est pas membre."
-
-#: views/calls.py
 msgid "No active call."
 msgstr "Aucun appel en cours."
-
-#: views/calls.py
-msgid ""
-"lane (to_caller|to_callee), signal (object) and run_id (string) are required."
-msgstr ""
-"lane (to_caller|to_callee), signal (objet) et run_id (chaîne) sont requis."
 
 #: views/conversations.py
 msgid "Bots can only be in a direct conversation."
@@ -1268,32 +1221,8 @@ msgid "Only group admins can do this."
 msgstr "Seuls les administrateurs du groupe peuvent faire cela."
 
 #: views/conversations.py
-msgid "One or more group IDs are invalid."
-msgstr "Un ou plusieurs identifiants de groupe sont invalides."
-
-#: views/conversations.py
-msgid "One or more user IDs are invalid."
-msgstr "Un ou plusieurs identifiants d’utilisateur sont invalides."
-
-#: views/conversations.py
-msgid "You do not have access to this bot."
-msgstr "Vous n’avez pas accès à ce bot."
-
-#: views/conversations.py
-msgid "Cannot create a DM with yourself."
-msgstr "Impossible de créer une conversation privée avec vous-même."
-
-#: views/conversations.py
 msgid "Only group conversations can be renamed."
 msgstr "Seules les conversations de groupe peuvent être renommées."
-
-#: serializers.py
-msgid "No fields to update. Provide title or description."
-msgstr "Aucun champ à mettre à jour. Indiquez un titre ou une description."
-
-#: views/conversations.py
-msgid "Membership of a group-linked conversation follows its groups."
-msgstr "Les membres d’une conversation liée à des groupes sont ceux de ces groupes."
 
 #: views/conversations.py
 msgid "Can only add members to group conversations."
@@ -1310,17 +1239,8 @@ msgid "Only group conversations have admins."
 msgstr "Seules les conversations de groupe ont des administrateurs."
 
 #: views/conversations.py
-msgid "User is not an active member."
-msgstr "Cet utilisateur n’est pas un membre actif."
-
-#: views/conversations.py
 msgid "A group needs at least one admin."
 msgstr "Un groupe doit avoir au moins un administrateur."
-
-#: views/conversations.py
-msgid "Cannot remove yourself. Use leave instead."
-msgstr ""
-"Vous ne pouvez pas vous retirer vous-même. Quittez plutôt la conversation."
 
 #: views/goals.py
 msgid "This conversation has no AI bot."
@@ -1331,32 +1251,8 @@ msgid "Too many active goals in this conversation."
 msgstr "Trop d’objectifs actifs dans cette conversation."
 
 #: views/goals.py
-msgid "Goal is required."
-msgstr "L’objectif est requis."
-
-#: views/goals.py
-msgid "Agent goal not found."
-msgstr "Objectif d’agent introuvable."
-
-#: views/goals.py
 msgid "Only the person who set this goal can change it."
 msgstr "Seule la personne qui a fixé cet objectif peut le modifier."
-
-#: views/interactions.py
-msgid "option_index is required"
-msgstr "option_index est requis"
-
-#: views/interactions.py
-msgid "option_index must be an integer"
-msgstr "option_index doit être un entier"
-
-#: views/interactions.py
-msgid "option_index out of range"
-msgstr "option_index hors limites"
-
-#: views/interactions.py
-msgid "already answered"
-msgstr "déjà répondu"
 
 #: views/messages.py
 msgid "Message must have text or at least one file."
@@ -1389,17 +1285,8 @@ msgid "One or more files not found or not accessible."
 msgstr "Un ou plusieurs fichiers sont introuvables ou inaccessibles."
 
 #: views/messages.py
-msgid "Reply target message not found in this conversation."
-msgstr ""
-"Le message auquel vous répondez est introuvable dans cette conversation."
-
-#: views/messages.py
 msgid "One or more workspace file contents are unavailable."
 msgstr "Le contenu d’un ou plusieurs fichiers de Workspace est indisponible."
-
-#: views/messages.py views/pins.py
-msgid "Message not found."
-msgstr "Message introuvable."
 
 #: views/messages.py
 msgid "Only the author can edit this message."
@@ -1409,70 +1296,42 @@ msgstr "Seul l’auteur peut modifier ce message."
 msgid "Only the author can delete this message."
 msgstr "Seul l’auteur peut supprimer ce message."
 
-#: views/pins.py
-msgid "Already pinned."
-msgstr "Déjà épinglé."
-
-#: views/pins.py
-msgid "Not pinned."
-msgstr "Non épinglé."
-
-#: views/pins.py
-msgid "\"order\" must be a list of conversation UUIDs."
-msgstr "« order » doit être une liste d’UUID de conversations."
-
-#: views/pins.py
-msgid "\"order\" entries must be UUID strings."
-msgstr "Les entrées de « order » doivent être des UUID."
-
-#: views/pins.py
-msgid "Cannot pin a deleted message."
-msgstr "Impossible d’épingler un message supprimé."
-
-#: views/pins.py
-msgid "Message is not pinned."
-msgstr "Ce message n’est pas épinglé."
-
-#: views/scheduled.py
-msgid "Scheduled message not found."
-msgstr "Message programmé introuvable."
-
 #: views/scheduled.py
 msgid "Only the person who scheduled this message can change it."
 msgstr "Seule la personne qui a programmé ce message peut le modifier."
 
-#: views/search.py
-msgid "At least one search criterion is required."
-msgstr "Au moins un critère de recherche est requis."
-
-#: views/search.py
-msgid "Invalid author id."
-msgstr "Identifiant d’auteur invalide."
-
-#: views/search.py
-msgid "Invalid date_range."
-msgstr "date_range invalide."
-
-#: views/search.py
-msgid "Invalid date_from."
-msgstr "date_from invalide."
-
-#: views/search.py
-msgid "Invalid date_to."
-msgstr "date_to invalide."
-
-#: views/search.py
-msgid "Invalid media type."
-msgstr "Type de média invalide."
-
-#: views/search.py
-msgid "Invalid pagination parameters."
-msgstr "Paramètres de pagination invalides."
-
-#: views/typing.py
-msgid "Not a member."
-msgstr "Vous n’êtes pas membre."
-
 #: views/typing.py
 msgid "Only a private conversation with an AI can be cleared."
 msgstr "Seule une conversation privée avec une IA peut être vidée."
+
+#: serializers.py
+msgid "Name either members or groups, not both."
+msgstr "Indiquez des membres ou des groupes, pas les deux."
+
+#: serializers.py
+msgid "Name the members of the conversation, or groups."
+msgstr "Indiquez les membres de la conversation, ou des groupes."
+
+#: views/conversations.py
+msgid "A direct message needs someone else."
+msgstr "Un message direct demande une autre personne."
+
+#: views/conversations.py
+msgid "A notification level is set on one's own membership."
+msgstr "Le niveau de notification se règle sur sa propre appartenance."
+
+#: views/conversations.py
+msgid "Name every pinned conversation, in the order to keep."
+msgstr "Indiquez toutes les conversations épinglées, dans l’ordre à garder."
+
+#: views/conversations.py
+msgid "No reply is being written."
+msgstr "Aucune réponse n’est en cours de rédaction."
+
+#: views/messages.py
+msgid "The question has no such option."
+msgstr "La question n’a pas cette option."
+
+#: views/messages.py
+msgid "The question was already answered."
+msgstr "La question a déjà reçu une réponse."

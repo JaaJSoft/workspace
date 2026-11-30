@@ -152,7 +152,7 @@ class ThreadReadViewTests(TestCase):
         ThreadParticipant.objects.create(
             root_message=self.root, user=self.alice, unread_count=3
         )
-        self.url = reverse("chat-thread-read", kwargs={"root_uuid": self.root.uuid})
+        self.url = reverse("chat-thread-read", kwargs={"uuid": self.root.uuid})
 
     def tearDown(self):
         cache.clear()
@@ -160,8 +160,8 @@ class ThreadReadViewTests(TestCase):
     def test_reading_a_thread_clears_its_share_of_the_conversation_badge(self):
         self.client.force_login(self.alice)
         resp = self.client.post(self.url)
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json()["cleared"], 3)
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(resp.content, b"")
         self.membership.refresh_from_db()
         self.assertEqual(self.membership.unread_count, 2)
         participant = ThreadParticipant.objects.get(
@@ -170,15 +170,14 @@ class ThreadReadViewTests(TestCase):
         self.assertEqual(participant.unread_count, 0)
 
     def test_reading_the_same_thread_twice_only_clears_it_once(self):
-        # The second call finds the counter already at zero, so it must report
-        # nothing cleared and leave the conversation badge where the first
-        # call put it.
+        # The second call finds the counter already at zero, so it must leave
+        # the conversation badge where the first call put it.
         self.client.force_login(self.alice)
         first = self.client.post(self.url)
         second = self.client.post(self.url)
 
-        self.assertEqual(first.json()["cleared"], 3)
-        self.assertEqual(second.json()["cleared"], 0)
+        self.assertEqual(first.status_code, 204)
+        self.assertEqual(second.status_code, 204)
         self.membership.refresh_from_db()
         self.assertEqual(self.membership.unread_count, 2)
 
@@ -188,6 +187,35 @@ class ThreadReadViewTests(TestCase):
         self.client.post(self.url)
         self.membership.refresh_from_db()
         self.assertEqual(self.membership.unread_count, 0)
+
+    def test_a_reply_does_not_name_a_thread(self):
+        reply = Message.objects.create(
+            conversation=self.conversation,
+            author=self.alice,
+            body="reply",
+            reply_to=self.root,
+            thread_root=self.root,
+        )
+        self.client.force_login(self.alice)
+        resp = self.client.post(
+            reverse("chat-thread-read", kwargs={"uuid": reply.uuid})
+        )
+        self.assertEqual(resp.status_code, 404)
+        self.membership.refresh_from_db()
+        self.assertEqual(self.membership.unread_count, 5)
+
+    def test_a_thread_out_of_reach_answers_like_an_unknown_one(self):
+        outsider = User.objects.create_user(username="outsider", password="secret")
+        self.client.force_login(outsider)
+
+        def answer(root_uuid):
+            resp = self.client.post(
+                reverse("chat-thread-read", kwargs={"uuid": root_uuid})
+            )
+            return resp.status_code, resp.content
+
+        self.assertEqual(answer(self.root.uuid), answer(uuid.uuid4()))
+        self.assertEqual(answer(self.root.uuid)[0], 404)
 
 
 class ThreadSearchTests(TestCase):
@@ -218,13 +246,10 @@ class ThreadSearchTests(TestCase):
 
     def _search(self):
         url = reverse(
-            "chat-message-search",
-            kwargs={"conversation_id": self.conversation.uuid},
+            "chat-messages",
+            kwargs={"conversation_uuid": self.conversation.uuid},
         )
-        return {
-            r["body"]: r
-            for r in self.client.get(url, {"q": "needle"}).json()["results"]
-        }
+        return {r["body"]: r for r in self.client.get(url, {"q": "needle"}).json()}
 
     def test_a_threaded_hit_carries_its_thread_root(self):
         results = self._search()
@@ -235,6 +260,18 @@ class ThreadSearchTests(TestCase):
     def test_a_main_flow_hit_carries_no_thread_root(self):
         results = self._search()
         self.assertIsNone(results["needle in the root"]["thread_root"])
+
+    def test_the_list_narrows_to_one_thread_or_to_the_main_flow(self):
+        url = reverse(
+            "chat-messages", kwargs={"conversation_uuid": self.conversation.uuid}
+        )
+
+        def bodies(thread_root):
+            listed = self.client.get(url, {"thread_root": thread_root}).json()
+            return [message["body"] for message in listed]
+
+        self.assertEqual(bodies(str(self.root.uuid)), ["needle in a reply"])
+        self.assertEqual(bodies("none"), ["needle in the root"])
 
 
 class ThreadPanelRenderingTests(TestCase):
@@ -333,10 +370,10 @@ class MarkReadThreadInteractionTests(TestCase):
         api.force_authenticate(user=self.bob)
         payload = {"body": body}
         if reply_to is not None:
-            payload["reply_to_uuid"] = str(reply_to.uuid)
+            payload["reply_to"] = str(reply_to.uuid)
         api.post(
             reverse(
-                "chat-messages", kwargs={"conversation_id": self.conversation.uuid}
+                "chat-messages", kwargs={"conversation_uuid": self.conversation.uuid}
             ),
             payload,
             format="json",
@@ -344,9 +381,7 @@ class MarkReadThreadInteractionTests(TestCase):
 
     def _mark_conversation_read(self):
         return self.client.post(
-            reverse(
-                "chat-mark-read", kwargs={"conversation_id": self.conversation.uuid}
-            )
+            reverse("chat-conversation-read", kwargs={"uuid": self.conversation.uuid})
         )
 
     def _badge(self):
@@ -375,10 +410,10 @@ class MarkReadThreadInteractionTests(TestCase):
         self.assertEqual(self._badge(), 5)
 
         resp = self.client.post(
-            reverse("chat-thread-read", kwargs={"root_uuid": self.root.uuid})
+            reverse("chat-thread-read", kwargs={"uuid": self.root.uuid})
         )
 
-        self.assertEqual(resp.json()["cleared"], 0)
+        self.assertEqual(resp.status_code, 204)
         self.assertEqual(self._badge(), 5)
 
     def test_rejoining_a_conversation_restarts_the_thread_counters(self):
@@ -397,9 +432,9 @@ class MarkReadThreadInteractionTests(TestCase):
         api.post(
             reverse(
                 "chat-conversation-members",
-                kwargs={"conversation_id": self.conversation.uuid},
+                kwargs={"conversation_uuid": self.conversation.uuid},
             ),
-            {"user_ids": [self.alice.id]},
+            {"user": self.alice.id},
             format="json",
         )
 

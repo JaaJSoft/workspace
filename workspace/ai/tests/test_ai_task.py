@@ -115,9 +115,18 @@ class CancelledReplyTests(APITestCase):
 
     def _cancel(self):
         response = self.client.post(
-            f"/api/v1/chat/conversations/{self.conv.pk}/bot-cancel"
+            f"/api/v1/chat/conversations/{self.conv.pk}/cancel-reply"
         )
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.content, b"")
+
+    def test_cancelling_when_nothing_is_being_written_is_a_conflict(self, mock_push):
+        self._cancel()
+        response = self.client.post(
+            f"/api/v1/chat/conversations/{self.conv.pk}/cancel-reply"
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.data), ["detail"])
 
     def _bot_messages(self):
         return Message.objects.filter(conversation=self.conv, author=self.bot)

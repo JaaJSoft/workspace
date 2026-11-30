@@ -56,7 +56,7 @@ class MainFlowFilterTests(TestCase):
         api = APIClient()
         api.force_authenticate(user=self.alice)
         url = reverse(
-            "chat-messages", kwargs={"conversation_id": self.conversation.uuid}
+            "chat-messages", kwargs={"conversation_uuid": self.conversation.uuid}
         )
         return api.get(url).data
 

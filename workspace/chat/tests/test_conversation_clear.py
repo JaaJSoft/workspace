@@ -1,3 +1,4 @@
+import uuid
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -81,10 +82,10 @@ class ConversationClearLogSanitizationTests(APITestCase):
             ) as cm:
                 with self.captureOnCommitCallbacks(execute=True):
                     resp = self.client.delete(
-                        f"/api/v1/chat/conversations/{self.conv.uuid}/clear",
+                        f"/api/v1/chat/conversations/{self.conv.uuid}/messages",
                     )
 
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         self.assertEqual(len(cm.records), 1)
         formatted = cm.records[0].getMessage()
         self.assertNotIn("\n", formatted)
@@ -125,7 +126,7 @@ class ConversationClearAttachmentCacheTests(APITestCase):
         metadata memo has to be invalidated on the row's disappearance alone,
         not merely on the blob turning up missing.
         """
-        url = f"/api/v1/chat/attachments/{self.attachment.uuid}"
+        url = f"/api/v1/chat/attachments/{self.attachment.uuid}/content"
         warm = self.client.get(url)
         b"".join(warm.streaming_content)
 
@@ -135,10 +136,10 @@ class ConversationClearAttachmentCacheTests(APITestCase):
         ):
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.client.delete(
-                    f"/api/v1/chat/conversations/{self.conv.uuid}/clear",
+                    f"/api/v1/chat/conversations/{self.conv.uuid}/messages",
                 )
 
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         self.assertTrue(default_storage.exists(self.attachment.file.name))
         self.assertEqual(self.client.get(url).status_code, status.HTTP_404_NOT_FOUND)
 
@@ -165,7 +166,7 @@ class ConversationClearPermissionTests(APITestCase):
 
     def _clear(self, user, conv):
         self.client.force_authenticate(user)
-        return self.client.delete(f"/api/v1/chat/conversations/{conv.uuid}/clear")
+        return self.client.delete(f"/api/v1/chat/conversations/{conv.uuid}/messages")
 
     def test_member_cannot_clear_a_group_shared_with_another_person(self):
         conv = self._conversation(
@@ -189,8 +190,23 @@ class ConversationClearPermissionTests(APITestCase):
     def test_dm_with_a_bot_can_be_cleared(self):
         conv = self._conversation(Conversation.Kind.DM, self.alice, bot=True)
         resp = self._clear(self.alice, conv)
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(resp.content, b"")
         self.assertFalse(Message.objects.filter(conversation=conv).exists())
+
+    def test_a_conversation_the_caller_is_not_in_answers_like_an_unknown_one(self):
+        conv = self._conversation(Conversation.Kind.DM, self.alice, bot=True)
+        self.client.force_authenticate(self.bob)
+
+        def answer(conversation_uuid):
+            resp = self.client.delete(
+                f"/api/v1/chat/conversations/{conversation_uuid}/messages"
+            )
+            return resp.status_code, resp.content
+
+        self.assertEqual(answer(conv.uuid), answer(uuid.uuid4()))
+        self.assertEqual(answer(conv.uuid)[0], status.HTTP_404_NOT_FOUND)
+        self.assertTrue(Message.objects.filter(conversation=conv).exists())
 
     def test_people_who_left_do_not_count(self):
         conv = self._conversation(
@@ -200,7 +216,7 @@ class ConversationClearPermissionTests(APITestCase):
             left_at=timezone.now()
         )
         resp = self._clear(self.alice, conv)
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
 
     def test_conversation_list_flags_what_the_viewer_may_clear(self):
         bot_dm = self._conversation(Conversation.Kind.DM, self.alice, bot=True)

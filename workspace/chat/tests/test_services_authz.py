@@ -95,31 +95,34 @@ class GetActiveMembershipTests(ChatAuthzMixin, TestCase):
 
 class GetOrCreateDmTests(ChatAuthzMixin, TestCase):
     def test_creates_new_dm(self):
-        conv = get_or_create_dm(self.alice, self.bob)
+        conv, created = get_or_create_dm(self.alice, self.bob)
+        self.assertTrue(created)
         self.assertEqual(conv.kind, Conversation.Kind.DM)
         self.assertEqual(conv.members.count(), 2)
         member_users = set(conv.members.values_list("user_id", flat=True))
         self.assertEqual(member_users, {self.alice.pk, self.bob.pk})
 
     def test_returns_existing_dm(self):
-        conv1 = get_or_create_dm(self.alice, self.bob)
-        conv2 = get_or_create_dm(self.alice, self.bob)
+        conv1, _created = get_or_create_dm(self.alice, self.bob)
+        conv2, created = get_or_create_dm(self.alice, self.bob)
         self.assertEqual(conv1.pk, conv2.pk)
+        self.assertFalse(created)
 
     def test_symmetric_lookup(self):
-        conv1 = get_or_create_dm(self.alice, self.bob)
-        conv2 = get_or_create_dm(self.bob, self.alice)
+        conv1, _created = get_or_create_dm(self.alice, self.bob)
+        conv2, _created = get_or_create_dm(self.bob, self.alice)
         self.assertEqual(conv1.pk, conv2.pk)
 
     def test_reactivates_member_who_left(self):
-        conv = get_or_create_dm(self.alice, self.bob)
+        conv, _created = get_or_create_dm(self.alice, self.bob)
         ConversationMember.objects.filter(
             conversation=conv,
             user=self.alice,
         ).update(left_at=timezone.now())
 
-        conv2 = get_or_create_dm(self.alice, self.bob)
+        conv2, created = get_or_create_dm(self.alice, self.bob)
         self.assertEqual(conv.pk, conv2.pk)
+        self.assertFalse(created)
         membership = ConversationMember.objects.get(
             conversation=conv,
             user=self.alice,
@@ -128,8 +131,8 @@ class GetOrCreateDmTests(ChatAuthzMixin, TestCase):
 
     def test_different_pairs_create_different_dms(self):
         carol = User.objects.create_user(username="carol", password="pass")
-        conv1 = get_or_create_dm(self.alice, self.bob)
-        conv2 = get_or_create_dm(self.alice, carol)
+        conv1, _created = get_or_create_dm(self.alice, self.bob)
+        conv2, _created = get_or_create_dm(self.alice, carol)
         self.assertNotEqual(conv1.pk, conv2.pk)
 
 

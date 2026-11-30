@@ -1,5 +1,5 @@
+import uuid
 from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
 
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -42,36 +42,56 @@ class ConversationSearchAccentTests(ChatTestMixin, APITestCase):
 
 
 class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
-    """Tests for GET /api/v1/chat/conversations/<id>/messages/search?q=..."""
+    """The filters of GET /api/v1/chat/conversations/<uuid>/messages."""
 
     def url(self, conv_id):
-        return f"/api/v1/chat/conversations/{conv_id}/messages/search"
+        return f"/api/v1/chat/conversations/{conv_id}/messages"
 
     def test_unauthenticated_rejected(self):
         resp = self.client.get(self.url(self.group.uuid), {"q": "hello"})
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_outsider_rejected(self):
+    def test_a_conversation_the_caller_is_not_in_answers_like_an_unknown_one(self):
         self.client.force_authenticate(self.outsider)
-        resp = self.client.get(self.url(self.group.uuid), {"q": "hello"})
-        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_empty_query_returns_400(self):
+        def answer(conv_id):
+            resp = self.client.get(self.url(conv_id), {"q": "hello"})
+            return resp.status_code, resp.content
+
+        self.assertEqual(answer(self.group.uuid), answer(uuid.uuid4()))
+        self.assertEqual(answer(self.group.uuid)[0], status.HTTP_404_NOT_FOUND)
+
+    def test_an_empty_query_is_no_filter(self):
+        Message.objects.create(
+            conversation=self.group, author=self.creator, body="hello world"
+        )
         self.client.force_authenticate(self.member)
         resp = self.client.get(self.url(self.group.uuid), {"q": ""})
-        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual([m["body"] for m in resp.data], ["hello world"])
 
-    def test_missing_query_returns_400(self):
-        self.client.force_authenticate(self.member)
-        resp = self.client.get(self.url(self.group.uuid))
-        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
-
-    def test_an_impossible_date_is_a_400(self):
+    def test_an_impossible_date_is_a_400_naming_its_parameter(self):
         self.client.force_authenticate(self.creator)
-        for param in ("date_from", "date_to"):
+        for param in ("created_after", "created_before"):
             with self.subTest(param=param):
                 resp = self.client.get(self.url(self.group.uuid), {param: "2026-02-30"})
                 self.assertEqual(resp.status_code, 400)
+                self.assertEqual(list(resp.json()), [param])
+
+    def test_an_unreadable_filter_value_is_a_400_naming_it(self):
+        self.client.force_authenticate(self.creator)
+        for param, value in (
+            ("author", "someone"),
+            ("has_attachments", "maybe"),
+            ("attachment_type", "images"),
+            ("pinned", "maybe"),
+            ("thread_root", "not-a-uuid"),
+            ("ordering", "body"),
+        ):
+            with self.subTest(param=param):
+                resp = self.client.get(self.url(self.group.uuid), {param: value})
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(list(resp.data), [param])
 
     def test_member_can_search(self):
         Message.objects.create(
@@ -88,9 +108,51 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(self.member)
         resp = self.client.get(self.url(self.group.uuid), {"q": "hello"})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
-        self.assertEqual(resp.data["query"], "hello")
-        self.assertEqual(resp.data["results"][0]["body"], "hello world")
+        self.assertEqual(len(resp.data), 1)
+        self.assertEqual(resp.data[0]["body"], "hello world")
+
+    def test_a_match_is_the_message_as_the_list_shows_it(self):
+        message = Message.objects.create(
+            conversation=self.group, author=self.creator, body="hello world"
+        )
+        self.client.force_authenticate(self.member)
+        [found] = self.client.get(self.url(self.group.uuid), {"q": "hello"}).json()
+        [listed] = self.client.get(self.url(self.group.uuid)).json()
+        self.assertEqual(found, listed)
+        self.assertEqual(found["uuid"], str(message.uuid))
+        self.assertEqual(
+            found["conversation"],
+            {"uuid": str(self.group.uuid), "kind": "group", "title": "Test Group"},
+        )
+        self.assertEqual(
+            found["author"],
+            {
+                "id": self.creator.id,
+                "username": "creator",
+                "first_name": "",
+                "last_name": "",
+                "avatar_url": found["author"]["avatar_url"],
+            },
+        )
+        self.assertTrue(found["created_at"].endswith("Z"))
+
+    def test_matches_are_paged(self):
+        for index in range(3):
+            Message.objects.create(
+                conversation=self.group, author=self.creator, body=f"hello {index}"
+            )
+        self.client.force_authenticate(self.member)
+        resp = self.client.get(
+            self.url(self.group.uuid), {"q": "hello", "limit": 2, "count": "true"}
+        )
+        self.assertEqual(len(resp.data), 2)
+        self.assertEqual(resp["X-Has-More"], "true")
+        self.assertEqual(resp["X-Total-Count"], "3")
+        resp = self.client.get(
+            self.url(self.group.uuid), {"q": "hello", "limit": 2, "offset": 2}
+        )
+        self.assertEqual(len(resp.data), 1)
+        self.assertEqual(resp["X-Has-More"], "false")
 
     def test_case_insensitive_search(self):
         Message.objects.create(
@@ -102,7 +164,7 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(self.member)
         resp = self.client.get(self.url(self.group.uuid), {"q": "hello"})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
+        self.assertEqual(len(resp.data), 1)
 
     def test_deleted_messages_excluded(self):
         Message.objects.create(
@@ -120,8 +182,8 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(self.member)
         resp = self.client.get(self.url(self.group.uuid), {"q": "hello"})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
-        self.assertEqual(resp.data["results"][0]["body"], "visible hello")
+        self.assertEqual(len(resp.data), 1)
+        self.assertEqual(resp.data[0]["body"], "visible hello")
 
     def test_no_results(self):
         Message.objects.create(
@@ -133,8 +195,8 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(self.member)
         resp = self.client.get(self.url(self.group.uuid), {"q": "nonexistent"})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 0)
-        self.assertEqual(resp.data["results"], [])
+        self.assertEqual(len(resp.data), 0)
+        self.assertEqual(resp.data, [])
 
     def test_results_ordered_newest_first(self):
         # Identical bodies -> equal bm25 rank on the FTS path, so the
@@ -153,10 +215,10 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(self.member)
         resp = self.client.get(self.url(self.group.uuid), {"q": "hello"})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 2)
+        self.assertEqual(len(resp.data), 2)
         # Newest first
-        self.assertEqual(resp.data["results"][0]["uuid"], str(msg2.uuid))
-        self.assertEqual(resp.data["results"][1]["uuid"], str(msg1.uuid))
+        self.assertEqual(resp.data[0]["uuid"], str(msg2.uuid))
+        self.assertEqual(resp.data[1]["uuid"], str(msg1.uuid))
 
     def test_query_results_ranked_by_relevance_then_date(self):
         # top is created first (older) but far more relevant; a plain
@@ -177,7 +239,7 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(self.member)
         resp = self.client.get(self.url(self.group.uuid), {"q": "duckling"})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        uuids = [r["uuid"] for r in resp.data["results"]]
+        uuids = [r["uuid"] for r in resp.data]
         self.assertEqual(uuids[0], str(top.uuid))
 
     # -- Filter: author --------------------------------------
@@ -193,8 +255,24 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(self.member)
         resp = self.client.get(self.url(self.group.uuid), {"author": self.creator.id})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
-        self.assertEqual(resp.data["results"][0]["author"]["id"], self.creator.id)
+        self.assertEqual(len(resp.data), 1)
+        self.assertEqual(resp.data[0]["author"]["id"], self.creator.id)
+
+    def test_filter_by_author_named_me_or_by_username(self):
+        Message.objects.create(
+            conversation=self.group, author=self.creator, body="msg by creator"
+        )
+        mine = Message.objects.create(
+            conversation=self.group, author=self.member, body="msg by member"
+        )
+        self.client.force_authenticate(self.member)
+        for params in ({"author": "me"}, {"author_username": "MEMBER"}):
+            with self.subTest(params=params):
+                resp = self.client.get(self.url(self.group.uuid), params)
+                self.assertEqual([m["uuid"] for m in resp.data], [str(mine.uuid)])
+        resp = self.client.get(self.url(self.group.uuid), {"author_username": "nobody"})
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data, [])
 
     def test_filter_by_author_combined_with_query(self):
         Message.objects.create(
@@ -216,12 +294,12 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
             },
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
-        self.assertEqual(resp.data["results"][0]["body"], "hello from creator")
+        self.assertEqual(len(resp.data), 1)
+        self.assertEqual(resp.data[0]["body"], "hello from creator")
 
-    # -- Filter: date_range ----------------------------------
+    # -- Filter: created_after, as the page computes its shortcuts --
 
-    def test_filter_date_range_today(self):
+    def test_filter_since_today(self):
         msg_today = Message.objects.create(
             conversation=self.group,
             author=self.creator,
@@ -238,12 +316,13 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
         )
 
         self.client.force_authenticate(self.member)
-        resp = self.client.get(self.url(self.group.uuid), {"date_range": "today"})
+        today = timezone.localdate().isoformat()
+        resp = self.client.get(self.url(self.group.uuid), {"created_after": today})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
-        self.assertEqual(resp.data["results"][0]["uuid"], str(msg_today.uuid))
+        self.assertEqual(len(resp.data), 1)
+        self.assertEqual(resp.data[0]["uuid"], str(msg_today.uuid))
 
-    def test_filter_date_range_7d(self):
+    def test_filter_since_seven_days_ago(self):
         msg_recent = Message.objects.create(
             conversation=self.group,
             author=self.creator,
@@ -259,12 +338,13 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
         )
 
         self.client.force_authenticate(self.member)
-        resp = self.client.get(self.url(self.group.uuid), {"date_range": "7d"})
+        since = (timezone.localdate() - timedelta(days=7)).isoformat()
+        resp = self.client.get(self.url(self.group.uuid), {"created_after": since})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
-        self.assertEqual(resp.data["results"][0]["uuid"], str(msg_recent.uuid))
+        self.assertEqual(len(resp.data), 1)
+        self.assertEqual(resp.data[0]["uuid"], str(msg_recent.uuid))
 
-    def test_filter_date_range_30d(self):
+    def test_filter_since_thirty_days_ago(self):
         msg_recent = Message.objects.create(
             conversation=self.group,
             author=self.creator,
@@ -280,10 +360,11 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
         )
 
         self.client.force_authenticate(self.member)
-        resp = self.client.get(self.url(self.group.uuid), {"date_range": "30d"})
+        since = (timezone.localdate() - timedelta(days=30)).isoformat()
+        resp = self.client.get(self.url(self.group.uuid), {"created_after": since})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
-        self.assertEqual(resp.data["results"][0]["uuid"], str(msg_recent.uuid))
+        self.assertEqual(len(resp.data), 1)
+        self.assertEqual(resp.data[0]["uuid"], str(msg_recent.uuid))
 
     # -- Filter: custom date range ---------------------------
 
@@ -304,10 +385,10 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
 
         date_from = (timezone.now() - timedelta(days=5)).strftime("%Y-%m-%d")
         self.client.force_authenticate(self.member)
-        resp = self.client.get(self.url(self.group.uuid), {"date_from": date_from})
+        resp = self.client.get(self.url(self.group.uuid), {"created_after": date_from})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
-        self.assertEqual(resp.data["results"][0]["uuid"], str(msg_recent.uuid))
+        self.assertEqual(len(resp.data), 1)
+        self.assertEqual(resp.data[0]["uuid"], str(msg_recent.uuid))
 
     def test_filter_custom_date_to(self):
         Message.objects.create(
@@ -326,10 +407,10 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
 
         date_to = (timezone.now() - timedelta(days=5)).strftime("%Y-%m-%d")
         self.client.force_authenticate(self.member)
-        resp = self.client.get(self.url(self.group.uuid), {"date_to": date_to})
+        resp = self.client.get(self.url(self.group.uuid), {"created_before": date_to})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
-        self.assertEqual(resp.data["results"][0]["uuid"], str(msg_old.uuid))
+        self.assertEqual(len(resp.data), 1)
+        self.assertEqual(resp.data[0]["uuid"], str(msg_old.uuid))
 
     def test_filter_custom_date_range_both(self):
         msg1 = Message.objects.create(
@@ -361,15 +442,15 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
         resp = self.client.get(
             self.url(self.group.uuid),
             {
-                "date_from": date_from,
-                "date_to": date_to,
+                "created_after": date_from,
+                "created_before": date_to,
             },
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
-        self.assertEqual(resp.data["results"][0]["uuid"], str(msg2.uuid))
+        self.assertEqual(len(resp.data), 1)
+        self.assertEqual(resp.data[0]["uuid"], str(msg2.uuid))
 
-    # -- Filter: has_files / has_images ----------------------
+    # -- Filter: has_attachments / attachment_type -----------
 
     def _attach(self, msg, mime_type="application/pdf", name="file.pdf"):
         return MessageAttachment.objects.create(
@@ -380,7 +461,7 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
             size=12,
         )
 
-    def test_filter_has_files(self):
+    def test_filter_has_attachments(self):
         msg_with = Message.objects.create(
             conversation=self.group,
             author=self.creator,
@@ -394,12 +475,12 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
         self._attach(msg_with)
 
         self.client.force_authenticate(self.member)
-        resp = self.client.get(self.url(self.group.uuid), {"has_files": "true"})
+        resp = self.client.get(self.url(self.group.uuid), {"has_attachments": "true"})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
-        self.assertEqual(resp.data["results"][0]["uuid"], str(msg_with.uuid))
+        self.assertEqual(len(resp.data), 1)
+        self.assertEqual(resp.data[0]["uuid"], str(msg_with.uuid))
 
-    def test_filter_has_images(self):
+    def test_filter_attachment_type_media(self):
         msg_img = Message.objects.create(
             conversation=self.group,
             author=self.creator,
@@ -419,12 +500,35 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
         self._attach(msg_pdf, mime_type="application/pdf", name="doc.pdf")
 
         self.client.force_authenticate(self.member)
-        resp = self.client.get(self.url(self.group.uuid), {"has_images": "true"})
+        resp = self.client.get(self.url(self.group.uuid), {"attachment_type": "media"})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
-        self.assertEqual(resp.data["results"][0]["uuid"], str(msg_img.uuid))
+        self.assertEqual(len(resp.data), 1)
+        self.assertEqual(resp.data[0]["uuid"], str(msg_img.uuid))
 
-    def test_filter_has_files_no_duplicates(self):
+    def test_filter_attachment_type_image_leaves_videos_out(self):
+        with_image = Message.objects.create(
+            conversation=self.group, author=self.creator, body="has image"
+        )
+        with_video = Message.objects.create(
+            conversation=self.group, author=self.creator, body="has video"
+        )
+        self._attach(with_image, mime_type="image/png", name="photo.png")
+        self._attach(with_video, mime_type="video/mp4", name="clip.mp4")
+
+        self.client.force_authenticate(self.member)
+
+        def found(kind):
+            resp = self.client.get(self.url(self.group.uuid), {"attachment_type": kind})
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+            return {row["uuid"] for row in resp.data}
+
+        self.assertEqual(found("image"), {str(with_image.uuid)})
+        self.assertEqual(found("media"), {str(with_image.uuid), str(with_video.uuid)})
+        self.assertEqual(
+            found("image,file"), {str(with_image.uuid)}, "several kinds are OR"
+        )
+
+    def test_filter_has_attachments_no_duplicates(self):
         """A message with 2 attachments should appear once, not twice."""
         msg = Message.objects.create(
             conversation=self.group,
@@ -435,13 +539,13 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
         self._attach(msg, name="b.pdf")
 
         self.client.force_authenticate(self.member)
-        resp = self.client.get(self.url(self.group.uuid), {"has_files": "true"})
+        resp = self.client.get(self.url(self.group.uuid), {"has_attachments": "true"})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
+        self.assertEqual(len(resp.data), 1)
 
     # -- Combined filters ------------------------------------
 
-    def test_combined_author_and_has_files(self):
+    def test_combined_author_and_has_attachments(self):
         msg1 = Message.objects.create(
             conversation=self.group,
             author=self.creator,
@@ -460,14 +564,14 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
             self.url(self.group.uuid),
             {
                 "author": self.creator.id,
-                "has_files": "true",
+                "has_attachments": "true",
             },
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
-        self.assertEqual(resp.data["results"][0]["uuid"], str(msg1.uuid))
+        self.assertEqual(len(resp.data), 1)
+        self.assertEqual(resp.data[0]["uuid"], str(msg1.uuid))
 
-    def test_combined_query_and_date_range(self):
+    def test_combined_query_and_date(self):
         msg_today = Message.objects.create(
             conversation=self.group,
             author=self.creator,
@@ -487,20 +591,12 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
             self.url(self.group.uuid),
             {
                 "q": "hello",
-                "date_range": "today",
+                "created_after": timezone.localdate().isoformat(),
             },
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
-        self.assertEqual(resp.data["results"][0]["uuid"], str(msg_today.uuid))
-
-    # -- Validation ------------------------------------------
-
-    def test_no_criteria_returns_400(self):
-        """No q, no filters -> 400."""
-        self.client.force_authenticate(self.member)
-        resp = self.client.get(self.url(self.group.uuid))
-        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(len(resp.data), 1)
+        self.assertEqual(resp.data[0]["uuid"], str(msg_today.uuid))
 
     def test_filter_only_no_query_is_ok(self):
         """Filters without q should succeed."""
@@ -512,33 +608,56 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(self.member)
         resp = self.client.get(self.url(self.group.uuid), {"author": self.creator.id})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 1)
+        self.assertEqual(len(resp.data), 1)
 
 
-class SearchTodayTimezoneTests(ChatTestMixin, APITestCase):
+class SearchDateBoundsTimezoneTests(ChatTestMixin, APITestCase):
     def url(self, conv_id):
-        return f"/api/v1/chat/conversations/{conv_id}/messages/search"
+        return f"/api/v1/chat/conversations/{conv_id}/messages"
 
     def tearDown(self):
         cache.clear()
 
-    def test_today_filter_uses_user_timezone(self):
-        # 22:30 UTC on Jan 31 is still Jan 31 in Paris. At 23:45 UTC
-        # (00:45 Feb 1 in Paris) that message belongs to the user's
-        # *yesterday* and must not match date_range=today.
+    def test_a_day_starts_at_the_user_s_midnight(self):
+        # 23:30 UTC on Jan 31 is 00:30 on Feb 1 in Paris: the message is of
+        # the user's Feb 1, which a day cut in UTC would leave out.
         msg = Message.objects.create(
             conversation=self.group, author=self.member, body="boundary hello"
         )
         Message.objects.filter(pk=msg.pk).update(
-            created_at=datetime(2026, 1, 31, 22, 30, tzinfo=UTC)
+            created_at=datetime(2026, 1, 31, 23, 30, tzinfo=UTC)
         )
         set_setting(self.member, "core", "timezone", "Europe/Paris")
         self.client.force_login(self.member)
-        fixed_now = datetime(2026, 1, 31, 23, 45, tzinfo=UTC)
-        with patch("django.utils.timezone.now", return_value=fixed_now):
-            resp = self.client.get(self.url(self.group.uuid), {"date_range": "today"})
+        resp = self.client.get(
+            self.url(self.group.uuid), {"created_after": "2026-02-01"}
+        )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["count"], 0)
+        self.assertEqual([m["uuid"] for m in resp.data], [str(msg.uuid)])
+        resp = self.client.get(
+            self.url(self.group.uuid), {"created_before": "2026-01-31"}
+        )
+        self.assertEqual(resp.data, [])
+
+    def test_a_request_without_a_session_cuts_days_in_the_user_s_zone_too(self):
+        # A token request, like force_authenticate here, never goes through
+        # the middleware that activates the user's zone: it runs in UTC.
+        msg = Message.objects.create(
+            conversation=self.group, author=self.member, body="boundary hello"
+        )
+        Message.objects.filter(pk=msg.pk).update(
+            created_at=datetime(2026, 1, 31, 23, 30, tzinfo=UTC)
+        )
+        set_setting(self.member, "core", "timezone", "Europe/Paris")
+        self.client.force_authenticate(self.member)
+        resp = self.client.get(
+            self.url(self.group.uuid), {"created_after": "2026-02-01"}
+        )
+        self.assertEqual([m["uuid"] for m in resp.data], [str(msg.uuid)])
+        resp = self.client.get(
+            self.url(self.group.uuid), {"created_before": "2026-01-31"}
+        )
+        self.assertEqual(resp.data, [])
 
     def test_custom_date_bounds_use_user_timezone(self):
         # In July Paris is UTC+2: 21:30 UTC on July 5 is still July 5 there,
@@ -559,7 +678,7 @@ class SearchTodayTimezoneTests(ChatTestMixin, APITestCase):
         self.client.force_login(self.member)
         resp = self.client.get(
             self.url(self.group.uuid),
-            {"date_from": "2026-07-05", "date_to": "2026-07-05"},
+            {"created_after": "2026-07-05", "created_before": "2026-07-05"},
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual([r["uuid"] for r in resp.data["results"]], [str(kept.uuid)])
+        self.assertEqual([r["uuid"] for r in resp.data], [str(kept.uuid)])

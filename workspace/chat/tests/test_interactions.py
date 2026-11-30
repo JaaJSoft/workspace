@@ -77,22 +77,34 @@ class AnswerEndpointTests(TestCase):
         self.client.force_authenticate(self.outsider)
         resp = self.client.post(self.url, {"option_index": 0}, format="json")
         self.assertEqual(resp.status_code, 404)
+        absent = self.client.post(
+            f"/api/v1/chat/messages/{uuid.uuid4()}/answer",
+            {"option_index": 0},
+            format="json",
+        )
+        self.assertEqual(
+            (resp.status_code, resp.content), (absent.status_code, absent.content)
+        )
 
     def test_400_when_option_index_missing(self):
         resp = self.client.post(self.url, {}, format="json")
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.data), ["option_index"])
 
     def test_400_when_option_index_not_int(self):
         resp = self.client.post(self.url, {"option_index": "foo"}, format="json")
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.data), ["option_index"])
 
     def test_400_when_option_index_out_of_range(self):
         resp = self.client.post(self.url, {"option_index": 5}, format="json")
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.data), ["option_index"])
         resp = self.client.post(self.url, {"option_index": -1}, format="json")
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.data), ["option_index"])
 
-    @patch("workspace.chat.views.interactions._trigger_bot_response")
+    @patch("workspace.chat.services.bot_replies.trigger_bot_response")
     def test_201_nominal_creates_answer_and_locks(self, mock_trigger):
         resp = self.client.post(self.url, {"option_index": 0}, format="json")
         self.assertEqual(resp.status_code, 201)
@@ -106,7 +118,7 @@ class AnswerEndpointTests(TestCase):
         self.assertEqual(answer.reply_to, self.msg)
         mock_trigger.assert_called_once()
 
-    @patch("workspace.chat.views.interactions._trigger_bot_response")
+    @patch("workspace.chat.services.bot_replies.trigger_bot_response")
     def test_409_when_already_answered_by_other(self, mock_trigger):
         self.client.post(self.url, {"option_index": 0}, format="json")
         bob = User.objects.create_user(
@@ -119,7 +131,7 @@ class AnswerEndpointTests(TestCase):
         resp = self.client.post(self.url, {"option_index": 1}, format="json")
         self.assertEqual(resp.status_code, 409)
 
-    @patch("workspace.chat.views.interactions._trigger_bot_response")
+    @patch("workspace.chat.services.bot_replies.trigger_bot_response")
     def test_200_idempotent_when_same_user_same_choice(self, mock_trigger):
         first = self.client.post(self.url, {"option_index": 0}, format="json")
         self.assertEqual(first.status_code, 201)
@@ -127,7 +139,7 @@ class AnswerEndpointTests(TestCase):
         self.assertEqual(second.status_code, 200)
         mock_trigger.assert_called_once()
 
-    @patch("workspace.chat.views.interactions._trigger_bot_response")
+    @patch("workspace.chat.services.bot_replies.trigger_bot_response")
     def test_409_when_same_user_different_choice(self, mock_trigger):
         self.client.post(self.url, {"option_index": 0}, format="json")
         resp = self.client.post(self.url, {"option_index": 1}, format="json")
@@ -166,7 +178,7 @@ class AnswerEndpointRaceTests(TransactionTestCase):
         ConversationMember.objects.create(conversation=self.conv, user=self.bot)
         self.msg, self.interaction = _make_question(self.bot, self.conv)
 
-    @patch("workspace.chat.views.interactions._trigger_bot_response")
+    @patch("workspace.chat.services.bot_replies.trigger_bot_response")
     def test_concurrent_clicks_one_wins(self, mock_trigger):
         url = f"/api/v1/chat/messages/{self.msg.uuid}/answer"
         results = []

@@ -2,10 +2,11 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
-from django.db.models import OuterRef, Prefetch, Subquery, prefetch_related_objects
+from django.db.models import OuterRef, Prefetch, Subquery
 from django.db.models.functions import Lower
 from django.http import Http404, HttpResponse, HttpResponseForbidden
 from django.shortcuts import render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext, ngettext, pgettext_lazy
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -18,9 +19,10 @@ from workspace.chat.models import (
     PinnedConversation,
     PinnedMessage,
 )
-from workspace.chat.serializers import ConversationListSerializer
+from workspace.chat.serializers import ConversationSerializer
 from workspace.chat.services.avatar import avatar_initial_for
 from workspace.chat.services.calls import system_call_label
+from workspace.chat.services.conversation_rows import conversation_row
 from workspace.chat.services.conversations import (
     active_members_queryset,
     display_name_for,
@@ -122,7 +124,7 @@ def _build_conversation_context(user, conversation_uuids=None, *, embed_members=
     if conversation_uuids is not None:
         conversations = conversations.filter(uuid__in=conversation_uuids)
     if embed_members:
-        conversations = conversations.prefetch_related(
+        conversations = conversations.select_related("created_by").prefetch_related(
             Prefetch("members", queryset=active_members_queryset()),
         )
     conversations = conversations.prefetch_related("groups").order_by("-updated_at")
@@ -159,6 +161,8 @@ def _build_conversation_context(user, conversation_uuids=None, *, embed_members=
     now = timezone.now()
     for c in conv_list:
         c._last_message = last_msgs.get(c._last_msg_id)
+        # Under the name the API serializer reads it by.
+        c.last_message = c._last_message
         c.unread_count = unread_map.get(str(c.uuid), 0)
 
         # Pin data
@@ -194,7 +198,7 @@ def _build_conversation_context(user, conversation_uuids=None, *, embed_members=
 def chat_view(request, conversation_uuid=None):
     """Main chat page with server-rendered conversation list."""
     conv_list = _build_conversation_context(request.user, embed_members=True)
-    serializer = ConversationListSerializer(
+    serializer = ConversationSerializer(
         conv_list, many=True, context={"request": request}
     )
 
@@ -242,18 +246,8 @@ def chat_room_view(request, conversation_uuid):
     if not membership:
         return HttpResponseForbidden()
 
-    # Reach the conversation through the authorized membership so authorization
-    # and data retrieval stay tied together, then prefetch active members so the
-    # serializer populates members/member_count/is_bot_conversation without N+1.
-    conversation = membership.conversation
-    prefetch_related_objects(
-        [conversation],
-        Prefetch("members", queryset=active_members_queryset()),
-        "groups",
-    )
-
-    conversation_data = ConversationListSerializer(
-        conversation, context={"request": request}
+    conversation_data = ConversationSerializer(
+        conversation_row(request.user, conversation_uuid), context={"request": request}
     ).data
 
     return render(
@@ -691,7 +685,7 @@ def view_attachment(request, attachment_uuid):
 
     viewer = ViewerClass(item)
     viewer._user_can_edit = False
-    viewer._content_url = f"/api/v1/chat/attachments/{attachment.uuid}"
+    viewer._content_url = reverse("chat-attachment-content", args=[attachment.uuid])
     html = viewer.render(request)
 
     return HttpResponse(render_viewer_panel(html, request))
@@ -731,6 +725,6 @@ def attachment_previews(request):
         rendered[target] = render_file_preview(
             request,
             AttachmentItem(attachment),
-            content_url=f"/api/v1/chat/attachments/{attachment.uuid}",
+            content_url=reverse("chat-attachment-content", args=[attachment.uuid]),
         )
     return previews_response(rendered)

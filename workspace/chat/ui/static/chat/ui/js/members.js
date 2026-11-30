@@ -33,13 +33,18 @@ window.chatMembersMixin = function chatMembersMixin() {
       return (this.activeConversation?.members || []).filter(m => m.role === 'admin').length;
     },
 
-    _applyConversationDetail(updated) {
-      this.activeConversation.members = updated.members;
-      this.activeConversation.my_role = updated.my_role;
-      const conv = this.conversations.find(c => c.uuid === this.activeConversation.uuid);
-      if (conv) {
-        conv.members = updated.members;
-        conv.my_role = updated.my_role;
+    // A membership the server answered: it takes its place among the
+    // members of the open conversation and of its row in the list.
+    _applyMember(member) {
+      const listed = this.conversations.find(c => c.uuid === this.activeConversation.uuid);
+      for (const conv of [this.activeConversation, listed]) {
+        if (!conv) continue;
+        const others = (conv.members || []).filter(m => m.user.id !== member.user.id);
+        const at = (conv.members || []).findIndex(m => m.user.id === member.user.id);
+        conv.members = at === -1
+          ? [...others, member]
+          : [...conv.members.slice(0, at), member, ...conv.members.slice(at + 1)];
+        if (member.user.id === this.currentUserId) conv.my_role = member.role;
       }
     },
 
@@ -53,7 +58,7 @@ window.chatMembersMixin = function chatMembersMixin() {
           body: JSON.stringify({ role }),
         });
         if (resp.ok) {
-          this._applyConversationDetail(await resp.json());
+          this._applyMember(await resp.json());
         }
       } catch (e) {
         console.error('Failed to change member role', e);
@@ -145,7 +150,7 @@ window.chatMembersMixin = function chatMembersMixin() {
       if (!ok) return;
 
       try {
-        const resp = await fetch(`/api/v1/chat/conversations/${this.activeConversation.uuid}/clear`, {
+        const resp = await fetch(`/api/v1/chat/conversations/${this.activeConversation.uuid}/messages`, {
           method: 'DELETE',
           headers: { 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
@@ -179,12 +184,16 @@ window.chatMembersMixin = function chatMembersMixin() {
       if (!ok) return;
 
       try {
-        const resp = await fetch(`/api/v1/chat/conversations/${this.activeConversation.uuid}`, {
-          method: 'DELETE',
-          headers: { 'X-CSRFToken': getCSRFToken() },
-          credentials: 'same-origin',
-        });
-        if (resp.ok || resp.status === 204) {
+        // Leaving is taking oneself off the members.
+        const resp = await fetch(
+          `/api/v1/chat/conversations/${this.activeConversation.uuid}/members/${this.currentUserId}`,
+          {
+            method: 'DELETE',
+            headers: { 'X-CSRFToken': getCSRFToken() },
+            credentials: 'same-origin',
+          },
+        );
+        if (resp.ok) {
           this.conversations = this.conversations.filter(c => c.uuid !== this.activeConversation.uuid);
           // Cleared first so closing saves no draft for a conversation left for good.
           this.activeConversation = null;
@@ -280,21 +289,29 @@ window.chatMembersMixin = function chatMembersMixin() {
     async confirmAddMembers() {
       if (!this.addMemberSelected.length || !this.activeConversation) return;
       this.addMemberSaving = true;
-      try {
-        const resp = await fetch(`/api/v1/chat/conversations/${this.activeConversation.uuid}/members`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-          credentials: 'same-origin',
-          body: JSON.stringify({ user_ids: this.addMemberSelected.map(u => u.id) }),
-        });
-        if (resp.ok) {
-          this._applyConversationDetail(await resp.json());
-          this.$refs.addMemberDialog.close();
-          this.refreshConversationList();
+      // One request per person: each answers the membership it made.
+      const url = `/api/v1/chat/conversations/${this.activeConversation.uuid}/members`;
+      const refused = [];
+      for (const user of this.addMemberSelected) {
+        try {
+          const resp = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
+            credentials: 'same-origin',
+            body: JSON.stringify({ user: user.id }),
+          });
+          if (resp.ok) this._applyMember(await resp.json());
+          else refused.push(user);
+        } catch (e) {
+          console.error('Failed to add a member', e);
+          refused.push(user);
         }
-      } catch (e) {
-        console.error('Failed to add members', e);
       }
+      // Whoever could not be added stays selected, to be tried again.
+      this.addMemberSelected = refused;
+      if (refused.length === 0) this.$refs.addMemberDialog.close();
+      else window.AppAlert.error(gettext('Some people could not be added'));
+      this.refreshConversationList();
       this.addMemberSaving = false;
     },
 
@@ -320,7 +337,7 @@ window.chatMembersMixin = function chatMembersMixin() {
           headers: { 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
         });
-        if (resp.ok || resp.status === 204) {
+        if (resp.ok) {
           this.activeConversation.members = this.activeConversation.members.filter(m => m.user.id !== userId);
           const conv = this.conversations.find(c => c.uuid === this.activeConversation.uuid);
           if (conv) conv.members = this.activeConversation.members;
@@ -371,7 +388,7 @@ window.chatMembersMixin = function chatMembersMixin() {
 
       const data = this._cropper.getData(true);
       const formData = new FormData();
-      formData.append('image', this._cropFile);
+      formData.append('file', this._cropFile);
       formData.append('crop_x', data.x);
       formData.append('crop_y', data.y);
       formData.append('crop_w', data.width);
@@ -379,7 +396,7 @@ window.chatMembersMixin = function chatMembersMixin() {
 
       try {
         const resp = await fetch(`/api/v1/chat/conversations/${this.activeConversation.uuid}/avatar`, {
-          method: 'POST',
+          method: 'PUT',
           headers: { 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
           body: formData,
@@ -433,7 +450,7 @@ window.chatMembersMixin = function chatMembersMixin() {
           headers: { 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
         });
-        if (resp.ok || resp.status === 200) {
+        if (resp.ok) {
           this.activeConversation.has_avatar = false;
           this.activeConversation._avatar_bust = null;
           const conv = this.conversations.find(c => c.uuid === this.activeConversation.uuid);

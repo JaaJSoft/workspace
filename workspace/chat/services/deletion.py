@@ -183,3 +183,18 @@ def purge_deleted_message_backlog(
     )
 
     transaction.on_commit(lambda: [delete_attachment_blob(name) for name in blob_names])
+
+
+def clear_conversation(conversation_id):
+    """Hard-delete every message of the conversation, for everyone in it."""
+    messages = Message.objects.filter(conversation_id=conversation_id)
+    # Snapshot the attachments before the delete: their blobs and cached
+    # metadata are cleared AFTER the DB transaction commits, or a rollback
+    # would leave live rows pointing at missing files.
+    attachments = list(MessageAttachment.objects.filter(message__in=messages))
+    with transaction.atomic():
+        messages.delete()
+        ConversationMember.objects.filter(
+            conversation_id=conversation_id, left_at__isnull=True
+        ).update(unread_count=0)
+        transaction.on_commit(lambda: discard_attachment_files(attachments))

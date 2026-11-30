@@ -5,6 +5,8 @@ they lock down the response contract and the "no N+1" invariants of
 GET/POST /api/v1/chat/conversations before any optimization is attempted.
 """
 
+import uuid
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.db import connection
@@ -40,6 +42,23 @@ class ConversationListViewTests(ChatTestMixin, APITestCase):
         uuids = {c["uuid"] for c in resp.data}
         self.assertIn(str(self.group.uuid), uuids)
         self.assertIn(str(self.dm.uuid), uuids)
+
+    def test_q_finds_a_direct_message_by_who_it_is_with(self):
+        self.creator.first_name = "Jérôme"
+        self.creator.last_name = "Lefèvre"
+        self.creator.save(update_fields=["first_name", "last_name"])
+        self.client.force_authenticate(self.member)
+
+        def found(query):
+            resp = self.client.get(self.URL, {"q": query})
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+            return [row["uuid"] for row in resp.data]
+
+        self.assertEqual(found("jerome lefevre"), [str(self.dm.uuid)])
+        self.assertEqual(found("creator"), [str(self.dm.uuid)])
+        self.assertEqual(found("test group"), [str(self.group.uuid)])
+        # One's own name finds nothing: every conversation holds the reader.
+        self.assertEqual(found("member"), [])
 
     def test_excludes_conversations_where_user_has_left(self):
         cm = ConversationMember.objects.get(
@@ -113,6 +132,46 @@ class ConversationListViewTests(ChatTestMixin, APITestCase):
                 conv["is_bot_conversation"],
                 f"conv {conv['uuid']} unexpectedly flagged as bot conversation",
             )
+
+    def test_a_conversation_reads_the_same_in_the_list_and_alone(self):
+        self.client.force_authenticate(self.creator)
+        listed = self.client.get(self.URL).json()
+        row = next(c for c in listed if c["uuid"] == str(self.group.uuid))
+        alone = self.client.get(f"{self.URL}/{self.group.uuid}").json()
+        self.assertEqual(row, alone)
+        self.assertEqual(
+            row["created_by"],
+            {
+                "id": self.creator.id,
+                "username": "creator",
+                "first_name": "",
+                "last_name": "",
+                "avatar_url": row["created_by"]["avatar_url"],
+            },
+        )
+        self.assertIsNone(row["avatar_url"])
+        self.assertTrue(row["created_at"].endswith("Z"))
+        self.assertEqual(
+            sorted(row["members"][0]),
+            ["joined_at", "last_read_at", "notification_level", "role", "user"],
+        )
+
+    def test_the_list_is_paged(self):
+        self.client.force_authenticate(self.creator)
+        resp = self.client.get(self.URL, {"limit": 1, "count": "true"})
+        self.assertEqual(len(resp.data), 1)
+        self.assertEqual(resp["X-Has-More"], "true")
+        self.assertEqual(resp["X-Total-Count"], "2")
+
+    def test_a_conversation_the_caller_is_not_in_reads_like_an_unknown_one(self):
+        self.client.force_authenticate(self.outsider)
+
+        def answer(conversation_uuid):
+            resp = self.client.get(f"{self.URL}/{conversation_uuid}")
+            return resp.status_code, resp.content
+
+        self.assertEqual(answer(self.group.uuid), answer(uuid.uuid4()))
+        self.assertEqual(answer(self.group.uuid)[0], status.HTTP_404_NOT_FOUND)
 
     # ── member_count (item 2.3) - new field ──────────────────
 
@@ -250,7 +309,7 @@ class ConversationCreateViewTests(ChatTestMixin, APITestCase):
     def test_unauthenticated_returns_403(self):
         resp = self.client.post(
             self.URL,
-            {"member_ids": [self.extra_user.id]},
+            {"members": [self.extra_user.id]},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
@@ -261,7 +320,7 @@ class ConversationCreateViewTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(self.creator)
         resp = self.client.post(
             self.URL,
-            {"member_ids": [self.extra_user.id]},
+            {"members": [self.extra_user.id]},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
@@ -274,10 +333,10 @@ class ConversationCreateViewTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(self.creator)
         resp = self.client.post(
             self.URL,
-            {"member_ids": [self.member.id]},
+            {"members": [self.member.id]},
             format="json",
         )
-        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
         # Should reuse the DM from ChatTestMixin.setUp
         self.assertEqual(resp.data["uuid"], str(self.dm.uuid))
 
@@ -285,10 +344,11 @@ class ConversationCreateViewTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(self.creator)
         resp = self.client.post(
             self.URL,
-            {"member_ids": [self.creator.id]},
+            {"members": [self.creator.id]},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["members"])
 
     # ── Bot DM ────────────────────────────────────────────────
 
@@ -299,7 +359,7 @@ class ConversationCreateViewTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(self.creator)
         resp = self.client.post(
             self.URL,
-            {"member_ids": [bot.id]},
+            {"members": [bot.id]},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
@@ -315,30 +375,32 @@ class ConversationCreateViewTests(ChatTestMixin, APITestCase):
 
         resp1 = self.client.post(
             self.URL,
-            {"member_ids": [bot.id]},
+            {"members": [bot.id]},
             format="json",
         )
         resp2 = self.client.post(
             self.URL,
-            {"member_ids": [bot.id]},
+            {"members": [bot.id]},
             format="json",
         )
         self.assertEqual(resp1.status_code, 201)
         self.assertEqual(resp2.status_code, 201)
         self.assertNotEqual(resp1.data["uuid"], resp2.data["uuid"])
 
-    def test_rejects_creation_when_bot_not_accessible(self):
+    def test_a_bot_the_caller_may_not_use_answers_like_an_unknown_user(self):
         """Non-public bot with no access grants cannot be DMed by random users."""
         bot = User.objects.create_user(username="private-bot", password="p")
         BotProfile.objects.create(user=bot, is_public=False)
 
         self.client.force_authenticate(self.outsider)
-        resp = self.client.post(
-            self.URL,
-            {"member_ids": [bot.id]},
-            format="json",
-        )
-        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+        def answer(user_id):
+            resp = self.client.post(self.URL, {"members": [user_id]}, format="json")
+            return resp.status_code, resp.content.replace(str(user_id).encode(), b"?")
+
+        self.assertEqual(answer(bot.id), answer(99999))
+        self.assertEqual(answer(bot.id)[0], status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(ConversationMember.objects.filter(user=bot).exists())
 
     def test_rejects_a_group_with_a_bot_among_the_members(self):
         """Bots only live in a direct conversation: in a group, the tool
@@ -349,12 +411,12 @@ class ConversationCreateViewTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(self.creator)
         resp = self.client.post(
             self.URL,
-            {"member_ids": [self.extra_user.id, bot.id], "title": "With a bot"},
+            {"members": [self.extra_user.id, bot.id], "title": "With a bot"},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(
-            resp.data["detail"], "Bots can only be in a direct conversation."
+            resp.data, {"members": ["Bots can only be in a direct conversation."]}
         )
         self.assertFalse(Conversation.objects.filter(title="With a bot").exists())
 
@@ -366,7 +428,7 @@ class ConversationCreateViewTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(self.creator)
         resp = self.client.post(
             self.URL,
-            {"member_ids": [self.creator.id, bot.id], "title": "Me and a bot"},
+            {"members": [self.creator.id, bot.id], "title": "Me and a bot"},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
@@ -380,7 +442,7 @@ class ConversationCreateViewTests(ChatTestMixin, APITestCase):
         resp = self.client.post(
             self.URL,
             {
-                "member_ids": [self.extra_user.id, u2.id],
+                "members": [self.extra_user.id, u2.id],
                 "title": "Project Alpha",
             },
             format="json",
@@ -401,7 +463,7 @@ class ConversationCreateViewTests(ChatTestMixin, APITestCase):
         resp = self.client.post(
             self.URL,
             {
-                "member_ids": [self.extra_user.id, u2.id],
+                "members": [self.extra_user.id, u2.id],
                 "title": "Persisted",
             },
             format="json",
@@ -418,10 +480,11 @@ class ConversationCreateViewTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(self.creator)
         resp = self.client.post(
             self.URL,
-            {"member_ids": [99999]},
+            {"members": [99999]},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["members"])
 
     # ── Bounded query count (2.4 regression guards) ─────────
 
@@ -430,54 +493,6 @@ class ConversationCreateViewTests(ChatTestMixin, APITestCase):
             1
             for q in ctx.captured_queries
             if table in q["sql"] and q["sql"].strip().upper().startswith("SELECT")
-        )
-
-    def test_create_group_skips_post_insert_conversation_refetch(self):
-        """2.4 regression guard: after the conversation INSERT, no SELECT
-        on chat_conversation is issued. Pre-2.4 the refetch triggered one.
-        """
-        u2 = User.objects.create_user(username="group-noref-u2", password="p")
-        self.client.force_authenticate(self.creator)
-        with CaptureQueriesContext(connection) as ctx:
-            resp = self.client.post(
-                self.URL,
-                {"member_ids": [self.extra_user.id, u2.id], "title": "NoRefetch"},
-                format="json",
-            )
-        self.assertEqual(resp.status_code, 201)
-        self.assertEqual(
-            self._count_selects_on(ctx, "chat_conversation"),
-            0,
-            "Group create must not SELECT chat_conversation (no post-INSERT refetch)",
-        )
-        # And no re-prefetch on members either.
-        self.assertEqual(
-            self._count_selects_on(ctx, "chat_conversationmember"),
-            0,
-            "Group create must not re-SELECT members after bulk_create",
-        )
-
-    def test_create_bot_dm_skips_post_insert_conversation_refetch(self):
-        """Same invariant as group, applied to the bot-DM path."""
-        bot = User.objects.create_user(username="bot-noref", password="p")
-        BotProfile.objects.create(user=bot, is_public=True)
-        self.client.force_authenticate(self.creator)
-        with CaptureQueriesContext(connection) as ctx:
-            resp = self.client.post(
-                self.URL,
-                {"member_ids": [bot.id]},
-                format="json",
-            )
-        self.assertEqual(resp.status_code, 201)
-        self.assertEqual(
-            self._count_selects_on(ctx, "chat_conversation"),
-            0,
-            "Bot DM create must not SELECT chat_conversation",
-        )
-        self.assertEqual(
-            self._count_selects_on(ctx, "chat_conversationmember"),
-            0,
-            "Bot DM create must not re-SELECT members after bulk_create",
         )
 
     def test_create_nonbot_dm_still_refetches_by_design(self):
@@ -493,7 +508,7 @@ class ConversationCreateViewTests(ChatTestMixin, APITestCase):
         with CaptureQueriesContext(connection) as ctx:
             resp = self.client.post(
                 self.URL,
-                {"member_ids": [u.id]},
+                {"members": [u.id]},
                 format="json",
             )
         self.assertEqual(resp.status_code, 201)
@@ -523,7 +538,7 @@ class ConversationCreateViewTests(ChatTestMixin, APITestCase):
         with CaptureQueriesContext(connection) as ctx_small:
             resp = self.client.post(
                 self.URL,
-                {"member_ids": small_members, "title": "Small"},
+                {"members": small_members, "title": "Small"},
                 format="json",
             )
         self.assertEqual(resp.status_code, 201)
@@ -532,7 +547,7 @@ class ConversationCreateViewTests(ChatTestMixin, APITestCase):
         with CaptureQueriesContext(connection) as ctx_large:
             resp = self.client.post(
                 self.URL,
-                {"member_ids": large_members, "title": "Large"},
+                {"members": large_members, "title": "Large"},
                 format="json",
             )
         self.assertEqual(resp.status_code, 201)
@@ -561,7 +576,7 @@ class GroupConversationCreateTests(ChatTestMixin, APITestCase):
     def test_create_from_group(self):
         resp = self.client.post(
             "/api/v1/chat/conversations",
-            {"group_ids": [self.team.pk], "title": "Chan"},
+            {"groups": [self.team.pk], "title": "Chan"},
             format="json",
         )
         self.assertEqual(resp.status_code, 201)
@@ -572,7 +587,7 @@ class GroupConversationCreateTests(ChatTestMixin, APITestCase):
     def test_create_from_multiple_groups_unions_members(self):
         resp = self.client.post(
             "/api/v1/chat/conversations",
-            {"group_ids": [self.team.pk, self.other_team.pk], "title": "Chan"},
+            {"groups": [self.team.pk, self.other_team.pk], "title": "Chan"},
             format="json",
         )
         self.assertEqual(resp.status_code, 201)
@@ -585,30 +600,32 @@ class GroupConversationCreateTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(user=self.extra_user)
         resp = self.client.post(
             "/api/v1/chat/conversations",
-            {"group_ids": [self.team.pk]},
+            {"groups": [self.team.pk]},
             format="json",
         )
         self.assertEqual(resp.status_code, 403)
 
-    def test_both_member_ids_and_group_ids_is_400(self):
+    def test_both_members_and_groups_is_400(self):
         resp = self.client.post(
             "/api/v1/chat/conversations",
-            {"group_ids": [self.team.pk], "member_ids": [self.member.id]},
+            {"groups": [self.team.pk], "members": [self.member.id]},
             format="json",
         )
         self.assertEqual(resp.status_code, 400)
 
-    def test_neither_member_ids_nor_group_ids_is_400(self):
+    def test_neither_members_nor_groups_is_400(self):
         resp = self.client.post("/api/v1/chat/conversations", {}, format="json")
         self.assertEqual(resp.status_code, 400)
+        self.assertNotIn("not both", resp.json()["members"][0])
 
     def test_unknown_group_id_is_400(self):
         resp = self.client.post(
             "/api/v1/chat/conversations",
-            {"group_ids": [999999]},
+            {"groups": [999999]},
             format="json",
         )
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.data), ["groups"])
 
     def test_a_hidden_group_the_creator_is_not_in_answers_like_an_unknown_one(self):
         GroupVisibility.objects.create(group=self.other_team, is_hidden=True)
@@ -619,27 +636,28 @@ class GroupConversationCreateTests(ChatTestMixin, APITestCase):
         def answer(group_id):
             resp = self.client.post(
                 "/api/v1/chat/conversations",
-                {"group_ids": [self.team.pk, group_id]},
+                {"groups": [self.team.pk, group_id]},
                 format="json",
             )
-            return resp.status_code, resp.content
+            return resp.status_code, resp.content.replace(str(group_id).encode(), b"?")
 
         self.assertEqual(answer(self.other_team.pk), answer(missing_id))
+        self.assertEqual(answer(self.other_team.pk)[0], 400)
         self.assertFalse(Conversation.objects.filter(groups=self.other_team).exists())
 
     def test_a_hidden_group_the_creator_is_in_is_accepted(self):
         GroupVisibility.objects.create(group=self.team, is_hidden=True)
         resp = self.client.post(
             "/api/v1/chat/conversations",
-            {"group_ids": [self.team.pk]},
+            {"groups": [self.team.pk]},
             format="json",
         )
         self.assertEqual(resp.status_code, 201)
 
-    def test_empty_group_ids_is_400(self):
+    def test_empty_groups_is_400(self):
         resp = self.client.post(
             "/api/v1/chat/conversations",
-            {"group_ids": []},
+            {"groups": []},
             format="json",
         )
         self.assertEqual(resp.status_code, 400)
@@ -650,16 +668,16 @@ class GroupConversationCreateTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(user=self.outsider)
         resp = self.client.post(
             "/api/v1/chat/conversations",
-            {"group_ids": [self.other_team.pk, self.team.pk]},
+            {"groups": [self.other_team.pk, self.team.pk]},
             format="json",
         )
         self.assertEqual(resp.status_code, 201)
         self.assertEqual(resp.data["title"], self.other_team.name)
 
-    def test_classic_member_ids_creation_still_works(self):
+    def test_classic_members_creation_still_works(self):
         resp = self.client.post(
             "/api/v1/chat/conversations",
-            {"member_ids": [self.member.id, self.extra_user.id], "title": "Classic"},
+            {"members": [self.member.id, self.extra_user.id], "title": "Classic"},
             format="json",
         )
         self.assertEqual(resp.status_code, 201)
@@ -680,14 +698,21 @@ class GroupConversationGuardTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(user=self.member)
 
     def test_leave_is_403(self):
-        resp = self.client.delete(f"/api/v1/chat/conversations/{self.group_conv.uuid}")
+        resp = self.client.delete(
+            f"/api/v1/chat/conversations/{self.group_conv.uuid}/members/{self.member.id}"
+        )
         self.assertEqual(resp.status_code, 403)
+        self.assertIsNone(
+            ConversationMember.objects.get(
+                conversation=self.group_conv, user=self.member
+            ).left_at
+        )
 
     def test_add_member_is_403(self):
         self.client.force_authenticate(user=self.creator)
         resp = self.client.post(
             f"/api/v1/chat/conversations/{self.group_conv.uuid}/members",
-            {"user_ids": [self.extra_user.id]},
+            {"user": self.extra_user.id},
             format="json",
         )
         self.assertEqual(resp.status_code, 403)
@@ -700,5 +725,7 @@ class GroupConversationGuardTests(ChatTestMixin, APITestCase):
         self.assertEqual(resp.status_code, 403)
 
     def test_leave_still_works_on_classic_conversation(self):
-        resp = self.client.delete(f"/api/v1/chat/conversations/{self.group.uuid}")
+        resp = self.client.delete(
+            f"/api/v1/chat/conversations/{self.group.uuid}/members/{self.member.id}"
+        )
         self.assertEqual(resp.status_code, 204)

@@ -79,7 +79,7 @@ window.chatBotMixin = function chatBotMixin() {
           },
           credentials: 'same-origin',
           body: JSON.stringify({
-            member_ids: [bot.id],
+            members: [bot.id],
           }),
         });
         if (!resp.ok) throw new Error('Failed to create conversation');
@@ -116,7 +116,7 @@ window.chatBotMixin = function chatBotMixin() {
       const payload = { goal: draft.goal.trim() };
       if (draft.title.trim()) payload.title = draft.title.trim();
       const firstCheck = this.localInputToIso(draft.first_check_at);
-      if (firstCheck) payload.first_check_at = firstCheck;
+      if (firstCheck) payload.next_check_at = firstCheck;
       const deadline = this.localInputToIso(draft.deadline);
       if (deadline) payload.deadline = deadline;
       return payload;
@@ -197,7 +197,7 @@ window.chatBotMixin = function chatBotMixin() {
       this.botTyping = true;
       this.clearBotStep();
       try {
-        const res = await fetch(`/api/v1/chat/conversations/${convId}/messages/${errorMsgUuid}/retry`, {
+        const res = await fetch(`/api/v1/chat/messages/${errorMsgUuid}/retry`, {
           method: 'POST',
           headers: { 'X-CSRFToken': getCSRFToken() },
         });
@@ -215,7 +215,7 @@ window.chatBotMixin = function chatBotMixin() {
       this.botTyping = false;
       this.clearBotStep();
       try {
-        await fetch(`/api/v1/chat/conversations/${convId}/bot-cancel`, {
+        await fetch(`/api/v1/chat/conversations/${convId}/cancel-reply`, {
           method: 'POST',
           headers: { 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
@@ -408,7 +408,7 @@ window.chatBotMixin = function chatBotMixin() {
     async _patchGoal(goal, payload) {
       try {
         const resp = await fetch(
-          `/api/v1/chat/conversations/${this.activeConversation.uuid}/goals/${goal.uuid}`,
+          `/api/v1/chat/goals/${goal.uuid}`,
           {
             method: 'PATCH',
             headers: {
@@ -446,7 +446,7 @@ window.chatBotMixin = function chatBotMixin() {
       if (!ok) return;
       try {
         const resp = await fetch(
-          `/api/v1/chat/conversations/${this.activeConversation.uuid}/goals/${goal.uuid}`,
+          `/api/v1/chat/goals/${goal.uuid}`,
           {
             method: 'DELETE',
             headers: { 'X-CSRFToken': getCSRFToken() },
@@ -526,7 +526,7 @@ window.chatBotMixin = function chatBotMixin() {
       if (prompt === null || prompt.trim() === sched.prompt) return;
       try {
         const resp = await fetch(
-          `/api/v1/chat/conversations/${this.activeConversation.uuid}/schedules/${sched.uuid}`,
+          `/api/v1/chat/schedules/${sched.uuid}`,
           {
             method: 'PATCH',
             headers: {
@@ -559,7 +559,7 @@ window.chatBotMixin = function chatBotMixin() {
       if (!ok) return;
       try {
         const resp = await fetch(
-          `/api/v1/chat/conversations/${this.activeConversation.uuid}/schedules/${sched.uuid}`,
+          `/api/v1/chat/schedules/${sched.uuid}`,
           {
             method: 'DELETE',
             headers: { 'X-CSRFToken': getCSRFToken() },

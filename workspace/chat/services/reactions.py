@@ -54,3 +54,39 @@ def _compute_quick_reactions(user) -> list:
 
 def invalidate_quick_reactions(user_id) -> None:
     invalidate_tags(_user_tag(user_id))
+
+
+def set_reaction(message, user, emoji):
+    """*user* reacts to *message* with *emoji*. Idempotent."""
+    from .notifications import notify_conversation_members
+
+    _reaction, created = Reaction.objects.get_or_create(
+        message=message, user=user, emoji=emoji
+    )
+    if created:
+        notify_conversation_members(message.conversation, exclude_user=user)
+        invalidate_quick_reactions(user.id)
+
+
+def remove_reaction(message, user, emoji):
+    """*user* takes their *emoji* off *message*. Idempotent."""
+    from .notifications import push_conversation_event
+
+    deleted, _rows = Reaction.objects.filter(
+        message=message, user=user, emoji=emoji
+    ).delete()
+    if not deleted:
+        return
+    push_conversation_event(
+        message.conversation,
+        {
+            "type": "reaction",
+            "conversation_id": str(message.conversation_id),
+            "message_id": str(message.uuid),
+            "emoji": emoji,
+            "user": {"id": user.id, "username": user.username},
+            "action": "removed",
+        },
+        exclude_user=user,
+    )
+    invalidate_quick_reactions(user.id)

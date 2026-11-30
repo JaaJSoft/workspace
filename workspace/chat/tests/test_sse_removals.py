@@ -7,6 +7,7 @@ stream's database poll to find, so the view queues them as discrete events.
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
+from django.urls import reverse
 from rest_framework.test import APIClient
 
 from workspace.chat.models import (
@@ -46,12 +47,14 @@ class RemovalEventsTests(TestCase):
     def _remove_reaction(self):
         Reaction.objects.create(message=self.message, user=self.alice, emoji="👍")
         with self.captureOnCommitCallbacks(execute=True):
-            response = self.client.post(
-                f"/api/v1/chat/messages/{self.message.uuid}/reactions",
-                {"emoji": "👍"},
-                format="json",
+            response = self.client.delete(
+                reverse(
+                    "chat-message-reaction",
+                    kwargs={"uuid": self.message.uuid, "emoji": "👍"},
+                )
             )
-        self.assertEqual(response.json()["action"], "removed")
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(Reaction.objects.filter(message=self.message).exists())
 
     def _unpin(self):
         PinnedMessage.objects.create(

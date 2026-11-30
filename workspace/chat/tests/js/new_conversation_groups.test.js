@@ -63,5 +63,5 @@ test('one group of the user is enough to send the others with it', async () => {
   assert.equal(app.hasOwnGroupSelected(), true);
   await app.createConversation();
 
-  assert.deepEqual(sent, [{ group_ids: [SALES.id, DESIGN.id] }]);
+  assert.deepEqual(sent, [{ groups: [SALES.id, DESIGN.id] }]);
 });

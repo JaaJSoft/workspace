@@ -191,7 +191,7 @@ class MessagePaginationTests(PlaywrightTestCase):
         reader has gone up the conversation by then: that scroll took them
         back down."""
         held = []
-        self.page.route("**/pinned-messages", lambda route: held.append(route))
+        self.page.route("**/messages?pinned=true*", lambda route: held.append(route))
         self._open_conversation()
         flow = self.page.locator("#messages-container")
         expect(flow.get_by_text(f"pagination message {SEEDED:03d}")).to_be_visible()

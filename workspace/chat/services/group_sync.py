@@ -5,6 +5,7 @@ from django.utils.translation import gettext
 from rest_framework.exceptions import PermissionDenied
 
 from .conversations import ensure_group_admin, lock_conversation
+from .pins import forget_pins
 from .threads import mark_conversation_threads_read
 
 
@@ -73,6 +74,7 @@ def resync_conversation_members(conversation):
         m.role = ConversationMember.Role.MEMBER
     if to_deactivate:
         ConversationMember.objects.bulk_update(to_deactivate, ["left_at", "role"])
+        forget_pins(conversation.pk, [m.user_id for m in to_deactivate])
 
     # Unconditional: a conversation everyone left had nobody to promote, so the
     # first member back must become its admin.

@@ -1,4 +1,6 @@
 from django.db import DEFAULT_DB_ALIAS, transaction
+from django.db.models import CharField, Q, Value
+from django.db.models.functions import Concat
 from django.utils import timezone
 from django.utils.translation import gettext
 
@@ -57,6 +59,29 @@ def dm_partners(user, conversation_ids):
         .select_related("user")
     )
     return {m.conversation_id: m.user for m in partners}
+
+
+def members_named(query, reader):
+    """The active memberships of the people other than *reader* whose
+    username or full name holds *query*, case and accents aside.
+
+    How a direct message is found: it has no title, only who it is with.
+    """
+    from ..models import ConversationMember
+
+    return (
+        ConversationMember.objects.filter(left_at__isnull=True)
+        .exclude(user=reader)
+        .annotate(
+            full_name=Concat(
+                "user__first_name",
+                Value(" "),
+                "user__last_name",
+                output_field=CharField(),
+            )
+        )
+        .filter(Q(user__username__ficontains=query) | Q(full_name__ficontains=query))
+    )
 
 
 def default_group_title(users):
@@ -211,11 +236,13 @@ def end_membership(membership):
     than leaving it with nobody able to manage it.
     """
     from ..models import ConversationMember
+    from .pins import forget_pins
 
     lock_conversation(membership.conversation_id)
     membership.left_at = timezone.now()
     membership.role = ConversationMember.Role.MEMBER
     membership.save(update_fields=["left_at", "role"])
+    forget_pins(membership.conversation_id, [membership.user_id])
     ensure_group_admin(membership.conversation_id)
 
 
@@ -349,7 +376,7 @@ def can_clear_conversation(user, conversation_id):
 
 @transaction.atomic
 def get_or_create_dm(user, other_user):
-    """Get or create a DM conversation between two users.
+    """The DM conversation between two users: ``(conversation, created)``.
 
     Deduplicates by finding an existing DM with exactly these two active members.
     If a member had left, reactivates them.
@@ -377,7 +404,7 @@ def get_or_create_dm(user, other_user):
             user_id__in=user_ids,
             left_at__isnull=False,
         ).update(left_at=None)
-        return existing
+        return existing, False
 
     conversation = Conversation.objects.create(
         kind=Conversation.Kind.DM,
@@ -389,7 +416,7 @@ def get_or_create_dm(user, other_user):
             ConversationMember(conversation=conversation, user=other_user),
         ]
     )
-    return conversation
+    return conversation, True
 
 
 def get_unread_counts(user):
@@ -409,3 +436,47 @@ def get_unread_counts(user):
         total += count
 
     return {"total": total, "conversations": conversations}
+
+
+@transaction.atomic
+def start_conversation(user, others, title=""):
+    """Start a conversation between *user* and *others*: ``(conversation, created)``.
+
+    One other person is a direct message, found again when the two already
+    have one; a bot always gets a new one. Several make a group *user* is the
+    admin of.
+    """
+    from ..models import Conversation, ConversationMember
+
+    if len(others) == 1:
+        [other] = others
+        if not hasattr(other, "bot_profile"):
+            return get_or_create_dm(user, other)
+        conversation = Conversation.objects.create(
+            kind=Conversation.Kind.DM, created_by=user
+        )
+        ConversationMember.objects.bulk_create(
+            [
+                ConversationMember(conversation=conversation, user=user),
+                ConversationMember(conversation=conversation, user=other),
+            ]
+        )
+        return conversation, True
+
+    members = [user, *(other for other in others if other.id != user.id)]
+    conversation = Conversation.objects.create(
+        kind=Conversation.Kind.GROUP,
+        title=title or default_group_title(members),
+        created_by=user,
+    )
+    ConversationMember.objects.bulk_create(
+        ConversationMember(
+            conversation=conversation,
+            user=member,
+            role=ConversationMember.Role.ADMIN
+            if member.id == user.id
+            else ConversationMember.Role.MEMBER,
+        )
+        for member in members
+    )
+    return conversation, True

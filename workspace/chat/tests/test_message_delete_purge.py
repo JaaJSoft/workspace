@@ -61,10 +61,7 @@ class MessageDeletePurgeTests(APITestCase):
 
     def url(self, message=None):
         message = message or self.message
-        return (
-            f"/api/v1/chat/conversations/{self.conversation.uuid}"
-            f"/messages/{message.uuid}"
-        )
+        return f"/api/v1/chat/messages/{message.uuid}"
 
     def _attach(self, name="voice.webm", content=b"webm-bytes"):
         return MessageAttachment.objects.create(
@@ -104,13 +101,20 @@ class MessageDeletePurgeTests(APITestCase):
         attachment = self._attach()
         # Warm the 60s metadata memo so the purge has to invalidate it, not
         # merely outlive it.
-        warm = self.client.get(f"/api/v1/chat/attachments/{attachment.uuid}")
+        content_url = f"/api/v1/chat/attachments/{attachment.uuid}/content"
+        warm = self.client.get(content_url)
         b"".join(warm.streaming_content)
 
         self._delete()
 
-        response = self.client.get(f"/api/v1/chat/attachments/{attachment.uuid}")
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        for url in (
+            content_url,
+            f"/api/v1/chat/attachments/{attachment.uuid}/download",
+            f"/api/v1/chat/attachments/{attachment.uuid}",
+        ):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_delete_removes_reactions(self):
         Reaction.objects.create(message=self.message, user=self.member, emoji="👍")
@@ -198,7 +202,8 @@ class MessageDeletePurgeTests(APITestCase):
         download view reads has to be invalidated on its own account.
         """
         attachment = self._attach()
-        warm = self.client.get(f"/api/v1/chat/attachments/{attachment.uuid}")
+        content_url = f"/api/v1/chat/attachments/{attachment.uuid}/content"
+        warm = self.client.get(content_url)
         b"".join(warm.streaming_content)
 
         with patch(
@@ -208,7 +213,7 @@ class MessageDeletePurgeTests(APITestCase):
             self._delete()
 
         self.assertTrue(default_storage.exists(attachment.file.name))
-        response = self.client.get(f"/api/v1/chat/attachments/{attachment.uuid}")
+        response = self.client.get(content_url)
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_delete_blanks_the_message_content(self):

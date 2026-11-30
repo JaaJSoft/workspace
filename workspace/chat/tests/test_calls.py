@@ -271,19 +271,32 @@ class CleanupTests(TestCase):
         session.refresh_from_db()
         self.assertEqual(session.state, CallSession.State.ACTIVE)
 
-    def test_serialize_call_state(self):
+    def test_call_state(self):
         session, _, _ = calls.start_or_join_call(self.a, self.conv.uuid)
-        state = calls.serialize_call_state(session)
-        self.assertTrue(state["active"])
-        self.assertEqual(state["session_id"], str(session.uuid))
-        self.assertEqual(state["started_at"], session.started_at.isoformat())
+        state = calls.call_state(session)
+        self.assertTrue(state["is_active"])
+        self.assertEqual(state["uuid"], session.uuid)
+        self.assertEqual(state["started_by"], self.a)
+        self.assertEqual(state["started_at"], session.started_at)
+        self.assertEqual(state["media_kind"], session.media_kind)
         self.assertEqual(len(state["participants"]), 1)
-        self.assertEqual(state["participants"][0]["user_id"], self.a.id)
+        self.assertEqual(state["participants"][0]["user"], self.a)
         self.assertEqual(state["participants"][0]["media_state"], {"audio": True})
+
+    def test_call_state_without_a_call_carries_the_same_keys(self):
+        session, _, _ = calls.start_or_join_call(self.a, self.conv.uuid)
+        absent = calls.call_state(None)
+        self.assertEqual(sorted(absent), sorted(calls.call_state(session)))
+        self.assertFalse(absent["is_active"])
+        self.assertEqual(absent["participants"], [])
+        self.assertEqual(
+            {absent[key] for key in ("uuid", "started_by", "started_at", "media_kind")},
+            {None},
+        )
 
     def test_media_state_video_and_screen_flags_roundtrip(self):
         # Contract: arbitrary media_state keys (video, screen) must survive
-        # heartbeat -> presence cache -> serialize_call_state unchanged.
+        # heartbeat -> presence cache -> call_state unchanged.
         # Pins the passthrough the frontend video feature depends on.
         session, _, _ = calls.start_or_join_call(self.a, self.conv.uuid)
         calls.touch_presence(
@@ -292,8 +305,8 @@ class CleanupTests(TestCase):
             {"audio": True, "video": True, "screen": False},
         )
 
-        state = calls.serialize_call_state(session)
-        me = next(p for p in state["participants"] if p["user_id"] == self.a.id)
+        state = calls.call_state(session)
+        me = next(p for p in state["participants"] if p["user"] == self.a)
         self.assertEqual(
             me["media_state"], {"audio": True, "video": True, "screen": False}
         )

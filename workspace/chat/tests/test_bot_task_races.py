@@ -58,10 +58,7 @@ class ScheduledMessagePatchRaceTests(BotTaskRaceMixin, APITestCase):
         )
 
     def _url(self, schedule):
-        return (
-            f"/api/v1/chat/conversations/{self.conversation.uuid}/schedules/"
-            f"{schedule.uuid}"
-        )
+        return f"/api/v1/chat/schedules/{schedule.uuid}"
 
     def _fire_once(self, schedule):
         """What the worker writes when a one-time message goes out."""
@@ -146,10 +143,7 @@ class AgentGoalRequestRaceTests(BotTaskRaceMixin, APITestCase):
             status=AgentGoal.Status.PAUSED,
             next_check_at=timezone.now() + timedelta(hours=1),
         )
-        self.url = (
-            f"/api/v1/chat/conversations/{self.conversation.uuid}/goals/"
-            f"{self.goal.uuid}"
-        )
+        self.url = f"/api/v1/chat/goals/{self.goal.uuid}"
 
     def _agent_completes(self):
         AgentGoal.objects.filter(pk=self.goal.pk).update(

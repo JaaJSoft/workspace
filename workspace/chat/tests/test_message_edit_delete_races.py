@@ -9,12 +9,12 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.db.models.query import QuerySet
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from workspace.chat.models import Conversation, ConversationMember, Message
+from workspace.chat.models import Conversation, ConversationMember
 from workspace.chat.services.posting import post_message
+from workspace.chat.views.context import MessageMixin
 
 User = get_user_model()
 
@@ -32,9 +32,7 @@ class MessageRaceTests(APITestCase):
         self.message = post_message(
             self.conv, self.author, "Secret", body_html="<p>Secret</p>"
         )
-        self.url = (
-            f"/api/v1/chat/conversations/{self.conv.uuid}/messages/{self.message.uuid}"
-        )
+        self.url = f"/api/v1/chat/messages/{self.message.uuid}"
         self.client.force_authenticate(self.author)
 
     def tearDown(self):
@@ -42,18 +40,17 @@ class MessageRaceTests(APITestCase):
 
     def _deleted_once_loaded(self):
         """Delete the message right after the request loads it."""
-        real_get = QuerySet.get
+        real_initial = MessageMixin.initial
         deleted = []
 
-        def get(queryset, *args, **kwargs):
-            row = real_get(queryset, *args, **kwargs)
-            if queryset.model is Message and not deleted:
+        def initial(view, request, *args, **kwargs):
+            real_initial(view, request, *args, **kwargs)
+            if not deleted:
                 deleted.append(True)
                 response = self.client.delete(self.url)
                 self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
-            return row
 
-        return patch.object(QuerySet, "get", get)
+        return patch.object(MessageMixin, "initial", initial)
 
     def _reader_unread(self):
         return ConversationMember.objects.get(

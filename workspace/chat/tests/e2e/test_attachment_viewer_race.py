@@ -49,7 +49,7 @@ class AttachmentViewerModalRaceTests(PlaywrightTestCase):
             f"/api/v1/chat/conversations/{conv.uuid}/messages",
             {
                 "body": "two attachments",
-                "files": [
+                "file": [
                     SimpleUploadedFile(
                         "alpha.txt",
                         b"alpha attachment body\n" * 40,

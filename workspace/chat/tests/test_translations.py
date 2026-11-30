@@ -140,23 +140,32 @@ class ApiMessageLanguageTests(APITestCase):
         response = self._post_message(self.conversation, "   ")
         self.assertEqual(response.status_code, 400)
         self.assertEqual(
-            response.json()["detail"],
-            "Le message doit contenir du texte ou au moins un fichier.",
+            response.json(),
+            {"body": ["Le message doit contenir du texte ou au moins un fichier."]},
         )
 
-    def test_non_member_is_refused_in_french(self):
+    def test_a_refusal_of_the_module_is_worded_in_french(self):
         set_setting(self.user, "core", "language", "fr")
-        response = self._post_message(self.outside, "bonjour")
+        response = self.client.delete(
+            f"/api/v1/chat/conversations/{self.conversation.pk}/messages"
+        )
         self.assertEqual(response.status_code, 403)
         self.assertEqual(
-            response.json()["detail"],
-            "Vous n’êtes pas membre de cette conversation.",
+            response.json(),
+            {"detail": "Seule une conversation privée avec une IA peut être vidée."},
         )
 
     def test_messages_default_to_english(self):
-        response = self._post_message(self.outside, "hello")
+        response = self._post_message(self.conversation, "   ")
         self.assertEqual(
-            response.json()["detail"], "Not a member of this conversation."
+            response.json(), {"body": ["Message must have text or at least one file."]}
+        )
+        response = self.client.delete(
+            f"/api/v1/chat/conversations/{self.conversation.pk}/messages"
+        )
+        self.assertEqual(
+            response.json(),
+            {"detail": "Only a private conversation with an AI can be cleared."},
         )
 
 

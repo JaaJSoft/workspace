@@ -29,7 +29,7 @@ class AttachmentViewerPanelTests(APITestCase):
             f"/api/v1/chat/conversations/{self.conv.pk}/messages",
             {
                 "body": "",
-                "files": SimpleUploadedFile(
+                "file": SimpleUploadedFile(
                     "note.txt", b"hello\n" * 40, content_type="text/plain"
                 ),
             },

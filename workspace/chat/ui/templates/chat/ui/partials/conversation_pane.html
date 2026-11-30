@@ -185,7 +185,7 @@
             <i data-lucide="pin" class="w-4 h-4 text-warning shrink-0"></i>
             <span
               class="text-sm truncate flex-1"
-              x-text="pinnedMessages[0]?.message_body || '{{ pinned_message_label|escapejs }}'"
+              x-text="pinnedMessages[0]?.body || '{{ pinned_message_label|escapejs }}'"
             ></span>
             <span
               x-show="pinnedMessages.length > 1"
@@ -729,7 +729,7 @@
 {% endif %}
 
 <!-- Attachment viewer modal -->
-{% include "files/ui/partials/file_viewer_modal.html" with event="open-chat-attachment-viewer" gallery="messages-container" viewer_url="/chat/view-attachment/{uuid}" download_url="/api/v1/chat/attachments/{uuid}" actions="chat/ui/partials/attachment_viewer_actions.html" history=True %}
+{% include "files/ui/partials/file_viewer_modal.html" with event="open-chat-attachment-viewer" gallery="messages-container" viewer_url="/chat/view-attachment/{uuid}" download_url="/api/v1/chat/attachments/{uuid}/download" actions="chat/ui/partials/attachment_viewer_actions.html" history=True %}
 
 <!-- Embedded conversation data for fast Alpine init -->
 {{ conversations|json_script:"conversations-data" }}

@@ -8,7 +8,9 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.template import Context, Template
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
+from rest_framework.test import APITestCase
 
 from workspace.chat.models import (
     Conversation,
@@ -104,19 +106,113 @@ class QuickReactionsServiceTests(TestCase):
                 mock_compute.call_count, 2
             )  # recomputed after invalidation
 
-    def test_toggle_endpoint_invalidates_cache(self):
+    def test_reacting_through_the_api_invalidates_cache(self):
         self.client.force_login(self.alice)
         msg = self._msg()
         # Prime the cache (no history yet -> defaults).
         self.assertEqual(quick_reactions_for(self.alice), DEFAULT_QUICK_REACTIONS)
-        resp = self.client.post(
-            f"/api/v1/chat/messages/{msg.uuid}/reactions",
-            data={"emoji": "🔥"},
-            content_type="application/json",
-        )
-        self.assertEqual(resp.status_code, 200)
+        resp = self.client.put(_reaction_url(msg, "🔥"))
+        self.assertEqual(resp.status_code, 204)
         # Cache was invalidated, so the freshly-used emoji now leads the list.
         self.assertEqual(quick_reactions_for(self.alice)[0], "🔥")
+
+
+def _reaction_url(message, emoji):
+    return reverse(
+        "chat-message-reaction", kwargs={"uuid": message.uuid, "emoji": emoji}
+    )
+
+
+class ReactionEndpointTests(APITestCase):
+    """PUT and DELETE /api/v1/chat/messages/<uuid>/reactions/<emoji>"""
+
+    def setUp(self):
+        cache.clear()
+        self.alice = User.objects.create_user(username="alice", password="pw")
+        self.bob = User.objects.create_user(username="bob", password="pw")
+        self.conv = Conversation.objects.create(
+            kind=Conversation.Kind.GROUP, created_by=self.alice
+        )
+        ConversationMember.objects.create(conversation=self.conv, user=self.alice)
+        ConversationMember.objects.create(conversation=self.conv, user=self.bob)
+        self.message = Message.objects.create(
+            conversation=self.conv, author=self.bob, body="x"
+        )
+        self.client.force_authenticate(self.alice)
+
+    def tearDown(self):
+        cache.clear()
+
+    def _emojis(self, user):
+        return list(
+            Reaction.objects.filter(message=self.message, user=user).values_list(
+                "emoji", flat=True
+            )
+        )
+
+    def test_put_sets_the_reaction_and_answers_nothing(self):
+        resp = self.client.put(_reaction_url(self.message, "👍"))
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(resp.content, b"")
+        self.assertEqual(self._emojis(self.alice), ["👍"])
+
+    def test_spaces_around_the_emoji_are_not_stored(self):
+        # 32 characters once trimmed: the column holds it, the padding never does.
+        emoji = "x" * 32
+        resp = self.client.put(_reaction_url(self.message, f" {emoji} "))
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(self._emojis(self.alice), [emoji])
+
+    def test_putting_the_same_reaction_twice_keeps_one(self):
+        self.client.put(_reaction_url(self.message, "👍"))
+        resp = self.client.put(_reaction_url(self.message, "👍"))
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(self._emojis(self.alice), ["👍"])
+
+    def test_delete_takes_the_caller_s_own_reaction_off(self):
+        Reaction.objects.create(message=self.message, user=self.alice, emoji="👍")
+        Reaction.objects.create(message=self.message, user=self.bob, emoji="👍")
+        resp = self.client.delete(_reaction_url(self.message, "👍"))
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(resp.content, b"")
+        self.assertEqual(self._emojis(self.alice), [])
+        self.assertEqual(self._emojis(self.bob), ["👍"])
+
+    def test_deleting_a_reaction_that_is_not_there_is_still_204(self):
+        for _ in range(2):
+            resp = self.client.delete(_reaction_url(self.message, "👍"))
+            self.assertEqual(resp.status_code, 204)
+
+    def test_one_person_holds_several_emojis_on_a_message(self):
+        self.client.put(_reaction_url(self.message, "👍"))
+        self.client.put(_reaction_url(self.message, "🔥"))
+        self.assertEqual(sorted(self._emojis(self.alice)), sorted(["👍", "🔥"]))
+
+    def test_the_message_then_lists_the_reaction_with_its_user(self):
+        self.client.put(_reaction_url(self.message, "👍"))
+        message = self.client.get(f"/api/v1/chat/messages/{self.message.uuid}").json()
+        [reaction] = message["reactions"]
+        self.assertEqual(reaction["emoji"], "👍")
+        self.assertEqual(reaction["user"]["id"], self.alice.id)
+        self.assertTrue(reaction["created_at"].endswith("Z"))
+
+    def test_an_emoji_longer_than_the_column_is_refused_by_name(self):
+        for method in ("put", "delete"):
+            with self.subTest(method=method):
+                resp = getattr(self.client, method)(
+                    _reaction_url(self.message, "x" * 33)
+                )
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(list(resp.data), ["emoji"])
+        self.assertEqual(self._emojis(self.alice), [])
+        resp = self.client.put(_reaction_url(self.message, "x" * 32))
+        self.assertEqual(resp.status_code, 204)
+
+    def test_a_deleted_message_takes_no_reaction(self):
+        Message.objects.filter(pk=self.message.pk).update(deleted_at=timezone.now())
+        resp = self.client.put(_reaction_url(self.message, "👍"))
+        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(self._emojis(self.alice), [])
 
 
 class ReactionBadgeEscapingTests(TestCase):

@@ -23,6 +23,23 @@ function chatCallMediaState(isMuted, cameraOn, sharing) {
   return { audio: !isMuted, video: !!cameraOn, screen: !!sharing };
 }
 
+function chatCallFromApi(call, conversationUuid) {
+  // The call as the page keeps it, in the words the stream events speak:
+  // a session id, and participants named by user id.
+  return {
+    session_id: call.uuid,
+    conversation_id: conversationUuid,
+    started_by: call.started_by ? call.started_by.id : null,
+    started_at: call.started_at,
+    media_kind: call.media_kind,
+    participants: (call.participants || []).map((p) => ({
+      user_id: p.user.id,
+      display_name: `${p.user.first_name || ''} ${p.user.last_name || ''}`.trim() || p.user.username,
+      media_state: p.media_state,
+    })),
+  };
+}
+
 function chatCallOtherParticipantIds(participants, selfId) {
   return (participants || [])
     .map((p) => p.user_id)
@@ -58,6 +75,7 @@ window.chatCallShouldOffer = chatCallShouldOffer;
 window.chatCallMergeMediaState = chatCallMergeMediaState;
 window.chatCallMediaState = chatCallMediaState;
 window.chatCallOtherParticipantIds = chatCallOtherParticipantIds;
+window.chatCallFromApi = chatCallFromApi;
 window.chatCallEventForCurrentSession = chatCallEventForCurrentSession;
 window.chatCallShouldDriveIceRestart = chatCallShouldDriveIceRestart;
 window.chatCallIceRestartDelay = chatCallIceRestartDelay;
@@ -151,8 +169,8 @@ window.chatCallMixin = function chatCallMixin() {
       }
       const data = await resp.json();
       this._iceServers = data.ice_servers || [];
-      this.callSession = data.state;
-      this.callParticipants = data.state.participants || [];
+      this.callSession = window.chatCallFromApi(data.call, convId);
+      this.callParticipants = this.callSession.participants;
       this.inCall = true;
       this.joiningCall = false;
       this._playCallCue('join');
@@ -520,7 +538,7 @@ window.chatCallMixin = function chatCallMixin() {
         await fetch(`/api/v1/chat/conversations/${this.activeConversation.uuid}/call/signal`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-          body: JSON.stringify({ to_user_id: toUserId, signal }),
+          body: JSON.stringify({ recipient: toUserId, signal }),
         });
       } catch (e) { /* transient */ }
     },
@@ -612,10 +630,12 @@ window.chatCallMixin = function chatCallMixin() {
     async _refreshCallState() {
       if (!this.activeConversation) return;
       try {
-        const resp = await fetch(`/api/v1/chat/conversations/${this.activeConversation.uuid}/call`);
-        const data = await resp.json();
-        this.callSession = data.active ? data : null;
-        this.callParticipants = data.active ? (data.participants || []) : [];
+        const uuid = this.activeConversation.uuid;
+        const resp = await fetch(`/api/v1/chat/conversations/${uuid}/call`);
+        if (!resp.ok) return;
+        const call = await resp.json();
+        this.callSession = call.is_active ? window.chatCallFromApi(call, uuid) : null;
+        this.callParticipants = this.callSession ? this.callSession.participants : [];
       } catch (e) { /* transient */ }
     },
   };

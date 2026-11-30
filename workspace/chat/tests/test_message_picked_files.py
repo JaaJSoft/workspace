@@ -1,4 +1,4 @@
-"""Attaching workspace files to a chat message via ``file_uuids``.
+"""Attaching workspace files to a chat message via ``files``.
 
 Safety net for the resolve-and-authorize block: accessible files are
 stream-copied into fresh ``MessageAttachment`` blobs, anything unknown,
@@ -46,7 +46,7 @@ class MessagePickedFilesTests(APITestCase):
     def _post(self, file_uuids, body=""):
         return self.client.post(
             self.url,
-            data={"body": body, "file_uuids": [str(u) for u in file_uuids]},
+            data={"body": body, "files": [str(u) for u in file_uuids]},
             format="json",
         )
 
@@ -74,15 +74,36 @@ class MessagePickedFilesTests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         self.assertEqual(MessageAttachment.objects.count(), 1)
 
+    def test_more_files_than_a_message_takes_are_refused_unread(self, _push, _sse):
+        with patch("workspace.files.queries.resolve_accessible_files") as resolve:
+            resp = self._post([uuid.uuid4() for _ in range(11)])
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.json()), ["files"])
+        resolve.assert_not_called()
+
     def test_foreign_file_is_rejected(self, _push, _sse):
         src = self._make_file(self.other)
         resp = self._post([src.uuid])
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["files"])
         self.assertEqual(MessageAttachment.objects.count(), 0)
+
+    def test_a_foreign_file_answers_like_an_unknown_one(self, _push, _sse):
+        foreign = self._post([self._make_file(self.other).uuid])
+        absent = self._post([uuid.uuid4()])
+        self.assertEqual(
+            (foreign.status_code, foreign.content), (absent.status_code, absent.content)
+        )
 
     def test_unknown_uuid_is_rejected(self, _push, _sse):
         resp = self._post([uuid.uuid4()])
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["files"])
+
+    def test_a_value_that_is_no_uuid_is_rejected(self, _push, _sse):
+        resp = self._post(["not-a-uuid"])
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["files"])
 
     def test_trashed_file_is_rejected(self, _push, _sse):
         from django.utils import timezone
@@ -92,14 +113,17 @@ class MessagePickedFilesTests(APITestCase):
         src.save(update_fields=["deleted_at"])
         resp = self._post([src.uuid])
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["files"])
 
     def test_folder_is_rejected(self, _push, _sse):
         folder = tree.create_folder(self.user, "Stuff")
         resp = self._post([folder.uuid])
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["files"])
 
     def test_one_bad_uuid_rejects_the_whole_batch(self, _push, _sse):
         src = self._make_file(self.user)
         resp = self._post([src.uuid, uuid.uuid4()])
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["files"])
         self.assertEqual(MessageAttachment.objects.count(), 0)

@@ -448,3 +448,11 @@ msgid_plural "Call in progress - %(count)s participants"
 msgstr[0] "Appel en cours - %(count)s participant"
 msgstr[1] "Appel en cours - %(count)s de participants"
 msgstr[2] "Appel en cours - %(count)s participants"
+
+#: ui/static/chat/ui/js/members.js
+msgid "Some people could not be added"
+msgstr "Certaines personnes n’ont pas pu être ajoutées"
+
+#: ui/static/chat/ui/js/conversations.js
+msgid "Could not reorder the pinned conversations"
+msgstr "Impossible de réordonner les conversations épinglées"

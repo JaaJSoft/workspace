@@ -1,4 +1,5 @@
 import importlib
+import uuid
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -54,7 +55,7 @@ class CreateGroupRoleTests(APITestCase):
         self.client.force_authenticate(self.alice)
         resp = self.client.post(
             "/api/v1/chat/conversations",
-            {"member_ids": [self.bob.id, self.carol.id]},
+            {"members": [self.bob.id, self.carol.id]},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
@@ -74,7 +75,7 @@ class CreateGroupRoleTests(APITestCase):
     def test_both_people_of_a_dm_are_members(self):
         self.client.force_authenticate(self.alice)
         resp = self.client.post(
-            "/api/v1/chat/conversations", {"member_ids": [self.bob.id]}, format="json"
+            "/api/v1/chat/conversations", {"members": [self.bob.id]}, format="json"
         )
         self.assertEqual(resp.data["my_role"], MEMBER)
         self.assertEqual({m["role"] for m in resp.data["members"]}, {MEMBER})
@@ -109,27 +110,39 @@ class MemberRoleViewTests(ChatTestMixin, APITestCase):
         resp = self._patch(self.creator, self.member, ADMIN)
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(_role(self.group, self.member), ADMIN)
-        roles = {m["user"]["username"]: m["role"] for m in resp.data["members"]}
-        self.assertEqual(roles["member"], ADMIN)
+        self.assertEqual(resp.data["user"]["username"], "member")
+        self.assertEqual(resp.data["role"], ADMIN)
 
     def test_a_promoted_member_can_manage_the_group(self):
         self._patch(self.creator, self.member, ADMIN)
         self.client.force_authenticate(self.member)
         resp = self.client.post(
             f"/api/v1/chat/conversations/{self.group.uuid}/members",
-            {"user_ids": [self.extra_user.id]},
+            {"user": self.extra_user.id},
             format="json",
         )
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
 
     def test_member_cannot_promote(self):
         resp = self._patch(self.member, self.member, ADMIN)
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
         self.assertEqual(_role(self.group, self.member), MEMBER)
 
-    def test_outsider_cannot_change_roles(self):
-        resp = self._patch(self.outsider, self.member, ADMIN)
-        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+    def test_a_group_the_caller_is_not_in_answers_like_an_unknown_one(self):
+        self.client.force_authenticate(self.outsider)
+
+        def answer(conversation_uuid):
+            resp = self.client.patch(
+                f"/api/v1/chat/conversations/{conversation_uuid}"
+                f"/members/{self.member.id}",
+                {"role": ADMIN},
+                format="json",
+            )
+            return resp.status_code, resp.content
+
+        self.assertEqual(answer(self.group.uuid), answer(uuid.uuid4()))
+        self.assertEqual(answer(self.group.uuid)[0], status.HTTP_404_NOT_FOUND)
+        self.assertEqual(_role(self.group, self.member), MEMBER)
 
     def test_admin_demotes_another_admin(self):
         self._patch(self.creator, self.member, ADMIN)
@@ -141,16 +154,19 @@ class MemberRoleViewTests(ChatTestMixin, APITestCase):
         self._patch(self.creator, self.member, ADMIN)
         resp = self._patch(self.creator, self.creator, MEMBER)
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["my_role"], MEMBER)
+        self.assertEqual(resp.data["user"]["id"], self.creator.id)
+        self.assertEqual(resp.data["role"], MEMBER)
 
     def test_last_admin_cannot_step_down(self):
         resp = self._patch(self.creator, self.creator, MEMBER)
-        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(list(resp.data), ["detail"])
         self.assertEqual(_role(self.group, self.creator), ADMIN)
 
     def test_unknown_role_rejected(self):
         resp = self._patch(self.creator, self.member, "owner")
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["role"])
 
     def test_target_must_be_an_active_member(self):
         resp = self._patch(self.creator, self.outsider, ADMIN)
@@ -159,6 +175,7 @@ class MemberRoleViewTests(ChatTestMixin, APITestCase):
     def test_dm_has_no_admins(self):
         resp = self._patch(self.creator, self.member, ADMIN, conversation=self.dm)
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(_role(self.dm, self.member), MEMBER)
 
     def test_admins_of_a_group_linked_conversation_change_roles(self):
         team = Group.objects.create(name="Team")
@@ -183,7 +200,9 @@ class LastAdminHandOverTests(ChatTestMixin, APITestCase):
 
     def _leave(self, user):
         self.client.force_authenticate(user)
-        return self.client.delete(f"/api/v1/chat/conversations/{self.group.uuid}")
+        return self.client.delete(
+            f"/api/v1/chat/conversations/{self.group.uuid}/members/{user.id}"
+        )
 
     def test_last_admin_leaving_promotes_the_oldest_member(self):
         resp = self._leave(self.creator)
@@ -223,7 +242,7 @@ class LastAdminHandOverTests(ChatTestMixin, APITestCase):
         self.assertEqual(_role(self.group, self.member), MEMBER)
         self.client.post(
             f"/api/v1/chat/conversations/{self.group.uuid}/members",
-            {"user_ids": [self.member.id]},
+            {"user": self.member.id},
             format="json",
         )
         self.assertEqual(get_conversation_role(self.member, self.group), MEMBER)
@@ -339,7 +358,7 @@ class StaleRowTests(ChatTestMixin, APITestCase):
         self.client.force_authenticate(self.creator)
         self.client.post(
             f"/api/v1/chat/conversations/{self.group.uuid}/members",
-            {"user_ids": [self.extra_user.id]},
+            {"user": self.extra_user.id},
             format="json",
         )
         self.assertEqual(get_conversation_role(self.extra_user, self.group), MEMBER)

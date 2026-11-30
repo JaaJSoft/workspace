@@ -1,9 +1,11 @@
 import logging
 
+from django.core.files.base import File as DjangoFile
 from django.core.files.storage import default_storage
-from django.utils.translation import gettext
-from drf_spectacular.utils import extend_schema, inline_serializer
-from rest_framework import serializers, status
+from django.http import Http404
+from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
+from rest_framework import status
+from rest_framework.generics import ListAPIView, RetrieveAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -11,10 +13,13 @@ from rest_framework.views import APIView
 from workspace.common.cache import cached, invalidate_tags
 from workspace.common.http_ranges import serve_with_ranges
 from workspace.common.logging import scrub
-from workspace.common.uuids import parse_uuid_or_none
+from workspace.common.mixins import CacheControlMixin
 
+from ..filters import AttachmentFilter
 from ..models import MessageAttachment
+from ..serializers import AttachmentSerializer, SaveToFilesSerializer, unknown
 from ..services.conversations import get_active_membership, user_conversation_ids
+from .context import ConversationMixin
 
 logger = logging.getLogger(__name__)
 
@@ -61,35 +66,93 @@ def _attachment_size(fh):
     return size
 
 
-@extend_schema(tags=["Chat - Attachments"])
-class AttachmentDownloadView(APIView):
-    permission_classes = [IsAuthenticated]
+def _reachable_attachments(user):
+    """The attachments of the live messages of the conversations *user* is in."""
+    return MessageAttachment.objects.filter(
+        message__conversation_id__in=user_conversation_ids(user),
+        message__deleted_at__isnull=True,
+    ).select_related("message__author")
 
-    @extend_schema(summary="Download a chat attachment")
-    def get(self, request, attachment_id):
-        meta = _get_attachment_meta(request.user, attachment_id)
+
+@extend_schema(tags=["Chat - Attachments"])
+@extend_schema_view(
+    get=extend_schema(
+        summary="List the attachments of a conversation",
+        description="Newest first.",
+    )
+)
+class AttachmentListView(CacheControlMixin, ConversationMixin, ListAPIView):
+    queryset = MessageAttachment.objects.none()
+    serializer_class = AttachmentSerializer
+    filterset_class = AttachmentFilter
+
+    def get_queryset(self):
+        return (
+            _reachable_attachments(self.request.user)
+            .filter(message__conversation_id=self.conversation_uuid)
+            .order_by("-created_at", "-uuid")
+        )
+
+
+@extend_schema(tags=["Chat - Attachments"])
+@extend_schema_view(get=extend_schema(summary="Get an attachment"))
+class AttachmentDetailView(RetrieveAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = MessageAttachment.objects.none()
+    serializer_class = AttachmentSerializer
+    lookup_field = "uuid"
+
+    def get_queryset(self):
+        return _reachable_attachments(self.request.user)
+
+
+class _AttachmentBytesView(APIView):
+    """The bytes of an attachment, with range support for media players."""
+
+    permission_classes = [IsAuthenticated]
+    as_download = False
+
+    def get(self, request, uuid):
+        meta = _get_attachment_meta(request.user, uuid)
         if meta is None:
-            return Response(
-                {"detail": gettext("Attachment not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            raise Http404
         try:
             fh = default_storage.open(meta["file"], "rb")
         except FileNotFoundError, OSError:
-            invalidate_tags(f"att:{attachment_id}")
-            return Response(
-                {"detail": gettext("Attachment not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-        size = _attachment_size(fh)
+            invalidate_tags(f"att:{uuid}")
+            raise Http404 from None
+        name = {
+            "attachment_filename" if self.as_download else "inline_filename": meta[
+                "name"
+            ]
+        }
         return serve_with_ranges(
             request,
             file_handle=fh,
-            file_size=size,
+            file_size=_attachment_size(fh),
             content_type=meta["mime"],
-            inline_filename=meta["name"],
             cache_control="private, max-age=604800, immutable",
+            **name,
         )
+
+
+_BYTES = {200: OpenApiResponse(description="The bytes of the attachment.")}
+
+
+@extend_schema(tags=["Chat - Attachments"])
+@extend_schema_view(
+    get=extend_schema(summary="Read an attachment in place", responses=_BYTES)
+)
+class AttachmentContentView(_AttachmentBytesView):
+    pass
+
+
+@extend_schema(tags=["Chat - Attachments"])
+@extend_schema_view(
+    get=extend_schema(summary="Download an attachment", responses=_BYTES)
+)
+class AttachmentDownloadView(_AttachmentBytesView):
+    as_download = True
 
 
 @extend_schema(tags=["Chat - Attachments"])
@@ -97,92 +160,67 @@ class AttachmentSaveToFilesView(APIView):
     permission_classes = [IsAuthenticated]
 
     @extend_schema(
-        summary="Save a chat attachment to the user's Files",
-        request=inline_serializer(
-            "AttachmentSaveToFiles",
-            fields={
-                "folder_id": serializers.UUIDField(
-                    required=False, help_text="Target folder UUID."
-                ),
-            },
-        ),
+        summary="Copy an attachment into the caller's files",
+        request=SaveToFilesSerializer,
+        responses={201: OpenApiResponse(description="The file created.")},
     )
-    def post(self, request, attachment_id):
-        from django.core.files.base import File as DjangoFile
-
+    def post(self, request, uuid):
+        from workspace.files.models import File
+        from workspace.files.queries import (
+            accessible_files_q,
+            annotate_for_serializer,
+            can_create_in,
+        )
+        from workspace.files.serializers import FileSerializer
         from workspace.files.services import tree
 
-        try:
-            attachment = MessageAttachment.objects.select_related("message").get(
-                uuid=attachment_id,
-                message__conversation_id__in=user_conversation_ids(request.user),
-            )
-        except MessageAttachment.DoesNotExist:
-            return Response(
-                {"detail": gettext("Attachment not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        from workspace.files.models import File
-        from workspace.files.queries import accessible_files_q, can_create_in
+        attachment = _reachable_attachments(request.user).filter(pk=uuid).first()
+        if attachment is None:
+            raise Http404
+        body = SaveToFilesSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
 
         parent = None
-        folder_id = request.data.get("folder_id")
-        if folder_id:
-            folder_uuid = parse_uuid_or_none(folder_id)
-            if folder_uuid is None:
-                return Response(
-                    {"detail": gettext('"folder_id" must be a valid UUID.')},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+        folder = body.validated_data["folder"]
+        if folder is not None:
             parent = File.objects.filter(
-                accessible_files_q(request.user), uuid=folder_uuid
+                accessible_files_q(request.user), uuid=folder
             ).first()
             # A folder the user may not write into answers like a missing one.
             if parent is None or not can_create_in(request.user, parent):
-                return Response(
-                    {"detail": gettext("Folder not found.")},
-                    status=status.HTTP_404_NOT_FOUND,
-                )
+                raise unknown(folder, "folder")
 
-        # Stream-copy the source blob into a fresh storage path. We wrap
-        # the opened FieldFile in django.core.files.File so the destination
-        # FileField sees _committed=False and storage.save() runs (FieldFile
-        # itself is committed and would be reused as-is, leaving the two
-        # rows pointing at the same blob).
-        #
-        # The try/except scopes only the source-blob open: a vanished blob
-        # is the user-visible "Attachment not found" 404 path. Storage
-        # failures from tree.create_file (disk full, perm denied)
-        # must surface as 5xx, not be silently rewritten to a 404 that hides
-        # the real problem. A quota refusal is different: it answers 413 on
-        # its own, through DRF's handler.
+        # Only the opening of the source blob is guarded: a vanished blob is
+        # the attachment missing. A storage failure while writing the copy
+        # must surface as a 5xx, and a quota refusal answers 413 on its own.
         try:
-            src = attachment.file.open("rb")
+            source = attachment.file.open("rb")
         except FileNotFoundError, OSError:
             logger.warning(
                 "Chat attachment blob missing for %s", scrub(attachment.file.name)
             )
-            return Response(
-                {"detail": gettext("Attachment not found.")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        with src as f:
+            raise Http404 from None
+        # Wrapped in a plain File so the copy gets a storage path of its own:
+        # a FieldFile assigned as it is would leave both rows on one blob.
+        with source as stream:
             file_obj = tree.create_file(
                 owner=request.user,
                 name=attachment.original_name,
                 parent=parent,
-                content=DjangoFile(f, name=attachment.original_name),
+                content=DjangoFile(stream, name=attachment.original_name),
                 mime_type=attachment.mime_type,
-                # The stored mime type is the detected container
-                # (video/webm for a voice message), so the pin cannot be
-                # re-derived here - carry the source's over.
+                # The stored mime type is the detected container (video/webm
+                # for a voice message), so the pin cannot be derived again
+                # here - carry the source's over.
                 viewer=attachment.viewer,
                 acting_user=request.user,
+                # Saved twice, or over a file of that name: both are kept.
+                keep_both=True,
             )
-
+        saved = annotate_for_serializer(
+            File.objects.filter(pk=file_obj.pk), request.user
+        ).get()
         return Response(
-            {"detail": gettext("File saved."), "file_uuid": str(file_obj.uuid)},
+            FileSerializer(saved, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
         )

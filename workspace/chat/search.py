@@ -1,9 +1,10 @@
-from django.db.models import CharField, Q, Value
-from django.db.models.functions import Concat
 from django.utils.translation import gettext, pgettext
 
-from workspace.chat.models import Conversation, ConversationMember
-from workspace.chat.services.conversations import user_conversation_ids
+from workspace.chat.models import Conversation
+from workspace.chat.services.conversations import (
+    members_named,
+    user_conversation_ids,
+)
 from workspace.core.module_registry import SearchResult, SearchTag
 
 
@@ -20,24 +21,12 @@ def search_conversations(query, user, limit):
 
     # DMs: match on the other member's username or full name
     dm_members = (
-        ConversationMember.objects.filter(
+        members_named(query, user)
+        .filter(
             conversation__uuid__in=user_conv_uuids,
             conversation__kind=Conversation.Kind.DM,
-            left_at__isnull=True,
         )
-        .exclude(user=user)
         .select_related("user", "conversation")
-        .annotate(
-            full_name=Concat(
-                "user__first_name",
-                Value(" "),
-                "user__last_name",
-                output_field=CharField(),
-            ),
-        )
-        .filter(
-            Q(user__username__ficontains=query) | Q(full_name__ficontains=query),
-        )
         .order_by("-conversation__updated_at")[:limit]
     )
 

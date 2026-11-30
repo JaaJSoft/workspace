@@ -825,7 +825,7 @@ user_settings_registry.register("photos", PhotosSettings)
 
 Users of the same instance live in different timezones (`core` / `timezone`, read with `get_user_timezone(user)`), and the server runs in UTC. A date computed in the wrong zone is off by one day for part of the world and right for the rest, so it passes every test written in UTC and every manual check made from Paris. An audit found some twenty of these across calendar, AI, projects, mail and chat; each rule below is one of them.
 
-**Which zone is active.** `TimezoneMiddleware` activates the user's zone for an HTTP request, so `localdate()`, `localtime()`, `|date`, `__date` and `TruncDate` are the viewer's there - and only there. Celery tasks, AI tools (the bot runs in a worker), SSE generators, push and mail texts run in **UTC**. Anything that reads "today", formats a time or cuts a day outside a request takes the zone explicitly: `get_user_timezone(user)`, or `get_user_timezones(user_ids)` for a fan-out.
+**Which zone is active.** `TimezoneMiddleware` activates the user's zone for an HTTP request (for a token or a password, which DRF reads inside the view, the authentication classes of `users/authentication.py` do, language included), so `localdate()`, `localtime()`, `|date`, `__date` and `TruncDate` are the viewer's there - and only there. Celery tasks, AI tools (the bot runs in a worker), SSE generators, push and mail texts run in **UTC**. Anything that reads "today", formats a time or cuts a day outside a request takes the zone explicitly: `get_user_timezone(user)`, or `get_user_timezones(user_ids)` for a fan-out.
 
 ```python
 today = timezone.localdate(timezone=get_user_timezone(user))   # ✅ in a task or a tool

@@ -1,11 +1,12 @@
-"""The API's header credentials, run in the zone of the user they name.
+"""The API's header credentials, run in the zone and language of their user.
 
-``TimezoneMiddleware`` only sees the session user: DRF reads a token or a
-password later, inside the view. These classes activate the user's zone the
-moment they authenticate one; the middleware's ``finally`` deactivates it.
+``TimezoneMiddleware`` and ``LanguageMiddleware`` only see the session user:
+DRF reads a token or a password later, inside the view. These classes
+activate the user's zone and language the moment they authenticate one; the
+middlewares' ``finally`` deactivates both.
 """
 
-from django.utils import timezone
+from django.utils import timezone, translation
 from drf_spectacular.authentication import BasicScheme
 from drf_spectacular.contrib.knox_auth_token import KnoxTokenScheme
 from knox.auth import TokenAuthentication as KnoxTokenAuthentication
@@ -13,22 +14,26 @@ from rest_framework.authentication import (
     BasicAuthentication as DrfBasicAuthentication,
 )
 
-from workspace.users.services.settings import get_user_timezone
+from workspace.users.services.settings import get_user_language, get_user_timezone
 
 
-class _UserZone:
+class _UserLocale:
     def authenticate(self, request):
         found = super().authenticate(request)
         if found is not None:
-            timezone.activate(get_user_timezone(found[0]))
+            user = found[0]
+            timezone.activate(get_user_timezone(user))
+            translation.activate(get_user_language(user))
+            # What LanguageMiddleware answers in Content-Language.
+            request._request.LANGUAGE_CODE = translation.get_language()
         return found
 
 
-class TokenAuthentication(_UserZone, KnoxTokenAuthentication):
+class TokenAuthentication(_UserLocale, KnoxTokenAuthentication):
     pass
 
 
-class BasicAuthentication(_UserZone, DrfBasicAuthentication):
+class BasicAuthentication(_UserLocale, DrfBasicAuthentication):
     pass
 
 

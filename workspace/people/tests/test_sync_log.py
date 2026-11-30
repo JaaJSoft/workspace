@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import TestCase
 
-from workspace.people.models import AddressBook, AddressBookChange
+from workspace.people.models import AddressBook, AddressBookChange, Person, PersonList
 from workspace.people.services.lists import add_members, create_list, remove_members
 from workspace.people.services.persons import (
     create_person,
@@ -13,6 +13,7 @@ from workspace.people.services.persons import (
     update_person,
 )
 from workspace.people.services.sync_log import (
+    batched_changes,
     book_revision,
     changes_since,
     object_revisions,
@@ -106,6 +107,68 @@ class SyncLogTests(TestCase):
             owner=self.user,
         )
         self.assertEqual(self.changed_since(0), {report.persons[0].pk})
+
+    def test_an_import_stamps_every_card_it_changed(self):
+        known = create_person(
+            owner=self.user,
+            display_name="Known",
+            emails=[{"value": "known@example.com", "type": "home"}],
+        )
+        family = create_list(owner=self.user, name="Family")
+        add_members(family, [known])
+        untouched = create_person(owner=self.user, display_name="Untouched")
+        before = self.revision()
+        untouched_revision = object_revisions(self.user.pk, None)[untouched.pk]
+
+        report = import_vcards(
+            "BEGIN:VCARD\nVERSION:3.0\nFN:Sam\nUID:sam-1\nEND:VCARD\n"
+            "BEGIN:VCARD\nVERSION:3.0\nFN:Known\nUID:known-1\n"
+            "EMAIL:known@example.com\nEND:VCARD\n"
+            "BEGIN:VCARD\nVERSION:4.0\nKIND:group\nFN:Crew\n"
+            "MEMBER:sam-1\nEND:VCARD\n",
+            owner=self.user,
+        )
+        sam = report.persons[0]
+        crew = PersonList.objects.get(owner=self.user, name="Crew")
+        # Known adopted a UID, which Family renders in its MEMBER line.
+        self.assertEqual(
+            self.changed_since(before), {sam.pk, known.pk, family.pk, crew.pk}
+        )
+        revisions = object_revisions(self.user.pk, None)
+        self.assertEqual(max(revisions.values()), self.revision())
+        self.assertEqual(revisions[untouched.pk], untouched_revision)
+
+    def test_moving_a_person_stamps_the_lists_it_leaves(self):
+        person = create_person(owner=self.user, display_name="Zoe")
+        family = create_list(owner=self.user, name="Family")
+        friends = create_list(owner=self.user, name="Friends")
+        add_members(family, [person])
+        add_members(friends, [person])
+        before = self.revision()
+
+        move_to_scope(person, group=self.team)
+        self.assertEqual(self.changed_since(before), {person.pk, family.pk, friends.pk})
+        self.assertEqual(self.changed_since(0, group_id=self.team.pk), {person.pk})
+
+    def test_a_batch_bumps_each_book_once_as_it_ends(self):
+        with batched_changes():
+            zoe = create_person(owner=self.user, display_name="Zoe")
+            update_person(zoe, display_name="Zoe Q.")
+            with batched_changes():
+                shared = create_person(group=self.team, display_name="Shared")
+            self.assertEqual(self.revision(), 0)
+        self.assertEqual(self.revision(), 1)
+        self.assertEqual(object_revisions(self.user.pk, None), {zoe.pk: 1})
+        self.assertEqual(object_revisions(None, self.team.pk), {shared.pk: 1})
+
+    def test_a_failed_batch_writes_and_stamps_nothing(self):
+        with self.assertRaises(RuntimeError), batched_changes():
+            create_person(owner=self.user, display_name="Zoe")
+            raise RuntimeError
+        self.assertFalse(AddressBook.objects.exists())
+        self.assertFalse(Person.objects.exists())
+        create_person(owner=self.user, display_name="Ann")
+        self.assertEqual(self.revision(), 1)
 
     def test_deleting_the_owner_or_the_group_cascades_cleanly(self):
         create_person(owner=self.user, display_name="Zoe")

@@ -13,8 +13,17 @@ a field a card renders.
 
 A list card names its members, so it changes with its membership and with a
 member's UID; both are tracked here too.
+
+A write that changes many cards at once (a vCard import) runs inside
+``batched_changes``: the receivers collect the cards, and each address book
+is bumped once at the end of the block.
 """
 
+from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+from django.db import transaction
 from django.db.models import F, QuerySet
 from django.db.models.signals import (
     m2m_changed,
@@ -79,8 +88,11 @@ def changes_since(owner_id, group_id, revision):
     ).order_by("revision")
 
 
-def record_change(owner_id, group_id, object_uuid, name):
-    """Stamp one card of the address book with a fresh revision; return it."""
+def _stamp(owner_id, group_id, names):
+    """Bump the book's revision once and stamp every card of *names* with it.
+
+    *names* maps a card's uuid to the name it is reported under.
+    """
     book, _created = AddressBook.objects.get_or_create(
         **_book_filter(owner_id, group_id)
     )
@@ -90,21 +102,101 @@ def record_change(owner_id, group_id, object_uuid, name):
         .values_list("sync_revision", flat=True)
         .get()
     )
-    AddressBookChange.objects.update_or_create(
-        address_book=book,
-        object_uuid=object_uuid,
-        defaults={"name": name, "revision": revision},
+    AddressBookChange.objects.bulk_create(
+        [
+            AddressBookChange(
+                address_book=book, object_uuid=uuid, name=name, revision=revision
+            )
+            for uuid, name in names.items()
+        ],
+        update_conflicts=True,
+        unique_fields=["address_book", "object_uuid"],
+        update_fields=["name", "revision"],
     )
-    return revision
+
+
+class _Batch:
+    """The cards a ``batched_changes`` block changed, stamped as it ends."""
+
+    def __init__(self):
+        self.names = defaultdict(dict)
+        # Persons whose new UID their lists render.
+        self.uid_changed = set()
+
+    def add(self, owner_id, group_id, object_uuid, name):
+        self.names[(owner_id, group_id)][object_uuid] = name
+
+    def flush(self):
+        if self.uid_changed:
+            # Read now: a membership changed since was stamped on its own.
+            for person_list in PersonList.objects.filter(members__in=self.uid_changed):
+                self.add(*_card_key(person_list))
+        for (owner_id, group_id), names in self.names.items():
+            _stamp(owner_id, group_id, names)
+
+
+_batch = ContextVar("people_sync_batch", default=None)
+
+
+@contextmanager
+def batched_changes():
+    """Run the block in one transaction; stamp what it changed as it ends.
+
+    Each address book is bumped once, and every card changed in it shares the
+    new revision: a client syncing from any earlier token still sees each of
+    them. A block nested in another one is stamped with the outer one.
+    """
+    if _batch.get() is not None:
+        with transaction.atomic():
+            yield
+        return
+    batch = _Batch()
+    with transaction.atomic():
+        token = _batch.set(batch)
+        try:
+            yield
+        finally:
+            _batch.reset(token)
+        batch.flush()
+
+
+def record_change(owner_id, group_id, object_uuid, name):
+    """Stamp one card of the address book with a fresh revision."""
+    batch = _batch.get()
+    if batch is not None:
+        batch.add(owner_id, group_id, object_uuid, name)
+    else:
+        _stamp(owner_id, group_id, {object_uuid: name})
+
+
+def _card_key(card):
+    return card.owner_id, card.group_id, card.uuid, object_name(card)
 
 
 def _record(card):
-    record_change(card.owner_id, card.group_id, card.uuid, object_name(card))
+    record_change(*_card_key(card))
+
+
+def _record_cards(cards):
+    """Stamp several cards, with one revision per address book."""
+    outer = _batch.get()
+    batch = outer if outer is not None else _Batch()
+    for card in cards:
+        batch.add(*_card_key(card))
+    if outer is None:
+        batch.flush()
 
 
 def _record_lists(list_ids):
-    for person_list in PersonList.objects.filter(pk__in=list_ids):
-        _record(person_list)
+    _record_cards(PersonList.objects.filter(pk__in=list_ids))
+
+
+def _record_lists_of(person):
+    batch = _batch.get()
+    if batch is not None:
+        batch.uid_changed.add(person.pk)
+    else:
+        _record_cards(person.lists.all())
 
 
 def _deleted_on_its_own(origin, model):
@@ -145,7 +237,7 @@ def _on_person_saved(sender, instance, created, raw=False, **kwargs):
     _record(instance)
     previous_uid = getattr(instance, "_sync_uid", None)
     if not created and previous_uid is not None and previous_uid != instance.import_uid:
-        _record_lists(instance.lists.values_list("pk", flat=True))
+        _record_lists_of(instance)
     instance._sync_scope = scope
     instance._sync_uid = instance.import_uid
 

@@ -247,10 +247,7 @@
           @drop.prevent="onFolderDrop($event, folder)"
         >
           <span :class="folder.color || ''">
-            <i
-              :data-lucide="folder.icon || folderIcon(folder.type)"
-              class="w-5 h-5"
-            ></i>
+            <i :data-lucide="folder.icon || folderIcon(folder.type)" class="w-5 h-5"></i>
           </span>
         </button>
       </template>

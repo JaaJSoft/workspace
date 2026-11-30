@@ -92,13 +92,16 @@ def flag_operations():
     }
 
 
-def set_flag(message, flag):
+def set_flag(message, flag, refresh=True):
     """Apply one flag to `message` locally and mirror it to IMAP.
 
     Returns True when the server took it, False when only the local row
     moved. The local write happens either way, on purpose: the mail UI is
     optimistic here and the next sync reconciles. A caller that wants to
     tell the user about the drift reads the return value.
+
+    `refresh=False` leaves the folder counters, and the label counters of a
+    read flag, to a caller batching several messages.
     """
     from .imap_sync import forget_remote_state
 
@@ -114,8 +117,9 @@ def set_flag(message, flag):
         message.save(update_fields=[field, "updated_at"])
         if not synced:
             forget_remote_state([message.folder_id])
-        refresh_folder_counts(message.folder)
-        if field == "is_read":
+        if refresh:
+            refresh_folder_counts(message.folder)
+        if refresh and field == "is_read":
             refresh_labels_for_messages([message.pk])
     return synced
 
@@ -410,11 +414,12 @@ def trash_message(message, refresh=True, expunge=True, folders=None):
     return EXPUNGED
 
 
-def set_label(message, label, attached):
+def set_label(message, label, attached, refresh=True):
     """Attach `label` to `message` or take it off. True when it changed.
 
     Labels are ours, not the server's, so there is no remote half here -
-    only the counter that has to follow.
+    only the counter that has to follow, which `refresh=False` leaves to a
+    caller batching several messages.
     """
     from ..models import MailMessageLabel
 
@@ -428,5 +433,6 @@ def set_label(message, label, attached):
                 message=message, label=label
             ).delete()
             changed = bool(removed)
-        refresh_label_counts(label)
+        if refresh:
+            refresh_label_counts(label)
     return changed

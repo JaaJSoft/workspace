@@ -336,7 +336,6 @@ class MoveToFolderMergeTests(TestCase):
 
     @patch("workspace.mail.services.imap_messages.move_message", return_value=900)
     def test_alias_target_resolves_to_the_canonical(self, move):
-        from workspace.mail.services.rules.actions import _move_to_folder
         from workspace.mail.services.rules.schema import MoveToFolderAction
 
         msg = self._message(self.inbox, 1)
@@ -344,7 +343,7 @@ class MoveToFolderMergeTests(TestCase):
             type="move_to_folder", folder_id=self.corbeille.uuid
         )
 
-        result = _move_to_folder(action, msg)
+        result = apply_action(action, msg)
 
         msg.refresh_from_db()
         self.assertEqual(msg.folder_id, self.trash.pk)
@@ -352,13 +351,12 @@ class MoveToFolderMergeTests(TestCase):
 
     @patch("workspace.mail.services.imap_messages.move_message", return_value=900)
     def test_move_within_the_group_is_a_noop(self, move):
-        from workspace.mail.services.rules.actions import _move_to_folder
         from workspace.mail.services.rules.schema import MoveToFolderAction
 
         msg = self._message(self.corbeille, 2)
         action = MoveToFolderAction(type="move_to_folder", folder_id=self.trash.uuid)
 
-        result = _move_to_folder(action, msg)
+        result = apply_action(action, msg)
 
         move.assert_not_called()
         self.assertTrue(result["noop"])

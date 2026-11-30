@@ -22,25 +22,40 @@ const ROLES = [
   { value: 'manager', label: 'Manager', hint: 'Also edits the album, its members and its links' },
 ];
 
-const MEMBERS = {
-  owner: { type: 'user', id: 1, username: 'owner' },
-  shares: [{ type: 'user', id: 2, username: 'bob', role: 'contributor' }],
+const ALBUM_URL = '/api/v1/photos/albums/al1';
+const SHARES_URL = '/api/v1/photos/albums/shares';
+
+// The album and its shares, as the API answers them.
+const ALBUM = {
+  uuid: 'al1',
+  title: 'Trip',
+  owner: { id: 1, username: 'owner', first_name: 'Olive', last_name: 'O', avatar_url: null },
+  group: null,
   allow_download: true,
+};
+const BOB_SHARE = {
+  uuid: 's-bob',
+  role: 'contributor',
+  user: { id: 2, username: 'bob', first_name: 'Bob', last_name: 'B', avatar_url: null },
+  group: null,
+  project: null,
 };
 
 function modal(routes = {}, { failing = [] } = {}) {
   const requests = [];
   const alerts = [];
   const events = [];
+  const copied = [];
   const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
   const ctx = loadScripts([
     'workspace/files/ui/static/files/ui/js/share_modal.js',
     'workspace/photos/ui/static/photos/ui/js/album_share.js',
   ], {
     fetch: fakeFetch({
-      'GET /api/v1/photos/albums/al1/shares': MEMBERS,
+      [`GET ${ALBUM_URL}`]: ALBUM,
+      [`GET ${ALBUM_URL}/shares`]: [BOB_SHARE],
       'GET /api/v1/groups': [{ id: 7, name: 'Team' }, { id: 8, name: 'Family' }],
-      'GET /api/v1/photos/albums/al1/links': [],
+      [`GET ${ALBUM_URL}/links`]: [],
       ...routes,
     }, requests, { failing }),
     getCSRFToken: () => 't',
@@ -51,12 +66,14 @@ function modal(routes = {}, { failing = [] } = {}) {
     dispatchEvent: (event) => events.push(event),
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     AppAlert: { success: (m) => alerts.push(['success', m]), error: (m) => alerts.push(['error', m]) },
-    navigator: { clipboard: { writeText: () => Promise.resolve() } },
+    navigator: { clipboard: { writeText: (text) => { copied.push(text); return Promise.resolve(); } } },
     wallClockToIso: (wall) => `${wall}Z`,
+    URL,
+    location: { origin: 'https://workspace.example' },
   });
   const m = ctx.albumShareModal();
   m.$refs = { dialog };
-  return { m, requests, alerts, events, dialog };
+  return { m, requests, alerts, events, dialog, copied };
 }
 
 async function opened(routes, options) {
@@ -66,15 +83,43 @@ async function opened(routes, options) {
   return parts;
 }
 
-test('opening loads the members, the groups and the links', async () => {
-  const { m, dialog } = await opened();
+test('opening loads the album, its members, the groups and the links', async () => {
+  const { m, dialog, requests } = await opened();
 
+  assert.deepEqual(requests.map((r) => r[1]).sort(), [
+    '/api/v1/groups', ALBUM_URL, `${ALBUM_URL}/links`, `${ALBUM_URL}/shares`,
+  ]);
   assert.equal(dialog.open, true);
   assert.equal(m.albumTitle, 'Trip');
+  // Who holds the album and whether it downloads are the album's own.
+  assert.equal(m.owner.type, 'user');
   assert.equal(m.owner.username, 'owner');
-  assert.deepEqual(m.displayList().map((e) => [e.key, e.role]), [['user:2', 'contributor']]);
   assert.equal(m.allowDownload(), true);
+  assert.deepEqual(m.displayList().map((e) => [e.key, e.role, e.username]), [['user:2', 'contributor', 'bob']]);
+  assert.equal(m.entrySubtitle(m.displayList()[0]), 'Bob B');
   assert.equal(m.hasChanges(), false);
+});
+
+test('a share with a group or a project is listed under what it names', async () => {
+  const { m } = await opened({
+    [`GET ${ALBUM_URL}/shares`]: [
+      { uuid: 's-team', role: 'viewer', user: null, group: { id: 7, name: 'Team' }, project: null },
+      { uuid: 's-web', role: 'manager', user: null, group: null, project: { uuid: 'p-1', name: 'Website' } },
+    ],
+  });
+
+  assert.deepEqual(m.displayList().map((e) => [e.key, m.entryName(e), m.entrySubtitle(e), e.role]), [
+    ['group:7', 'Team', 'Group', 'viewer'],
+    ['project:p-1', 'Website', 'Project', 'manager'],
+  ]);
+});
+
+test('an album that cannot be read lists nobody', async () => {
+  const { m } = await opened({}, { failing: [`GET ${ALBUM_URL}`] });
+
+  assert.equal(m.owner, null);
+  assert.deepEqual(m.displayList(), []);
+  assert.equal(m.loading, false);
 });
 
 test('a staged member joins the list as a viewer, and leaves it unsaved', async () => {
@@ -119,7 +164,7 @@ test('the group picker leaves out the groups already members', async () => {
 
 test('the group owning a group album is not offered', async () => {
   const { m } = await opened({
-    'GET /api/v1/photos/albums/al1/shares': { ...MEMBERS, owner: { type: 'group', id: 8, name: 'Family' } },
+    [`GET ${ALBUM_URL}`]: { ...ALBUM, group: { id: 8, name: 'Family' } },
   });
 
   assert.deepEqual(m.selectableGroups().map((g) => g.name), ['Team']);
@@ -127,11 +172,7 @@ test('the group owning a group album is not offered', async () => {
 });
 
 test('saving sends one request per change and announces it', async () => {
-  const { m, requests, alerts, events, dialog } = await opened({
-    'POST /api/v1/photos/albums/al1/shares': {},
-    'DELETE /api/v1/photos/albums/al1/shares': null,
-    'PATCH /api/v1/photos/albums/al1': {},
-  });
+  const { m, requests, alerts, events, dialog } = await opened();
   m.stageAdd({ type: 'group', id: 7, name: 'Team' });
   m.stageRoleChange('group:7', 'contributor', true);
   m.stageAdd({ type: 'user', id: 3, username: 'carol' });
@@ -143,34 +184,51 @@ test('saving sends one request per change and announces it', async () => {
   await m.save();
 
   assert.deepEqual(requests.map((r) => [r[0], r[1], r[2]]), [
-    ['POST', '/api/v1/photos/albums/al1/shares', { group: 7, role: 'contributor' }],
-    ['POST', '/api/v1/photos/albums/al1/shares', { shared_with: 2, role: 'manager' }],
-    ['PATCH', '/api/v1/photos/albums/al1', { allow_download: false }],
+    ['POST', `${ALBUM_URL}/shares`, { group: 7, role: 'contributor' }],
+    // A saved member changes role through their share.
+    ['PATCH', `${SHARES_URL}/s-bob`, { role: 'manager' }],
+    ['PATCH', ALBUM_URL, { allow_download: false }],
   ]);
   assert.deepEqual(alerts, [['success', 'Sharing updated']]);
   assert.equal(events[0].type, 'album-shares-changed');
   assert.equal(dialog.open, false);
 });
 
-test('a removal names its target, a project by uuid', async () => {
+test('a removal deletes the share, whatever it names', async () => {
   const { m, requests } = await opened({
-    'GET /api/v1/photos/albums/al1/shares': {
-      ...MEMBERS,
-      shares: [{ type: 'project', id: 'p-1', name: 'Website', role: 'viewer' }],
-    },
+    [`GET ${ALBUM_URL}/shares`]: [
+      BOB_SHARE,
+      { uuid: 's-web', role: 'viewer', user: null, group: null, project: { uuid: 'p-1', name: 'Website' } },
+    ],
   });
   m.stageRemove('project:p-1');
+  m.stageRemove('user:2');
   requests.length = 0;
 
   await m.save();
 
-  assert.deepEqual(requests[0].slice(0, 3), ['DELETE', '/api/v1/photos/albums/al1/shares', { project: 'p-1' }]);
-  assert.equal(m.entrySubtitle({ type: 'project' }), 'Project');
-  assert.equal(m.entryName({ type: 'project', name: 'Website' }), 'Website');
+  assert.deepEqual(requests, [
+    ['DELETE', `${SHARES_URL}/s-web`, undefined],
+    ['DELETE', `${SHARES_URL}/s-bob`, undefined],
+  ]);
+});
+
+test('a new member is named by what they are: a user, a group or a project', async () => {
+  const { m, requests } = await opened();
+  m.stageAdd({ type: 'user', id: 3, username: 'carol' });
+  m.stageAdd({ type: 'project', id: 'p-1', name: 'Website' });
+  requests.length = 0;
+
+  await m.save();
+
+  assert.deepEqual(requests, [
+    ['POST', `${ALBUM_URL}/shares`, { user: 3, role: 'viewer' }],
+    ['POST', `${ALBUM_URL}/shares`, { project: 'p-1', role: 'viewer' }],
+  ]);
 });
 
 test('failed changes are counted', async () => {
-  const { m, alerts } = await opened({}, { failing: ['POST /api/v1/photos/albums/al1/shares'] });
+  const { m, alerts } = await opened({}, { failing: [`POST ${ALBUM_URL}/shares`] });
   m.stageAdd({ type: 'user', id: 3, username: 'carol' });
   m.stageAdd({ type: 'user', id: 4, username: 'dave' });
 
@@ -180,8 +238,9 @@ test('failed changes are counted', async () => {
 });
 
 test('creating a link sends its settings and copies it', async () => {
-  const link = { uuid: 'l1', url: 'https://x/photos/shared/t', allow_download: true, view_count: 0 };
-  const { m, requests, alerts } = await opened({ 'POST /api/v1/photos/albums/al1/links': link });
+  // The API gives the path of a link; the page hands out its whole address.
+  const link = { uuid: 'l1', url: '/photos/shared/t', allow_download: true, view_count: 0 };
+  const { m, requests, alerts, copied } = await opened({ [`POST ${ALBUM_URL}/links`]: link });
   m.showLinkForm = true;
   m.newLinkExpiry = '2030-01-31';
   m.newLinkPassword = 'secret';
@@ -191,17 +250,19 @@ test('creating a link sends its settings and copies it', async () => {
 
   assert.deepEqual(requests.at(-1).slice(0, 3), [
     'POST',
-    '/api/v1/photos/albums/al1/links',
+    `${ALBUM_URL}/links`,
     { allow_download: true, expires_at: '2030-01-31T23:59:59Z', password: 'secret' },
   ]);
   assert.equal(m.links[0].uuid, 'l1');
+  assert.equal(m.links[0].url, 'https://workspace.example/photos/shared/t');
   assert.equal(m.showLinkForm, false);
   await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(copied, ['https://workspace.example/photos/shared/t']);
   assert.deepEqual(alerts, [['success', 'Link copied to clipboard']]);
 });
 
 test('a failed link creation says so', async () => {
-  const { m, alerts } = await opened({}, { failing: ['POST /api/v1/photos/albums/al1/links'] });
+  const { m, alerts } = await opened({}, { failing: [`POST ${ALBUM_URL}/links`] });
 
   await m.createLink();
 
@@ -211,13 +272,16 @@ test('a failed link creation says so', async () => {
 
 test('revoking a link drops it', async () => {
   const { m, requests } = await opened({
-    'GET /api/v1/photos/albums/al1/links': [{ uuid: 'l1' }, { uuid: 'l2' }],
-    'DELETE /api/v1/photos/albums/al1/links/l1': null,
+    [`GET ${ALBUM_URL}/links`]: [{ uuid: 'l1', url: '/photos/shared/a' }, { uuid: 'l2', url: '/photos/shared/b' }],
   });
+  assert.deepEqual(m.links.map((l) => l.url), [
+    'https://workspace.example/photos/shared/a', 'https://workspace.example/photos/shared/b',
+  ]);
 
   await m.revokeLink('l1');
 
-  assert.deepEqual(requests.at(-1).slice(0, 2), ['DELETE', '/api/v1/photos/albums/al1/links/l1']);
+  // A link is revoked at its own address, not under its album.
+  assert.deepEqual(requests.at(-1).slice(0, 2), ['DELETE', '/api/v1/photos/albums/links/l1']);
   assert.deepEqual(m.links.map((l) => l.uuid), ['l2']);
 });
 

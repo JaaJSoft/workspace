@@ -2,9 +2,19 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadScript } = require('../../../common/tests/js/loader');
 
-function load({ folder = null, fetchResponse = null, sortOk = () => true } = {}) {
+// The import folder as the API answers it and as the page embeds it.
+const importFolder = (uuid, path, { group = null, davPath = null } = {}) => ({
+  folder: { uuid, name: path.split('/').pop() },
+  name: path.split('/').pop(),
+  path,
+  group,
+  dav_path: davPath,
+});
+
+function load({ folder = null, fetchResponse = null, sortOk = () => true, saveOk = true, picked = null } = {}) {
   const added = [];
   const warnings = [];
+  const errors = [];
   const requests = [];
   // The upload queue store: rows as createUploadQueue keeps them.
   const uploads = {
@@ -29,13 +39,16 @@ function load({ folder = null, fetchResponse = null, sortOk = () => true } = {})
     getCSRFToken: () => 'token',
     fetch: async (url, options) => {
       requests.push({ url, method: options.method, body: options.body });
-      const ok = url.endsWith('/by-date') ? sortOk() : true;
+      let ok = true;
+      if (url.endsWith('/sort')) ok = sortOk();
+      if (options.method === 'PUT') ok = saveOk;
       return { ok, json: async () => fetchResponse };
     },
     Alpine: { store: () => uploads },
-    AppAlert: { warning: (message) => warnings.push(message), error: () => {} },
+    AppAlert: { warning: (message) => warnings.push(message), error: (message) => errors.push(message) },
+    AppDialog: { folderPicker: async () => picked },
   });
-  return { ctx, mixin: ctx.photosImportMixin(), added, warnings, requests, uploads };
+  return { ctx, mixin: ctx.photosImportMixin(), added, warnings, errors, requests, uploads };
 }
 
 const file = (name, type) => ({ name, type });
@@ -55,20 +68,20 @@ test('only photos and videos are importable', () => {
 });
 
 test('an import queues the media into the resolved folder, keeping both on a name clash', async () => {
-  const folder = { uuid: 'f1', name: 'Photos', path: 'Photos', group: null };
-  const { mixin, added, warnings, requests } = load({ fetchResponse: folder });
+  const { mixin, added, warnings, requests } = load({ fetchResponse: importFolder('f1', 'Photos') });
 
   await mixin.importFiles([file('a.jpg', 'image/jpeg'), file('b.txt', 'text/plain')]);
 
+  // Asked for per import: the default folder is created by the first one.
   assert.deepEqual(requests.map(({ url, method }) => ({ url, method })), [
-    { url: '/api/v1/photos/import-folder', method: 'POST' },
+    { url: '/api/v1/photos/import-folder/ensure', method: 'POST' },
   ]);
   assert.equal(added.length, 1);
   assert.equal(added[0].file.name, 'a.jpg');
   assert.equal(added[0].folderId, 'f1');
   assert.equal(added[0].onConflict, 'rename');
   assert.equal(warnings.length, 1);
-  assert.equal(mixin.importFolder.uuid, 'f1');
+  assert.equal(mixin.importFolder.folder.uuid, 'f1');
 });
 
 test('nothing importable never creates the folder', async () => {
@@ -82,13 +95,10 @@ test('nothing importable never creates the folder', async () => {
 
 test('the WebDAV address is the path the server gives for the import folder, encoded', () => {
   const personal = load({
-    folder: {
-      uuid: 'f', name: 'Roll', path: 'Camera Roll/2024', group: null,
-      dav_path: '/My Files/Camera Roll/2024',
-    },
+    folder: importFolder('f', 'Camera Roll/2024', { davPath: '/My Files/Camera Roll/2024' }),
   });
   const shared = load({
-    folder: { uuid: 'g', name: 'Holidays', path: 'Holidays', group: 'Family', dav_path: null },
+    folder: importFolder('g', 'Holidays', { group: { id: 4, name: 'Family' } }),
   });
 
   assert.equal(
@@ -100,13 +110,41 @@ test('the WebDAV address is the path the server gives for the import folder, enc
   assert.equal(shared.mixin.importFolderLabel(), 'Holidays (Family)');
 });
 
+test('choosing an import folder names it by uuid, and shows what the server answers', async () => {
+  const { mixin, requests, errors } = load({
+    picked: { uuid: 'f2' },
+    fetchResponse: importFolder('f2', 'Trips/2024'),
+  });
+
+  await mixin.chooseImportFolder();
+
+  assert.deepEqual(requests, [
+    { url: '/api/v1/photos/import-folder', method: 'PUT', body: JSON.stringify({ folder: 'f2' }) },
+  ]);
+  assert.equal(mixin.importFolderLabel(), 'Trips/2024');
+  assert.deepEqual(errors, []);
+});
+
+test('a folder the server refuses leaves the import folder as it was', async () => {
+  const { mixin, errors } = load({
+    folder: importFolder('f1', 'Photos'),
+    picked: { uuid: 'f2' },
+    saveOk: false,
+    fetchResponse: { folder: ['Invalid pk "f2" - object does not exist.'] },
+  });
+
+  await mixin.chooseImportFolder();
+
+  assert.deepEqual(errors, ['Could not save the import folder']);
+  assert.equal(mixin.importFolder.folder.uuid, 'f1');
+});
+
 // ── Sorting by date ──────────────────────────────────────
 
-const SORT_API = '/api/v1/photos/import-folder/by-date';
+const SORT_API = '/api/v1/photos/import-folder/sort';
 
 async function importedTwo({ sortByDate, sortOk }) {
-  const folder = { uuid: 'f1', name: 'Pictures', path: 'Pictures', group: null };
-  const loaded = load({ fetchResponse: folder, sortOk });
+  const loaded = load({ fetchResponse: importFolder('f1', 'Pictures'), sortOk });
   loaded.mixin.photoPrefs = { import_by_date: sortByDate };
   // Something another page queued, into another folder.
   loaded.uploads.items.push({ id: 99, folderId: 'other', status: 'done', uuid: 'elsewhere' });
@@ -126,7 +164,7 @@ test('a finished import is reported for sorting, once, and only its own rows', a
   await mixin._sortImportsByDate();
 
   assert.deepEqual(requests, [
-    { url: SORT_API, method: 'POST', body: JSON.stringify({ files: ['u-a'] }) },
+    { url: SORT_API, method: 'POST', body: JSON.stringify({ uuids: ['u-a'] }) },
   ]);
 });
 
@@ -143,7 +181,7 @@ test('a failed row waits for its retry before it is reported', async () => {
   await mixin._sortImportsByDate();
 
   assert.deepEqual(
-    requests.map((request) => JSON.parse(request.body).files),
+    requests.map((request) => JSON.parse(request.body).uuids),
     [['u-a'], ['u-b']],
   );
 });
@@ -174,7 +212,7 @@ test('a report the server refused goes again with the next one', async () => {
   await mixin._sortImportsByDate();
 
   assert.deepEqual(
-    requests.map((request) => JSON.parse(request.body).files),
+    requests.map((request) => JSON.parse(request.body).uuids),
     [['u-2', 'u-3'], ['u-2', 'u-3']],
   );
 });

@@ -349,11 +349,11 @@ test('a photo only the album serves opens and downloads through the album', () =
   const app = load({ fileActions: fetchActionsReturning({}).fileActions }).ctx.photosApp();
 
   app.openCtxMenu({ clientX: 1, clientY: 1 }, tile({
-    albumScoped: '1', filesUrl: '', downloadUrl: '/api/v1/photos/albums/al1/files/u1/download',
+    albumScoped: '1', filesUrl: '', downloadUrl: '/api/v1/photos/albums/al1/items/u1/download',
   }));
 
   assert.deepEqual(app.ctxMenuRows().map((group) => Array.from(group)), [['open'], ['download']]);
-  assert.equal(app.ctxDownloadUrl(), '/api/v1/photos/albums/al1/files/u1/download');
+  assert.equal(app.ctxDownloadUrl(), '/api/v1/photos/albums/al1/items/u1/download');
 });
 
 test('the menu of a person offers its cover and the way out of it', async () => {
@@ -786,24 +786,65 @@ test('a navigation that replaces the listing drops the selection', () => {
 
 // ── Albums ───────────────────────────────────────────────
 
+// Answers from `routes` ("METHOD url" -> body, or a function): null is a 204,
+// and a list is its last page.
 function jsonFetch(routes, requests = []) {
-  return (url, opts) => {
-    requests.push([opts.method, url, opts.body ? JSON.parse(opts.body) : undefined]);
-    const body = typeof routes === 'function' ? routes(url, opts) : routes[`${opts.method} ${url}`];
-    return Promise.resolve({ ok: true, status: body === null ? 204 : 200, json: () => Promise.resolve(body) });
+  return (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    requests.push([method, url, opts.body ? JSON.parse(opts.body) : undefined]);
+    const body = typeof routes === 'function' ? routes(url, opts) : routes[`${method} ${url}`];
+    return Promise.resolve({
+      ok: true,
+      status: body === null ? 204 : 200,
+      headers: { get: () => null },
+      json: () => Promise.resolve(body),
+    });
   };
 }
 
+const ALBUM_ACTIONS = 'POST /api/v1/photos/albums/available-actions';
+
+test('a batch goes out a thousand rows at a time, and answers every row the server answered', async () => {
+  const requests = [];
+  const { ctx } = load({
+    getCSRFToken: () => 't',
+    fetch: jsonFetch((url, opts) => JSON.parse(opts.body).uuids.map((uuid) => ({ uuid })), requests),
+  });
+  const uuids = Array.from({ length: 2300 }, (_, i) => `u${i}`);
+
+  const rows = await ctx.photosBatch('/api/v1/photos/media/batch', 'edit', uuids, { date_mode: 'restore' });
+
+  assert.deepEqual(requests.map((r) => [r[1], r[2].action, r[2].uuids.length, r[2].data]), [
+    ['/api/v1/photos/media/batch', 'edit', 1000, { date_mode: 'restore' }],
+    ['/api/v1/photos/media/batch', 'edit', 1000, { date_mode: 'restore' }],
+    ['/api/v1/photos/media/batch', 'edit', 300, { date_mode: 'restore' }],
+  ]);
+  assert.equal(rows.length, 2300);
+  assert.equal(rows[2299].uuid, 'u2299');
+});
+
+test('a batch that answers nothing answers no row, and sends no data it was not given', async () => {
+  const requests = [];
+  const { ctx } = load({ getCSRFToken: () => 't', fetch: jsonFetch(() => null, requests) });
+
+  const rows = await ctx.photosBatch('/api/v1/photos/hidden/batch', 'unhide', ['a']);
+
+  assert.deepEqual(requests, [['POST', '/api/v1/photos/hidden/batch', { action: 'unhide', uuids: ['a'] }]]);
+  assert.deepEqual(Array.from(rows), []);
+});
+
 test('the album on screen and what its registry allows there', async () => {
+  const requests = [];
   const page = grid(['a'], { uuid: 'al1', title: 'Summer', sort_mode: 'manual' });
   const app = load({
     document: page.document,
     getCSRFToken: () => 't',
-    fetch: jsonFetch({ 'POST /api/v1/photos/albums/actions': { al1: [{ id: 'remove_items' }, { id: 'reorder' }] } }),
+    fetch: jsonFetch({ [ALBUM_ACTIONS]: { al1: [{ id: 'remove_items' }, { id: 'reorder' }] } }, requests),
   }).ctx.photosApp();
 
   await app.syncAlbum();
 
+  assert.deepEqual(requests, [['POST', '/api/v1/photos/albums/available-actions', { uuids: ['al1'] }]]);
   assert.equal(app.albumUuid, 'al1');
   assert.equal(app.albumAllows('remove_items'), true);
   assert.equal(app.albumAllows('set_cover'), false);
@@ -815,7 +856,7 @@ test('the album menu takes the actions the page asked for once, then asks again'
   const app = load({
     document: page.document,
     getCSRFToken: () => 't',
-    fetch: jsonFetch({ 'POST /api/v1/photos/albums/actions': { al1: [{ id: 'rename' }, { id: 'reorder' }] } }, requests),
+    fetch: jsonFetch({ [ALBUM_ACTIONS]: { al1: [{ id: 'rename' }, { id: 'reorder' }] } }, requests),
   }).ctx.photosApp();
   await app.syncAlbum();
   const anchor = { getBoundingClientRect: () => ({ left: 10, bottom: 40 }) };
@@ -854,7 +895,7 @@ test('a failed read of the album actions is asked again when the menu opens', as
     fetch: (url, opts) => {
       requests.push(url);
       if (fail) return Promise.reject(new Error('offline'));
-      return jsonFetch({ 'POST /api/v1/photos/albums/actions': { al1: [{ id: 'rename' }] } })(url, opts);
+      return jsonFetch({ [ALBUM_ACTIONS]: { al1: [{ id: 'rename' }] } })(url, opts);
     },
   }).ctx.photosApp());
   await app.syncAlbum();
@@ -884,8 +925,10 @@ test('the picker lists only the albums the viewer may add to', async () => {
     document: { getElementById: (id) => (id === 'album-picker' ? dialog : null), querySelector: () => null },
     getCSRFToken: () => 't',
     fetch: jsonFetch({
-      'GET /api/v1/photos/albums': [{ uuid: 'x', title: 'Mine' }, { uuid: 'y', title: 'Read only' }],
-      'POST /api/v1/photos/albums/actions': { x: [{ id: 'add_items' }], y: [{ id: 'rename' }] },
+      'GET /api/v1/photos/albums': [
+        { uuid: 'x', title: 'Mine', item_count: 3 }, { uuid: 'y', title: 'Read only', item_count: 0 },
+      ],
+      [ALBUM_ACTIONS]: { x: [{ id: 'add_items' }], y: [{ id: 'rename' }] },
     }),
   }).ctx.photosApp();
 
@@ -897,31 +940,67 @@ test('the picker lists only the albums the viewer may add to', async () => {
   assert.equal(app.picker.loading, false);
 });
 
-test('adding posts the photos, closes the picker and clears the selection', async () => {
-  const page = grid(['a', 'b']);
+// The picker open on a selection of `uuids`, the album API answering `routes`.
+function pickerPage(uuids, routes, extra = {}) {
+  const page = grid(uuids);
   const dialog = { open: true, close() { this.open = false; } };
   const requests = [];
   const alerts = [];
   const app = load({
     document: { ...page.document, getElementById: (id) => (id === 'album-picker' ? dialog : null) },
     getCSRFToken: () => 't',
-    fetch: jsonFetch({ 'POST /api/v1/photos/albums/x/items': { added: 2 } }, requests),
+    fetch: jsonFetch(routes, requests),
     AppAlert: { success: (m) => alerts.push(m), error: (m) => alerts.push(m) },
     location: { href: '/photos' },
+    ...extra,
   }).ctx.photosApp();
   app.$ajax = () => Promise.resolve();
-  app.toggleTileSelection(page.tiles.a, { shiftKey: false });
-  app.toggleTileSelection(page.tiles.b, { shiftKey: false });
+  for (const uuid of uuids) app.toggleTileSelection(page.tiles[uuid], { shiftKey: false });
   app.picker.files = app.selection.slice();
+  return { app, dialog, requests, alerts };
+}
+
+const ITEMS = (album) => `POST /api/v1/photos/albums/${album}/items/batch`;
+
+test('adding sends the photos as a batch, closes the picker and clears the selection', async () => {
+  const { app, dialog, requests, alerts } = pickerPage(['a', 'b'], { [ITEMS('x')]: [{ uuid: 'a' }, { uuid: 'b' }] });
 
   await app.addToAlbum({ uuid: 'x', title: 'Summer' });
 
   assert.deepEqual(requests.map((r) => [r[0], r[1], r[2]]), [
-    ['POST', '/api/v1/photos/albums/x/items', { files: ['a', 'b'] }],
+    ['POST', '/api/v1/photos/albums/x/items/batch', { action: 'add', uuids: ['a', 'b'] }],
   ]);
   assert.equal(dialog.open, false);
   assert.equal(app.selection.length, 0);
   assert.deepEqual(alerts, ['Added 2 photos to "Summer"']);
+});
+
+test('adding counts the items the server added, not the photos asked', async () => {
+  // b was in the album already: the answer leaves it out.
+  const some = pickerPage(['a', 'b'], { [ITEMS('x')]: [{ uuid: 'a' }] });
+  await some.app.addToAlbum({ uuid: 'x', title: 'Summer' });
+  assert.deepEqual(some.alerts, ['Added 1 photo to "Summer"']);
+
+  const none = pickerPage(['a', 'b'], { [ITEMS('x')]: [] });
+  await none.app.addToAlbum({ uuid: 'x', title: 'Summer' });
+  assert.deepEqual(none.alerts, ['Already in "Summer"']);
+});
+
+test('a new album is created empty, then takes the photos', async () => {
+  const { app, requests, alerts } = pickerPage(['a', 'b'], {
+    'POST /api/v1/photos/albums': { uuid: 'n', title: 'Winter', item_count: 0 },
+    [ITEMS('n')]: [{ uuid: 'a' }, { uuid: 'b' }],
+  });
+  app._askAlbumTitle = async () => 'Winter';
+
+  await app.createAlbumFromPicker();
+
+  assert.deepEqual(requests.map((r) => [r[0], r[1], r[2]]), [
+    ['POST', '/api/v1/photos/albums', { title: 'Winter' }],
+    ['POST', '/api/v1/photos/albums/n/items/batch', { action: 'add', uuids: ['a', 'b'] }],
+  ]);
+  assert.equal(app.selection.length, 0);
+  assert.deepEqual(alerts, ['Created "Winter" with 2 photos']);
 });
 
 test('removing from the album takes the tiles off the page', async () => {
@@ -936,7 +1015,8 @@ test('removing from the album takes the tiles off the page', async () => {
   const app = load({
     document: page.document,
     getCSRFToken: () => 't',
-    fetch: jsonFetch((url) => (url.endsWith('/actions') ? { al1: [{ id: 'remove_items' }] } : { removed: 1 }), requests),
+    // A removal answers nothing.
+    fetch: jsonFetch((url) => (url.endsWith('/available-actions') ? { al1: [{ id: 'remove_items' }] } : null), requests),
     AppAlert: { success() {}, error() {} },
     location: { href: '/photos/albums/al1' },
   }).ctx.photosApp();
@@ -945,7 +1025,9 @@ test('removing from the album takes the tiles off the page', async () => {
 
   await app.removeFromAlbum(['a']);
 
-  assert.deepEqual(requests[1].slice(1), ['/api/v1/photos/albums/al1/items/remove', { files: ['a'] }]);
+  assert.deepEqual(requests[1], [
+    'POST', '/api/v1/photos/albums/al1/items/batch', { action: 'remove', uuids: ['a'] },
+  ]);
   assert.equal(page.tiles.a.removed, true);
   assert.equal(page.tiles.b.removed, undefined);
 });
@@ -956,7 +1038,7 @@ test('removing does nothing where the registry did not offer it', async () => {
   const app = load({
     document: page.document,
     getCSRFToken: () => 't',
-    fetch: jsonFetch({ 'POST /api/v1/photos/albums/actions': { al1: [] } }, requests),
+    fetch: jsonFetch({ [ALBUM_ACTIONS]: { al1: [] } }, requests),
   }).ctx.photosApp();
   await app.syncAlbum();
 
@@ -976,7 +1058,7 @@ test('a drag declares move, and the tile it passes over accepts it as move', asy
   const app = load({
     document: page.document,
     getCSRFToken: () => 't',
-    fetch: jsonFetch({ 'POST /api/v1/photos/albums/actions': { al1: [{ id: 'reorder' }] } }),
+    fetch: jsonFetch({ [ALBUM_ACTIONS]: { al1: [{ id: 'reorder' }] } }),
   }).ctx.photosApp();
   await app.syncAlbum();
   const start = { dataTransfer: dataTransfer(), preventDefault() { this.prevented = true; } };
@@ -998,7 +1080,7 @@ test('a drag from a selected tile carries the selection, in page order', async (
   const app = load({
     document: page.document,
     getCSRFToken: () => 't',
-    fetch: jsonFetch((url) => (url.endsWith('/actions') ? { al1: [{ id: 'reorder' }] } : null), requests),
+    fetch: jsonFetch((url) => (url.endsWith('/available-actions') ? { al1: [{ id: 'reorder' }] } : null), requests),
   }).ctx.photosApp();
   await app.syncAlbum();
   app.toggleTileSelection(page.tiles.c, { shiftKey: false });
@@ -1010,8 +1092,8 @@ test('a drag from a selected tile carries the selection, in page order', async (
   app.startTileDrag({ dataTransfer: dataTransfer() }, page.tiles.a);
   await app.dropTileDrag({ clientX: 80, preventDefault() {} }, target);
 
-  assert.deepEqual(requests[1].slice(1), [
-    '/api/v1/photos/albums/al1/reorder', { files: ['a', 'c'], after: 'd' },
+  assert.deepEqual(requests[1], [
+    'POST', '/api/v1/photos/albums/al1/items/move', { uuids: ['a', 'c'], after: 'd' },
   ]);
   assert.deepEqual(target.inserted, ['a', 'c']);
 });
@@ -1021,7 +1103,7 @@ test('no drag starts where the registry does not offer reorder', async () => {
   const app = load({
     document: page.document,
     getCSRFToken: () => 't',
-    fetch: jsonFetch({ 'POST /api/v1/photos/albums/actions': { al1: [] } }),
+    fetch: jsonFetch({ [ALBUM_ACTIONS]: { al1: [] } }),
   }).ctx.photosApp();
   await app.syncAlbum();
   const start = { dataTransfer: dataTransfer(), preventDefault() { this.prevented = true; } };
@@ -1630,11 +1712,16 @@ test('the page tells the menus whether it is the Hidden view', () => {
   assert.equal(other.hiddenView, false);
 });
 
-test('hiding posts the selection and takes the tiles off the page', async () => {
+const HIDDEN_BATCH = 'POST /api/v1/photos/hidden/batch';
+// The Hidden view asks which photos the library still hides after an unhide.
+const STILL_HIDDEN = 'GET /api/v1/photos/media?hidden=true&limit=1000&offset=0';
+const hiddenEntries = (...uuids) => uuids.map((uuid) => ({ uuid, type: 'media' }));
+
+test('hiding sends the selection as a batch and takes the tiles off the page', async () => {
   const page = hiddenPage(['a', 'b', 'c']);
   const requests = [];
   const alerts = [];
-  const { app, refreshed } = loadHidden(page, { 'POST /api/v1/photos/hidden': { hidden: 2 } }, requests, alerts);
+  const { app, refreshed } = loadHidden(page, { [HIDDEN_BATCH]: hiddenEntries('a', 'b') }, requests, alerts);
   app.toggleTileSelection(page.tiles.a, { shiftKey: false });
   app.toggleTileSelection(page.tiles.b, { shiftKey: false });
 
@@ -1642,7 +1729,7 @@ test('hiding posts the selection and takes the tiles off the page', async () => 
   await app._refreshing;
 
   assert.deepEqual(requests.map((r) => r.slice(0, 3)), [
-    ['POST', '/api/v1/photos/hidden', { files: ['a', 'b'] }],
+    ['POST', '/api/v1/photos/hidden/batch', { action: 'hide', uuids: ['a', 'b'] }],
   ]);
   assert.equal(page.tiles.a.removed, true);
   assert.equal(page.tiles.c.removed, undefined);
@@ -1651,14 +1738,17 @@ test('hiding posts the selection and takes the tiles off the page', async () => 
   assert.deepEqual(refreshed, [['photos-nav', 'photos-header']]);
 });
 
-test('unhiding on the Hidden view posts to the remove endpoint', async () => {
+test('unhiding on the Hidden view unhides the batch, then asks what the library still hides', async () => {
   const page = hiddenPage(['a'], { hiddenView: true });
   const requests = [];
-  const { app } = loadHidden(page, { 'POST /api/v1/photos/hidden/remove': { unhidden: 1 } }, requests);
+  const { app } = loadHidden(page, { [HIDDEN_BATCH]: null, [STILL_HIDDEN]: [] }, requests);
 
   await app.setPhotosHidden(['a'], false);
 
-  assert.deepEqual(requests[0].slice(0, 3), ['POST', '/api/v1/photos/hidden/remove', { files: ['a'] }]);
+  assert.deepEqual(requests.map((r) => r.slice(0, 3)), [
+    ['POST', '/api/v1/photos/hidden/batch', { action: 'unhide', uuids: ['a'] }],
+    ['GET', '/api/v1/photos/media?hidden=true&limit=1000&offset=0', undefined],
+  ]);
   assert.equal(page.tiles.a.removed, true);
 });
 
@@ -1667,7 +1757,8 @@ test('unhiding keeps the tiles a hidden folder still hides, and says so', async 
   const alerts = [];
   const { app, refreshed } = loadHidden(
     page,
-    { 'POST /api/v1/photos/hidden/remove': { unhidden: 1, still_hidden: ['b'] } },
+    // b is in a hidden folder; z is another hidden photo, not one asked about.
+    { [HIDDEN_BATCH]: null, [STILL_HIDDEN]: [{ uuid: 'z', is_hidden: true }, { uuid: 'b', is_hidden: true }] },
     [],
     alerts,
   );
@@ -1684,6 +1775,49 @@ test('unhiding keeps the tiles a hidden folder still hides, and says so', async 
   assert.deepEqual(refreshed, [['photos-nav', 'photos-header']]);
 });
 
+test('what the library still hides is read past its first page', async () => {
+  const page = hiddenPage(['a', 'b'], { hiddenView: true });
+  const asked = [];
+  const { app } = loadHidden(page, {}, [], [], {
+    fetch: (url, opts = {}) => {
+      if (opts.method === 'POST') return Promise.resolve({ ok: true, status: 204 });
+      asked.push(url);
+      const first = url.endsWith('offset=0');
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: (name) => (name === 'X-Has-More' ? String(first) : null) },
+        json: () => Promise.resolve(first ? [{ uuid: 'z' }] : [{ uuid: 'b' }]),
+      });
+    },
+  });
+
+  await app.setPhotosHidden(['a', 'b'], false);
+
+  assert.deepEqual(asked, [
+    '/api/v1/photos/media?hidden=true&limit=1000&offset=0',
+    '/api/v1/photos/media?hidden=true&limit=1000&offset=1000',
+  ]);
+  assert.equal(page.tiles.a.removed, true);
+  assert.equal(page.tiles.b.removed, undefined);
+});
+
+test('an unhide whose check failed leaves the tiles and says so', async () => {
+  const page = hiddenPage(['a'], { hiddenView: true });
+  const alerts = [];
+  const { app } = loadHidden(page, {}, [], alerts, {
+    fetch: (url, opts = {}) => Promise.resolve(
+      opts.method === 'POST' ? { ok: true, status: 204 } : { ok: false, status: 500 },
+    ),
+  });
+
+  await app.setPhotosHidden(['a'], false);
+
+  assert.deepEqual(alerts, ['Failed to unhide']);
+  assert.equal(page.tiles.a.removed, undefined);
+  assert.equal(app.hiddenBusy, false);
+});
+
 test('a navigation to the other side while hiding refreshes the listing instead', async () => {
   let resolve;
   const page = hiddenPage(['a', 'b']);
@@ -1693,7 +1827,7 @@ test('a navigation to the other side while hiding refreshes the listing instead'
 
   const done = app.setPhotosHidden(['a'], true);
   app.hiddenView = true;
-  resolve({ ok: true, status: 200, json: () => Promise.resolve({ hidden: 1 }) });
+  resolve({ ok: true, status: 200, json: () => Promise.resolve(hiddenEntries('a')) });
   await done;
   await app._refreshing;
 
@@ -1720,33 +1854,35 @@ test('a refused hide leaves the tiles where they are', async () => {
 
 test('the hidden folders come from the page and leave the list once shown again', async () => {
   const folders = [
-    { uuid: 'f1', name: 'Trips', path: 'Trips', group: null },
-    { uuid: 'f2', name: 'Family', path: 'Family', group: 'Family' },
+    { uuid: 'f1', type: 'folder', name: 'Trips', path: 'Trips', group: null },
+    { uuid: 'f2', type: 'folder', name: 'Family', path: 'Family', group: { id: 3, name: 'Family' } },
   ];
   const requests = [];
-  const { app } = loadHidden(hiddenPage([], { folders }), { 'POST /api/v1/photos/hidden/remove': { unhidden: 1 } }, requests);
+  const { app } = loadHidden(hiddenPage([], { folders }), { 'DELETE /api/v1/photos/hidden/f1': null }, requests);
 
   assert.deepEqual(Array.from(app.hiddenFolders, (f) => app.hiddenFolderLabel(f)), ['Trips', 'Family (Family)']);
 
   await app.unhideFolder(folders[0]);
 
-  assert.deepEqual(requests[0].slice(0, 3), ['POST', '/api/v1/photos/hidden/remove', { files: ['f1'] }]);
+  assert.deepEqual(requests[0].slice(0, 3), ['DELETE', '/api/v1/photos/hidden/f1', undefined]);
   assert.deepEqual(Array.from(app.hiddenFolders, (f) => f.uuid), ['f2']);
 });
 
 test('hiding a folder picked in the dialog reloads the list and the page', async () => {
   const requests = [];
   const { app, refreshed } = loadHidden(hiddenPage([]), {
-    'POST /api/v1/photos/hidden': { hidden: 1 },
-    'GET /api/v1/photos/hidden/folders': [{ uuid: 'f1', name: 'Trips', path: 'Trips', group: null }],
+    'PUT /api/v1/photos/hidden/f1': null,
+    'GET /api/v1/photos/hidden?type=folder&limit=1000': [
+      { uuid: 'f1', type: 'folder', name: 'Trips', path: 'Trips', group: null },
+    ],
   }, requests, [], { AppDialog: { folderPicker: () => Promise.resolve({ uuid: 'f1', name: 'Trips' }) } });
 
   await app.hideFolder();
   await app._refreshing;
 
   assert.deepEqual(requests.map((r) => r.slice(0, 3)), [
-    ['POST', '/api/v1/photos/hidden', { files: ['f1'] }],
-    ['GET', '/api/v1/photos/hidden/folders', undefined],
+    ['PUT', '/api/v1/photos/hidden/f1', undefined],
+    ['GET', '/api/v1/photos/hidden?type=folder&limit=1000', undefined],
   ]);
   assert.deepEqual(Array.from(app.hiddenFolders, (f) => f.uuid), ['f1']);
   assert.deepEqual(refreshed, [['photos-nav', 'photos-content']]);
@@ -1881,7 +2017,7 @@ test('removing the last undated photo takes the Undated header off', () => {
 
 test('hiding every photo of a month takes its header off with it', async () => {
   const page = timeline(['month:2026-09', 'day:2026-09-30:a,b', 'month:2026-08', 'day:2026-08-12:c']);
-  const { app } = loadHidden(page, { 'POST /api/v1/photos/hidden': { hidden: 2 } }, []);
+  const { app } = loadHidden(page, { [HIDDEN_BATCH]: hiddenEntries('a', 'b') }, []);
 
   await app.setPhotosHidden(['a', 'b'], true);
 
@@ -1895,14 +2031,14 @@ test('a photo only the album serves gets its menu without asking Files', () => {
   const app = load({ fileActions }).ctx.photosApp();
 
   app.openCtxMenu({ clientX: 10, clientY: 10 }, tile({
-    albumScoped: '1', removable: '0', filesUrl: '', downloadUrl: '/api/v1/photos/albums/al1/files/u1/download',
+    albumScoped: '1', removable: '0', filesUrl: '', downloadUrl: '/api/v1/photos/albums/al1/items/u1/download',
   }));
 
   assert.deepEqual(calls, []);
   assert.deepEqual(Array.from(app.ctxMenu.actions), []);
   assert.equal(app.ctxMenu.photo.albumScoped, true);
   assert.equal(app.ctxMenu.photo.removable, false);
-  assert.equal(app.ctxMenu.photo.downloadUrl, '/api/v1/photos/albums/al1/files/u1/download');
+  assert.equal(app.ctxMenu.photo.downloadUrl, '/api/v1/photos/albums/al1/items/u1/download');
 });
 
 test('the selection knows what an album-scoped photo rules out', () => {
@@ -1971,7 +2107,7 @@ test('on an album the selection downloads through the album', async () => {
 
   await app.downloadSelection();
 
-  assert.deepEqual(requests, [['POST', '/api/v1/photos/albums/al1/download', { files: ['a', 'b'] }]]);
+  assert.deepEqual(requests, [['POST', '/api/v1/photos/albums/al1/download', { uuids: ['a', 'b'] }]]);
   assert.deepEqual(saved, ['photos.zip']);
   assert.equal(app.selectionBusy, false);
 });
@@ -2057,13 +2193,13 @@ test('a hover preview of an album-scoped video reads through the album', () => {
     document: { getElementById: () => null, querySelector: () => null, createElement: () => video },
   }).ctx.photosApp();
   app.photoPrefs = { video_hover_preview: true };
-  const t = tile({ contentUrl: '/api/v1/photos/albums/al1/files/u1/content' });
+  const t = tile({ contentUrl: '/api/v1/photos/albums/al1/items/u1/content' });
   t.querySelector = () => ({ appendChild: (el) => appended.push(el) });
 
   app.startHoverPreview(t);
   timers[0]();
 
-  assert.equal(video.src, '/api/v1/photos/albums/al1/files/u1/content');
+  assert.equal(video.src, '/api/v1/photos/albums/al1/items/u1/content');
 });
 
 test('similar photos are offered on what the page says the instance embeds', () => {

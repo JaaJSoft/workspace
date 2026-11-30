@@ -2,7 +2,7 @@
 // map, grouped while they crowd at the zoom shown, and beside it the grid of
 // those in the area on screen (photos/ui/partials/map_photos.html).
 //
-// Every point comes down at once (GET /api/v1/photos/map) and Supercluster
+// Every point comes down at once (GET /api/v1/photos/media/map) and Supercluster
 // groups them in the browser: a zoom or a pan regroups in a few
 // milliseconds, with no request. Only the grid asks the server, once the
 // map has settled.

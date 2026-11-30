@@ -88,7 +88,8 @@ class MailMessageListView(CacheControlMixin, ListAPIView):
         description=(
             "`is_read` and `is_starred` are written here whatever the server "
             "answers: the next sync puts back the value of a server that "
-            "refused. `folder` moves the message, on the server first."
+            "refused, and only the batch says which messages one refused. "
+            "`folder` moves the message, on the server first."
         ),
     ),
     delete=extend_schema(
@@ -178,27 +179,31 @@ class MailMessageBatchView(BatchView):
     def get_queryset(self):
         return live_messages(self.request.user).select_related("account", "folder")
 
-    def _answer(self, asked, changed):
+    def _answer(self, asked, *outcomes):
         """The changed rows, in the order they were asked in.
 
-        Not only the live ones: a message deleted for good, or moved on a
-        server that does not say where the copy went, is retired here and is
-        answered as it was. Left out, it would read like one the server
-        refused.
+        A message a server refused one part of the request for is left out,
+        whatever else changed on it. A message deleted for good, or moved on
+        a server that does not say where the copy went, is retired here and
+        is answered as it was: left out, it would read like a refused one.
         """
-        changed = {message.pk for message in changed}
+        changed = {m.pk for outcome in outcomes for m in outcome.changed}
+        changed -= {m.pk for outcome in outcomes for m in outcome.refused}
         rows = message_rows(user_messages(self.request.user)).filter(pk__in=changed)
         found = {row.pk: row for row in rows}
         return [found[message.pk] for message in asked if message.pk in found]
 
     def perform_edit(self, messages, data):
-        changed = []
+        # Flags before the move: a message the move retires here has taken
+        # them on its server by then, and its copy carries them.
+        outcomes = [
+            bulk_triage.flag_messages(messages, field, data[field])
+            for field in ("is_read", "is_starred")
+            if field in data
+        ]
         if "folder" in data:
-            changed += bulk_triage.move_messages(messages, data["folder"])
-        for field in ("is_read", "is_starred"):
-            if field in data:
-                changed += bulk_triage.flag_messages(messages, field, data[field])
-        return self._answer(messages, changed)
+            outcomes.append(bulk_triage.move_messages(messages, data["folder"]))
+        return self._answer(messages, *outcomes)
 
     def _file(self, messages, filing):
         return self._answer(messages, bulk_triage.file_messages(messages, filing))

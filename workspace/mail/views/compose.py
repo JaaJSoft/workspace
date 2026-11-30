@@ -210,11 +210,20 @@ class MailDraftDetailView(GenericAPIView):
     lookup_field = "uuid"
 
     def get_queryset(self):
-        return live_messages(self.request.user).select_related("account", "folder")
+        # A message filed anywhere else is no draft: deleting it here would
+        # take it off its server for good, past the Trash.
+        return (
+            live_messages(self.request.user)
+            .filter(folder__folder_type=MailFolder.FolderType.DRAFTS)
+            .select_related("account", "folder")
+        )
 
     @extend_schema(
         summary="Delete a draft",
-        description="For good: a draft does not go through the Trash.",
+        description=(
+            "For good: a draft does not go through the Trash. A message that "
+            "is not in a Drafts folder answers like one that does not exist."
+        ),
         responses={204: None},
     )
     def delete(self, request, uuid):

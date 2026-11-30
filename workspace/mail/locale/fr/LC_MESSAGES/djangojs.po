@@ -385,6 +385,21 @@ msgid "Some messages could not be moved."
 msgstr "Certains messages n’ont pas pu être déplacés."
 
 #: ui/static/mail/ui/js/mail_messages.js
+msgid "Some messages could not be deleted."
+msgstr "Certains messages n’ont pas pu être supprimés."
+
+#: ui/static/mail/ui/js/mail_messages.js
+msgid "The action could not be applied."
+msgstr "L’action n’a pas pu être appliquée."
+
+#: ui/static/mail/ui/js/mail_messages.js
+msgid ""
+"The mail server refused this change. It will be undone at the next sync."
+msgstr ""
+"Le serveur de messagerie a refusé ce changement. Il sera annulé à la "
+"prochaine synchronisation."
+
+#: ui/static/mail/ui/js/mail_messages.js
 msgid "Failed to load the headers."
 msgstr "Impossible de charger les en-têtes."
 

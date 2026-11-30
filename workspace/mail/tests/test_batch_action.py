@@ -134,13 +134,13 @@ class BatchFlagAnswerTests(TwoMessageBatchMixin, TestCase):
         self.assertNotIn("X-Has-More", resp)
 
     @patch("workspace.mail.services.imap_messages.set_uids_flag")
-    def test_a_refusal_keeps_the_local_flag_and_answers_the_messages(self, store):
+    def test_a_refusal_keeps_the_local_flag_and_leaves_the_messages_out(self, store):
         store.side_effect = OSError("connection reset")
 
         resp = self._post("mark_read")
 
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(len(resp.data), 2)
+        self.assertEqual(resp.data, [])
         self.assertFalse(
             MailMessage.objects.filter(folder=self.inbox, is_read=False).exists()
         )
@@ -287,6 +287,25 @@ class BatchLabelTests(TwoMessageBatchMixin, TestCase):
 
     def _labels(self, message):
         return list(message.message_labels.values_list("label__name", flat=True))
+
+    def test_labelling_costs_the_same_whatever_the_number_of_messages(self):
+        data = {"label": str(self.label.uuid)}
+        many = self.messages + [
+            MailMessage.objects.create(
+                account=self.account, folder=self.inbox, imap_uid=uid
+            )
+            for uid in range(10, 30)
+        ]
+        queries = {}
+        for size, messages in (("few", self.messages), ("many", many)):
+            for action in ("add_label", "remove_label"):
+                with CaptureQueriesContext(connection) as captured:
+                    resp = _batch(self.client, action, messages, data)
+                self.assertEqual(len(resp.data), len(messages))
+                queries[size, action] = len(captured)
+
+        for action in ("add_label", "remove_label"):
+            self.assertEqual(queries["many", action], queries["few", action], action)
 
     def test_add_label_attaches_it_and_answers_the_messages(self):
         resp = _batch(
@@ -450,7 +469,7 @@ class BatchActionOnTheServerTests(TwoMessageBatchMixin, TestCase):
         resp = self._post("star")
 
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(len(resp.data), 2)
+        self.assertEqual(resp.data, [])
         self.assertEqual(self._server_flags(), [set(), set()])
         self.assertFalse(
             MailMessage.objects.filter(folder=self.inbox, is_starred=False).exists()
@@ -496,12 +515,20 @@ class BatchActionOnTheServerTests(TwoMessageBatchMixin, TestCase):
 
         resp = self._post("mark_read")
 
-        self.assertEqual(len(resp.data), 3)
         flagged = {
             mailbox: self.server.flags(mailbox, 1) == {r"\Seen"}
             for mailbox in ("INBOX", "Archive")
         }
         self.assertEqual(sorted(flagged.values()), [False, True])
+        # The answer is the messages of the mailbox that took the flag.
+        self.assertEqual(
+            sorted(row["uuid"] for row in resp.data),
+            sorted(
+                str(message.uuid)
+                for message in self.messages
+                if flagged[message.folder.name]
+            ),
+        )
         kept = {
             folder.name: folder.remote_state is not None
             for folder in MailFolder.objects.filter(account=self.account)

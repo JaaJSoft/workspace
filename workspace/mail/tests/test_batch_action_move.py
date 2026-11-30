@@ -115,6 +115,11 @@ class BatchMoveIMAPFailureTests(BatchMoveMixin, TestCase):
     @patch("workspace.mail.services.imap_messages.set_uids_flag")
     @patch("workspace.mail.services.imap_messages.move_message", return_value=900)
     def test_a_move_and_a_flag_in_one_request(self, mock_move, mock_store):
+        uid = self.msg.imap_uid
+        calls = []
+        mock_store.side_effect = lambda *args: calls.append("store")
+        mock_move.side_effect = lambda *args: calls.append("move") or 900
+
         resp = self.client.post(
             URL,
             {
@@ -130,13 +135,17 @@ class BatchMoveIMAPFailureTests(BatchMoveMixin, TestCase):
         self.assertEqual(
             (row["folder"]["uuid"], row["is_read"]), (str(self.archive.uuid), True)
         )
-        # The flag goes to the mailbox the message is in now.
+        # The flag goes to the mailbox the message is in, before it leaves:
+        # the copy carries it, whether or not the server says where it went.
         _account, folder, uids, _flag, _value = mock_store.call_args.args
-        self.assertEqual((folder, uids), (self.archive, [900]))
+        self.assertEqual((folder.pk, uids), (self.inbox.pk, [uid]))
+        self.assertEqual(calls, ["store", "move"])
 
     @patch("workspace.mail.services.imap_messages.set_uids_flag")
     @patch("workspace.mail.services.imap_messages.move_message")
-    def test_a_refused_move_still_flags_the_message(self, mock_move, mock_store):
+    def test_a_message_whose_move_was_refused_is_left_out(self, mock_move, _store):
+        """It took the flag, but the answer is the messages the whole request
+        went through for: one still in its folder is not one of them."""
         mock_move.side_effect = RuntimeError("IMAP MOVE timeout")
 
         resp = self.client.post(
@@ -149,9 +158,11 @@ class BatchMoveIMAPFailureTests(BatchMoveMixin, TestCase):
             format="json",
         )
 
-        (row,) = resp.data
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data, [])
+        self.msg.refresh_from_db()
         self.assertEqual(
-            (row["folder"]["uuid"], row["is_starred"]), (str(self.inbox.uuid), True)
+            (self.msg.folder_id, self.msg.is_starred), (self.inbox.pk, True)
         )
 
 

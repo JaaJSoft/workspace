@@ -3,7 +3,8 @@
 // What the list asks the server and what it reads back: one scope (a folder,
 // a label, or the Inbox of every account), the filters of the toolbar, and a
 // page whose total and "another page follows" travel in the response headers.
-// Opening a row fetches its body only: the row is already the whole message.
+// Opening a row reads the message again with its body: the row may be older
+// than what was done to the message since the list was read.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -205,18 +206,58 @@ const row = (uuid, extra = {}) => ({
   ...extra,
 });
 
-test('opening a row fetches its body only and keeps the row as the message', async () => {
-  const app = listingApp(() => json(BODY));
+// The server's answers for one message: itself, then its body.
+const opened = (stored) => (url) => json(url.endsWith('/body') ? BODY : stored);
+const CARD = { uuid: 'card-1', kind: 'event' };
+
+test('opening a row reads the message and its body side by side', async () => {
+  const app = listingApp(opened(row(MSG_A)));
   const msg = row(MSG_A);
   app.messages = [msg];
 
   await app.selectMessage(msg);
 
-  assert.deepEqual(app.requests, [`/api/v1/mail/messages/${MSG_A}/body`]);
+  assert.deepEqual(app.requests, [
+    `/api/v1/mail/messages/${MSG_A}`,
+    `/api/v1/mail/messages/${MSG_A}/body`,
+  ]);
   assert.equal(app.messageDetail.uuid, MSG_A);
   assert.equal(app.messageDetail.subject, 'Numbers');
   assert.equal(app.messageDetail.body.html, '<p>Hi</p>');
   assert.equal(app.loadingDetail, false);
+});
+
+test('a card and a summary dismissed since the list was read stay dismissed', async () => {
+  // The row still carries both: the list was read before they were dismissed.
+  const stale = row(MSG_A, { extractions: [CARD], ai_summary_html: '<p>Short</p>' });
+  const app = listingApp(opened(row(MSG_A, { extractions: [], ai_summary_html: '' })));
+  app.messages = [stale];
+
+  await app.selectMessage(stale);
+
+  assert.deepEqual(Array.from(app.messageDetail.extractions), []);
+  assert.equal(app.aiSummary, null);
+});
+
+test('a summary written since the list was read is shown', async () => {
+  const app = listingApp(opened(row(MSG_A, { ai_summary_html: '<p>Short</p>' })));
+
+  await app.selectMessage(row(MSG_A));
+
+  assert.equal(app.aiSummary, '<p>Short</p>');
+});
+
+test('a card the server would not dismiss comes back', async () => {
+  const app = listingApp((url) => {
+    if (url.includes('/extractions/')) return json({ detail: 'Failed.' }, 500);
+    return opened(row(MSG_A, { extractions: [CARD] }))(url);
+  });
+  await app.selectMessage(row(MSG_A));
+
+  await app.dismissExtraction(CARD, app.messageDetail);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(Array.from(app.messageDetail.extractions, (e) => e.uuid), ['card-1']);
 });
 
 test('opening an unread row marks it read, on the row and on the open message', async () => {
@@ -224,7 +265,8 @@ test('opening an unread row marks it read, on the row and on the open message', 
   const app = makeApp();
   app._fetch = async (url, opts = {}) => {
     sent.push({ url, method: opts.method || 'GET', body: opts.body });
-    return json(opts.method === 'PATCH' ? {} : BODY);
+    if (opts.method === 'POST') return json([{ uuid: MSG_A }]);
+    return opened(row(MSG_A, { is_read: false }))(url);
   };
   const msg = row(MSG_A, { is_read: false });
   app.messages = [msg];
@@ -232,22 +274,19 @@ test('opening an unread row marks it read, on the row and on the open message', 
   await app.selectMessage(msg);
 
   assert.deepEqual(JSON.parse(JSON.stringify(sent)), [
+    { url: `/api/v1/mail/messages/${MSG_A}`, method: 'GET' },
     { url: `/api/v1/mail/messages/${MSG_A}/body`, method: 'GET' },
-    { url: `/api/v1/mail/messages/${MSG_A}`, method: 'PATCH', body: { is_read: true } },
+    {
+      url: '/api/v1/mail/messages/batch',
+      method: 'POST',
+      body: { action: 'edit', data: { is_read: true }, uuids: [MSG_A] },
+    },
   ]);
   assert.equal(msg.is_read, true);
   assert.equal(app.messageDetail.is_read, true);
 });
 
-test('a row whose AI summary is stored opens with it', async () => {
-  const app = listingApp(() => json(BODY));
-
-  await app.selectMessage(row(MSG_A, { ai_summary_html: '<p>Short</p>' }));
-
-  assert.equal(app.aiSummary, '<p>Short</p>');
-});
-
-test('a body that cannot be loaded opens nothing', async () => {
+test('a message that cannot be loaded opens nothing', async () => {
   const app = listingApp(() => json({ detail: 'Not found.' }, 404));
 
   await app.selectMessage(row(MSG_A));
@@ -256,16 +295,24 @@ test('a body that cannot be loaded opens nothing', async () => {
   assert.equal(app.loadingDetail, false);
 });
 
-test('a body arriving after another row was opened is dropped', async () => {
+test('a message arriving after another row was opened is dropped', async () => {
   const held = {};
   const app = makeApp();
-  app._fetch = (url) => new Promise((resolve) => { held[url] = () => resolve(json({ ...BODY, text: url })); });
+  app._fetch = (url) => new Promise((resolve) => {
+    const uuid = url.split('/')[5];
+    const answer = url.endsWith('/body') ? { ...BODY, text: url } : row(uuid);
+    held[url] = () => resolve(json(answer));
+  });
+  const release = (uuid) => {
+    held[`/api/v1/mail/messages/${uuid}`]();
+    held[`/api/v1/mail/messages/${uuid}/body`]();
+  };
 
   const first = app.selectMessage(row(MSG_A));
   const second = app.selectMessage(row(MSG_B));
-  held[`/api/v1/mail/messages/${MSG_B}/body`]();
+  release(MSG_B);
   await second;
-  held[`/api/v1/mail/messages/${MSG_A}/body`]();
+  release(MSG_A);
   await first;
 
   assert.equal(app.messageDetail.uuid, MSG_B);

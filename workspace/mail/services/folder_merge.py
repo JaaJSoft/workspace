@@ -46,23 +46,31 @@ def _lock_folders(*folders):
         folder.refresh_from_db()
 
 
-def merge_folder(folder, into):
-    """Make `folder` an alias of `into`. Returns the canonical folder."""
+def check_merge(folder, into):
+    """Raise the `MergeError` merging `folder` into `into` would meet.
+
+    For a caller with something to do before the merge that it cannot take
+    back. `merge_folder` asks again under its lock.
+    """
     if folder.pk == into.pk:
         raise MergeError("self")
     if folder.account_id != into.account_id:
         raise MergeError("cross_account")
+    if into.alias_of_id:
+        raise MergeError("target_is_alias")
+    if MailFolder.objects.filter(alias_of=folder).exists():
+        raise MergeError("has_aliases")
 
+
+def merge_folder(folder, into):
+    """Make `folder` an alias of `into`. Returns the canonical folder."""
     with transaction.atomic():
         # Validate under the lock, not before it. Two merges on an
         # overlapping pair would otherwise both read a clean state and both
         # commit, leaving a chain - and a folder two levels down is one no
         # read path resolves, so its mail shows up nowhere.
         _lock_folders(folder, into)
-        if into.alias_of_id:
-            raise MergeError("target_is_alias")
-        if MailFolder.objects.filter(alias_of=folder).exists():
-            raise MergeError("has_aliases")
+        check_merge(folder, into)
 
         # A canonical typed `other` takes the alias's special type: merging
         # `Sent` into a user-created `Envoyes` has to leave the account with a

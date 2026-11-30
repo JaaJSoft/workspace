@@ -64,9 +64,10 @@ function makeApp() {
   Object.assign(app, {
     async loadMessages() {},
     _fetch(url, opts) {
-      // Opening a message reads its body; everything else is an action.
+      // Opening a message reads it and its body; everything else is an action.
       if ((opts?.method || 'GET') === 'GET') {
-        return Promise.resolve({ ok: true, json: async () => ({ ...BODY }) });
+        const answer = url.endsWith('/body') ? { ...BODY } : message(url.split('/').pop());
+        return Promise.resolve({ ok: true, json: async () => answer });
       }
       return pending(actions, url, opts);
     },

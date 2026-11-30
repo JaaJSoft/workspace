@@ -7,7 +7,8 @@ place it survives the IMAP round-trip), and its threading headers come from
 a stored parent rather than from the caller.
 """
 
-from ..models import MailMessage
+from ..models import MailFolder, MailMessage
+from ..queries import special_folder
 
 
 def save_composed_draft(
@@ -62,9 +63,15 @@ def save_composed_draft(
 
     old_uid = None
     if replace_draft_uuid:
+        # Only a message of the folder save_draft expunges from: the UID of
+        # one filed elsewhere is another draft's number there.
+        drafts_folder = special_folder(account, MailFolder.FolderType.DRAFTS)
         old_uid = (
             MailMessage.objects.filter(
-                uuid=replace_draft_uuid, account=account, deleted_at__isnull=True
+                uuid=replace_draft_uuid,
+                account=account,
+                folder=drafts_folder,
+                deleted_at__isnull=True,
             )
             .values_list("imap_uid", flat=True)
             .first()

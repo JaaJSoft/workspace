@@ -12,6 +12,7 @@ from workspace.common.logging import scrub
 from ..models import MailFolder
 from .folder_merge import (
     MergeError,
+    check_merge,
     merge_folder,
     promote_alias,
     set_group_hidden,
@@ -99,12 +100,17 @@ def add_folder(account, values):
     return folder
 
 
+def _merge_refused(error):
+    reason = MERGE_REFUSALS.get(error.code, _("This merge is not allowed"))
+    return FolderRefused("alias_of", reason)
+
+
 def change_folder(folder, changes):
     """Apply validated *changes* to *folder*.
 
-    Everything is checked before the server is asked for anything: a refusal
-    answered after a rename went through would leave the two apart with
-    nothing telling the caller the rename happened.
+    Everything is checked first, then the server is asked, in one command,
+    and only then is anything written here. So a request that is refused,
+    by us or by the server, has changed nothing.
     """
     special = folder.folder_type != MailFolder.FolderType.OTHER
     account = folder.account
@@ -118,18 +124,12 @@ def change_folder(folder, changes):
         if special:
             raise FolderRefused("parent", _("Cannot move a special folder"))
         _check_parent(account, changes["parent"], folder)
-
-    if "alias_of" in changes:
-        target = changes["alias_of"]
-        if target is None:
-            unmerge_folder(folder)
-        else:
-            try:
-                merge_folder(folder, target)
-            except MergeError as error:
-                reason = MERGE_REFUSALS.get(error.code, _("This merge is not allowed"))
-                raise FolderRefused("alias_of", reason) from None
-        folder.refresh_from_db()
+    target = changes.get("alias_of")
+    if target is not None:
+        try:
+            check_merge(folder, target)
+        except MergeError as error:
+            raise _merge_refused(error) from None
 
     if moving:
         parent = changes["parent"]
@@ -139,8 +139,9 @@ def change_folder(folder, changes):
             move_folder,
             folder,
             parent.name if parent else "",
+            changes["display_name"] if renaming else None,
         )
-    if renaming:
+    elif renaming:
         _on_server(
             _("Failed to rename folder"),
             account,
@@ -148,6 +149,17 @@ def change_folder(folder, changes):
             folder,
             changes["display_name"],
         )
+
+    if "alias_of" in changes:
+        if target is None:
+            unmerge_folder(folder)
+        else:
+            try:
+                merge_folder(folder, target)
+            # Only a merge that landed on the pair since the check above.
+            except MergeError as error:
+                raise _merge_refused(error) from None
+        folder.refresh_from_db()
 
     local = _local_values(changes)
     # Hiding the folder others are merged into hides the whole group.

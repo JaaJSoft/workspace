@@ -139,6 +139,25 @@ class SaveDraftApiTests(DraftApiTestCase):
         foreign.refresh_from_db()
         self.assertIsNone(foreign.deleted_at)
 
+    def test_replaces_naming_a_message_that_is_no_draft_expunges_nothing(self):
+        """Its UID is a number of its own folder: in Drafts, that number is
+        another draft, and it was that one the save expunged."""
+        bystander = self._save(subject="Kept").json()
+        kept_uid = MailMessage.objects.get(uuid=bystander["uuid"]).imap_uid
+        inbox = MailFolder.objects.create(
+            account=self.account, name="INBOX", folder_type="inbox"
+        )
+        received = MailMessage.objects.create(
+            account=self.account, folder=inbox, imap_uid=kept_uid
+        )
+
+        resp = self._save(subject="New", replaces=str(received.uuid))
+
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED, resp.content)
+        self.assertEqual([m["Subject"] for m in self._stored()], ["Kept", "New"])
+        received.refresh_from_db()
+        self.assertIsNone(received.deleted_at)
+
     def test_another_users_account_answers_like_an_unknown_one(self):
         other = User.objects.create_user(username="stranger", password="pass")
         foreign = _account(other, "them@example.com")
@@ -231,6 +250,28 @@ class DeleteDraftApiTests(DraftApiTestCase):
         self.assertEqual(len(self.server.uids("Drafts")), 1)
         self.draft.refresh_from_db()
         self.assertIsNone(self.draft.deleted_at)
+
+    def test_a_message_that_is_no_draft_answers_like_an_unknown_one(self):
+        """It was expunged from its own folder for good, past the Trash."""
+        inbox = MailFolder.objects.create(
+            account=self.account, name="INBOX", folder_type="inbox"
+        )
+        self.server.deliver("INBOX", uid=5, subject="Received")
+        received = MailMessage.objects.create(
+            account=self.account, folder=inbox, imap_uid=5
+        )
+
+        refused = self._delete(received.uuid)
+        unknown = self._delete(uuid.uuid4())
+
+        self.assertEqual(refused.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(
+            (refused.status_code, refused.content),
+            (unknown.status_code, unknown.content),
+        )
+        self.assertEqual(self.server.uids("INBOX"), [5])
+        received.refresh_from_db()
+        self.assertIsNone(received.deleted_at)
 
     def test_the_counter_of_the_drafts_folder_follows(self):
         self.drafts.refresh_from_db()

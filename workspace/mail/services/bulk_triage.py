@@ -2,19 +2,25 @@
 
 A selection of the unified inbox spans accounts, and every change goes
 through each account's server. So nothing here is all or nothing: each
-function answers the messages it changed, and leaves out those the server
-refused or that had nowhere to go.
+function answers an `Outcome`, the messages it changed and those a server
+refused. A message that had nowhere to go (archived already, of another
+account than the folder or the label) is in neither.
 """
 
 import logging
+from typing import NamedTuple
 
 from django.db import transaction
 
 from workspace.common.logging import scrub
 
-from ..models import MailMessage
+from ..models import MailMessage, MailMessageLabel
 from ..queries import canonical_folder, canonical_folder_id
-from .counts import refresh_folders_counts_bulk, refresh_labels_for_messages
+from .counts import (
+    refresh_folders_counts_bulk,
+    refresh_label_counts,
+    refresh_labels_for_messages,
+)
 from .imap_connection import shared_connections
 from .triage import (
     archive_message,
@@ -22,7 +28,6 @@ from .triage import (
     mark_not_spam,
     move_to_folder,
     report_spam,
-    set_label,
     trash_message,
 )
 
@@ -45,12 +50,17 @@ FLAGS = {
 }
 
 
+class Outcome(NamedTuple):
+    changed: list
+    refused: list
+
+
 def flag_messages(messages, field, value):
     """Give every one of *messages* the flag, here and on its server.
 
     The rows take it whatever the servers answer, as a single message does:
-    the next sync puts back the value of a mailbox that refused. So every
-    message comes back.
+    the next sync puts back the value of a mailbox that refused. Its messages
+    are answered as refused all the same, so the caller can say so.
     """
     from .imap_messages import set_uids_flag
     from .imap_sync import forget_remote_state
@@ -63,13 +73,13 @@ def flag_messages(messages, field, value):
         uids_by_mailbox.setdefault((message.account, message.folder), []).append(
             message.imap_uid
         )
-    refused = set()
+    refusing = set()
     with shared_connections():
         for (account, folder), uids in uids_by_mailbox.items():
             try:
                 set_uids_flag(account, folder, uids, imap_flag, value)
             except Exception as error:
-                refused.add(folder.pk)
+                refusing.add(folder.pk)
                 logger.warning(
                     "IMAP flag %s failed for folder %s: %s",
                     scrub(field),
@@ -78,19 +88,23 @@ def flag_messages(messages, field, value):
                 )
     with transaction.atomic():
         MailMessage.objects.bulk_update(messages, [field])
-        forget_remote_state(refused)
+        forget_remote_state(refusing)
         refresh_folders_counts_bulk({message.folder_id for message in messages})
         if field == "is_read":
             refresh_labels_for_messages([message.pk for message in messages])
-    return list(messages)
+    return Outcome(
+        changed=[m for m in messages if m.folder_id not in refusing],
+        refused=[m for m in messages if m.folder_id in refusing],
+    )
 
 
 def _each(messages, change, what):
     """Run *change* on each message, one connection per account for the lot.
 
-    Answers the messages it changed and the folders whose counters moved.
+    Answers the outcome and the folders whose counters moved.
     """
     changed = []
+    refused = []
     touched = set()
     with shared_connections():
         for message in messages:
@@ -100,6 +114,7 @@ def _each(messages, change, what):
                 if not change(message):
                     continue
             except Exception as error:
+                refused.append(message)
                 logger.warning(
                     "IMAP %s failed for message %s: %s",
                     scrub(what),
@@ -109,7 +124,7 @@ def _each(messages, change, what):
                 continue
             changed.append(message)
             touched.update({source, message.folder_id})
-    return changed, touched
+    return Outcome(changed, refused), touched
 
 
 def move_messages(messages, target):
@@ -126,29 +141,42 @@ def move_messages(messages, target):
         move_to_folder(message, target, refresh=False)
         return True
 
-    moved, touched = _each(messages, move, "move")
+    outcome, touched = _each(messages, move, "move")
     refresh_folders_counts_bulk(touched | {target.pk})
-    return moved
+    return outcome
 
 
 def file_messages(messages, filing):
     """File *messages* the way *filing* says: ``delete`` (to the Trash, or for
     good from it), ``archive``, ``spam`` or ``not_spam``."""
-    filed, touched = _each(
+    outcome, touched = _each(
         messages, lambda message: FILINGS[filing](message, refresh=False), filing
     )
     with transaction.atomic():
         refresh_folders_counts_bulk(touched)
         if filing == "delete":
-            refresh_labels_for_messages([message.pk for message in filed])
-    return filed
+            refresh_labels_for_messages([message.pk for message in outcome.changed])
+    return outcome
 
 
 def label_messages(messages, label, attached):
-    """Put *label* on *messages*, or take it off: those of its account."""
-    return [
-        message
-        for message in messages
-        if message.account_id == label.account_id
-        and set_label(message, label, attached)
-    ]
+    """Put *label* on *messages*, or take it off: those of its account.
+
+    Labels are ours, not the server's: nothing is refused, and the label is
+    counted again once for the lot.
+    """
+    own = [message for message in messages if message.account_id == label.account_id]
+    links = MailMessageLabel.objects.filter(label=label, message__in=own)
+    with transaction.atomic():
+        holding = set(links.values_list("message_id", flat=True))
+        if attached:
+            changed = [message for message in own if message.pk not in holding]
+            MailMessageLabel.objects.bulk_create(
+                [MailMessageLabel(message=message, label=label) for message in changed],
+                ignore_conflicts=True,
+            )
+        else:
+            changed = [message for message in own if message.pk in holding]
+            links.delete()
+        refresh_label_counts(label)
+    return Outcome(changed, [])

@@ -338,6 +338,44 @@ class MailFolderCreateTests(MailTestMixin, APITestCase):
         self.assertEqual(resp.data["account"]["uuid"], str(self.account.uuid))
         mock_create.assert_called_once_with(self.account, "NewFolder", "")
 
+    @patch("workspace.mail.services.folder_changes.create_folder")
+    def test_a_folder_cannot_be_created_merged(self, mock_create):
+        """`alias_of` was accepted and ignored: the folder was created on its
+        own, and nothing in the answer but its null said so."""
+        self.client.force_authenticate(self.user)
+        resp = self.client.post(
+            self.url,
+            {
+                "account": str(self.account.uuid),
+                "display_name": "NewFolder",
+                "alias_of": str(self.sent.uuid),
+            },
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            resp.data, {"alias_of": ["A folder is merged once it has been created."]}
+        )
+        mock_create.assert_not_called()
+
+    @patch("workspace.mail.services.folder_changes.create_folder")
+    def test_a_folder_created_with_a_null_alias_is_a_plain_folder(self, mock_create):
+        mock_create.return_value = self.custom
+        self.client.force_authenticate(self.user)
+
+        resp = self.client.post(
+            self.url,
+            {
+                "account": str(self.account.uuid),
+                "display_name": "NewFolder",
+                "alias_of": None,
+            },
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+
     def test_create_folder_missing_display_name(self):
         self.client.force_authenticate(self.user)
         resp = self.client.post(
@@ -830,7 +868,7 @@ class MailFolderMoveTests(MailTestMixin, APITestCase):
             folder_type="other",
         )
 
-        def side_effect(account, folder, new_parent_name):
+        def side_effect(account, folder, new_parent_name, new_display_name):
             folder.name = f"{new_parent_name}/{folder.display_name}"
             folder.display_name = folder.display_name
             folder.save(update_fields=["name", "display_name", "updated_at"])
@@ -848,7 +886,28 @@ class MailFolderMoveTests(MailTestMixin, APITestCase):
         )
 
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        mock_move.assert_called_once_with(self.account, self.custom, "Work")
+        mock_move.assert_called_once_with(self.account, self.custom, "Work", None)
+
+    @patch("workspace.mail.services.folder_changes.rename_folder")
+    @patch("workspace.mail.services.folder_changes.move_folder")
+    def test_a_move_and_a_rename_are_one_command(self, mock_move, mock_rename):
+        """Two commands could be refused between them: the folder would have
+        moved for a request answered as failed."""
+        work = MailFolder.objects.create(
+            account=self.account, name="Work", display_name="Work", folder_type="other"
+        )
+        mock_move.side_effect = lambda account, folder, parent, name: folder
+
+        self.client.force_authenticate(self.user)
+        resp = self.client.patch(
+            self._url(self.custom),
+            {"parent": str(work.uuid), "display_name": "Renamed"},
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        mock_move.assert_called_once_with(self.account, self.custom, "Work", "Renamed")
+        mock_rename.assert_not_called()
 
     @patch("workspace.mail.services.folder_changes.move_folder")
     def test_move_folder_to_root(self, mock_move):
@@ -866,7 +925,7 @@ class MailFolderMoveTests(MailTestMixin, APITestCase):
             folder_type="other",
         )
 
-        def side_effect(account, folder, new_parent_name):
+        def side_effect(account, folder, new_parent_name, new_display_name):
             folder.name = folder.display_name
             folder.save(update_fields=["name", "display_name", "updated_at"])
             return folder
@@ -883,7 +942,7 @@ class MailFolderMoveTests(MailTestMixin, APITestCase):
         )
 
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        mock_move.assert_called_once_with(self.account, subfolder, "")
+        mock_move.assert_called_once_with(self.account, subfolder, "", None)
 
     def test_cannot_move_special_folder(self):
         """Special folders (inbox, sent, etc.) cannot be moved."""
@@ -1640,6 +1699,46 @@ class MailFolderMergeApiTests(MailTestMixin, APITestCase):
 
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         mock_rename.assert_not_called()
+
+    @patch(
+        "workspace.mail.services.folder_changes.rename_folder",
+        side_effect=Exception("IMAP error"),
+    )
+    def test_a_refused_rename_merges_nothing(self, _rename):
+        for changes in (
+            {"alias_of": str(self.sent.uuid)},
+            {"is_hidden": True, "icon": "rocket"},
+        ):
+            with self.subTest(changes=changes):
+                resp = self.client.patch(
+                    self.url(self.custom),
+                    {**changes, "display_name": "Renamed"},
+                    format="json",
+                )
+
+                self.assertEqual(resp.status_code, status.HTTP_502_BAD_GATEWAY)
+                self.custom.refresh_from_db()
+                self.assertEqual(
+                    (self.custom.alias_of, self.custom.is_hidden, self.custom.icon),
+                    (None, False, None),
+                )
+
+    @patch(
+        "workspace.mail.services.folder_changes.rename_folder",
+        side_effect=Exception("IMAP error"),
+    )
+    def test_a_refused_rename_unmerges_nothing(self, _rename):
+        self.merge(self.custom, self.sent)
+
+        resp = self.client.patch(
+            self.url(self.custom),
+            {"alias_of": None, "display_name": "Renamed"},
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_502_BAD_GATEWAY)
+        self.custom.refresh_from_db()
+        self.assertEqual(self.custom.alias_of, self.sent)
 
     def test_malformed_alias_of_returns_400(self):
         resp = self.merge(self.custom, "not-a-uuid")

@@ -19,7 +19,7 @@ const LABEL = 'label-uuid';
 
 // `answer(request)` builds each response; the default is every message changed.
 function makeApp({ answer } = {}) {
-  const calls = { requests: [], reloads: 0, folderLoads: [], errors: [] };
+  const calls = { requests: [], reloads: 0, folderLoads: [], errors: [], warnings: [] };
   const ctx = loadScripts(
     [
       'workspace/common/static/ui/js/uuid.js',
@@ -43,7 +43,11 @@ function makeApp({ answer } = {}) {
       navHistory: { push() {}, replace() {}, returnTo() { return false; } },
       document: { getElementById: () => null },
       sidebarPreference: sidebarPreferenceStub(),
-      AppAlert: { error: (message) => calls.errors.push(message) },
+      AppAlert: {
+        error: (message) => calls.errors.push(message),
+        // The page keeps the alert to know whether it is still on screen.
+        warning: (message) => { calls.warnings.push(message); return { isConnected: true }; },
+      },
       console: { ...console, warn() {} },
     },
   );
@@ -134,14 +138,90 @@ test('a batch with nothing selected sends nothing', async () => {
   assert.deepEqual(calls.requests, []);
 });
 
-test('a refused batch reloads the list instead of trusting what was shown', async () => {
+for (const action of ['delete', 'mark_read', 'star', 'move']) {
+  test(`a refused ${action} says so and reloads the list instead of trusting what was shown`, async () => {
+    // A message of the selection was retired by a sync: nothing was applied.
+    const { app, calls } = makeApp({ answer: () => refused() });
+    app.selectedMessages = ['m1'];
+
+    await app.batchAction(action, TARGET);
+
+    assert.deepEqual(calls.errors, ['The action could not be applied.']);
+    assert.equal(calls.reloads, 1);
+    assert.equal(app.batchInProgress, false);
+  });
+}
+
+test('a refused move from the dialog says so and reloads the list', async () => {
   const { app, calls } = makeApp({ answer: () => refused() });
-  app.selectedMessages = ['m1'];
 
-  await app.batchAction('delete');
+  await app.moveMessages(['m1'], { uuid: TARGET });
 
+  assert.deepEqual(calls.errors, ['The action could not be applied.']);
   assert.equal(calls.reloads, 1);
-  assert.equal(app.batchInProgress, false);
+});
+
+test('a move that left a message where it was says so and puts the list back', async () => {
+  const { app, calls } = makeApp({ answer: () => changed(['m1']) });
+  app.selectedMessages = ['m1', 'm2'];
+
+  await app.batchAction('move', TARGET);
+
+  assert.deepEqual(calls.errors, ['Some messages could not be moved.']);
+  assert.equal(calls.reloads, 1);
+});
+
+// ----- Flags a server refused -----
+
+const REFUSED_FLAG = 'The mail server refused this change. It will be undone at the next sync.';
+
+test('a flag the server of one message refused is warned about, the flags kept', async () => {
+  // m2 is on a mailbox that refused the STORE: the answer leaves it out.
+  const { app, calls } = makeApp({ answer: () => changed(['m1']) });
+  app.selectedMessages = ['m1', 'm2'];
+
+  await app.batchAction('mark_read');
+
+  assert.deepEqual(calls.warnings, [REFUSED_FLAG]);
+  assert.deepEqual(Array.from(app.messages, (m) => m.is_read), [true, true, false]);
+  assert.equal(calls.reloads, 0);
+});
+
+test('a batch every server took warns of nothing', async () => {
+  const { app, calls } = makeApp();
+  app.selectedMessages = ['m1', 'm2'];
+
+  await app.batchAction('star');
+
+  assert.deepEqual(calls.warnings, []);
+  assert.deepEqual(calls.errors, []);
+});
+
+test('reading or starring one message goes through the batch, which says when its server refused', async () => {
+  const { app, calls } = makeApp({ answer: () => changed([]) });
+  const msg = app.messages[0];
+
+  await app.toggleStar(msg);
+  await app.toggleRead(msg, true);
+
+  assert.deepEqual(calls.requests, [
+    { url: BATCH_URL, method: 'POST', body: { action: 'edit', data: { is_starred: true }, uuids: ['m1'] } },
+    { url: BATCH_URL, method: 'POST', body: { action: 'edit', data: { is_read: true }, uuids: ['m1'] } },
+  ]);
+  // Kept here all the same, and one warning for the two: it is still on screen.
+  assert.equal(msg.is_starred, true);
+  assert.equal(msg.is_read, true);
+  assert.deepEqual(calls.warnings, [REFUSED_FLAG]);
+});
+
+test('a flag refused as a whole is taken back', async () => {
+  const { app, calls } = makeApp({ answer: () => refused() });
+  const msg = app.messages[0];
+
+  await app.toggleStar(msg);
+
+  assert.equal(msg.is_starred, false);
+  assert.deepEqual(calls.warnings, []);
 });
 
 // ----- Archive, Report spam, Not spam -----

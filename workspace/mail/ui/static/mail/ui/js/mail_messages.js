@@ -18,8 +18,52 @@ const MAIL_BATCH_REQUESTS = {
   not_spam: { action: 'not_spam' },
 };
 
+let mailRefusedAlert = null;
+
 window.mailMessagesMixin = function mailMessagesMixin() {
   return {
+    // A flag the server refused stays applied here, and the next sync puts
+    // its value back. One warning at a time: opening messages on an
+    // unreachable server would stack them.
+    _warnServerRefused() {
+      if (mailRefusedAlert && mailRefusedAlert.isConnected) return;
+      mailRefusedAlert = window.AppAlert.warning(
+        gettext('The mail server refused this change. It will be undone at the next sync.'),
+      );
+    },
+
+    // One change on several messages. Answers those that changed: a message
+    // its server refused, or one that had nowhere to go, is left out. Throws
+    // when the request is refused as a whole, as it is when one of the
+    // messages no longer exists.
+    async _batchMessages(request, uuids) {
+      const res = await this._fetch('/api/v1/mail/messages/batch', {
+        method: 'POST',
+        body: { ...request, uuids },
+      });
+      if (!res.ok) throw new Error('Batch refused');
+      return res.json();
+    },
+
+    // Through the batch even for one message: only its answer says that a
+    // server refused.
+    async _flagMessages(uuids, flags) {
+      const changed = await this._batchMessages({ action: 'edit', data: flags }, uuids);
+      if (changed.length < uuids.length) this._warnServerRefused();
+    },
+
+    // The message as the server holds it now, with its body, or null. Not
+    // the row of the list: a summary or an event card dismissed since the
+    // list was read is still on it.
+    async _fetchMessage(uuid) {
+      const [res, bodyRes] = await Promise.all([
+        this._fetch(`/api/v1/mail/messages/${uuid}`),
+        this._fetch(`/api/v1/mail/messages/${uuid}/body`),
+      ]);
+      if (!res.ok || !bodyRes.ok) return null;
+      return { ...(await res.json()), body: await bodyRes.json() };
+    },
+
     // ----- Messages -----
     _getAccountEmail(accountId) {
       const acc = this.accounts.find(a => a.uuid === accountId);
@@ -185,19 +229,14 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       const url = this._mailUrl(msg.uuid);
       if (wasOpen) window.navHistory.replace(url);
       else window.navHistory.push(url);
-      // The row of the list is the whole message: only its body is fetched.
-      const res = await this._fetch(`/api/v1/mail/messages/${msg.uuid}/body`);
+      const data = await this._fetchMessage(msg.uuid);
       // Bail if the user has selected another message in the meantime: a late
-      // body must not overwrite messageDetail/aiSummary for a different
+      // answer must not overwrite messageDetail/aiSummary for a different
       // selection, nor mark the wrong message read via toggleRead.
       if (this.selectedMessage?.uuid !== msg.uuid) return;
-      if (res.ok) {
-        const body = await res.json();
-        if (this.selectedMessage?.uuid !== msg.uuid) return;
-        this.messageDetail = { ...msg, body };
-        if (this.messageDetail.ai_summary_html) {
-          this.aiSummary = this.messageDetail.ai_summary_html;
-        }
+      if (data) {
+        this.messageDetail = data;
+        if (data.ai_summary_html) this.aiSummary = data.ai_summary_html;
         // Auto-mark as read
         if (!msg.is_read) {
           this.toggleRead(this.messageDetail, true);
@@ -216,16 +255,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       this._resetAi();
       const opening = isValidUuid(uuid) ? uuid : null;
       this._openingMessageUuid = opening;
-      let data = null;
-      if (opening) {
-        const [res, bodyRes] = await Promise.all([
-          this._fetch(`/api/v1/mail/messages/${uuid}`),
-          this._fetch(`/api/v1/mail/messages/${uuid}/body`),
-        ]);
-        if (res.ok && bodyRes.ok) {
-          data = { ...(await res.json()), body: await bodyRes.json() };
-        }
-      }
+      const data = opening ? await this._fetchMessage(uuid) : null;
       // A later open, close or restore took over while this one was in flight.
       if (this._openingMessageUuid !== opening) return;
       this._openingMessageUuid = null;
@@ -329,11 +359,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
         this._adjustUnreadCount(ref, newVal ? -1 : 1);
       }
       try {
-        const res = await this._fetch(`/api/v1/mail/messages/${msg.uuid}`, {
-          method: 'PATCH',
-          body: { is_read: newVal },
-        });
-        if (!res.ok) throw new Error('PATCH failed');
+        await this._flagMessages([msg.uuid], { is_read: newVal });
       } catch (e) {
         // Rollback the optimistic mutation so the UI doesn't lie.
         if (changed) {
@@ -354,11 +380,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       msg.is_starred = newVal;
       if (listMsg && listMsg !== msg) listMsg.is_starred = newVal;
       try {
-        const res = await this._fetch(`/api/v1/mail/messages/${msg.uuid}`, {
-          method: 'PATCH',
-          body: { is_starred: newVal },
-        });
-        if (!res.ok) throw new Error('PATCH failed');
+        await this._flagMessages([msg.uuid], { is_starred: newVal });
       } catch (e) {
         msg.is_starred = !newVal;
         if (listMsg && listMsg !== msg) listMsg.is_starred = !newVal;
@@ -473,14 +495,22 @@ window.mailMessagesMixin = function mailMessagesMixin() {
         ? { action: 'edit', data: { folder: targetFolderId } }
         : MAIL_BATCH_REQUESTS[action];
       try {
-        const res = await this._fetch('/api/v1/mail/messages/batch', {
-          method: 'POST',
-          body: { ...request, uuids: msgUuids },
-        });
-        if (!res.ok) throw new Error('Batch action failed');
+        const changed = await this._batchMessages(request, msgUuids);
+        if (changed.length < msgUuids.length) {
+          if (action === 'move') {
+            window.AppAlert.error(gettext('Some messages could not be moved.'));
+            await this.loadMessages();
+          } else if (action === 'delete') {
+            window.AppAlert.error(gettext('Some messages could not be deleted.'));
+            await this.loadMessages();
+          } else {
+            this._warnServerRefused();
+          }
+        }
       } catch (e) {
         // Rolling back optimistic flag/remove changes for an arbitrary batch
         // is fragile; reload from the server to reconcile.
+        window.AppAlert.error(gettext('The action could not be applied.'));
         await this.loadMessages();
       } finally {
         this.batchInProgress = false;
@@ -589,18 +619,20 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       // Optimistic UI update
       this._optimisticRemoveMessages(msgUuids);
       try {
-        const res = await this._fetch('/api/v1/mail/messages/batch', {
-          method: 'POST',
-          body: {
-            action: 'edit',
-            uuids: msgUuids,
-            data: { folder: targetFolder.uuid },
-          },
-        });
-        if (!res.ok) throw new Error('Move failed');
+        const moved = await this._batchMessages(
+          { action: 'edit', data: { folder: targetFolder.uuid } },
+          msgUuids,
+        );
+        // One left where it was is missing from the answer, and was removed
+        // from the list above. Put it back.
+        if (moved.length < msgUuids.length) {
+          window.AppAlert.error(gettext('Some messages could not be moved.'));
+          await this.loadMessages();
+        }
       } catch (e) {
         // Reinserting removed messages at their original positions in a paged
         // list is fragile; reload to reconcile with the server.
+        window.AppAlert.error(gettext('The action could not be applied.'));
         await this.loadMessages();
       } finally {
         this.batchInProgress = false;
@@ -688,15 +720,10 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       }
       this._optimisticRemoveMessages(msgUuids);
       try {
-        const res = await this._fetch('/api/v1/mail/messages/batch', {
-          method: 'POST',
-          body: { ...MAIL_BATCH_REQUESTS[action], uuids: msgUuids },
-        });
-        if (!res.ok) throw new Error(`${action} failed`);
-        // The answer is the messages that moved: one the server left where it
-        // was (refused, or nowhere to go) is missing from it, and was removed
-        // from the list above. Put it back.
-        const moved = await res.json();
+        // One the server left where it was (refused, or nowhere to go) is
+        // missing from the answer, and was removed from the list above. Put
+        // it back.
+        const moved = await this._batchMessages(MAIL_BATCH_REQUESTS[action], msgUuids);
         if (moved.length < msgUuids.length) {
           window.AppAlert.error(gettext('Some messages could not be moved.'));
           await this.loadMessages();

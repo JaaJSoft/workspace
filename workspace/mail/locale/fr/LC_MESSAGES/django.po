@@ -1142,6 +1142,10 @@ msgstr "Le dossier cible est déjà fusionné dans un autre"
 msgid "Unmerge this folder's own aliases before merging it"
 msgstr "Défusionnez d’abord les dossiers fusionnés dans celui-ci"
 
+#: serializers.py
+msgid "A folder is merged once it has been created."
+msgstr "Un dossier se fusionne une fois créé."
+
 #: views/folders.py
 msgid "This merge is not allowed"
 msgstr "Cette fusion n’est pas autorisée"

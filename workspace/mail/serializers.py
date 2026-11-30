@@ -286,7 +286,7 @@ class MailFolderSerializer(_ReadOnlyOnceSet, ApiModelSerializer):
         allow_null=True,
         help_text=(
             "The folder this one is merged into, which then shows the messages "
-            "of both; null detaches it."
+            "of both; null detaches it. Not for a folder being created."
         ),
     )
     aliases = MailFolderSummarySerializer(many=True, read_only=True)
@@ -320,6 +320,14 @@ class MailFolderSerializer(_ReadOnlyOnceSet, ApiModelSerializer):
             "unread_count",
         ]
         read_only_fields = ["uuid"]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if self.instance is None and attrs.get("alias_of") is not None:
+            raise serializers.ValidationError(
+                {"alias_of": [_("A folder is merged once it has been created.")]}
+            )
+        return attrs
 
     def _parents(self):
         root = self.root

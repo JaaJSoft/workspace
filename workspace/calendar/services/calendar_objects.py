@@ -125,8 +125,8 @@ def save_object(master, parsed, exception_source=None, **fields):
             current.pop(override.recurrence_id, None),
             exception_source,
         )
-    for exc in current.values():
-        exc.delete()
+    if current:
+        Event.objects.filter(pk__in=[exc.pk for exc in current.values()]).delete()
 
 
 def save_occurrence(master, override, existing=None, source=None):

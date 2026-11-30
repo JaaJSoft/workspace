@@ -1,16 +1,20 @@
 from django.test import TestCase
 
-from workspace.projects.models import TaskEvent, TaskStatus
+from workspace.projects.models import Project, Sprint, TaskEvent, TaskStatus
 from workspace.projects.services.events import (
     events_for_project,
     move_event_type,
     record_task_event,
     serialize_task_event,
 )
+from workspace.projects.services.projects import create_project
+from workspace.projects.services.sprints import assign_tasks_to_sprint, complete_sprint
+from workspace.projects.services.statuses import delete_status
 from workspace.projects.services.tasks import (
     change_task_status,
     create_task,
     delete_task,
+    move_tasks,
     reorder_tasks,
 )
 from workspace.projects.tests.base import ProjectTestMixin
@@ -354,3 +358,196 @@ class EpicEventTests(ProjectTestMixin, TestCase):
         for from_value, to_value, label in cases:
             event = self._event(from_value=from_value, to_value=to_value)
             self.assertEqual(serialize_task_event(event)["label"], label)
+
+
+class BulkEventTrailTests(ProjectTestMixin, TestCase):
+    """The whole trail the services acting on several tasks leave, in order."""
+
+    def setUp(self):
+        super().setUp()
+        self.scrum = create_project(
+            self.admin, name="Rocket", project_type=Project.Type.SCRUM
+        )
+        self.backlog = self.scrum.statuses.get(name="Backlog")
+        self.todo = self.scrum.statuses.get(name="To do")
+        self.done = self.scrum.statuses.get(name="Done")
+        self.running = self.scrum.sprints.create(name="S1", state=Sprint.State.ACTIVE)
+        self.planned = self.scrum.sprints.create(name="S2")
+
+    def _task(self, title, project=None, **kwargs):
+        return create_task(project or self.scrum, self.admin, title=title, **kwargs)
+
+    def _trail(self, project=None):
+        """Every event, oldest first; what they all share is checked here."""
+        project = project or self.scrum
+        trail = []
+        events = TaskEvent.objects.select_related("task").order_by("created_at", "uuid")
+        for event in events:
+            self.assertEqual(event.project_id, project.pk)
+            self.assertEqual(event.actor_id, self.member.pk)
+            self.assertEqual(
+                (event.task_title, event.task_number),
+                (event.task.title, event.task.number),
+            )
+            trail.append(
+                (
+                    event.task_title,
+                    event.type,
+                    event.from_status,
+                    event.from_category,
+                    event.to_status,
+                    event.to_category,
+                    event.from_value,
+                    event.to_value,
+                    event.from_ref,
+                    event.to_ref,
+                )
+            )
+        return trail
+
+    def _moved(self, title, source, target, type=TaskEvent.Type.MOVED):
+        return (
+            title,
+            type,
+            source.name,
+            source.category,
+            target.name,
+            target.category,
+            "",
+            "",
+            None,
+            None,
+        )
+
+    def _sprint(self, title, left, joined):
+        return (
+            title,
+            TaskEvent.Type.SPRINT,
+            "",
+            "",
+            "",
+            "",
+            left.name if left else "",
+            joined.name if joined else "",
+            left.pk if left else None,
+            joined.pk if joined else None,
+        )
+
+    def test_move_tasks_onto_the_board(self):
+        loose = self._task("Loose")
+        later = self._task("Later", sprint=self.planned)
+        TaskEvent.objects.all().delete()
+
+        move_tasks(self.scrum, self.todo, [later.uuid, loose.uuid], actor=self.member)
+
+        self.assertEqual(
+            self._trail(),
+            [
+                self._moved("Loose", self.backlog, self.todo),
+                self._moved("Later", self.backlog, self.todo),
+                self._sprint("Loose", None, self.running),
+                self._sprint("Later", self.planned, self.running),
+            ],
+        )
+
+    def test_reorder_tasks_across_columns(self):
+        loose = self._task("Loose")
+        later = self._task("Later", sprint=self.planned)
+        TaskEvent.objects.all().delete()
+
+        reorder_tasks(
+            self.scrum, self.todo, [later.uuid, loose.uuid], actor=self.member
+        )
+
+        self.assertEqual(
+            self._trail(),
+            [
+                self._moved("Later", self.backlog, self.todo),
+                self._moved("Loose", self.backlog, self.todo),
+                self._sprint("Later", self.planned, self.running),
+                self._sprint("Loose", None, self.running),
+            ],
+        )
+
+    def test_change_task_status_onto_the_board(self):
+        loose = self._task("Loose")
+        TaskEvent.objects.all().delete()
+
+        change_task_status(loose, self.todo, actor=self.member)
+
+        self.assertEqual(
+            self._trail(),
+            [
+                self._moved("Loose", self.backlog, self.todo),
+                self._sprint("Loose", None, self.running),
+            ],
+        )
+
+    def test_complete_sprint_back_to_the_backlog(self):
+        self._task("Started", status=self.todo, sprint=self.running)
+        self._task("Finished", status=self.done, sprint=self.running)
+        self._task("Pending", sprint=self.running)
+        TaskEvent.objects.all().delete()
+
+        complete_sprint(self.running, actor=self.member)
+
+        self.assertEqual(
+            self._trail(),
+            [
+                self._moved("Started", self.todo, self.backlog),
+                self._sprint("Started", self.running, None),
+                self._sprint("Pending", self.running, None),
+            ],
+        )
+
+    def test_complete_sprint_into_the_next_one(self):
+        self._task("Started", status=self.todo, sprint=self.running)
+        self._task("Finished", status=self.done, sprint=self.running)
+        self._task("Pending", sprint=self.running)
+        TaskEvent.objects.all().delete()
+
+        complete_sprint(self.running, move_to=self.planned, actor=self.member)
+
+        self.assertEqual(
+            self._trail(),
+            [
+                self._sprint("Started", self.running, self.planned),
+                self._sprint("Pending", self.running, self.planned),
+            ],
+        )
+
+    def test_assign_to_the_running_sprint(self):
+        loose = self._task("Loose")
+        later = self._task("Later", status=self.todo, sprint=self.planned)
+        TaskEvent.objects.all().delete()
+
+        assign_tasks_to_sprint(
+            self.scrum, self.running, [later.uuid, loose.uuid], actor=self.member
+        )
+
+        self.assertEqual(
+            self._trail(),
+            [
+                self._sprint("Loose", None, self.running),
+                self._sprint("Later", self.planned, self.running),
+                self._moved("Loose", self.backlog, self.todo),
+            ],
+        )
+
+    def test_delete_status_moving_its_tasks(self):
+        todo = self.project.statuses.get(name="To do")
+        done = self.project.statuses.get(name="Done")
+        self._task("First", project=self.project, status=todo)
+        self._task("Second", project=self.project, status=todo)
+        TaskEvent.objects.all().delete()
+
+        delete_status(todo, move_to=done, actor=self.member)
+
+        completed = TaskEvent.Type.COMPLETED
+        self.assertEqual(
+            self._trail(self.project),
+            [
+                self._moved("First", todo, done, completed),
+                self._moved("Second", todo, done, completed),
+            ],
+        )

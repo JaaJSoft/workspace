@@ -3,8 +3,8 @@ from django.db.models import Max
 from django.utils import timezone
 from django.utils.translation import gettext
 
-from ..models import Task, TaskStatus
-from .events import move_event_type, record_task_event
+from ..models import Task, TaskEvent, TaskStatus
+from .events import move_event_type, task_event
 from .members import ProjectRuleError
 from .tasks import completion_stamp
 
@@ -113,7 +113,6 @@ def delete_status(status, *, move_to=None, actor=None):
             for i, task in enumerate(tasks):
                 task.status = move_to
                 task.position = next_position + i
-                task.project = project
                 task.completed_at = completion_stamp(move_to, task.completed_at, now)
                 # bulk_update bypasses save(), so auto_now would leave
                 # updated_at stale; stamp it by hand.
@@ -121,12 +120,14 @@ def delete_status(status, *, move_to=None, actor=None):
             Task.objects.bulk_update(
                 tasks, ["status", "position", "completed_at", "updated_at"]
             )
-            for task in tasks:
-                record_task_event(
+            TaskEvent.objects.bulk_create(
+                task_event(
                     task,
                     type=move_event_type(move_to),
                     actor=actor,
                     from_status=status,
                     to_status=move_to,
                 )
+                for task in tasks
+            )
         status.delete()

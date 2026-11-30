@@ -1061,14 +1061,6 @@ msgid "Stop processing more rules after this one"
 msgstr "Ne pas appliquer d’autres règles après celle-ci"
 
 #: views/accounts.py
-msgid "A valid email address is required"
-msgstr "Une adresse e-mail valide est requise"
-
-#: views/accounts.py
-msgid "Could not auto-detect settings for this domain"
-msgstr "Impossible de détecter automatiquement les paramètres de ce domaine"
-
-#: views/accounts.py
 msgid "Connection failed"
 msgstr "Échec de la connexion"
 
@@ -1080,22 +1072,9 @@ msgstr "Le compte est inactif"
 msgid "Sync could not be queued"
 msgstr "Impossible de lancer la synchronisation"
 
-#: views/attachments.py
-msgid "Attachment not found."
-msgstr "Pièce jointe introuvable."
-
-#: views/contacts.py views/folders.py views/messages.py views/rules.py
-#, python-format
-msgid "\"%(parameter)s\" must be a valid UUID."
-msgstr "« %(parameter)s » doit être un UUID valide."
-
 #: views/compose.py
 msgid "Only a message of the Drafts folder can be edited."
 msgstr "Seul un message du dossier Brouillons peut être modifié."
-
-#: views/compose.py
-msgid "Account not found"
-msgstr "Compte introuvable"
 
 #: views/compose.py
 msgid "One or more workspace files not found or not accessible."
@@ -1122,15 +1101,6 @@ msgstr "Échec de l’envoi de l’e-mail"
 #: views/compose.py
 msgid "Failed to save draft"
 msgstr "Échec de l’enregistrement du brouillon"
-
-#: views/compose.py
-msgid "Unknown compose mode"
-msgstr "Mode de rédaction inconnu"
-
-#: views/folders.py views/labels.py views/rules.py
-#, python-format
-msgid "The %(parameter)s query parameter is required."
-msgstr "Le paramètre %(parameter)s est obligatoire."
 
 #: views/folders.py
 msgid "Cannot hide a special folder"
@@ -1180,21 +1150,9 @@ msgstr "Cette fusion n’est pas autorisée"
 msgid "A label with this name already exists for this account."
 msgstr "Une étiquette de ce nom existe déjà pour ce compte."
 
-#: views/labels.py
-msgid "One or more labels do not belong to this account."
-msgstr "Une ou plusieurs étiquettes n’appartiennent pas à ce compte."
-
-#: views/messages.py
-msgid "A folder, label or inbox=all query parameter is required."
-msgstr "Un paramètre folder, label ou inbox=all est obligatoire."
-
 #: views/messages.py
 msgid "Failed to move the message to trash"
 msgstr "Impossible de déplacer le message dans la corbeille"
-
-#: views/messages.py
-msgid "Target folder not found"
-msgstr "Dossier cible introuvable"
 
 #: views/messages.py
 msgid "The server no longer has this message"
@@ -1316,3 +1274,31 @@ msgstr "après"
 msgctxt "mail rule operator"
 msgid "less than"
 msgstr "avant"
+
+#: serializers.py
+msgid "This cannot be changed once set."
+msgstr "Ne peut plus être modifié une fois défini."
+
+#: serializers.py
+msgid "Name is_read, is_starred or folder to change."
+msgstr "Indiquez is_read, is_starred ou folder à modifier."
+
+#: serializers.py
+msgid "Name a rule, or give conditions to try."
+msgstr "Indiquez une règle, ou des conditions à essayer."
+
+#: services/folder_changes.py
+msgid "The parent is a folder of another account."
+msgstr "Le parent est un dossier d’un autre compte."
+
+#: services/folder_changes.py
+msgid "A folder cannot be moved into itself."
+msgstr "Un dossier ne peut pas être déplacé dans lui-même."
+
+#: views/messages.py
+msgid "Failed to move the message"
+msgstr "Impossible de déplacer le message"
+
+#: views/rules.py
+msgid "Name every rule of one account, in the order to keep."
+msgstr "Indiquez toutes les règles d’un compte, dans l’ordre à garder."

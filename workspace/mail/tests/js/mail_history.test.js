@@ -65,22 +65,33 @@ function makeApp(search = '') {
   );
   const app = ctx.mailApp();
   const folders = [
-    { uuid: INBOX, account_id: ACCOUNT, folder_type: 'inbox', name: 'INBOX', aliases: [] },
-    { uuid: SENT, account_id: ACCOUNT, folder_type: 'sent', name: 'Sent', aliases: [] },
+    { uuid: INBOX, account: { uuid: ACCOUNT }, type: 'inbox', name: 'INBOX', aliases: [] },
+    { uuid: SENT, account: { uuid: ACCOUNT }, type: 'sent', name: 'Sent', aliases: [] },
   ];
   const fetched = [];
   Object.assign(app, {
     accounts: [{ uuid: ACCOUNT }],
     $nextTick: (fn) => fn(),
     async loadFolders(uuid) { this.folders[uuid] = folders; },
-    async fetchLabels(uuid) { this.labels[uuid] = [{ uuid: LABEL, account_id: ACCOUNT }]; },
+    async fetchLabels(uuid) { this.labels[uuid] = [{ uuid: LABEL, account: { uuid: ACCOUNT } }]; },
     async loadMessages() {},
     async _fetch(url) {
       fetched.push(url);
+      if (url.endsWith('/body')) {
+        return {
+          ok: true,
+          json: async () => ({ text: '', html: '', has_remote_images: false, embedded_attachments: [] }),
+        };
+      }
       const uuid = url.split('/').pop();
       return {
         ok: true,
-        json: async () => ({ uuid, account_id: ACCOUNT, folder_id: SENT, is_read: true }),
+        json: async () => ({
+          uuid,
+          account: { uuid: ACCOUNT },
+          folder: { uuid: SENT, type: 'sent' },
+          is_read: true,
+        }),
       };
     },
   });
@@ -208,7 +219,10 @@ test('a restore onto an earlier page load is rebuilt, not reloaded', async () =>
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.equal(prevented, true);
-  assert.deepEqual(fetched, [`/api/v1/mail/messages/${MSG_A}`]);
+  assert.deepEqual(fetched, [
+    `/api/v1/mail/messages/${MSG_A}`,
+    `/api/v1/mail/messages/${MSG_A}/body`,
+  ]);
 });
 
 test('a restore onto a message of the unified inbox stays in the unified inbox', async () => {

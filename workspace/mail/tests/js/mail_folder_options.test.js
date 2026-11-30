@@ -14,11 +14,11 @@ function makeApp() {
   const app = ctx.mailFoldersMixin();
   app.folders = {
     acc: [
-      { uuid: 'i', name: 'INBOX', folder_type: 'inbox', display_name: 'Inbox' },
-      { uuid: 's', name: 'Sent', folder_type: 'sent', display_name: 'Sent' },
-      { uuid: 'c', name: 'Archive', folder_type: 'archive', display_name: 'Archive' },
-      { uuid: 'a', name: 'Work', folder_type: 'other', display_name: 'Work' },
-      { uuid: 'b', name: 'Work/Projects', folder_type: 'other', display_name: 'Projects' },
+      { uuid: 'i', name: 'INBOX', type: 'inbox', display_name: 'Inbox' },
+      { uuid: 's', name: 'Sent', type: 'sent', display_name: 'Sent' },
+      { uuid: 'c', name: 'Archive', type: 'archive', display_name: 'Archive' },
+      { uuid: 'a', name: 'Work', type: 'other', display_name: 'Work' },
+      { uuid: 'b', name: 'Work/Projects', type: 'other', display_name: 'Projects' },
     ],
   };
   app.expandedFolders = {};

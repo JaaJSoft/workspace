@@ -35,7 +35,7 @@ function makeApp() {
       {
         uuid: 'trash-uuid',
         name: 'Trash',
-        folder_type: 'trash',
+        type: 'trash',
         display_name: 'Trash',
         aliases: [{ uuid: 'corbeille-uuid', display_name: 'Corbeille' }],
       },
@@ -44,7 +44,7 @@ function makeApp() {
       {
         uuid: 'other-uuid',
         name: 'Other',
-        folder_type: 'other',
+        type: 'other',
         display_name: 'Other',
         aliases: [],
       },

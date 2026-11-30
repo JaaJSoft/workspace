@@ -36,7 +36,7 @@ function makeApp(folders, accounts = [{ uuid: 'acc1' }]) {
   return app;
 }
 
-const folder = (type, extra = {}) => ({ uuid: `${type}-uuid`, folder_type: type, aliases: [], ...extra });
+const folder = (type, extra = {}) => ({ uuid: `${type}-uuid`, type, aliases: [], ...extra });
 const INBOX = folder('inbox');
 const ARCHIVE = folder('archive');
 const SPAM = folder('spam', { aliases: [{ uuid: 'pourriel-uuid' }] });
@@ -46,12 +46,12 @@ const SENT = folder('sent');
 const LABEL = folder('other');
 const ALL = [INBOX, ARCHIVE, SPAM, TRASH, DRAFTS, SENT, LABEL];
 
-const msgIn = (f) => ({ uuid: `m-${f.uuid}`, account_id: 'acc1', folder_id: f.uuid });
+const msgIn = (f) => ({ uuid: `m-${f.uuid}`, account: { uuid: 'acc1' }, folder: { uuid: f.uuid } });
 
 test('archive is offered out of every folder but Archive, Trash, Spam and Drafts', () => {
   const app = makeApp({ acc1: ALL });
   assert.deepEqual(
-    ALL.filter(f => app.canArchive(msgIn(f))).map(f => f.folder_type),
+    ALL.filter(f => app.canArchive(msgIn(f))).map(f => f.type),
     ['inbox', 'sent', 'other'],
   );
 });
@@ -63,7 +63,7 @@ test('an account without Archive still archives: the server creates the folder',
 });
 
 test('on Gmail without an Archive folder, only the Inbox has something to archive', () => {
-  const app = makeApp({ acc1: [INBOX, LABEL, SENT] }, [{ uuid: 'acc1', archives_in_all_mail: true }]);
+  const app = makeApp({ acc1: [INBOX, LABEL, SENT] }, [{ uuid: 'acc1', has_all_mail_archive: true }]);
   assert.equal(app.canArchive(msgIn(INBOX)), true);
   assert.equal(app.canArchive(msgIn(LABEL)), false);
   assert.equal(app.canArchive(msgIn(SENT)), false);
@@ -72,7 +72,7 @@ test('on Gmail without an Archive folder, only the Inbox has something to archiv
 test('report spam needs a Spam folder and a message that is mail received', () => {
   const app = makeApp({ acc1: ALL });
   assert.deepEqual(
-    ALL.filter(f => app.canReportSpam(msgIn(f))).map(f => f.folder_type),
+    ALL.filter(f => app.canReportSpam(msgIn(f))).map(f => f.type),
     ['inbox', 'archive', 'other'],
   );
   assert.equal(makeApp({ acc1: [INBOX] }).canReportSpam(msgIn(INBOX)), false);
@@ -81,7 +81,7 @@ test('report spam needs a Spam folder and a message that is mail received', () =
 test('not spam is offered in Spam, and in a folder merged into it', () => {
   const app = makeApp({ acc1: ALL });
   assert.equal(app.canMarkNotSpam(msgIn(SPAM)), true);
-  assert.equal(app.canMarkNotSpam({ account_id: 'acc1', folder_id: 'pourriel-uuid' }), true);
+  assert.equal(app.canMarkNotSpam({ account: { uuid: 'acc1' }, folder: { uuid: 'pourriel-uuid' } }), true);
   assert.equal(app.canMarkNotSpam(msgIn(INBOX)), false);
 });
 

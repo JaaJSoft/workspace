@@ -276,13 +276,6 @@ msgstr ""
 "Supprimer l’étiquette « %(name)s » ? Les messages ne seront pas supprimés."
 
 #: ui/static/mail/ui/js/mail_messages.js
-msgid ""
-"The mail server refused this change. It will be undone at the next sync."
-msgstr ""
-"Le serveur de messagerie a refusé ce changement. Il sera annulé à la "
-"prochaine synchronisation."
-
-#: ui/static/mail/ui/js/mail_messages.js
 msgid "Permanently delete this message? It cannot be recovered."
 msgstr "Supprimer définitivement ce message ? Il ne pourra pas être récupéré."
 

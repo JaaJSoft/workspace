@@ -69,3 +69,106 @@ test('switching between text fields keeps a compatible operator', () => {
   assert.equal(app.rulesForm.simpleCondition.op, 'ends_with');
   assert.equal(app.rulesForm.simpleCondition.value, 'x');
 });
+
+// ----- Save -----
+
+function makeSavingApp(answer = () => ({ ok: true, status: 201, json: async () => ({}) })) {
+  const requests = [];
+  const ctx = loadScript('workspace/mail/ui/static/mail/ui/js/mail_rules_form.js', {
+    getCSRFToken: () => 'csrf',
+    fetch: async (url, opts = {}) => {
+      requests.push({ url, method: opts.method, body: JSON.parse(opts.body) });
+      return answer();
+    },
+  });
+  const app = ctx.mailRulesFormMixin();
+  let reloads = 0;
+  Object.assign(app, {
+    rulesConditionFields: [text, bool, date],
+    rulesAccount: { uuid: 'acc-1' },
+    rulesEditing: null,
+    rulesForm: { mode: 'simple', error: '', saving: false },
+    $nextTick: (fn) => fn(),
+    async _loadRules() { reloads += 1; },
+  });
+  return { app, requests, reloads: () => reloads };
+}
+
+test('a new rule starts enabled and not final', () => {
+  const { app } = makeSavingApp();
+
+  app.rulesOpenForm();
+
+  assert.equal(app.rulesEditing.is_enabled, true);
+  assert.equal(app.rulesEditing.is_final, false);
+});
+
+test('a new rule is posted with the account whose dialog is open', async () => {
+  const { app, requests, reloads } = makeSavingApp();
+  app.rulesOpenForm();
+  app.rulesEditing.name = 'Newsletters';
+  app.rulesEditing.is_final = true;
+  app.rulesForm.simpleCondition = { field: 'from', op: 'contains', value: 'news@' };
+  app.rulesForm.simpleAction = { type: 'mark_read' };
+
+  await app.rulesSave();
+
+  assert.deepEqual(requests, [{
+    url: '/api/v1/mail/rules',
+    method: 'POST',
+    body: {
+      account: 'acc-1',
+      name: 'Newsletters',
+      is_enabled: true,
+      is_final: true,
+      conditions: { field: 'from', op: 'contains', value: 'news@' },
+      actions: [{ type: 'mark_read' }],
+    },
+  }]);
+  assert.equal(app.rulesEditing, null);
+  assert.equal(reloads(), 1);
+});
+
+test('an edited rule is patched without its account', async () => {
+  const { app, requests } = makeSavingApp(() => ({ ok: true, status: 200, json: async () => ({}) }));
+  app.rulesOpenForm({
+    uuid: 'rule-1',
+    account: { uuid: 'acc-1', email: 'me@example.org', display_name: 'Me' },
+    name: 'Starred',
+    is_enabled: false,
+    is_final: true,
+    conditions: { field: 'is_starred', op: 'is_true' },
+    actions: [{ type: 'mark_read' }],
+  });
+
+  await app.rulesSave();
+
+  assert.deepEqual(requests, [{
+    url: '/api/v1/mail/rules/rule-1',
+    method: 'PATCH',
+    body: {
+      name: 'Starred',
+      is_enabled: false,
+      is_final: true,
+      conditions: { field: 'is_starred', op: 'is_true' },
+      actions: [{ type: 'mark_read' }],
+    },
+  }]);
+});
+
+test('a refused rule shows the detail and stays open', async () => {
+  const { app, reloads } = makeSavingApp(() => ({
+    ok: false,
+    status: 400,
+    json: async () => ({ detail: 'Invalid conditions.' }),
+  }));
+  app.rulesOpenForm();
+  app.rulesEditing.name = 'Broken';
+
+  await app.rulesSave();
+
+  assert.equal(app.rulesForm.error, 'Invalid conditions.');
+  assert.notEqual(app.rulesEditing, null);
+  assert.equal(app.rulesForm.saving, false);
+  assert.equal(reloads(), 0);
+});

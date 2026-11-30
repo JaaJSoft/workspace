@@ -1084,12 +1084,7 @@ msgstr "Impossible de lancer la synchronisation"
 msgid "Attachment not found."
 msgstr "Pièce jointe introuvable."
 
-#: views/attachments.py
-msgid "File saved."
-msgstr "Fichier enregistré."
-
-#: views/attachments.py views/contacts.py views/folders.py views/messages.py
-#: views/rules.py
+#: views/contacts.py views/folders.py views/messages.py views/rules.py
 #, python-format
 msgid "\"%(parameter)s\" must be a valid UUID."
 msgstr "« %(parameter)s » doit être un UUID valide."

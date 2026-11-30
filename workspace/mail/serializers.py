@@ -655,3 +655,30 @@ class MailRuleLogSerializer(serializers.ModelSerializer):
             "actions_applied",
             "created_at",
         ]
+
+
+class SaveAttachmentToFilesSerializer(serializers.Serializer):
+    folder = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="The folder to save into; the root of the caller's files without it.",
+    )
+
+    def validate_folder(self, value):
+        """The folder as a row the caller may create files in. One out of
+        reach is refused in the words a nonexistent one gets."""
+        if value is None:
+            return None
+        from workspace.files.models import File
+        from workspace.files.queries import accessible_files_q, can_create_in
+
+        user = self.context["request"].user
+        folder = File.objects.filter(accessible_files_q(user), uuid=value).first()
+        if folder is None or not can_create_in(user, folder):
+            raise serializers.ValidationError(
+                serializers.PrimaryKeyRelatedField.default_error_messages[
+                    "does_not_exist"
+                ].format(pk_value=value)
+            )
+        return folder

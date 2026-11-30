@@ -227,7 +227,6 @@ KNOWN_GAPS = {
         "MailAccountSyncView",
         "MailAccountTestView",
         "MailAttachmentDownloadView",
-        "MailAttachmentSaveToFilesView",
         "MailAutodiscoverView",
         "MailBatchActionView",
         "MailDraftView",

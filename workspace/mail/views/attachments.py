@@ -1,18 +1,19 @@
 import logging
 
+from django.core.files.base import File as DjangoFile
 from django.utils.translation import gettext as _
-from drf_spectacular.utils import extend_schema, inline_serializer
-from rest_framework import serializers, status
+from drf_spectacular.utils import OpenApiResponse, extend_schema
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from workspace.common.http_ranges import serve_with_ranges
 from workspace.common.logging import scrub
-from workspace.common.uuids import parse_uuid_or_none
 
 from ..models import MailAttachment
 from ..queries import user_account_ids
+from ..serializers import SaveAttachmentToFilesSerializer
 
 logger = logging.getLogger(__name__)
 
@@ -63,21 +64,14 @@ class MailAttachmentSaveToFilesView(APIView):
     permission_classes = [IsAuthenticated]
 
     @extend_schema(
-        summary="Save a mail attachment to the user's Files",
-        request=inline_serializer(
-            "MailAttachmentSaveToFiles",
-            fields={
-                "folder_id": serializers.UUIDField(
-                    required=False, help_text="Target folder UUID."
-                ),
-            },
-        ),
+        summary="Copy a mail attachment into the caller's files",
+        request=SaveAttachmentToFilesSerializer,
+        responses={201: OpenApiResponse(description="The file created.")},
     )
     def post(self, request, uuid):
-        from django.core.files.base import File as DjangoFile
-
         from workspace.files.models import File
-        from workspace.files.queries import user_files_qs
+        from workspace.files.queries import annotate_for_serializer
+        from workspace.files.serializers import FileSerializer
         from workspace.files.services import tree
 
         try:
@@ -92,67 +86,48 @@ class MailAttachmentSaveToFilesView(APIView):
                 {"detail": _("Attachment not found.")},
                 status=status.HTTP_404_NOT_FOUND,
             )
+        body = SaveAttachmentToFilesSerializer(
+            data=request.data, context={"request": request}
+        )
+        body.is_valid(raise_exception=True)
 
-        # Resolve target folder
-        parent = None
-        folder_id = request.data.get("folder_id")
-        if folder_id:
-            folder_uuid = parse_uuid_or_none(folder_id)
-            if folder_uuid is None:
-                return Response(
-                    {
-                        "detail": _('"%(parameter)s" must be a valid UUID.')
-                        % {"parameter": "folder_id"}
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            try:
-                parent = user_files_qs(request.user).get(
-                    uuid=folder_uuid,
-                    node_type=File.NodeType.FOLDER,
-                )
-            except File.DoesNotExist:
-                return Response(
-                    {"detail": _("Folder not found.")},
-                    status=status.HTTP_404_NOT_FOUND,
-                )
-
-        # Stream-copy the attachment blob into a fresh storage path. Wrapping
-        # the opened FieldFile in django.core.files.File flips _committed=False
-        # so the destination FileField sees the file as new and storage.save()
-        # runs (a FieldFile passed directly is _committed=True and would make
-        # both rows point at the same blob).
-        #
-        # FileNotFoundError on either side means the source blob is gone -
-        # mapped to 404 ("Attachment not found"). Other OSError variants
-        # (disk full / perm denied / remote storage flake on the destination
-        # side) get a single sanitized log line with the attachment path
-        # before being re-raised, so middleware turns them into 500 with a
-        # breadcrumb instead of a bare stack trace.
+        # Only a vanished source blob is the attachment missing. Any other
+        # storage failure, opening the source or writing the copy, surfaces as
+        # a 5xx, and a quota refusal answers 413 on its own.
         try:
-            src = attachment.content.open("rb")
-            with src as f:
-                file_obj = tree.create_file(
-                    owner=request.user,
-                    name=attachment.filename,
-                    parent=parent,
-                    content=DjangoFile(f, name=attachment.filename),
-                    mime_type=attachment.content_type,
-                    acting_user=request.user,
-                )
+            source = attachment.content.open("rb")
         except FileNotFoundError:
+            logger.warning(
+                "Mail attachment blob missing for %s",
+                scrub(attachment.content.name or attachment.filename),
+            )
             return Response(
                 {"detail": _("Attachment not found.")},
                 status=status.HTTP_404_NOT_FOUND,
             )
         except OSError:
             logger.exception(
-                "Failed to save mail attachment %s to files",
+                "Could not open mail attachment %s",
                 scrub(attachment.content.name or attachment.filename),
             )
             raise
-
+        # Wrapped in a plain File so the copy gets a storage path of its own:
+        # a FieldFile assigned as it is would leave both rows on one blob.
+        with source as stream:
+            file_obj = tree.create_file(
+                owner=request.user,
+                name=attachment.filename,
+                parent=body.validated_data["folder"],
+                content=DjangoFile(stream, name=attachment.filename),
+                mime_type=attachment.content_type,
+                acting_user=request.user,
+                # Saved twice, or over a file of that name: both are kept.
+                keep_both=True,
+            )
+        saved = annotate_for_serializer(
+            File.objects.filter(pk=file_obj.pk), request.user
+        ).get()
         return Response(
-            {"detail": _("File saved."), "file_uuid": str(file_obj.uuid)},
+            FileSerializer(saved, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
         )

@@ -35,7 +35,11 @@ from ..services.event_scope import (
     cancel_event,
     update_event,
 )
-from ..services.invitations import respond_to_invitation, withdraw_response
+from ..services.invitations import (
+    NotInvitedError,
+    respond_to_invitation,
+    withdraw_response,
+)
 
 
 def _refusal(error):
@@ -287,7 +291,22 @@ class EventResponseView(OccurrenceMixin, LinkView):
         return invitation
 
     def perform_link(self, invitation, data):
-        respond_to_invitation(invitation.event_id, self.request.user, data["status"])
+        try:
+            respond_to_invitation(
+                invitation.event_id, self.request.user, data["status"]
+            )
+        except NotInvitedError:
+            self.invitation_withdrawn()
 
     def perform_unlink(self, invitation):
-        withdraw_response(invitation.event_id, self.request.user)
+        try:
+            withdraw_response(invitation.event_id, self.request.user)
+        except NotInvitedError:
+            self.invitation_withdrawn()
+
+    def invitation_withdrawn(self):
+        """Refuse an answer whose invitation was taken back since it was
+        found, the way a request sent now would be refused: an event the
+        caller only saw through that invitation is out of reach."""
+        self.get_object()
+        raise PermissionDenied(_("Not invited."))

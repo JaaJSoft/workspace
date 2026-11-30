@@ -507,6 +507,24 @@ class EventDetailTests(CalendarTestMixin, APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(len(resp.data["members"]), 0)
 
+    def test_an_update_that_fails_halfway_writes_nothing(self):
+        """The fields and the invitees are one change: an error on the
+        invitees leaves the title the event had."""
+        self.client.force_authenticate(self.owner)
+        self.client.raise_request_exception = False
+        with patch(
+            "workspace.calendar.services.event_scope.sync_members",
+            side_effect=RuntimeError("database is locked"),
+        ):
+            resp = self.client.patch(
+                self.url(self.event.uuid),
+                {"title": "Renamed", "members": [self.outsider.id]},
+                format="json",
+            )
+        self.assertEqual(resp.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.title, "Team Meeting")
+
     def test_update_event_not_owner_returns_403(self):
         self.client.force_authenticate(self.member)
         resp = self.client.patch(
@@ -579,6 +597,28 @@ class EventResponseTests(CalendarTestMixin, APITestCase):
             resp = self.client.delete(self.url(self.event.uuid))
             self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         self.assertEqual(self._status(), EventMember.Status.PENDING)
+
+    def test_an_invitation_withdrawn_while_answering_answers_like_a_new_request(self):
+        """The owner takes the invitation back after the view found it: the
+        answer is the one a request sent now gets, out of reach here."""
+        from workspace.calendar.serializers import EventResponseSerializer
+
+        self.client.force_authenticate(self.member)
+        real_is_valid = EventResponseSerializer.is_valid
+
+        def is_valid(serializer, *args, **kwargs):
+            EventMember.objects.filter(event=self.event, user=self.member).delete()
+            return real_is_valid(serializer, *args, **kwargs)
+
+        with patch.object(EventResponseSerializer, "is_valid", is_valid):
+            withdrawn = self.client.put(
+                self.url(self.event.uuid), {"status": "accepted"}, format="json"
+            )
+        never = self.client.put(
+            self.url(self.event.uuid), {"status": "accepted"}, format="json"
+        )
+        self.assertEqual(withdrawn.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(withdrawn.content, never.content)
 
     def test_someone_who_sees_the_event_without_being_invited_is_refused(self):
         self.client.force_authenticate(self.owner)

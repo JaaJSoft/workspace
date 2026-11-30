@@ -32,6 +32,7 @@ from ..serializers_polls import (
 )
 from ..services.polls import (
     PollClosed,
+    UnknownSlot,
     attach_votes,
     cast_votes,
     create_poll,
@@ -134,6 +135,8 @@ class PollDetailView(PollRowsMixin, RetrieveUpdateDestroyAPIView):
             update_poll(poll, request.user, body.validated_data)
         except PollClosed:
             raise _closed() from None
+        except Poll.DoesNotExist:
+            raise NotFound(_("Poll not found.")) from None
         return self.answer(poll)
 
     def destroy(self, request, *args, **kwargs):
@@ -177,16 +180,15 @@ class PollFinalizeView(PollRowsMixin, GenericAPIView):
         body = PollFinalizeSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         chosen = body.validated_data["slot"]
-        slot = next((slot for slot in poll.slots.all() if slot.uuid == chosen), None)
-        if slot is None:
+        try:
+            finalize_poll(poll, request.user, chosen)
+        except PollClosed:
+            raise _closed() from None
+        except UnknownSlot:
             unknown = serializers.PrimaryKeyRelatedField.default_error_messages[
                 "does_not_exist"
             ]
-            raise ValidationError({"slot": [unknown.format(pk_value=chosen)]})
-        try:
-            finalize_poll(poll, request.user, slot)
-        except PollClosed:
-            raise _closed() from None
+            raise ValidationError({"slot": [unknown.format(pk_value=chosen)]}) from None
         return self.answer(poll)
 
 

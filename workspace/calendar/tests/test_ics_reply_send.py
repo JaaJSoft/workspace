@@ -68,21 +68,44 @@ class ReplyFixtureMixin:
 
 
 class EventRespondReplyTest(ReplyFixtureMixin, APITestCase):
-    @patch("workspace.calendar.tasks.send_ics_reply.delay")
-    def test_accept_sends_reply_email(self, mock_send):
+    def _answer(self, answer):
         self.client.force_authenticate(self.user)
         url = f"/api/v1/events/{self.event.pk}/response"
-        resp = self.client.put(url, {"status": "accepted"}, format="json")
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.client.put(url, {"status": answer}, format="json")
+
+    @patch("workspace.calendar.tasks.send_ics_reply.delay")
+    def test_accept_sends_reply_email(self, mock_send):
+        resp = self._answer("accepted")
         self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         mock_send.assert_called_once_with(str(self.event.pk), self.user.id, "accepted")
 
     @patch("workspace.calendar.tasks.send_ics_reply.delay")
     def test_decline_sends_reply_email(self, mock_send):
-        self.client.force_authenticate(self.user)
-        url = f"/api/v1/events/{self.event.pk}/response"
-        resp = self.client.put(url, {"status": "declined"}, format="json")
+        resp = self._answer("declined")
         self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         mock_send.assert_called_once_with(str(self.event.pk), self.user.id, "declined")
+
+    @patch("workspace.calendar.tasks.send_ics_reply.delay")
+    def test_the_reply_leaves_once_the_answer_is_committed(self, mock_send):
+        self.client.force_authenticate(self.user)
+        url = f"/api/v1/events/{self.event.pk}/response"
+        with self.captureOnCommitCallbacks() as callbacks:
+            self.client.put(url, {"status": "accepted"}, format="json")
+            mock_send.assert_not_called()
+        for callback in callbacks:
+            callback()
+        mock_send.assert_called_once_with(str(self.event.pk), self.user.id, "accepted")
+
+    @patch(
+        "workspace.calendar.tasks.send_ics_reply.delay",
+        side_effect=ConnectionError("broker down"),
+    )
+    def test_a_broker_down_keeps_the_answer_and_answers_204(self, _mock_send):
+        resp = self._answer("accepted")
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+        membership = EventMember.objects.get(event=self.event, user=self.user)
+        self.assertEqual(membership.status, EventMember.Status.ACCEPTED)
 
     @patch("workspace.calendar.tasks.send_ics_reply.delay")
     def test_no_reply_for_non_email_event(self, mock_send):

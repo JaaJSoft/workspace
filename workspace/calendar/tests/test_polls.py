@@ -23,6 +23,7 @@ from workspace.calendar.models_external import ExternalCalendar
 from workspace.calendar.serializers_polls import (
     GuestVoteSubmitSerializer,
     PollFinalizeSerializer,
+    PollWriteSerializer,
     VoteSubmitSerializer,
 )
 from workspace.mail.models import MailAccount
@@ -1116,9 +1117,6 @@ class PollFinalizeTests(PollTestMixin, APITestCase):
                 {"slot": str(self.slot.uuid)},
                 format="json",
             )
-        # The 404 rolled back the request's transaction, the stand-in for the
-        # other finalize's close included.
-        Poll.objects.filter(pk=self.poll.pk).update(status=Poll.Status.CLOSED)
         already_closed = self.client.post(
             f"/api/v1/calendar/polls/{self.poll.uuid}/finalize",
             {"slot": str(self.slot.uuid)},
@@ -1132,6 +1130,34 @@ class PollFinalizeTests(PollTestMixin, APITestCase):
         self.assertFalse(Notification.objects.filter(recipient=self.voter).exists())
         self.poll.refresh_from_db()
         self.assertIsNone(self.poll.chosen_slot)
+
+    def test_a_slot_removed_while_validating_is_refused_like_an_unknown_one(self):
+        """The owner's edit removes the slot after this request read the poll:
+        the finalize answers like a slot that never was, and closes nothing."""
+        self.client.force_authenticate(user=self.owner)
+        real_is_valid = PollFinalizeSerializer.is_valid
+
+        def is_valid(serializer, *args, **kwargs):
+            PollSlot.objects.filter(pk=self.slot.pk).delete()
+            return real_is_valid(serializer, *args, **kwargs)
+
+        with patch.object(PollFinalizeSerializer, "is_valid", is_valid):
+            resp = self.client.post(
+                f"/api/v1/calendar/polls/{self.poll.uuid}/finalize",
+                {"slot": str(self.slot.uuid)},
+                format="json",
+            )
+        unknown = self.client.post(
+            f"/api/v1/calendar/polls/{self.poll.uuid}/finalize",
+            {"slot": str(self.slot.uuid)},
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(resp.content, unknown.content)
+        self.poll.refresh_from_db()
+        self.assertEqual(self.poll.status, Poll.Status.OPEN)
+        self.assertFalse(Event.objects.filter(title="Lunch").exists())
 
 
 # ── Invitations ──────────────────────────────────────────────────
@@ -1227,6 +1253,15 @@ class PollInviteTests(PollTestMixin, APITestCase):
         resp = self._invite(self.voter)
         self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
         self.assertEqual(self._invited(), set())
+
+    def test_invitees_sent_while_the_poll_closes_are_refused(self):
+        """A finalize commits after the view read the poll as open: nobody is
+        invited to vote on a poll that no longer takes votes."""
+        with _closed_while_validating(PollWriteSerializer, self.poll):
+            resp = self._invite(self.voter)
+        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(self._invited(), set())
+        self.assertFalse(Notification.objects.filter(recipient=self.voter).exists())
 
     def test_a_closed_poll_can_still_be_renamed(self):
         self.poll.status = Poll.Status.CLOSED

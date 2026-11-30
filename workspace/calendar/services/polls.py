@@ -25,6 +25,10 @@ class PollClosed(Exception):
     """The poll took its decision: it takes no vote and no invitee anymore."""
 
 
+class UnknownSlot(Exception):
+    """The slot named is not one of the poll's, or no longer is."""
+
+
 def with_details(polls):
     """*polls* with what serializing them reads, their votes aside (see
     ``attach_votes``)."""
@@ -140,20 +144,28 @@ def create_poll(creator, *, title, slots, description="", invitees=()):
 def update_poll(poll, actor, changes):
     """Write *changes* (title, description, slots, invitees) to *poll*.
 
-    Raises ``PollClosed`` for a change of invitees once a time was chosen.
+    Raises ``PollClosed`` for a change of invitees once a time was chosen,
+    and ``Poll.DoesNotExist`` when the poll was deleted.
     """
-    if "invitees" in changes and poll.status != Poll.Status.OPEN:
+    # Status and slots are read under the poll's lock, never from *poll*: it
+    # was loaded before this transaction, and a finalize, a vote or another
+    # edit may have committed since. A vote waits for this lock, so a slot
+    # removed below is gone for the vote that follows.
+    current_status = (
+        Poll.objects.select_for_update()
+        .values_list("status", flat=True)
+        .get(pk=poll.pk)
+    )
+    if "invitees" in changes and current_status != Poll.Status.OPEN:
         raise PollClosed
 
     written = [field for field in ("title", "description") if field in changes]
     for field in written:
         setattr(poll, field, changes[field])
-    # Written even when nothing of its own changed: a vote locks this row,
-    # so a slot removed below is gone for the vote that follows.
     poll.save(update_fields=[*written, "updated_at"])
 
     if "slots" in changes:
-        known = {slot.uuid: slot for slot in poll.slots.all()}
+        known = {slot.uuid: slot for slot in PollSlot.objects.filter(poll=poll)}
         kept = {proposed.get("uuid") for proposed in changes["slots"]}
         removed = set(known) - kept
         voters = []
@@ -281,12 +293,19 @@ def _calendar_for_the_event(owner):
 
 
 @transaction.atomic
-def finalize_poll(poll, actor, slot):
-    """Choose *slot*: close *poll* and create the event at that time.
+def finalize_poll(poll, actor, slot_uuid):
+    """Choose the slot *slot_uuid*: close *poll* and create the event then.
 
     Whoever answered yes or maybe to the slot is on the event, accepted.
-    Raises ``PollClosed`` when a time was chosen already.
+    Raises ``PollClosed`` when a time was chosen already, ``UnknownSlot``
+    when the poll has no such slot.
     """
+    # Under the lock an edit takes too, so the slot read here is still there
+    # when the poll is closed on it.
+    _lock_open_poll(poll)
+    slot = PollSlot.objects.filter(poll=poll, uuid=slot_uuid).first()
+    if slot is None:
+        raise UnknownSlot
     # The transition is the guard: of two concurrent finalizes only one
     # closes the poll, and the other finds it closed instead of creating a
     # second event.

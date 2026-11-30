@@ -1,3 +1,5 @@
+import uuid
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.cache import cache
@@ -15,6 +17,7 @@ from workspace.users.services.settings import get_setting, set_setting
 User = get_user_model()
 
 API = "/api/v1/photos/import-folder"
+ENSURE = f"{API}/ensure"
 
 
 class ImportFolderTestCase(TestCase):
@@ -88,7 +91,7 @@ class ImportFolderLanguageTests(ImportFolderTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["name"], "Images")
-        self.assertIsNone(response.json()["uuid"])
+        self.assertIsNone(response.json()["folder"])
 
     def test_a_language_change_keeps_the_folder_created_before(self):
         folder = ensure_import_folder(self.user)
@@ -99,10 +102,15 @@ class ImportFolderLanguageTests(ImportFolderTestCase):
 
 
 class ImportFolderApiTests(ImportFolderTestCase):
+    def put(self, body):
+        return self.client.put(API, body, content_type="application/json")
+
     def test_login_required(self):
         self.client.logout()
 
         self.assertIn(self.client.get(API).status_code, (401, 403))
+        self.assertIn(self.client.post(ENSURE).status_code, (401, 403))
+        self.assertIn(self.put({"folder": str(uuid.uuid4())}).status_code, (401, 403))
 
     def test_get_names_the_default_folder_without_creating_it(self):
         response = self.client.get(API)
@@ -111,7 +119,7 @@ class ImportFolderApiTests(ImportFolderTestCase):
         self.assertEqual(
             response.json(),
             {
-                "uuid": None,
+                "folder": None,
                 "name": "Pictures",
                 "path": "Pictures",
                 "group": None,
@@ -120,25 +128,46 @@ class ImportFolderApiTests(ImportFolderTestCase):
         )
         self.assertFalse(self._root_pictures_folders().exists())
 
-    def test_post_creates_the_default_folder(self):
-        response = self.client.post(API)
+    def test_ensure_creates_the_default_folder_once(self):
+        response = self.client.post(ENSURE)
 
         self.assertEqual(response.status_code, 200)
         folder = self._root_pictures_folders().get()
-        self.assertEqual(response.json()["uuid"], str(folder.pk))
+        self.assertEqual(
+            response.json(),
+            {
+                "folder": {"uuid": str(folder.pk), "name": "Pictures"},
+                "name": "Pictures",
+                "path": "Pictures",
+                "group": None,
+                "dav_path": "/My Files/Pictures",
+            },
+        )
+        self.assertEqual(self.client.post(ENSURE).json(), response.json())
+        self.assertEqual(self.client.get(API).json(), response.json())
+        self.assertEqual(self._root_pictures_folders().count(), 1)
 
     def test_put_chooses_a_personal_folder(self):
         camera = tree.create_folder(self.user, "Camera")
         roll = tree.create_folder(self.user, "Roll", parent=camera)
 
-        response = self.client.put(
-            API, {"folder": str(roll.pk)}, content_type="application/json"
-        )
+        response = self.put({"folder": str(roll.pk)})
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["path"], "Camera/Roll")
-        self.assertEqual(response.json()["dav_path"], "/My Files/Camera/Roll")
-        self.assertEqual(self.client.post(API).json()["uuid"], str(roll.pk))
+        self.assertEqual(
+            response.json(),
+            {
+                "folder": {"uuid": str(roll.pk), "name": "Roll"},
+                "name": "Roll",
+                "path": "Camera/Roll",
+                "group": None,
+                "dav_path": "/My Files/Camera/Roll",
+            },
+        )
+        self.assertEqual(self.client.get(API).json(), response.json())
+        self.assertEqual(
+            self.client.post(ENSURE).json()["folder"]["uuid"], str(roll.pk)
+        )
         self.assertFalse(self._root_pictures_folders().exists())
 
     def test_put_chooses_a_folder_of_one_of_the_users_groups(self):
@@ -146,12 +175,10 @@ class ImportFolderApiTests(ImportFolderTestCase):
         self.user.groups.add(family)
         shared = tree.create_folder(self.bob, "Holidays", group=family)
 
-        response = self.client.put(
-            API, {"folder": str(shared.pk)}, content_type="application/json"
-        )
+        response = self.put({"folder": str(shared.pk)})
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["group"], "Family")
+        self.assertEqual(response.json()["group"], {"id": family.pk, "name": "Family"})
         self.assertIsNone(response.json()["dav_path"])
 
     def test_put_refuses_a_folder_the_user_cannot_add_files_to(self):
@@ -162,19 +189,34 @@ class ImportFolderApiTests(ImportFolderTestCase):
 
         for value in (str(others.pk), str(a_file.pk), "not-a-uuid", None):
             with self.subTest(value=value):
-                response = self.client.put(
-                    API, {"folder": value}, content_type="application/json"
-                )
+                response = self.put({"folder": value})
 
                 self.assertEqual(response.status_code, 400)
+                self.assertEqual(list(response.json()), ["folder"])
         self.assertIsNone(get_setting(self.user, "photos", "import_folder"))
+
+    def test_a_folder_out_of_reach_is_refused_like_an_unknown_one(self):
+        others = tree.create_folder(self.bob, "Private")
+        nothing = uuid.uuid4()
+
+        hidden = self.put({"folder": str(others.pk)})
+        absent = self.put({"folder": str(nothing)})
+
+        self.assertEqual(
+            hidden.json(),
+            {"folder": [f'Invalid pk "{others.pk}" - object does not exist.']},
+        )
+        self.assertEqual(
+            hidden.content.decode().replace(str(others.pk), "X"),
+            absent.content.decode().replace(str(nothing), "X"),
+        )
 
     def test_put_refuses_a_body_that_is_not_an_object(self):
         folder = tree.create_folder(self.user, "Camera")
 
-        for body in ([str(folder.pk)], "Camera", 1):
+        for body in ([str(folder.pk)], "Camera", 1, {}):
             with self.subTest(body=body):
-                response = self.client.put(API, body, content_type="application/json")
+                response = self.put(body)
 
                 self.assertEqual(response.status_code, 400)
         self.assertIsNone(get_setting(self.user, "photos", "import_folder"))

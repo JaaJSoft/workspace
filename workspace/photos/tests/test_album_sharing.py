@@ -1,5 +1,5 @@
-"""Sharing albums: who can open one, in which role, what they see in it, and
-the endpoints that manage the members."""
+"""Sharing albums: who can open one, in which role, and what they see and
+may do in it. The endpoints of the shares are in test_album_shares_api.py."""
 
 from datetime import UTC, datetime
 from unittest.mock import patch
@@ -14,7 +14,6 @@ from workspace.common.tests.parameter_limit import sqlite_parameter_limit
 from workspace.files.models import File
 from workspace.files.queries import get_permission
 from workspace.files.services.sharing import share_file
-from workspace.notifications.models import Notification
 from workspace.photos.actions import AlbumActionRegistry
 from workspace.photos.models import Album, AlbumItem, AlbumShare, HiddenFile
 from workspace.photos.queries import (
@@ -32,13 +31,13 @@ from workspace.photos.queries import (
     user_albums,
 )
 from workspace.photos.services.album_sharing import (
+    change_share_role,
     leave_album,
+    remove_share,
     share_album,
-    unshare_album,
 )
 from workspace.photos.services.albums import add_items, create_album
 from workspace.projects.models import Project, ProjectMember
-from workspace.users.models import GroupVisibility
 
 from .images import make_photo
 
@@ -69,7 +68,7 @@ class SharingTestCase(TestCase):
 
     def share(self, role=AlbumShare.Role.VIEWER, **target):
         target = target or {"user": self.bob}
-        return share_album(self.album, role=role, acting_user=self.owner, **target)[0]
+        return share_album(self.album, role=role, acting_user=self.owner, **target)
 
     def large_group(self):
         """A group of more users than PARAMETER_LIMIT, and those users."""
@@ -353,265 +352,6 @@ class RoleActionMatrixTests(SharingTestCase):
         self.assertNotIn("leave", self.actions(VIEWER, direct=False))
 
 
-class SharesApiTests(SharingTestCase):
-    def setUp(self):
-        super().setUp()
-        self.client.force_login(self.owner)
-
-    def url(self, album=None):
-        return f"{API}/{(album or self.album).uuid}/shares"
-
-    def post(self, body, album=None):
-        return self.client.post(self.url(album), body, content_type="application/json")
-
-    def test_share_with_a_user_notifies_them(self):
-        response = self.post({"shared_with": self.bob.pk, "role": "contributor"})
-
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.json()["role"], "contributor")
-        share = AlbumShare.objects.get(album=self.album)
-        self.assertEqual((share.shared_with, share.shared_by), (self.bob, self.owner))
-        notification = Notification.objects.get(recipient=self.bob)
-        self.assertEqual(notification.album, self.album)
-        self.assertIn('shared the album "Trip"', notification.title)
-        self.assertEqual(notification.url, f"/photos/albums/{self.album.uuid}")
-
-    def test_share_with_a_group_notifies_its_members_but_the_sharer(self):
-        team = Group.objects.create(name="Team")
-        self.bob.groups.add(team)
-        self.carol.groups.add(team)
-        self.owner.groups.add(team)
-
-        self.assertEqual(
-            self.post({"group": team.pk, "role": "viewer"}).status_code, 201
-        )
-
-        self.assertEqual(
-            set(Notification.objects.values_list("recipient__username", flat=True)),
-            {"bob", "carol"},
-        )
-
-    def test_share_with_a_project_the_caller_can_open(self):
-        project = Project.objects.create(
-            name="Website", created_by=self.owner, key="P3"
-        )
-        ProjectMember.objects.create(project=project, user=self.owner)
-        ProjectMember.objects.create(project=project, user=self.bob)
-        other = Project.objects.create(name="Secret", created_by=self.carol, key="P4")
-
-        ok = self.post({"project": str(project.uuid), "role": "viewer"})
-        refused = self.post({"project": str(other.uuid), "role": "viewer"})
-
-        self.assertEqual(ok.status_code, 201)
-        self.assertEqual(ok.json()["type"], "project")
-        self.assertEqual(refused.status_code, 404)
-        self.assertEqual(get_album_role(self.bob, self.album), VIEWER)
-
-    def test_changing_a_role_notifies_without_a_second_share(self):
-        self.share()
-
-        response = self.post({"shared_with": self.bob.pk, "role": "manager"})
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(AlbumShare.objects.get().role, "manager")
-        self.assertTrue(
-            Notification.objects.filter(
-                recipient=self.bob, title__contains="now a manager"
-            ).exists()
-        )
-
-    def test_the_same_role_again_notifies_nobody(self):
-        self.share()
-        Notification.objects.all().delete()
-
-        self.assertEqual(
-            self.post({"shared_with": self.bob.pk, "role": "viewer"}).status_code, 200
-        )
-        self.assertFalse(Notification.objects.exists())
-
-    def test_refusals(self):
-        cases = [
-            ({"shared_with": self.owner.pk, "role": "viewer"}, 400),
-            ({"shared_with": 999999, "role": "viewer"}, 404),
-            ({"group": 999999, "role": "viewer"}, 404),
-            ({"shared_with": self.bob.pk, "role": "owner"}, 400),
-            ({"shared_with": self.bob.pk, "group": 1, "role": "viewer"}, 400),
-            ({"role": "viewer"}, 400),
-        ]
-        for body, expected in cases:
-            with self.subTest(body=body):
-                self.assertEqual(self.post(body).status_code, expected)
-        self.assertFalse(AlbumShare.objects.exists())
-
-    def test_the_owner_cannot_be_made_a_member(self):
-        self.client.force_login(self.bob)
-        self.share(AlbumShare.Role.MANAGER)
-
-        response = self.post({"shared_with": self.owner.pk, "role": "viewer"})
-
-        self.assertEqual(response.status_code, 400)
-
-    def test_list_members(self):
-        team = Group.objects.create(name="Team")
-        self.share(AlbumShare.Role.CONTRIBUTOR)
-        self.share(AlbumShare.Role.VIEWER, group=team)
-
-        data = self.client.get(self.url()).json()
-
-        self.assertEqual(data["owner"]["username"], "owner")
-        self.assertEqual(
-            [(s["type"], s["role"]) for s in data["shares"]],
-            [("user", "contributor"), ("group", "viewer")],
-        )
-        self.assertTrue(data["allow_download"])
-
-    def test_a_group_album_lists_its_group_as_owner(self):
-        team = Group.objects.create(name="Team")
-        self.owner.groups.add(team)
-        album = Album.objects.create(owner=self.owner, group=team, title="Team")
-
-        owner = self.client.get(self.url(album)).json()["owner"]
-
-        self.assertEqual(owner, {"type": "group", "id": team.pk, "name": "Team"})
-
-    def test_every_member_reads_the_list_but_only_managers_change_it(self):
-        self.share(AlbumShare.Role.CONTRIBUTOR)
-        self.client.force_login(self.bob)
-
-        self.assertEqual(self.client.get(self.url()).status_code, 200)
-        self.assertEqual(
-            self.post({"shared_with": self.carol.pk, "role": "viewer"}).status_code, 403
-        )
-        self.assertEqual(
-            self.client.delete(
-                self.url(),
-                {"shared_with": self.bob.pk},
-                content_type="application/json",
-            ).status_code,
-            403,
-        )
-
-    def test_a_manager_shares_further(self):
-        self.share(AlbumShare.Role.MANAGER)
-        self.client.force_login(self.bob)
-
-        response = self.post({"shared_with": self.carol.pk, "role": "viewer"})
-
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(get_album_role(self.carol, self.album), VIEWER)
-
-    def test_an_outsider_gets_a_404(self):
-        self.client.force_login(self.outsider)
-
-        self.assertEqual(self.client.get(self.url()).status_code, 404)
-        self.assertEqual(
-            self.post({"shared_with": self.carol.pk, "role": "viewer"}).status_code, 404
-        )
-
-    def test_remove_a_member_notifies_them(self):
-        self.share()
-        Notification.objects.all().delete()
-
-        response = self.client.delete(
-            self.url(), {"shared_with": self.bob.pk}, content_type="application/json"
-        )
-
-        self.assertEqual(response.status_code, 204)
-        self.assertIsNone(get_album_role(self.bob, self.album))
-        self.assertIn("removed you", Notification.objects.get(recipient=self.bob).title)
-        again = self.client.delete(
-            self.url(), {"shared_with": self.bob.pk}, content_type="application/json"
-        )
-        self.assertEqual(again.status_code, 404)
-
-    def test_a_deactivated_member_is_removed_but_never_added(self):
-        self.share()
-        self.bob.is_active = False
-        self.bob.save(update_fields=["is_active"])
-
-        response = self.client.delete(
-            self.url(), {"shared_with": self.bob.pk}, content_type="application/json"
-        )
-
-        self.assertEqual(response.status_code, 204)
-        self.assertFalse(AlbumShare.objects.filter(album=self.album).exists())
-        added = self.post({"shared_with": self.bob.pk, "role": "viewer"})
-        self.assertEqual(added.status_code, 404)
-
-    def test_remove_a_project(self):
-        project = Project.objects.create(
-            name="Website", created_by=self.owner, key="P5"
-        )
-        ProjectMember.objects.create(project=project, user=self.owner)
-        ProjectMember.objects.create(project=project, user=self.bob)
-        self.share(AlbumShare.Role.VIEWER, project=project)
-
-        response = self.client.delete(
-            self.url(), {"project": str(project.uuid)}, content_type="application/json"
-        )
-
-        self.assertEqual(response.status_code, 204)
-        self.assertIsNone(get_album_role(self.bob, self.album))
-
-    def test_the_first_share_starts_the_notification_clock(self):
-        self.assertIsNone(self.album.notified_at)
-
-        self.post({"shared_with": self.bob.pk, "role": "viewer"})
-
-        self.album.refresh_from_db()
-        self.assertIsNotNone(self.album.notified_at)
-
-    def test_the_service_wants_exactly_one_target(self):
-        with self.assertRaises(ValueError):
-            unshare_album(self.album, acting_user=self.owner)
-
-
-class HiddenGroupSharesApiTests(SharingTestCase):
-    """A hidden group the sharer is not in answers like a group that does
-    not exist."""
-
-    def setUp(self):
-        super().setUp()
-        self.team = Group.objects.create(name="Council")
-        self.bob.groups.add(self.team)
-        GroupVisibility.objects.create(group=self.team, is_hidden=True)
-        gone = Group.objects.create(name="Gone")
-        self.missing_id = gone.pk
-        gone.delete()
-        self.client.force_login(self.owner)
-        self.url = f"{API}/{self.album.uuid}/shares"
-
-    def answer(self, method, body):
-        response = getattr(self.client, method)(
-            self.url, body, content_type="application/json"
-        )
-        return response.status_code, response.content
-
-    def test_sharing_with_it_answers_like_a_missing_group(self):
-        self.assertEqual(
-            self.answer("post", {"group": self.team.pk, "role": "viewer"}),
-            self.answer("post", {"group": self.missing_id, "role": "viewer"}),
-        )
-        self.assertFalse(AlbumShare.objects.exists())
-
-    def test_removing_it_answers_like_a_missing_group(self):
-        self.assertEqual(
-            self.answer("delete", {"group": self.team.pk}),
-            self.answer("delete", {"group": self.missing_id}),
-        )
-
-    def test_a_member_shares_with_it(self):
-        self.owner.groups.add(self.team)
-        status_code, _ = self.answer("post", {"group": self.team.pk, "role": "viewer"})
-        self.assertEqual(status_code, 201)
-
-    def test_a_share_made_before_leaving_it_can_still_be_removed(self):
-        self.share(group=self.team)
-        status_code, _ = self.answer("delete", {"group": self.team.pk})
-        self.assertEqual(status_code, 204)
-        self.assertFalse(AlbumShare.objects.exists())
-
-
 class LeaveApiTests(SharingTestCase):
     def test_leave_a_direct_share(self):
         self.share()
@@ -656,10 +396,10 @@ class MemberItemsApiTests(SharingTestCase):
         super().setUp()
         self.client.force_login(self.bob)
 
-    def post(self, path, files):
+    def batch(self, action, files):
         return self.client.post(
-            f"{API}/{self.album.uuid}/{path}",
-            {"files": [str(f.uuid) for f in files]},
+            f"{API}/{self.album.uuid}/items/batch",
+            {"action": action, "uuids": [str(f.uuid) for f in files]},
             content_type="application/json",
         )
 
@@ -667,9 +407,10 @@ class MemberItemsApiTests(SharingTestCase):
         self.share(AlbumShare.Role.CONTRIBUTOR)
         bobs = make_photo(self.bob, "bob.jpg", _at(17))
 
-        response = self.post("items", [bobs])
+        response = self.batch("add", [bobs])
 
-        self.assertEqual(response.json(), {"added": 1})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["uuid"] for item in response.json()], [str(bobs.pk)])
         self.assertEqual(AlbumItem.objects.get(file=bobs).added_by, self.bob)
 
     def test_a_contributor_cannot_add_a_photo_shared_with_them(self):
@@ -679,40 +420,48 @@ class MemberItemsApiTests(SharingTestCase):
             carols, target_user=self.bob, permission="ro", acting_user=self.carol
         )
 
-        self.assertEqual(self.post("items", [carols]).status_code, 400)
+        response = self.batch("add", [carols])
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("uuids", response.json())
+        self.assertFalse(AlbumItem.objects.filter(file=carols).exists())
 
     def test_a_viewer_cannot_add(self):
         self.share(AlbumShare.Role.VIEWER)
         bobs = make_photo(self.bob, "bob.jpg", _at(17))
 
-        self.assertEqual(self.post("items", [bobs]).status_code, 403)
+        self.assertEqual(self.batch("add", [bobs]).status_code, 403)
 
     def test_a_contributor_removes_what_they_added_and_nothing_else(self):
         self.share(AlbumShare.Role.CONTRIBUTOR)
         bobs = make_photo(self.bob, "bob.jpg", _at(17))
         add_items(self.album, [bobs], added_by=self.bob)
 
-        self.assertEqual(self.post("items/remove", [bobs, self.photo]).status_code, 403)
-        self.assertEqual(self.post("items/remove", [bobs]).json(), {"removed": 1})
+        self.assertEqual(self.batch("remove", [bobs, self.photo]).status_code, 403)
+        self.assertTrue(AlbumItem.objects.filter(file=bobs).exists())
+        self.assertEqual(self.batch("remove", [bobs]).status_code, 204)
+        self.assertFalse(AlbumItem.objects.filter(file=bobs).exists())
         self.assertTrue(AlbumItem.objects.filter(file=self.photo).exists())
 
     def test_a_manager_removes_any_photo(self):
         self.share(AlbumShare.Role.MANAGER)
 
-        self.assertEqual(self.post("items/remove", [self.photo]).json(), {"removed": 1})
+        self.assertEqual(self.batch("remove", [self.photo]).status_code, 204)
+        self.assertFalse(AlbumItem.objects.filter(file=self.photo).exists())
 
     def test_a_viewer_cannot_remove(self):
         self.share(AlbumShare.Role.VIEWER)
 
-        self.assertEqual(self.post("items/remove", [self.photo]).status_code, 403)
+        self.assertEqual(self.batch("remove", [self.photo]).status_code, 403)
+        self.assertTrue(AlbumItem.objects.filter(file=self.photo).exists())
 
     def test_a_manager_edits_and_a_contributor_does_not(self):
-        self.share(AlbumShare.Role.CONTRIBUTOR)
+        contributor = self.share(AlbumShare.Role.CONTRIBUTOR)
         url = f"{API}/{self.album.uuid}"
         body = {"title": "Renamed"}
 
         refused = self.client.patch(url, body, content_type="application/json")
-        self.share(AlbumShare.Role.MANAGER)
+        change_share_role(contributor, AlbumShare.Role.MANAGER, acting_user=self.owner)
         accepted = self.client.patch(url, body, content_type="application/json")
 
         self.assertEqual(refused.status_code, 403)
@@ -741,13 +490,38 @@ class MemberItemsApiTests(SharingTestCase):
         data = self.client.get(API).json()
 
         self.assertEqual(
-            [(a["title"], a["role"], a["owner"]) for a in data],
+            [(a["title"], a["role"], a["owner"]["username"]) for a in data],
             [("Trip", "contributor", "owner")],
         )
         self.assertEqual(
             data[0]["cover_url"],
-            f"{API}/{self.album.uuid}/files/{self.photo.uuid}/thumbnail",
+            f"{API}/{self.album.uuid}/items/{self.photo.uuid}/thumbnail",
         )
+
+
+class ShareServiceTests(SharingTestCase):
+    def test_the_service_wants_exactly_one_target(self):
+        for target in ({}, {"user": self.bob, "group": Group(name="Team")}):
+            with self.assertRaises(ValueError):
+                share_album(self.album, role="viewer", acting_user=self.owner, **target)
+
+    def test_a_target_already_there_keeps_the_share_it_has(self):
+        first = self.share(AlbumShare.Role.VIEWER)
+
+        again = self.share(AlbumShare.Role.MANAGER)
+
+        self.assertEqual(again.pk, first.pk)
+        self.assertEqual(AlbumShare.objects.get().role, "viewer")
+
+    def test_removing_a_share_keeps_what_its_target_added(self):
+        share = self.share(AlbumShare.Role.CONTRIBUTOR)
+        bobs = make_photo(self.bob, "bob.jpg", _at(17))
+        add_items(self.album, [bobs], added_by=self.bob)
+
+        remove_share(share, acting_user=self.owner)
+
+        self.assertIsNone(get_album_role(self.bob, self.album))
+        self.assertIn(bobs, album_files(self.owner, self.album))
 
 
 class ShareNotificationPatchTests(SharingTestCase):

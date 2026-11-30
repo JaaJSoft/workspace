@@ -112,7 +112,7 @@ class MediaSerializer(ApiModelSerializer):
         required=False,
         help_text=(
             "When it was taken. Writing an instant corrects it for everyone "
-            "who can open the file; null leaves it undated."
+            "who can open the file; null hands the date back to the file."
         ),
     )
     width = serializers.IntegerField(source="media_item.width", read_only=True)
@@ -631,7 +631,8 @@ class HiddenSerializer(ApiModelSerializer):
         return "folder" if hidden.file.node_type == File.NodeType.FOLDER else "media"
 
     def get_path(self, hidden) -> str:
-        return hidden.file.path or hidden.file.name
+        node = hidden.file
+        return node.path or node.name
 
 
 # --- import folder -----------------------------------------------------------------

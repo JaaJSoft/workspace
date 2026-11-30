@@ -466,13 +466,15 @@ class PersonSilhouettesPageTests(SilhouetteSetupMixin, TestCase):
             BATCH,
             {
                 "action": "reject",
-                "appearances": [str(self.row.pk)],
-                "person": str(self.lea.pk),
+                "uuids": [str(self.row.pk)],
+                "data": {"person": str(self.lea.pk)},
             },
             format="json",
         )
 
-        self.assertEqual(response.json()["done"], [str(self.row.pk)])
+        self.assertEqual(
+            [row["uuid"] for row in response.json()["changed"]], [str(self.row.pk)]
+        )
         self.assertEqual(self.get().context["board"]["total"], 0)
 
     def test_an_unnamed_cluster_has_no_silhouettes(self):

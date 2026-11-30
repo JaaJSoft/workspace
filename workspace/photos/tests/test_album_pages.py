@@ -55,7 +55,7 @@ class SharedAlbumPageTests(AlbumPageTestCase):
         html = self.page(self.bob)
         tile = self.tile(html, self.photo)
 
-        base = f"/api/v1/photos/albums/{self.album.uuid}/files/{self.photo.uuid}"
+        base = f"/api/v1/photos/albums/{self.album.uuid}/items/{self.photo.uuid}"
         self.assertIn(f"{base}/thumbnail", html)
         self.assertIn('data-album-scoped="1"', tile)
         self.assertIn(
@@ -114,7 +114,7 @@ class SharedAlbumPageTests(AlbumPageTestCase):
         self.assertNotIn("Shared by", owner_view)
 
     def test_the_header_names_the_viewers_role(self):
-        share, _ = share_album(
+        share = share_album(
             self.album, role="viewer", acting_user=self.owner, user=self.bob
         )
         for role, label in (
@@ -201,7 +201,7 @@ class AlbumViewerPanelTests(AlbumPageTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(
             escapejs(
-                f"/api/v1/photos/albums/{self.album.uuid}/files/{self.photo.uuid}/content"
+                f"/api/v1/photos/albums/{self.album.uuid}/items/{self.photo.uuid}/content"
             ),
             response.content.decode(),
         )

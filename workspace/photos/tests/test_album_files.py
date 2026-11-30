@@ -2,6 +2,7 @@
 album, and nothing outside it."""
 
 import io
+import uuid
 import zipfile
 from datetime import UTC, datetime
 
@@ -56,7 +57,7 @@ class AlbumFilesTestCase(TestCase):
         cache.clear()
 
     def file_url(self, file_obj, what, album=None):
-        return f"{API}/{(album or self.album).uuid}/files/{file_obj.uuid}/{what}"
+        return f"{API}/{(album or self.album).uuid}/items/{file_obj.uuid}/{what}"
 
 
 class AlbumFileServingTests(AlbumFilesTestCase):
@@ -237,7 +238,7 @@ class AlbumArchiveTests(AlbumFilesTestCase):
     def test_a_selection(self):
         response = self.client.post(
             f"{API}/{self.album.uuid}/download",
-            {"files": [str(self.second.uuid)]},
+            {"uuids": [str(self.second.uuid)]},
             content_type="application/json",
         )
 
@@ -248,21 +249,33 @@ class AlbumArchiveTests(AlbumFilesTestCase):
 
         response = self.client.post(
             f"{API}/{self.album.uuid}/download",
-            {"files": [str(self.photo.uuid), str(elsewhere.uuid)]},
+            {"uuids": [str(self.photo.uuid), str(elsewhere.uuid)]},
             content_type="application/json",
         )
 
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json(),
+            {"uuids": [f'Invalid pk "{elsewhere.uuid}" - object does not exist.']},
+        )
 
     def test_a_malformed_selection(self):
-        for body in ({"files": ["nope"]}, {"files": []}, {"files": ["x"] * 2001}):
-            with self.subTest(size=len(body["files"])):
+        twice = str(self.photo.uuid)
+        for body in (
+            {},
+            {"uuids": ["nope"]},
+            {"uuids": []},
+            {"uuids": [twice, twice]},
+            {"uuids": [str(uuid.uuid4()) for _ in range(1001)]},
+        ):
+            with self.subTest(size=len(body.get("uuids", ()))):
                 response = self.client.post(
                     f"{API}/{self.album.uuid}/download",
                     body,
                     content_type="application/json",
                 )
                 self.assertEqual(response.status_code, 400)
+                self.assertIn("uuids", response.json())
 
     def test_a_selection_is_refused_without_download(self):
         self.album.allow_download = False
@@ -276,7 +289,7 @@ class AlbumArchiveTests(AlbumFilesTestCase):
 
         response = self.client.post(
             f"{API}/{self.album.uuid}/download",
-            {"files": [str(self.photo.uuid)]},
+            {"uuids": [str(self.photo.uuid)]},
             content_type="application/json",
         )
 
@@ -287,7 +300,7 @@ class AlbumArchiveTests(AlbumFilesTestCase):
 
         response = self.client.post(
             f"{API}/{self.album.uuid}/download",
-            {"files": [str(self.photo.uuid)]},
+            {"uuids": [str(self.photo.uuid)]},
             content_type="application/json",
         )
 

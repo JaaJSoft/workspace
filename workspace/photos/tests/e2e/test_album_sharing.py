@@ -122,7 +122,7 @@ class MemberViewTests(SharedAlbumTestCase):
         loaded = self.page.locator(f"{TILES} img").first
         expect(loaded).to_have_attribute(
             "src",
-            f"/api/v1/photos/albums/{self.album.uuid}/files/{self.photos[0].uuid}/thumbnail",
+            f"/api/v1/photos/albums/{self.album.uuid}/items/{self.photos[0].uuid}/thumbnail",
         )
         self.page.wait_for_function(
             "(sel) => { const img = document.querySelector(sel); return img && img.complete && img.naturalWidth > 0; }",
@@ -138,7 +138,7 @@ class MemberViewTests(SharedAlbumTestCase):
         image = self.page.locator("#viewer-panel img").first
         expect(image).to_be_visible()
         self.assertIn(
-            f"/api/v1/photos/albums/{self.album.uuid}/files/",
+            f"/api/v1/photos/albums/{self.album.uuid}/items/",
             image.get_attribute("src"),
         )
         self.page.wait_for_function(

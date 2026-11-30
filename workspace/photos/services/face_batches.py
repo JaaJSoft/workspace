@@ -16,7 +16,6 @@ from dataclasses import dataclass, field
 from django.db import IntegrityError, transaction
 
 from workspace.people.models import Person
-from workspace.people.services.persons import create_person
 
 from ..actions import FaceActionRegistry
 from ..models import Face, FaceCluster
@@ -51,11 +50,10 @@ class BatchResult:
 
 @dataclass(frozen=True)
 class Target:
-    """Where an ``assign`` sends its faces: exactly one of the four."""
+    """Where an ``assign`` sends its faces: exactly one of the three."""
 
     cluster: object = None
     person: object = None
-    new_person: str = ""
     new_cluster: bool = False
 
 
@@ -153,8 +151,6 @@ def _assign(user, faces, target, result, touched):
                 )
         return
     person = target.person
-    if target.new_person:
-        person = create_person(owner=user, display_name=target.new_person)
     known = set(face_people.person_clusters(user, person).values_list("pk", flat=True))
     new_look = None
     for face in faces:
@@ -169,9 +165,6 @@ def _assign(user, faces, target, result, touched):
         )
         if cluster is not None and cluster.pk not in known:
             new_look = cluster
-    if target.new_person and result.done:
-        # The first face assigned is never folded: the person had none yet.
-        face_people.give_default_avatar(user, person, result.done[0])
 
 
 # -- undo --------------------------------------------------------------------

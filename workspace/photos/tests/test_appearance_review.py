@@ -1,4 +1,5 @@
 import json
+import uuid
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
@@ -24,6 +25,16 @@ from .faces import FacesTestMixin, opt_in
 User = get_user_model()
 
 BATCH = "/api/v1/photos/appearances/batch"
+UNDO = "/api/v1/photos/appearances/undo"
+APPEARANCE_KEYS = {
+    "uuid",
+    "media",
+    "box",
+    "person",
+    "suggested_person",
+    "is_hidden",
+    "crop_url",
+}
 
 
 @appearances_on
@@ -164,7 +175,7 @@ class OutfitReviewTests(FacesTestMixin, TestCase):
         self.assertIsNone(self.row.suggested_person_id)
         self.assertTrue(self.row.hidden)
         self.assertEqual(outfit_suggestions(self.user), [])
-        self.assertEqual(appearance_review.undo(self.user, result.undo), 1)
+        self.assertEqual(appearance_review.undo(self.user, result.undo), [self.row.pk])
         self.row.refresh_from_db()
         self.assertEqual(self.row.suggested_person_id, self.lea.pk)
         self.assertIsNone(self.row.rejected_person_id)
@@ -184,7 +195,7 @@ class OutfitReviewTests(FacesTestMixin, TestCase):
         self.assertIsNone(self.row.person_id)
         self.assertEqual(self.row.rejected_person_id, self.lea.pk)
         self.assertEqual(outfit_suggestions(self.user), [])
-        self.assertEqual(appearance_review.undo(self.user, result.undo), 1)
+        self.assertEqual(appearance_review.undo(self.user, result.undo), [self.row.pk])
         self.row.refresh_from_db()
         self.assertEqual(self.row.suggested_person_id, self.lea.pk)
 
@@ -204,7 +215,7 @@ class OutfitReviewTests(FacesTestMixin, TestCase):
         # Set apart from Noah, and never asked about again.
         self.assertEqual(self.row.rejected_person_id, self.noah.pk)
         self.assertTrue(self.row.hidden)
-        self.assertEqual(appearance_review.undo(self.user, result.undo), 1)
+        self.assertEqual(appearance_review.undo(self.user, result.undo), [self.row.pk])
         self.row.refresh_from_db()
         self.assertIsNone(self.row.rejected_person_id)
         self.assertFalse(self.row.hidden)
@@ -227,7 +238,7 @@ class OutfitReviewTests(FacesTestMixin, TestCase):
         # Hidden, and no longer teaching anybody Léa's clothes.
         self.assertTrue(self.row.hidden)
         self.assertIsNone(self.row.person_id)
-        self.assertEqual(appearance_review.undo(self.user, result.undo), 1)
+        self.assertEqual(appearance_review.undo(self.user, result.undo), [self.row.pk])
         self.row.refresh_from_db()
         self.assertEqual(self.row.person_id, self.lea.pk)
         self.assertFalse(self.row.hidden)
@@ -263,7 +274,7 @@ class OutfitReviewTests(FacesTestMixin, TestCase):
             self.user, "confirm", [self.row], person=self.lea
         )
 
-        self.assertEqual(appearance_review.undo(self.user, result.undo), 1)
+        self.assertEqual(appearance_review.undo(self.user, result.undo), [self.row.pk])
 
         self.row.refresh_from_db()
         self.assertIsNone(self.row.person_id)
@@ -299,101 +310,149 @@ class AppearanceApiTests(FacesTestMixin, TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 
+    def batch(self, action, rows, client=None, **data):
+        body = {"action": action, "uuids": [str(row.pk) for row in rows]}
+        if data:
+            body["data"] = data
+        return (client or self.client).post(BATCH, body, format="json")
+
+    def undo(self, token):
+        return self.client.post(UNDO, {"token": token}, format="json")
+
     def test_a_batch_answers_for_the_users_people(self):
-        response = self.client.post(
-            BATCH,
-            {
-                "action": "confirm",
-                "appearances": [str(self.row.pk)],
-                "person": str(self.lea.pk),
-            },
-            format="json",
-        )
+        response = self.batch("confirm", [self.row], person=str(self.lea.pk))
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["done"], [str(self.row.pk)])
+        result = response.json()
+        self.assertEqual(set(result), {"changed", "skipped", "undo_token"})
+        (changed,) = result["changed"]
+        self.assertEqual(set(changed), APPEARANCE_KEYS)
+        self.assertEqual(changed["uuid"], str(self.row.pk))
+        self.assertEqual(changed["media"], {"uuid": str(self.row.file_id)})
+        self.assertEqual(changed["person"], {"uuid": str(self.lea.pk), "name": "Léa"})
+        self.assertEqual(set(changed["box"]), {"x", "y", "width", "height"})
+        self.assertFalse(changed["is_hidden"])
+        self.assertEqual(
+            changed["crop_url"], f"/api/v1/photos/appearances/{self.row.pk}/crop"
+        )
+        self.assertEqual(result["skipped"], [])
+        self.assertIsInstance(result["undo_token"], str)
         self.row.refresh_from_db()
         self.assertEqual(self.row.person_id, self.lea.pk)
 
-    def test_another_users_people_are_missing(self):
+    def test_an_answer_that_cannot_be_taken_is_skipped_with_its_reason(self):
+        Appearance.objects.filter(pk=self.row.pk).update(suggested_person=None)
+
+        response = self.batch("confirm", [self.row], person=str(self.lea.pk))
+
+        self.assertEqual(
+            response.json(),
+            {
+                "changed": [],
+                "skipped": [{"uuid": str(self.row.pk), "reason": "unavailable"}],
+                "undo_token": None,
+            },
+        )
+
+    def test_another_users_people_refuse_the_batch_like_unknown_ones(self):
         bob = User.objects.create_user(username="bob", password="p")
         opt_in(bob)
         client = APIClient()
         client.force_authenticate(bob)
         their_lea = contact(bob, "Léa")
+        nothing = uuid.uuid4()
 
-        response = client.post(
+        hidden = self.batch("confirm", [self.row], client, person=str(their_lea.pk))
+        absent = client.post(
             BATCH,
             {
                 "action": "confirm",
-                "appearances": [str(self.row.pk)],
-                "person": str(their_lea.pk),
+                "uuids": [str(nothing)],
+                "data": {"person": str(their_lea.pk)},
             },
             format="json",
         )
 
+        self.assertEqual(hidden.status_code, 400)
         self.assertEqual(
-            response.json()["skipped"],
-            [{"appearance": str(self.row.pk), "reason": "missing"}],
+            hidden.json(),
+            {"uuids": [f'Invalid pk "{self.row.pk}" - object does not exist.']},
+        )
+        self.assertEqual(
+            hidden.content.decode().replace(str(self.row.pk), "X"),
+            absent.content.decode().replace(str(nothing), "X"),
         )
         self.row.refresh_from_db()
         self.assertIsNone(self.row.person_id)
 
     def test_assign_needs_a_contact_the_user_can_see(self):
         stranger = contact(User.objects.create_user(username="bob", password="p"), "X")
+        nothing = uuid.uuid4()
 
-        response = self.client.post(
-            BATCH,
-            {
-                "action": "assign",
-                "appearances": [str(self.row.pk)],
-                "person": str(stranger.pk),
-            },
-            format="json",
+        hidden = self.batch("assign", [self.row], person=str(stranger.pk))
+        absent = self.batch("assign", [self.row], person=str(nothing))
+
+        self.assertEqual(hidden.status_code, 400)
+        self.assertEqual(
+            hidden.content.decode().replace(str(stranger.pk), "X"),
+            absent.content.decode().replace(str(nothing), "X"),
         )
-
-        self.assertEqual(response.status_code, 400)
+        self.row.refresh_from_db()
+        self.assertIsNone(self.row.person_id)
 
     def test_confirm_names_the_person_it_confirms(self):
-        response = self.client.post(
-            BATCH,
-            {"action": "confirm", "appearances": [str(self.row.pk)]},
-            format="json",
-        )
+        for action in ("confirm", "reject", "assign"):
+            response = self.batch(action, [self.row])
 
-        self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.status_code, 400, action)
+            self.assertEqual(list(response.json()), ["data"])
 
     def test_hide_names_nobody(self):
-        response = self.client.post(
-            BATCH,
-            {
-                "action": "hide",
-                "appearances": [str(self.row.pk)],
-                "person": str(self.lea.pk),
-            },
-            format="json",
-        )
+        response = self.batch("hide", [self.row])
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 200)
+        (changed,) = response.json()["changed"]
+        self.assertTrue(changed["is_hidden"])
+        self.assertIsNone(changed["person"])
+        self.assertIsNone(changed["suggested_person"])
+
+    def test_malformed_batches(self):
+        row = str(self.row.pk)
+        for body, field in (
+            ({"uuids": [row]}, "action"),
+            ({"action": "unhide", "uuids": [row]}, "action"),
+            ({"action": "hide"}, "uuids"),
+            ({"action": "hide", "uuids": []}, "uuids"),
+            ({"action": "hide", "uuids": ["nope"]}, "uuids"),
+            ({"action": "hide", "uuids": [row, row]}, "uuids"),
+            ({"action": "assign", "uuids": [row], "data": {"person": "x"}}, "data"),
+        ):
+            response = self.client.post(BATCH, body, format="json")
+
+            self.assertEqual(response.status_code, 400, body)
+            self.assertEqual(list(response.json()), [field], body)
 
     def test_the_undo_endpoint_puts_them_back(self):
-        token = self.client.post(
-            BATCH,
-            {"action": "hide", "appearances": [str(self.row.pk)]},
-            format="json",
-        ).json()["undo"]
+        token = self.batch("hide", [self.row]).json()["undo_token"]
 
-        response = self.client.post(
-            "/api/v1/photos/appearances/undo", {"token": token}, format="json"
-        )
+        response = self.undo(token)
 
-        self.assertEqual(response.json(), {"restored": 1})
+        self.assertEqual(response.status_code, 200)
+        (restored,) = response.json()
+        self.assertEqual(set(restored), APPEARANCE_KEYS)
         self.assertEqual(
-            self.client.post(
-                "/api/v1/photos/appearances/undo", {"token": token}, format="json"
-            ).status_code,
-            410,
+            (restored["uuid"], restored["is_hidden"]), (str(self.row.pk), False)
         )
+        again = self.undo(token)
+        self.assertEqual(
+            (again.status_code, again.json()), (410, {"detail": "Too late to undo."})
+        )
+
+    def test_an_undo_needs_its_token(self):
+        response = self.client.post(UNDO, {}, format="json")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("token", response.json())
 
     def test_the_crop_is_served_to_its_owner_only(self):
         self.row.crop = default_storage.save(

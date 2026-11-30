@@ -1,3 +1,4 @@
+import uuid
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -22,7 +23,7 @@ from .images import jpeg_bytes, make_photo, png_bytes, upload
 
 User = get_user_model()
 
-API = "/api/v1/photos/import-folder/by-date"
+API = "/api/v1/photos/import-folder/sort"
 
 
 def _at(*args):
@@ -219,50 +220,76 @@ class FileByDateTests(ImportByDateTestCase):
 
 
 class ImportByDateApiTests(ImportByDateTestCase):
-    def test_queues_the_files_at_the_top_of_the_import_folder(self):
-        photo = make_photo(self.user, "a.jpg", _at(2024, 7, 14), parent=self.folder)
-        elsewhere = make_photo(self.user, "b.jpg", _at(2024, 7, 14))
+    TASK = "workspace.photos.views.import_folder.file_imports_by_date"
 
+    def sort(self, uuids):
         with (
-            patch("workspace.photos.views.import_folder.file_imports_by_date") as task,
+            patch(self.TASK) as task,
             self.captureOnCommitCallbacks(execute=True),
         ):
             response = self.client.post(
                 API,
-                {"files": [str(photo.uuid), str(elsewhere.uuid)]},
+                {"uuids": [str(pk) for pk in uuids]},
                 content_type="application/json",
             )
+        return response, task
 
-        self.assertEqual(response.status_code, 202)
-        self.assertEqual(response.json(), {"queued": 1})
+    def test_queues_the_files_at_the_top_of_the_import_folder(self):
+        photo = make_photo(self.user, "a.jpg", _at(2024, 7, 14), parent=self.folder)
+        elsewhere = make_photo(self.user, "b.jpg", _at(2024, 7, 14))
+
+        response, task = self.sort([photo.uuid, elsewhere.uuid])
+
+        self.assertEqual((response.status_code, response.content), (202, b""))
         task.delay.assert_called_once_with(self.user.pk, [str(photo.uuid)])
 
     def test_queues_nothing_with_the_preference_off(self):
         set_setting(self.user, "photos", "import_by_date", False)
         photo = make_photo(self.user, "a.jpg", _at(2024, 7, 14), parent=self.folder)
 
-        with (
-            patch("workspace.photos.views.import_folder.file_imports_by_date") as task,
-            self.captureOnCommitCallbacks(execute=True),
-        ):
-            response = self.client.post(
-                API, {"files": [str(photo.uuid)]}, content_type="application/json"
-            )
+        response, task = self.sort([photo.uuid])
 
-        self.assertEqual(response.json(), {"queued": 0})
+        self.assertEqual((response.status_code, response.content), (202, b""))
+        task.delay.assert_not_called()
+
+    def test_someone_elses_file_is_left_alone_and_answers_like_an_unknown_one(self):
+        bob = User.objects.create_user(username="bob", password="p")
+        theirs = make_photo(
+            bob, "theirs.jpg", _at(2024, 7, 14), parent=ensure_import_folder(bob)
+        )
+
+        hidden, hidden_task = self.sort([theirs.uuid])
+        absent, absent_task = self.sort([uuid.uuid4()])
+
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
+        self.assertEqual(hidden.status_code, 202)
+        hidden_task.delay.assert_not_called()
+        absent_task.delay.assert_not_called()
+
+    def test_a_file_named_twice_is_refused(self):
+        photo = make_photo(self.user, "a.jpg", _at(2024, 7, 14), parent=self.folder)
+
+        response, task = self.sort([photo.uuid, photo.uuid])
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["uuids"])
         task.delay.assert_not_called()
 
     def test_rejects_anything_but_a_list_of_uuids(self):
         for body in (
             {},
-            {"files": []},
-            {"files": "abc"},
-            {"files": ["not-a-uuid"]},
-            {"files": [str(self.folder.uuid)] * 501},
+            {"uuids": []},
+            {"uuids": "abc"},
+            {"uuids": ["not-a-uuid"]},
+            {"uuids": [str(uuid.uuid4()) for _ in range(501)]},
         ):
             with self.subTest(body=str(body)[:40]):
                 response = self.client.post(API, body, content_type="application/json")
+
                 self.assertEqual(response.status_code, 400)
+                self.assertEqual(list(response.json()), ["uuids"])
 
     def test_rejects_a_body_that_is_not_an_object(self):
         photo = make_photo(self.user, "a.jpg", _at(2024, 7, 14), parent=self.folder)
@@ -276,6 +303,8 @@ class ImportByDateApiTests(ImportByDateTestCase):
     def test_login_required(self):
         self.client.logout()
 
-        response = self.client.post(API, {"files": []}, content_type="application/json")
+        response = self.client.post(
+            API, {"uuids": [str(uuid.uuid4())]}, content_type="application/json"
+        )
 
         self.assertIn(response.status_code, (401, 403))

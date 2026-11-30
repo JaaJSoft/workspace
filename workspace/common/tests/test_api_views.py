@@ -142,6 +142,100 @@ class BatchViewTests(ApiViewTestCase):
         self.assertEqual(self.calls, [])
 
 
+class _SkippedSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    reason = serializers.CharField()
+
+
+class _ReviewSerializer(serializers.Serializer):
+    changed = _RowSerializer(many=True)
+    skipped = _SkippedSerializer(many=True)
+    asked_by = serializers.SerializerMethodField()
+
+    def get_asked_by(self, result) -> str:
+        return self.context["request"].user.username
+
+
+class _Review(BatchView):
+    """A batch that skips the rows unable to take the change."""
+
+    permission_classes = []
+    batch_name = "Review"
+    batch_actions = {"confirm": None, "drop": None}
+    batch_answer = _ReviewSerializer
+    serializer_class = _RowSerializer
+    rows = None
+    calls = None
+
+    def get_queryset(self):
+        return self.rows
+
+    def perform_confirm(self, rows, data):
+        taken = [row for row in rows if row.name != "b"]
+        return {
+            "changed": taken,
+            "skipped": [
+                {"uuid": row.pk, "reason": "unavailable"}
+                for row in rows
+                if row.name == "b"
+            ],
+        }
+
+    def perform_drop(self, rows, data):
+        self.calls.append(("drop", [row.name for row in rows]))
+
+
+class BatchAnswerTests(ApiViewTestCase):
+    view_class = _Review
+
+    def _batch(self, action, names):
+        uuids = [str(self.rows.named(name)) for name in names]
+        return self._send("post", {"action": action, "uuids": uuids})
+
+    def test_the_answer_is_what_its_serializer_reads_of_the_result(self):
+        response = self._batch("confirm", ["c", "b", "a"])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(list(response.data), ["changed", "skipped", "asked_by"])
+        self.assertEqual([row["name"] for row in response.data["changed"]], ["c", "a"])
+        self.assertEqual(
+            [dict(row) for row in response.data["skipped"]],
+            [{"uuid": str(self.rows.named("b")), "reason": "unavailable"}],
+        )
+
+    def test_the_answer_is_serialized_with_the_context_of_the_view(self):
+        response = self._batch("confirm", ["a"])
+        self.assertEqual(response.data["asked_by"], "caller")
+
+    def test_an_action_answering_nothing_is_still_a_204(self):
+        response = self._batch("drop", ["a"])
+        self.assertEqual(response.status_code, 204)
+        self.assertIsNone(response.data)
+        self.assertEqual(self.calls, [("drop", ["a"])])
+
+    def test_one_row_out_of_reach_still_refuses_the_lot(self):
+        absent = uuid.uuid4()
+        response = self._send(
+            "post",
+            {"action": "confirm", "uuids": [str(self.rows.named("a")), str(absent)]},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.data), ["uuids"])
+        self.assertIn(str(absent), response.data["uuids"][0])
+
+    def test_a_view_without_one_keeps_answering_the_rows(self):
+        self.assertIsNone(_Batch.batch_answer)
+        self.view_class = _Batch
+        response = self._send(
+            "post",
+            {
+                "action": "rename",
+                "uuids": [str(self.rows.named("a"))],
+                "data": {"name": "z"},
+            },
+        )
+        self.assertIsInstance(response.data, list)
+
+
 class _Reorder(ReorderView):
     permission_classes = []
     rows = None

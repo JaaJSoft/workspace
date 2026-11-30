@@ -3,7 +3,6 @@ import re
 from datetime import UTC, datetime
 from unittest import skipUnless
 from unittest.mock import patch
-from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -20,7 +19,7 @@ from workspace.photos.queries import (
     ALL,
     MINE,
     album_files,
-    hidden_folders,
+    hidden_entries,
     library_files,
     library_groups,
     library_tags,
@@ -34,10 +33,6 @@ from workspace.users.services.settings import set_setting
 from .images import make_photo, upload
 
 User = get_user_model()
-
-HIDE_URL = "/api/v1/photos/hidden"
-UNHIDE_URL = "/api/v1/photos/hidden/remove"
-FOLDERS_URL = "/api/v1/photos/hidden/folders"
 
 
 def _at(*args):
@@ -217,13 +212,16 @@ class HiddenFoldersTests(TestCase):
 
         self.assertIn(shared, library_files(self.user, ALL))
 
-    def test_hidden_folders_lists_the_reachable_ones_by_path(self):
-        hide_files(self.user, [self.trips, self.rome])
+    def test_hidden_entries_lists_the_reachable_ones_by_path(self):
+        hide_files(self.user, [self.home, self.trips, self.rome])
         trashed = tree.create_folder(owner=self.user, name="Old")
         hide_files(self.user, [trashed])
         trash.soft_delete(trashed, acting_user=self.user)
 
-        self.assertEqual(list(hidden_folders(self.user)), [self.trips, self.rome])
+        self.assertEqual(
+            [entry.file for entry in hidden_entries(self.user)],
+            [self.home, self.trips, self.rome],
+        )
 
 
 @skipUnless(connection.vendor == "sqlite", "counts SQLite VM steps")
@@ -285,139 +283,6 @@ class HiddenFilterCostTests(TestCase):
         )
 
         self.assertLess(self._steps(), few * 2)
-
-
-class HiddenApiTests(TestCase):
-    def setUp(self):
-        self.user = User.objects.create_user(username="alice", password="p")
-        self.client.force_login(self.user)
-        self.folder = tree.create_folder(owner=self.user, name="Private")
-        self.photo = make_photo(self.user, "a.jpg", _at(2024, 7, 14))
-
-    def _hidden(self):
-        return set(
-            HiddenFile.objects.filter(owner=self.user).values_list("file_id", flat=True)
-        )
-
-    def test_hides_photos_and_folders(self):
-        response = self.client.post(
-            HIDE_URL,
-            {"files": [str(self.photo.uuid), str(self.folder.uuid)]},
-            content_type="application/json",
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"hidden": 2})
-        self.assertEqual(self._hidden(), {self.photo.uuid, self.folder.uuid})
-
-    def test_a_file_out_of_reach_refuses_the_whole_batch(self):
-        bob = User.objects.create_user(username="bob", password="p")
-        theirs = make_photo(bob, "b.jpg", _at(2024, 7, 14))
-
-        response = self.client.post(
-            HIDE_URL,
-            {"files": [str(self.photo.uuid), str(theirs.uuid)]},
-            content_type="application/json",
-        )
-
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(self._hidden(), set())
-
-    def test_a_file_that_is_no_photo_is_refused(self):
-        notes = upload(self.user, "notes.txt", b"hello")
-
-        response = self.client.post(
-            HIDE_URL, {"files": [str(notes.uuid)]}, content_type="application/json"
-        )
-
-        self.assertEqual(response.status_code, 400)
-
-    def test_a_malformed_body_is_refused(self):
-        for body in ({}, {"files": []}, {"files": ["nope"]}):
-            response = self.client.post(HIDE_URL, body, content_type="application/json")
-            self.assertEqual(response.status_code, 400, body)
-
-    def test_unhides(self):
-        hide_files(self.user, [self.photo, self.folder])
-
-        response = self.client.post(
-            UNHIDE_URL,
-            {"files": [str(self.photo.uuid)]},
-            content_type="application/json",
-        )
-
-        self.assertEqual(response.json(), {"unhidden": 1, "still_hidden": []})
-        self.assertEqual(self._hidden(), {self.folder.uuid})
-
-    def test_unhiding_names_what_a_hidden_folder_still_hides(self):
-        inside = make_photo(self.user, "b.jpg", _at(2024, 7, 15), parent=self.folder)
-        hide_files(self.user, [self.folder, inside, self.photo])
-
-        response = self.client.post(
-            UNHIDE_URL,
-            {"files": [str(inside.uuid), str(self.photo.uuid)]},
-            content_type="application/json",
-        )
-
-        self.assertEqual(
-            response.json(), {"unhidden": 2, "still_hidden": [str(inside.uuid)]}
-        )
-        self.assertNotIn(inside, library_files(self.user))
-
-    def test_unhiding_names_nothing_from_a_group_the_user_left(self):
-        bob = User.objects.create_user(username="bob", password="p")
-        family = Group.objects.create(name="Family")
-        self.user.groups.add(family)
-        bob.groups.add(family)
-        group_root = tree.create_folder(owner=bob, name="Family", group=family)
-        picnic = make_photo(bob, "picnic.jpg", _at(2024, 5, 5), parent=group_root)
-        hide_files(self.user, [group_root, picnic])
-        self.user.groups.remove(family)
-
-        answers = [
-            self.client.post(
-                UNHIDE_URL, {"files": [uuid]}, content_type="application/json"
-            ).json()
-            for uuid in (str(picnic.uuid), str(uuid4()))
-        ]
-
-        self.assertEqual(answers[0], answers[1])
-
-    def test_unhiding_never_touches_another_users_rows(self):
-        bob = User.objects.create_user(username="bob", password="p")
-        HiddenFile.objects.create(owner=bob, file=self.photo)
-
-        self.client.post(
-            UNHIDE_URL,
-            {"files": [str(self.photo.uuid)]},
-            content_type="application/json",
-        )
-
-        self.assertTrue(HiddenFile.objects.filter(owner=bob).exists())
-
-    def test_lists_hidden_folders(self):
-        hide_files(self.user, [self.folder, self.photo])
-
-        response = self.client.get(FOLDERS_URL)
-
-        self.assertEqual(
-            response.json(),
-            [
-                {
-                    "uuid": str(self.folder.uuid),
-                    "name": "Private",
-                    "path": "Private",
-                    "group": None,
-                }
-            ],
-        )
-
-    def test_login_required(self):
-        self.client.logout()
-
-        response = self.client.get(FOLDERS_URL)
-
-        self.assertIn(response.status_code, (401, 403))
 
 
 class HiddenViewTests(TestCase):

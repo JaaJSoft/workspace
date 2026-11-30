@@ -3,6 +3,7 @@
 import io
 import json
 import re
+import uuid
 import zipfile
 from datetime import UTC, datetime, timedelta
 
@@ -32,7 +33,17 @@ from .images import make_photo
 User = get_user_model()
 
 API = "/api/v1/photos/albums"
-PUBLIC = "/api/v1/photos/shared"
+PUBLIC = "/api/v1/photos/albums/shared"
+LINK_KEYS = {
+    "uuid",
+    "url",
+    "has_password",
+    "expires_at",
+    "allow_download",
+    "view_count",
+    "last_accessed_at",
+    "created_at",
+}
 
 
 def _at(day):
@@ -89,16 +100,34 @@ class LinkManagementApiTests(LinkTestCase):
         self.assertEqual(response.status_code, 201)
         data = response.json()
         link = AlbumLink.objects.get()
-        self.assertTrue(data["url"].endswith(f"/photos/shared/{link.token}"))
+        self.assertEqual(set(data), LINK_KEYS)
+        self.assertEqual(data["uuid"], str(link.uuid))
+        self.assertEqual(data["url"], f"/photos/shared/{link.token}")
         self.assertTrue(data["has_password"])
         self.assertTrue(data["allow_download"])
+        self.assertEqual((data["view_count"], data["last_accessed_at"]), (0, None))
         self.assertNotEqual(link.password, "s3cret")
-        self.assertEqual(len(self.client.get(self.url).json()), 1)
+        self.assertEqual(self.client.get(self.url).json(), [data])
 
-        revoked = self.client.delete(f"{self.url}/{link.uuid}")
-        self.assertEqual(revoked.status_code, 204)
+        revoked = self.client.delete(f"{API}/links/{link.uuid}")
+        self.assertEqual((revoked.status_code, revoked.content), (204, b""))
         self.assertFalse(AlbumLink.objects.exists())
-        self.assertEqual(self.client.delete(f"{self.url}/{link.uuid}").status_code, 404)
+        self.assertEqual(
+            self.client.delete(f"{API}/links/{link.uuid}").status_code, 404
+        )
+
+    def test_the_list_is_not_paged_and_newest_first(self):
+        first = create_link(self.album, acting_user=self.owner)
+        second = create_link(self.album, acting_user=self.owner)
+
+        response = self.client.get(self.url, {"limit": 1})
+
+        self.assertEqual(
+            [link["uuid"] for link in response.json()],
+            [str(second.uuid), str(first.uuid)],
+        )
+        self.assertNotIn("X-Has-More", response)
+        self.assertIn("no-store", response["Cache-Control"])
 
     def test_links_do_not_download_unless_asked(self):
         data = self.client.post(self.url, {}, content_type="application/json").json()
@@ -115,6 +144,19 @@ class LinkManagementApiTests(LinkTestCase):
         )
 
         self.assertEqual(response.status_code, 400)
+        self.assertIn("expires_at", response.json())
+        self.assertFalse(AlbumLink.objects.exists())
+
+    def test_an_expiry_ahead_is_kept_and_read_back_in_utc(self):
+        ahead = timezone.now() + timedelta(days=7)
+
+        response = self.client.post(
+            self.url, {"expires_at": ahead.isoformat()}, content_type="application/json"
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(response.json()["expires_at"].endswith("Z"))
+        self.assertEqual(AlbumLink.objects.get().expires_at, ahead)
 
     def test_a_contributor_cannot_manage_links(self):
         share_album(
@@ -123,6 +165,7 @@ class LinkManagementApiTests(LinkTestCase):
             acting_user=self.owner,
             user=self.bob,
         )
+        link = create_link(self.album, acting_user=self.owner)
         self.client.force_login(self.bob)
 
         self.assertEqual(self.client.get(self.url).status_code, 403)
@@ -130,13 +173,34 @@ class LinkManagementApiTests(LinkTestCase):
             self.client.post(self.url, {}, content_type="application/json").status_code,
             403,
         )
-
-    def test_a_link_of_another_album_is_not_revoked(self):
-        other = create_album(self.owner, "Other")
-        link = create_link(other, acting_user=self.owner)
-
-        self.assertEqual(self.client.delete(f"{self.url}/{link.uuid}").status_code, 404)
+        self.assertEqual(
+            self.client.delete(f"{API}/links/{link.uuid}").status_code, 403
+        )
         self.assertTrue(AlbumLink.objects.filter(pk=link.pk).exists())
+
+    def test_a_link_of_an_album_out_of_reach_answers_like_an_unknown_one(self):
+        theirs = create_album(self.bob, "Bob's")
+        link = create_link(theirs, acting_user=self.bob)
+
+        hidden = self.client.delete(f"{API}/links/{link.uuid}")
+        absent = self.client.delete(f"{API}/links/{uuid.uuid4()}")
+
+        self.assertEqual(hidden.status_code, 404)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
+        self.assertTrue(AlbumLink.objects.filter(pk=link.pk).exists())
+
+    def test_the_links_of_an_album_out_of_reach_are_not_found(self):
+        theirs = create_album(self.bob, "Bob's")
+
+        self.assertEqual(self.client.get(f"{API}/{theirs.uuid}/links").status_code, 404)
+        self.assertEqual(
+            self.client.post(
+                f"{API}/{theirs.uuid}/links", {}, content_type="application/json"
+            ).status_code,
+            404,
+        )
 
 
 class PublicLinkApiTests(LinkTestCase):
@@ -146,7 +210,7 @@ class PublicLinkApiTests(LinkTestCase):
 
     def url(self, file_obj, what, link=None, **params):
         query = "&".join(f"{k}={v}" for k, v in params.items())
-        return f"{PUBLIC}/{(link or self.link).token}/files/{file_obj.uuid}/{what}" + (
+        return f"{PUBLIC}/{(link or self.link).token}/items/{file_obj.uuid}/{what}" + (
             f"?{query}" if query else ""
         )
 
@@ -230,7 +294,7 @@ class PublicLinkIdorTests(LinkTestCase):
 
     def get(self, file_obj, what):
         return self.client.get(
-            f"{PUBLIC}/{self.link.token}/files/{file_obj.uuid}/{what}"
+            f"{PUBLIC}/{self.link.token}/items/{file_obj.uuid}/{what}"
         )
 
     def test_the_owners_photo_outside_the_album(self):
@@ -272,7 +336,7 @@ class PublicLinkPasswordTests(LinkTestCase):
         super().setUp()
         self.link = create_link(self.album, acting_user=self.owner, password="s3cret")
         self.content_url = (
-            f"{PUBLIC}/{self.link.token}/files/{self.photos[0].uuid}/content"
+            f"{PUBLIC}/{self.link.token}/items/{self.photos[0].uuid}/content"
         )
 
     def verify(self, password):
@@ -296,7 +360,7 @@ class PublicLinkPasswordTests(LinkTestCase):
 
     def test_an_unlocked_thumbnail_stays_out_of_shared_caches(self):
         self.verify("s3cret")
-        url = f"{PUBLIC}/{self.link.token}/files/{self.photos[0].uuid}/thumbnail"
+        url = f"{PUBLIC}/{self.link.token}/items/{self.photos[0].uuid}/thumbnail"
 
         response = self.client.get(url)
 
@@ -363,7 +427,7 @@ class PublicPageTests(LinkTestCase):
         self.assertIn("3 photos", html)
         for photo in self.photos:
             self.assertIn(
-                f"{PUBLIC}/{self.link.token}/files/{photo.uuid}/thumbnail", html
+                f"{PUBLIC}/{self.link.token}/items/{photo.uuid}/thumbnail", html
             )
         self.assertNotIn("Download all", html)
         self.link.refresh_from_db()
@@ -386,7 +450,7 @@ class PublicPageTests(LinkTestCase):
         html = response.content.decode()
         self.assertEqual(response.status_code, 200)
         self.assertIn(
-            escapejs(f"{PUBLIC}/{self.link.token}/files/{middle.uuid}/content"), html
+            escapejs(f"{PUBLIC}/{self.link.token}/items/{middle.uuid}/content"), html
         )
         self.assertIn(f"photo={self.photos[2].uuid}", html)
         self.assertIn(f"photo={self.photos[0].uuid}", html)

@@ -43,7 +43,7 @@ class RevokeLapsedAlbumSharingTests(TestCase):
         cache.clear()
 
     def share(self, role, *, by, **target):
-        return share_album(self.album, role=role, acting_user=by, **target)[0]
+        return share_album(self.album, role=role, acting_user=by, **target)
 
     def run_migration(self):
         migration.revoke_lapsed_album_sharing(apps, schema_editor_stub())

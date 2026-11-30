@@ -56,10 +56,12 @@ _UNKNOWN = serializers.PrimaryKeyRelatedField.default_error_messages["does_not_e
 _WEBP = {200: OpenApiResponse(description="A WebP image.")}
 
 
-def unknown(field, uuid):
+def unknown(field, uuid, *, within=None):
     """The refusal of a request naming a row that is not there, or not the
-    caller's to see: the two read the same."""
-    return ValidationError({field: [_UNKNOWN.format(pk_value=uuid)]})
+    caller's to see: the two read the same. *within* names the object of the
+    body the field sits in (the ``data`` of a batch)."""
+    refusal = {field: [_UNKNOWN.format(pk_value=uuid)]}
+    return ValidationError({within: refusal} if within else refusal)
 
 
 def correction(fn, *args, **kwargs):
@@ -84,11 +86,11 @@ def correction(fn, *args, **kwargs):
         raise Conflict(_("Name this group after a contact first.")) from None
 
 
-def contact(user, uuid, field="person"):
+def contact(user, uuid, *, within=None):
     """The contact *uuid* names, when the user can see it."""
     person = reachable_person(user, uuid)
     if person is None:
-        raise unknown(field, uuid)
+        raise unknown("person", uuid, within=within)
     return person
 
 
@@ -495,10 +497,11 @@ class FaceBatchView(FacesMixin, BatchView):
         if "cluster" in data:
             cluster = user_face_clusters(user).filter(pk=data["cluster"]).first()
             if cluster is None:
-                raise unknown("cluster", data["cluster"])
+                raise unknown("cluster", data["cluster"], within="data")
             target = face_batches.Target(cluster=cluster)
         else:
-            target = face_batches.Target(person=contact(user, data["person"]))
+            person = contact(user, data["person"], within="data")
+            target = face_batches.Target(person=person)
         return self._apply(face_batches.ASSIGN, faces, target)
 
 

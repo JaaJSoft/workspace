@@ -1,5 +1,6 @@
 """Naming face clusters after contacts from the People module."""
 
+import uuid
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -22,7 +23,7 @@ from workspace.people.services.persons import (
 from workspace.photos.models import Face, FaceCluster
 from workspace.photos.queries import user_face_clusters
 from workspace.photos.search import search_people
-from workspace.photos.services.face_corrections import start_cluster
+from workspace.photos.services.face_corrections import reject_face, start_cluster
 from workspace.photos.services.face_grouping import cluster_owner
 from workspace.photos.services.face_people import person_cards, person_clusters
 
@@ -50,7 +51,10 @@ class NamingTests(FaceApiTestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["person_name"], "Alice")
+        self.assertEqual(
+            response.json()["person"],
+            {"uuid": str(self.alice_contact.pk), "name": "Alice"},
+        )
         self.alice.refresh_from_db()
         self.assertEqual(self.alice.person, self.alice_contact)
 
@@ -64,17 +68,7 @@ class NamingTests(FaceApiTestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["person_name"], "Grandma")
-
-    def test_naming_after_a_new_name_creates_a_personal_contact(self):
-        response = _patch(
-            self.client, f"{CLUSTERS}/{self.bob.pk}", {"new_person": "Bob"}
-        )
-
-        self.assertEqual(response.status_code, 200)
-        bob = Person.objects.get(display_name="Bob")
-        self.assertEqual(bob.owner, self.user)
-        self.assertEqual(response.json()["person"], str(bob.pk))
+        self.assertEqual(response.json()["person"]["name"], "Grandma")
 
     def test_clearing_the_name_keeps_the_contact(self):
         self.alice.person = self.alice_contact
@@ -83,19 +77,29 @@ class NamingTests(FaceApiTestCase):
         response = _patch(self.client, f"{CLUSTERS}/{self.alice.pk}", {"person": None})
 
         self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["person"])
         self.alice.refresh_from_db()
         self.assertIsNone(self.alice.person)
         self.assertTrue(Person.objects.filter(pk=self.alice_contact.pk).exists())
 
-    def test_someone_elses_contact_is_refused(self):
+    def test_someone_elses_contact_answers_like_an_unknown_one(self):
         other = User.objects.create_user(username="eve", password="p")
         theirs = create_person(owner=other, display_name="Mallory")
+        nothing = uuid.uuid4()
+        url = f"{CLUSTERS}/{self.alice.pk}"
 
-        response = _patch(
-            self.client, f"{CLUSTERS}/{self.alice.pk}", {"person": str(theirs.pk)}
+        hidden = _patch(self.client, url, {"person": str(theirs.pk)})
+        absent = _patch(self.client, url, {"person": str(nothing)})
+
+        self.assertEqual(hidden.status_code, 400)
+        self.assertEqual(
+            hidden.json(),
+            {"person": [f'Invalid pk "{theirs.pk}" - object does not exist.']},
         )
-
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            hidden.content.decode().replace(str(theirs.pk), "X"),
+            absent.content.decode().replace(str(nothing), "X"),
+        )
         self.alice.refresh_from_db()
         self.assertIsNone(self.alice.person)
 
@@ -122,7 +126,7 @@ class NamingTests(FaceApiTestCase):
         bob_in_pair.refresh_from_db()
         self.assertEqual(bob_in_pair.assignment, Face.Assignment.DUPLICATE)
 
-    def test_a_cluster_folded_away_whole_by_its_name_answers_no_content(self):
+    def test_a_cluster_folded_away_whole_by_its_name_answers_the_one_it_joined(self):
         # Its only face is in pair.png, where Alice already is: naming it
         # after her folds that face and the emptied cluster goes.
         self.alice.person = self.alice_contact
@@ -133,8 +137,14 @@ class NamingTests(FaceApiTestCase):
             self.client, f"{CLUSTERS}/{lone.pk}", {"person": str(self.alice_contact.pk)}
         )
 
-        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["uuid"], str(self.alice.pk))
+        self.assertEqual(
+            response.json()["person"],
+            {"uuid": str(self.alice_contact.pk), "name": "Alice"},
+        )
         self.assertFalse(FaceCluster.objects.filter(pk=lone.pk).exists())
+        self.assertEqual(self.client.get(f"{CLUSTERS}/{lone.pk}").status_code, 404)
 
     def test_deleting_the_contact_leaves_the_cluster_unnamed(self):
         self.alice.person = self.alice_contact
@@ -160,10 +170,10 @@ class FaceToPersonTests(FaceApiTestCase):
 
     def test_a_face_joins_the_persons_closest_cluster(self):
         face = self.face("alice-2.png")
-        _patch(self.client, self.url(face), {"cluster": None})
+        reject_face(face)
 
         response = _patch(
-            self.client, self.url(face), {"to_person": str(self.alice_contact.pk)}
+            self.client, self.url(face), {"person": str(self.alice_contact.pk)}
         )
 
         self.assertEqual(response.status_code, 200)
@@ -177,7 +187,7 @@ class FaceToPersonTests(FaceApiTestCase):
         face = self.face("bob.png")
 
         response = _patch(
-            self.client, self.url(face), {"to_person": str(self.alice_contact.pk)}
+            self.client, self.url(face), {"person": str(self.alice_contact.pk)}
         )
 
         self.assertEqual(response.status_code, 200)
@@ -190,22 +200,13 @@ class FaceToPersonTests(FaceApiTestCase):
         face = self.face("pair.png", self.bob)
 
         response = _patch(
-            self.client, self.url(face), {"to_person": str(self.alice_contact.pk)}
+            self.client, self.url(face), {"person": str(self.alice_contact.pk)}
         )
 
         self.assertEqual(response.status_code, 200)
         face.refresh_from_db()
         self.assertIsNone(face.cluster_id)
         self.assertEqual(face.assignment, Face.Assignment.DUPLICATE)
-
-    def test_a_face_names_someone_new(self):
-        face = self.face("bob.png")
-
-        response = _patch(self.client, self.url(face), {"new_person": "Robert"})
-
-        self.assertEqual(response.status_code, 200)
-        face.refresh_from_db()
-        self.assertEqual(face.cluster.person.display_name, "Robert")
 
 
 class PersonLevelGroupingTests(FaceApiTestCase):
@@ -250,7 +251,23 @@ class MergeNamedTests(FaceApiTestCase):
     def test_merging_two_names_asks_which_one_to_keep(self):
         response = self.merge()
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(set(response.json()), {"detail", "persons"})
+        self.assertCountEqual(
+            response.json()["persons"],
+            [
+                {"uuid": str(self.ann.pk), "name": "Ann"},
+                {"uuid": str(self.bea.pk), "name": "Bea"},
+            ],
+        )
+        self.assertTrue(FaceCluster.objects.filter(pk=self.bob.pk).exists())
+
+    def test_a_name_that_is_none_of_theirs_is_refused_the_same_way(self):
+        zoe = create_person(owner=self.user, display_name="Zoe")
+
+        response = self.merge(person=str(zoe.pk))
+
+        self.assertEqual(response.status_code, 409)
         self.assertEqual(
             sorted(p["name"] for p in response.json()["persons"]), ["Ann", "Bea"]
         )
@@ -260,7 +277,9 @@ class MergeNamedTests(FaceApiTestCase):
         response = self.merge(person=str(self.bea.pk))
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["person_name"], "Bea")
+        self.assertEqual(
+            response.json()["person"], {"uuid": str(self.bea.pk), "name": "Bea"}
+        )
 
     def test_a_single_name_carries_over(self):
         FaceCluster.objects.filter(pk=self.alice.pk).update(person=None)
@@ -268,7 +287,7 @@ class MergeNamedTests(FaceApiTestCase):
         response = self.merge()
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["person_name"], "Bea")
+        self.assertEqual(response.json()["person"]["name"], "Bea")
 
 
 class MergeIntoPersonTests(FaceApiTestCase):
@@ -386,11 +405,34 @@ class PersonsEndpointTests(FaceApiTestCase):
 
         (alice,) = self.client.get(PERSONS).json()
 
-        self.assertEqual(alice["name"], "Alice")
-        self.assertEqual(alice["photo_count"], 4)
         self.assertEqual(
-            sorted(alice["clusters"]), sorted([str(self.alice.pk), str(carol.pk)])
+            set(alice),
+            {"uuid", "name", "photo_count", "cover_url", "clusters", "is_hidden"},
         )
+        self.assertEqual((alice["uuid"], alice["name"]), (str(contact.pk), "Alice"))
+        self.assertEqual(alice["photo_count"], 4)
+        self.assertCountEqual(
+            alice["clusters"], [{"uuid": str(self.alice.pk)}, {"uuid": str(carol.pk)}]
+        )
+        self.assertFalse(alice["is_hidden"])
+        self.alice.refresh_from_db()
+        self.assertEqual(
+            alice["cover_url"], f"/api/v1/photos/faces/{self.alice.cover_id}/crop"
+        )
+
+    def test_a_person_is_hidden_once_every_cluster_of_theirs_is(self):
+        contact = create_person(owner=self.user, display_name="Alice")
+        FaceCluster.objects.filter(pk__in=[self.alice.pk, self.bob.pk]).update(
+            person=contact, hidden=True
+        )
+
+        (alice,) = self.client.get(PERSONS).json()
+        self.assertTrue(alice["is_hidden"])
+
+        FaceCluster.objects.filter(pk=self.bob.pk).update(hidden=False)
+
+        (alice,) = self.client.get(PERSONS).json()
+        self.assertFalse(alice["is_hidden"])
 
     def test_a_search_offers_contacts_without_a_cluster_too(self):
         create_person(owner=self.user, display_name="Alicia")
@@ -398,7 +440,10 @@ class PersonsEndpointTests(FaceApiTestCase):
         results = self.client.get(PERSONS, {"q": "ali"}).json()
 
         self.assertEqual([r["name"] for r in results], ["Alicia"])
-        self.assertEqual(results[0]["photo_count"], 0)
+        self.assertEqual(
+            (results[0]["photo_count"], results[0]["cover_url"]), (0, None)
+        )
+        self.assertEqual((results[0]["clusters"], results[0]["is_hidden"]), ([], False))
 
     def test_a_search_ignores_accents_on_either_side(self):
         create_person(owner=self.user, display_name="Hélène")
@@ -416,11 +461,19 @@ class PersonsEndpointTests(FaceApiTestCase):
         create_person(owner=self.user, display_name="bruno")
         create_person(owner=self.user, display_name="Albert")
 
-        results = self.client.get(PERSONS, {"contacts": "1"}).json()
+        results = self.client.get(PERSONS, {"include_contacts": "true"}).json()
 
         self.assertEqual([r["name"] for r in results], ["Zoé", "Albert", "bruno"])
         self.assertEqual([r["photo_count"] for r in results], [3, 0, 0])
         self.assertEqual([r["name"] for r in self.client.get(PERSONS).json()], ["Zoé"])
+        without = self.client.get(PERSONS, {"include_contacts": "false"}).json()
+        self.assertEqual([r["name"] for r in without], ["Zoé"])
+
+    def test_an_unreadable_include_contacts_is_refused(self):
+        response = self.client.get(PERSONS, {"include_contacts": "maybe"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["include_contacts"])
 
     def test_other_users_contacts_are_not_offered(self):
         other = User.objects.create_user(username="eve", password="p")
@@ -434,57 +487,12 @@ class AvatarTests(FaceApiTestCase):
         contact = create_person(owner=self.user, display_name="Alice")
         FaceCluster.objects.filter(pk=self.alice.pk).update(person=contact)
 
-        response = self.client.post(f"{CLUSTERS}/{self.alice.pk}/avatar")
+        response = self.client.post(f"{CLUSTERS}/{self.alice.pk}/use-cover-as-avatar")
 
-        self.assertEqual(response.status_code, 204)
+        self.assertEqual((response.status_code, response.content), (204, b""))
         contact.refresh_from_db()
         self.assertTrue(contact.has_avatar)
         self.assertTrue(default_storage.exists(avatar_path(contact)))
-
-    def test_a_contact_created_from_a_cluster_gets_its_cover_as_photo(self):
-        _patch(self.client, f"{CLUSTERS}/{self.bob.pk}", {"new_person": "Bob"})
-
-        bob = Person.objects.get(display_name="Bob")
-        self.assertTrue(bob.has_avatar)
-        self.assertTrue(default_storage.exists(avatar_path(bob)))
-
-    def test_a_contact_created_from_a_face_gets_that_face_as_photo(self):
-        face = self.face("bob.png")
-
-        _patch(self.client, f"/api/v1/photos/faces/{face.pk}", {"new_person": "Rob"})
-
-        self.assertTrue(Person.objects.get(display_name="Rob").has_avatar)
-
-    def test_a_face_without_a_crop_still_creates_the_contact(self):
-        Face.objects.filter(cluster=self.bob).update(crop="")
-
-        response = _patch(
-            self.client, f"{CLUSTERS}/{self.bob.pk}", {"new_person": "Bob"}
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertFalse(Person.objects.get(display_name="Bob").has_avatar)
-
-    @patch(
-        "workspace.photos.services.face_people.save_avatar",
-        side_effect=OSError("broken crop"),
-    )
-    def test_a_failing_photo_still_creates_the_contact(self, _save):
-        face = self.face("bob.png")
-
-        with self.assertLogs("workspace.photos.services.face_people", "ERROR"):
-            from_cluster = _patch(
-                self.client, f"{CLUSTERS}/{self.bob.pk}", {"new_person": "Bob"}
-            )
-        with self.assertLogs("workspace.photos.services.face_people", "ERROR"):
-            from_face = _patch(
-                self.client, f"/api/v1/photos/faces/{face.pk}", {"new_person": "Rob"}
-            )
-
-        self.assertEqual(from_cluster.status_code, 200)
-        self.assertEqual(from_face.status_code, 200)
-        self.assertFalse(Person.objects.get(display_name="Bob").has_avatar)
-        self.assertFalse(Person.objects.get(display_name="Rob").has_avatar)
 
     @patch(
         "workspace.photos.services.face_people.save_avatar",
@@ -495,7 +503,7 @@ class AvatarTests(FaceApiTestCase):
         FaceCluster.objects.filter(pk=self.alice.pk).update(person=contact)
 
         with self.assertRaises(OSError):
-            self.client.post(f"{CLUSTERS}/{self.alice.pk}/avatar")
+            self.client.post(f"{CLUSTERS}/{self.alice.pk}/use-cover-as-avatar")
 
     def test_naming_after_an_existing_contact_leaves_their_photo_alone(self):
         contact = create_person(owner=self.user, display_name="Alice")
@@ -506,9 +514,25 @@ class AvatarTests(FaceApiTestCase):
         self.assertFalse(contact.has_avatar)
 
     def test_an_unnamed_cluster_has_no_contact_to_give_it_to(self):
-        response = self.client.post(f"{CLUSTERS}/{self.bob.pk}/avatar")
+        response = self.client.post(f"{CLUSTERS}/{self.bob.pk}/use-cover-as-avatar")
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            (response.status_code, response.json()),
+            (409, {"detail": "Name this group after a contact first."}),
+        )
+
+    def test_a_cluster_without_a_cover_has_nothing_to_give(self):
+        contact = create_person(owner=self.user, display_name="Bob")
+        FaceCluster.objects.filter(pk=self.bob.pk).update(person=contact, cover=None)
+
+        response = self.client.post(f"{CLUSTERS}/{self.bob.pk}/use-cover-as-avatar")
+
+        self.assertEqual(
+            (response.status_code, response.json()),
+            (409, {"detail": "This person has no face picture to use yet."}),
+        )
+        contact.refresh_from_db()
+        self.assertFalse(contact.has_avatar)
 
 
 class ClusterListQueryTests(FaceApiTestCase):
@@ -569,8 +593,7 @@ class UnreachableContactTests(FaceApiTestCase):
         detail = self.client.get(f"{CLUSTERS}/{self.alice.pk}").json()
 
         self.assertIsNone(cluster["person"])
-        self.assertIsNone(cluster["person_name"])
-        self.assertIsNone(detail["person_name"])
+        self.assertIsNone(detail["person"])
 
     def test_the_cluster_list_reads_a_left_groups_contact_as_unnamed(self):
         self.user.groups.remove(self.team)
@@ -578,12 +601,11 @@ class UnreachableContactTests(FaceApiTestCase):
         cluster = self._cluster_json()
 
         self.assertIsNone(cluster["person"])
-        self.assertIsNone(cluster["person_name"])
 
     def test_the_persons_endpoint_leaves_a_moved_contact_out(self):
         self._move_to_victim()
 
-        for params in ({}, {"contacts": "1"}):
+        for params in ({}, {"include_contacts": "true"}):
             body = self.client.get(PERSONS, params).content.decode()
             self.assertNotIn(self.PRIVATE_NAME, body)
             self.assertNotIn(str(self.contact.pk), body)
@@ -621,9 +643,10 @@ class UnreachableContactTests(FaceApiTestCase):
     def test_the_avatar_action_refuses_a_moved_contact(self):
         self._move_to_victim()
 
-        response = self.client.post(f"{CLUSTERS}/{self.alice.pk}/avatar")
+        response = self.client.post(f"{CLUSTERS}/{self.alice.pk}/use-cover-as-avatar")
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("detail", response.json())
         self.contact.refresh_from_db()
         self.assertFalse(self.contact.has_avatar)
         self.assertFalse(default_storage.exists(avatar_path(self.contact)))
@@ -631,9 +654,10 @@ class UnreachableContactTests(FaceApiTestCase):
     def test_the_avatar_action_refuses_a_left_groups_contact(self):
         self.user.groups.remove(self.team)
 
-        response = self.client.post(f"{CLUSTERS}/{self.alice.pk}/avatar")
+        response = self.client.post(f"{CLUSTERS}/{self.alice.pk}/use-cover-as-avatar")
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("detail", response.json())
         self.contact.refresh_from_db()
         self.assertFalse(self.contact.has_avatar)
 
@@ -641,7 +665,21 @@ class UnreachableContactTests(FaceApiTestCase):
         self.user.groups.remove(self.team)
         self.user.groups.add(self.team)
 
-        self.assertEqual(self._cluster_json()["person_name"], "Shared contact")
+        self.assertEqual(
+            self._cluster_json()["person"],
+            {"uuid": str(self.contact.pk), "name": "Shared contact"},
+        )
+
+    def test_a_cluster_named_after_a_contact_out_of_reach_is_not_listed_under_it(self):
+        self._move_to_victim()
+
+        def uuids(person):
+            return [
+                c["uuid"] for c in self.client.get(CLUSTERS, {"person": person}).json()
+            ]
+
+        self.assertEqual(uuids(str(self.contact.pk)), [])
+        self.assertIn(str(self.alice.pk), uuids("none"))
 
 
 class CoverOutOfLibraryTests(FaceApiTestCase):
@@ -667,9 +705,10 @@ class CoverOutOfLibraryTests(FaceApiTestCase):
         self.alice.refresh_from_db()
         self.assertEqual(self.alice.cover_id, self.cover.pk)
 
-        response = self.client.post(f"{CLUSTERS}/{self.alice.pk}/avatar")
+        response = self.client.post(f"{CLUSTERS}/{self.alice.pk}/use-cover-as-avatar")
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("detail", response.json())
         self.contact.refresh_from_db()
         self.assertFalse(self.contact.has_avatar)
         self.assertFalse(default_storage.exists(avatar_path(self.contact)))
@@ -690,13 +729,3 @@ class CoverOutOfLibraryTests(FaceApiTestCase):
         )
 
         self._assert_refused()
-
-    def test_a_contact_created_from_a_cluster_skips_a_trashed_cover(self):
-        trash.soft_delete(self.photos["alice-1.png"], acting_user=self.user)
-
-        response = _patch(
-            self.client, f"{CLUSTERS}/{self.alice.pk}", {"new_person": "Ann"}
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertFalse(Person.objects.get(display_name="Ann").has_avatar)

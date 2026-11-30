@@ -15,7 +15,11 @@ from workspace.photos.services.album_notifications import (
     ADDITIONS_STREAM,
     announce_additions,
 )
-from workspace.photos.services.album_sharing import share_album, unshare_album
+from workspace.photos.services.album_sharing import (
+    change_share_role,
+    remove_share,
+    share_album,
+)
 from workspace.photos.services.albums import add_items, create_album
 from workspace.users.services.settings import set_setting
 
@@ -70,7 +74,7 @@ class AlbumActionLabelLanguageTests(TestCase):
 
     def labels(self):
         response = self.client.post(
-            "/api/v1/photos/albums/actions",
+            "/api/v1/photos/albums/available-actions",
             {"uuids": [str(self.album.uuid)]},
             content_type="application/json",
         )
@@ -134,14 +138,12 @@ class AlbumNotificationLanguageTests(TestCase):
         )
 
     def test_a_new_role_is_a_whole_sentence_in_the_members_language(self):
-        share_album(
+        share = share_album(
             self.album, role="viewer", acting_user=self.owner, user=self.camille
         )
         Notification.objects.all().delete()
 
-        share_album(
-            self.album, role="manager", acting_user=self.owner, user=self.camille
-        )
+        change_share_role(share, "manager", acting_user=self.owner)
 
         self.assertEqual(
             self.titles(self.camille),
@@ -154,11 +156,11 @@ class AlbumNotificationLanguageTests(TestCase):
         )
 
     def test_removal_is_announced_in_the_members_language(self):
-        share_album(
+        share = share_album(
             self.album, role="viewer", acting_user=self.owner, user=self.camille
         )
 
-        unshare_album(self.album, acting_user=self.owner, user=self.camille)
+        remove_share(share, acting_user=self.owner)
 
         self.assertIn(
             ("owner vous a retiré de l’album «\u00a0Trip\u00a0»", ""),

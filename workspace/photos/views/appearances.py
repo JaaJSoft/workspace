@@ -90,7 +90,9 @@ class AppearanceBatchView(FacesMixin, BatchView):
 
     def _apply(self, action, rows, data):
         user = self.request.user
-        person = contact(user, data["person"]) if "person" in data else None
+        person = None
+        if "person" in data:
+            person = contact(user, data["person"], within="data")
         result = appearance_review.apply(user, action, rows, person=person)
         changed = _appearances(user).in_bulk(result.done)
         return {

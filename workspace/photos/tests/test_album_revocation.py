@@ -17,10 +17,11 @@ from workspace.photos.models import Album, AlbumItem, AlbumLink, AlbumShare
 from workspace.photos.queries import get_album_role
 from workspace.photos.services.album_revocation import revoke_lapsed_sharing
 from workspace.photos.services.album_sharing import (
+    change_share_role,
     create_link,
     leave_album,
+    remove_share,
     share_album,
-    unshare_album,
 )
 from workspace.photos.services.albums import add_items, create_album
 from workspace.projects.models import Project, ProjectMember
@@ -57,7 +58,11 @@ class RevocationTestCase(TestCase):
         target = target or {"user": self.bob}
         return share_album(
             self.album, role=role, acting_user=by or self.owner, **target
-        )[0]
+        )
+
+    def unshare(self, user):
+        share = AlbumShare.objects.get(album=self.album, shared_with=user)
+        remove_share(share, acting_user=self.owner)
 
     def link(self, user, album=None):
         return create_link(album or self.album, acting_user=user, allow_download=True)
@@ -84,7 +89,7 @@ class LosingAShareTests(RevocationTestCase):
         Notification.objects.all().delete()
 
         with self.captureOnCommitCallbacks(execute=True):
-            unshare_album(self.album, acting_user=self.owner, user=self.bob)
+            self.unshare(self.bob)
 
         self.assertRevoked(bobs_link)
         self.assertKept(owners_link)
@@ -103,7 +108,7 @@ class LosingAShareTests(RevocationTestCase):
         Notification.objects.all().delete()
 
         with self.captureOnCommitCallbacks(execute=False) as callbacks:
-            unshare_album(self.album, acting_user=self.owner, user=self.bob)
+            self.unshare(self.bob)
 
         self.assertFalse(Notification.objects.filter(recipient=self.carol).exists())
         for callback in callbacks:
@@ -113,7 +118,7 @@ class LosingAShareTests(RevocationTestCase):
     def test_photos_added_later_never_reach_a_removed_managers_link(self):
         self.share()
         link = self.link(self.bob)
-        unshare_album(self.album, acting_user=self.owner, user=self.bob)
+        self.unshare(self.bob)
         add_items(
             self.album,
             [make_photo(self.owner, "later.jpg", _at(16))],
@@ -123,7 +128,7 @@ class LosingAShareTests(RevocationTestCase):
         response = self.client.get(f"/photos/shared/{link.token}")
 
         self.assertEqual(response.status_code, 404)
-        api = self.client.get(f"/api/v1/photos/shared/{link.token}/download")
+        api = self.client.get(f"/api/v1/photos/albums/shared/{link.token}/download")
         self.assertEqual(api.status_code, 404)
 
     def test_leaving_revokes_what_one_handed_out(self):
@@ -137,10 +142,10 @@ class LosingAShareTests(RevocationTestCase):
         self.assertIsNone(get_album_role(self.carol, self.album))
 
     def test_a_manager_made_viewer_loses_their_links(self):
-        self.share()
+        share = self.share()
         link = self.link(self.bob)
 
-        self.share(VIEWER)
+        change_share_role(share, VIEWER, acting_user=self.owner)
 
         self.assertRevoked(link)
 
@@ -149,7 +154,7 @@ class LosingAShareTests(RevocationTestCase):
         self.share(MANAGER, by=self.bob, user=self.carol)
         carols_link = self.link(self.carol)
 
-        unshare_album(self.album, acting_user=self.owner, user=self.bob)
+        self.unshare(self.bob)
 
         self.assertRevoked(carols_link)
 
@@ -160,7 +165,7 @@ class LosingAShareTests(RevocationTestCase):
         self.share(MANAGER, group=team)
         link = self.link(self.bob)
 
-        unshare_album(self.album, acting_user=self.owner, user=self.bob)
+        self.unshare(self.bob)
 
         self.assertKept(link)
 
@@ -169,7 +174,7 @@ class LosingAShareTests(RevocationTestCase):
         link = self.link(self.bob)
         self.share(VIEWER, user=self.carol)
 
-        unshare_album(self.album, acting_user=self.owner, user=self.carol)
+        self.unshare(self.carol)
 
         self.assertKept(link)
 
@@ -327,11 +332,13 @@ class LinkCheckTests(RevocationTestCase):
             self.client.get(f"/photos/shared/{link.token}").status_code, 404
         )
         self.assertEqual(
-            self.client.get(f"/api/v1/photos/shared/{link.token}/download").status_code,
+            self.client.get(
+                f"/api/v1/photos/albums/shared/{link.token}/download"
+            ).status_code,
             404,
         )
         verify = self.client.post(
-            f"/api/v1/photos/shared/{link.token}/verify",
+            f"/api/v1/photos/albums/shared/{link.token}/verify",
             {"password": "x"},
             content_type="application/json",
         )

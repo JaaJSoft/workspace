@@ -7,6 +7,8 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
 
+from workspace.common.serializers import UuidListSerializer
+
 from ..serializers import ImportFolderChoiceSerializer, ImportFolderSerializer
 from ..services.import_by_date import MAX_FILES, importable_files
 from ..services.import_folder import (
@@ -71,7 +73,7 @@ class ImportFolderEnsureView(_ImportFolderView):
         return self.answer(ensure_import_folder(request.user))
 
 
-class _ImportedFilesSerializer(serializers.Serializer):
+class _ImportedFilesSerializer(UuidListSerializer):
     uuids = serializers.ListField(
         child=serializers.UUIDField(), allow_empty=False, max_length=MAX_FILES
     )

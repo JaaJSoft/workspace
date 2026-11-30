@@ -5,6 +5,7 @@ asserts the request costs the same number of queries on both. The first
 scene only warms the per-user caches.
 """
 
+from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
@@ -228,3 +229,27 @@ class TaskDeleteQueryCountTests(QueryCountTestsBase):
             ]
 
         self.assertEqual(len(project_reads(SMALL)), len(project_reads(LARGE)))
+
+
+class AvailableActionsQueryCountTests(QueryCountTestsBase):
+    def test_roles_are_read_once_for_every_project(self):
+        group = Group.objects.create(name="Crew")
+        self.member.groups.add(group)
+
+        def scene(n):
+            rows = []
+            for i in range(n):
+                project = create_project(self.admin, name=f"P{n}-{i}")
+                if i % 2:
+                    project.groups.add(group)
+                else:
+                    add_member(project, self.member)
+                rows += [project, create_task(project, self.admin, title="t")]
+            return lambda: self.client.post(
+                "/api/v1/projects/available-actions",
+                {"uuids": self._uuids(rows)},
+                format="json",
+            )
+
+        self.client.force_authenticate(self.member)
+        self.assertConstantQueries(scene)

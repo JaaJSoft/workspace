@@ -166,13 +166,22 @@ def get_project_role(user, project):
     An active membership row wins over group access; group access grants
     'member' only.
     """
-    membership = (
-        ProjectMember.objects.filter(project=project, user=user, left_at__isnull=True)
-        .only("role")
-        .first()
+    return project_roles(user, [project])[project.pk]
+
+
+def project_roles(user, projects):
+    """``get_project_role`` for each of *projects* -> {project pk: role},
+    in two queries at most whatever their number."""
+    roles = dict.fromkeys(project.pk for project in projects)
+    roles.update(
+        ProjectMember.objects.filter(
+            project__in=list(roles), user=user, left_at__isnull=True
+        ).values_list("project_id", "role")
     )
-    if membership is not None:
-        return membership.role
-    if user.groups.filter(projects=project).exists():
-        return ProjectMember.Role.MEMBER
-    return None
+    without_membership = [pk for pk, role in roles.items() if role is None]
+    if without_membership:
+        through_groups = Project.groups.through.objects.filter(
+            project__in=without_membership, group__in=user.groups.all()
+        ).values_list("project_id", flat=True)
+        roles.update(dict.fromkeys(through_groups, ProjectMember.Role.MEMBER))
+    return roles

@@ -505,6 +505,29 @@ class ConversationMessageSearchTests(ChatTestMixin, APITestCase):
         self.assertEqual(len(resp.data), 1)
         self.assertEqual(resp.data[0]["uuid"], str(msg_img.uuid))
 
+    def test_filter_attachment_type_image_leaves_videos_out(self):
+        with_image = Message.objects.create(
+            conversation=self.group, author=self.creator, body="has image"
+        )
+        with_video = Message.objects.create(
+            conversation=self.group, author=self.creator, body="has video"
+        )
+        self._attach(with_image, mime_type="image/png", name="photo.png")
+        self._attach(with_video, mime_type="video/mp4", name="clip.mp4")
+
+        self.client.force_authenticate(self.member)
+
+        def found(kind):
+            resp = self.client.get(self.url(self.group.uuid), {"attachment_type": kind})
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+            return {row["uuid"] for row in resp.data}
+
+        self.assertEqual(found("image"), {str(with_image.uuid)})
+        self.assertEqual(found("media"), {str(with_image.uuid), str(with_video.uuid)})
+        self.assertEqual(
+            found("image,file"), {str(with_image.uuid)}, "several kinds are OR"
+        )
+
     def test_filter_has_attachments_no_duplicates(self):
         """A message with 2 attachments should appear once, not twice."""
         msg = Message.objects.create(
@@ -610,6 +633,26 @@ class SearchDateBoundsTimezoneTests(ChatTestMixin, APITestCase):
             self.url(self.group.uuid), {"created_after": "2026-02-01"}
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual([m["uuid"] for m in resp.data], [str(msg.uuid)])
+        resp = self.client.get(
+            self.url(self.group.uuid), {"created_before": "2026-01-31"}
+        )
+        self.assertEqual(resp.data, [])
+
+    def test_a_request_without_a_session_cuts_days_in_the_user_s_zone_too(self):
+        # A token request, like force_authenticate here, never goes through
+        # the middleware that activates the user's zone: it runs in UTC.
+        msg = Message.objects.create(
+            conversation=self.group, author=self.member, body="boundary hello"
+        )
+        Message.objects.filter(pk=msg.pk).update(
+            created_at=datetime(2026, 1, 31, 23, 30, tzinfo=UTC)
+        )
+        set_setting(self.member, "core", "timezone", "Europe/Paris")
+        self.client.force_authenticate(self.member)
+        resp = self.client.get(
+            self.url(self.group.uuid), {"created_after": "2026-02-01"}
+        )
         self.assertEqual([m["uuid"] for m in resp.data], [str(msg.uuid)])
         resp = self.client.get(
             self.url(self.group.uuid), {"created_before": "2026-01-31"}

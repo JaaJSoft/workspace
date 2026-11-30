@@ -2,10 +2,44 @@
 request is about, for a caller who is in that conversation."""
 
 from django.http import Http404
+from django.utils.translation import gettext_lazy
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 
-from ..models import Message
-from ..services.conversations import get_active_membership, user_conversation_ids
+from ..models import Conversation, ConversationMember, Message
+from ..services.conversations import (
+    get_active_membership,
+    get_conversation_role,
+    lock_conversation,
+    user_conversation_ids,
+)
+
+GROUP_ADMINS_ONLY = gettext_lazy("Only group admins can do this.")
+
+
+def wrong_kind(reason):
+    """The refusal of what the kind of a conversation, or the author of a
+    message, rules out. Neither ever changes, so the request is at fault: a
+    400, where a 409 says to try again once the state has moved."""
+    return ValidationError({"detail": reason})
+
+
+def require_group_admin(user, conversation_uuid, not_a_group):
+    """Refuse *user* unless they are an admin of this group.
+
+    Read under ``lock_conversation``, so an admin demoted or removed meanwhile
+    cannot act; the caller holds a transaction. *not_a_group* is what a
+    conversation of another kind answers.
+    """
+    is_group = Conversation.objects.filter(
+        pk=conversation_uuid, kind=Conversation.Kind.GROUP
+    ).exists()
+    if not is_group:
+        raise wrong_kind(not_a_group)
+    lock_conversation(conversation_uuid)
+    role = get_conversation_role(user, conversation_uuid)
+    if role != ConversationMember.Role.ADMIN:
+        raise PermissionDenied(GROUP_ADMINS_ONLY)
 
 
 class ConversationMixin:

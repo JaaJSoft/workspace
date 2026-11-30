@@ -284,7 +284,7 @@ class GroupAvatarUploadTests(ChatTestMixin, APITestCase):
     def test_a_dm_has_no_avatar(self):
         self.client.force_authenticate(self.creator)
         resp = _put_avatar(self.client, self.dm.uuid)
-        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(list(resp.data), ["detail"])
         self.dm.refresh_from_db()
         self.assertFalse(self.dm.has_avatar)

@@ -677,24 +677,22 @@ window.chatConversationsMixin = function chatConversationsMixin() {
 
       if (!srcUuid || srcUuid === targetUuid) return;
 
-      // Build current pinned order from the DOM list items
-      const listEl = event.target.closest('ul');
-      if (!listEl) return;
-
-      const items = [...listEl.querySelectorAll('li[draggable]')];
-      const order = items.map(li => li.dataset.conversationUuid).filter(Boolean);
-
-      // Reorder: move srcUuid before targetUuid
-      const srcIdx = order.indexOf(srcUuid);
-      const tgtIdx = order.indexOf(targetUuid);
-      if (srcIdx === -1 || tgtIdx === -1) return;
-
-      order.splice(srcIdx, 1);
-      const newTgtIdx = order.indexOf(targetUuid);
-      order.splice(newTgtIdx, 0, srcUuid);
-
       try {
-        await fetch('/api/v1/chat/conversations/reorder', {
+        // Every pin, asked from the server: the rows on screen are only some
+        // of them while the sidebar search is on, and a new order names all.
+        const listed = await fetch(
+          '/api/v1/chat/conversations?pinned=true&ordering=pin_position&limit=1000',
+          { credentials: 'same-origin' },
+        );
+        if (!listed.ok) throw new Error(`HTTP ${listed.status}`);
+        const order = (await listed.json()).map(c => c.uuid);
+        const srcIdx = order.indexOf(srcUuid);
+        if (srcIdx === -1 || !order.includes(targetUuid)) return;
+        // Move srcUuid before targetUuid.
+        order.splice(srcIdx, 1);
+        order.splice(order.indexOf(targetUuid), 0, srcUuid);
+
+        const resp = await fetch('/api/v1/chat/conversations/reorder', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -703,10 +701,12 @@ window.chatConversationsMixin = function chatConversationsMixin() {
           credentials: 'same-origin',
           body: JSON.stringify({ uuids: order }),
         });
-        this.refreshConversationList();
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       } catch (e) {
         console.error('Failed to reorder pinned conversations', e);
+        window.AppAlert.error(gettext('Could not reorder the pinned conversations'));
       }
+      this.refreshConversationList();
     },
 
     // ── Conversation context menu ─────────────────────────────

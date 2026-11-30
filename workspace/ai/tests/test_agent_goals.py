@@ -731,6 +731,24 @@ class AgentGoalAPITests(APITestCase):
         self.assertEqual(goal.constraints, "Only official release notes.")
         self.assertEqual(goal.reporting, "Message me for major versions only.")
 
+    def test_create_goal_keeps_the_status_and_the_notes_it_is_given(self):
+        self.client.force_authenticate(self.user)
+        resp = self.client.post(
+            self._list_url(),
+            data={
+                "goal": "Watch upstream releases.",
+                "status": "paused",
+                "notes": "Start with the 2.x branch.",
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(resp.data["status"], "paused")
+        self.assertEqual(resp.data["notes"], "Start with the 2.x branch.")
+        goal = AgentGoal.objects.get(uuid=resp.data["uuid"])
+        self.assertEqual(goal.status, AgentGoal.Status.PAUSED)
+        self.assertEqual(goal.notes, "Start with the 2.x branch.")
+
     def test_create_goal_defaults(self):
         # No title, no next_check_at: title falls back to the goal text and
         # the first check-in lands at the minimum interval from now.
@@ -803,7 +821,7 @@ class AgentGoalAPITests(APITestCase):
             data={"goal": "No bot here."},
             format="json",
         )
-        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(list(resp.data), ["detail"])
         self.assertFalse(AgentGoal.objects.filter(goal="No bot here.").exists())
 

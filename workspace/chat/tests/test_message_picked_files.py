@@ -74,6 +74,13 @@ class MessagePickedFilesTests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         self.assertEqual(MessageAttachment.objects.count(), 1)
 
+    def test_more_files_than_a_message_takes_are_refused_unread(self, _push, _sse):
+        with patch("workspace.files.queries.resolve_accessible_files") as resolve:
+            resp = self._post([uuid.uuid4() for _ in range(11)])
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.json()), ["files"])
+        resolve.assert_not_called()
+
     def test_foreign_file_is_rejected(self, _push, _sse):
         src = self._make_file(self.other)
         resp = self._post([src.uuid])

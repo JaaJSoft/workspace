@@ -1,8 +1,11 @@
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from workspace.chat.models import Conversation, ConversationMember, PinnedConversation
+from workspace.chat.services.group_sync import resync_conversation_members
 
 User = get_user_model()
 
@@ -48,6 +51,55 @@ class ConversationPinReorderTests(APITestCase):
         self.pin2.refresh_from_db()
         self.assertEqual(self.pin2.position, 0)
         self.assertEqual(self.pin1.position, 1)
+
+    def test_a_pin_on_a_conversation_the_user_is_out_of_is_not_asked_for(self):
+        # A pin from before leaving dropped it: the user can neither see it
+        # nor take it off, so it must not count among the pins to name.
+        ConversationMember.objects.filter(
+            conversation=self.conv2, user=self.user
+        ).update(left_at=timezone.now())
+        self.client.force_authenticate(self.user)
+        resp = self.client.post(
+            self.URL, data={"uuids": [str(self.conv1.uuid)]}, format="json"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_leaving_a_conversation_drops_its_pin(self):
+        self.client.force_authenticate(self.user)
+        resp = self.client.delete(
+            f"/api/v1/chat/conversations/{self.conv2.uuid}/members/{self.user.id}"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(
+            list(PinnedConversation.objects.filter(owner=self.user)), [self.pin1]
+        )
+
+    def test_being_taken_out_with_a_group_drops_the_pin(self):
+        team = Group.objects.create(name="Team")
+        self.user.groups.add(team)
+        self.conv2.groups.add(team)
+        resync_conversation_members(self.conv2)
+        self.user.groups.remove(team)
+        resync_conversation_members(self.conv2)
+        self.assertEqual(
+            list(PinnedConversation.objects.filter(owner=self.user)), [self.pin1]
+        )
+
+    def test_the_pins_are_listed_in_the_order_kept(self):
+        # conv1 is the most recently active: only the pin order puts it last.
+        PinnedConversation.objects.filter(pk=self.pin1.pk).update(position=5)
+        self.conv1.save(update_fields=["updated_at"])
+        self.client.force_authenticate(self.user)
+        resp = self.client.get(
+            "/api/v1/chat/conversations",
+            {"pinned": "true", "ordering": "pin_position"},
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [row["uuid"] for row in resp.data],
+            [str(self.conv2.uuid), str(self.conv1.uuid)],
+        )
+        self.assertEqual([row["pin_position"] for row in resp.data], [1, 5])
 
     def test_reorder_with_unhashable_entry_returns_400(self):
         """Regression: a list/dict in the order array used to crash with

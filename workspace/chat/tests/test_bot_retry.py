@@ -61,7 +61,7 @@ class BotRetryTests(APITestCase):
             reverse("chat-message-retry", kwargs={"uuid": own.uuid})
         )
 
-        self.assertEqual(resp.status_code, 409)
+        self.assertEqual(resp.status_code, 400)
         self.assertEqual(list(resp.data), ["detail"])
         self.assertTrue(Message.objects.filter(pk=own.pk).exists())
         trigger.assert_not_called()

@@ -577,7 +577,7 @@ def _seed_chat(alex, sam, jordan, now):
         _backdate(msg, ts)
         return msg
 
-    dm = get_or_create_dm(alex, sam)
+    dm, _created = get_or_create_dm(alex, sam)
     post(dm, sam, "Did you see the new board? 👀", now - timedelta(hours=5))
     last = post(
         dm,
@@ -653,7 +653,7 @@ def _seed_ai(alex, now):
         system_prompt="You are Nova, a helpful workspace assistant.",
     )
 
-    dm = get_or_create_dm(alex, nova)
+    dm, _created = get_or_create_dm(alex, nova)
     thread = [
         (alex, "Where does the website redesign stand? Give me a quick recap.", 47),
         (

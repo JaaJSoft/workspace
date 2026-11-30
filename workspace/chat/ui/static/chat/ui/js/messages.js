@@ -875,15 +875,11 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     async loadPinnedMessages(conversationId) {
       try {
         const resp = await fetch(
-          `/api/v1/chat/conversations/${conversationId}/messages?pinned=true&limit=1000`,
+          // The last one pinned first, whatever the age of the messages.
+          `/api/v1/chat/conversations/${conversationId}/messages?pinned=true&ordering=-pinned_at&limit=1000`,
           { credentials: 'same-origin' },
         );
-        if (resp.ok) {
-          // The last one pinned first, whatever the age of the messages.
-          this.pinnedMessages = (await resp.json()).sort(
-            (a, b) => b.pinned_at.localeCompare(a.pinned_at),
-          );
-        }
+        if (resp.ok) this.pinnedMessages = await resp.json();
       } catch (e) {
         console.error('Failed to load pinned messages', e);
       }

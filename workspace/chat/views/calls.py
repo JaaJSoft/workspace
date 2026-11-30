@@ -19,7 +19,7 @@ from ..serializers import (
 from ..services import calls
 from ..services.call_signaling import send_diagnostic_signal, send_signal
 from ..services.conversations import is_active_member, is_bot_conversation
-from .context import ConversationMixin
+from .context import ConversationMixin, wrong_kind
 
 
 @extend_schema(tags=["Chat - Calls"])
@@ -43,7 +43,7 @@ class CallJoinView(ConversationMixin, APIView):
     )
     def post(self, request, conversation_uuid):
         if is_bot_conversation(conversation_uuid):
-            raise Conflict(_("Calls are not available in AI conversations."))
+            raise wrong_kind(_("Calls are not available in AI conversations."))
         try:
             session, _started, _joined = calls.start_or_join_call(
                 request.user, conversation_uuid

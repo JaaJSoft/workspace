@@ -79,7 +79,7 @@ class AddMembersTests(ChatTestMixin, APITestCase):
     def test_cannot_add_to_dm(self):
         self.client.force_authenticate(self.creator)
         resp = self._add(self.dm.uuid, self.extra_user.id)
-        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(list(resp.data), ["detail"])
         self.assertFalse(
             ConversationMember.objects.filter(
@@ -296,7 +296,7 @@ class RemoveMemberTests(ChatTestMixin, APITestCase):
     def test_cannot_remove_from_dm(self):
         self.client.force_authenticate(self.creator)
         resp = self.client.delete(self.url(self.dm.uuid, self.member.id))
-        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(list(resp.data), ["detail"])
         self.assertIsNone(
             ConversationMember.objects.get(

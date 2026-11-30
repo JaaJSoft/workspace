@@ -35,7 +35,7 @@ from ..services.reactions import remove_reaction, set_reaction
 from ..services.reading import read_thread
 from ..services.rendering import render_message_body
 from ..services.sending import MessageRefused, send_message
-from .context import ConversationMixin, MessageMixin
+from .context import ConversationMixin, MessageMixin, wrong_kind
 
 # What a reaction is made of: the column it is stored in holds 32 characters.
 EMOJI = serializers.CharField(max_length=32)
@@ -330,7 +330,7 @@ class MessageRetryView(MessageMixin, APIView):
     def post(self, request, uuid):
         target = self.message
         if not hasattr(target.author, "bot_profile"):
-            raise Conflict(_("Only bot messages can be retried."))
+            raise wrong_kind(_("Only bot messages can be retried."))
         last_own = (
             Message.objects.filter(
                 conversation_id=target.conversation_id,

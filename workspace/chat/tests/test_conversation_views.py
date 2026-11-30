@@ -43,6 +43,23 @@ class ConversationListViewTests(ChatTestMixin, APITestCase):
         self.assertIn(str(self.group.uuid), uuids)
         self.assertIn(str(self.dm.uuid), uuids)
 
+    def test_q_finds_a_direct_message_by_who_it_is_with(self):
+        self.creator.first_name = "Jérôme"
+        self.creator.last_name = "Lefèvre"
+        self.creator.save(update_fields=["first_name", "last_name"])
+        self.client.force_authenticate(self.member)
+
+        def found(query):
+            resp = self.client.get(self.URL, {"q": query})
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+            return [row["uuid"] for row in resp.data]
+
+        self.assertEqual(found("jerome lefevre"), [str(self.dm.uuid)])
+        self.assertEqual(found("creator"), [str(self.dm.uuid)])
+        self.assertEqual(found("test group"), [str(self.group.uuid)])
+        # One's own name finds nothing: every conversation holds the reader.
+        self.assertEqual(found("member"), [])
+
     def test_excludes_conversations_where_user_has_left(self):
         cm = ConversationMember.objects.get(
             conversation=self.group,
@@ -599,6 +616,7 @@ class GroupConversationCreateTests(ChatTestMixin, APITestCase):
     def test_neither_members_nor_groups_is_400(self):
         resp = self.client.post("/api/v1/chat/conversations", {}, format="json")
         self.assertEqual(resp.status_code, 400)
+        self.assertNotIn("not both", resp.json()["members"][0])
 
     def test_unknown_group_id_is_400(self):
         resp = self.client.post(

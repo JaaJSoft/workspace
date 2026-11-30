@@ -2,6 +2,7 @@
 in its conversation."""
 
 import uuid
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -120,6 +121,31 @@ class MessagePinTests(ChatTestMixin, APITestCase):
 
     def _pins(self):
         return PinnedMessage.objects.filter(message=self.message)
+
+    def test_pinning_again_tells_nobody(self):
+        with patch(
+            "workspace.chat.services.pins.notify_conversation_members"
+        ) as notify:
+            self.client.put(self.url(self.message.uuid))
+            self.client.put(self.url(self.message.uuid))
+        self.assertEqual(notify.call_count, 1)
+
+    def test_the_pinned_messages_can_be_listed_the_last_pinned_first(self):
+        # Pinned in the order opposite to the one they were sent in.
+        self.client.put(self.url(self.other.uuid))
+        self.client.put(self.url(self.message.uuid))
+        PinnedMessage.objects.filter(message=self.other).update(
+            created_at=timezone.now() - timezone.timedelta(hours=1)
+        )
+        resp = self.client.get(
+            f"/api/v1/chat/conversations/{self.group.uuid}/messages",
+            {"pinned": "true", "ordering": "-pinned_at"},
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [row["uuid"] for row in resp.data],
+            [str(self.message.uuid), str(self.other.uuid)],
+        )
 
     def test_put_pins_for_the_conversation_and_answers_nothing(self):
         resp = self.client.put(self.url(self.message.uuid))

@@ -211,7 +211,7 @@ window.chatPanelsMixin = function chatPanelsMixin() {
         if (after) params.set('created_after', after);
         if (before) params.set('created_before', before);
         if (this.searchFilterHasFiles) params.set('has_attachments', 'true');
-        if (this.searchFilterHasImages) params.set('attachment_type', 'media');
+        if (this.searchFilterHasImages) params.set('attachment_type', 'image');
 
         const resp = await fetch(
           `/api/v1/chat/conversations/${this.activeConversation.uuid}/messages?${params}`,

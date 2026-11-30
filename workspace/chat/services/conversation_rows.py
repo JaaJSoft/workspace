@@ -16,21 +16,25 @@ def listed_conversations(user):
         .order_by("-created_at")
         .values("uuid")[:1]
     )
+    own_pin = PinnedConversation.objects.filter(
+        owner=user, conversation=OuterRef("pk")
+    ).values("position")[:1]
     return (
         Conversation.objects.filter(uuid__in=user_conversation_ids(user))
         .select_related("created_by")
         .prefetch_related(
             Prefetch("members", queryset=active_members_queryset()), "groups"
         )
-        .annotate(last_message_uuid=Subquery(last_message))
+        .annotate(
+            last_message_uuid=Subquery(last_message), pin_position=Subquery(own_pin)
+        )
         .order_by("-updated_at", "-uuid")
     )
 
 
 def with_reader_state(user, conversations):
     """*conversations* (rows of ``listed_conversations``) carrying what is
-    *user*'s own: ``unread_count``, ``is_pinned``, ``pin_position`` and
-    ``last_message``."""
+    *user*'s own: ``unread_count``, ``is_pinned`` and ``last_message``."""
     conversations = list(conversations)
     last_messages = {
         message.pk: message
@@ -40,18 +44,12 @@ def with_reader_state(user, conversations):
         .select_related("author")
         .prefetch_related("attachments")
     }
-    positions = dict(
-        PinnedConversation.objects.filter(
-            owner=user, conversation__in=conversations
-        ).values_list("conversation_id", "position")
-    )
     for conversation in conversations:
         own = next(
             (m for m in conversation.members.all() if m.user_id == user.id), None
         )
         conversation.unread_count = own.unread_count if own else 0
-        conversation.pin_position = positions.get(conversation.pk)
-        conversation.is_pinned = conversation.pk in positions
+        conversation.is_pinned = conversation.pin_position is not None
         conversation.last_message = last_messages.get(conversation.last_message_uuid)
     return conversations
 

@@ -202,7 +202,7 @@ class CallViewTests(TestCase):
 
         self.client.force_authenticate(self.a)
         resp = self.client.post(f"/api/v1/chat/conversations/{bot_conv.uuid}/call/join")
-        self.assertEqual(resp.status_code, 409)
+        self.assertEqual(resp.status_code, 400)
         self.assertEqual(list(resp.data), ["detail"])
         self.assertIsNone(calls.get_active_call(bot_conv.uuid))
 

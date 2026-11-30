@@ -22,6 +22,7 @@ from .services.avatar import conversation_avatar_initial
 from .services.bot_tasks import can_manage_bot_task
 from .services.call_signaling import DIAGNOSTIC_LANES
 from .services.conversations import members_allow_clear
+from .services.sending import MAX_FILES
 
 User = get_user_model()
 
@@ -215,9 +216,14 @@ class ConversationCreateSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
-        if bool(attrs.get("members")) == bool(attrs.get("groups")):
+        members, groups = attrs.get("members"), attrs.get("groups")
+        if members and groups:
             raise serializers.ValidationError(
                 {"members": gettext("Name either members or groups, not both.")}
+            )
+        if not members and not groups:
+            raise serializers.ValidationError(
+                {"members": gettext("Name the members of the conversation, or groups.")}
             )
         return attrs
 
@@ -407,6 +413,7 @@ class MessageCreateSerializer(serializers.Serializer):
         child=serializers.UUIDField(),
         required=False,
         default=list,
+        max_length=MAX_FILES,
         help_text="Files of the caller's to attach, by uuid.",
     )
     duration = serializers.FloatField(

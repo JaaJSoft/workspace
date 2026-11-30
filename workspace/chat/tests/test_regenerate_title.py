@@ -64,10 +64,10 @@ class ConversationRegenerateTitleViewTests(APITestCase):
         self.assertEqual(answer(self.bot_conv.uuid)[0], status.HTTP_404_NOT_FOUND)
 
     @patch("workspace.ai.tasks.chat.generate_conversation_title.apply_async")
-    def test_a_conversation_without_an_assistant_is_a_conflict(self, mock_apply_async):
+    def test_a_conversation_without_an_assistant_is_refused(self, mock_apply_async):
         self.client.force_authenticate(self.user)
         resp = self.client.post(self.url(self.human_conv))
-        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(list(resp.data), ["detail"])
         mock_apply_async.assert_not_called()
 

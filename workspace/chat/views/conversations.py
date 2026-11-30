@@ -46,10 +46,8 @@ from ..services.conversations import (
     can_add_users,
     can_join_group,
     end_membership,
-    get_conversation_role,
     get_unread_counts,
     is_bot_conversation,
-    lock_conversation,
     set_member_role,
     start_conversation,
 )
@@ -58,14 +56,18 @@ from ..services.members import add_member
 from ..services.notifications import notify_conversation_members
 from ..services.reading import mark_conversation_read
 from ..services.typing import set_typing
-from .context import ConversationMixin
+from .context import (
+    GROUP_ADMINS_ONLY,
+    ConversationMixin,
+    require_group_admin,
+    wrong_kind,
+)
 
 User = get_user_model()
 
 BOTS_ONLY_IN_DIRECT_CONVERSATIONS = gettext_lazy(
     "Bots can only be in a direct conversation."
 )
-GROUP_ADMINS_ONLY = gettext_lazy("Only group admins can do this.")
 FOLLOWS_ITS_GROUPS = gettext_lazy(
     "Members of a group-linked conversation are managed through its groups."
 )
@@ -258,12 +260,14 @@ class MemberListView(ConversationMixin, ListCreateAPIView):
     def get_queryset(self):
         return active_members_queryset().filter(conversation_id=self.conversation_uuid)
 
+    @transaction.atomic
     def create(self, request, *args, **kwargs):
+        require_group_admin(
+            request.user,
+            self.conversation_uuid,
+            _("Can only add members to group conversations."),
+        )
         conversation = Conversation.objects.get(pk=self.conversation_uuid)
-        if conversation.kind != Conversation.Kind.GROUP:
-            raise Conflict(_("Can only add members to group conversations."))
-        if self.membership.role != ConversationMember.Role.ADMIN:
-            raise PermissionDenied(GROUP_ADMINS_ONLY)
         if is_group_linked(conversation.pk):
             raise PermissionDenied(FOLLOWS_ITS_GROUPS)
         body = MemberAddSerializer(data=request.data)
@@ -296,20 +300,11 @@ class MemberDetailView(ConversationMixin, GenericAPIView):
         return member
 
     def _require_group_admin(self):
-        """Refuse a caller who is not an admin of this group.
-
-        Checked again under ``lock_conversation``, so an admin demoted or
-        removed meanwhile cannot act; the caller holds a transaction.
-        """
-        is_group = Conversation.objects.filter(
-            pk=self.conversation_uuid, kind=Conversation.Kind.GROUP
-        ).exists()
-        if not is_group:
-            raise Conflict(_("Only group conversations have admins."))
-        lock_conversation(self.conversation_uuid)
-        role = get_conversation_role(self.request.user, self.conversation_uuid)
-        if role != ConversationMember.Role.ADMIN:
-            raise PermissionDenied(GROUP_ADMINS_ONLY)
+        require_group_admin(
+            self.request.user,
+            self.conversation_uuid,
+            _("Only group conversations have admins."),
+        )
 
     @extend_schema(
         summary="Change a member's role, or one's own notification level",
@@ -459,7 +454,7 @@ class RegenerateTitleView(ConversationMixin, APIView):
         from workspace.ai.tasks.chat import generate_conversation_title
 
         if not is_bot_conversation(uuid):
-            raise Conflict(_("Only AI conversations support title regeneration."))
+            raise wrong_kind(_("Only AI conversations support title regeneration."))
         has_messages = Message.objects.filter(
             conversation_id=uuid, deleted_at__isnull=True
         ).exists()

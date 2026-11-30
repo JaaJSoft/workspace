@@ -4,6 +4,7 @@ conversation."""
 from django.db.models import Max
 
 from ..models import Conversation, PinnedConversation, PinnedMessage
+from .conversations import user_conversation_ids
 from .notifications import notify_conversation_members, push_conversation_event
 
 
@@ -27,11 +28,22 @@ def unpin_conversation(user, conversation_id):
     ).delete()
 
 
+def forget_pins(conversation_id, user_ids):
+    """Drop the pin each of *user_ids* had on a conversation they are out of."""
+    PinnedConversation.objects.filter(
+        conversation_id=conversation_id, owner_id__in=user_ids
+    ).delete()
+
+
 def pinned_conversations(user):
-    """The conversations *user* pinned, in the order they keep them."""
-    return Conversation.objects.filter(pins__owner=user).order_by(
-        "pins__position", "pins__created_at"
-    )
+    """The conversations *user* pinned, in the order they keep them.
+
+    Only those they are still in: a pin left on a conversation they are out
+    of is one they could neither see nor take off.
+    """
+    return Conversation.objects.filter(
+        pins__owner=user, pk__in=user_conversation_ids(user)
+    ).order_by("pins__position", "pins__created_at")
 
 
 def reorder_pinned_conversations(user, conversations):
@@ -50,12 +62,13 @@ def reorder_pinned_conversations(user, conversations):
 
 def pin_message(message, user):
     """Pin *message* in its conversation, for everyone in it. Idempotent."""
-    PinnedMessage.objects.get_or_create(
+    _pin, created = PinnedMessage.objects.get_or_create(
         conversation_id=message.conversation_id,
         message=message,
         defaults={"pinned_by": user},
     )
-    notify_conversation_members(message.conversation, exclude_user=user)
+    if created:
+        notify_conversation_members(message.conversation, exclude_user=user)
 
 
 def unpin_message(message, user):

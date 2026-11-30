@@ -12,13 +12,13 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from workspace.common.exceptions import Conflict
 from workspace.common.mixins import CacheControlMixin
 from workspace.common.serializers import AvatarUploadSerializer
 
 from ..models import Conversation, ConversationMember
 from ..services import avatar as group_avatar_service
 from ..services.conversations import get_conversation_role
+from .context import wrong_kind
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +75,7 @@ class ConversationAvatarView(CacheControlMixin, GenericAPIView):
             raise Http404
         conversation = Conversation.objects.get(pk=conversation_uuid)
         if conversation.kind != Conversation.Kind.GROUP:
-            raise Conflict(_("Avatars are only supported for group conversations."))
+            raise wrong_kind(_("Avatars are only supported for group conversations."))
         if role != ConversationMember.Role.ADMIN:
             raise PermissionDenied(_("Only group admins can change the avatar."))
         return conversation

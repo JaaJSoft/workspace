@@ -174,7 +174,7 @@ class MemberRoleViewTests(ChatTestMixin, APITestCase):
 
     def test_dm_has_no_admins(self):
         resp = self._patch(self.creator, self.member, ADMIN, conversation=self.dm)
-        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(_role(self.dm, self.member), MEMBER)
 
     def test_admins_of_a_group_linked_conversation_change_roles(self):

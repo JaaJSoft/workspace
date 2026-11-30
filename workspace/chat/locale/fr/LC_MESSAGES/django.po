@@ -1308,6 +1308,10 @@ msgstr "Seule une conversation privée avec une IA peut être vidée."
 msgid "Name either members or groups, not both."
 msgstr "Indiquez des membres ou des groupes, pas les deux."
 
+#: serializers.py
+msgid "Name the members of the conversation, or groups."
+msgstr "Indiquez les membres de la conversation, ou des groupes."
+
 #: views/conversations.py
 msgid "A direct message needs someone else."
 msgstr "Un message direct demande une autre personne."

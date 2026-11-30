@@ -767,7 +767,7 @@ def create_dms(users, count, min_msgs, max_msgs, history_days):
         return convs, total_msgs
     for _ in range(count):
         a, b = random.sample(users, 2)
-        conv = get_or_create_dm(a, b)
+        conv, _created = get_or_create_dm(a, b)
         with transaction.atomic():
             total_msgs += _post_messages(conv, [a, b], min_msgs, max_msgs, history_days)
         convs += 1

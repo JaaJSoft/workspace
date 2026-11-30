@@ -69,20 +69,20 @@ test('the same emoji put by the reader on another message does not count', async
   assert.equal(requests[0].method, 'PUT');
 });
 
-test('the pinned messages are the message list filtered, the last pinned first', async () => {
+test('the pinned messages are the message list filtered, sorted by the server', async () => {
   const { requests, fetch } = recorder(() => ({
     ok: true,
-    json: async () => [
-      { uuid: 'old', pinned_at: '2026-11-01T10:00:00Z' },
-      { uuid: 'new', pinned_at: '2026-11-20T10:00:00Z' },
-    ],
+    json: async () => [{ uuid: 'new' }, { uuid: 'old' }],
   }));
   const ctx = loadScript(`${JS}messages.js`, { getCSRFToken: () => 'token', fetch });
   const app = ctx.chatMessagesMixin();
 
   await app.loadPinnedMessages('c1');
 
-  assert.equal(requests[0].url, '/api/v1/chat/conversations/c1/messages?pinned=true&limit=1000');
+  assert.equal(
+    requests[0].url,
+    '/api/v1/chat/conversations/c1/messages?pinned=true&ordering=-pinned_at&limit=1000',
+  );
   assert.deepStrictEqual(Array.from(app.pinnedMessages, (m) => m.uuid), ['new', 'old']);
 });
 
@@ -112,6 +112,43 @@ function conversations(answer) {
   });
   return { app, requests, alerts };
 }
+
+const PINNED = '/api/v1/chat/conversations?pinned=true&ordering=pin_position&limit=1000';
+const REORDER = '/api/v1/chat/conversations/reorder';
+
+async function dropPinned(app, source, target) {
+  app.draggingPinned = source;
+  await app.onPinnedDrop({}, target);
+}
+
+test('a new order names every pin, whatever the sidebar shows of them', async () => {
+  // The sidebar search hides b: the rows on screen are a and c only.
+  const { app, requests } = conversations((url) => ({
+    ok: true,
+    json: async () => (url === PINNED ? [{ uuid: 'a' }, { uuid: 'b' }, { uuid: 'c' }] : {}),
+  }));
+  app.conversationSearch = 'design';
+
+  await dropPinned(app, 'c', 'a');
+
+  assert.deepStrictEqual(requests.map((r) => [r.method, r.url]), [
+    ['GET', PINNED],
+    ['POST', REORDER],
+  ]);
+  assert.equal(requests[1].body, '{"uuids":["c","a","b"]}');
+});
+
+test('an order the server refuses is said, not dropped in silence', async () => {
+  const { app, alerts } = conversations((url) =>
+    url === PINNED
+      ? { ok: true, json: async () => [{ uuid: 'a' }, { uuid: 'b' }] }
+      : { ok: false, status: 400 },
+  );
+
+  await dropPinned(app, 'b', 'a');
+
+  assert.equal(alerts.length, 1);
+});
 
 test('the notification level is the one of the reader membership', () => {
   const { app } = conversations();

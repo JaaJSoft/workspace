@@ -15,7 +15,7 @@ from workspace.common.exceptions import Conflict
 from ..serializers import AgentGoalSerializer
 from ..services.bot_tasks import can_manage_bot_task
 from ..services.conversations import conversation_bot, user_conversation_ids
-from .context import ConversationMixin
+from .context import ConversationMixin, wrong_kind
 
 OPEN = (AgentGoal.Status.ACTIVE, AgentGoal.Status.PAUSED)
 
@@ -53,16 +53,20 @@ class AgentGoalListView(ConversationMixin, ListCreateAPIView):
     def create(self, request, *args, **kwargs):
         bot = conversation_bot(self.conversation_uuid)
         if bot is None:
-            raise Conflict(_("This conversation has no AI bot."))
+            raise wrong_kind(_("This conversation has no AI bot."))
         body = self.get_serializer(data=request.data)
         body.is_valid(raise_exception=True)
         data = body.validated_data
+        goal_status = data.get("status", AgentGoal.Status.ACTIVE)
         active = AgentGoal.objects.filter(
             conversation_id=self.conversation_uuid,
             bot=bot,
             status=AgentGoal.Status.ACTIVE,
         ).count()
-        if active >= AgentGoal.MAX_ACTIVE_PER_CONVERSATION:
+        if (
+            goal_status == AgentGoal.Status.ACTIVE
+            and active >= AgentGoal.MAX_ACTIVE_PER_CONVERSATION
+        ):
             raise Conflict(_("Too many active goals in this conversation."))
         first_check = data.get("next_check_at") or (
             timezone.now() + AgentGoal.MIN_CHECK_INTERVAL
@@ -76,6 +80,8 @@ class AgentGoalListView(ConversationMixin, ListCreateAPIView):
             success_criteria=(data.get("success_criteria") or "").strip(),
             constraints=(data.get("constraints") or "").strip(),
             reporting=(data.get("reporting") or "").strip(),
+            notes=(data.get("notes") or "").strip(),
+            status=goal_status,
             deadline=data.get("deadline"),
             next_check_at=AgentGoal.clamp_next_check(first_check),
         )

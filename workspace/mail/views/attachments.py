@@ -91,12 +91,12 @@ class MailAttachmentSaveToFilesView(APIView):
         )
         body.is_valid(raise_exception=True)
 
-        # Only the opening of the source blob is guarded: a vanished blob is
-        # the attachment missing. A storage failure while writing the copy
-        # must surface as a 5xx, and a quota refusal answers 413 on its own.
+        # Only a vanished source blob is the attachment missing. Any other
+        # storage failure, opening the source or writing the copy, surfaces as
+        # a 5xx, and a quota refusal answers 413 on its own.
         try:
             source = attachment.content.open("rb")
-        except FileNotFoundError, OSError:
+        except FileNotFoundError:
             logger.warning(
                 "Mail attachment blob missing for %s",
                 scrub(attachment.content.name or attachment.filename),
@@ -105,6 +105,12 @@ class MailAttachmentSaveToFilesView(APIView):
                 {"detail": _("Attachment not found.")},
                 status=status.HTTP_404_NOT_FOUND,
             )
+        except OSError:
+            logger.exception(
+                "Could not open mail attachment %s",
+                scrub(attachment.content.name or attachment.filename),
+            )
+            raise
         # Wrapped in a plain File so the copy gets a storage path of its own:
         # a FieldFile assigned as it is would leave both rows on one blob.
         with source as stream:

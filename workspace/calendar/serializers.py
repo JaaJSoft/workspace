@@ -13,7 +13,7 @@ from .models import Calendar, Event, EventMember
 from .queries import visible_calendar_ids
 from .services import recurrence_rule
 from .services.calendars import external_source
-from .services.timezones import normalize_all_day
+from .services.timezones import typed_day_label
 
 
 def viewer(context):
@@ -384,10 +384,10 @@ class EventWriteSerializer(RecurrenceRuleValidationMixin, serializers.Serializer
 
     def validate(self, attrs):
         if attrs.get("all_day"):
-            if attrs.get("start"):
-                attrs["start"] = normalize_all_day(attrs["start"])
-            if attrs.get("end"):
-                attrs["end"] = normalize_all_day(attrs["end"])
+            # The day the caller wrote, in the zone DRF read it in.
+            for field in ("start", "end"):
+                if field in attrs:
+                    attrs[field] = typed_day_label(attrs[field])
         return attrs
 
 

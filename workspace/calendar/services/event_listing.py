@@ -7,7 +7,7 @@ repeats. Both come out in agenda order, an all-day event at the start of its
 day in the reader's zone.
 """
 
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 from typing import NamedTuple
 from uuid import UUID
 
@@ -200,10 +200,28 @@ class EventListing:
 
     # -- between two instants --
 
+    def _label_window(self):
+        """The window as all-day labels: from the reader's day of ``start``
+        to the day after the one ``end`` closes, ``end`` itself excluded.
+
+        An all-day event is stored at UTC midnight of its day, so the
+        instants of the window are the wrong bounds for it: east of UTC, a
+        window opening at local midnight starts the UTC day before and would
+        take in yesterday's all-day events.
+        """
+        first = all_day_label(self.start.astimezone(self.tz).date())
+        last_day = (self.end - timedelta(microseconds=1)).astimezone(self.tz).date()
+        return first, all_day_label(last_day) + timedelta(days=1)
+
     def _in_window(self):
         if self._window is not None:
             return self._window
-        in_window = overlap_q(self.start, self.end)
+        first_label, end_label = self._label_window()
+        # A bare start, or an end equal to it, is a one-day all-day event.
+        all_day_in = Q(all_day=True, start__lt=end_label) & (
+            Q(start__gte=first_label) | Q(end__gt=first_label)
+        )
+        in_window = (Q(all_day=False) & overlap_q(self.start, self.end)) | all_day_in
         # A changed occurrence is drawn at its own time: one moved into the
         # window is in, one moved out is not.
         listed = self._rows(with_details(self._alone().filter(in_window)))
@@ -211,18 +229,20 @@ class EventListing:
         series = list(
             with_details(
                 self._series().filter(
+                    Q(all_day=False, start__lt=self.end)
+                    | Q(all_day=True, start__lt=end_label),
                     Q(recurrence_until__isnull=True)
-                    | Q(recurrence_until__gte=self.start),
-                    start__lt=self.end,
+                    | Q(recurrence_until__gte=min(self.start, first_label)),
                 )
             )
         )
         replaced = self._replaced(series)
         for row in series:
             data = self._series_data(row)
+            window = (first_label, end_label) if row.all_day else (self.start, self.end)
             listed.extend(
                 self._occurrence(row, data, occurrence_start)
-                for occurrence_start in occurrences_in_range(row, self.start, self.end)
+                for occurrence_start in occurrences_in_range(row, *window)
                 if (row.uuid, occurrence_start) not in replaced
             )
 

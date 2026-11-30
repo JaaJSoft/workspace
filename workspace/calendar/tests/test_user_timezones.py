@@ -194,6 +194,60 @@ class AgendaAllDayTests(_CalendarUser):
         self.assertEqual(walked[3:], ["dinner"])
 
 
+class WindowAllDayTests(_CalendarUser):
+    """``GET /api/v1/events?start=&end=`` - a grid of the reader's days."""
+
+    def _titles(self, start, end, tz):
+        return [e["title"] for e in listed(self.user, start, end, tz=tz)]
+
+    def _three_days(self):
+        for day in (1, 2, 3):
+            self._all_day(f"Feb {day}", label(2026, 2, day))
+
+    def test_a_day_east_of_utc_holds_its_own_all_day_event_only(self):
+        # Tokyo's Feb 2 opens on Feb 1 at 15:00 UTC, inside Feb 1's label.
+        self._three_days()
+        start = datetime(2026, 2, 2, tzinfo=TOKYO)
+
+        self.assertEqual(
+            self._titles(start, start + timedelta(days=1), TOKYO), ["Feb 2"]
+        )
+
+    def test_a_day_west_of_utc_holds_its_own_all_day_event_only(self):
+        # New York's Feb 1 closes on Feb 2 at 05:00 UTC, inside Feb 2's label.
+        self._three_days()
+        start = datetime(2026, 2, 1, tzinfo=NEW_YORK)
+
+        self.assertEqual(
+            self._titles(start, start + timedelta(days=1), NEW_YORK), ["Feb 1"]
+        )
+
+    def test_a_window_ending_mid_day_still_holds_that_day(self):
+        self._three_days()
+        start = datetime(2026, 2, 1, 12, 0, tzinfo=TOKYO)
+
+        self.assertEqual(
+            self._titles(start, start + timedelta(days=1), TOKYO), ["Feb 1", "Feb 2"]
+        )
+
+    def test_an_all_day_series_gives_one_occurrence_per_reader_day(self):
+        master = Event(
+            calendar=self.calendar,
+            owner=self.user,
+            title="Daily focus",
+            start=label(2026, 1, 1),
+            end=label(2026, 1, 2),
+            all_day=True,
+        )
+        apply_rule(master, "RRULE:FREQ=DAILY")
+        master.save()
+        start = datetime(2026, 2, 2, tzinfo=TOKYO)
+
+        rows = listed(self.user, start, start + timedelta(days=2), tz=TOKYO)
+
+        self.assertEqual([row["start"] for row in rows], ["2026-02-02", "2026-02-03"])
+
+
 @patch("django.utils.timezone.now")
 class MorningCronUserTimezoneTests(_CalendarUser):
     def _bodies(self):
@@ -533,6 +587,98 @@ class ApiTokenTimezoneTests(_CalendarUser):
         )
 
         self.assertEqual([row["title"] for row in resp.json()], ["Feb 2"])
+
+
+class AllDayWriteTimezoneTests(_CalendarUser):
+    """An all-day event written with instants lands on the day the caller
+    wrote, not on its UTC date."""
+
+    def _as(self, zone):
+        set_setting(self.user, "core", "timezone", zone)
+        self.client.force_login(self.user)
+
+    def _patch(self, event, body, **query):
+        resp = self.client.patch(
+            f"/api/v1/events/{event.uuid}",
+            body,
+            content_type="application/json",
+            QUERY_STRING="&".join(f"{k}={v}" for k, v in query.items()),
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        return resp
+
+    def test_create_at_local_midnights_east_of_utc(self):
+        self._as("Asia/Tokyo")
+        resp = self.client.post(
+            "/api/v1/events",
+            {
+                "calendar": str(self.calendar.uuid),
+                "title": "Holiday",
+                "start": "2026-08-06T00:00:00+09:00",
+                "end": "2026-08-07T00:00:00+09:00",
+                "is_all_day": True,
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertEqual(
+            (resp.json()["start"], resp.json()["end"]), ("2026-08-06", "2026-08-07")
+        )
+
+    def test_moving_an_all_day_event_keeps_the_typed_day(self):
+        self._as("Asia/Tokyo")
+        event = self._all_day("Holiday", label(2026, 8, 6))
+
+        self._patch(event, {"start": "2026-08-10T00:00:00+09:00"})
+
+        event.refresh_from_db()
+        self.assertEqual(event.start, label(2026, 8, 10))
+
+    def test_a_timed_event_turned_all_day_stays_on_the_caller_day(self):
+        self._as("Asia/Tokyo")
+        event = self._timed("Breakfast", datetime(2026, 8, 6, 8, 0, tzinfo=TOKYO))
+
+        self._patch(event, {"is_all_day": True})
+
+        event.refresh_from_db()
+        self.assertEqual(event.start, label(2026, 8, 6))
+
+    def test_changing_the_end_leaves_the_stored_start_west_of_utc(self):
+        self._as("America/New_York")
+        event = self._all_day("Trip", label(2026, 8, 5))
+
+        self._patch(event, {"end": "2026-08-08"})
+
+        event.refresh_from_db()
+        self.assertEqual(
+            (event.start, event.end), (label(2026, 8, 5), label(2026, 8, 8))
+        )
+
+    def test_one_occurrence_of_an_all_day_series_keeps_its_slot_west_of_utc(self):
+        self._as("America/New_York")
+        master = Event(
+            calendar=self.calendar,
+            owner=self.user,
+            title="Daily focus",
+            start=label(2026, 8, 1),
+            end=label(2026, 8, 2),
+            all_day=True,
+        )
+        apply_rule(master, "RRULE:FREQ=DAILY")
+        master.save()
+
+        self._patch(
+            master,
+            {"title": "Moved focus"},
+            occurrences="this",
+            original_start="2026-08-05T00:00:00Z",
+        )
+
+        changed = Event.objects.get(title="Moved focus")
+        self.assertEqual(
+            (changed.start, changed.end), (label(2026, 8, 5), label(2026, 8, 6))
+        )
 
 
 class AllDayLabelTests(SimpleTestCase):

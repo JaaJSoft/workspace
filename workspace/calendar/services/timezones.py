@@ -38,6 +38,17 @@ def all_day_label(day: date) -> datetime:
     return datetime(day.year, day.month, day.day, tzinfo=UTC)
 
 
+def typed_day_label(value):
+    """The all-day label of the day *value* names in its own offset, or None.
+
+    For a value someone typed: a request instant DRF read in the caller's
+    zone, a model's local midnight. ``normalize_all_day`` would take its UTC
+    date instead, the day before east of UTC for a local midnight. A stored
+    label is UTC midnight already, so it comes back unchanged.
+    """
+    return all_day_label(value.date()) if value is not None else None
+
+
 def event_timezone(event):
     """Return the event's ZoneInfo, or None for the legacy UTC path."""
     name = event.timezone

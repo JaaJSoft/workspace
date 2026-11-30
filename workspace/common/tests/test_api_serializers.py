@@ -4,7 +4,9 @@ from zoneinfo import ZoneInfo
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
+from django.db import connection
 from django.test import SimpleTestCase, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -161,6 +163,110 @@ class SummaryFieldTests(TestCase):
         field = _PermissionSerializer().fields["content_type"]
         self.assertIn(str(self.group_type.pk), field.get_choices())
         self.assertNotIn(str(self.foreign_type.pk), field.get_choices())
+
+
+class _GroupPermission(serializers.PrimaryKeyRelatedField):
+    """What DRF does on its own: one lookup per identifier."""
+
+    def get_queryset(self):
+        return super().get_queryset().filter(codename__endswith="_group")
+
+
+class _PerIdGroupSerializer(serializers.ModelSerializer):
+    permissions = _GroupPermission(queryset=Permission.objects.all(), many=True)
+
+    class Meta:
+        model = Group
+        fields = ["name", "permissions"]
+
+
+class _NonEmptyGroupSerializer(serializers.Serializer):
+    permissions = SummaryField(
+        _PermissionSummary,
+        queryset=Permission.objects.all(),
+        narrow=lambda queryset, context: queryset,
+        many=True,
+        allow_empty=False,
+    )
+
+
+class _PerIdNonEmptyGroupSerializer(serializers.Serializer):
+    permissions = serializers.PrimaryKeyRelatedField(
+        queryset=Permission.objects.all(), many=True, allow_empty=False
+    )
+
+
+class ToManyRelationTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.group_permissions = list(
+            Permission.objects.filter(codename__endswith="_group").order_by("pk")
+        )
+        cls.outside = Permission.objects.get(codename="add_permission")
+
+    def _queries(self, serializer_class, data):
+        serializer = serializer_class(data=data)
+        with CaptureQueriesContext(connection) as ctx:
+            self.assertTrue(serializer.is_valid(), serializer.errors)
+        return len(ctx.captured_queries)
+
+    def test_a_list_of_identifiers_costs_the_same_whatever_its_length(self):
+        pks = [permission.pk for permission in self.group_permissions]
+        self.assertGreaterEqual(len(pks), 4)
+        two = self._queries(_GroupSerializer, {"name": "a", "permissions": pks[:2]})
+        four = self._queries(_GroupSerializer, {"name": "b", "permissions": pks[:4]})
+        self.assertEqual(two, four)
+
+    def _answers(self, serializer_class, permissions):
+        serializer = serializer_class(data={"name": "g", "permissions": permissions})
+        if serializer.is_valid():
+            return [
+                permission.pk for permission in serializer.validated_data["permissions"]
+            ]
+        return serializer.errors
+
+    def test_a_list_answers_what_a_lookup_per_identifier_answers(self):
+        first, second = (permission.pk for permission in self.group_permissions[:2])
+        cases = [
+            [],
+            [second, first],
+            [first, first],
+            [str(first), float(second)],
+            [first, 987654],
+            [self.outside.pk],
+            [first, "abc", 987654],
+            [987654, "abc"],
+            [True],
+            [None],
+            [""],
+            [{"id": first}],
+            [[first]],
+            [2**70],
+            "not a list",
+            5,
+            {"id": first},
+        ]
+        for permissions in cases:
+            with self.subTest(permissions=permissions):
+                self.assertEqual(
+                    self._answers(_GroupSerializer, permissions),
+                    self._answers(_PerIdGroupSerializer, permissions),
+                )
+
+    def test_an_empty_list_is_refused_where_the_field_says_so(self):
+        for permissions in ([], [self.outside.pk], [987654]):
+            with self.subTest(permissions=permissions):
+                self.assertEqual(
+                    self._answers(_NonEmptyGroupSerializer, permissions),
+                    self._answers(_PerIdNonEmptyGroupSerializer, permissions),
+                )
+
+    def test_a_list_left_out_is_required_unless_the_field_says_otherwise(self):
+        serializer = _GroupSerializer(data={"name": "g"})
+        self.assertFalse(serializer.is_valid())
+        reference = _PerIdGroupSerializer(data={"name": "g"})
+        reference.is_valid()
+        self.assertEqual(serializer.errors, reference.errors)
 
 
 class UuidListSerializerTests(SimpleTestCase):

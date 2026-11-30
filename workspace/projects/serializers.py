@@ -11,6 +11,7 @@ from rest_framework import serializers
 
 from workspace.common.serializers import (
     ApiModelSerializer,
+    ManyInOneQuery,
     SummaryField,
     UuidListSerializer,
 )
@@ -490,14 +491,14 @@ class TaskSerializer(ApiModelSerializer):
         return instance
 
 
-class _InProject(serializers.PrimaryKeyRelatedField):
+class _InProject(ManyInOneQuery, serializers.PrimaryKeyRelatedField):
     """A row of the project at hand, named by its identifier."""
 
     def get_queryset(self):
         return _of_the_project(super().get_queryset(), self.context)
 
 
-class _Assignable(serializers.PrimaryKeyRelatedField):
+class _Assignable(ManyInOneQuery, serializers.PrimaryKeyRelatedField):
     """A user the project at hand reaches; anyone else answers like an
     unknown id."""
 
@@ -505,7 +506,7 @@ class _Assignable(serializers.PrimaryKeyRelatedField):
         return _assignable(super().get_queryset(), self.context)
 
 
-class _Unassignable(serializers.PrimaryKeyRelatedField):
+class _Unassignable(ManyInOneQuery, serializers.PrimaryKeyRelatedField):
     """A user who can hold a task of the project at hand: someone it reaches,
     or someone who left it and is still assigned. Anyone else answers like an
     unknown id."""

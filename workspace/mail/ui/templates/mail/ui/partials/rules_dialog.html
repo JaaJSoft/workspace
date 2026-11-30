@@ -143,7 +143,7 @@
               x-text="rulesApplyText('failed')"
             ></div>
             <div
-              x-show="rulesApplyResult.capped"
+              x-show="rulesApplyResult.is_capped"
               class="text-warning"
               x-text="rulesApplyText('capped')"
             ></div>
@@ -417,7 +417,7 @@
           <input
             type="checkbox"
             class="checkbox checkbox-sm checkbox-module"
-            x-model="rulesEditing.stop_processing"
+            x-model="rulesEditing.is_final"
           />
           <span class="text-sm">{% translate "Stop processing more rules after this one" %}</span>
         </label>

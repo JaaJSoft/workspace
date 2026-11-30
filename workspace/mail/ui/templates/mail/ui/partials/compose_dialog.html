@@ -23,7 +23,7 @@
         <div class="flex items-center gap-3 py-1.5 border-b border-base-200">
           <label class="text-xs font-medium text-base-content/40 w-10 shrink-0">{% translate "From" %}</label>
           <select
-            x-model="compose.account_id"
+            x-model="compose.account"
             @change="onComposeAccountChange()"
             class="select select-ghost select-sm flex-1 focus:outline-hidden focus:bg-transparent"
             required

@@ -28,8 +28,8 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       // Sort: inbox first, then by type, then alpha
       const order = ['inbox', 'drafts', 'sent', 'archive', 'spam', 'trash', 'other'];
       return [...flds].sort((a, b) => {
-        const ai = order.indexOf(a.folder_type);
-        const bi = order.indexOf(b.folder_type);
+        const ai = order.indexOf(a.type);
+        const bi = order.indexOf(b.type);
         if (ai !== bi) return ai - bi;
         return a.display_name.localeCompare(b.display_name);
       });
@@ -63,12 +63,12 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       const special = [];
       const other = [];
       for (const f of flds) {
-        if (specialTypes.has(f.folder_type)) special.push(f);
+        if (specialTypes.has(f.type)) special.push(f);
         else other.push(f);
       }
 
       // Sort special by type order
-      special.sort((a, b) => typeOrder.indexOf(a.folder_type) - typeOrder.indexOf(b.folder_type));
+      special.sort((a, b) => typeOrder.indexOf(a.type) - typeOrder.indexOf(b.type));
 
       // Sort "other" by full IMAP name so parents always come before children
       other.sort((a, b) => a.name.localeCompare(b.name));
@@ -197,7 +197,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       let total = 0;
       for (const accId in this.folders) {
         for (const f of this.folders[accId]) {
-          if (f.folder_type === 'inbox') total += (f.unread_count || 0);
+          if (f.type === 'inbox') total += (f.unread_count || 0);
         }
       }
       return total;
@@ -210,7 +210,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
         this.loadMessages();
         return;
       }
-      const accountUuid = this.selectedFolder?.account_id || this.selectedLabel?.account_id;
+      const accountUuid = this.selectedFolder?.account.uuid || this.selectedLabel?.account.uuid;
       if (!accountUuid) return;
       await this.syncAccount(accountUuid);
       if (this.selectedLabel) {
@@ -282,7 +282,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
           await this._toggleFolderClassify(folder);
           break;
         case 'create':
-          await this._createFolder(folder.account_id, folder);
+          await this._createFolder(folder.account.uuid, folder);
           break;
         case 'rename':
           await this._renameFolder(folder);
@@ -297,13 +297,13 @@ window.mailFoldersMixin = function mailFoldersMixin() {
           await this._mergeFolder(folder);
           break;
         case 'merged_folders':
-          await this._showMergedFolders({ uuid: folder.account_id });
+          await this._showMergedFolders({ uuid: folder.account.uuid });
           break;
         case 'delete':
           await this._deleteFolder(folder);
           break;
         case 'sync':
-          this.syncAccount(folder.account_id);
+          this.syncAccount(folder.account.uuid);
           break;
       }
     },
@@ -313,7 +313,6 @@ window.mailFoldersMixin = function mailFoldersMixin() {
         method: 'POST',
       });
       if (res.ok) {
-        this._warnIfUnsynced(await res.json().catch(() => null));
         // Update local state
         folder.unread_count = 0;
         this.messages.forEach(m => { m.is_read = true; });
@@ -323,12 +322,12 @@ window.mailFoldersMixin = function mailFoldersMixin() {
         // Recomputing locally from this.messages would under-count: that
         // array only holds the current page, so messages in other pages or
         // folders attached to the same label wouldn't be considered.
-        await this.fetchLabels(folder.account_id);
+        await this.fetchLabels(folder.account.uuid);
       }
     },
 
     async _createFolder(accountUuid, parentFolder) {
-      const isSubfolder = parentFolder && parentFolder.folder_type === 'other';
+      const isSubfolder = parentFolder && parentFolder.type === 'other';
       const title = isSubfolder ? gettext('New subfolder') : gettext('New folder');
       const message = isSubfolder
         ? interpolate(gettext('Create a subfolder in "%(name)s".'), { name: parentFolder.display_name }, true)
@@ -345,9 +344,9 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       });
       if (!name) return;
 
-      const body = { account_id: accountUuid, name };
+      const body = { account: accountUuid, display_name: name };
       if (isSubfolder) {
-        body.parent_name = parentFolder.name;
+        body.parent = parentFolder.uuid;
       }
 
       const res = await this._fetch('/api/v1/mail/folders', {
@@ -369,7 +368,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
     },
 
     async _renameFolder(folder) {
-      if (folder.folder_type !== 'other') return;
+      if (folder.type !== 'other') return;
 
       const name = await AppDialog.prompt({
         title: gettext('Rename folder'),
@@ -389,7 +388,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       if (res.ok) {
         const updated = await res.json();
         // Update local state
-        const flds = this.folders[folder.account_id] || [];
+        const flds = this.folders[folder.account.uuid] || [];
         const idx = flds.findIndex(f => f.uuid === folder.uuid);
         if (idx !== -1) flds[idx] = { ...flds[idx], ...updated };
         if (this.selectedFolder?.uuid === folder.uuid) {
@@ -403,7 +402,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
     },
 
     async _deleteFolder(folder) {
-      if (folder.folder_type !== 'other') return;
+      if (folder.type !== 'other') return;
 
       const ok = await AppDialog.confirm({
         title: gettext('Delete folder'),
@@ -425,9 +424,9 @@ window.mailFoldersMixin = function mailFoldersMixin() {
 
       if (res.ok) {
         // Remove from local state
-        const flds = this.folders[folder.account_id];
+        const flds = this.folders[folder.account.uuid];
         if (flds) {
-          this.folders[folder.account_id] = flds.filter(f => f.uuid !== folder.uuid);
+          this.folders[folder.account.uuid] = flds.filter(f => f.uuid !== folder.uuid);
         }
         if (this.selectedFolder?.uuid === folder.uuid) {
           this.selectedFolder = null;
@@ -444,17 +443,16 @@ window.mailFoldersMixin = function mailFoldersMixin() {
     },
 
     async _moveFolder(folder) {
-      if (folder.folder_type !== 'other') return;
+      if (folder.type !== 'other') return;
 
-      const accountUuid = folder.account_id;
+      const accountUuid = folder.account.uuid;
       const allFolders = this.folders[accountUuid] || [];
 
       // Collect own descendants (cannot move into self or own children).
       // IMAP delimiters vary by server (Gmail uses '/', Dovecot often '.').
-      // The real delimiter is on the account but not exposed in the folder
-      // serializer, so we test both common separators - the names of a given
-      // account's children only use one of them, so no false positives in
-      // practice.
+      // The real delimiter is on the account, not on the folder, so both
+      // common separators are tested - the names of a given account's
+      // children only use one of them, so no false positives in practice.
       const ownPrefixes = [folder.name + '/', folder.name + '.'];
       const excluded = new Set([folder.uuid]);
       for (const f of allFolders) {
@@ -470,7 +468,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
             const indent = '\u00A0\u00A0'.repeat(depth);
             options.push({
               label: indent + node.folder.display_name,
-              value: node.folder.name,
+              value: node.folder.uuid,
             });
           }
           flatten(node.children, depth + 1);
@@ -478,14 +476,8 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       };
       flatten(tree, 0);
 
-      // Determine current parent for pre-selection. The IMAP delimiter is
-      // not exposed at this layer, so check both common separators ('/' and
-      // '.') and use whichever appears - same heuristic as ownPrefixes above.
-      const lastSep = Math.max(
-        folder.name.lastIndexOf('/'),
-        folder.name.lastIndexOf('.'),
-      );
-      const currentParent = lastSep > 0 ? folder.name.substring(0, lastSep) : '';
+      // '' is the root: a select has no null value.
+      const currentParent = folder.parent ? folder.parent.uuid : '';
 
       const selected = await AppDialog.select({
         title: gettext('Move folder'),
@@ -501,7 +493,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
 
       const res = await this._fetch(`/api/v1/mail/folders/${folder.uuid}`, {
         method: 'PATCH',
-        body: { parent_name: selected },
+        body: { parent: selected || null },
       });
 
       if (res.ok) {
@@ -521,7 +513,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
 
     // ----- Hide/unhide folders -----
     async _hideFolder(folder) {
-      if (folder.folder_type !== 'other') return;
+      if (folder.type !== 'other') return;
 
       const ok = await AppDialog.confirm({
         title: gettext('Hide folder'),
@@ -543,9 +535,9 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       });
 
       if (res.ok) {
-        const flds = this.folders[folder.account_id];
+        const flds = this.folders[folder.account.uuid];
         if (flds) {
-          this.folders[folder.account_id] = flds.filter(f => f.uuid !== folder.uuid);
+          this.folders[folder.account.uuid] = flds.filter(f => f.uuid !== folder.uuid);
         }
         if (this.selectedFolder?.uuid === folder.uuid) {
           this.selectedFolder = null;
@@ -563,7 +555,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
 
     // ----- Merge folders -----
     async _mergeFolder(folder) {
-      const accountUuid = folder.account_id;
+      const accountUuid = folder.account.uuid;
       const options = this.flatFolderOptions(accountUuid)
         .filter(f => f.uuid !== folder.uuid)
         .map(f => ({
@@ -590,9 +582,9 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       });
       if (!target) return;
 
-      const res = await this._fetch(`/api/v1/mail/folders/${folder.uuid}/merge`, {
-        method: 'POST',
-        body: { into: target },
+      const res = await this._fetch(`/api/v1/mail/folders/${folder.uuid}`, {
+        method: 'PATCH',
+        body: { alias_of: target },
       });
 
       if (res.ok) {
@@ -606,7 +598,9 @@ window.mailFoldersMixin = function mailFoldersMixin() {
         }
       } else {
         const data = await res.json().catch(() => ({}));
-        await AppDialog.error({ message: data.detail || gettext('Failed to merge folder') });
+        await AppDialog.error({
+          message: data.detail || (data.alias_of || [])[0] || gettext('Failed to merge folder'),
+        });
       }
     },
 
@@ -616,7 +610,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       // account is stored here, so a stale list would act on the wrong one.
       this.mergedGroupsAccount = account.uuid;
       const res = await this._fetch(
-        `/api/v1/mail/folders?account=${account.uuid}&include_aliases=true&show_hidden=true`,
+        `/api/v1/mail/folders?account=${account.uuid}&include_aliases=true&include_hidden=true`,
       );
       if (!res.ok) return;
       const all = await res.json();
@@ -629,8 +623,9 @@ window.mailFoldersMixin = function mailFoldersMixin() {
 
     async unmergeFolder(aliasUuid) {
       const accountUuid = this.mergedGroupsAccount;
-      const res = await this._fetch(`/api/v1/mail/folders/${aliasUuid}/merge`, {
-        method: 'DELETE',
+      const res = await this._fetch(`/api/v1/mail/folders/${aliasUuid}`, {
+        method: 'PATCH',
+        body: { alias_of: null },
       });
       if (res.ok) {
         this.mergedGroups = this.mergedGroups
@@ -647,18 +642,18 @@ window.mailFoldersMixin = function mailFoldersMixin() {
     },
 
     async _toggleFolderClassify(folder) {
-      const next = !folder.ai_classify_disabled;
+      const next = !folder.is_ai_classified;
       const res = await this._fetch(`/api/v1/mail/folders/${folder.uuid}`, {
         method: 'PATCH',
-        body: { ai_classify_disabled: next },
+        body: { is_ai_classified: next },
       });
 
       if (res.ok) {
         // Mutate the reactive folder object so the context-menu label
         // ("Disable/Enable auto-labeling") reflects the new state next open.
-        folder.ai_classify_disabled = next;
+        folder.is_ai_classified = next;
         if (this.selectedFolder?.uuid === folder.uuid) {
-          this.selectedFolder.ai_classify_disabled = next;
+          this.selectedFolder.is_ai_classified = next;
         }
       } else {
         const data = await res.json().catch(() => ({}));
@@ -667,7 +662,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
     },
 
     async _showHiddenFolders(account) {
-      const res = await this._fetch(`/api/v1/mail/folders?account=${account.uuid}&show_hidden=true`);
+      const res = await this._fetch(`/api/v1/mail/folders?account=${account.uuid}&include_hidden=true`);
       if (!res.ok) return;
       const allFolders = await res.json();
       this.hiddenFolders = allFolders.filter(f => f.is_hidden);
@@ -683,7 +678,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       });
       if (res.ok) {
         this.hiddenFolders = this.hiddenFolders.filter(f => f.uuid !== folder.uuid);
-        await this.loadFolders(folder.account_id);
+        await this.loadFolders(folder.account.uuid);
 
         if (this.hiddenFolders.length === 0) {
           document.getElementById('mail-hidden-folders-dialog').close();
@@ -727,9 +722,9 @@ window.mailFoldersMixin = function mailFoldersMixin() {
     // ----- Move target list -----
     getMoveTargetFolders(msg) {
       if (!msg) return [];
-      const accountId = msg.account_id || this.selectedFolder?.account_id;
+      const accountId = msg.account?.uuid || this.selectedFolder?.account.uuid;
       if (!accountId) return [];
-      const currentFolderId = msg.folder_id || this.selectedFolder?.uuid;
+      const currentFolderId = msg.folder?.uuid || this.selectedFolder?.uuid;
       const tree = this.getFolderTree(accountId);
       const result = [];
       const flatten = (nodes, depth) => {

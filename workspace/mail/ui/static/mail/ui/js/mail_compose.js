@@ -17,13 +17,13 @@ window.mailComposeMixin = function mailComposeMixin() {
       this.compose.to = _parseEmails(this.compose.to);
       this.compose.cc = _parseEmails(this.compose.cc);
       this.compose.bcc = _parseEmails(this.compose.bcc);
-      if (this.accounts.length > 0 && !this.compose.account_id) {
-        this.compose.account_id = this.accounts[0].uuid;
+      if (this.accounts.length > 0 && !this.compose.account) {
+        this.compose.account = this.accounts[0].uuid;
       }
       this.showCcBcc = !!(this.compose.cc.length || this.compose.bcc.length);
 
       // If no defaults (fresh compose), check localStorage for a saved draft
-      if (!defaults.draft_id && (!defaults.to || (Array.isArray(defaults.to) && !defaults.to.length)) && !defaults.subject && !defaults.body) {
+      if (!defaults.replaces && (!defaults.to || (Array.isArray(defaults.to) && !defaults.to.length)) && !defaults.subject && !defaults.body) {
         const saved = this._getLocalStorageDraft();
         if (saved && ((saved.to && saved.to.length) || saved.subject || saved.body)) {
           const restore = await AppDialog.confirm({
@@ -40,12 +40,12 @@ window.mailComposeMixin = function mailComposeMixin() {
             this.compose.bcc = _parseEmails(saved.bcc);
             this.compose.subject = saved.subject || '';
             this.compose.body = saved.body || '';
-            this.compose.draft_id = saved.draft_id || null;
+            this.compose.replaces = saved.replaces || null;
             this.compose.is_reply = saved.is_reply || false;
-            this.compose.reply_message_id = saved.reply_message_id || null;
+            this.compose.in_reply_to = saved.in_reply_to || null;
             this.compose._sigBlock = saved._sigBlock || '';
             this.compose.mail_attachments = saved.mail_attachments || [];
-            if (saved.account_id) this.compose.account_id = saved.account_id;
+            if (saved.account) this.compose.account = saved.account;
             if (saved.cc?.length || saved.bcc?.length) this.showCcBcc = true;
             restored = true;
           } else {
@@ -58,7 +58,7 @@ window.mailComposeMixin = function mailComposeMixin() {
       // draft (the saved body already contains its signature) nor on a body
       // the server built, which comes signed with its block in _sigBlock.
       if (!restored && defaults._sigBlock === undefined) {
-        const acc = this.accounts.find(a => a.uuid === this.compose.account_id);
+        const acc = this.accounts.find(a => a.uuid === this.compose.account);
         const r = window.mailSignature.applySignature(this.compose.body, acc && acc.signature);
         this.compose.body = r.body;
         this.compose._sigBlock = r.block;
@@ -90,11 +90,11 @@ window.mailComposeMixin = function mailComposeMixin() {
       // An autosave still in flight would store the draft after this point.
       if (discarded._savePromise) await discarded._savePromise;
       this._clearLocalStorageDraft();
-      if (discarded.draft_id) await this._deleteDraft(discarded.draft_id, discarded.account_id);
+      if (discarded.replaces) await this._deleteDraft(discarded.replaces, discarded.account);
     },
 
     onComposeAccountChange() {
-      const acc = this.accounts.find(a => a.uuid === this.compose.account_id);
+      const acc = this.accounts.find(a => a.uuid === this.compose.account);
       const r = window.mailSignature.swapSignature(
         this.compose.body, this.compose._sigBlock, acc && acc.signature);
       this.compose.body = r.body;
@@ -143,15 +143,15 @@ window.mailComposeMixin = function mailComposeMixin() {
         subject: prefill.subject,
         body: prefill.body_text,
         _sigBlock: prefill.signature_block,
-        account_id: prefill.account_id,
+        account: prefill.account.uuid,
         is_reply: true,
-        reply_message_id: prefill.reply_message_id,
+        in_reply_to: prefill.in_reply_to,
         mail_attachments: prefill.attachments,
-        draft_id: prefill.draft_id,
+        replaces: prefill.replaces,
       });
       // A resumed draft is already stored as it opens: closing it untouched
       // must not write it again.
-      if (prefill.draft_id) this.compose._savedFingerprint = this._composeFingerprint(this.compose);
+      if (prefill.replaces) this.compose._savedFingerprint = this._composeFingerprint(this.compose);
     },
 
     removeMailAttachment(idx) {
@@ -237,8 +237,8 @@ window.mailComposeMixin = function mailComposeMixin() {
         if (!isCurrent()) return;
         this._autocomplete.loading = true;
         try {
-          let url = `/api/v1/mail/contacts/autocomplete?q=${encodeURIComponent(q)}`;
-          if (this.compose.account_id) url += `&account_id=${this.compose.account_id}`;
+          let url = `/api/v1/mail/recipients?q=${encodeURIComponent(q)}`;
+          if (this.compose.account) url += `&account=${this.compose.account}`;
           const res = await this._fetch(url);
           if (!isCurrent()) return;
           if (res.ok) {
@@ -342,22 +342,22 @@ window.mailComposeMixin = function mailComposeMixin() {
       sent.error = '';
 
       const formData = new FormData();
-      formData.append('account_id', sent.account_id);
+      formData.append('account', sent.account);
       formData.append('subject', sent.subject);
       formData.append('body_text', sent.body);
-      if (sent.reply_message_id) {
-        formData.append('reply_message_id', sent.reply_message_id);
+      if (sent.in_reply_to) {
+        formData.append('in_reply_to', sent.in_reply_to);
       }
       for (const addr of sent.to) formData.append('to', addr);
       for (const addr of sent.cc) formData.append('cc', addr);
       for (const addr of sent.bcc) formData.append('bcc', addr);
-      this.appendAttachmentsTo(formData, 'attachments', 'file_uuids');
+      this.appendAttachmentsTo(formData, 'file', 'files');
 
       try {
         // A save still out replaces the draft and the attachments it holds:
         // the send takes them, and deletes the draft, once it has landed.
         if (sent._savePromise) await sent._savePromise;
-        for (const a of sent.mail_attachments) formData.append('attachment_uuids', a.uuid);
+        for (const a of sent.mail_attachments) formData.append('attachments', a.uuid);
 
         const res = await this._fetch('/api/v1/mail/messages/send', {
           method: 'POST',
@@ -366,14 +366,13 @@ window.mailComposeMixin = function mailComposeMixin() {
 
         if (res.ok) {
           if (sent._saveTimer) clearTimeout(sent._saveTimer);
-          // From the server, not the composer: a parent of another account
-          // than the sender's is not answered.
-          const { answered_message_id: answered } = await res.json().catch(() => ({}));
-          if (answered) {
-            const listMsg = this.messages.find(m => m.uuid === answered);
-            if (listMsg) listMsg.is_answered = true;
-            if (this.messageDetail?.uuid === answered) this.messageDetail.is_answered = true;
-          }
+          // The server flags the message answered when it is one of the
+          // sending account: a parent of another account is not answered.
+          const answered = (m) => m && m.uuid === sent.in_reply_to
+            && m.account?.uuid === sent.account;
+          const listMsg = this.messages.find(answered);
+          if (listMsg) listMsg.is_answered = true;
+          if (answered(this.messageDetail)) this.messageDetail.is_answered = true;
           if (this.compose === sent) {
             this._clearLocalStorageDraft();
             document.getElementById('mail-compose-dialog').close();
@@ -381,10 +380,10 @@ window.mailComposeMixin = function mailComposeMixin() {
             this.clearAttachments();
           }
           // Delete the draft after sending
-          if (sent.draft_id) this._deleteDraft(sent.draft_id, sent.account_id);
+          if (sent.replaces) this._deleteDraft(sent.replaces, sent.account);
         } else {
           const data = await res.json().catch(() => ({}));
-          sent.error = data.detail || data.error || gettext('Failed to send email');
+          sent.error = data.detail || mailFirstFieldError(data) || gettext('Failed to send email');
         }
       } catch (e) {
         // Network failure (offline, DNS, CORS, abort) - fetch rejects without
@@ -428,8 +427,8 @@ window.mailComposeMixin = function mailComposeMixin() {
     // nothing to write.
     _composeFingerprint(draft, attachmentUuids = draft.mail_attachments.map(a => a.uuid)) {
       return JSON.stringify([
-        draft.account_id, draft.to, draft.cc, draft.bcc, draft.subject, draft.body,
-        draft.reply_message_id, attachmentUuids,
+        draft.account, draft.to, draft.cc, draft.bcc, draft.subject, draft.body,
+        draft.in_reply_to, attachmentUuids,
       ]);
     },
 
@@ -437,27 +436,27 @@ window.mailComposeMixin = function mailComposeMixin() {
       // What this save stores, as it was when it started: the composer stays
       // editable while the request is out.
       const stored = {
-        account_id: draft.account_id,
+        account: draft.account,
         to: [...draft.to],
         cc: [...draft.cc],
         bcc: [...draft.bcc],
         subject: draft.subject,
         body: draft.body,
-        reply_message_id: draft.reply_message_id,
+        in_reply_to: draft.in_reply_to,
       };
-      const replaced = draft.draft_id;
+      const replaced = draft.replaces;
       const sentAttachments = draft.mail_attachments.map(a => a.uuid);
       const payload = {
-        account_id: stored.account_id,
+        account: stored.account,
         to: stored.to,
         cc: stored.cc,
         bcc: stored.bcc,
         subject: stored.subject,
         body_text: stored.body,
-        attachment_uuids: sentAttachments,
+        attachments: sentAttachments,
       };
-      if (draft.draft_id) payload.draft_id = draft.draft_id;
-      if (draft.reply_message_id) payload.reply_message_id = draft.reply_message_id;
+      if (draft.replaces) payload.replaces = draft.replaces;
+      if (draft.in_reply_to) payload.in_reply_to = draft.in_reply_to;
 
       try {
         const res = await this._fetch('/api/v1/mail/drafts', {
@@ -466,15 +465,16 @@ window.mailComposeMixin = function mailComposeMixin() {
         });
 
         if (res.ok) {
+          // A server cannot edit a message: the draft saved is another one.
           const data = await res.json();
-          draft.draft_id = data.uuid;
+          draft.replaces = data.uuid;
           draft.last_saved = Date.now();
           const successors = this._adoptSavedAttachments(draft, sentAttachments, data.attachments);
           draft._savedFingerprint = this._composeFingerprint(stored, successors
             ? sentAttachments.map(uuid => successors.get(uuid).uuid)
             : sentAttachments);
           if (replaced && replaced !== data.uuid) this._closeDraftReader(replaced);
-          this._refreshDraftsFolderCounts(draft.account_id);
+          this._refreshDraftsFolderCounts(draft.account);
         }
       } catch (e) {
         // Silent fail - save to localStorage as fallback
@@ -509,15 +509,15 @@ window.mailComposeMixin = function mailComposeMixin() {
     _saveComposeToLocalStorage(draft = this.compose) {
       try {
         const data = {
-          account_id: draft.account_id,
+          account: draft.account,
           to: draft.to,
           cc: draft.cc,
           bcc: draft.bcc,
           subject: draft.subject,
           body: draft.body,
-          draft_id: draft.draft_id,
+          replaces: draft.replaces,
           is_reply: draft.is_reply,
-          reply_message_id: draft.reply_message_id,
+          in_reply_to: draft.in_reply_to,
           _sigBlock: draft._sigBlock,
           mail_attachments: draft.mail_attachments,
           saved_at: Date.now(),
@@ -544,14 +544,14 @@ window.mailComposeMixin = function mailComposeMixin() {
       } catch (e) { return null; }
     },
 
-    async _refreshDraftsFolderCounts(composeUuid = this.compose?.account_id) {
+    async _refreshDraftsFolderCounts(composeUuid = this.compose?.account) {
       // Refresh the Drafts folder of the account the draft was saved to, not
       // the first account that happens to have a Drafts folder. Otherwise a
       // user composing on a non-default account would see the badge update on
       // the wrong account and a stale badge on the right one.
       if (!composeUuid) return;
       const flds = this.folders[composeUuid] || [];
-      const draftsFolder = flds.find(f => f.folder_type === 'drafts');
+      const draftsFolder = flds.find(f => f.type === 'drafts');
       if (!draftsFolder) return;
       await this.loadFolders(composeUuid);
       if (this.selectedFolder?.uuid === draftsFolder.uuid) {

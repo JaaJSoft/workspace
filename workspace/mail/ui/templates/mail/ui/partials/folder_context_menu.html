@@ -4,7 +4,7 @@ Rows of the folder context menu. The panel around them is
 
 Everything below the first separator only applies to user-created folders:
 the IMAP special folders (Inbox, Sent, ...) can't be renamed, moved, hidden
-or deleted, hence the shared `folder_type !== 'other'` disabling.
+or deleted, hence the shared `type !== 'other'` disabling.
 {% endcomment %}
 {% load i18n %}
 {% translate "Enable auto-labeling" as enable_classify_label %}
@@ -16,23 +16,23 @@ or deleted, hence the shared `folder_type !== 'other'` disabling.
   {% include "ui/partials/context_menu_item.html" with icon="mail-check" label=_("Mark all as read") click="folderCtxAction('mark_all_read')" only %}
   {% include "ui/partials/context_menu_item.html" with icon="palette" label=_("Change icon") click="folderCtxAction('change_icon')" only %}
   {% with enable_js=enable_classify_label|escapejs disable_js=disable_classify_label|escapejs %}
-    {% with classify_expr="folderCtx.folder?.ai_classify_disabled ? '"|add:enable_js|add:"' : '"|add:disable_js|add:"'" %}
+    {% with classify_expr="folderCtx.folder?.is_ai_classified === false ? '"|add:enable_js|add:"' : '"|add:disable_js|add:"'" %}
       {% include "ui/partials/context_menu_item.html" with icon="tags" label_expr=classify_expr click="folderCtxAction('toggle_classify')" only %}
     {% endwith %}
   {% endwith %}
 
   <hr class="my-1 border-base-300" />
   {% with subfolder_js=new_subfolder_label|escapejs folder_js=new_folder_label|escapejs %}
-    {% with create_expr="folderCtx.folder?.folder_type === 'other' ? '"|add:subfolder_js|add:"' : '"|add:folder_js|add:"'" %}
+    {% with create_expr="folderCtx.folder?.type === 'other' ? '"|add:subfolder_js|add:"' : '"|add:folder_js|add:"'" %}
       {% include "ui/partials/context_menu_item.html" with icon="folder-plus" label_expr=create_expr click="folderCtxAction('create')" only %}
     {% endwith %}
   {% endwith %}
-  {% include "ui/partials/context_menu_item.html" with icon="pencil" label=_("Rename") click="folderCtxAction('rename')" class_expr="folderCtx.folder?.folder_type !== 'other' ? 'opacity-40 pointer-events-none' : ''" only %}
-  {% include "ui/partials/context_menu_item.html" with icon="folder-input" label=_("Move to...") click="folderCtxAction('move')" class_expr="folderCtx.folder?.folder_type !== 'other' ? 'opacity-40 pointer-events-none' : ''" only %}
-  {% include "ui/partials/context_menu_item.html" with icon="eye-off" label=_("Hide") click="folderCtxAction('hide')" class_expr="folderCtx.folder?.folder_type !== 'other' ? 'opacity-40 pointer-events-none' : ''" only %}
+  {% include "ui/partials/context_menu_item.html" with icon="pencil" label=_("Rename") click="folderCtxAction('rename')" class_expr="folderCtx.folder?.type !== 'other' ? 'opacity-40 pointer-events-none' : ''" only %}
+  {% include "ui/partials/context_menu_item.html" with icon="folder-input" label=_("Move to...") click="folderCtxAction('move')" class_expr="folderCtx.folder?.type !== 'other' ? 'opacity-40 pointer-events-none' : ''" only %}
+  {% include "ui/partials/context_menu_item.html" with icon="eye-off" label=_("Hide") click="folderCtxAction('hide')" class_expr="folderCtx.folder?.type !== 'other' ? 'opacity-40 pointer-events-none' : ''" only %}
   {% include "ui/partials/context_menu_item.html" with icon="git-merge" label=_("Merge into...") click="folderCtxAction('merge')" only %}
   {% include "ui/partials/context_menu_item.html" with icon="git-pull-request-arrow" label=_("Merged folders...") click="folderCtxAction('merged_folders')" show="(folderCtx.folder?.aliases || []).length > 0" only %}
-  {% include "ui/partials/context_menu_item.html" with icon="trash-2" label=_("Delete") tone="error" click="folderCtxAction('delete')" class_expr="folderCtx.folder?.folder_type !== 'other' ? 'opacity-40 pointer-events-none' : ''" only %}
+  {% include "ui/partials/context_menu_item.html" with icon="trash-2" label=_("Delete") tone="error" click="folderCtxAction('delete')" class_expr="folderCtx.folder?.type !== 'other' ? 'opacity-40 pointer-events-none' : ''" only %}
 
   <hr class="my-1 border-base-300" />
   {% include "ui/partials/context_menu_item.html" with icon="cloud-download" label=_("Sync account") click="folderCtxAction('sync')" only %}

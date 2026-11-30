@@ -65,7 +65,10 @@ def link_files(user, task, files, *, permission=FileShare.Permission.READ_ONLY):
                 .first()
             )
             owns_share = False
-            if share is None:
+            if share is not None:
+                # Cached for the answer: a join would extend the row lock to the file.
+                share.file = file_obj
+            else:
                 share, owns_share, _ = share_file(
                     file_obj,
                     target_project=project,

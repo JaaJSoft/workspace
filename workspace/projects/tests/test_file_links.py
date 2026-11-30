@@ -50,6 +50,25 @@ class LinkFilesTests(ProjectTestMixin, TestCase):
         # what lets them open it.
         self.assertEqual(get_permission(self.member, self.doc), FilePermission.VIEW)
 
+    def test_links_serialize_without_a_query_per_file(self):
+        """The API answers the links it created: reading them must not load
+        each file again, the share predating the link included."""
+        shared = [make_file(self.admin, f"brief-{i}.txt") for i in range(3)]
+        for file_obj in shared:
+            share_file(
+                file_obj,
+                target_project=self.project,
+                permission="ro",
+                acting_user=self.admin,
+            )
+        links = link_files(self.admin, self.task, [*shared, self.doc])
+        with self.assertNumQueries(0):
+            data = TaskFileLinkSerializer(links, many=True).data
+        self.assertEqual(
+            [row["file"]["name"] for row in data],
+            [f.name for f in [*shared, self.doc]],
+        )
+
     def test_link_with_write_permission(self):
         link_files(self.admin, self.task, [self.doc], permission="rw")
         self.assertEqual(get_permission(self.member, self.doc), FilePermission.WRITE)

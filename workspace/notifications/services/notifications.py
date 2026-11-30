@@ -253,14 +253,27 @@ def notify_stream(
     return to_update + to_create
 
 
+def _set_read_at(notification, read_at):
+    """Write *read_at* unless the row already has that state.
+
+    Decided by the database, not by *notification*, which was loaded before:
+    another tab may have read it, unread it or deleted it since. Raises
+    ``Notification.DoesNotExist`` when it was deleted.
+    """
+    rows = Notification.objects.filter(pk=notification.pk)
+    # Reading touches an unread row only, unreading a read one only.
+    changed = rows.filter(read_at__isnull=read_at is not None).update(read_at=read_at)
+    if changed:
+        notification.read_at = read_at
+        _announce([notification.recipient_id])
+    elif not rows.exists():
+        raise Notification.DoesNotExist
+
+
 def mark_read(notification):
     """Mark one notification read and refresh its recipient's count in every
-    open tab."""
-    if notification.read_at is not None:
-        return
-    notification.read_at = timezone.now()
-    notification.save(update_fields=["read_at"])
-    _announce([notification.recipient_id])
+    open tab. Raises ``Notification.DoesNotExist`` when it was deleted."""
+    _set_read_at(notification, timezone.now())
 
 
 def mark_all_read(user):
@@ -275,12 +288,9 @@ def mark_all_read(user):
 
 def mark_unread(notification):
     """Put one notification back among the unread ones and refresh its
-    recipient's count in every open tab."""
-    if notification.read_at is None:
-        return
-    notification.read_at = None
-    notification.save(update_fields=["read_at"])
-    _announce([notification.recipient_id])
+    recipient's count in every open tab. Raises
+    ``Notification.DoesNotExist`` when it was deleted."""
+    _set_read_at(notification, None)
 
 
 def delete_notification(notification):

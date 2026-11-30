@@ -1,11 +1,12 @@
 import logging
 
 from django.http import Http404
+from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework.generics import ListCreateAPIView, RetrieveUpdateDestroyAPIView
 from rest_framework.permissions import IsAuthenticated
 
-from workspace.common.views import LinkView
+from workspace.common.views import LinkView, taken_value_refused
 
 from ..filters import LabelFilter
 from ..models import MailLabel
@@ -15,6 +16,13 @@ from ..services.triage import set_label
 from .context import write_columns
 
 logger = logging.getLogger(__name__)
+
+
+def _name_taken():
+    """Refuse a label whose name another request took after the check."""
+    return taken_value_refused(
+        "name", _("A label with this name already exists for this account.")
+    )
 
 
 def _labels(user):
@@ -40,6 +48,10 @@ class MailLabelListView(ListCreateAPIView):
     def get_queryset(self):
         return _labels(self.request.user)
 
+    def perform_create(self, serializer):
+        with _name_taken():
+            serializer.save()
+
 
 @extend_schema(tags=["Mail - Folders & Labels"])
 @extend_schema_view(
@@ -60,7 +72,8 @@ class MailLabelDetailView(RetrieveUpdateDestroyAPIView):
         return _labels(self.request.user)
 
     def perform_update(self, serializer):
-        write_columns(serializer.instance, serializer.validated_data)
+        with _name_taken():
+            write_columns(serializer.instance, serializer.validated_data)
 
 
 @extend_schema(tags=["Mail - Folders & Labels"])

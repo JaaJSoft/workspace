@@ -6,11 +6,13 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase, override_settings
+from knox.models import AuthToken
 from rest_framework.test import APIClient
 
 from workspace.core.module_registry import registry
 from workspace.core.services.activity import MAX_ACTIVITY_OFFSET
 from workspace.photos.activity import PhotosActivityProvider
+from workspace.users.services.settings import set_setting
 
 User = get_user_model()
 
@@ -269,6 +271,41 @@ class ActivityDailyCountsTests(ActivityApiCase):
             resp.json(),
             [{"date": "2026-03-02", "count": 41}, {"date": "2026-03-09", "count": 4}],
         )
+
+
+class ActivityDailyCountsTimezoneTests(TestCase):
+    """Days are the caller's: an action at 05:00 in Tokyo lands on that
+    Tokyo day, whether the browser or a script with a token asks."""
+
+    def setUp(self):
+        from workspace.projects.models import TaskEvent
+        from workspace.projects.services.projects import create_project
+        from workspace.projects.services.tasks import create_task
+
+        self.addCleanup(cache.clear)
+        self.user = User.objects.create_user(username="tokyo", password="x")
+        set_setting(self.user, "core", "timezone", "Asia/Tokyo")
+        create_task(create_project(self.user, name="Rocket"), self.user, title="Go")
+        # 05:00 on Mar 2 in Tokyo, still Mar 1 in UTC.
+        TaskEvent.objects.filter(actor=self.user).update(
+            created_at=datetime(2026, 3, 1, 20, 0, tzinfo=UTC)
+        )
+
+    def _days(self, client):
+        resp = client.get(DAILY, {"start": "2026-03-01", "end": "2026-03-03"})
+        self.assertEqual(resp.status_code, 200)
+        return [row["date"] for row in resp.json()]
+
+    def test_a_session_counts_on_the_caller_day(self):
+        client = APIClient()
+        client.force_login(self.user)
+        self.assertEqual(self._days(client), ["2026-03-02"])
+
+    def test_a_token_counts_on_the_caller_day(self):
+        _, token = AuthToken.objects.create(self.user)
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Token {token}")
+        self.assertEqual(self._days(client), ["2026-03-02"])
 
 
 class ActivityStatsTests(ActivityApiCase):

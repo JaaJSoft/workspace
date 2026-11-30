@@ -15,6 +15,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
+from knox.models import AuthToken
 
 from workspace.ai.tests.agents import tool_context
 from workspace.calendar.activity import CalendarActivityProvider
@@ -478,6 +479,60 @@ class CalendarAiToolTimezoneTests(_CalendarUser):
         )
 
         self.assertIn("Holiday", result)
+
+
+class ApiTokenTimezoneTests(_CalendarUser):
+    """A script calling ``/api/v1/events`` with a token gets the same days
+    and wall clock as the browser: the zone of the token's owner."""
+
+    def setUp(self):
+        super().setUp()
+        set_setting(self.user, "core", "timezone", "Asia/Tokyo")
+        _, token = AuthToken.objects.create(self.user)
+        self.auth = {"HTTP_AUTHORIZATION": f"Token {token}"}
+
+    def test_a_weekly_series_repeats_on_the_owner_weekday(self):
+        # Monday 08:00 in Tokyo is Sunday 23:00 UTC: expanded in UTC, BYDAY=MO
+        # lands every occurrence on a Tuesday morning in Tokyo.
+        resp = self.client.post(
+            "/api/v1/events",
+            {
+                "calendar": str(self.calendar.uuid),
+                "title": "Standup",
+                "start": "2026-12-07T08:00:00+09:00",
+                "end": "2026-12-07T08:15:00+09:00",
+                "recurrence_rule": "RRULE:FREQ=WEEKLY;BYDAY=MO",
+            },
+            content_type="application/json",
+            **self.auth,
+        )
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertEqual(Event.objects.get(title="Standup").timezone, "Asia/Tokyo")
+
+        resp = self.client.get(
+            "/api/v1/events",
+            {"start": "2026-12-07T00:00:00+09:00", "end": "2026-12-28T00:00:00+09:00"},
+            **self.auth,
+        )
+        starts = [
+            datetime.fromisoformat(row["start"]).astimezone(TOKYO)
+            for row in resp.json()
+        ]
+        self.assertEqual(
+            [(start.date(), start.hour) for start in starts],
+            [(date(2026, 12, day), 8) for day in (7, 14, 21)],
+        )
+
+    def test_the_agenda_lists_the_all_day_event_of_the_owner_day(self):
+        # 05:00 on Feb 2 in Tokyo is still Feb 1 in UTC.
+        self._all_day("Feb 1", label(2026, 2, 1))
+        self._all_day("Feb 2", label(2026, 2, 2))
+
+        resp = self.client.get(
+            "/api/v1/events", {"start": "2026-02-02T05:00:00+09:00"}, **self.auth
+        )
+
+        self.assertEqual([row["title"] for row in resp.json()], ["Feb 2"])
 
 
 class AllDayLabelTests(SimpleTestCase):

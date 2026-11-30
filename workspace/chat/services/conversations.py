@@ -340,18 +340,22 @@ def bot_may_run_in(conversation_id):
     ).exists()
 
 
-def can_add_users(user, candidates):
-    """Whether *user* may bring every one of *candidates* into a conversation.
+def bots_out_of_reach(user, candidates):
+    """The pks of the bots among *candidates* that *user* may not use.
 
     A bot in a conversation answers every member, so bringing one in hands it
     to all of them: *user* must be allowed to use each bot they add. The
     candidates need ``bot_profile`` selected.
     """
-    return all(
-        candidate.bot_profile.is_accessible_by(user)
-        for candidate in candidates
-        if hasattr(candidate, "bot_profile")
-    )
+    from workspace.ai.models import BotProfile
+
+    profiles = [c.bot_profile for c in candidates if hasattr(c, "bot_profile")]
+    return {p.pk for p in profiles} - BotProfile.accessible_among(user, profiles)
+
+
+def can_add_users(user, candidates):
+    """Whether *user* may bring every one of *candidates* into a conversation."""
+    return not bots_out_of_reach(user, candidates)
 
 
 def members_allow_clear(user, active_members):

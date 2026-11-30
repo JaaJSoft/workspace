@@ -14,6 +14,7 @@ from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from workspace.users.queries import pickable_users
@@ -23,7 +24,12 @@ from ..models_external import ExternalCalendar
 from .guests import copy_guests, sync_guests
 from .notifications import notify_in_languages
 from .recurrence_rule import apply_rule, continue_after, truncate_before
-from .timezones import current_timezone_name, event_timezone, normalize_all_day
+from .timezones import (
+    current_timezone_name,
+    event_timezone,
+    normalize_all_day,
+    typed_day_label,
+)
 
 User = get_user_model()
 
@@ -103,15 +109,22 @@ def _apply_fields(event, data, user):
         changed.add("calendar")
 
     had_recurrence = event.is_recurring
+    was_all_day = event.all_day
     for field in EDITABLE_FIELDS:
         if field in data:
             setattr(event, field, data[field])
             changed.add(field)
     if event.all_day:
         # Enforce the storage invariant even when all_day was already set
-        # and only start/end changed.
-        event.start = normalize_all_day(event.start)
-        event.end = normalize_all_day(event.end)
+        # and only start/end changed: a value the caller sent names its day
+        # in the zone DRF read it in, a timed one already stored is on the
+        # caller's day, and an all-day label already stored stays.
+        for field in ("start", "end"):
+            value = getattr(event, field)
+            if field in data:
+                setattr(event, field, typed_day_label(value))
+            elif not was_all_day and value is not None:
+                setattr(event, field, typed_day_label(timezone.localtime(value)))
         event.timezone = ""
         changed.update(("start", "end", "timezone"))
     elif event.recurrence_rule and not had_recurrence and not event.timezone:
@@ -244,13 +257,24 @@ def _derived_times(master, data, original_start):
     payload that never mentions ``all_day`` can still land a non-midnight
     day label that the rest of the module assumes cannot exist.
     """
-    start = data.get("start", original_start)
-    end = data.get("end", _inherited_end(master, start))
     all_day = data.get("all_day", master.all_day)
-    if all_day:
-        start = normalize_all_day(start)
-        end = normalize_all_day(end)
-    return start, end, all_day
+    if not all_day:
+        start = data.get("start", original_start)
+        return start, data.get("end", _inherited_end(master, start)), False
+    # The caller's values name their day as typed; the slot of an all-day
+    # series is a label, read back in the caller's zone, and the slot of a
+    # timed one is on the caller's day.
+    if "start" in data:
+        start = typed_day_label(data["start"])
+    elif master.all_day:
+        start = normalize_all_day(original_start)
+    else:
+        start = typed_day_label(timezone.localtime(original_start))
+    if "end" in data:
+        end = typed_day_label(data["end"])
+    else:
+        end = normalize_all_day(_inherited_end(master, start))
+    return start, end, True
 
 
 def _require_original_start(original_start, scope):

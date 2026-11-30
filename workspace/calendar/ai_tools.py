@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from pydantic_ai import RunContext
 
 from workspace.ai.tool_registry import ToolDeps, ToolError, ToolProvider, tool
-from workspace.calendar.services.timezones import all_day_label
+from workspace.calendar.services.timezones import all_day_label, typed_day_label
 from workspace.common.datetimes import parse_local_datetime
 from workspace.common.logging import scrub
 from workspace.users.queries import pickable_users
@@ -216,7 +216,7 @@ def _resolve_occurrence(event, scope, raw, user_tz):
             "Use ISO format like 2026-07-05T14:00"
         )
     if event.all_day:
-        occurrence = _typed_day_label(occurrence)
+        occurrence = typed_day_label(occurrence)
     # An instant that is not on the series grid would materialize an
     # exception nothing ever matches: the write succeeds and changes nothing
     # the user can see.
@@ -285,15 +285,6 @@ def _event_time_text(value, all_day, tz):
     if all_day:
         return value.astimezone(UTC).date().isoformat()
     return value.astimezone(tz).strftime("%Y-%m-%d %H:%M")
-
-
-def _typed_day_label(value):
-    """The all-day label for a date the model typed, on the day it wrote.
-
-    ``parse_local_datetime("2026-07-05", tz)`` is local midnight, which
-    ``normalize_all_day`` would move to the UTC date - 4 July east of UTC.
-    """
-    return all_day_label(value.date()) if value is not None else None
 
 
 def _all_day_overlap_q(start, end, tz):
@@ -675,7 +666,7 @@ names a calendar, pass it in `calendar`; call list_calendars first if unsure."""
                 raise ToolError("end must be after start")
 
         if args.all_day:
-            start, end = _typed_day_label(start), _typed_day_label(end)
+            start, end = typed_day_label(start), typed_day_label(end)
             if end is not None and end <= start:
                 # Two times on one day ("09:00 to 17:00"): that day.
                 end = start + timedelta(days=1)
@@ -795,7 +786,7 @@ whole series before choosing. Only the owner can edit, and events from an extern
         if event.all_day:
             for field in ("start", "end"):
                 if data.get(field) is not None:
-                    data[field] = _typed_day_label(data[field])
+                    data[field] = typed_day_label(data[field])
 
         # The new end must beat the new start, and either side may be the one
         # already stored. A scoped edit writes a row anchored on

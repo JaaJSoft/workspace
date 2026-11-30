@@ -18,8 +18,8 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework.authentication.SessionAuthentication",
-        "knox.auth.TokenAuthentication",
-        "rest_framework.authentication.BasicAuthentication",
+        "workspace.users.authentication.TokenAuthentication",
+        "workspace.users.authentication.BasicAuthentication",
     ],
     # A view that overrides permission_classes must keep ModuleVisible, or a
     # preview module's endpoint answers users outside its audience;
@@ -274,8 +274,8 @@ SPECTACULAR_SETTINGS = {
     },
     "SERVE_AUTHENTICATION": [
         "rest_framework.authentication.SessionAuthentication",
-        "knox.auth.TokenAuthentication",
-        "rest_framework.authentication.BasicAuthentication",
+        "workspace.users.authentication.TokenAuthentication",
+        "workspace.users.authentication.BasicAuthentication",
     ],
 }
 

@@ -1,6 +1,8 @@
-from datetime import date
+from datetime import UTC, date, datetime
 from unittest import mock
 
+from django.core.cache import cache
+from knox.models import AuthToken
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -10,6 +12,7 @@ from workspace.projects.services.projects import create_project
 from workspace.projects.services.sprints import complete_sprint, start_sprint
 from workspace.projects.services.tasks import create_task
 from workspace.projects.views.sprints import SprintDetailView
+from workspace.users.services.settings import set_setting
 
 from .base import ProjectTestMixin
 
@@ -254,6 +257,37 @@ class SprintLifecycleApiTests(ScrumProjectMixin, APITestCase):
             f"{self.sprint_url}/{sprint.uuid}/complete", {}, format="json"
         )
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+
+
+class SprintDatesTimezoneApiTests(ScrumProjectMixin, APITestCase):
+    """A sprint starts and ends on the acting admin's day, also when a
+    script drives it with a token."""
+
+    # 05:00 on Feb 2 in Tokyo, still Feb 1 in UTC.
+    NOW = datetime(2026, 2, 1, 20, 0, tzinfo=UTC)
+
+    def setUp(self):
+        super().setUp()
+        set_setting(self.admin, "core", "timezone", "Asia/Tokyo")
+        _, token = AuthToken.objects.create(self.admin)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token}")
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_start_and_complete_date_the_sprint_in_the_admin_zone(self):
+        sprint = self.scrum.sprints.create(name="Sprint 1")
+        with mock.patch("django.utils.timezone.now", return_value=self.NOW):
+            started = self.client.post(f"{self.sprint_url}/{sprint.uuid}/start")
+            completed = self.client.post(
+                f"{self.sprint_url}/{sprint.uuid}/complete", {}, format="json"
+            )
+        self.assertEqual(started.status_code, status.HTTP_200_OK)
+        self.assertEqual(completed.status_code, status.HTTP_200_OK)
+        sprint.refresh_from_db()
+        self.assertEqual(
+            (sprint.start_date, sprint.end_date), (date(2026, 2, 2), date(2026, 2, 2))
+        )
 
 
 class AssignSprintApiTests(ScrumProjectMixin, APITestCase):

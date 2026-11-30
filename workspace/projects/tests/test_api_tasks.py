@@ -346,6 +346,24 @@ class TaskDetailTests(TaskApiMixin, APITestCase):
         self.task.refresh_from_db()
         self.assertEqual(self.task.title, "renamed")
 
+    def test_a_patch_that_fails_halfway_writes_nothing(self):
+        """The fields and the move are one change: a move that fails, on a
+        column deleted meanwhile, leaves the title the task had."""
+        self.client.force_authenticate(self.member)
+        self.client.raise_request_exception = False
+        with mock.patch(
+            "workspace.projects.views.tasks.change_task_status",
+            side_effect=TaskStatus.DoesNotExist,
+        ):
+            response = self.client.patch(
+                self.detail_url,
+                {"title": "renamed", "status": str(self.done.uuid)},
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.title, "t")
+
     def test_patching_status_to_done_sets_completed_at(self):
         self.client.force_authenticate(self.member)
         response = self.client.patch(

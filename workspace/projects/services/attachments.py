@@ -84,6 +84,7 @@ def create_attachments(user, task, uploads, workspace_files):
     return attempted
 
 
+@transaction.atomic
 def remove_attachment(attachment, actor):
     """Delete *attachment* and its blob, recording the activity event."""
     task = attachment.task

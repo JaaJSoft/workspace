@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.http import Http404
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, extend_schema_view
@@ -145,6 +146,7 @@ class TaskDetailView(TaskContextMixin, RetrieveUpdateDestroyAPIView):
         self._require_task_edit(request.data)
         return super().partial_update(request, *args, **kwargs)
 
+    @transaction.atomic
     def perform_update(self, serializer):
         old_due_date = serializer.instance.due_date
         old_estimate = serializer.instance.estimate

@@ -89,6 +89,18 @@ class TaskCommentApiTests(ProjectTestMixin, APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data, [])
 
+    def test_a_comment_whose_event_fails_is_not_kept(self):
+        """Otherwise the client's retry posts it a second time."""
+        self.client.force_authenticate(self.member)
+        self.client.raise_request_exception = False
+        with patch(
+            "workspace.projects.services.comments.record_task_event",
+            side_effect=RuntimeError("database is locked"),
+        ):
+            response = self.client.post(self.base_url, {"body": "hi"}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertFalse(self.task.comments.exists())
+
     def test_outsider_gets_404(self):
         self.client.force_authenticate(self.outsider)
         response = self.client.get(self.base_url)

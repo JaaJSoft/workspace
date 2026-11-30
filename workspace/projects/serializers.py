@@ -244,6 +244,9 @@ class LabelSerializer(ApiModelSerializer):
     def validate_color(self, value):
         return _validate_hex_color(value)
 
+    def update(self, instance, validated_data):
+        return save_written_columns(instance, validated_data)
+
 
 class EpicSerializer(ApiModelSerializer):
     is_closed = serializers.BooleanField(required=False)
@@ -278,6 +281,14 @@ class EpicSerializer(ApiModelSerializer):
 
     def validate_color(self, value):
         return _validate_hex_color(value)
+
+    def update(self, instance, validated_data):
+        # A property over closed_at: the column it writes is that one.
+        also = []
+        if "is_closed" in validated_data:
+            instance.is_closed = validated_data.pop("is_closed")
+            also.append("closed_at")
+        return save_written_columns(instance, validated_data, also=also)
 
 
 class SprintSerializer(ApiModelSerializer):
@@ -352,6 +363,9 @@ class TaskStatusSerializer(ApiModelSerializer):
 
     def validate_color(self, value):
         return _validate_hex_color(value)
+
+    def update(self, instance, validated_data):
+        return save_written_columns(instance, validated_data)
 
 
 class ProjectSummarySerializer(serializers.Serializer):
@@ -624,6 +638,9 @@ class SubtaskSerializer(ApiModelSerializer):
         if not value:
             raise serializers.ValidationError(_("Title cannot be blank."))
         return value
+
+    def update(self, instance, validated_data):
+        return save_written_columns(instance, validated_data)
 
 
 class TaskSummarySerializer(serializers.Serializer):

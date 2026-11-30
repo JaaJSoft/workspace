@@ -6,6 +6,7 @@ file's lifecycle never reaches the task copy.
 """
 
 import uuid
+from unittest.mock import patch
 
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -337,6 +338,26 @@ class TaskAttachmentApiTests(ProjectTestMixin, APITestCase):
                 task=self.task, type=TaskEvent.Type.DETACHED
             ).exists()
         )
+
+    def test_a_remove_that_fails_halfway_keeps_the_row_and_the_blob(self):
+        """The row, its event and its blob go together: an error recording
+        the event leaves the attachment as it was."""
+        self._upload(self.member)
+        att = TaskAttachment.objects.get()
+        blob_path = att.file.name
+        self.client.force_authenticate(self.member)
+        self.client.raise_request_exception = False
+        with (
+            patch(
+                "workspace.projects.services.attachments.record_task_event",
+                side_effect=RuntimeError("database is locked"),
+            ),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            resp = self.client.delete(self._item_url(att.uuid))
+        self.assertEqual(resp.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertTrue(TaskAttachment.objects.filter(pk=att.pk).exists())
+        self.assertTrue(default_storage.exists(blob_path))
 
     def test_remove_keeps_the_source_workspace_file(self):
         src = self._make_file(self.member)

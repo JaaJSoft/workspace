@@ -1,7 +1,10 @@
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from .base import ProjectTestMixin
+from workspace.projects.models import Label, TaskStatus
+from workspace.projects.serializers import LabelSerializer, TaskStatusSerializer
+
+from .base import ProjectTestMixin, written_meanwhile
 
 
 class LabelApiTests(ProjectTestMixin, APITestCase):
@@ -95,6 +98,22 @@ class LabelApiTests(ProjectTestMixin, APITestCase):
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
         self.assertEqual(self.project.labels.count(), 0)
 
+    def test_a_patch_keeps_the_name_another_writer_gave_meanwhile(self):
+        label = self.project.labels.create(name="bug", color="#ff0000")
+        self.client.force_authenticate(self.admin)
+        with written_meanwhile(
+            LabelSerializer,
+            lambda: Label.objects.filter(pk=label.pk).update(name="defect"),
+        ):
+            response = self.client.patch(
+                f"/api/v1/projects/labels/{label.uuid}",
+                {"color": "#00ff00"},
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        label.refresh_from_db()
+        self.assertEqual((label.name, label.color), ("defect", "#00ff00"))
+
 
 class StatusApiTests(ProjectTestMixin, APITestCase):
     def test_member_lists_statuses_in_order(self):
@@ -111,3 +130,19 @@ class StatusApiTests(ProjectTestMixin, APITestCase):
         self.client.force_authenticate(self.outsider)
         response = self.client.get(f"/api/v1/projects/{self.project.uuid}/statuses")
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_a_patch_keeps_the_position_a_reorder_gave_meanwhile(self):
+        column = self.project.statuses.get(name="To do")
+        self.client.force_authenticate(self.admin)
+        with written_meanwhile(
+            TaskStatusSerializer,
+            lambda: TaskStatus.objects.filter(pk=column.pk).update(position=7),
+        ):
+            response = self.client.patch(
+                f"/api/v1/projects/statuses/{column.uuid}",
+                {"color": "#00ff00"},
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        column.refresh_from_db()
+        self.assertEqual((column.position, column.color), (7, "#00ff00"))

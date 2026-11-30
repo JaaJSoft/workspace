@@ -1,6 +1,7 @@
 """Task comments: creation and notification fan-out."""
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.utils.translation import gettext as _
 
 from workspace.common.services.mentions import mentioned_users, newly_mentioned_users
@@ -16,6 +17,7 @@ from .watchers import apply_watchers, auto_watch
 User = get_user_model()
 
 
+@transaction.atomic
 def add_comment(task, author, body):
     """Create a comment with its event, auto-watch and notification fan-out.
 

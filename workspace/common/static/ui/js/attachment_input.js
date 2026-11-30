@@ -143,9 +143,8 @@ window.attachmentInputMixin = function attachmentInputMixin(opts = {}) {
     },
 
     // "Save to Files" for an already-delivered attachment: prompt for a
-    // destination folder, then POST it to the module's endpoint, under the
-    // name that endpoint reads it by.
-    async promptSaveAttachmentToFiles(url, { folderField = 'folder' } = {}) {
+    // destination folder, then POST it to the module's endpoint.
+    async promptSaveAttachmentToFiles(url) {
       const folder = await AppDialog.folderPicker({
         title: gettext('Save to Files'),
         message: gettext('Choose a destination folder.'),
@@ -157,7 +156,7 @@ window.attachmentInputMixin = function attachmentInputMixin(opts = {}) {
       if (!folder) return;
 
       const body = {};
-      if (folder.uuid) body[folderField] = folder.uuid;
+      if (folder.uuid) body.folder = folder.uuid;
       try {
         const resp = await fetch(url, {
           method: 'POST',

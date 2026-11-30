@@ -754,7 +754,6 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     saveAttachmentToFiles(attachmentUuid) {
       return this.promptSaveAttachmentToFiles(
         `/api/v1/mail/attachments/${attachmentUuid}/save-to-files`,
-        { folderField: 'folder_id' },
       );
     },
 

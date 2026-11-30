@@ -191,10 +191,8 @@ class MailQueryParameterRefusalLanguageTests(TestCase):
         )
         response = self.client.post(
             f"/api/v1/mail/attachments/{attachment.uuid}/save-to-files",
-            {"folder_id": "nope"},
+            {"folder": "nope"},
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(
-            response.json()["detail"], "« folder_id » doit être un UUID valide."
-        )
+        self.assertEqual(response.json()["folder"], ["Doit être un UUID valide."])

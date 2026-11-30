@@ -9,36 +9,55 @@ from .views import (
     folders,
     labels,
     messages,
-    oauth2,
     rules,
     trusted_senders,
 )
 
+ACCOUNT = "api/v1/mail/accounts/<uuid:uuid>"
+FOLDER = "api/v1/mail/folders/<uuid:uuid>"
+MESSAGE = "api/v1/mail/messages/<uuid:uuid>"
+ATTACHMENT = "api/v1/mail/attachments/<uuid:uuid>"
+RULE = "api/v1/mail/rules/<uuid:uuid>"
+
 urlpatterns = [
+    # Accounts
     path(
         "api/v1/mail/autodiscover",
         accounts.MailAutodiscoverView.as_view(),
         name="mail-autodiscover",
     ),
     path(
+        "api/v1/mail/oauth-providers",
+        accounts.OAuthProviderListView.as_view(),
+        name="mail-oauth-providers",
+    ),
+    path(
         "api/v1/mail/accounts",
         accounts.MailAccountListView.as_view(),
         name="mail-account-list",
     ),
+    path(ACCOUNT, accounts.MailAccountDetailView.as_view(), name="mail-account-detail"),
     path(
-        "api/v1/mail/accounts/<uuid:uuid>",
-        accounts.MailAccountDetailView.as_view(),
-        name="mail-account-detail",
-    ),
-    path(
-        "api/v1/mail/accounts/<uuid:uuid>/test",
+        f"{ACCOUNT}/test",
         accounts.MailAccountTestView.as_view(),
         name="mail-account-test",
     ),
     path(
-        "api/v1/mail/accounts/<uuid:uuid>/sync",
+        f"{ACCOUNT}/sync",
         accounts.MailAccountSyncView.as_view(),
         name="mail-account-sync",
+    ),
+    # Folders and labels
+    path(
+        "api/v1/mail/folders",
+        folders.MailFolderListView.as_view(),
+        name="mail-folder-list",
+    ),
+    path(FOLDER, folders.MailFolderDetailView.as_view(), name="mail-folder-detail"),
+    path(
+        f"{FOLDER}/mark-read",
+        folders.MailFolderMarkReadView.as_view(),
+        name="mail-folder-mark-read",
     ),
     path(
         "api/v1/mail/labels",
@@ -50,135 +69,123 @@ urlpatterns = [
         labels.MailLabelDetailView.as_view(),
         name="mail-label-detail",
     ),
-    path(
-        "api/v1/mail/rules",
-        rules.MailRuleListView.as_view(),
-        name="mail-rule-list",
-    ),
-    path(
-        "api/v1/mail/rules/<uuid:uuid>",
-        rules.MailRuleDetailView.as_view(),
-        name="mail-rule-detail",
-    ),
-    path(
-        "api/v1/mail/rules/<uuid:uuid>/reorder",
-        rules.MailRuleReorderView.as_view(),
-        name="mail-rule-reorder",
-    ),
-    path(
-        "api/v1/mail/rules/<uuid:uuid>/apply",
-        rules.MailRuleApplyView.as_view(),
-        name="mail-rule-apply",
-    ),
-    path(
-        "api/v1/mail/rules/test",
-        rules.MailRuleTestView.as_view(),
-        name="mail-rule-test",
-    ),
-    path(
-        "api/v1/mail/rules/<uuid:uuid>/logs",
-        rules.MailRuleLogsView.as_view(),
-        name="mail-rule-logs",
-    ),
-    path(
-        "api/v1/mail/folders",
-        folders.MailFolderListView.as_view(),
-        name="mail-folder-list",
-    ),
-    path(
-        "api/v1/mail/folders/<uuid:uuid>",
-        folders.MailFolderUpdateView.as_view(),
-        name="mail-folder-update",
-    ),
-    path(
-        "api/v1/mail/folders/<uuid:uuid>/mark-read",
-        folders.MailFolderMarkReadView.as_view(),
-        name="mail-folder-mark-read",
-    ),
-    path(
-        "api/v1/mail/folders/<uuid:uuid>/merge",
-        folders.MailFolderMergeView.as_view(),
-        name="mail-folder-merge",
-    ),
-    path(
-        "api/v1/mail/contacts/autocomplete",
-        contacts.ContactAutocompleteView.as_view(),
-        name="mail-contact-autocomplete",
-    ),
+    # Messages
     path(
         "api/v1/mail/messages",
         messages.MailMessageListView.as_view(),
         name="mail-message-list",
     ),
-    path("api/v1/mail/drafts", compose.MailDraftView.as_view(), name="mail-draft"),
     path(
-        "api/v1/mail/drafts/<uuid:uuid>",
-        compose.MailDraftView.as_view(),
-        name="mail-draft-detail",
+        "api/v1/mail/messages/batch",
+        messages.MailMessageBatchView.as_view(),
+        name="mail-message-batch",
     ),
     path(
         "api/v1/mail/messages/send",
         compose.MailSendView.as_view(),
         name="mail-send",
     ),
+    path(MESSAGE, messages.MailMessageDetailView.as_view(), name="mail-message-detail"),
     path(
-        "api/v1/mail/messages/batch-action",
-        messages.MailBatchActionView.as_view(),
-        name="mail-batch-action",
+        f"{MESSAGE}/body",
+        messages.MailMessageBodyView.as_view(),
+        name="mail-message-body",
     ),
     path(
-        "api/v1/mail/messages/<uuid:uuid>/labels",
-        labels.MailMessageLabelView.as_view(),
-        name="mail-message-labels",
-    ),
-    path(
-        "api/v1/mail/messages/<uuid:uuid>/original",
-        messages.MailMessageOriginalView.as_view(),
-        name="mail-message-original",
-    ),
-    path(
-        "api/v1/mail/messages/<uuid:uuid>/compose",
-        compose.MailComposePrefillView.as_view(),
-        name="mail-message-compose",
-    ),
-    path(
-        "api/v1/mail/messages/<uuid:uuid>/headers",
+        f"{MESSAGE}/headers",
         messages.MailMessageHeadersView.as_view(),
         name="mail-message-headers",
     ),
     path(
-        "api/v1/mail/messages/<uuid:uuid>",
-        messages.MailMessageDetailView.as_view(),
-        name="mail-message-detail",
+        f"{MESSAGE}/download",
+        messages.MailMessageDownloadView.as_view(),
+        name="mail-message-download",
     ),
     path(
-        "api/v1/mail/extractions/<uuid:extraction_id>",
+        f"{MESSAGE}/compose",
+        compose.MailComposePrefillView.as_view(),
+        name="mail-message-compose",
+    ),
+    path(
+        "api/v1/mail/messages/<uuid:message_uuid>/labels/<uuid:uuid>",
+        labels.MailMessageLabelView.as_view(),
+        name="mail-message-label",
+    ),
+    path(
+        "api/v1/mail/drafts",
+        compose.MailDraftListView.as_view(),
+        name="mail-draft-list",
+    ),
+    path(
+        "api/v1/mail/drafts/<uuid:uuid>",
+        compose.MailDraftDetailView.as_view(),
+        name="mail-draft-detail",
+    ),
+    path(
+        "api/v1/mail/extractions/<uuid:uuid>",
         extractions.ExtractionDetailView.as_view(),
         name="mail-extraction-detail",
     ),
     path(
-        "api/v1/mail/attachments/<uuid:uuid>",
+        ATTACHMENT,
+        attachments.MailAttachmentDetailView.as_view(),
+        name="mail-attachment-detail",
+    ),
+    path(
+        f"{ATTACHMENT}/content",
+        attachments.MailAttachmentContentView.as_view(),
+        name="mail-attachment-content",
+    ),
+    path(
+        f"{ATTACHMENT}/download",
         attachments.MailAttachmentDownloadView.as_view(),
         name="mail-attachment-download",
     ),
     path(
-        "api/v1/mail/attachments/<uuid:uuid>/save-to-files",
+        f"{ATTACHMENT}/save-to-files",
         attachments.MailAttachmentSaveToFilesView.as_view(),
         name="mail-attachment-save-to-files",
     ),
     path(
+        "api/v1/mail/recipients",
+        contacts.RecipientListView.as_view(),
+        name="mail-recipients",
+    ),
+    path(
         "api/v1/mail/trusted-senders",
-        trusted_senders.MailTrustedSenderView.as_view(),
+        trusted_senders.MailTrustedSenderListView.as_view(),
         name="mail-trusted-senders",
     ),
     path(
-        "api/v1/mail/oauth2/providers",
-        oauth2.OAuthProvidersView.as_view(),
-        name="mail-oauth2-providers",
+        "api/v1/mail/trusted-senders/<str:email>",
+        trusted_senders.MailTrustedSenderView.as_view(),
+        name="mail-trusted-sender",
+    ),
+    # Rules
+    path(
+        "api/v1/mail/rules",
+        rules.MailRuleListView.as_view(),
+        name="mail-rule-list",
     ),
     path(
-        "api/v1/mail/oauth2/authorize",
-        oauth2.OAuthAuthorizeView.as_view(),
-        name="mail-oauth2-authorize",
+        "api/v1/mail/rules/reorder",
+        rules.MailRuleReorderView.as_view(),
+        name="mail-rule-reorder",
+    ),
+    path(
+        "api/v1/mail/rules/test",
+        rules.MailRuleTestView.as_view(),
+        name="mail-rule-test",
+    ),
+    path(RULE, rules.MailRuleDetailView.as_view(), name="mail-rule-detail"),
+    path(
+        f"{RULE}/apply",
+        rules.MailRuleApplyView.as_view(),
+        name="mail-rule-apply",
+    ),
+    path(
+        "api/v1/mail/rules/<uuid:rule_uuid>/logs",
+        rules.MailRuleLogListView.as_view(),
+        name="mail-rule-logs",
     ),
 ]

@@ -1,325 +1,132 @@
 import logging
 
-from django.utils.translation import gettext as _
-from django.utils.translation import gettext_lazy
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
+from rest_framework.generics import (
+    GenericAPIView,
+    ListCreateAPIView,
+    RetrieveUpdateDestroyAPIView,
+)
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
-from workspace.common.booleans import is_truthy
-from workspace.common.logging import scrub
-from workspace.common.uuids import parse_uuid_or_none
+from workspace.common.exceptions import BadGateway
 
+from ..filters import FolderFilter
 from ..models import MailFolder
-from ..queries import reachable_account, user_folders
-from ..serializers import (
-    MailFolderCreateSerializer,
-    MailFolderMergeSerializer,
-    MailFolderSerializer,
-    MailFolderUpdateSerializer,
+from ..queries import user_folders
+from ..serializers import MailFolderSerializer
+from ..services.folder_changes import (
+    FolderRefused,
+    ServerRefused,
+    add_folder,
+    change_folder,
+    remove_folder,
 )
+from ..services.triage import mark_folder_read
 
 logger = logging.getLogger(__name__)
 
 
-@extend_schema(tags=["Mail - Folders & Labels"])
-class MailFolderListView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(
-        summary="List folders for a mail account",
-        parameters=[
-            OpenApiParameter("account", str, required=True),
-            OpenApiParameter("show_hidden", bool, required=False),
-            OpenApiParameter("include_aliases", bool, required=False),
-        ],
+def _folders(user):
+    return (
+        user_folders(user)
+        .select_related("account", "alias_of")
+        .prefetch_related("aliases")
+        .order_by("account__email", "name")
     )
-    def get(self, request):
-        account_id = request.query_params.get("account")
-        if not account_id:
-            return Response(
-                {
-                    "detail": _("The %(parameter)s query parameter is required.")
-                    % {"parameter": "account"}
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
 
-        account_uuid = parse_uuid_or_none(account_id)
-        if account_uuid is None:
-            # Malformed UUID on a collection filter -> 400 (per CLAUDE.md
-            # "Query parameter parsing"). 404 is reserved for well-formed
-            # UUIDs that don't resolve to an accessible account.
-            return Response(
-                {
-                    "detail": _('"%(parameter)s" must be a valid UUID.')
-                    % {"parameter": "account"}
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        account = reachable_account(request.user, account_uuid)
-        if account is None:
-            return Response(status=status.HTTP_404_NOT_FOUND)
 
-        folders = MailFolder.objects.filter(account=account).prefetch_related("aliases")
-        if not is_truthy(request.query_params.get("include_aliases")):
-            folders = folders.filter(alias_of__isnull=True)
-        if not is_truthy(request.query_params.get("show_hidden")):
-            folders = folders.filter(is_hidden=False)
-        return Response(MailFolderSerializer(folders, many=True).data)
-
-    @extend_schema(summary="Create a folder", request=MailFolderCreateSerializer)
-    def post(self, request):
-        ser = MailFolderCreateSerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
-
-        account = reachable_account(request.user, ser.validated_data["account_id"])
-        if account is None:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-
-        from ..services.imap_folders import create_folder
-
-        try:
-            folder = create_folder(
-                account,
-                ser.validated_data["name"],
-                parent_name=ser.validated_data.get("parent_name", ""),
-            )
-            return Response(
-                MailFolderSerializer(folder).data,
-                status=status.HTTP_201_CREATED,
-            )
-        except Exception as e:
-            logger.warning(
-                "Failed to create folder for %s: %s", scrub(account.email), scrub(e)
-            )
-            return Response(
-                {"detail": _("Failed to create folder")},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
+def _refused(run, *args):
+    """Run a folder change, its refusals turned into the answers of the API."""
+    try:
+        return run(*args)
+    except FolderRefused as refusal:
+        key = refusal.field or "detail"
+        reason = str(refusal.reason)
+        raise ValidationError(
+            {key: reason if refusal.field is None else [reason]}
+        ) from None
+    except ServerRefused as refusal:
+        raise BadGateway(refusal.reason) from None
 
 
 @extend_schema(tags=["Mail - Folders & Labels"])
-class MailFolderUpdateView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def _get_folder(self, request, uuid):
-        return (
-            user_folders(request.user)
-            .select_related("account")
-            .prefetch_related("aliases")
-            .filter(uuid=uuid)
-            .first()
-        )
-
-    @extend_schema(
-        summary="Update folder (icon, color, rename, move)",
-        request=MailFolderUpdateSerializer,
-    )
-    def patch(self, request, uuid):
-        folder = self._get_folder(request, uuid)
-        if not folder:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-
-        ser = MailFolderUpdateSerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
-
-        # Reject hiding special folders BEFORE any IMAP operations: a 400
-        # returned after a successful rename/move would leave IMAP and DB
-        # out of sync, with no client-visible signal that the rename happened.
-        if ser.validated_data.get("is_hidden") and folder.folder_type != "other":
-            return Response(
-                {"detail": _("Cannot hide a special folder")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        # Move folder if parent_name is provided
-        parent_name = ser.validated_data.pop("parent_name", None)
-        if parent_name is not None:
-            if folder.folder_type != "other":
-                return Response(
-                    {"detail": _("Cannot move a special folder")},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            from ..services.imap_folders import move_folder
-
-            try:
-                move_folder(folder.account, folder, parent_name)
-            except Exception as e:
-                logger.warning(
-                    "Failed to move folder for %s: %s",
-                    scrub(folder.account.email),
-                    scrub(e),
-                )
-                return Response(
-                    {"detail": _("Failed to move folder")},
-                    status=status.HTTP_502_BAD_GATEWAY,
-                )
-        else:
-            # Rename on IMAP if display_name changed (only when not moving)
-            new_display_name = ser.validated_data.pop("display_name", None)
-            if new_display_name and new_display_name != folder.display_name:
-                from ..services.imap_folders import rename_folder
-
-                try:
-                    rename_folder(folder.account, folder, new_display_name)
-                except Exception as e:
-                    logger.warning(
-                        "Failed to rename folder for %s: %s",
-                        scrub(folder.account.email),
-                        scrub(e),
-                    )
-                    return Response(
-                        {"detail": _("Failed to rename folder")},
-                        status=status.HTTP_502_BAD_GATEWAY,
-                    )
-
-        # is_hidden on a canonical with aliases must propagate to the whole
-        # group, so it is not part of the plain field loop below.
-        if "is_hidden" in ser.validated_data and folder.aliases.all():
-            from ..services.folder_merge import set_group_hidden
-
-            set_group_hidden(folder, ser.validated_data.pop("is_hidden"))
-
-        # Update icon/color/is_hidden/ai_classify_disabled locally
-        update_fields = ["updated_at"]
-        for field in ("icon", "color", "is_hidden", "ai_classify_disabled"):
-            if field in ser.validated_data:
-                setattr(folder, field, ser.validated_data[field])
-                update_fields.append(field)
-        if len(update_fields) > 1:
-            folder.save(update_fields=update_fields)
-
-        return Response(MailFolderSerializer(folder).data)
-
-    @extend_schema(summary="Delete a folder")
-    def delete(self, request, uuid):
-        folder = self._get_folder(request, uuid)
-        if not folder:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-
-        # Prevent deletion of special folders
-        if folder.folder_type != "other":
-            return Response(
-                {"detail": _("Cannot delete a special folder")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        from ..services.folder_merge import promote_alias
-        from ..services.imap_folders import delete_folder
-
-        # Before, not after: delete_folder ends with folder.delete(), and the
-        # FK's SET_NULL would scatter the group into standalone folders with
-        # no heir to hold it together. If the IMAP call below then fails, the
-        # group has re-formed under the heir and this folder is standalone -
-        # every folder still visible, no mail lost, and the retry succeeds.
-        promote_alias(folder)
-
-        try:
-            delete_folder(folder.account, folder)
-        except Exception as e:
-            logger.warning(
-                "Failed to delete folder for %s: %s",
-                scrub(folder.account.email),
-                scrub(e),
-            )
-            return Response(
-                {"detail": _("Failed to delete folder")},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
-
-        return Response(status=status.HTTP_204_NO_CONTENT)
-
-
-# Keyed by MergeError.code so the response body is built from literals here
-# rather than from anything carried on the exception.
-_MERGE_ERROR_DETAIL = {
-    "self": gettext_lazy("A folder cannot be merged into itself"),
-    "cross_account": gettext_lazy("Only folders of the same account can be merged"),
-    "target_is_alias": gettext_lazy(
-        "The target folder is already merged into another one"
+@extend_schema_view(
+    get=extend_schema(
+        summary="List the folders of the caller's accounts",
+        description="Hidden folders and merged ones are left out unless asked for.",
     ),
-    "has_aliases": gettext_lazy("Unmerge this folder's own aliases before merging it"),
-}
+    post=extend_schema(
+        summary="Create a folder",
+        description="On the server of its account, under `parent` when given.",
+    ),
+)
+class MailFolderListView(ListCreateAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = MailFolder.objects.none()
+    serializer_class = MailFolderSerializer
+    filterset_class = FolderFilter
+    pagination_class = None
+
+    def get_queryset(self):
+        return _folders(self.request.user)
+
+    def perform_create(self, serializer):
+        values = serializer.validated_data
+        folder = _refused(add_folder, values["account"], values)
+        serializer.instance = _folders(self.request.user).get(pk=folder.pk)
 
 
 @extend_schema(tags=["Mail - Folders & Labels"])
-class MailFolderMergeView(APIView):
+@extend_schema_view(
+    get=extend_schema(summary="Get a folder"),
+    patch=extend_schema(
+        summary="Change a folder",
+        description=(
+            "`display_name` renames it and `parent` moves it, both on the "
+            "server. `alias_of` merges it into another folder of its account, "
+            "or detaches it when null. The rest is kept here only."
+        ),
+    ),
+    delete=extend_schema(
+        summary="Delete a folder", description="On the server, messages included."
+    ),
+)
+class MailFolderDetailView(RetrieveUpdateDestroyAPIView):
     permission_classes = [IsAuthenticated]
+    queryset = MailFolder.objects.none()
+    serializer_class = MailFolderSerializer
+    lookup_field = "uuid"
+    http_method_names = ["get", "patch", "delete", "head", "options"]
 
-    def _get_folder(self, request, uuid):
-        return (
-            user_folders(request.user)
-            .select_related("account", "alias_of")
-            .filter(uuid=uuid)
-            .first()
-        )
+    def get_queryset(self):
+        return _folders(self.request.user)
 
-    def _serialized(self, folder):
-        folder = MailFolder.objects.prefetch_related("aliases").get(pk=folder.pk)
-        return Response(MailFolderSerializer(folder).data)
+    def perform_update(self, serializer):
+        folder = _refused(change_folder, serializer.instance, serializer.validated_data)
+        serializer.instance = self.get_queryset().get(pk=folder.pk)
+
+    def perform_destroy(self, folder):
+        _refused(remove_folder, folder)
+
+
+@extend_schema(tags=["Mail - Folders & Labels"])
+class MailFolderMarkReadView(GenericAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = MailFolder.objects.none()
+    lookup_field = "uuid"
+
+    def get_queryset(self):
+        return user_folders(self.request.user).select_related("account")
 
     @extend_schema(
-        summary="Merge a folder into another one",
-        request=MailFolderMergeSerializer,
+        summary="Mark every message of a folder as read",
+        description="And of the folders merged into it.",
+        request=None,
+        responses={204: None},
     )
     def post(self, request, uuid):
-        folder = self._get_folder(request, uuid)
-        if not folder:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-
-        ser = MailFolderMergeSerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
-
-        target = self._get_folder(request, ser.validated_data["into"])
-        if not target:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-
-        from ..services.folder_merge import MergeError, merge_folder
-
-        try:
-            canonical = merge_folder(folder, target)
-        except MergeError as e:
-            return Response(
-                {
-                    "detail": _MERGE_ERROR_DETAIL.get(
-                        e.code, _("This merge is not allowed")
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        return self._serialized(canonical)
-
-    @extend_schema(summary="Detach a folder from its merge group")
-    def delete(self, request, uuid):
-        folder = self._get_folder(request, uuid)
-        if not folder:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-
-        from ..services.folder_merge import unmerge_folder
-
-        unmerge_folder(folder)
-        return self._serialized(folder)
-
-
-@extend_schema(tags=["Mail - Folders & Labels"])
-class MailFolderMarkReadView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(summary="Mark all messages in a folder as read")
-    def post(self, request, uuid):
-        folder = (
-            user_folders(request.user)
-            .select_related("account")
-            .filter(uuid=uuid)
-            .first()
-        )
-        if folder is None:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-
-        from ..services.triage import mark_folder_read
-
-        updated, synced = mark_folder_read(folder)
-        return Response({"updated": updated, "synced": synced})
+        mark_folder_read(self.get_object())
+        return Response(status=status.HTTP_204_NO_CONTENT)

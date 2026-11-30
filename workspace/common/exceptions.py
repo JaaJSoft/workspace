@@ -13,3 +13,13 @@ class Conflict(APIException):
     status_code = status.HTTP_409_CONFLICT
     default_detail = _("The current state does not allow this.")
     default_code = "conflict"
+
+
+class BadGateway(APIException):
+    """A server this one had to reach for the request failed or refused: the
+    mail server down, a folder it will not rename. Nothing in the request is
+    wrong, and the same request may pass later."""
+
+    status_code = status.HTTP_502_BAD_GATEWAY
+    default_detail = _("A server this request depends on did not answer.")
+    default_code = "bad_gateway"

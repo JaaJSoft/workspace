@@ -338,7 +338,7 @@ One contract for the whole API, so a client that learned one module can guess th
 | State that is one field | `PATCH` that field | 200, the full object |
 | Action with side effects (send, sync, complete a sprint) | `POST /{uuid}/<verb>`, or `POST /<collection>/<verb>` when it acts on the collection as a whole (`/notifications/mark-all-read`) | 204, or 200 with the resource when it changed |
 | Yes/no link between the caller and a resource (pin, favorite, watch, reaction) | `PUT` sets it, `DELETE` removes it, both idempotent - never a toggle | 204 |
-| Batch | `POST /<resources>/batch` with `{"action", "uuids", "data"}`, all or nothing | 200 with the bare array of changed resources, 204 for a delete. One unknown or unreachable uuid: 400 naming it, nothing applied. A batch whose rows change on a remote server (messages of a mailbox) cannot be undone: it still refuses the whole request on one unknown uuid, then answers the rows that changed, leaving out those the server refused |
+| Batch | `POST /<resources>/batch` with `{"action", "uuids", "data"}`, all or nothing | 200 with the bare array of changed resources, 204 for a delete. One unknown or unreachable uuid: 400 naming it, nothing applied. A batch whose rows change on a remote server (messages of a mailbox) cannot be undone: it still refuses the whole request on one unknown uuid, then answers the rows that changed, leaving out those the server refused. A batch that reviews rows one by one (faces to confirm or reject) skips the ones that cannot take the change, since telling which is the point: it answers 200 with an object, `{"changed": [...], "skipped": [{"uuid", "reason"}]}` and what else it has to say (an `undo_token`), and still refuses the whole request on one unknown uuid |
 | Reorder | `POST /<collection>/reorder` with `{"uuids": [...]}`, the full ordered list | 204 |
 | Which actions are available | `POST /<resources>/available-actions` with `{"uuids": [...]}` | 200, an object keyed by uuid |
 | Long job (import, copy, archive) | `POST` creates a tracking resource, read with `GET` | 202 with `{"uuid", "status", "progress", "error"}`; `status` is `pending`, `running`, `completed`, `failed` or `cancelled`; `progress` is a number from 0 to 1 the server computes, `null` while it cannot tell (before the job starts, while it lists what there is to do). What a module counts on top goes in fields of its own (`stats`). A bare "wake the sync" answers 202 with no body |
@@ -384,7 +384,7 @@ An invalid value answers 400 naming the parameter: a bad integer, UUID, date, en
 **Errors**
 
 - `{"detail": "..."}` for the request as a whole, `{"<field>": ["..."]}` for validation: what DRF produces. Every error has a body, and `detail` is translated to the caller's language - a script relies on the status code.
-- 400: malformed or invalid. 404: absent or not visible to the caller. 403: visible, action refused. 409: valid, refused by the current state (a sprint already active, the last admin leaving). A value another row already holds is a validation error on its field, a 400. 423 and 412 stay with file locks and conditional writes. 429: the same costly work was asked for a moment ago (a second sorting of a mailbox within five minutes). 502: a server this one had to reach for the request failed or refused (the mail server would not rename the folder): nothing in the request is wrong, and the same request may pass later. 503: the server lacks what the request needs and nothing in the request can change that (no AI provider configured). Never 422.
+- 400: malformed or invalid. 404: absent or not visible to the caller. 403: visible, action refused. 409: valid, refused by the current state (a sprint already active, the last admin leaving). A value another row already holds is a validation error on its field, a 400. 410: the row existed and is gone for good, so the same request will never pass (a public link past its expiry, an undo asked for after its window closed). 423 and 412 stay with file locks and conditional writes. 429: the same costly work was asked for a moment ago (a second sorting of a mailbox within five minutes). 502: a server this one had to reach for the request failed or refused (the mail server would not rename the folder): nothing in the request is wrong, and the same request may pass later. 503: the server lacks what the request needs and nothing in the request can change that (no AI provider configured, no face grouping, no map). Never 422.
 
 **Binary content**
 
@@ -406,8 +406,8 @@ An invalid value answers 400 naming the parameter: a bad integer, UUID, date, en
   | `UuidListSerializer` | `common/serializers.py` | `{"uuids": [...]}`, each named once, a thousand at most |
   | `ValuesField`, `CallerOrIdField` | `common/serializers.py` | The query string of a view whose list is no queryset: several values repeated or separated by commas, a user named by id or by `me` |
   | `AvatarUploadSerializer` | `common/serializers.py` | A picture to set as an avatar: `file` and the square of it to keep, each refusal under its own field |
-  | `BatchView`, `ReorderView`, `AvailableActionsView`, `LinkView` | `common/views.py` | The repeated patterns. Each refuses a row out of reach, runs in one transaction and answers as the table above says. `BatchView.atomic = False` is for the batch that goes through a remote server |
-  | `Conflict`, `BadGateway` | `common/exceptions.py` | The 409 and the 502 DRF has no class for |
+  | `BatchView`, `ReorderView`, `AvailableActionsView`, `LinkView` | `common/views.py` | The repeated patterns. Each refuses a row out of reach, runs in one transaction and answers as the table above says. `BatchView.atomic = False` is for the batch that goes through a remote server, `BatchView.batch_answer` names the serializer of the batch that skips rows |
+  | `Conflict`, `Gone`, `BadGateway`, `Unavailable` | `common/exceptions.py` | The 409, the 410, the 502 and the 503 DRF has no class for |
   | `UserSummarySerializer`, `GroupSummarySerializer` | `users/serializers.py` | The one small object a user, and a group, is shown as |
 
   When a piece is missing, the first module that needs it writes it in `common`, not at home. `projects/views/tasks.py`, `projects/filters.py` and the `TaskSerializer` are the worked example of every piece above.
@@ -697,7 +697,8 @@ Task-level queries filter with `project_id__in=user_project_ids(user)` - see `as
 
 ```python
 from workspace.photos.queries import (
-    ALL, MINE, SHARED, has_shared_photos, library_files, library_groups, library_tags,
+    ALL, MINE, SHARED, has_shared_photos, hidden_entries, library_files, library_groups,
+    library_tags, reachable_media,
 )
 
 files = library_files(user)          # the user's personal analyzed photos and videos, as live File rows
@@ -707,9 +708,11 @@ files = library_files(user, group)   # one group's folder; empty for a group the
 tags = library_tags(user, scope)     # the user's tags carried by a photo in scope, with photo_count
 groups = library_groups(user)        # the user's groups whose folder holds a photo
 shared = has_shared_photos(user)     # whether the Shared with me tab has anything to show
+media = reachable_media(user)        # library_files(user, ALL) with what the user hid, each row carrying is_hidden
+hidden = hidden_entries(user)        # the photos, videos and folders the user hid and can still open, as HiddenFile rows
 ```
 
-The scopes start from the `files.queries` helpers and `FileShare.objects.reaching`, so trashed files drop out and come back on restore without touching their `MediaItem` row, and quarantined files are excluded. A raster image or a video without a `MediaItem` row has not been analyzed yet; it is not in the library. `MediaItem.media_type` tells photos and videos apart, and a video container pinned to the audio viewer (a voice recording) is neither.
+What the user hid from their library is out of every scope unless `hidden=` asks for it: `True` for it alone, `None` along with the rest. `reachable_media` is what the API lists (`GET /api/v1/photos/media`), where a filter decides. The scopes start from the `files.queries` helpers and `FileShare.objects.reaching`, so trashed files drop out and come back on restore without touching their `MediaItem` row, and quarantined files are excluded. A raster image or a video without a `MediaItem` row has not been analyzed yet; it is not in the library. `MediaItem.media_type` tells photos and videos apart, and a video container pinned to the audio viewer (a voice recording) is neither.
 
 Albums have their own helpers in the same module:
 
@@ -722,7 +725,7 @@ role = get_album_role(user, album)        # 'owner' | None
 files = album_files(user, album)          # its items the user can open, as live File rows
 ```
 
-`album_files` is `library_files(user, ALL)` narrowed to the album's items, so an item whose file was trashed, quarantined or stopped being shared with the viewer drops out instead of leaking through the album. Album writes are gated by `AlbumActionRegistry` (`POST /api/v1/photos/albums/actions`).
+`album_files` is `library_files(user, ALL)` narrowed to the album's items, so an item whose file was trashed, quarantined or stopped being shared with the viewer drops out instead of leaking through the album. Album writes are gated by `AlbumActionRegistry` (`POST /api/v1/photos/albums/available-actions`).
 
 #### Vault - `workspace.vault.queries`
 

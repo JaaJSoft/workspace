@@ -61,11 +61,11 @@ def avatar_bytes(person):
     """The stored WebP avatar, or None."""
     if not person.has_avatar:
         return None
-    path = avatar_path(person)
-    if not default_storage.exists(path):
+    try:
+        with default_storage.open(avatar_path(person), "rb") as handle:
+            return handle.read()
+    except FileNotFoundError:
         return None
-    with default_storage.open(path, "rb") as handle:
-        return handle.read()
 
 
 def avatar_jpeg(person):

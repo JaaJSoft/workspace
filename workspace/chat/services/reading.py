@@ -1,7 +1,7 @@
 """Marking what a person has read."""
 
 from django.db import transaction
-from django.db.models import F, Value
+from django.db.models import F, Q, Value
 from django.db.models.functions import Greatest
 from django.utils import timezone
 
@@ -15,10 +15,16 @@ def mark_conversation_read(membership):
     """Everything in the conversation of *membership* is read by its member."""
     from workspace.notifications.services.notifications import mark_source_read
 
-    if membership.unread_count > 0 or membership.last_read_at is None:
-        membership.last_read_at = timezone.now()
+    # Decided by the database, not by *membership*: it was read before this
+    # transaction, and a message counted since must be cleared too.
+    now = timezone.now()
+    if (
+        ConversationMember.objects.filter(pk=membership.pk)
+        .filter(Q(unread_count__gt=0) | Q(last_read_at__isnull=True))
+        .update(last_read_at=now, unread_count=0)
+    ):
+        membership.last_read_at = now
         membership.unread_count = 0
-        membership.save(update_fields=["last_read_at", "unread_count"])
 
     # The badge this just zeroed counted thread replies too (for
     # participants), so the per-thread counters must fall with it -

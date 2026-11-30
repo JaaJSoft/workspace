@@ -64,6 +64,25 @@ test('a server that refused shows what it answered, next to the one that did not
   assert.equal(calls.dialogs[0].icon, 'alert-triangle');
 });
 
+test('a test that could not run says so, with what the server answered', async () => {
+  const { app, calls } = makeApp(() => json({ detail: 'Not found.' }, 404));
+
+  await app.testAccount('acc-1');
+
+  assert.equal(calls.dialogs.length, 1);
+  assert.equal(calls.dialogs[0].message, 'Not found.');
+  assert.equal(calls.dialogs[0].icon, 'alert-triangle');
+});
+
+test('a test the network dropped says so too', async () => {
+  const { app, calls } = makeApp(() => { throw new Error('offline'); });
+
+  await app.testAccount('acc-1');
+
+  assert.equal(calls.dialogs.length, 1);
+  assert.equal(calls.dialogs[0].message, 'The connection test could not run.');
+});
+
 test('both servers refusing show both answers', async () => {
   const { app, calls } = makeApp(() => tested({
     imap_error: 'Connection refused',

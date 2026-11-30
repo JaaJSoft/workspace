@@ -225,9 +225,10 @@ class BatchDeleteTests(DeleteToTrashMixin, TestCase):
     def test_batch_delete_from_trash_expunges(self):
         self._file_under(self.trash)
         resp = self._delete()
-        # Deleted for good: nothing is left of it to answer.
+        # Deleted for good, and answered as it was: only a message the server
+        # refused is left out.
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), [])
+        self.assertEqual([row["uuid"] for row in resp.json()], [str(self.msg.uuid)])
         self.assert_expunged("Trash")
         self.assertEqual(self.server.uids("Trash"), [OTHER_TRASH_UID])
 

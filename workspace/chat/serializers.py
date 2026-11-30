@@ -452,6 +452,15 @@ class InteractionAnswerSerializer(serializers.Serializer):
     option_index = serializers.IntegerField(min_value=0)
 
 
+class SaveToFilesSerializer(serializers.Serializer):
+    folder = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="The folder to save into; the root of the caller's files without it.",
+    )
+
+
 class _BotTaskSerializer(ApiModelSerializer):
     """What a goal and a scheduled message share: the assistant carrying it
     out, who set it, and whether the caller may change it."""

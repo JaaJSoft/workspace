@@ -163,23 +163,36 @@ window.mailAccountsMixin = function mailAccountsMixin() {
     },
 
     async testAccount(uuid) {
-      const res = await this._fetch(`/api/v1/mail/accounts/${uuid}/test`, { method: 'POST' });
-      if (res.ok) {
-        // The account, with what each server answered: null when it let it in.
-        const account = await res.json();
-        const idx = this.accounts.findIndex(a => a.uuid === uuid);
-        if (idx !== -1) this.accounts[idx] = { ...this.accounts[idx], ...account };
-        const status = (error) => (error === null
-          ? 'OK'
-          : interpolate(gettext('Failed: %(error)s'), { error }, true));
-        const passed = account.imap_error === null && account.smtp_error === null;
+      let res = null;
+      try {
+        res = await this._fetch(`/api/v1/mail/accounts/${uuid}/test`, { method: 'POST' });
+      } catch (e) {}
+      // The test answers 200 whatever the servers said: anything else is the
+      // test itself that did not run.
+      if (!res || !res.ok) {
+        const data = res ? await res.json().catch(() => ({})) : {};
         await AppDialog.message({
           title: gettext('Connection Test'),
-          message: `IMAP: ${status(account.imap_error)}\nSMTP: ${status(account.smtp_error)}`,
-          icon: passed ? 'check-circle' : 'alert-triangle',
-          iconClass: passed ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning',
+          message: data.detail || gettext('The connection test could not run.'),
+          icon: 'alert-triangle',
+          iconClass: 'bg-error/10 text-error',
         });
+        return;
       }
+      // The account, with what each server answered: null when it let it in.
+      const account = await res.json();
+      const idx = this.accounts.findIndex(a => a.uuid === uuid);
+      if (idx !== -1) this.accounts[idx] = { ...this.accounts[idx], ...account };
+      const status = (error) => (error === null
+        ? 'OK'
+        : interpolate(gettext('Failed: %(error)s'), { error }, true));
+      const passed = account.imap_error === null && account.smtp_error === null;
+      await AppDialog.message({
+        title: gettext('Connection Test'),
+        message: `IMAP: ${status(account.imap_error)}\nSMTP: ${status(account.smtp_error)}`,
+        icon: passed ? 'check-circle' : 'alert-triangle',
+        iconClass: passed ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning',
+      });
     },
 
     async removeAccount(uuid) {

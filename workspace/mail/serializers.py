@@ -675,6 +675,33 @@ class DraftSaveSerializer(OutgoingMessageSerializer):
     )
 
 
+class SaveAttachmentToFilesSerializer(serializers.Serializer):
+    folder = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="The folder to save into; the root of the caller's files without it.",
+    )
+
+    def validate_folder(self, value):
+        """The folder as a row the caller may create files in. One out of
+        reach is refused in the words a nonexistent one gets."""
+        if value is None:
+            return None
+        from workspace.files.models import File
+        from workspace.files.queries import accessible_files_q, can_create_in
+
+        user = self.context["request"].user
+        folder = File.objects.filter(accessible_files_q(user), uuid=value).first()
+        if folder is None or not can_create_in(user, folder):
+            raise serializers.ValidationError(
+                serializers.PrimaryKeyRelatedField.default_error_messages[
+                    "does_not_exist"
+                ].format(pk_value=value)
+            )
+        return folder
+
+
 class MailTrustedSenderSerializer(ApiModelSerializer):
     class Meta:
         model = MailTrustedSender
@@ -860,7 +887,7 @@ class MailRuleLogSerializer(ApiModelSerializer):
     rule_name = serializers.CharField(
         source="rule_name_snapshot", help_text="The rule's name when it ran."
     )
-    message = _LoggedMessageSerializer(allow_null=True)
+    message = _LoggedMessageSerializer()
     actions_applied = serializers.JSONField()
     created_at = InstantField()
 

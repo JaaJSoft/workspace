@@ -10,12 +10,10 @@ from rest_framework.response import Response
 
 from workspace.common.http_ranges import serve_with_ranges
 from workspace.common.logging import scrub
-from workspace.files.serializers_save import SaveToFilesSerializer
 
 from ..models import MailAttachment
 from ..queries import user_attachments
-from ..serializers import MailAttachmentSerializer
-from .context import unknown
+from ..serializers import MailAttachmentSerializer, SaveAttachmentToFilesSerializer
 
 logger = logging.getLogger(__name__)
 
@@ -44,10 +42,10 @@ class _AttachmentBytesView(_AttachmentView):
     def get(self, request, uuid):
         attachment = self.get_object()
         # A vanished blob (storage cleanup, migration, manual deletion) is the
-        # attachment missing, not a failure of the server.
+        # attachment missing. Any other storage failure surfaces as a 5xx.
         try:
             source = attachment.content.open("rb")
-        except FileNotFoundError, OSError:
+        except FileNotFoundError:
             raise Http404 from None
 
         size = attachment.size or getattr(source, "size", 0)
@@ -96,51 +94,45 @@ class MailAttachmentDownloadView(_AttachmentBytesView):
 class MailAttachmentSaveToFilesView(_AttachmentView):
     @extend_schema(
         summary="Copy an attachment into the caller's files",
-        request=SaveToFilesSerializer,
+        request=SaveAttachmentToFilesSerializer,
         responses={201: OpenApiResponse(description="The file created.")},
     )
     def post(self, request, uuid):
         from workspace.files.models import File
-        from workspace.files.queries import (
-            accessible_files_q,
-            annotate_for_serializer,
-            can_create_in,
-        )
+        from workspace.files.queries import annotate_for_serializer
         from workspace.files.serializers import FileSerializer
         from workspace.files.services import tree
 
         attachment = self.get_object()
-        body = SaveToFilesSerializer(data=request.data)
+        body = SaveAttachmentToFilesSerializer(
+            data=request.data, context={"request": request}
+        )
         body.is_valid(raise_exception=True)
 
-        parent = None
-        folder = body.validated_data["folder"]
-        if folder is not None:
-            parent = File.objects.filter(
-                accessible_files_q(request.user), uuid=folder
-            ).first()
-            # A folder the user may not write into answers like a missing one.
-            if parent is None or not can_create_in(request.user, parent):
-                raise unknown(folder, "folder")
-
-        # Only the opening of the source blob is guarded: a vanished blob is
-        # the attachment missing. A storage failure while writing the copy
-        # must surface as a 5xx, and a quota refusal answers 413 on its own.
+        # Only a vanished source blob is the attachment missing. Any other
+        # storage failure, opening the source or writing the copy, surfaces as
+        # a 5xx, and a quota refusal answers 413 on its own.
         try:
             source = attachment.content.open("rb")
-        except FileNotFoundError, OSError:
+        except FileNotFoundError:
             logger.warning(
                 "Mail attachment blob missing for %s",
                 scrub(attachment.content.name or attachment.filename),
             )
             raise Http404 from None
+        except OSError:
+            logger.exception(
+                "Could not open mail attachment %s",
+                scrub(attachment.content.name or attachment.filename),
+            )
+            raise
         # Wrapped in a plain File so the copy gets a storage path of its own:
         # a FieldFile assigned as it is would leave both rows on one blob.
         with source as stream:
             file_obj = tree.create_file(
                 owner=request.user,
                 name=attachment.filename,
-                parent=parent,
+                parent=body.validated_data["folder"],
                 content=DjangoFile(stream, name=attachment.filename),
                 mime_type=attachment.content_type,
                 acting_user=request.user,

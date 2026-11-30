@@ -221,7 +221,7 @@ class BatchAcrossAccountsTests(BatchMoveMixin, TestCase):
         self.second_msg.refresh_from_db()
         self.assertEqual(self.second_msg.folder_id, self.second_inbox.pk)
 
-    def test_deleting_from_the_trash_is_for_good_and_leaves_the_message_out(self):
+    def test_a_message_deleted_for_good_from_the_trash_is_still_answered(self):
         trashed = MailMessage.objects.create(
             account=self.account, folder=self.trash, imap_uid=9
         )
@@ -235,8 +235,11 @@ class BatchAcrossAccountsTests(BatchMoveMixin, TestCase):
                 format="json",
             )
 
+        # As it was: left out, it would read like one the server refused.
         self.assertEqual(resp.status_code, 200, resp.content)
-        self.assertEqual([row["uuid"] for row in resp.data], [str(self.msg.uuid)])
+        self.assertEqual(
+            [row["uuid"] for row in resp.data], [str(trashed.uuid), str(self.msg.uuid)]
+        )
         expunge.assert_called_once()
         trashed.refresh_from_db()
         self.assertIsNotNone(trashed.deleted_at)

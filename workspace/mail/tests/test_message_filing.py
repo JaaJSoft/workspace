@@ -240,7 +240,9 @@ class ArchiveIntoAllMailTests(FilingTestCase):
 
         resp = self.post("archive", msg)
 
-        self.assertChanged(resp)
+        # Retired here, and still answered: left out, it would read like a
+        # message the server refused to archive.
+        self.assertChanged(resp, msg)
         self.assertEqual(server.uids("INBOX"), [])
         self.assertEqual(server.named("create"), [])
         msg.refresh_from_db()

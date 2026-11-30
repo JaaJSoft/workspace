@@ -142,7 +142,7 @@ class MessageFilter(_OfAccount):
         return queryset.filter(self._group(folders))
 
     def _day(self, day):
-        # The caller's own zone, not the active one: a token request runs in UTC.
+        # The caller's own zone, whatever zone is active when the filter runs.
         return local_date_range(day, day, get_user_timezone(self.request.user))
 
     def from_day(self, queryset, name, day):

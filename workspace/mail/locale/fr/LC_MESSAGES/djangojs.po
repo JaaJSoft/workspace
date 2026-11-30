@@ -399,3 +399,7 @@ msgstr "Impossible de copier les en-têtes."
 #: ui/static/mail/ui/js/mail_accounts.js
 msgid "Last sync failed"
 msgstr "Échec de la dernière synchronisation"
+
+#: ui/static/mail/ui/js/mail_accounts.js
+msgid "The connection test could not run."
+msgstr "Le test de connexion n’a pas pu être lancé."

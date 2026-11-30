@@ -14,11 +14,10 @@ from workspace.common.cache import cached, invalidate_tags
 from workspace.common.http_ranges import serve_with_ranges
 from workspace.common.logging import scrub
 from workspace.common.mixins import CacheControlMixin
-from workspace.files.serializers_save import SaveToFilesSerializer
 
 from ..filters import AttachmentFilter
 from ..models import MessageAttachment
-from ..serializers import AttachmentSerializer, unknown
+from ..serializers import AttachmentSerializer, SaveToFilesSerializer, unknown
 from ..services.conversations import get_active_membership, user_conversation_ids
 from .context import ConversationMixin
 

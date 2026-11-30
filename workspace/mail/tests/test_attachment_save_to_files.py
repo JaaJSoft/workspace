@@ -192,6 +192,22 @@ class MailAttachmentSaveToFilesTests(APITestCase):
             resp = self.client.post(self.url, data={}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
 
+    def test_source_open_failure_other_than_missing_is_not_404(self):
+        """A storage error opening the attachment blob (permission denied, a
+        remote flake) is not the attachment missing: it propagates to the
+        5xx path instead of answering 404."""
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        from workspace.mail.views.attachments import MailAttachmentSaveToFilesView
+
+        request = APIRequestFactory().post(self.url, data={}, format="json")
+        force_authenticate(request, user=self.user)
+        with (
+            patch.object(default_storage, "open", side_effect=PermissionError("no")),
+            self.assertRaises(PermissionError),
+        ):
+            MailAttachmentSaveToFilesView.as_view()(request, uuid=self.attachment.uuid)
+
     def test_destination_save_failure_is_not_404(self):
         """Regression: a destination-side OSError (disk full on the dest
         path, perm denied, remote storage flake) used to be lumped under

@@ -155,9 +155,9 @@ class MailMessageBatchView(BatchView):
 
     Each goes through the server of its account, so nothing here can be
     undone: one unknown uuid still refuses the whole request, then the
-    answer is the messages that changed. One its server refused, one that
+    answer is the messages that changed. One its server refused, or one that
     had nowhere to go (archived already, of another account than the folder
-    or the label), or one deleted for good is left out of it.
+    or the label), is left out of it.
     """
 
     permission_classes = [IsAuthenticated]
@@ -179,10 +179,17 @@ class MailMessageBatchView(BatchView):
         return live_messages(self.request.user).select_related("account", "folder")
 
     def _answer(self, asked, changed):
-        """The changed rows as they now are, in the order they were asked in."""
+        """The changed rows, in the order they were asked in.
+
+        Not only the live ones: a message deleted for good, or moved on a
+        server that does not say where the copy went, is retired here and is
+        answered as it was. Left out, it would read like one the server
+        refused.
+        """
         changed = {message.pk for message in changed}
-        rows = {row.pk: row for row in _rows(self.request.user).filter(pk__in=changed)}
-        return [rows[message.pk] for message in asked if message.pk in rows]
+        rows = message_rows(user_messages(self.request.user)).filter(pk__in=changed)
+        found = {row.pk: row for row in rows}
+        return [found[message.pk] for message in asked if message.pk in found]
 
     def perform_edit(self, messages, data):
         changed = []

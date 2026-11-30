@@ -2,7 +2,9 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from workspace.common.tests.parameter_limit import sqlite_parameter_limit
@@ -284,6 +286,24 @@ class FilesActivityProviderTests(TestCase):
         )
 
     # ── get_stats ─────────────────────────────────────────
+
+    def test_someone_elses_feed_reads_no_user_row(self):
+        today = timezone.localdate()
+        with CaptureQueriesContext(connection) as ctx:
+            events = self.provider.get_recent_events(
+                self.alice.pk, viewer_id=self.bob.pk
+            )
+            self.provider.get_stats(self.alice.pk, viewer_id=self.bob.pk)
+            self.provider.get_daily_counts(
+                self.alice.pk, today, today, viewer_id=self.bob.pk
+            )
+        self.assertEqual([e["description"] for e in events], ["alice_doc.txt"])
+        user_reads = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if f'FROM "{User._meta.db_table}"' in q["sql"] and "LIMIT 21" in q["sql"]
+        ]
+        self.assertEqual(user_reads, [])
 
     def test_stats_own_profile(self):
         """Alice's stats show her 2 files."""

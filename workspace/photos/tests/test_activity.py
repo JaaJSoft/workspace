@@ -5,7 +5,9 @@ from datetime import UTC, date, datetime, timedelta
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.cache import cache
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from workspace.core.activity_registry import activity_registry
@@ -132,6 +134,25 @@ class PhotosActivityTests(TestCase):
             len(self.provider.get_recent_events(self.owner.pk, viewer_id=self.bob.pk)),
             2,
         )
+
+    def test_someone_elses_feed_reads_no_user_row_and_their_access_once(self):
+        with CaptureQueriesContext(connection) as ctx:
+            events = self.provider.get_recent_events(
+                self.owner.pk, viewer_id=self.bob.pk
+            )
+        self.assertEqual(len(events), 2)
+        user_reads = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if f'FROM "{User._meta.db_table}"' in q["sql"] and "LIMIT 21" in q["sql"]
+        ]
+        self.assertEqual(user_reads, [])
+        project_reads = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if q["sql"].startswith("SELECT") and '"projects_projectmember"' in q["sql"]
+        ]
+        self.assertEqual(len(project_reads), 1)
 
     def test_ones_own_feed_drops_an_album_one_was_removed_from(self):
         add_items(

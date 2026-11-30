@@ -143,9 +143,11 @@ def _active_member_ids(conversation_id):
     )
 
 
-def _broadcast(conversation_id, event, data, exclude_user_id=None):
+def _broadcast(conversation_id, event, data, exclude_user_id=None, member_ids=None):
     """Fan a call event out to every active conversation member, then wake them."""
-    for uid in _active_member_ids(conversation_id):
+    if member_ids is None:
+        member_ids = _active_member_ids(conversation_id)
+    for uid in member_ids:
         if exclude_user_id is not None and uid == exclude_user_id:
             continue
         enqueue_event(uid, event, data)
@@ -373,11 +375,13 @@ def cleanup_stale_participants(session):
     left_ids = list(stale.values_list("user_id", flat=True))
     if left_ids:
         stale.update(left_at=timezone.now())
+        member_ids = _active_member_ids(session.conversation_id)
         for uid in left_ids:
             _broadcast(
                 session.conversation_id,
                 "call_participant_left",
                 {"session_id": str(session.uuid), "user_id": uid},
+                member_ids=member_ids,
             )
 
     if not CallParticipant.objects.filter(

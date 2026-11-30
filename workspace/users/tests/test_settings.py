@@ -570,6 +570,29 @@ class WriteSettingsTests(TestCase):
         self.assertEqual(len(written), 2)
         self.assertFalse(UserSetting.objects.filter(user=self.user).exists())
 
+    def test_a_write_that_fails_midway_leaves_nothing_in_the_cache(self):
+        """The second write reads the module back, as set_setting does, and
+        caches the first value before the rollback takes it away."""
+        store = set_setting
+        written = []
+
+        def fail_on_the_second(user, module, key, value):
+            written.append(key)
+            if len(written) == 2:
+                get_module_settings(user, module)
+                raise RuntimeError("storage failed")
+            return store(user, module, key, value)
+
+        with (
+            patch(
+                "workspace.users.services.settings.set_setting",
+                side_effect=fail_on_the_second,
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            write_settings(self.user, "profile", {"bio": "hello", "role": "dev"})
+        self.assertEqual(get_module_settings(self.user, "profile"), {})
+
     def test_a_key_only_the_server_writes_is_refused(self):
         with self.assertRaises(serializers.ValidationError):
             write_settings(self.user, "profile", {"has_avatar": True})

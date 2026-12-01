@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.http import Http404
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -14,7 +15,11 @@ from workspace.common.exceptions import Conflict
 
 from ..serializers import AgentGoalSerializer
 from ..services.bot_tasks import can_manage_bot_task
-from ..services.conversations import conversation_bot, user_conversation_ids
+from ..services.conversations import (
+    conversation_bot,
+    lock_conversation,
+    user_conversation_ids,
+)
 from .context import ConversationMixin, wrong_kind
 
 OPEN = (AgentGoal.Status.ACTIVE, AgentGoal.Status.PAUSED)
@@ -58,33 +63,36 @@ class AgentGoalListView(ConversationMixin, ListCreateAPIView):
         body.is_valid(raise_exception=True)
         data = body.validated_data
         goal_status = data.get("status", AgentGoal.Status.ACTIVE)
-        active = AgentGoal.objects.filter(
-            conversation_id=self.conversation_uuid,
-            bot=bot,
-            status=AgentGoal.Status.ACTIVE,
-        ).count()
-        if (
-            goal_status == AgentGoal.Status.ACTIVE
-            and active >= AgentGoal.MAX_ACTIVE_PER_CONVERSATION
-        ):
-            raise Conflict(_("Too many active goals in this conversation."))
         first_check = data.get("next_check_at") or (
             timezone.now() + AgentGoal.MIN_CHECK_INTERVAL
         )
-        goal = AgentGoal.objects.create(
-            conversation_id=self.conversation_uuid,
-            bot=bot,
-            created_by=request.user,
-            title=((data.get("title") or "").strip() or data["goal"])[:200],
-            goal=data["goal"],
-            success_criteria=(data.get("success_criteria") or "").strip(),
-            constraints=(data.get("constraints") or "").strip(),
-            reporting=(data.get("reporting") or "").strip(),
-            notes=(data.get("notes") or "").strip(),
-            status=goal_status,
-            deadline=data.get("deadline"),
-            next_check_at=AgentGoal.clamp_next_check(first_check),
-        )
+        with transaction.atomic():
+            # Two creates would each count the same goals and both pass the cap.
+            lock_conversation(self.conversation_uuid)
+            active = AgentGoal.objects.filter(
+                conversation_id=self.conversation_uuid,
+                bot=bot,
+                status=AgentGoal.Status.ACTIVE,
+            ).count()
+            if (
+                goal_status == AgentGoal.Status.ACTIVE
+                and active >= AgentGoal.MAX_ACTIVE_PER_CONVERSATION
+            ):
+                raise Conflict(_("Too many active goals in this conversation."))
+            goal = AgentGoal.objects.create(
+                conversation_id=self.conversation_uuid,
+                bot=bot,
+                created_by=request.user,
+                title=((data.get("title") or "").strip() or data["goal"])[:200],
+                goal=data["goal"],
+                success_criteria=(data.get("success_criteria") or "").strip(),
+                constraints=(data.get("constraints") or "").strip(),
+                reporting=(data.get("reporting") or "").strip(),
+                notes=(data.get("notes") or "").strip(),
+                status=goal_status,
+                deadline=data.get("deadline"),
+                next_check_at=AgentGoal.clamp_next_check(first_check),
+            )
         return Response(self.get_serializer(goal).data, status=status.HTTP_201_CREATED)
 
 

@@ -1,0 +1,262 @@
+"""Chat writes raced by another connection between their read and their write.
+
+The first writer pauses after its read until the second is seen waiting on a
+lock, or has finished. PostgreSQL only: in production SQLite serializes
+writers with BEGIN IMMEDIATE and busy_timeout, but the test database is a
+shared-cache in-memory one, whose table locks refuse a second connection
+instead of making it wait.
+"""
+
+import threading
+import time
+from unittest import mock, skipUnless
+
+from django.contrib.auth import get_user_model
+from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
+from django.db import connection, transaction
+from django.test import TransactionTestCase
+from rest_framework.test import APIClient
+
+from workspace.ai.models import AgentGoal, BotProfile
+from workspace.chat.models import (
+    Conversation,
+    ConversationMember,
+    Message,
+    MessageAttachment,
+    PinnedMessage,
+    Reaction,
+)
+from workspace.chat.services.conversations import get_or_create_dm
+from workspace.chat.services.deletion import clear_conversation, soft_delete_message
+from workspace.chat.services.pins import pin_message
+from workspace.chat.services.posting import post_message
+from workspace.chat.services.reactions import set_reaction
+
+User = get_user_model()
+
+ON_POSTGRES = skipUnless(
+    connection.vendor == "postgresql", "row locks and snapshots of PostgreSQL"
+)
+
+
+def in_thread(target):
+    def run():
+        try:
+            target()
+        finally:
+            connection.close()
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread
+
+
+def _another_connection_waits_on_a_lock():
+    with connection.cursor() as cursor:
+        # Statistics views are frozen for the transaction unless cleared.
+        cursor.execute("SELECT pg_stat_clear_snapshot()")
+        cursor.execute(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+            " AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()"
+        )
+        return bool(cursor.fetchone()[0])
+
+
+def hold(until, timeout=5):
+    """Wait until *until* is set or another connection waits on a lock."""
+    deadline = time.monotonic() + timeout
+    while not until.is_set() and time.monotonic() < deadline:
+        if _another_connection_waits_on_a_lock():
+            return
+        time.sleep(0.02)
+
+
+def pause_after(matches, until):
+    """An execute wrapper holding the connection after the first statement
+    *matches* accepts; ``paused`` is set once it got there."""
+    paused = threading.Event()
+
+    def wrapper(execute, sql, params, many, context):
+        result = execute(sql, params, many, context)
+        if not paused.is_set() and matches(sql):
+            paused.set()
+            hold(until)
+        return result
+
+    wrapper.paused = paused
+    return wrapper
+
+
+@ON_POSTGRES
+class DirectConversationRaceTests(TransactionTestCase):
+    def test_two_first_messages_between_a_pair_make_one_conversation(self):
+        alice = User.objects.create_user(username="alice", password="pw")
+        bob = User.objects.create_user(username="bob", password="pw")
+        second_done = threading.Event()
+        found = {}
+
+        def is_lookup(sql):
+            return '"chat_conversation"' in sql and "FOR UPDATE" not in sql
+
+        wrapper = pause_after(is_lookup, second_done)
+
+        def first():
+            with connection.execute_wrapper(wrapper):
+                found["first"] = get_or_create_dm(alice, bob)
+
+        thread = in_thread(first)
+        self.assertTrue(wrapper.paused.wait(5))
+        found["second"] = get_or_create_dm(bob, alice)
+        second_done.set()
+        thread.join(10)
+
+        self.assertEqual(
+            Conversation.objects.filter(kind=Conversation.Kind.DM).count(), 1
+        )
+        self.assertEqual(found["first"][0].pk, found["second"][0].pk)
+
+
+@ON_POSTGRES
+@mock.patch("workspace.chat.services.posting.notify_new_message")
+@mock.patch("workspace.chat.services.posting.notify_conversation_members")
+class ClearConversationRaceTests(TransactionTestCase):
+    def test_an_attachment_posted_during_a_clear_loses_its_blob_with_its_row(
+        self, _members, _message
+    ):
+        user = User.objects.create_user(username="clearer", password="pw")
+        conv = Conversation.objects.create(
+            kind=Conversation.Kind.GROUP, created_by=user
+        )
+        ConversationMember.objects.create(conversation=conv, user=user)
+        posted, attachments_read = threading.Event(), threading.Event()
+        blob = {}
+
+        # The message and its attachment are written but not committed when
+        # the clear starts, and commit once it waits or has read attachments.
+        def post():
+            with transaction.atomic():
+                message = post_message(conv, user, "late")
+                attachment = MessageAttachment.objects.create(
+                    message=message,
+                    file=ContentFile(b"late", name="late.txt"),
+                    original_name="late.txt",
+                    size=4,
+                )
+                blob["name"] = attachment.file.name
+                posted.set()
+                hold(attachments_read)
+
+        def is_attachment_read(sql):
+            return sql.startswith("SELECT") and '"chat_messageattachment"' in sql
+
+        thread = in_thread(post)
+        self.assertTrue(posted.wait(5))
+
+        def wrapper(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            if not attachments_read.is_set() and is_attachment_read(sql):
+                attachments_read.set()
+                thread.join(10)
+            return result
+
+        with connection.execute_wrapper(wrapper):
+            clear_conversation(conv.pk)
+        thread.join(10)
+
+        self.assertFalse(MessageAttachment.objects.exists())
+        self.assertFalse(default_storage.exists(blob["name"]))
+
+
+@ON_POSTGRES
+@mock.patch.object(AgentGoal, "MAX_ACTIVE_PER_CONVERSATION", 1)
+class ActiveGoalCapRaceTests(TransactionTestCase):
+    def test_two_creates_cannot_both_pass_the_cap(self):
+        user = User.objects.create_user(username="owner", password="pw")
+        bot = User.objects.create_user(username="goalbot", password="pw")
+        BotProfile.objects.create(user=bot, created_by=user)
+        conv = Conversation.objects.create(kind=Conversation.Kind.DM, created_by=user)
+        for member in (user, bot):
+            ConversationMember.objects.create(conversation=conv, user=member)
+        url = f"/api/v1/chat/conversations/{conv.uuid}/goals"
+        second_done = threading.Event()
+        answers = []
+
+        def is_count(sql):
+            return "COUNT(" in sql and '"ai_agentgoal"' in sql
+
+        wrapper = pause_after(is_count, second_done)
+
+        def create():
+            client = APIClient()
+            client.force_authenticate(user)
+            return client.post(url, {"goal": "Track it"}, format="json").status_code
+
+        def first():
+            with connection.execute_wrapper(wrapper):
+                answers.append(create())
+
+        thread = in_thread(first)
+        self.assertTrue(wrapper.paused.wait(5))
+        answers.append(create())
+        second_done.set()
+        thread.join(10)
+
+        self.assertEqual(sorted(answers), [201, 409])
+        self.assertEqual(
+            AgentGoal.objects.filter(
+                conversation=conv, status=AgentGoal.Status.ACTIVE
+            ).count(),
+            1,
+        )
+
+
+@ON_POSTGRES
+@mock.patch("workspace.chat.services.notifications.notify_sse")
+class TombstoneRaceTests(TransactionTestCase):
+    """A reaction or a pin checked on a live message, its message deleted
+    before the row lands."""
+
+    def setUp(self):
+        self.author = User.objects.create_user(username="author", password="pw")
+        self.reader = User.objects.create_user(username="reader", password="pw")
+        conv = Conversation.objects.create(
+            kind=Conversation.Kind.GROUP, created_by=self.author
+        )
+        for user in (self.author, self.reader):
+            ConversationMember.objects.create(conversation=conv, user=user)
+        self.message = Message.objects.create(
+            conversation=conv, author=self.author, body="soon gone"
+        )
+
+    def _race(self, hang_off):
+        delete_done = threading.Event()
+
+        def is_check(sql):
+            return sql.startswith("SELECT") and (
+                '"chat_message"' in sql
+                or '"chat_reaction"' in sql
+                or '"chat_pinnedmessage"' in sql
+            )
+
+        wrapper = pause_after(is_check, delete_done)
+
+        def first():
+            loaded = Message.objects.get(pk=self.message.pk)
+            with connection.execute_wrapper(wrapper):
+                hang_off(loaded)
+
+        message = Message.objects.get(pk=self.message.pk)
+        thread = in_thread(first)
+        self.assertTrue(wrapper.paused.wait(5))
+        soft_delete_message(message)
+        delete_done.set()
+        thread.join(10)
+
+    def test_a_reaction_never_lands_on_a_tombstone(self, _sse):
+        self._race(lambda message: set_reaction(message, self.reader, "👍"))
+        self.assertFalse(Reaction.objects.filter(message=self.message).exists())
+
+    def test_a_pin_never_lands_on_a_tombstone(self, _sse):
+        self._race(lambda message: pin_message(message, self.reader))
+        self.assertFalse(PinnedMessage.objects.filter(message=self.message).exists())

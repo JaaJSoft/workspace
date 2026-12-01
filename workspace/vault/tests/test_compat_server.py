@@ -215,14 +215,12 @@ class _ServerReplay:
             stored_entries = {
                 str(e.uuid): e for e in VaultEntry.objects.filter(vault=stored_vault)
             }
-            live_resp = client.get(
-                "/api/v1/vault/entries", {"vault": vault_uuid, "trashed": "false"}
-            )
-            trashed_resp = client.get(
-                "/api/v1/vault/entries", {"vault": vault_uuid, "trashed": "true"}
-            )
-            self.assertEqual(live_resp.status_code, 200)
-            self.assertEqual(trashed_resp.status_code, 200)
+            page = {"vault": vault_uuid, "limit": 1000}
+            live_resp = client.get("/api/v1/vault/entries", page)
+            trashed_resp = client.get("/api/v1/vault/entries/trash", page)
+            for listing in (live_resp, trashed_resp):
+                self.assertEqual(listing.status_code, 200)
+                self.assertEqual(listing["X-Has-More"], "false")
             served_entries = {row["uuid"]: row for row in live_resp.json()}
             for row in trashed_resp.json():
                 self.assertNotIn(row["uuid"], served_entries)
@@ -245,11 +243,7 @@ class _ServerReplay:
                 stored_fields = {
                     f.field_id: f.encrypted_value for f in stored_entry.fields.all()
                 }
-                served_fields = {
-                    row["field_id"]: row["encrypted_value"]
-                    for row in served_entry["entry_fields"]
-                }
-                self.assertEqual(served_fields, stored_fields)
+                self.assertEqual(served_entry["fields"], stored_fields)
                 reconciled_fields += len(stored_fields)
 
         self.assertEqual(reconciled_vaults, len(stored_vaults))

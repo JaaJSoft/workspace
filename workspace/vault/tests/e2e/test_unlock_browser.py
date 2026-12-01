@@ -162,7 +162,7 @@ class UnlockWalkTests(PlaywrightTestCase):
         self.page.wait_for_selector("inline-alert[type=error]", timeout=30000)
         # The envelope is fetched; nothing else is, and no vault is listed.
         self.assertTrue(
-            [url for url in requests if "/account/envelope" in url],
+            [url for url in requests if url.endswith("/api/v1/vault/account")],
             "the envelope is the one request a failed unlock does make",
         )
         self.assertEqual([url for url in requests if "/api/v1/vault/vaults" in url], [])

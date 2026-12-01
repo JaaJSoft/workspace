@@ -106,11 +106,10 @@ async () => {
     // a trashed row still carries a metadata_sig that must still verify.
     const rows = [
       ...(await A.listEntries(vault.uuid)),
-      ...(await A.listEntries(vault.uuid, { trashed: true })),
+      ...(await A.listTrash(vault.uuid)),
     ];
     for (const entry of rows) {
-      const fields = {};
-      for (const row of entry.entry_fields) fields[row.field_id] = row.encrypted_value;
+      const fields = entry.fields;
       const entryPayload = V.entryMetadataPayload({
         entry_uuid: entry.uuid,
         vault_uuid: entry.vault,
@@ -184,18 +183,16 @@ class _CorpusBrowserReplay:
 
         def answer_empty(route):
             self.migration_listings.append(route.request.url)
-            route.fulfill(
-                status=200, content_type="application/json", body='{"vaults": []}'
-            )
+            route.fulfill(status=200, content_type="application/json", body="[]")
 
-        self.page.route("**/api/v1/vault/migration", answer_empty)
+        self.page.route("**/api/v1/vault/migrations", answer_empty)
         # The corpus envelope is format 1, so the unlock also re-wraps it -
         # a write to the very account being replayed. The envelope writes are
         # answered as the server answers them and never reach it.
         self.envelope_before = _envelope(self.user)
         self.page.route(
             "**/api/v1/vault/account/rotate",
-            lambda route: route.fulfill(status=200, body=""),
+            lambda route: route.fulfill(status=204, body=""),
         )
         self.page.route(
             "**/api/v1/vault/account/confirm",

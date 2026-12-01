@@ -1,5 +1,6 @@
 import base64
 import logging
+import uuid
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -16,8 +17,7 @@ from workspace.vault.tests.reference.encoding import to_base64url
 
 User = get_user_model()
 
-INIT_URL = "/api/v1/vault/account/init"
-ENVELOPE_URL = "/api/v1/vault/account/envelope"
+ACCOUNT_URL = "/api/v1/vault/account"
 FINALIZE_URL = "/api/v1/vault/account/finalize"
 ROTATE_URL = "/api/v1/vault/account/rotate"
 
@@ -45,7 +45,7 @@ def build_identity_payload(account_uuid):
     }
 
 
-class AccountInitTests(TestCase):
+class AccountStartTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="owner", password="pw")
         self.client.force_login(self.user)
@@ -54,7 +54,7 @@ class AccountInitTests(TestCase):
         cache.clear()
 
     def _post(self):
-        return self.client.post(INIT_URL, data={}, content_type="application/json")
+        return self.client.post(ACCOUNT_URL, data={}, content_type="application/json")
 
     def test_creates_a_pending_identity_and_returns_the_salt(self):
         response = self._post()
@@ -62,6 +62,47 @@ class AccountInitTests(TestCase):
         identity = AccountIdentity.objects.get(user=self.user)
         self.assertEqual(identity.state, AccountIdentity.State.PENDING)
         self.assertEqual(response.json()["kdf_salt"], identity.kdf_salt)
+        self.assertEqual(response.json()["state"], "pending")
+
+    def test_answers_the_account_as_a_read_returns_it(self):
+        created = self._post()
+        read = self.client.get(ACCOUNT_URL)
+        self.assertEqual(read.status_code, 200)
+        self.assertEqual(created.json(), read.json())
+
+    def test_a_pending_account_carries_no_key(self):
+        body = self._post().json()
+        for key in (
+            "kex_public",
+            "sig_public",
+            "wrapped_kex_priv",
+            "wrapped_sig_priv",
+            "sig_over_kex_pub",
+        ):
+            self.assertEqual(body[key], "", key)
+        self.assertIsNone(body["previous_wrapped_kex_priv"])
+        self.assertIsNone(body["previous_wrapped_sig_priv"])
+
+    def test_takes_no_body(self):
+        response = self.client.post(ACCOUNT_URL)
+        self.assertEqual(response.status_code, 201)
+
+    def test_a_body_chooses_nothing(self):
+        """The salt and the state are the server's: a body naming them is
+        not read."""
+        response = self.client.post(
+            ACCOUNT_URL,
+            data={"kdf_salt": "CHOSEN", "state": "active", "uuid": str(uuid.uuid4())},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        identity = AccountIdentity.objects.get(user=self.user)
+        self.assertNotEqual(identity.kdf_salt, "CHOSEN")
+        self.assertEqual(identity.state, AccountIdentity.State.PENDING)
+
+    def test_is_never_cached(self):
+        self.assertEqual(self._post()["Cache-Control"], "no-store")
+        self.assertEqual(self._post()["Cache-Control"], "no-store")
 
     def test_returns_the_identity_uuid_as_the_account_identifier(self):
         """Every associated data string the browser builds is bound to this
@@ -69,7 +110,7 @@ class AccountInitTests(TestCase):
         primary key is an integer another account could inherit."""
         response = self._post()
         identity = AccountIdentity.objects.get(user=self.user)
-        self.assertEqual(response.json()["account_uuid"], str(identity.uuid))
+        self.assertEqual(response.json()["uuid"], str(identity.uuid))
 
     def test_the_salt_is_thirty_two_bytes_of_base64url(self):
         self._post()
@@ -91,8 +132,8 @@ class AccountInitTests(TestCase):
         first = self._post()
         second = self._post()
         self.assertEqual(second.status_code, 200)
-        self.assertEqual(second.json()["kdf_salt"], first.json()["kdf_salt"])
-        self.assertEqual(second.json()["account_uuid"], first.json()["account_uuid"])
+        self.assertEqual(second.json(), first.json())
+        self.assertEqual(second.json()["state"], "pending")
         self.assertEqual(AccountIdentity.objects.filter(user=self.user).count(), 1)
 
     def test_refuses_once_the_identity_is_active(self):
@@ -104,8 +145,21 @@ class AccountInitTests(TestCase):
         )
         response = self._post()
         self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
         identity.refresh_from_db()
         self.assertEqual(identity.kdf_salt, "original")
+
+    def test_a_refusal_answers_none_of_the_account(self):
+        """Only the read answers the sealed keys of an account that has some."""
+        AccountIdentity.objects.create(
+            user=self.user,
+            kdf_salt="original",
+            wrapped_kex_priv="WKEX",
+            state=AccountIdentity.State.ACTIVE,
+        )
+        page = self._post().content.decode()
+        self.assertNotIn("WKEX", page)
+        self.assertNotIn("original", page)
 
     def test_survives_a_concurrent_first_call(self):
         """`user` is a OneToOneField, so two calls that both find no identity
@@ -149,7 +203,7 @@ class AccountInitTests(TestCase):
         self.assertFalse(AccountIdentity.objects.exists())
 
 
-class AccountEnvelopeTests(TestCase):
+class AccountReadTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="owner", password="pw")
         self.other = User.objects.create_user(username="other", password="pw")
@@ -173,7 +227,7 @@ class AccountEnvelopeTests(TestCase):
 
     def test_returns_an_empty_previous_envelope_as_nulls(self):
         self._identity(self.user)
-        body = self.client.get(ENVELOPE_URL).json()
+        body = self.client.get(ACCOUNT_URL).json()
         for key in (
             "previous_kdf_algo",
             "previous_kdf_params",
@@ -191,13 +245,13 @@ class AccountEnvelopeTests(TestCase):
             previous_wrapped_kex_priv="PREV-KEX",
             previous_wrapped_sig_priv="PREV-SIG",
         )
-        body = self.client.get(ENVELOPE_URL).json()
+        body = self.client.get(ACCOUNT_URL).json()
         self.assertEqual(body["previous_wrapped_kex_priv"], "PREV-KEX")
         self.assertEqual(body["previous_wrapped_sig_priv"], "PREV-SIG")
 
     def test_returns_the_callers_envelope(self):
         identity = self._identity(self.user)
-        response = self.client.get(ENVELOPE_URL)
+        response = self.client.get(ACCOUNT_URL)
         self.assertEqual(response.status_code, 200)
         body = response.json()
         self.assertEqual(body["wrapped_kex_priv"], "WKEX")
@@ -206,21 +260,57 @@ class AccountEnvelopeTests(TestCase):
 
     def test_is_never_cached(self):
         self._identity(self.user)
-        self.assertEqual(self.client.get(ENVELOPE_URL)["Cache-Control"], "no-store")
+        self.assertEqual(self.client.get(ACCOUNT_URL)["Cache-Control"], "no-store")
 
-    def test_answers_404_when_no_identity_exists(self):
-        self.assertEqual(self.client.get(ENVELOPE_URL).status_code, 404)
+    def test_answers_the_fifteen_keys_of_an_account(self):
+        self._identity(self.user)
+        self.assertEqual(
+            set(self.client.get(ACCOUNT_URL).json()),
+            {
+                "uuid",
+                "kdf_algo",
+                "kdf_params",
+                "kdf_salt",
+                "kex_public",
+                "sig_public",
+                "wrapped_kex_priv",
+                "wrapped_sig_priv",
+                "sig_over_kex_pub",
+                "previous_kdf_algo",
+                "previous_kdf_params",
+                "previous_wrapped_kex_priv",
+                "previous_wrapped_sig_priv",
+                "state",
+                "updated_at",
+            },
+        )
+
+    def test_an_instant_is_utc_with_a_z(self):
+        self._identity(self.user)
+        self.assertTrue(self.client.get(ACCOUNT_URL).json()["updated_at"].endswith("Z"))
+
+    def test_answers_404_with_a_body_when_no_identity_exists(self):
+        response = self.client.get(ACCOUNT_URL)
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(list(response.json()), ["detail"])
 
     def test_never_returns_another_users_envelope(self):
+        """Somebody else's account answers exactly like none at all."""
+        nobody = self.client.get(ACCOUNT_URL)
         self._identity(self.other)
-        self.assertEqual(self.client.get(ENVELOPE_URL).status_code, 404)
+        somebody = self.client.get(ACCOUNT_URL)
+        self.assertEqual(somebody.status_code, 404)
+        self.assertEqual(
+            (somebody.status_code, somebody.content),
+            (nobody.status_code, nobody.content),
+        )
 
     def test_ignores_an_unknown_or_malformed_query_parameter(self):
         """These endpoints route on request.user alone, so a stray parameter
         is ignored rather than parsed - and never a 500. The posture PR 6
         inherits, when vault UUIDs start appearing in query strings."""
         self._identity(self.user)
-        response = self.client.get(ENVELOPE_URL + "?user=not-a-uuid&page=%00")
+        response = self.client.get(ACCOUNT_URL + "?user=not-a-uuid&page=%00")
         self.assertEqual(response.status_code, 200)
 
     @override_settings(DEBUG=True)
@@ -232,10 +322,10 @@ class AccountEnvelopeTests(TestCase):
         self._identity(self.user)
         self.client.raise_request_exception = False
         with patch(
-            "workspace.vault.views.account.AccountEnvelopeSerializer",
+            "workspace.vault.views.account.AccountSerializer",
             side_effect=RuntimeError("boom"),
         ):
-            response = self.client.get(ENVELOPE_URL)
+            response = self.client.get(ACCOUNT_URL)
 
         self.assertEqual(response.status_code, 500)
         self.assertNotIn("WKEX", response.content.decode())
@@ -248,10 +338,10 @@ class AccountEnvelopeTests(TestCase):
         self._identity(self.user)
         self.client.raise_request_exception = False
         with patch(
-            "rest_framework.fields.DateTimeField.to_representation",
+            "workspace.common.serializers.InstantField.to_representation",
             side_effect=RuntimeError("boom"),
         ):
-            response = self.client.get(ENVELOPE_URL)
+            response = self.client.get(ACCOUNT_URL)
 
         self.assertEqual(response.status_code, 500)
         self.assertNotIn("WKEX", response.content.decode())
@@ -259,7 +349,7 @@ class AccountEnvelopeTests(TestCase):
     def test_requires_authentication(self):
         self._identity(self.user)
         self.client.logout()
-        self.assertIn(self.client.get(ENVELOPE_URL).status_code, (401, 403))
+        self.assertIn(self.client.get(ACCOUNT_URL).status_code, (401, 403))
 
 
 class AccountFinalizeTests(TestCase):
@@ -281,13 +371,20 @@ class AccountFinalizeTests(TestCase):
 
     def test_activates_the_identity(self):
         response = self._post()
-        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.status_code, 204)
         self.identity.refresh_from_db()
         self.assertEqual(self.identity.state, AccountIdentity.State.ACTIVE)
         self.assertEqual(self.identity.kex_public, self.payload["kex_public"])
         self.assertEqual(
             self.identity.wrapped_sig_priv, self.payload["wrapped_sig_priv"]
         )
+
+    def test_answers_nothing(self):
+        """An action is never a second way to read the sealed keys."""
+        response = self._post()
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.content, b"")
+        self.assertEqual(response["Cache-Control"], "no-store")
 
     def test_keeps_the_same_row_and_the_same_salt(self):
         original_pk = self.identity.pk
@@ -301,6 +398,7 @@ class AccountFinalizeTests(TestCase):
         payload = build_identity_payload("0192f3a4-9999-7d8e-9f01-23456789abcd")
         response = self._post(payload)
         self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["sig_over_kex_pub"])
         self.identity.refresh_from_db()
         self.assertEqual(self.identity.state, AccountIdentity.State.PENDING)
         self.assertEqual(self.identity.kex_public, "")
@@ -310,12 +408,20 @@ class AccountFinalizeTests(TestCase):
         payload["sig_over_kex_pub"] = build_identity_payload(str(self.identity.uuid))[
             "sig_over_kex_pub"
         ]
-        self.assertEqual(self._post(payload).status_code, 400)
+        response = self._post(payload)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["sig_over_kex_pub"])
+        self.identity.refresh_from_db()
+        self.assertEqual(self.identity.state, AccountIdentity.State.PENDING)
 
     def test_refuses_an_unsigned_payload(self):
         payload = dict(self.payload)
         payload["sig_over_kex_pub"] = ""
-        self.assertEqual(self._post(payload).status_code, 400)
+        response = self._post(payload)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["sig_over_kex_pub"])
+        self.identity.refresh_from_db()
+        self.assertEqual(self.identity.state, AccountIdentity.State.PENDING)
 
     def test_refuses_a_sig_public_labelled_as_a_kex_key(self):
         payload = dict(self.payload)
@@ -332,6 +438,7 @@ class AccountFinalizeTests(TestCase):
         self._post()
         response = self._post(build_identity_payload(str(self.identity.uuid)))
         self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
         self.identity.refresh_from_db()
         self.assertEqual(self.identity.kex_public, self.payload["kex_public"])
 
@@ -359,9 +466,12 @@ class AccountFinalizeTests(TestCase):
         self.assertEqual(self.identity.kex_public, winner["kex_public"])
         self.assertEqual(self.identity.wrapped_kex_priv, winner["wrapped_kex_priv"])
 
-    def test_answers_404_without_an_init(self):
+    def test_answers_404_without_an_account(self):
         AccountIdentity.objects.all().delete()
-        self.assertEqual(self._post().status_code, 404)
+        response = self._post()
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertFalse(AccountIdentity.objects.exists())
 
     def test_requires_authentication(self):
         self.client.logout()
@@ -468,7 +578,7 @@ class AccountRotateTests(TestCase):
     def test_a_proven_envelope_becomes_the_previous_one(self):
         old_kex = self.identity.wrapped_kex_priv
         old_sig = self.identity.wrapped_sig_priv
-        self.assertEqual(self._post().status_code, 200)
+        self.assertEqual(self._post().status_code, 204)
         self.identity.refresh_from_db()
         self.assertEqual(self.identity.wrapped_kex_priv, self.body["wrapped_kex_priv"])
         self.assertEqual(self.identity.wrapped_sig_priv, self.body["wrapped_sig_priv"])
@@ -502,16 +612,18 @@ class AccountRotateTests(TestCase):
         """The previous slot holds the last envelope an unlock opened. A second
         rotation before any unlock replaces the unproven current one only."""
         original = self._age_the_envelope()
-        self.assertEqual(self._post(self._body("first")).status_code, 200)
+        self.assertEqual(self._post(self._body("first")).status_code, 204)
         second = self._body("second")
-        self.assertEqual(self._post(second).status_code, 200)
+        self.assertEqual(self._post(second).status_code, 204)
         self._assert_previous_is(original)
         self.assertEqual(self.identity.wrapped_kex_priv, second["wrapped_kex_priv"])
 
     def test_a_stale_expected_envelope_is_409_and_writes_nothing(self):
         before = AccountIdentity.objects.filter(pk=self.identity.pk).values().get()
         body = self._body("late", expected=sealed_envelope("someone-else"))
-        self.assertEqual(self._post(body).status_code, 409)
+        response = self._post(body)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
         self.assertEqual(
             AccountIdentity.objects.filter(pk=self.identity.pk).values().get(), before
         )
@@ -520,7 +632,7 @@ class AccountRotateTests(TestCase):
         original = self._age_the_envelope()
         first = self._body("tab-a")
         second = self._body("tab-b", expected=first["expected_wrapped_kex_priv"])
-        self.assertEqual(self._post(first).status_code, 200)
+        self.assertEqual(self._post(first).status_code, 204)
         self.assertEqual(self._post(second).status_code, 409)
         self._assert_previous_is(original)
         self.assertEqual(self.identity.wrapped_kex_priv, first["wrapped_kex_priv"])
@@ -559,13 +671,19 @@ class AccountRotateTests(TestCase):
 
     def test_updates_the_row_in_place_rather_than_recreating_it(self):
         original_uuid = self.identity.uuid
-        self.assertEqual(self._post().status_code, 200)
+        self.assertEqual(self._post().status_code, 204)
         identities = AccountIdentity.objects.filter(user=self.user)
         self.assertEqual(identities.count(), 1)
         self.assertEqual(identities.get().uuid, original_uuid)
 
+    def test_answers_nothing(self):
+        """Neither the envelope written nor the one it replaced."""
+        response = self._post()
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.content, b"")
+
     def test_keeps_every_key_wrap(self):
-        self.assertEqual(self._post().status_code, 200)
+        self.assertEqual(self._post().status_code, 204)
         self.wrap.refresh_from_db()
         self.assertEqual(self.wrap.wrapped_key, "WRAPPED")
 
@@ -580,7 +698,7 @@ class AccountRotateTests(TestCase):
                 "state": "pending",
             }
         )
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 204)
         self.identity.refresh_from_db()
         self.assertEqual(self.identity.kex_public, "KEX")
         self.assertEqual(self.identity.sig_public, "SIG")
@@ -593,24 +711,32 @@ class AccountRotateTests(TestCase):
         del body["expected_wrapped_kex_priv"]
         self.assertEqual(self._post(body).status_code, 400)
 
-    def test_answers_404_when_the_identity_is_still_pending(self):
+    def test_answers_409_when_the_identity_is_still_pending(self):
         AccountIdentity.objects.filter(user=self.user).update(
             state=AccountIdentity.State.PENDING
         )
-        self.assertEqual(self._post().status_code, 404)
+        before = AccountIdentity.objects.filter(pk=self.identity.pk).values().get()
+        response = self._post()
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertEqual(
+            AccountIdentity.objects.filter(pk=self.identity.pk).values().get(), before
+        )
 
     def test_answers_404_without_an_identity(self):
         VaultKeyWrap.objects.all().delete()
         Vault.objects.all().delete()
         AccountIdentity.objects.all().delete()
-        self.assertEqual(self._post().status_code, 404)
+        response = self._post()
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(list(response.json()), ["detail"])
 
-    def test_answers_404_before_validating_the_body(self):
+    def test_refuses_a_pending_account_before_validating_the_body(self):
         AccountIdentity.objects.filter(user=self.user).update(
             state=AccountIdentity.State.PENDING
         )
         self.assertEqual(
-            self._post({**self.body, "kdf_algo": "scrypt"}).status_code, 404
+            self._post({**self.body, "kdf_algo": "scrypt"}).status_code, 409
         )
 
     def test_never_touches_another_users_identity(self):
@@ -666,7 +792,9 @@ class AccountConfirmTests(TestCase):
         )
 
     def test_clears_the_previous_envelope_once_the_current_one_opened(self):
-        self.assertEqual(self._post(self.identity.wrapped_kex_priv).status_code, 204)
+        response = self._post(self.identity.wrapped_kex_priv)
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.content, b"")
         self.identity.refresh_from_db()
         self.assertIsNone(self.identity.previous_kdf_algo)
         self.assertIsNone(self.identity.previous_kdf_params)
@@ -675,9 +803,9 @@ class AccountConfirmTests(TestCase):
         self.assertEqual(self.identity.wrapped_kex_priv, sealed_envelope("new-kex"))
 
     def test_keeps_it_when_the_current_one_moved_since(self):
-        self.assertEqual(
-            self._post(sealed_envelope("what-another-tab-opened")).status_code, 204
-        )
+        response = self._post(sealed_envelope("what-another-tab-opened"))
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.content, b"")
         self.identity.refresh_from_db()
         self.assertEqual(
             self.identity.previous_wrapped_kex_priv, sealed_envelope("old-kex", 1)
@@ -687,11 +815,30 @@ class AccountConfirmTests(TestCase):
         self._post(self.identity.wrapped_kex_priv)
         self.assertEqual(self._post(self.identity.wrapped_kex_priv).status_code, 204)
 
-    def test_answers_404_without_an_active_identity(self):
+    def test_answers_409_while_the_identity_is_pending(self):
         AccountIdentity.objects.filter(pk=self.identity.pk).update(
             state=AccountIdentity.State.PENDING
         )
-        self.assertEqual(self._post(self.identity.wrapped_kex_priv).status_code, 404)
+        response = self._post(self.identity.wrapped_kex_priv)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.identity.refresh_from_db()
+        self.assertIsNotNone(self.identity.previous_wrapped_kex_priv)
+
+    def test_answers_404_without_an_identity(self):
+        AccountIdentity.objects.all().delete()
+        response = self._post(sealed_envelope("new-kex"))
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(list(response.json()), ["detail"])
+
+    def test_refuses_a_body_without_the_envelope_opened(self):
+        response = self.client.post(
+            CONFIRM_URL, data={}, content_type="application/json"
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["wrapped_kex_priv"])
+        self.identity.refresh_from_db()
+        self.assertIsNotNone(self.identity.previous_wrapped_kex_priv)
 
     def test_never_touches_another_users_identity(self):
         other = User.objects.create_user(username="other", password="pw")

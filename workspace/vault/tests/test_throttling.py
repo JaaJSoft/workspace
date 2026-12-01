@@ -21,11 +21,12 @@ from rest_framework.test import APIRequestFactory
 from rest_framework.throttling import SimpleRateThrottle
 
 from workspace.vault import throttling
+from workspace.vault.models import AccountIdentity
 from workspace.vault.throttling import IpRateThrottle
 
 User = get_user_model()
 
-ENVELOPE_URL = "/api/v1/vault/account/envelope"
+ACCOUNT_URL = "/api/v1/vault/account"
 
 
 def with_rates(**rates):
@@ -44,14 +45,14 @@ class IpRateThrottleTests(TestCase):
         factory = APIRequestFactory()
         keys = []
         for username in ("probe-one", "probe-two"):
-            request = factory.get(ENVELOPE_URL, REMOTE_ADDR="10.0.0.9")
+            request = factory.get(ACCOUNT_URL, REMOTE_ADDR="10.0.0.9")
             request.user = User.objects.create_user(username=username, password="pw")
             keys.append(_Probe().get_cache_key(request, None))
 
         self.assertIn("10.0.0.9", keys[0])
         self.assertEqual(keys[0], keys[1])
 
-        elsewhere = factory.get(ENVELOPE_URL, REMOTE_ADDR="10.0.0.10")
+        elsewhere = factory.get(ACCOUNT_URL, REMOTE_ADDR="10.0.0.10")
         elsewhere.user = User.objects.get(username="probe-one")
         self.assertNotEqual(keys[0], _Probe().get_cache_key(elsewhere, None))
 
@@ -64,7 +65,7 @@ class IpRateThrottleTests(TestCase):
             scope = "vault.account.envelope.ip"
 
         request = APIRequestFactory().get(
-            ENVELOPE_URL, REMOTE_ADDR="10.0.0.9", HTTP_X_FORWARDED_FOR="203.0.113.7"
+            ACCOUNT_URL, REMOTE_ADDR="10.0.0.9", HTTP_X_FORWARDED_FOR="203.0.113.7"
         )
         request.user = User.objects.create_user(username="proxied", password="pw")
 
@@ -82,9 +83,9 @@ class IpRateThrottleTests(TestCase):
 
         with with_rates(**{"vault.account.envelope.ip": "1/hour"}):
             self.client.force_login(alice)
-            first = self.client.get(ENVELOPE_URL)
+            first = self.client.get(ACCOUNT_URL)
             self.client.force_login(bob)
-            second = self.client.get(ENVELOPE_URL)
+            second = self.client.get(ACCOUNT_URL)
 
         self.assertNotEqual(first.status_code, 429)
         self.assertEqual(second.status_code, 429)
@@ -100,8 +101,8 @@ class IpRateThrottleTests(TestCase):
         self.client.force_login(alice)
 
         with with_rates(**{"vault.account.envelope.ip": "1/hour"}):
-            first = self.client.get(ENVELOPE_URL, HTTP_X_FORWARDED_FOR="203.0.113.1")
-            second = self.client.get(ENVELOPE_URL, HTTP_X_FORWARDED_FOR="203.0.113.2")
+            first = self.client.get(ACCOUNT_URL, HTTP_X_FORWARDED_FOR="203.0.113.1")
+            second = self.client.get(ACCOUNT_URL, HTTP_X_FORWARDED_FOR="203.0.113.2")
 
         self.assertNotEqual(first.status_code, 429)
         self.assertEqual(second.status_code, 429)
@@ -113,11 +114,81 @@ class IpRateThrottleTests(TestCase):
         self.client.force_login(alice)
 
         with with_rates(**{"vault.account.envelope.user": "1/hour"}):
-            first = self.client.get(ENVELOPE_URL, REMOTE_ADDR="10.0.0.9")
-            second = self.client.get(ENVELOPE_URL, REMOTE_ADDR="10.0.0.10")
+            first = self.client.get(ACCOUNT_URL, REMOTE_ADDR="10.0.0.9")
+            second = self.client.get(ACCOUNT_URL, REMOTE_ADDR="10.0.0.10")
 
         self.assertNotEqual(first.status_code, 429)
         self.assertEqual(second.status_code, 429)
+
+
+class AccountThrottleTests(TestCase):
+    """The read answers the sealed keys and the start creates a row: one
+    path, two budgets, chosen by the method."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="alice", password="pw")
+        self.client.force_login(self.user)
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_the_read_is_held_by_each_of_its_three_limits(self):
+        for scope in (
+            "vault.account.envelope.burst",
+            "vault.account.envelope.user",
+            "vault.account.envelope.ip",
+        ):
+            with self.subTest(scope=scope), with_rates(**{scope: "1/hour"}):
+                cache.clear()
+                first = self.client.get(ACCOUNT_URL)
+                second = self.client.get(ACCOUNT_URL)
+                self.assertNotEqual(first.status_code, 429)
+                self.assertEqual(second.status_code, 429)
+                self.assertEqual(list(second.json()), ["detail"])
+                self.assertIn("Retry-After", second)
+
+    def test_the_start_is_held_by_each_of_its_two_limits(self):
+        for scope in ("vault.account.init.ip", "vault.account.init.user"):
+            with self.subTest(scope=scope), with_rates(**{scope: "1/hour"}):
+                cache.clear()
+                first = self.client.post(ACCOUNT_URL)
+                second = self.client.post(ACCOUNT_URL)
+                self.assertNotEqual(first.status_code, 429)
+                self.assertEqual(second.status_code, 429)
+                self.assertEqual(list(second.json()), ["detail"])
+
+    def test_the_start_does_not_draw_on_the_budget_of_the_read(self):
+        rates = {
+            "vault.account.envelope.burst": "1/hour",
+            "vault.account.envelope.user": "1/hour",
+            "vault.account.envelope.ip": "1/hour",
+        }
+        with with_rates(**rates):
+            self.assertEqual(self.client.post(ACCOUNT_URL).status_code, 201)
+            self.assertEqual(self.client.post(ACCOUNT_URL).status_code, 200)
+            self.assertEqual(self.client.get(ACCOUNT_URL).status_code, 200)
+            self.assertEqual(self.client.get(ACCOUNT_URL).status_code, 429)
+
+    def test_the_read_does_not_draw_on_the_budget_of_the_start(self):
+        rates = {"vault.account.init.ip": "1/hour", "vault.account.init.user": "1/hour"}
+        with with_rates(**rates):
+            self.assertEqual(self.client.get(ACCOUNT_URL).status_code, 404)
+            self.assertEqual(self.client.get(ACCOUNT_URL).status_code, 404)
+            self.assertEqual(self.client.post(ACCOUNT_URL).status_code, 201)
+            self.assertEqual(self.client.post(ACCOUNT_URL).status_code, 429)
+
+    def test_a_throttled_read_answers_none_of_the_account(self):
+        AccountIdentity.objects.create(
+            user=self.user,
+            kdf_salt="SALT",
+            wrapped_kex_priv="WKEX",
+            state=AccountIdentity.State.ACTIVE,
+        )
+        with with_rates(**{"vault.account.envelope.burst": "1/hour"}):
+            self.assertIn("WKEX", self.client.get(ACCOUNT_URL).content.decode())
+            refused = self.client.get(ACCOUNT_URL)
+        self.assertEqual(refused.status_code, 429)
+        self.assertNotIn("WKEX", refused.content.decode())
 
 
 class ScopeTests(TestCase):

@@ -374,7 +374,7 @@ An invalid value answers 400 naming the parameter: a bad integer, UUID, date, en
 **JSON**
 
 - The identifier is `uuid`; `id` is the integer of a user or a group.
-- A relation is a small object on read (identifier plus what displaying it takes: name, color, avatar) and its identifier on write, under the same field name.
+- A relation is a small object on read (identifier plus what displaying it takes: name, color, avatar) and its identifier on write, under the same field name. The vault is the one exception: a vault, a folder and a tag read as a bare uuid, because their names are ciphertext - the server has nothing to display - and the value goes as it is into the payload the browser signs.
 - A resource always carries the same keys: `null`, `[]` or `""` for an empty one, never a missing key.
 - A write names a field the way the read returns it. Booleans are `is_x` or `has_x`. One saying what the caller may do to the resource is `can_x` (`can_clear`, `can_manage`): it changes from one reader to the next, where `is_x` describes the resource itself.
 - An instant is UTC with `Z`. A calendar day (a due date, an all-day event) is a date alone.
@@ -384,7 +384,7 @@ An invalid value answers 400 naming the parameter: a bad integer, UUID, date, en
 **Errors**
 
 - `{"detail": "..."}` for the request as a whole, `{"<field>": ["..."]}` for validation: what DRF produces. Every error has a body, and `detail` is translated to the caller's language - a script relies on the status code.
-- 400: malformed or invalid. 404: absent or not visible to the caller. 403: visible, action refused. 409: valid, refused by the current state (a sprint already active, the last admin leaving). A value another row already holds is a validation error on its field, a 400. 410: the row existed and is gone for good, so the same request will never pass (a public link past its expiry, an undo asked for after its window closed). 423 and 412 stay with file locks and conditional writes. 429: the same costly work was asked for a moment ago (a second sorting of a mailbox within five minutes). 502: a server this one had to reach for the request failed or refused (the mail server would not rename the folder): nothing in the request is wrong, and the same request may pass later. 503: the server lacks what the request needs and nothing in the request can change that (no AI provider configured, no face grouping, no map). Never 422.
+- 400: malformed or invalid. 404: absent or not visible to the caller. 403: visible, action refused. 409: valid, refused by the current state (a sprint already active, the last admin leaving). A value another row already holds is a validation error on its field, a 400 - except an identifier the client minted (the uuid of a vault record, bound into its keys before the request exists), which answers 409: it is what a request sent again after a lost answer gets, and a script tells it apart by the status. 410: the row existed and is gone for good, so the same request will never pass (a public link past its expiry, an undo asked for after its window closed). 423 and 412 stay with file locks and conditional writes. 429: the same costly work was asked for a moment ago (a second sorting of a mailbox within five minutes). 502: a server this one had to reach for the request failed or refused (the mail server would not rename the folder): nothing in the request is wrong, and the same request may pass later. 503: the server lacks what the request needs and nothing in the request can change that (no AI provider configured, no face grouping, no map). Never 422.
 - An identifier the API cannot resolve, unknown or out of the caller's reach, is refused in one readable sentence, the same for both: `UNREACHABLE` on a relation (`common/serializers.py`, bound on every primary key relation when `common` loads, so a `SummaryField` and a foreign key `ModelSerializer` builds both say it), `UNREACHABLE_ROW` naming each row of a batch (`unknown_rows`). A view or a `validate_*` that resolves an identifier itself raises `unreachable(field)` from the same module. Never build a refusal from DRF's `does_not_exist` text, which prints the raw uuid.
 
 **Binary content**
@@ -815,7 +815,15 @@ identity = active_identity(user)              # the user's finished AccountIdent
 
 `accessible_entries_q` does not filter `deleted_at` - the trash is a legitimate view, and the caller decides.
 
-`active_identity` excludes a pending `AccountIdentity`: `init` created the row but the browser never came back with the sealed private keys, so the account can seal nothing and open nothing yet.
+`active_identity` excludes a pending `AccountIdentity`: `POST /api/v1/vault/account` created the row but the browser never came back with the sealed private keys, so the account can seal nothing and open nothing yet. A write that needs one answers 409 (`require_identity` in `vault/views/context.py`).
+
+**A vault record is signed whole, and the server cannot sign.** A vault, a folder, a tag and an entry each carry `metadata_sig`, the browser's signature over their own attributes, so every change of a signed attribute arrives re-signed. That shapes the vault's writes:
+
+- A `PATCH` carries the fields that change and, always, `metadata_sig` over the record as it will be stored. The service lays the body over the stored columns, rebuilds the payload from them and verifies (`services/records.py::verify_signature`), then writes where the row still carries the signature it was read with (`store_signed`). A body signed over a record that changed since it was read fails verification, a 400 on `metadata_sig`, instead of overwriting the change.
+- Never verify bytes the client chose, and never store a column the payload was not rebuilt from.
+- Deleting a folder or a tag changes the entries that held it, so they travel re-signed with the deletion, in the batch (`POST /api/v1/vault/folders/batch`, `/tags/batch`, `data.entries`), and all of it lands in one transaction (`services/removals.py`). A plain `DELETE` only takes a folder or a tag no entry uses, and answers 409 otherwise.
+- The trash is outside the signature: trashing, restoring and destroying an entry are unsigned (`services/trash.py`).
+- The wording of a refusal is a literal chosen in `views/context.py` (`refusals()`), never an exception's text and never a value the caller chose.
 
 ### Authorization rules - where the helpers are not enough
 
@@ -1670,4 +1678,4 @@ On the wire the answer is not keyed by uuid alone, which is why pages go through
 
 Use a race-protection counter (see `_actionsFetchGen` in `workspace/notes/ui/static/notes/ui/js/notes.js`) when the fetched list feeds reactive state that depends on the current selection - rapid selection changes otherwise lead to stale results being applied.
 
-**Scope:** applies to the `files` module and every module whose UI manipulates files (notes, mail attachments, chat attachments, etc.). If a module manipulates another kind of entity with its own action registry (not files), follow the same principle against that module's equivalent endpoint - `POST /api/v1/projects/available-actions` for projects and tasks, `POST /api/v1/vault/actions` for vault entries. None of them answers 404 for a uuid out of reach: every uuid sent comes back with a key, and one the caller cannot reach comes back with an empty list, so a stale uuid does not cost the rest of the batch its answer.
+**Scope:** applies to the `files` module and every module whose UI manipulates files (notes, mail attachments, chat attachments, etc.). If a module manipulates another kind of entity with its own action registry (not files), follow the same principle against that module's equivalent endpoint - `POST /api/v1/projects/available-actions` for projects and tasks, `POST /api/v1/vault/entries/available-actions` for vault entries and `POST /api/v1/vault/vaults/available-actions` for vaults. None of them answers 404 for a uuid out of reach: every uuid sent comes back with a key, and one the caller cannot reach comes back with an empty list, so a stale uuid does not cost the rest of the batch its answer.

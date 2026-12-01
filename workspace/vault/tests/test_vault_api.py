@@ -1,10 +1,13 @@
-"""The vault collection endpoint.
+"""The vault collection and its members.
 
 Every test that needs a signature makes one: the account's Ed25519 key is
 generated in setUp and the payload is signed with the same builder the view
 verifies against, so a change to the signed key set fails here rather than in
 a browser.
 """
+
+import uuid
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.db import connection
@@ -13,6 +16,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+from workspace.vault.actions import VaultTargetActionRegistry
 from workspace.vault.models import (
     AccountIdentity,
     EntryType,
@@ -20,19 +24,46 @@ from workspace.vault.models import (
     VaultEntry,
     VaultKeyWrap,
 )
+from workspace.vault.services import vaults as vault_service
 from workspace.vault.services.metadata import vault_metadata_payload
 from workspace.vault.tests.factories import (
     HPKE_SUITE,
     make_account,
+    make_key_wrap,
     make_vault,
     sealed,
     sign,
+    vault_signature,
 )
 from workspace.vault.tests.reference.encoding import to_base64url
 
 User = get_user_model()
 
 VAULT_UUID = "0192f3a4-2222-7d8e-9f01-23456789abcd"
+LIST_URL = "/api/v1/vault/vaults"
+JSON = "application/json"
+
+VAULT_KEYS = {
+    "uuid",
+    "owner_account_uuid",
+    "encrypted_name",
+    "encrypted_description",
+    "icon",
+    "color",
+    "key_version",
+    "is_favorite",
+    "metadata_sig",
+    "wrapped_key",
+    "hpke_suite",
+    "entry_count",
+    "created_at",
+    "updated_at",
+}
+
+
+def stored(vault):
+    """Every column of *vault* as the database holds it now."""
+    return Vault.objects.filter(pk=vault.pk).values().get()
 
 
 class VaultCreateTests(TestCase):
@@ -41,10 +72,10 @@ class VaultCreateTests(TestCase):
         self.client.force_login(self.user)
         self.url = reverse("vault-list")
 
-    def _body(self, **overrides):
+    def _body(self, *, signer=None, identity=None, **overrides):
         fields = {
             "vault_uuid": VAULT_UUID,
-            "owner_account_uuid": str(self.identity.uuid),
+            "owner_account_uuid": str((identity or self.identity).uuid),
             "encrypted_name": sealed("sealed"),
             "encrypted_description": "",
             "icon": "lock",
@@ -53,7 +84,7 @@ class VaultCreateTests(TestCase):
             "is_favorite": False,
         }
         fields.update(overrides)
-        signature = sign(self.signer, vault_metadata_payload(**fields))
+        signature = sign(signer or self.signer, vault_metadata_payload(**fields))
         return {
             "uuid": fields["vault_uuid"],
             "encrypted_name": fields["encrypted_name"],
@@ -66,7 +97,7 @@ class VaultCreateTests(TestCase):
         }
 
     def test_a_signed_vault_is_created_with_its_key_wrap(self):
-        response = self.client.post(self.url, self._body(), "application/json")
+        response = self.client.post(self.url, self._body(), JSON)
         self.assertEqual(response.status_code, 201)
         vault = Vault.objects.get(uuid=VAULT_UUID)
         self.assertEqual(vault.owner, self.user)
@@ -77,20 +108,57 @@ class VaultCreateTests(TestCase):
 
     def test_the_response_carries_the_wrap_the_caller_needs_to_open_it(self):
         body = self._body()
-        response = self.client.post(self.url, body, "application/json")
+        response = self.client.post(self.url, body, JSON)
         self.assertEqual(response.json()["wrapped_key"], body["wrapped_key"])
+
+    def test_the_answer_is_the_vault_as_a_read_returns_it(self):
+        created = self.client.post(self.url, self._body(), JSON).json()
+        self.assertEqual(set(created), VAULT_KEYS)
+        self.assertEqual(created["entry_count"], 0)
+        self.assertEqual(created["owner_account_uuid"], str(self.identity.uuid))
+        self.assertEqual(created, self.client.get(f"{LIST_URL}/{VAULT_UUID}").json())
+
+    def test_an_instant_is_utc_with_a_z(self):
+        created = self.client.post(self.url, self._body(), JSON).json()
+        self.assertTrue(created["created_at"].endswith("Z"), created["created_at"])
+        self.assertTrue(created["updated_at"].endswith("Z"), created["updated_at"])
 
     def test_an_unsigned_vault_is_refused(self):
         body = self._body()
         body["metadata_sig"] = ""
-        response = self.client.post(self.url, body, "application/json")
+        response = self.client.post(self.url, body, JSON)
         self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["metadata_sig"])
+        self.assertFalse(Vault.objects.exists())
+
+    def test_a_vault_without_a_signature_is_refused(self):
+        body = self._body()
+        del body["metadata_sig"]
+        response = self.client.post(self.url, body, JSON)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["metadata_sig"])
         self.assertFalse(Vault.objects.exists())
 
     def test_a_signature_over_another_name_is_refused(self):
         body = self._body()
         body["encrypted_name"] = sealed("tampered")
-        response = self.client.post(self.url, body, "application/json")
+        response = self.client.post(self.url, body, JSON)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["metadata_sig"])
+        self.assertFalse(Vault.objects.exists())
+
+    def test_a_signature_by_another_account_is_refused(self):
+        _stranger, signer, identity = make_account("stranger")
+        response = self.client.post(
+            self.url, self._body(signer=signer, identity=identity), JSON
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["metadata_sig"])
+        self.assertFalse(Vault.objects.exists())
+
+    def test_a_vault_signed_as_a_favourite_is_refused(self):
+        """is_favorite is the server's at creation and inside the signature."""
+        response = self.client.post(self.url, self._body(is_favorite=True), JSON)
         self.assertEqual(response.status_code, 400)
         self.assertFalse(Vault.objects.exists())
 
@@ -99,47 +167,80 @@ class VaultCreateTests(TestCase):
         is one nobody can open and nobody can delete from the interface."""
         body = self._body()
         body["icon"] = "star"
-        self.client.post(self.url, body, "application/json")
+        self.client.post(self.url, body, JSON)
         self.assertFalse(Vault.objects.exists())
         self.assertFalse(VaultKeyWrap.objects.exists())
 
     def test_a_second_vault_on_the_same_uuid_is_refused(self):
-        self.client.post(self.url, self._body(), "application/json")
-        response = self.client.post(self.url, self._body(), "application/json")
+        self.client.post(self.url, self._body(), JSON)
+        before = stored(Vault.objects.get())
+        response = self.client.post(
+            self.url, self._body(encrypted_name=sealed("again")), JSON
+        )
         self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
         self.assertEqual(Vault.objects.count(), 1)
+        self.assertEqual(stored(Vault.objects.get()), before)
+        self.assertEqual(VaultKeyWrap.objects.count(), 1)
+
+    def test_a_client_uuid_never_takes_over_someone_elses_vault(self):
+        stranger = User.objects.create_user(username="stranger", password="pw")
+        theirs = make_vault(stranger)
+        before = stored(theirs)
+        response = self.client.post(
+            self.url, self._body(vault_uuid=str(theirs.uuid)), JSON
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(stored(theirs), before)
+        self.assertFalse(VaultKeyWrap.objects.exists())
 
     def test_an_unknown_hpke_suite_is_refused(self):
         body = self._body()
         body["hpke_suite"] = {"kem_id": 16, "kdf_id": 1, "aead_id": 2, "mode": 0}
-        self.assertEqual(
-            self.client.post(self.url, body, "application/json").status_code, 400
-        )
+        response = self.client.post(self.url, body, JSON)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["hpke_suite"])
+        self.assertFalse(Vault.objects.exists())
 
     def test_an_icon_outside_the_allowed_shape_is_refused(self):
         body = self._body(icon="lock'; DROP")
-        self.assertEqual(
-            self.client.post(self.url, body, "application/json").status_code, 400
-        )
+        response = self.client.post(self.url, body, JSON)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["icon"])
 
     def test_an_account_without_an_active_identity_cannot_create_a_vault(self):
         AccountIdentity.objects.filter(pk=self.identity.pk).update(
             state=AccountIdentity.State.PENDING
         )
-        self.assertEqual(
-            self.client.post(self.url, self._body(), "application/json").status_code,
-            404,
+        response = self.client.post(self.url, self._body(), JSON)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertFalse(Vault.objects.exists())
+
+    def test_a_caller_with_no_account_at_all_gets_the_same_refusal(self):
+        pending = self._body()
+        AccountIdentity.objects.filter(pk=self.identity.pk).update(
+            state=AccountIdentity.State.PENDING
         )
+        while_pending = self.client.post(self.url, pending, JSON)
+        AccountIdentity.objects.all().delete()
+        without = self.client.post(self.url, pending, JSON)
+        self.assertEqual(
+            (without.status_code, without.content),
+            (while_pending.status_code, while_pending.content),
+        )
+        self.assertFalse(Vault.objects.exists())
 
     def test_the_endpoint_requires_authentication(self):
         self.client.logout()
         self.assertIn(
-            self.client.post(self.url, self._body(), "application/json").status_code,
+            self.client.post(self.url, self._body(), JSON).status_code,
             (401, 403),
         )
+        self.assertFalse(Vault.objects.exists())
 
     def test_the_response_is_never_cached(self):
-        response = self.client.post(self.url, self._body(), "application/json")
+        response = self.client.post(self.url, self._body(), JSON)
         self.assertIn("no-store", response["Cache-Control"])
 
 
@@ -169,11 +270,31 @@ class VaultListTests(TestCase):
         response = self.client.get(self.url)
         self.assertEqual([item["uuid"] for item in response.json()], [str(shared.uuid)])
 
+    def test_a_member_reads_their_own_wrap_never_the_owners(self):
+        shared = self._vault(self.other)
+        make_key_wrap(shared, self.other, wrapped_key="T1dORVI")
+        make_key_wrap(shared, self.user, wrapped_key="TUVNQkVS")
+        [listed] = self.client.get(self.url).json()
+        self.assertEqual(listed["wrapped_key"], "TUVNQkVS")
+
     def test_a_vault_with_no_wrap_for_the_caller_reports_it_rather_than_hiding(self):
         """An owner whose wrap is missing cannot open their own vault. Saying
         so is the only way the interface can explain the failure."""
         self._vault(self.user)
         self.assertIsNone(self.client.get(self.url).json()[0]["wrapped_key"])
+
+    def test_a_caller_with_no_account_reads_an_empty_list(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [])
+
+    def test_the_list_is_not_paged(self):
+        """Small by nature: every vault comes back, whatever `limit` says."""
+        for _ in range(55):
+            self._vault(self.user)
+        response = self.client.get(f"{self.url}?limit=2&offset=3")
+        self.assertEqual(len(response.json()), 55)
+        self.assertNotIn("X-Has-More", response)
 
     def _seed(self, count):
         for _ in range(count):
@@ -206,149 +327,385 @@ class VaultListTests(TestCase):
     def test_the_listing_is_never_cached(self):
         self.assertIn("no-store", self.client.get(self.url)["Cache-Control"])
 
+    def test_an_anonymous_caller_is_refused(self):
+        self.client.logout()
+        self.assertIn(self.client.get(self.url).status_code, (401, 403))
+
+
+class VaultReadTests(TestCase):
+    def setUp(self):
+        self.user, _signer, self.identity = make_account("owner")
+        self.other, _signer, self.other_identity = make_account("other")
+        self.client.force_login(self.user)
+        self.vault = make_vault(self.user)
+
+    def _get(self, vault_uuid):
+        return self.client.get(f"{LIST_URL}/{vault_uuid}")
+
+    def test_the_owner_reads_their_vault(self):
+        make_key_wrap(self.vault, self.user)
+        response = self._get(self.vault.uuid)
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(set(body), VAULT_KEYS)
+        self.assertEqual(body["uuid"], str(self.vault.uuid))
+        self.assertEqual(body["owner_account_uuid"], str(self.identity.uuid))
+        self.assertEqual(body["wrapped_key"], "ZW5jfHdyYXA")
+        self.assertEqual(body["hpke_suite"], HPKE_SUITE)
+        self.assertEqual(body, self.client.get(LIST_URL).json()[0])
+
+    def test_a_member_reads_a_vault_shared_with_them(self):
+        theirs = make_vault(self.other)
+        make_key_wrap(theirs, self.user)
+        response = self._get(theirs.uuid)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["owner_account_uuid"], str(self.other_identity.uuid)
+        )
+
+    def test_a_vault_out_of_reach_answers_like_one_that_does_not_exist(self):
+        theirs = make_vault(self.other)
+        hidden = self._get(theirs.uuid)
+        absent = self._get(uuid.uuid4())
+        self.assertEqual(hidden.status_code, 404)
+        self.assertEqual(list(hidden.json()), ["detail"])
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
+
+    def test_a_malformed_uuid_in_the_path_answers_404(self):
+        self.assertEqual(self._get("not-a-uuid").status_code, 404)
+
+    def test_the_read_is_never_cached(self):
+        self.assertIn("no-store", self._get(self.vault.uuid)["Cache-Control"])
+
+    def test_an_anonymous_caller_is_refused(self):
+        self.client.logout()
+        self.assertIn(self._get(self.vault.uuid).status_code, (401, 403))
+
 
 class VaultUpdateTests(TestCase):
     def setUp(self):
         self.user, self.signer, self.identity = make_account("owner")
-        self.other = User.objects.create_user(username="other", password="pw")
+        self.other, self.other_signer, self.other_identity = make_account("other")
         self.client.force_login(self.user)
         self.vault = Vault.objects.create(
-            uuid=VAULT_UUID, owner=self.user, encrypted_name="AQ", metadata_sig="AQ"
+            uuid=VAULT_UUID,
+            owner=self.user,
+            encrypted_name=sealed("name"),
+            encrypted_description=sealed("about"),
+            icon="lock",
+            color="primary",
+            metadata_sig="AQ",
         )
         self.url = reverse("vault-detail", args=[VAULT_UUID])
 
-    def _body(self, **overrides):
-        fields = {
-            "vault_uuid": VAULT_UUID,
-            "owner_account_uuid": str(self.identity.uuid),
-            "encrypted_name": sealed("renamed"),
-            "encrypted_description": "",
-            "icon": "lock",
-            "color": "primary",
-            "key_version": 1,
-            "is_favorite": False,
-        }
-        fields.update(overrides)
-        signature = sign(self.signer, vault_metadata_payload(**fields))
-        return {
-            "encrypted_name": fields["encrypted_name"],
-            "encrypted_description": fields["encrypted_description"],
-            "icon": fields["icon"],
-            "color": fields["color"],
-            "is_favorite": fields["is_favorite"],
-            "metadata_sig": signature,
-        }
+    def _signed(self, vault=None, **changes):
+        """*changes* and the signature of the vault once they land."""
+        signature = vault_signature(
+            self.signer, self.identity, vault or self.vault, **changes
+        )
+        return {**changes, "metadata_sig": signature}
+
+    def _patch(self, body, url=None):
+        return self.client.patch(url or self.url, body, JSON)
+
+    # --- partial updates --------------------------------------------------
 
     def test_a_signed_rename_lands(self):
-        response = self.client.patch(self.url, self._body(), "application/json")
+        body = self._signed(encrypted_name=sealed("renamed"))
+        response = self._patch(body)
         self.assertEqual(response.status_code, 200)
         self.vault.refresh_from_db()
         self.assertEqual(self.vault.encrypted_name, sealed("renamed"))
+        self.assertEqual(response.json()["encrypted_name"], sealed("renamed"))
+
+    def test_one_field_leaves_the_other_columns_alone(self):
+        before = stored(self.vault)
+        body = self._signed(icon="key")
+        self.assertEqual(self._patch(body).status_code, 200)
+        after = stored(self.vault)
+        changed = {name for name in before if before[name] != after[name]}
+        self.assertEqual(changed, {"icon", "metadata_sig", "updated_at"})
+        self.assertEqual(after["icon"], "key")
+        self.assertEqual(after["metadata_sig"], body["metadata_sig"])
+
+    def test_every_field_can_change_alone(self):
+        for changes in (
+            {"encrypted_name": sealed("n2")},
+            {"encrypted_description": sealed("d2")},
+            {"encrypted_description": ""},
+            {"icon": "star"},
+            {"color": "accent"},
+            {"is_favorite": True},
+        ):
+            with self.subTest(changes=changes):
+                self.vault.refresh_from_db()
+                response = self._patch(self._signed(**changes))
+                self.assertEqual(response.status_code, 200, response.content)
+                [(name, value)] = changes.items()
+                self.assertEqual(stored(self.vault)[name], value)
+                self.assertEqual(response.json()[name], value)
+
+    def test_several_fields_land_in_one_write(self):
+        body = self._signed(icon="star", color="accent", is_favorite=True)
+        self.assertEqual(self._patch(body).status_code, 200)
+        self.vault.refresh_from_db()
+        self.assertEqual(
+            (self.vault.icon, self.vault.color, self.vault.is_favorite),
+            ("star", "accent", True),
+        )
+        self.assertEqual(self.vault.encrypted_name, sealed("name"))
 
     def test_the_new_signature_replaces_the_old_one(self):
-        body = self._body()
-        self.client.patch(self.url, body, "application/json")
+        body = self._signed(encrypted_name=sealed("renamed"))
+        self._patch(body)
         self.vault.refresh_from_db()
         self.assertEqual(self.vault.metadata_sig, body["metadata_sig"])
 
     def test_a_favourite_is_re_signed_like_any_other_field(self):
-        response = self.client.patch(
-            self.url, self._body(is_favorite=True), "application/json"
-        )
+        response = self._patch(self._signed(is_favorite=True))
         self.assertEqual(response.status_code, 200)
         self.vault.refresh_from_db()
         self.assertTrue(self.vault.is_favorite)
 
+    def test_a_patch_without_a_signature_is_refused(self):
+        before = stored(self.vault)
+        response = self._patch({"icon": "key"})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["metadata_sig"])
+        self.assertEqual(stored(self.vault), before)
+
     def test_an_unsigned_rename_leaves_the_vault_alone(self):
-        body = self._body()
+        before = stored(self.vault)
+        body = self._signed(encrypted_name=sealed("renamed"))
         body["encrypted_name"] = sealed("tampered")
-        self.assertEqual(
-            self.client.patch(self.url, body, "application/json").status_code, 400
+        response = self._patch(body)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["metadata_sig"])
+        self.assertEqual(stored(self.vault), before)
+
+    def test_a_signature_over_the_stored_vault_does_not_cover_a_change(self):
+        """The signature is over the vault as it will be stored: one made
+        over what is stored now cannot carry another icon in."""
+        before = stored(self.vault)
+        body = {"icon": "key", "metadata_sig": self._signed()["metadata_sig"]}
+        self.assertEqual(self._patch(body).status_code, 400)
+        self.assertEqual(stored(self.vault), before)
+
+    def test_a_signature_by_another_account_is_refused(self):
+        before = stored(self.vault)
+        signature = vault_signature(
+            self.other_signer, self.other_identity, self.vault, icon="key"
         )
-        self.vault.refresh_from_db()
-        self.assertEqual(self.vault.encrypted_name, "AQ")
+        response = self._patch({"icon": "key", "metadata_sig": signature})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["metadata_sig"])
+        self.assertEqual(stored(self.vault), before)
 
     def test_a_signature_from_another_key_version_is_refused(self):
         """key_version is inside the payload and the server takes it from the
         row: a client signing a version it invented cannot rewrite the vault."""
+        before = stored(self.vault)
+        body = self._signed(encrypted_name=sealed("renamed"), key_version=2)
+        self.assertEqual(self._patch(body).status_code, 400)
+        self.assertEqual(stored(self.vault), before)
+
+    def test_a_body_cannot_name_another_key_version_or_owner(self):
+        """Keys the update does not take are not read: the row keeps its own."""
+        body = self._signed(icon="key")
+        body |= {"key_version": 7, "uuid": str(uuid.uuid4()), "owner": self.other.pk}
+        self.assertEqual(self._patch(body).status_code, 200)
+        self.vault.refresh_from_db()
+        self.assertEqual(self.vault.key_version, 1)
+        self.assertEqual(str(self.vault.uuid), VAULT_UUID)
+        self.assertEqual(self.vault.owner_id, self.user.pk)
+
+    def test_a_field_of_the_wrong_shape_is_refused_under_its_name(self):
+        before = stored(self.vault)
+        for name, value in (
+            ("icon", "lock'; DROP"),
+            ("color", "#ff0000"),
+            ("is_favorite", "maybe"),
+            ("encrypted_name", ""),
+            ("encrypted_name", "not base64url!"),
+        ):
+            with self.subTest(name=name, value=value):
+                body = {name: value, "metadata_sig": self._signed()["metadata_sig"]}
+                response = self._patch(body)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(list(response.json()), [name])
+        self.assertEqual(stored(self.vault), before)
+
+    def test_a_put_is_not_offered(self):
+        before = stored(self.vault)
+        response = self.client.put(self.url, self._signed(icon="key"), JSON)
+        self.assertEqual(response.status_code, 405)
+        self.assertEqual(stored(self.vault), before)
+
+    def test_the_answer_is_never_cached(self):
+        response = self._patch(self._signed(icon="key"))
+        self.assertIn("no-store", response["Cache-Control"])
+
+    # --- a stale tab and a race ---------------------------------------------
+
+    def test_a_patch_signed_before_another_write_is_refused(self):
+        """A stale tab signs the vault it read with its one change laid on:
+        the server lays the body over the vault as it is now, and the two no
+        longer agree."""
+        stale = Vault.objects.get(pk=self.vault.pk)
+        first = self._signed(is_favorite=True)
+        self.assertEqual(self._patch(first).status_code, 200)
+        landed = stored(self.vault)
+
+        response = self._patch(self._signed(stale, icon="key"))
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["metadata_sig"])
+        self.assertEqual(stored(self.vault), landed)
+
+    def test_a_write_landing_while_this_one_is_checked_is_409(self):
+        """The check and the write are two steps: the write only lands on the
+        signature that was read."""
+        body = self._signed(icon="key")
+        verify = vault_service.verify_signature
+
+        def verify_then_race(*args, **kwargs):
+            verify(*args, **kwargs)
+            Vault.objects.filter(pk=self.vault.pk).update(
+                metadata_sig="UkFDRUQ", color="accent"
+            )
+
+        with mock.patch.object(vault_service, "verify_signature", verify_then_race):
+            response = self._patch(body)
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.vault.refresh_from_db()
+        self.assertEqual(self.vault.metadata_sig, "UkFDRUQ")
+        self.assertEqual(self.vault.color, "accent")
+        self.assertEqual(self.vault.icon, "lock")
+
+    # --- who may ----------------------------------------------------------
+
+    def test_someone_elses_vault_answers_like_one_that_does_not_exist(self):
+        theirs = make_vault(self.other)
+        before = stored(theirs)
+        body = self._signed(encrypted_name=sealed("renamed"))
+        hidden = self._patch(body, reverse("vault-detail", args=[theirs.uuid]))
+        absent = self._patch(body, reverse("vault-detail", args=[uuid.uuid4()]))
+        self.assertEqual(hidden.status_code, 404)
         self.assertEqual(
-            self.client.patch(
-                self.url, self._body(key_version=2), "application/json"
-            ).status_code,
-            400,
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
         )
+        self.assertEqual(stored(theirs), before)
 
-    def test_someone_elses_vault_answers_404_not_403(self):
-        theirs = Vault.objects.create(
-            owner=self.other, encrypted_name="AQ", metadata_sig="AQ"
-        )
-        response = self.client.patch(
-            reverse("vault-detail", args=[theirs.uuid]),
-            self._body(),
-            "application/json",
-        )
-        self.assertEqual(response.status_code, 404)
+    def _shared_with_me(self):
+        theirs = make_vault(self.other)
+        make_key_wrap(theirs, self.user)
+        return theirs
 
-    def test_a_vault_that_does_not_exist_answers_the_same_404(self):
-        response = self.client.patch(
-            reverse("vault-detail", args=["0192f3a4-9999-7d8e-9f01-23456789abcd"]),
-            self._body(),
-            "application/json",
-        )
-        self.assertEqual(response.status_code, 404)
+    def test_a_member_cannot_change_a_vault_they_do_not_own(self):
+        theirs = self._shared_with_me()
+        before = stored(theirs)
+        for changes in (
+            {"encrypted_name": sealed("renamed")},
+            {"icon": "key"},
+            {"is_favorite": True},
+            {},
+        ):
+            with self.subTest(changes=changes):
+                body = self._signed(theirs, **changes)
+                response = self._patch(
+                    body, reverse("vault-detail", args=[theirs.uuid])
+                )
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(list(response.json()), ["detail"])
+        self.assertEqual(stored(theirs), before)
 
-    def test_a_member_cannot_rename_a_vault_they_do_not_own(self):
-        theirs = Vault.objects.create(
-            owner=self.other, encrypted_name="AQ", metadata_sig="AQ"
+    def test_a_member_is_refused_before_the_body_is_judged(self):
+        """A signature that does not verify must not answer a member 400
+        where a good one answers 403: the role decides, not the bytes."""
+        theirs = self._shared_with_me()
+        url = reverse("vault-detail", args=[theirs.uuid])
+        good = self._patch(self._signed(theirs, icon="key"), url)
+        bad = self._patch({"icon": "key", "metadata_sig": "AXNpZ25hdHVyZQ"}, url)
+        self.assertEqual(
+            (bad.status_code, bad.content), (good.status_code, good.content)
         )
-        VaultKeyWrap.objects.create(
-            vault=theirs, recipient=self.user, wrapped_key="AQ", hpke_suite=HPKE_SUITE
-        )
-        response = self.client.patch(
-            reverse("vault-detail", args=[theirs.uuid]),
-            self._body(),
-            "application/json",
-        )
-        self.assertEqual(response.status_code, 404)
 
     def _withdrawn(self, action_id):
-        from unittest.mock import patch
-
-        from workspace.vault.actions import VaultTargetActionRegistry
-
         action = VaultTargetActionRegistry.get(action_id)
-        return patch.object(type(action), "is_available", return_value=False)
+        return mock.patch.object(type(action), "is_available", return_value=False)
 
     def test_a_withdrawn_rename_is_refused(self):
+        before = stored(self.vault)
         with self._withdrawn("rename"):
-            response = self.client.patch(self.url, self._body(), "application/json")
+            response = self._patch(self._signed(encrypted_name=sealed("renamed")))
 
-        self.assertEqual(response.status_code, 404)
-        self.vault.refresh_from_db()
-        self.assertEqual(self.vault.encrypted_name, "AQ")
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(stored(self.vault), before)
+
+    def test_a_withdrawn_appearance_change_is_refused(self):
+        before = stored(self.vault)
+        with self._withdrawn("set_appearance"):
+            response = self._patch(self._signed(icon="key"))
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(stored(self.vault), before)
 
     def test_a_favourite_needs_only_the_favourite_action(self):
-        self.client.patch(self.url, self._body(), "application/json")
-
-        with self._withdrawn("rename"):
-            response = self.client.patch(
-                self.url, self._body(is_favorite=True), "application/json"
-            )
+        with self._withdrawn("rename"), self._withdrawn("set_appearance"):
+            response = self._patch(self._signed(is_favorite=True))
 
         self.assertEqual(response.status_code, 200)
         self.vault.refresh_from_db()
         self.assertTrue(self.vault.is_favorite)
+
+    def test_a_field_sent_unchanged_asks_for_no_action(self):
+        """What counts is what differs from the stored vault, not which keys
+        the body carries."""
+        body = self._signed(encrypted_name=self.vault.encrypted_name, is_favorite=True)
+        with self._withdrawn("rename"):
+            response = self._patch(body)
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_a_patch_that_changes_nothing_still_counts_as_a_rename(self):
+        """It re-signs the metadata, so it is not free."""
+        before = stored(self.vault)
+        with self._withdrawn("rename"):
+            response = self._patch(self._signed())
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(stored(self.vault), before)
+
+    def test_an_account_no_longer_active_cannot_change_a_vault(self):
+        before = stored(self.vault)
+        body = self._signed(icon="key")
+        AccountIdentity.objects.filter(pk=self.identity.pk).update(
+            state=AccountIdentity.State.PENDING
+        )
+        response = self._patch(body)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertEqual(stored(self.vault), before)
+
+    # --- deletion ---------------------------------------------------------
 
     def test_a_withdrawn_delete_is_refused(self):
         with self._withdrawn("delete"):
             response = self.client.delete(self.url)
 
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 403)
         self.assertTrue(Vault.objects.filter(uuid=VAULT_UUID).exists())
 
     def test_the_owner_can_delete_their_vault(self):
-        self.assertEqual(self.client.delete(self.url).status_code, 204)
+        response = self.client.delete(self.url)
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.content, b"")
         self.assertFalse(Vault.objects.filter(uuid=VAULT_UUID).exists())
+        self.assertEqual(self.client.get(self.url).status_code, 404)
 
     def test_deleting_a_vault_takes_its_key_wraps_with_it(self):
         VaultKeyWrap.objects.create(
@@ -360,12 +717,22 @@ class VaultUpdateTests(TestCase):
         self.client.delete(self.url)
         self.assertFalse(VaultKeyWrap.objects.exists())
 
-    def test_deleting_someone_elses_vault_answers_404_and_changes_nothing(self):
-        theirs = Vault.objects.create(
-            owner=self.other, encrypted_name="AQ", metadata_sig="AQ"
-        )
+    def test_a_member_cannot_delete_a_vault_they_do_not_own(self):
+        theirs = self._shared_with_me()
         response = self.client.delete(reverse("vault-detail", args=[theirs.uuid]))
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertTrue(Vault.objects.filter(uuid=theirs.uuid).exists())
+        self.assertTrue(VaultKeyWrap.objects.filter(vault=theirs).exists())
+
+    def test_deleting_someone_elses_vault_answers_404_and_changes_nothing(self):
+        theirs = make_vault(self.other)
+        hidden = self.client.delete(reverse("vault-detail", args=[theirs.uuid]))
+        absent = self.client.delete(reverse("vault-detail", args=[uuid.uuid4()]))
+        self.assertEqual(hidden.status_code, 404)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
         self.assertTrue(Vault.objects.filter(uuid=theirs.uuid).exists())
 
 
@@ -379,7 +746,7 @@ class VaultEntryCountTests(TestCase):
     """
 
     def setUp(self):
-        self.user, _signer, self.identity = make_account()
+        self.user, self.signer, self.identity = make_account()
         self.client.force_login(self.user)
         self.vault = make_vault(self.user)
 
@@ -394,21 +761,52 @@ class VaultEntryCountTests(TestCase):
         )
 
     def test_an_empty_vault_counts_zero(self):
-        response = self.client.get("/api/v1/vault/vaults")
+        response = self.client.get(LIST_URL)
         self.assertEqual(response.data[0]["entry_count"], 0)
 
     def test_entries_are_counted(self):
         for _ in range(3):
             self._entry(self.vault)
-        response = self.client.get("/api/v1/vault/vaults")
+        response = self.client.get(LIST_URL)
         self.assertEqual(response.data[0]["entry_count"], 3)
 
     def test_a_trashed_entry_is_not_counted(self):
         """The listing says how much is in the vault, and the trash is not."""
         self._entry(self.vault)
         self._entry(self.vault, deleted_at=timezone.now())
-        response = self.client.get("/api/v1/vault/vaults")
+        response = self.client.get(LIST_URL)
         self.assertEqual(response.data[0]["entry_count"], 1)
+
+    def test_each_vault_counts_its_own_entries(self):
+        other = make_vault(self.user)
+        self._entry(self.vault)
+        for _ in range(2):
+            self._entry(other)
+        counts = {
+            row["uuid"]: row["entry_count"] for row in self.client.get(LIST_URL).json()
+        }
+        self.assertEqual(counts, {str(self.vault.uuid): 1, str(other.uuid): 2})
+
+    def test_the_single_read_counts_too(self):
+        self._entry(self.vault)
+        self._entry(self.vault, deleted_at=timezone.now())
+        response = self.client.get(f"{LIST_URL}/{self.vault.uuid}")
+        self.assertEqual(response.json()["entry_count"], 1)
+
+    def test_the_answer_to_a_change_carries_the_count(self):
+        for _ in range(2):
+            self._entry(self.vault)
+        self._entry(self.vault, deleted_at=timezone.now())
+        signature = vault_signature(
+            self.signer, self.identity, self.vault, is_favorite=True
+        )
+        response = self.client.patch(
+            f"{LIST_URL}/{self.vault.uuid}",
+            {"is_favorite": True, "metadata_sig": signature},
+            JSON,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["entry_count"], 2)
 
     def test_the_count_costs_no_query_per_vault(self):
         """Counting per row would put the listing back on one query per vault,
@@ -417,15 +815,15 @@ class VaultEntryCountTests(TestCase):
             self._entry(self.vault)
         # A user's first request also records their presence: measure from
         # the second, the one every later request looks like.
-        self.client.get("/api/v1/vault/vaults")
+        self.client.get(LIST_URL)
         with CaptureQueriesContext(connection) as few:
-            self.client.get("/api/v1/vault/vaults")
+            self.client.get(LIST_URL)
 
         for _ in range(6):
             other = make_vault(self.user)
             self._entry(other)
         with CaptureQueriesContext(connection) as many:
-            response = self.client.get("/api/v1/vault/vaults")
+            response = self.client.get(LIST_URL)
 
         self.assertEqual(len(response.data), 7)
         self.assertEqual(len(many), len(few))

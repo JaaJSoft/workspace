@@ -57,6 +57,31 @@ class AIEditEndpointTests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(mock_edit.call_args[0][0], previous)
 
+    @patch("workspace.ai.services.image.ai_edit_image")
+    def test_a_previous_result_past_the_limit_is_refused_unread(self, mock_edit):
+        # The part is read whole into memory before it reaches the provider.
+        with patch("workspace.files.serializers.MAX_EDIT_SOURCE_BYTES", 16):
+            resp = self._edit(
+                prompt="add a hat",
+                file=SimpleUploadedFile(
+                    "edit.png", b"x" * 17, content_type="image/png"
+                ),
+            )
+
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.json()), ["file"])
+        mock_edit.assert_not_called()
+
+    @patch("workspace.ai.services.image.ai_edit_image")
+    def test_a_stored_image_past_the_limit_is_refused_unread(self, mock_edit):
+        File.objects.filter(pk=self.file.pk).update(size=len(FAKE_PNG))
+        with patch("workspace.ai.services.image.MAX_EDIT_SOURCE_BYTES", 4):
+            resp = self._edit(prompt="make it blue")
+
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("detail", resp.json())
+        mock_edit.assert_not_called()
+
     def test_edit_missing_prompt(self):
         resp = self._edit(prompt="")
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)

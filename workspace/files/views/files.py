@@ -26,17 +26,16 @@ from workspace.common.serializers import UuidListSerializer
 from workspace.common.views import BatchView
 
 from ..actions import ActionRegistry
-from ..filters import FileFilter, TrashFilter
+from ..filters import FileFilter, TrashFilter, listed_nodes
 from ..models import File, FileFavorite, FileTag, PinnedFolder
 from ..queries import (
     FilePermission,
-    accessible_file_ids,
     accessible_files_q,
     annotate_for_serializer,
-    get_permission,
     get_permissions_bulk,
-    reachable_files,
+    reads_full_path,
     restorable_files_qs,
+    shared_files_qs,
     trash_permissions_bulk,
 )
 from ..sensitivity import mark_sensitive, with_sensitivity
@@ -57,7 +56,13 @@ from ..services.refusals import Refusal, Refused
 from ..services.scanning.policy import with_scan
 from ..services.shortcuts import attach_resolutions
 from ..services.trash import trash_item
-from .context import NodeMixin, listed_files
+from .context import (
+    NodeMixin,
+    answered_node,
+    answered_nodes,
+    named_nodes,
+    reachable_node,
+)
 
 
 @extend_schema(tags=["Files"])
@@ -92,7 +97,8 @@ class FileListView(ListCreateAPIView):
     filterset_class = FileFilter
 
     def get_queryset(self):
-        return listed_files(self.request.user)
+        nodes = annotate_for_serializer(listed_nodes(self.request), self.request.user)
+        return nodes.order_by("node_type", Lower("name"), "pk")
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
@@ -115,7 +121,7 @@ class FileListView(ListCreateAPIView):
         replaced = getattr(serializer, "replaced_existing", False)
         if replaced:
             announce_replaced(node, request.user)
-        body = self.get_serializer(self.get_queryset().get(pk=node.pk)).data
+        body = self.get_serializer(answered_node(request.user, node.pk)).data
         return Response(
             body, status=status.HTTP_200_OK if replaced else status.HTTP_201_CREATED
         )
@@ -145,13 +151,15 @@ class FileDetailView(RetrieveUpdateDestroyAPIView):
     lookup_field = "uuid"
     http_method_names = ["get", "patch", "delete", "head", "options"]
 
-    def get_queryset(self):
-        return listed_files(self.request.user)
+    def get_object(self):
+        user = self.request.user
+        node, self.permission = reachable_node(user, self.kwargs["uuid"])
+        return answered_node(user, node.pk)
 
     def perform_update(self, serializer):
         user = self.request.user
         node = serializer.instance
-        permission = get_permission(user, node)
+        permission = self.permission
         if permission < FilePermission.EDIT:
             raise PermissionDenied()
         if (
@@ -171,7 +179,7 @@ class FileDetailView(RetrieveUpdateDestroyAPIView):
                 }
             )
         serializer.save()
-        serializer.instance = self.get_queryset().get(pk=node.pk)
+        serializer.instance = answered_node(user, node.pk)
 
     def perform_destroy(self, instance):
         try:
@@ -224,10 +232,11 @@ class FileDuplicatesView(NodeMixin, ListAPIView):
 
     def get_queryset(self):
         user = self.request.user
-        # The same space holds files of the owner the caller cannot open.
-        copies = find_duplicates(self.node).filter(
-            pk__in=accessible_file_ids(user, include_deleted=False)
-        )
+        copies = find_duplicates(self.node)
+        if not reads_full_path(self.permission):
+            # Reached through a share: the same space holds files of the
+            # owner the caller cannot open.
+            copies = copies.filter(pk__in=shared_files_qs(user).values("pk"))
         return annotate_for_serializer(copies, user).order_by(Lower("name"), "pk")
 
 
@@ -253,11 +262,11 @@ class FileBatchView(BatchView):
         "edit": FileMarkingSerializer,
     }
 
-    def get_queryset(self):
-        return with_sensitivity(reachable_files(self.request.user))
+    def get_rows(self, uuids):
+        return named_nodes(self.request.user, uuids)
 
     def _answer(self, rows):
-        found = listed_files(self.request.user).in_bulk([row.pk for row in rows])
+        found = answered_nodes(self.request.user, [row.pk for row in rows]).in_bulk()
         return [found[row.pk] for row in rows]
 
     def _require(self, action_id, rows, refusal):
@@ -314,8 +323,14 @@ class FileBatchView(BatchView):
         return self._answer(rows)
 
     def perform_edit(self, rows, data):
+        # The rule reads the level a file holds, which the rows named lack.
+        levelled = with_sensitivity(
+            File.objects.filter(pk__in=[row.pk for row in rows])
+        )
         self._require(
-            "toggle_sensitive", rows, _("One or more files cannot be marked sensitive.")
+            "toggle_sensitive",
+            list(levelled),
+            _("One or more files cannot be marked sensitive."),
         )
         mark_sensitive([row.pk for row in rows], data["is_sensitive"])
         return self._answer(rows)

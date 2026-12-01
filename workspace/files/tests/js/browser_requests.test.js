@@ -112,6 +112,14 @@ test('a sensitive mark the server refuses says why and refreshes nothing', async
   assert.equal(refreshes(), 0);
 });
 
+test('a sensitive mark refused without a reason says so in the page\'s own words', async () => {
+  const { browser, alerts } = makeBrowser(reply(502, null));
+
+  await browser.markSensitive(['a'], true);
+
+  assert.deepEqual(alerts, ['Failed to update the files']);
+});
+
 test('marking nothing sends nothing', async () => {
   const { browser, requests } = makeBrowser(reply(200, []));
 

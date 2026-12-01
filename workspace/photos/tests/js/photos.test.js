@@ -464,6 +464,29 @@ test('marking a photo sensitive goes through the files helper, then blurs its ti
   assert.deepEqual(requests, [[['u1'], true], [['u1'], false]]);
 });
 
+test('a long selection refused part way blurs only the photos the server took', async () => {
+  // Every tile blurred, the page would show as marked what the server left.
+  const tiles = { u1: tile(), u2: tile() };
+  tiles.u1.dataset.sensitive = '0';
+  tiles.u2.dataset.sensitive = '0';
+  const errors = [];
+  const app = load({
+    fileActions: {
+      async setSensitive() { throw Object.assign(new Error('No.'), { done: ['u1'] }); },
+    },
+    AppAlert: { error: (m) => errors.push(m) },
+    document: {
+      getElementById: () => null,
+      querySelector: (selector) => (selector.includes('u1') ? tiles.u1 : tiles.u2),
+    },
+  }).ctx.photosApp();
+
+  assert.equal(await app.markSensitive(['u1', 'u2'], true), false);
+  assert.notEqual(tiles.u1.dataset.sensitive, '0');
+  assert.equal(tiles.u2.dataset.sensitive, '0');
+  assert.equal(errors.length, 1);
+});
+
 test('a sensitive mark the server refuses leaves the tile alone and says so', async () => {
   const errors = [];
   const shown = tile();

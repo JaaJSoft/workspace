@@ -299,6 +299,18 @@ class BulkDownloadAPITests(APITestCase):
         with self._read_zip(resp) as zf:
             self.assertEqual(sorted(zf.namelist()), sorted(f.name for f in files))
 
+    def test_a_selection_past_a_thousand_is_not_refused_for_its_size(self):
+        # A batch can be sent in slices of a thousand, an archive cannot.
+        unknown = [str(uuid.uuid4()) for _ in range(1001)]
+
+        resp = self.client.post(
+            "/api/v1/files/download", {"uuids": unknown}, format="json"
+        )
+
+        # Each one is named as unknown: the count itself refused nothing.
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(len(resp.json()["uuids"]), 1001)
+
     @override_settings(
         FILES_MALWARE_SCAN_ENABLED=True, FILES_MALWARE_ON_DETECTION="block"
     )

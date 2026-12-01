@@ -13,10 +13,11 @@ from rest_framework.generics import ListAPIView
 from workspace.common.views import LinkView, ReorderView
 
 from ..models import File, PinnedFolder
-from ..queries import annotate_for_serializer, reachable_files
+from ..queries import annotate_for_serializer
 from ..serializers import FileSerializer
 from ..services.marks import set_favorite, set_pinned
 from ..services.pins import visible_pins
+from .context import reachable_node
 
 
 @extend_schema(tags=["Files"])
@@ -28,8 +29,9 @@ class FavoriteView(LinkView):
     queryset = File.objects.none()
     lookup_field = "uuid"
 
-    def get_queryset(self):
-        return reachable_files(self.request.user)
+    def get_object(self):
+        node, _permission = reachable_node(self.request.user, self.kwargs["uuid"])
+        return node
 
     def _set(self, node, favorite):
         if not set_favorite(self.request.user, [node.pk], favorite):
@@ -54,8 +56,9 @@ class PinView(LinkView):
     queryset = File.objects.none()
     lookup_field = "uuid"
 
-    def get_queryset(self):
-        return reachable_files(self.request.user)
+    def get_object(self):
+        node, _permission = reachable_node(self.request.user, self.kwargs["uuid"])
+        return node
 
     def _set(self, node, pinned):
         if node.node_type != File.NodeType.FOLDER:

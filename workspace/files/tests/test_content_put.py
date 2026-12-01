@@ -87,6 +87,28 @@ class ContentPutTests(ContentPutFixture):
                 self.assertEqual(self.note.name, "note.txt")
                 self.assertEqual(self.note.node_type, File.NodeType.FILE)
 
+    def test_a_form_is_refused_rather_than_stored_whole(self):
+        # Taken as raw bytes, the file would hold the boundaries and the
+        # headers of the form around the bytes its sender meant.
+        form = b"\r\n".join(
+            [
+                b"--frontier",
+                b'Content-Disposition: form-data; name="file"; filename="note.txt"',
+                b"",
+                b"second",
+                b"--frontier--",
+                b"",
+            ]
+        )
+
+        response = self.put(
+            self.note, form, content_type="multipart/form-data; boundary=frontier"
+        )
+
+        self.assertEqual(response.status_code, 415, response.content)
+        self.assertIn("detail", response.json())
+        self.assertEqual(self.stored(), b"first")
+
     def test_a_folder_has_no_content_to_replace(self):
         response = self.put(self.docs)
 

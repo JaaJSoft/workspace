@@ -13,18 +13,23 @@ from rest_framework import serializers
 from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.fields import empty
 
+from workspace.ai.services.image import (
+    DEFAULT_SIZE,
+    MAX_EDIT_SOURCE_BYTES,
+    VALID_SIZES,
+)
 from workspace.common.qr import QR_IMAGE_KINDS
 from workspace.common.serializers import (
     ActionSerializer,
     ApiModelSerializer,
     InstantField,
     SummaryField,
+    UuidListSerializer,
     ValuesField,
 )
 from workspace.common.services.mentions import render_comment_body
 from workspace.files.queries import (
     FilePermission,
-    accessible_file_ids,
     accessible_files_q,
     can_create_in,
     get_permission,
@@ -276,7 +281,10 @@ def _reachable_nodes(queryset, context):
     user = getattr(context.get("request"), "user", None)
     if user is None:
         return queryset.none()
-    return queryset.filter(pk__in=accessible_file_ids(user, include_deleted=False))
+    # distinct: the share branches of the access filter join one row per
+    # share. Asked of one node by its key, where listing all a user can open
+    # would read their whole library for every node a request names.
+    return queryset.filter(accessible_files_q(user), deleted_at__isnull=True).distinct()
 
 
 def _own_groups(queryset, context):
@@ -1566,9 +1574,7 @@ class ImageEditResultSerializer(serializers.Serializer):
 
 class AIEditSerializer(serializers.Serializer):
     prompt = serializers.CharField(help_text="What to change in the image.")
-    size = serializers.ChoiceField(
-        choices=["1024x1024", "1792x1024", "1024x1792"], default="1024x1024"
-    )
+    size = serializers.ChoiceField(choices=VALID_SIZES, default=DEFAULT_SIZE)
     file = serializers.FileField(
         required=False,
         help_text=(
@@ -1577,8 +1583,22 @@ class AIEditSerializer(serializers.Serializer):
         ),
     )
 
+    def validate_file(self, upload):
+        if upload.size > MAX_EDIT_SOURCE_BYTES:
+            raise serializers.ValidationError(
+                gettext("This image is too large to edit.")
+            )
+        return upload
+
 
 # --- bytes -------------------------------------------------------------------------
+
+
+class FileSelectionSerializer(UuidListSerializer):
+    """The nodes of an archive, however many: a batch can be sent in slices,
+    an archive cannot."""
+
+    uuids = serializers.ListField(child=serializers.UUIDField(), allow_empty=False)
 
 
 class ThumbnailQuerySerializer(serializers.Serializer):

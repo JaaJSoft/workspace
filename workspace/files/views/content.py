@@ -11,7 +11,12 @@ from django.utils import translation
 from django.utils.translation import gettext as _
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import (
+    NotFound,
+    PermissionDenied,
+    UnsupportedMediaType,
+    ValidationError,
+)
 from rest_framework.generics import GenericAPIView
 from rest_framework.parsers import FileUploadParser
 from rest_framework.response import Response
@@ -23,17 +28,16 @@ from workspace.common.http_ranges import (
     serve_inline,
     stream_range,
 )
-from workspace.common.serializers import UuidListSerializer
 from workspace.common.stored_content import is_active_content, protect_stored_content
-from workspace.common.views import rows_in_order
 from workspace.notifications.services.notifications import notify
 from workspace.users.services.settings import get_user_language
 
 from ..metrics import FILES_DOWNLOAD_BYTES
 from ..models import File
-from ..queries import FilePermission, can_access, reachable_files
+from ..queries import FilePermission, can_access
 from ..serializers import (
     FileContentStale,
+    FileSelectionSerializer,
     FileSerializer,
     ThumbnailQuerySerializer,
     content_write_refusals,
@@ -51,7 +55,7 @@ from ..services.locking import precondition_hash
 from ..services.scanning.policy import exclude_blocked
 from ..services.thumbnails.generation import thumbnail_variant_path
 from ..sse_provider import push_file_event
-from .context import NodeMixin, listed_files, refuse_quarantined
+from .context import NodeMixin, answered_node, named_nodes, refuse_quarantined
 
 PRIVATE = "private, no-cache"
 
@@ -195,6 +199,10 @@ class FileContentView(NodeMixin, APIView):
         if self.permission < FilePermission.WRITE:
             raise PermissionDenied()
         _require_file(file_obj)
+        # The body is stored as it comes: a form would be kept whole, its
+        # boundaries and headers around the bytes its sender meant.
+        if request.content_type.startswith("multipart/"):
+            raise UnsupportedMediaType(request.content_type)
         ensure_unlocked(user, file_obj)
         # The early answer, before a byte is stored. The write below asks
         # again in its own statement, which is what holds between two writers.
@@ -222,7 +230,7 @@ class FileContentView(NodeMixin, APIView):
         )
         if self.permission == FilePermission.WRITE:
             self._tell_owner(file_obj, user)
-        saved = listed_files(user).get(pk=file_obj.pk)
+        saved = answered_node(user, file_obj.pk)
         return Response(FileSerializer(saved, context={"request": request}).data)
 
     @staticmethod
@@ -331,7 +339,7 @@ class FileDownloadView(NodeMixin, APIView):
 
 @extend_schema(tags=["Files"])
 class SelectionDownloadView(GenericAPIView):
-    serializer_class = UuidListSerializer
+    serializer_class = FileSelectionSerializer
 
     @extend_schema(
         summary="Download a selection as one archive",
@@ -344,9 +352,7 @@ class SelectionDownloadView(GenericAPIView):
     def post(self, request):
         body = self.get_serializer(data=request.data)
         body.is_valid(raise_exception=True)
-        nodes = rows_in_order(
-            reachable_files(request.user), body.validated_data["uuids"]
-        )
+        nodes = named_nodes(request.user, body.validated_data["uuids"])
         allowed = set(
             exclude_blocked(
                 File.objects.filter(pk__in=[n.pk for n in nodes])

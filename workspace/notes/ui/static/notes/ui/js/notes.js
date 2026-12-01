@@ -1405,6 +1405,10 @@ window.notesApp = function notesApp(config) {
                 base += (this._descendants ? '&ancestor=' : '&parent=') + this.activeId + sort;
             } else if (this.activeView === 'journal') {
                 base += '&parent=' + this.activeId + '&ordering=-name';
+            } else if (this.activeView === 'recent' && !search) {
+                // The view is its order: the sort preference would list
+                // every note from A to Z under "Recent".
+                base += personal + '&ordering=-updated_at';
             } else {
                 base += personal + sort;
             }

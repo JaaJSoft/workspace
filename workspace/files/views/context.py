@@ -1,25 +1,41 @@
 """The node a request is about, and what its caller may do to it."""
 
-from django.db.models.functions import Lower
 from django.utils.translation import gettext as _
 from rest_framework.exceptions import NotFound, PermissionDenied
+
+from workspace.common.views import unknown_rows
 
 from ..models import File
 from ..queries import (
     annotate_for_serializer,
     get_permission,
-    reachable_files,
+    reachable_among,
     trash_permission,
 )
 from ..services.scanning.policy import blocked_reason
 
 
-def listed_files(user):
-    """The live nodes *user* can open, ready for ``FileSerializer``: folders
-    and files apart, by name."""
-    return annotate_for_serializer(reachable_files(user), user).order_by(
-        "node_type", Lower("name"), "pk"
-    )
+def answered_nodes(user, pks):
+    """The nodes *pks* ready for ``FileSerializer``, for a caller that has
+    checked *user* can open each of them."""
+    return annotate_for_serializer(File.objects.filter(pk__in=pks), user)
+
+
+def answered_node(user, pk):
+    return answered_nodes(user, [pk]).get()
+
+
+def named_nodes(user, uuids):
+    """The live nodes *uuids* name, in the order asked.
+
+    One *user* cannot open refuses the request and is named in the refusal,
+    exactly like one that does not exist.
+    """
+    found = {node.pk: node for node in reachable_among(user, uuids)}
+    missing = [uuid for uuid in uuids if uuid not in found]
+    if missing:
+        raise unknown_rows(missing)
+    return [found[uuid] for uuid in uuids]
 
 
 def reachable_node(user, uuid, *, include_trashed=False):

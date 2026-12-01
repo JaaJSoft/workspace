@@ -15,7 +15,14 @@ from workspace.common.filters import (
 from workspace.common.search import apply_fulltext
 
 from .models import File, FileFavorite, FileTag, Tag, name_forms
-from .queries import full_path_q, reachable_files, shared_files_qs
+from .queries import (
+    full_path_q,
+    reachable_files,
+    shared_files_qs,
+    tree_folders,
+    user_files_qs,
+    user_group_files_qs,
+)
 from .services.search_index import FILES_FTS
 
 MINE = "mine"
@@ -154,12 +161,7 @@ class FileFilter(NodeFilter):
         return queryset.filter(condition)
 
     def _folder(self, uuid):
-        return (
-            reachable_files(self.request.user)
-            .filter(pk=uuid)
-            .only("uuid", "path", "node_type", "owner_id", "group_id")
-            .first()
-        )
+        return next(iter(tree_folders(self.request.user, [uuid])), None)
 
     def below(self, queryset, name, value):
         folder = self._folder(value)
@@ -191,6 +193,44 @@ class FileFilter(NodeFilter):
         starred = FileFavorite.objects.filter(owner=self.request.user)
         condition = Q(pk__in=starred.values("file_id"))
         return queryset.filter(condition if value else ~condition)
+
+
+def listed_nodes(request):
+    """The live nodes a list request reads from, before its filters apply.
+
+    Everything the caller can open, or the part of it the request already
+    names: listing all of it reads their whole library, which a request for
+    one folder, one subtree or one space need not pay. Whatever comes back is
+    within what they can open, so a filter left unapplied would leak nothing.
+    """
+    user = request.user
+    asked = FileFilter(data=request.query_params, request=request).form
+    # Refused by the filter backend next: nothing will be listed.
+    if not asked.is_valid():
+        return File.objects.none()
+    values = asked.cleaned_data
+    folders, roots = without_none(values.get("parent") or [])
+    if folders and not roots:
+        return File.objects.filter(
+            full_path_q(user),
+            parent__in=tree_folders(user, folders),
+            deleted_at__isnull=True,
+        )
+    if values.get("ancestor"):
+        folder = next(iter(tree_folders(user, [values["ancestor"]])), None)
+        if folder is None:
+            return File.objects.none()
+        return File.objects.filter(
+            folder._descendant_filter(include_self=False), deleted_at__isnull=True
+        )
+    scope = values.get("scope")
+    if scope == MINE:
+        return user_files_qs(user)
+    if scope == GROUPS:
+        return user_group_files_qs(user)
+    if scope == SHARED:
+        return shared_files_qs(user)
+    return reachable_files(user)
 
 
 class TrashFilter(NodeFilter):

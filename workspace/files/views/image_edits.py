@@ -139,7 +139,7 @@ class AIEditView(NodeMixin, APIView):
         responses={(200, "image/png"): OpenApiTypes.BINARY},
     )
     def post(self, request, uuid):
-        from workspace.ai.services.image import ai_edit_image
+        from workspace.ai.services.image import MAX_EDIT_SOURCE_BYTES, ai_edit_image
 
         if not settings.AI_IMAGE_MODEL:
             raise Unavailable(_("No image model is configured."))
@@ -154,6 +154,8 @@ class AIEditView(NodeMixin, APIView):
 
         if "file" in data:
             source = data["file"].read()
+        elif (file_obj.size or 0) > MAX_EDIT_SOURCE_BYTES:
+            raise ValidationError({"detail": _("This image is too large to edit.")})
         else:
             try:
                 with file_obj.content.open("rb") as handle:

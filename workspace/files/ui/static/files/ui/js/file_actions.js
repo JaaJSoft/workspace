@@ -95,8 +95,9 @@ window.fileActions = {
 
     // ── Favorites, pins and sensitive files ──────────────
 
-    // Each resolves to the uuids now as asked, and rejects with the
-    // server's reason when it refused.
+    // Each resolves to the uuids, all as asked, and rejects when the server
+    // refused: with its reason as the message, empty when it gave none, and
+    // in `done` the uuids of the slices that went through before.
     setFavorite: function(uuids, favorite) {
         return window.fileActions._batch(favorite ? 'favorite' : 'unfavorite', uuids);
     },
@@ -113,8 +114,9 @@ window.fileActions = {
 
     // POST /api/v1/files/batch changes every row it is sent or none, and
     // takes REQUEST_LIMIT uuids: a larger selection goes in slices. A slice
-    // refused after another went through resolves to the uuids already
-    // changed, so the caller can tell how far it got.
+    // refused after another went through rejects like any refusal, so a
+    // caller that only handles success never takes half a selection for all
+    // of it; `error.done` says how far it got.
     _batch: async function(action, uuids, data) {
         const done = [];
         for (let start = 0; start < uuids.length; start += window.fileActions.REQUEST_LIMIT) {
@@ -127,9 +129,10 @@ window.fileActions = {
                 body: JSON.stringify(payload),
             });
             if (!resp.ok) {
-                if (done.length) return done;
-                const body = await resp.json().catch(function() { return {}; });
-                throw new Error(window.fileActions.firstErrorMessage(body));
+                const body = await resp.json().catch(function() { return null; });
+                const error = new Error(window.fileActions.firstErrorMessage(body, ''));
+                error.done = done;
+                throw error;
             }
             done.push(...slice);
         }

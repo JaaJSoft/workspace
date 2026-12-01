@@ -718,14 +718,17 @@ window.fileBrowser = function fileBrowser() {
     async markSensitive(uuids, sensitive) {
       if (!uuids.length) return;
       this._startLoading(...uuids);
+      // Part of a long selection may have gone through before a refusal.
+      let changed = true;
       try {
         await window.fileActions.setSensitive(uuids, sensitive);
-        this.refreshFolderBrowser();
       } catch (error) {
         window.AppAlert.error(error.message || gettext('Failed to update the files'));
+        changed = Boolean(error.done && error.done.length);
       } finally {
         this._stopLoading(...uuids);
       }
+      if (changed) this.refreshFolderBrowser();
     },
 
     async togglePin(uuid, isPinned) {
@@ -783,21 +786,25 @@ window.fileBrowser = function fileBrowser() {
       window.dispatchEvent(new CustomEvent('clear-file-selection'));
     },
 
-    // Mark or unmark *uuids* in one request, greying their rows meanwhile.
-    // Resolves to the uuids now as asked, or null when the request failed.
+    // Mark or unmark *uuids*, greying their rows meanwhile. Resolves to the
+    // uuids now as asked: fewer than *uuids* when the server refused part of
+    // a long selection, null when it changed none. A refusal is announced.
     async _mark(setter, uuids, value, failure) {
       this._startLoading(...uuids);
+      let done = null;
       try {
-        const done = await setter(uuids, value);
-        window.dispatchEvent(new CustomEvent('pinned-folders-changed'));
-        this.refreshFolderBrowser();
-        return done;
+        done = await setter(uuids, value);
       } catch (error) {
         window.AppAlert.error(error.message || failure);
-        return null;
+        if (error.done && error.done.length) done = error.done;
       } finally {
         this._stopLoading(...uuids);
       }
+      if (done) {
+        window.dispatchEvent(new CustomEvent('pinned-folders-changed'));
+        this.refreshFolderBrowser();
+      }
+      return done;
     },
 
     _announceMarks(success, failed, { done, partial }) {

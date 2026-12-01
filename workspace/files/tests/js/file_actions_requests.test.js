@@ -107,13 +107,25 @@ test('a selection larger than a batch takes goes in slices', async () => {
   assert.deepEqual(Array.from(done), selection);
 });
 
-test('a slice refused after another went through answers how far the selection got', async () => {
+test('a slice refused after another went through rejects, and says how far the selection got', async () => {
+  // Resolved, it would read as the whole selection to a caller that only
+  // handles success.
   const { actions } = load(async (url, options, call) => (call === 1 ? reply(200, []) : reply(403, { detail: 'No.' })));
   const selection = uuids(1500);
 
-  const done = await actions.setFavorite(selection, true);
+  const error = await actions.setSensitive(selection, true).then(() => null, (refusal) => refusal);
 
-  assert.deepEqual(Array.from(done), selection.slice(0, 1000));
+  assert.equal(error.message, 'No.');
+  assert.deepEqual(Array.from(error.done), selection.slice(0, 1000));
+});
+
+test('a batch refused without a reason leaves the wording to its caller', async () => {
+  const { actions } = load(async () => reply(502, null));
+
+  const error = await actions.setFavorite(['a'], true).then(() => null, (refusal) => refusal);
+
+  assert.equal(error.message, '');
+  assert.deepEqual(Array.from(error.done), []);
 });
 
 // ── saving an editor ────────────────────────────────────

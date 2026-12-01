@@ -811,20 +811,24 @@ window.photosApp = function photosApp() {
     },
 
     // Blurs the photos for everyone who can open them, or stops blurring
-    // them. Resolves to whether the server took it.
+    // them. Resolves to whether the server took all of them; the tiles of
+    // those it took follow either way.
     async markSensitive(uuids, sensitive) {
+      let marked = uuids;
+      let refused = false;
       try {
         await window.fileActions.setSensitive(uuids, sensitive);
-      } catch (_) {
+      } catch (error) {
         window.AppAlert.error(gettext('Failed to update the photos'));
-        return false;
+        marked = error.done || [];
+        refused = true;
       }
-      uuids.forEach((uuid) => {
+      marked.forEach((uuid) => {
         const tile = this._tile(uuid);
         if (tile) tile.dataset.sensitive = sensitive ? String(SENSITIVE_MARKED_LEVEL) : '0';
       });
-      this._forgetActions(uuids);
-      return true;
+      this._forgetActions(marked);
+      return !refused;
     },
 
     async renamePhoto(uuid, name) {
@@ -1124,7 +1128,7 @@ window.photosApp = function photosApp() {
       const uuids = this.selection.slice();
       const add = action.add;
       this.selectionBusy = true;
-      const done = await window.fileActions.setFavorite(uuids, add).catch(() => []);
+      const done = await window.fileActions.setFavorite(uuids, add).catch((error) => error.done || []);
       this.selectionBusy = false;
       done.forEach((uuid) => {
         const tile = this._tile(uuid);

@@ -75,6 +75,18 @@ test('the recent notes are the personal ones, at any depth', () => {
   assert.deepEqual(query(makeApp(), 'recent'), { type: 'markdown', scope: 'mine', ordering: '-updated_at' });
 });
 
+test('the recent notes stay latest first whatever the sort preference', () => {
+  const app = makeApp();
+  app._sortParam = () => 'name';
+
+  assert.equal(query(app, 'recent').ordering, '-updated_at');
+  assert.equal(query(app, 'all').ordering, 'name');
+
+  // A search of the recent view ranks by the preference, as every search does.
+  app.filters.search = 'plan';
+  assert.equal(query(app, 'recent').ordering, 'name');
+});
+
 test('the favorites reach every starred note the user can open', () => {
   assert.deepEqual(query(makeApp(), 'favorites'), { type: 'markdown', favorite: 'true', ordering: '-updated_at' });
 });

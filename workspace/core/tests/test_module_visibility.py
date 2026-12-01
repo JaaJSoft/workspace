@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
 from django.db import connection
+from django.template import Context, Template
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
@@ -243,9 +244,9 @@ class ContextProcessorVisibilityTests(TestCase):
         staff_slugs = {m["slug"] for m in staff_ctx["workspace_active_modules"]}
         self.assertNotIn("lab", normal_slugs)
         self.assertIn("lab", staff_slugs)
-        self.assertEqual(normal_ctx["workspace_commands"], [])
+        self.assertEqual(normal_ctx["workspace_commands"](), [])
         self.assertEqual(
-            [c["module"]["slug"] for c in staff_ctx["workspace_commands"]], ["lab"]
+            [c["module"]["slug"] for c in staff_ctx["workspace_commands"]()], ["lab"]
         )
 
     @patch("workspace.core.services.search.registry")
@@ -308,6 +309,26 @@ class ContextProcessorVisibilityTests(TestCase):
                 for q in capture.captured_queries
             )
         )
+
+    @patch("workspace.core.context_processors.CommandSerializer")
+    @patch("workspace.core.services.search.registry")
+    @patch("workspace.core.services.module_visibility.registry")
+    def test_the_palette_is_built_only_by_a_template_that_draws_it(
+        self, svc_registry, search_registry, serializer
+    ):
+        svc_registry.get_active.return_value = [_module("files")]
+        search_registry.get_active_commands.return_value = []
+        serializer.return_value.data = [{"name": "Files"}]
+
+        ctx = self._ctx(self.normal)
+        Template("{{ workspace_current_module }}").render(Context(ctx))
+        serializer.assert_not_called()
+
+        html = Template(
+            '{{ workspace_commands|json_script:"workspace-commands" }}'
+        ).render(Context(ctx))
+        serializer.assert_called_once()
+        self.assertIn('[{"name": "Files"}]', html)
 
 
 class OwningModuleTests(SimpleTestCase):

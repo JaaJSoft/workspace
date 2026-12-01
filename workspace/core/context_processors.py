@@ -76,6 +76,13 @@ def workspace_modules(request):
         switcher_modules = SimpleLazyObject(
             lambda: switcher_modules_for(request.user, current)
         )
+
+    # A template calls a callable when it reads it, so only a page drawing
+    # the palette builds it. A lazy object would not get through json_script,
+    # whose encoder needs a real list.
+    def palette_commands():
+        return CommandSerializer(list_commands(request.user), many=True).data
+
     return {
         "workspace_blur_from": blur_from(blur_preference),
         "workspace_reveal_sensitive_on_hover": reveal_sensitive_on_hover,
@@ -86,9 +93,7 @@ def workspace_modules(request):
         "workspace_search_scope": search_scope,
         "workspace_apple_keyboard": apple_keyboard(request),
         "workspace_switcher_modules": switcher_modules,
-        "workspace_commands": CommandSerializer(
-            list_commands(request.user), many=True
-        ).data,
+        "workspace_commands": palette_commands,
         "APP_VERSION": settings.APP_VERSION,
         "CHANGELOG_UNREAD": changelog_unread,
         "ONBOARDING_PENDING": onboarding_pending,

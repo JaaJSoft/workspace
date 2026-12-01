@@ -6,6 +6,7 @@ from rest_framework.generics import ListAPIView
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from workspace.common.pagination import ListPagination
 from workspace.core.serializers import (
     ActivityEventSerializer,
     ActivityEventsQuerySerializer,
@@ -26,6 +27,12 @@ from workspace.core.services.activity import (
 )
 
 
+class ActivityEventPagination(ListPagination):
+    # Every module builds offset + limit events in Python to merge them, so
+    # a page costs its own length on top of its depth.
+    max_limit = 100
+
+
 @extend_schema(tags=["Activity"])
 @extend_schema_view(
     get=extend_schema(
@@ -39,6 +46,7 @@ from workspace.core.services.activity import (
 )
 class ActivityEventListView(ListAPIView):
     serializer_class = ActivityEventSerializer
+    pagination_class = ActivityEventPagination
     filter_backends = []
 
     def list(self, request, *args, **kwargs):

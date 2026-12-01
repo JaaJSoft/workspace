@@ -310,8 +310,7 @@ window.fileBrowser = function fileBrowser() {
           document.getElementById('create-file-dialog').close();
           this.refreshFolderBrowser();
         } else {
-          const refusal = await response.json().catch(() => null);
-          window.AppAlert.error(window.fileActions.firstErrorMessage(refusal, gettext('Failed to create file')));
+          window.AppAlert.error(await window.apiErrorFrom(response, gettext('Failed to create file')));
         }
       } catch (error) {
         window.AppAlert.error(gettext('Failed to create file'));
@@ -1033,8 +1032,7 @@ window.fileBrowser = function fileBrowser() {
           }),
         });
         if (!resp.ok) {
-          const body = await resp.json().catch(() => ({}));
-          window.AppAlert.error(window.fileActions.firstErrorMessage(body));
+          window.AppAlert.error(await window.apiErrorFrom(resp, gettext('Failed to create shortcut')));
           return;
         }
         window.AppAlert.success(interpolate(
@@ -1116,7 +1114,7 @@ window.fileBrowser = function fileBrowser() {
       if (!this.selectedFile || this.selectedFile.uuid !== uuid) {
         const resp = await fetch(`/api/v1/files/${uuid}`);
         if (!resp.ok) {
-          window.AppAlert.error(gettext('Failed to load tags'));
+          window.AppAlert.error(await window.apiErrorFrom(resp, gettext('Failed to load tags')));
           return;
         }
         const data = await resp.json();

@@ -3,10 +3,11 @@
 const assert = require('node:assert');
 const { test } = require('node:test');
 const { loadScripts } = require('../../../common/tests/js/loader');
+const { API_ERROR_SCRIPTS, reply } = require('./api');
 
 function makeMixin(extra = {}) {
   const ctx = loadScripts([
-    'workspace/files/ui/static/files/ui/js/file_actions.js',
+    ...API_ERROR_SCRIPTS,
     'workspace/files/ui/static/files/ui/js/tags.js',
   ], {
     getCSRFToken: () => 'token',
@@ -68,6 +69,26 @@ test('deleteTag drops the tag locally and announces the change', async () => {
   assert.deepStrictEqual(calls, [['/api/v1/files/tags/b', 'DELETE']]);
   assert.deepStrictEqual(m.allTags.map((t) => t.uuid), ['a', 'c', 'd']);
   assert.deepStrictEqual(events, ['tags-changed']);
+});
+
+test('a tag the server refuses to delete stays listed and the manager says why', async () => {
+  const m = makeMixin({
+    fetch: async () => reply(403, { detail: 'Only the owner of a tag can delete it.' }),
+    AppDialog: { confirm: async () => true },
+  });
+
+  await m.deleteTag(m.allTags[0]);
+
+  assert.equal(m.tagManager.error, 'Only the owner of a tag can delete it.');
+  assert.equal(m.allTags.length, 4);
+});
+
+test('a tag change refused without a reason says so in the words of the manager', async () => {
+  const m = makeMixin({ fetch: async () => reply(502, null) });
+
+  await m.toggleTagFavorite(m.allTags[0]);
+
+  assert.equal(m.tagManager.error, 'Failed to update the tag.');
 });
 
 function taggingMixin(status) {

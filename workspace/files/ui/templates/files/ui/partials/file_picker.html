@@ -213,8 +213,7 @@
           this.showNewFolder = false;
           await this.fetchItems(this.currentFolder?.uuid || this.space.rootUuid);
         } else {
-          const err = await res.json().catch(() => ({}));
-          AppDialog.error({ message: window.fileActions.firstErrorMessage(err, '{{ create_folder_failed_message|escapejs }}') });
+          AppDialog.error({ message: await window.apiErrorFrom(res, '{{ create_folder_failed_message|escapejs }}') });
         }
       } catch (e) { /* ignore */ }
       this.creatingFolder = false;

@@ -782,7 +782,7 @@
           if (!resp.ok) {
             throw new Error(resp.status === 423 ?
               '{{ edit_locked_message|escapejs }}' :
-              '{{ edit_not_saved_message|escapejs }}');
+              await window.apiErrorFrom(resp, '{{ edit_not_saved_message|escapejs }}'));
           }
           const data = await resp.json();
           this.edit = data.image_edit;
@@ -924,11 +924,8 @@
           });
 
           if (!resp.ok) {
-            const err = await resp.json().catch(function() {
-              return null;
-            });
-            throw new Error(window.fileActions.firstErrorMessage(
-              err,
+            throw new Error(await window.apiErrorFrom(
+              resp,
               interpolate('{{ ai_edit_failed_message|escapejs }}', {
                 status: resp.status
               }, true)
@@ -988,10 +985,7 @@
           });
 
           if (!resp.ok) {
-            const err = await resp.json().catch(function() {
-              return null;
-            });
-            throw new Error(window.fileActions.firstErrorMessage(err, '{{ save_failed_message|escapejs }}'));
+            throw new Error(await window.apiErrorFrom(resp, '{{ save_failed_message|escapejs }}'));
           }
 
           const saved = await resp.json();

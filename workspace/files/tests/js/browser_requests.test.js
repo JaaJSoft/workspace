@@ -6,7 +6,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadScripts } = require('../../../common/tests/js/loader');
-const { reply } = require('./api');
+const { API_ERROR_SCRIPTS, reply } = require('./api');
 
 function makeBrowser(answer, { folder = 'folder-a' } = {}) {
   const requests = [];
@@ -14,6 +14,7 @@ function makeBrowser(answer, { folder = 'folder-a' } = {}) {
   const closed = [];
   const busy = [];
   const ctx = loadScripts([
+    ...API_ERROR_SCRIPTS,
     'workspace/files/ui/static/files/ui/js/file_actions.js',
     'workspace/files/ui/static/files/ui/js/browser.js',
   ], {

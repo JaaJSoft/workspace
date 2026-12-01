@@ -265,10 +265,14 @@ window.shareModal = function shareModal() {
         'X-CSRFToken': csrfToken,
       };
       let errors = 0;
+      let refusal = null;
       const send = async (url, options) => {
         try {
           const resp = await fetch(url, { headers, ...options });
-          if (!resp.ok) errors++;
+          if (!resp.ok) {
+            errors++;
+            refusal = refusal || await resp.json().catch(() => null);
+          }
         } catch (e) { errors++; }
       };
       const shareUrl = (share) => `/api/v1/files/shares/${share.uuid}`;
@@ -291,11 +295,13 @@ window.shareModal = function shareModal() {
       this.saving = false;
 
       if (errors > 0 && window.AppAlert) {
-        window.AppAlert.error(interpolate(ngettext(
+        const counted = interpolate(ngettext(
           'Some changes failed (%(count)s error)',
           'Some changes failed (%(count)s errors)',
           errors,
-        ), { count: errors }, true));
+        ), { count: errors }, true);
+        // One refused change says why; several keep their count.
+        window.AppAlert.error(errors === 1 ? window.apiErrorMessage(refusal, counted) : counted);
       } else if (window.AppAlert) {
         window.AppAlert.success(gettext('Sharing updated'));
       }
@@ -439,7 +445,7 @@ window.shareModal = function shareModal() {
           this.closeLinkForm();
           await this.loadShareLinks();
         } else {
-          this.linkError = await this._linkFailure(resp, gettext('The link could not be created.'));
+          this.linkError = await window.apiErrorFrom(resp, gettext('The link could not be created.'));
         }
       } catch (e) {
         this.linkError = gettext('The link could not be created.');
@@ -460,7 +466,7 @@ window.shareModal = function shareModal() {
         if (resp.ok || resp.status === 404) {
           this.shareLinks = this.shareLinks.filter(l => l.uuid !== linkUuid);
         } else {
-          this.linkError = await this._linkFailure(resp, gettext('The link could not be revoked.'));
+          this.linkError = await window.apiErrorFrom(resp, gettext('The link could not be revoked.'));
         }
       } catch (e) {
         this.linkError = gettext('The link could not be revoked.');
@@ -477,11 +483,6 @@ window.shareModal = function shareModal() {
     // svg on screen, png for a download that lands in a gallery or a print job.
     linkQrUrl(link, kind = 'svg') {
       return `${link.qrcode_url}?kind=${kind}`;
-    },
-
-    async _linkFailure(resp, fallback) {
-      const data = await resp.json().catch(() => null);
-      return window.fileActions.firstErrorMessage(data, fallback);
     },
 
     formatLinkExpiry(expiresAt) {

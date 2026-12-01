@@ -282,13 +282,20 @@ class HiddenBatchTests(HiddenApiTestCase):
             self.assertIn(field, response.json(), body)
         self.assertEqual(self.hidden(), set())
 
-    def test_unhides(self):
+    def test_unhide_answers_the_photos_named_as_the_library_reads_them(self):
         hide_files(self.user, [self.photo, self.folder])
 
-        response = self.batch("unhide", [self.photo.pk])
+        response = self.batch("unhide", [self.photo.pk, self.folder.pk])
 
-        self.assertEqual(_answer(response), (204, b""))
-        self.assertEqual(self.hidden(), {self.folder.pk})
+        # A folder is no photo: it is left out of the answer.
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [(m["uuid"], m["is_hidden"]) for m in response.json()],
+            [(str(self.photo.pk), False)],
+        )
+        media = self.client.get(f"/api/v1/photos/media/{self.photo.pk}").json()
+        self.assertEqual(response.json()[0], media)
+        self.assertEqual(self.hidden(), set())
 
     def test_a_photo_brought_back_under_a_hidden_folder_still_reads_hidden(self):
         inside = make_photo(self.user, "b.jpg", _at(2024, 7, 15), parent=self.folder)
@@ -296,14 +303,13 @@ class HiddenBatchTests(HiddenApiTestCase):
 
         response = self.batch("unhide", [inside.pk, self.photo.pk])
 
-        self.assertEqual(response.status_code, 204)
+        # What the page needs to keep the tile of a photo its folder hides.
+        self.assertEqual(
+            [(m["uuid"], m["is_hidden"]) for m in response.json()],
+            [(str(inside.pk), True), (str(self.photo.pk), False)],
+        )
         self.assertEqual(self.hidden(), {self.folder.pk})
         self.assertNotIn(inside, library_files(self.user))
-        media = "/api/v1/photos/media"
-        self.assertTrue(self.client.get(f"{media}/{inside.pk}").json()["is_hidden"])
-        self.assertFalse(
-            self.client.get(f"{media}/{self.photo.pk}").json()["is_hidden"]
-        )
 
     def test_unhiding_a_file_of_a_group_one_left_answers_like_an_unknown_one(self):
         picnic = self.family_picnic()

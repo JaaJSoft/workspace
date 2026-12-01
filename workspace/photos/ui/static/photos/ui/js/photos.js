@@ -103,7 +103,8 @@ const PHOTOS_BATCH_SIZE = 1000;
 // rows the server answered, or nothing for an action that answers none. A
 // refusal past the first thousand leaves the earlier ones applied: the error
 // then carries what is left to do as `remaining`, for a caller whose action
-// must not be sent twice for the same row.
+// must not be sent twice for the same row, and in `answered` what the server
+// answered for the rest.
 async function photosBatch(url, action, uuids, data) {
   const answered = [];
   for (let start = 0; start < uuids.length; start += PHOTOS_BATCH_SIZE) {
@@ -114,6 +115,7 @@ async function photosBatch(url, action, uuids, data) {
       rows = await photosJson('POST', url, body);
     } catch (err) {
       if (start > 0) err.remaining = uuids.slice(start);
+      err.answered = answered;
       throw err;
     }
     if (rows) answered.push(...rows);

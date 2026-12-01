@@ -146,11 +146,13 @@ class NarrowRequestsTests(APITestCase):
                 f"{API}/hidden/batch", {"action": "hide", "uuids": uuids}
             )
         )
-        self.assertReadsNoLibrary(
+        unhidden = self.assertReadsNoLibrary(
             lambda: self._post(
                 f"{API}/hidden/batch", {"action": "unhide", "uuids": uuids}
-            ),
-            204,
+            )
+        )
+        self.assertEqual(
+            [row["uuid"] for row in unhidden.json()], [str(self.beach.uuid)]
         )
 
     def test_hiding_and_unhiding_one_photo(self):

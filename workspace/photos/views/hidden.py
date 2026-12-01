@@ -5,7 +5,11 @@ anyone else's library shows. A folder hides everything under it.
 """
 
 from django.http import Http404
-from drf_spectacular.utils import extend_schema, extend_schema_view
+from drf_spectacular.utils import (
+    PolymorphicProxySerializer,
+    extend_schema,
+    extend_schema_view,
+)
 from rest_framework.generics import ListAPIView
 
 from workspace.common.views import BatchView, LinkView
@@ -14,9 +18,10 @@ from workspace.files.models import File
 from ..filters import HiddenFilter
 from ..models import HiddenFile
 from ..queries import hidden_entries, hideable_among
-from ..serializers import HiddenSerializer
+from ..serializers import HiddenSerializer, MediaSerializer
 from ..services.hidden import hide_files, unhide_files
 from .context import named_rows
+from .media import answered_media
 
 
 @extend_schema(tags=["Photos - Hidden"])
@@ -70,10 +75,25 @@ class HiddenView(LinkView):
 
 
 @extend_schema(tags=["Photos - Hidden"])
+@extend_schema_view(
+    post=extend_schema(
+        responses={
+            200: PolymorphicProxySerializer(
+                component_name="HiddenBatchAnswer",
+                serializers=[HiddenSerializer, MediaSerializer],
+                resource_type_field_name=None,
+                many=True,
+            )
+        }
+    )
+)
 class HiddenBatchView(BatchView):
     """Hide a selection of photos and folders, or bring one back.
 
     `hide` answers what is now hidden; one already hidden is among them.
+    `unhide` answers the photos and videos named as the library now reads
+    them: one under a folder still hidden stays `is_hidden`. A folder is no
+    photo, and is left out of that answer.
     """
 
     queryset = File.objects.none()
@@ -84,6 +104,11 @@ class HiddenBatchView(BatchView):
     def get_rows(self, uuids):
         return named_rows(hideable_among(self.request.user, uuids), uuids)
 
+    def get_serializer_class(self):
+        if self.request.data.get("action") == "unhide":
+            return MediaSerializer
+        return HiddenSerializer
+
     def perform_hide(self, files, data):
         user = self.request.user
         hide_files(user, files)
@@ -92,4 +117,8 @@ class HiddenBatchView(BatchView):
         return [found[f.pk] for f in files if f.pk in found]
 
     def perform_unhide(self, files, data):
-        unhide_files(self.request.user, [f.pk for f in files])
+        user = self.request.user
+        unhide_files(user, [f.pk for f in files])
+        media = [f.pk for f in files if f.node_type == File.NodeType.FILE]
+        found = answered_media(user, media).in_bulk()
+        return [found[pk] for pk in media if pk in found]

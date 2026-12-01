@@ -1792,9 +1792,9 @@ test('the page tells the menus whether it is the Hidden view', () => {
 });
 
 const HIDDEN_BATCH = 'POST /api/v1/photos/hidden/batch';
-// The Hidden view asks which photos the library still hides after an unhide.
-const STILL_HIDDEN = 'GET /api/v1/photos/media?hidden=true&limit=1000&offset=0';
 const hiddenEntries = (...uuids) => uuids.map((uuid) => ({ uuid, type: 'media' }));
+// An unhide answers the photos named as the library now reads them.
+const unhidden = (...uuids) => uuids.map((uuid) => ({ uuid, is_hidden: false }));
 
 test('hiding sends the selection as a batch and takes the tiles off the page', async () => {
   const page = hiddenPage(['a', 'b', 'c']);
@@ -1817,16 +1817,17 @@ test('hiding sends the selection as a batch and takes the tiles off the page', a
   assert.deepEqual(refreshed, [['photos-nav', 'photos-header']]);
 });
 
-test('unhiding on the Hidden view unhides the batch, then asks what the library still hides', async () => {
+test('unhiding on the Hidden view sends the batch alone, and takes the tiles off the page', async () => {
   const page = hiddenPage(['a'], { hiddenView: true });
   const requests = [];
-  const { app } = loadHidden(page, { [HIDDEN_BATCH]: null, [STILL_HIDDEN]: [] }, requests);
+  const { app } = loadHidden(page, { [HIDDEN_BATCH]: unhidden('a') }, requests);
 
   await app.setPhotosHidden(['a'], false);
 
+  // What the library still hides comes with the answer: reading the whole
+  // Hidden view would cost what is hidden, not what was asked.
   assert.deepEqual(requests.map((r) => r.slice(0, 3)), [
     ['POST', '/api/v1/photos/hidden/batch', { action: 'unhide', uuids: ['a'] }],
-    ['GET', '/api/v1/photos/media?hidden=true&limit=1000&offset=0', undefined],
   ]);
   assert.equal(page.tiles.a.removed, true);
 });
@@ -1836,8 +1837,8 @@ test('unhiding keeps the tiles a hidden folder still hides, and says so', async 
   const alerts = [];
   const { app, refreshed } = loadHidden(
     page,
-    // b is in a hidden folder; z is another hidden photo, not one asked about.
-    { [HIDDEN_BATCH]: null, [STILL_HIDDEN]: [{ uuid: 'z', is_hidden: true }, { uuid: 'b', is_hidden: true }] },
+    // b is in a hidden folder: the answer says it still reads hidden.
+    { [HIDDEN_BATCH]: [{ uuid: 'a', is_hidden: false }, { uuid: 'b', is_hidden: true }] },
     [],
     alerts,
   );
@@ -1854,46 +1855,24 @@ test('unhiding keeps the tiles a hidden folder still hides, and says so', async 
   assert.deepEqual(refreshed, [['photos-nav', 'photos-header']]);
 });
 
-test('what the library still hides is read past its first page', async () => {
-  const page = hiddenPage(['a', 'b'], { hiddenView: true });
-  const asked = [];
-  const { app } = loadHidden(page, {}, [], [], {
+test('an unhide refused past its first thousand brings back what went through, and says the rest failed', async () => {
+  const uuids = Array.from({ length: 1001 }, (_, i) => `u${i}`);
+  const page = hiddenPage(uuids, { hiddenView: true });
+  const alerts = [];
+  const { app } = loadHidden(page, {}, [], alerts, {
     fetch: (url, opts = {}) => {
-      if (opts.method === 'POST') return Promise.resolve({ ok: true, status: 204 });
-      asked.push(url);
-      const first = url.endsWith('offset=0');
-      return Promise.resolve({
-        ok: true,
-        status: 200,
-        headers: { get: (name) => (name === 'X-Has-More' ? String(first) : null) },
-        json: () => Promise.resolve(first ? [{ uuid: 'z' }] : [{ uuid: 'b' }]),
-      });
+      const asked = JSON.parse(opts.body).uuids;
+      if (asked.length === 1) return Promise.resolve({ ok: false, status: 400 });
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(unhidden(...asked)) });
     },
   });
 
-  await app.setPhotosHidden(['a', 'b'], false);
+  await app.setPhotosHidden(uuids, false);
 
-  assert.deepEqual(asked, [
-    '/api/v1/photos/media?hidden=true&limit=1000&offset=0',
-    '/api/v1/photos/media?hidden=true&limit=1000&offset=1000',
-  ]);
-  assert.equal(page.tiles.a.removed, true);
-  assert.equal(page.tiles.b.removed, undefined);
-});
-
-test('an unhide whose check failed leaves the tiles and says so', async () => {
-  const page = hiddenPage(['a'], { hiddenView: true });
-  const alerts = [];
-  const { app } = loadHidden(page, {}, [], alerts, {
-    fetch: (url, opts = {}) => Promise.resolve(
-      opts.method === 'POST' ? { ok: true, status: 204 } : { ok: false, status: 500 },
-    ),
-  });
-
-  await app.setPhotosHidden(['a'], false);
-
-  assert.deepEqual(alerts, ['Failed to unhide']);
-  assert.equal(page.tiles.a.removed, undefined);
+  assert.equal(page.tiles.u0.removed, true);
+  assert.equal(page.tiles.u999.removed, true);
+  assert.equal(page.tiles.u1000.removed, undefined);
+  assert.deepEqual(alerts, ['Failed to unhide', '1000 photos back in your library']);
   assert.equal(app.hiddenBusy, false);
 });
 

@@ -4,24 +4,6 @@
 // the Hidden view (?hidden=1) is the only listing showing them.
 
 const PHOTOS_HIDDEN_API = '/api/v1/photos/hidden';
-const PHOTOS_MEDIA_API = '/api/v1/photos/media';
-
-// The photos among `uuids` the library still hides, as a Set: brought back
-// one by one, a photo inside a hidden folder stays hidden.
-async function photosStillHidden(uuids) {
-  const asked = new Set(uuids);
-  const kept = new Set();
-  for (let offset = 0; ; offset += PHOTOS_BATCH_SIZE) {
-    const response = await fetch(
-      `${PHOTOS_MEDIA_API}?hidden=true&limit=${PHOTOS_BATCH_SIZE}&offset=${offset}`,
-    );
-    if (!response.ok) throw new Error(String(response.status));
-    for (const media of await response.json()) {
-      if (asked.has(media.uuid)) kept.add(media.uuid);
-    }
-    if (response.headers.get('X-Has-More') !== 'true') return kept;
-  }
-}
 
 function photosHiddenFoldersData() {
   const el = document.getElementById('photos-hidden-folders-data');
@@ -62,24 +44,29 @@ window.photosHiddenMixin = function photosHiddenMixin() {
     // Hides the photos, or on the Hidden view brings them back: either way
     // they leave the listing on screen. A photo inside a hidden folder stays
     // hidden whatever is done to it alone: only unhiding the folder brings
-    // it back, so its tile stays.
+    // it back, so its tile stays. The unhide answers which ones those are.
     async setPhotosHidden(uuids, hide) {
       if (!uuids || !uuids.length || this.hiddenBusy) return;
       const files = uuids.slice();
       const fromHiddenView = this.hiddenView;
       this.closeSelectionMenu();
       this.hiddenBusy = true;
-      let kept = new Set();
+      let answered;
+      let done = files;
       try {
-        await photosBatch(`${PHOTOS_HIDDEN_API}/batch`, hide ? 'hide' : 'unhide', files);
-        if (!hide) kept = await photosStillHidden(files);
-      } catch (_) {
+        answered = await photosBatch(`${PHOTOS_HIDDEN_API}/batch`, hide ? 'hide' : 'unhide', files);
+      } catch (err) {
         window.AppAlert.error(hide ? gettext('Failed to hide') : gettext('Failed to unhide'));
-        return;
+        // A refusal past the first thousand: the slices before it went through.
+        const left = new Set(err.remaining || files);
+        done = files.filter((uuid) => !left.has(uuid));
+        answered = err.answered || [];
       } finally {
         this.hiddenBusy = false;
       }
-      const moved = files.filter((uuid) => !kept.has(uuid));
+      if (!done.length) return;
+      const kept = new Set(hide ? [] : answered.filter((media) => media.is_hidden).map((media) => media.uuid));
+      const moved = done.filter((uuid) => !kept.has(uuid));
       this.clearSelection();
       if (this.hiddenView !== fromHiddenView) {
         // The user crossed between the library and the Hidden view while the

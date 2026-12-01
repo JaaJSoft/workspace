@@ -3,9 +3,10 @@ from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
-from rest_framework.test import APITestCase
+from rest_framework.test import APIRequestFactory, APITestCase
 
 from workspace.files.models import File, FileFavorite, FileLink, FileTag, Tag
+from workspace.files.serializers import FileSerializer
 from workspace.files.services.graph import build_file_graph
 
 User = get_user_model()
@@ -44,24 +45,22 @@ class BuildFileGraphTests(TestCase):
 
     def test_mine_scope_nodes_and_edges(self):
         g = build_file_graph(self.user, scope="mine", file_type="markdown")
-        ids = {n["uuid"] for n in g["nodes"]}
+        ids = {str(n.uuid) for n in g["nodes"]}
         self.assertEqual(ids, {str(self.a.uuid), str(self.b.uuid), str(self.c.uuid)})
         # Orphan c is included; non-markdown n.txt excluded.
-        self.assertEqual(
-            g["edges"], [{"source": str(self.a.uuid), "target": str(self.b.uuid)}]
-        )
+        self.assertEqual(g["edges"], [{"source": self.a.uuid, "target": self.b.uuid}])
         # The a->x edge is dropped: x is out of scope.
 
     def test_favorite_and_parent_flags(self):
         g = build_file_graph(self.user, scope="mine", file_type="markdown")
-        by_id = {n["uuid"]: n for n in g["nodes"]}
-        self.assertTrue(by_id[str(self.b.uuid)]["is_favorite"])
-        self.assertFalse(by_id[str(self.a.uuid)]["is_favorite"])
-        self.assertIsNone(by_id[str(self.a.uuid)]["parent"])
+        by_id = {str(n.uuid): n for n in g["nodes"]}
+        self.assertTrue(by_id[str(self.b.uuid)].is_favorite)
+        self.assertFalse(by_id[str(self.a.uuid)].is_favorite)
+        self.assertIsNone(by_id[str(self.a.uuid)].parent_id)
 
     def test_type_filter_optional(self):
         g = build_file_graph(self.user, scope="mine", file_type=None)
-        ids = {n["uuid"] for n in g["nodes"]}
+        ids = {str(n.uuid) for n in g["nodes"]}
         self.assertIn(str(self.t.uuid), ids)  # no type filter -> txt included
 
     def test_all_scope_includes_shared(self):
@@ -75,11 +74,9 @@ class BuildFileGraphTests(TestCase):
             permission=FileShare.Permission.READ_ONLY,
         )
         g = build_file_graph(self.user, scope="all", file_type="markdown")
-        ids = {n["uuid"] for n in g["nodes"]}
+        ids = {str(n.uuid) for n in g["nodes"]}
         self.assertIn(str(self.x.uuid), ids)
-        self.assertIn(
-            {"source": str(self.a.uuid), "target": str(self.x.uuid)}, g["edges"]
-        )
+        self.assertIn({"source": self.a.uuid, "target": self.x.uuid}, g["edges"])
 
     def test_all_scope_no_duplicate_nodes_when_owned_and_shared(self):
         # accessible_files_q ORs owner with a join to shares; an owned file with
@@ -101,7 +98,7 @@ class BuildFileGraphTests(TestCase):
             permission=FileShare.Permission.READ_ONLY,
         )
         g = build_file_graph(self.user, scope="all", file_type="markdown")
-        ids = [n["uuid"] for n in g["nodes"]]
+        ids = [str(n.uuid) for n in g["nodes"]]
         self.assertEqual(len(ids), len(set(ids)))
         self.assertEqual(ids.count(str(self.a.uuid)), 1)
 
@@ -109,12 +106,10 @@ class BuildFileGraphTests(TestCase):
         d = _note(self.user, "d.md", deleted=True)
         FileLink.objects.create(source=self.a, target=d)
         g = build_file_graph(self.user, scope="mine", file_type="markdown")
-        ids = {n["uuid"] for n in g["nodes"]}
+        ids = {str(n.uuid) for n in g["nodes"]}
         self.assertNotIn(str(d.uuid), ids)
         # No edge to the deleted node.
-        self.assertNotIn(
-            {"source": str(self.a.uuid), "target": str(d.uuid)}, g["edges"]
-        )
+        self.assertNotIn({"source": self.a.uuid, "target": d.uuid}, g["edges"])
 
     def test_deleted_excluded_in_all_scope(self):
         # Covers the visibility branches of scope="all": a trashed owned note
@@ -130,7 +125,7 @@ class BuildFileGraphTests(TestCase):
             permission="ro",
         )
         g = build_file_graph(self.user, scope="all", file_type="markdown")
-        ids = {n["uuid"] for n in g["nodes"]}
+        ids = {str(n.uuid) for n in g["nodes"]}
         self.assertNotIn(str(d_owned.uuid), ids)
         self.assertNotIn(str(d_shared.uuid), ids)
 
@@ -147,7 +142,7 @@ class BuildFileGraphTests(TestCase):
         g = build_file_graph(
             self.user, scope="mine", file_type="markdown", under=folder.uuid
         )
-        ids = {n["uuid"] for n in g["nodes"]}
+        ids = {str(n.uuid) for n in g["nodes"]}
         self.assertEqual(ids, {str(inside.uuid), str(nested.uuid)})
         self.assertNotIn(str(self.a.uuid), ids)  # root-level note, outside the folder
 
@@ -162,7 +157,7 @@ class BuildFileGraphTests(TestCase):
     def test_search_filters_nodes_by_name(self):
         # search keeps only name-matching nodes; edges drop to the surviving set.
         g = build_file_graph(self.user, scope="mine", file_type="markdown", search="b")
-        ids = {n["uuid"] for n in g["nodes"]}
+        ids = {str(n.uuid) for n in g["nodes"]}
         self.assertEqual(ids, {str(self.b.uuid)})  # only b.md matches "b"
         self.assertEqual(g["edges"], [])  # a->b dropped: a filtered out
 
@@ -172,20 +167,20 @@ class BuildFileGraphTests(TestCase):
             g = build_file_graph(
                 self.user, scope="mine", file_type="markdown", search=search
             )
-            self.assertEqual({n["uuid"] for n in g["nodes"]}, {str(resume.uuid)})
+            self.assertEqual({str(n.uuid) for n in g["nodes"]}, {str(resume.uuid)})
 
     def test_favorites_true_keeps_only_favorites(self):
         g = build_file_graph(
             self.user, scope="mine", file_type="markdown", favorites=True
         )
-        ids = {n["uuid"] for n in g["nodes"]}
+        ids = {str(n.uuid) for n in g["nodes"]}
         self.assertEqual(ids, {str(self.b.uuid)})  # only b is favorited
 
     def test_favorites_false_excludes_favorites(self):
         g = build_file_graph(
             self.user, scope="mine", file_type="markdown", favorites=False
         )
-        ids = {n["uuid"] for n in g["nodes"]}
+        ids = {str(n.uuid) for n in g["nodes"]}
         self.assertEqual(ids, {str(self.a.uuid), str(self.c.uuid)})  # b dropped
 
     def test_exclude_descendants_of_drops_subtree(self):
@@ -199,7 +194,7 @@ class BuildFileGraphTests(TestCase):
             file_type="markdown",
             exclude_descendants_of=folder.uuid,
         )
-        ids = {n["uuid"] for n in g["nodes"]}
+        ids = {str(n.uuid) for n in g["nodes"]}
         self.assertNotIn(str(inside.uuid), ids)  # subtree dropped
         self.assertIn(str(self.a.uuid), ids)  # root-level note kept
 
@@ -211,7 +206,7 @@ class BuildFileGraphTests(TestCase):
         g = build_file_graph(
             self.user, scope="mine", file_type="markdown", tags=[tag.uuid]
         )
-        ids = {n["uuid"] for n in g["nodes"]}
+        ids = {str(n.uuid) for n in g["nodes"]}
         self.assertEqual(ids, {str(self.b.uuid)})
         self.assertEqual(g["edges"], [])
 
@@ -224,7 +219,7 @@ class BuildFileGraphTests(TestCase):
         g = build_file_graph(
             self.user, scope="mine", file_type="markdown", tags=[t1.uuid, t2.uuid]
         )
-        ids = {n["uuid"] for n in g["nodes"]}
+        ids = {str(n.uuid) for n in g["nodes"]}
         self.assertEqual(ids, {str(self.a.uuid), str(self.c.uuid)})
 
     def test_tags_filter_no_duplicate_when_node_has_several_selected_tags(self):
@@ -237,46 +232,27 @@ class BuildFileGraphTests(TestCase):
         g = build_file_graph(
             self.user, scope="mine", file_type="markdown", tags=[t1.uuid, t2.uuid]
         )
-        ids = [n["uuid"] for n in g["nodes"]]
+        ids = [str(n.uuid) for n in g["nodes"]]
         self.assertEqual(ids.count(str(self.a.uuid)), 1)
 
     def test_tags_none_applies_no_filter(self):
         tag = Tag.objects.create(owner=self.user, name="work")
         FileTag.objects.create(file=self.b, tag=tag)
         g = build_file_graph(self.user, scope="mine", file_type="markdown", tags=None)
-        ids = {n["uuid"] for n in g["nodes"]}
+        ids = {str(n.uuid) for n in g["nodes"]}
         self.assertEqual(ids, {str(self.a.uuid), str(self.b.uuid), str(self.c.uuid)})
 
-    def test_nodes_are_file_serializer_dto(self):
-        # A node is the canonical FileSerializer DTO, not a hand-rolled subset:
-        # keyed by "uuid" (no synthetic "id") and carrying the full surface.
+    def test_nodes_are_rows_the_file_serializer_reads(self):
+        # A node is the file every other answer of the API shows, not a
+        # hand-rolled subset: the serializer refuses a row missing an annotation.
         g = build_file_graph(self.user, scope="mine", file_type="markdown")
-        node = next(n for n in g["nodes"] if n["uuid"] == str(self.a.uuid))
+        request = APIRequestFactory().get("/api/v1/files/graph")
+        request.user = self.user
+        nodes = FileSerializer(g["nodes"], many=True, context={"request": request}).data
+        node = next(n for n in nodes if n["uuid"] == str(self.a.uuid))
         self.assertNotIn("id", node)
-        expected = {
-            "uuid",
-            "name",
-            "node_type",
-            "parent",
-            "type",
-            "icon",
-            "color",
-            "owner",
-            "size",
-            "mime_type",
-            "path",
-            "category",
-            "is_favorite",
-            "is_file",
-            "is_folder",
-            "is_viewable",
-            "content_url",
-            "is_pinned",
-            "is_shared",
-            "tags",
-            "has_children",
-        }
-        self.assertTrue(expected.issubset(node.keys()))
+        self.assertEqual(node["owner"]["username"], "g")
+        self.assertEqual(node["permission"], "manage")
 
 
 class GraphAttachmentsTests(TestCase):
@@ -313,12 +289,12 @@ class GraphAttachmentsTests(TestCase):
         )
 
     def test_off_by_default(self):
-        ids = {n["uuid"] for n in self._graph()["nodes"]}
+        ids = {str(n.uuid) for n in self._graph()["nodes"]}
         self.assertEqual(ids, {str(self.note.uuid), str(self.lonely.uuid)})
 
     def test_adds_the_files_the_notes_embed_that_the_user_can_open(self):
         g = self._graph(attachments=True)
-        ids = {n["uuid"] for n in g["nodes"]}
+        ids = {str(n.uuid) for n in g["nodes"]}
         self.assertEqual(
             ids,
             {
@@ -334,20 +310,20 @@ class GraphAttachmentsTests(TestCase):
         self.assertEqual(
             edges,
             {
-                (str(self.note.uuid), str(self.photo.uuid)),
-                (str(self.note.uuid), str(self.pdf.uuid)),
-                (str(self.lonely.uuid), str(self.pdf.uuid)),
+                (self.note.uuid, self.photo.uuid),
+                (self.note.uuid, self.pdf.uuid),
+                (self.lonely.uuid, self.pdf.uuid),
             },
         )
 
     def test_attachment_nodes_carry_their_type(self):
         g = self._graph(attachments=True)
-        by_id = {n["uuid"]: n for n in g["nodes"]}
-        self.assertEqual(by_id[str(self.photo.uuid)]["type"], "png")
+        by_id = {str(n.uuid): n for n in g["nodes"]}
+        self.assertEqual(by_id[str(self.photo.uuid)].type, "png")
 
     def test_only_attachments_of_the_nodes_left_by_the_filters(self):
         g = self._graph(attachments=True, search="b")
-        ids = {n["uuid"] for n in g["nodes"]}
+        ids = {str(n.uuid) for n in g["nodes"]}
         self.assertEqual(ids, {str(self.lonely.uuid), str(self.pdf.uuid)})
 
     def test_needs_a_type_filter(self):
@@ -355,7 +331,7 @@ class GraphAttachmentsTests(TestCase):
         g = build_file_graph(
             self.user, scope="mine", under=self.notes.uuid, attachments=True
         )
-        ids = {n["uuid"] for n in g["nodes"]}
+        ids = {str(n.uuid) for n in g["nodes"]}
         self.assertEqual(ids, {str(self.note.uuid), str(self.lonely.uuid)})
 
 
@@ -398,9 +374,14 @@ class FileGraphEndpointTests(APITestCase):
         ids = {n["uuid"] for n in resp.data["nodes"]}
         self.assertEqual(ids, {str(self.a.uuid), str(self.b.uuid)})
         self.assertEqual(
-            resp.data["edges"],
+            resp.json()["edges"],
             [{"source": str(self.a.uuid), "target": str(self.b.uuid)}],
         )
+
+    def test_nodes_are_files_as_the_api_shows_them(self):
+        node = self.client.get("/api/v1/files/graph?type=markdown").json()["nodes"][0]
+        listed = self.client.get(f"/api/v1/files/{node['uuid']}").json()
+        self.assertEqual(node, listed)
 
     def test_default_scope_is_mine(self):
         resp = self.client.get("/api/v1/files/graph?type=markdown")
@@ -415,90 +396,101 @@ class FileGraphEndpointTests(APITestCase):
         resp = self.client.get("/api/v1/files/graph")
         self.assertIn(resp.status_code, (401, 403))
 
-    def test_under_param_scopes_subtree(self):
+    def test_ancestor_param_scopes_subtree(self):
         folder = File.objects.create(
             owner=self.user, name="F", node_type=File.NodeType.FOLDER
         )
         inside = _note(self.user, "inside.md", parent=folder)
-        resp = self.client.get(f"/api/v1/files/graph?type=markdown&under={folder.uuid}")
+        resp = self.client.get(
+            f"/api/v1/files/graph?type=markdown&ancestor={folder.uuid}"
+        )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         ids = {n["uuid"] for n in resp.data["nodes"]}
         self.assertEqual(ids, {str(inside.uuid)})
 
-    def test_invalid_under_400(self):
-        resp = self.client.get("/api/v1/files/graph?under=bogus")
+    def test_invalid_ancestor_400(self):
+        resp = self.client.get("/api/v1/files/graph?ancestor=bogus")
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("ancestor", resp.json())
 
-    def test_search_param_filters(self):
-        resp = self.client.get("/api/v1/files/graph?type=markdown&search=b")
+    def test_q_param_filters(self):
+        resp = self.client.get("/api/v1/files/graph?type=markdown&q=b")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         ids = {n["uuid"] for n in resp.data["nodes"]}
         self.assertEqual(ids, {str(self.b.uuid)})
 
-    def test_favorites_param(self):
+    def test_favorite_param(self):
         FileFavorite.objects.create(owner=self.user, file=self.a)
-        resp = self.client.get("/api/v1/files/graph?type=markdown&favorites=1")
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        ids = {n["uuid"] for n in resp.data["nodes"]}
-        self.assertEqual(ids, {str(self.a.uuid)})
+        for raw, kept in (("true", self.a), ("false", self.b)):
+            with self.subTest(favorite=raw):
+                resp = self.client.get(
+                    f"/api/v1/files/graph?type=markdown&favorite={raw}"
+                )
+                self.assertEqual(resp.status_code, status.HTTP_200_OK)
+                ids = {n["uuid"] for n in resp.data["nodes"]}
+                self.assertEqual(ids, {str(kept.uuid)})
 
-    def test_empty_favorites_is_unset_not_false(self):
-        # `?favorites=` (empty) must mean "no filter", not "non-favorites only":
+    def test_empty_favorite_is_unset_not_false(self):
+        # `?favorite=` (empty) must mean "no filter", not "non-favorites only":
         # the favorited node must still be returned alongside the rest.
         FileFavorite.objects.create(owner=self.user, file=self.a)
-        resp = self.client.get("/api/v1/files/graph?type=markdown&favorites=")
+        resp = self.client.get("/api/v1/files/graph?type=markdown&favorite=")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         ids = {n["uuid"] for n in resp.data["nodes"]}
         self.assertEqual(ids, {str(self.a.uuid), str(self.b.uuid)})
 
-    def test_invalid_exclude_descendants_of_400(self):
-        resp = self.client.get("/api/v1/files/graph?exclude_descendants_of=bogus")
+    def test_invalid_exclude_ancestor_400(self):
+        resp = self.client.get("/api/v1/files/graph?exclude_ancestor=bogus")
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("exclude_ancestor", resp.json())
 
-    def test_tags_param_filters(self):
+    def test_tag_param_filters(self):
         tag = Tag.objects.create(owner=self.user, name="work")
         FileTag.objects.create(file=self.a, tag=tag)
-        resp = self.client.get(f"/api/v1/files/graph?type=markdown&tags={tag.uuid}")
+        resp = self.client.get(f"/api/v1/files/graph?type=markdown&tag={tag.uuid}")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         ids = {n["uuid"] for n in resp.data["nodes"]}
         self.assertEqual(ids, {str(self.a.uuid)})
 
-    def test_tags_param_multiple_comma_separated(self):
+    def test_tag_param_takes_several_values(self):
         t1 = Tag.objects.create(owner=self.user, name="t1")
         t2 = Tag.objects.create(owner=self.user, name="t2")
         FileTag.objects.create(file=self.a, tag=t1)
         FileTag.objects.create(file=self.b, tag=t2)
-        resp = self.client.get(
-            f"/api/v1/files/graph?type=markdown&tags={t1.uuid},{t2.uuid}"
-        )
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        ids = {n["uuid"] for n in resp.data["nodes"]}
-        self.assertEqual(ids, {str(self.a.uuid), str(self.b.uuid)})
+        for query in (f"tag={t1.uuid},{t2.uuid}", f"tag={t1.uuid}&tag={t2.uuid}"):
+            with self.subTest(query=query):
+                resp = self.client.get(f"/api/v1/files/graph?type=markdown&{query}")
+                self.assertEqual(resp.status_code, status.HTTP_200_OK)
+                ids = {n["uuid"] for n in resp.data["nodes"]}
+                self.assertEqual(ids, {str(self.a.uuid), str(self.b.uuid)})
 
-    def test_attachments_param(self):
+    def test_include_attachments_param(self):
         photo = _note(self.user, "photo.png", type="png")
         FileLink.objects.create(source=self.a, target=photo)
         url = "/api/v1/files/graph?type=markdown"
         without = {n["uuid"] for n in self.client.get(url).json()["nodes"]}
         self.assertNotIn(str(photo.uuid), without)
         for raw in ("false", "0"):
-            with self.subTest(attachments=raw):
-                nodes = self.client.get(f"{url}&attachments={raw}").json()["nodes"]
+            with self.subTest(include_attachments=raw):
+                nodes = self.client.get(f"{url}&include_attachments={raw}").json()[
+                    "nodes"
+                ]
                 self.assertNotIn(str(photo.uuid), {n["uuid"] for n in nodes})
-        with_attachments = self.client.get(url + "&attachments=1").json()
+        with_attachments = self.client.get(url + "&include_attachments=true").json()
         self.assertIn(str(photo.uuid), {n["uuid"] for n in with_attachments["nodes"]})
         self.assertIn(
             {"source": str(self.a.uuid), "target": str(photo.uuid)},
             with_attachments["edges"],
         )
 
-    def test_invalid_tags_400(self):
-        resp = self.client.get("/api/v1/files/graph?tags=bogus")
+    def test_invalid_tag_400(self):
+        resp = self.client.get("/api/v1/files/graph?tag=bogus")
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("tag", resp.json())
 
-    def test_empty_tags_is_unset(self):
-        # `?tags=` (empty) means "no filter": all nodes returned.
-        resp = self.client.get("/api/v1/files/graph?type=markdown&tags=")
+    def test_empty_tag_is_unset(self):
+        # `?tag=` (empty) means "no filter": all nodes returned.
+        resp = self.client.get("/api/v1/files/graph?type=markdown&tag=")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         ids = {n["uuid"] for n in resp.data["nodes"]}
         self.assertEqual(ids, {str(self.a.uuid), str(self.b.uuid)})

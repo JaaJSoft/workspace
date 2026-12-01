@@ -25,13 +25,8 @@ class FavoriteAPITests(APITestCase):
             owner=self.user, name="favme.txt", node_type=File.NodeType.FILE
         )
 
-        response = self.client.post(
-            "/api/v1/files/favorites",
-            {"items": [str(file.uuid)], "value": True},
-            format="json",
-        )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.json()["items"], [str(file.uuid)])
+        response = self.client.put(f"/api/v1/files/{file.uuid}/favorite")
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
 
         self.assertTrue(
             FileFavorite.objects.filter(owner=self.user, file=file).exists()
@@ -44,12 +39,8 @@ class FavoriteAPITests(APITestCase):
         )
         FileFavorite.objects.create(owner=self.user, file=file)
 
-        response = self.client.post(
-            "/api/v1/files/favorites",
-            {"items": [str(file.uuid)], "value": False},
-            format="json",
-        )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        response = self.client.delete(f"/api/v1/files/{file.uuid}/favorite")
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
 
         self.assertFalse(
             FileFavorite.objects.filter(owner=self.user, file=file).exists()
@@ -65,7 +56,7 @@ class FavoriteAPITests(APITestCase):
         )
         FileFavorite.objects.create(owner=self.user, file=file1)
 
-        response = self.client.get("/api/v1/files?favorites=1")
+        response = self.client.get("/api/v1/files?favorite=true")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]["uuid"], str(file1.uuid))
@@ -86,13 +77,8 @@ class PinnedFolderAPITests(APITestCase):
             owner=self.user, name="PinMe", node_type=File.NodeType.FOLDER
         )
 
-        response = self.client.post(
-            "/api/v1/files/pinned",
-            {"items": [str(folder.uuid)], "value": True},
-            format="json",
-        )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.json()["items"], [str(folder.uuid)])
+        response = self.client.put(f"/api/v1/files/{folder.uuid}/pin")
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
 
         self.assertTrue(
             PinnedFolder.objects.filter(owner=self.user, folder=folder).exists()
@@ -105,12 +91,8 @@ class PinnedFolderAPITests(APITestCase):
         )
         PinnedFolder.objects.create(owner=self.user, folder=folder)
 
-        response = self.client.post(
-            "/api/v1/files/pinned",
-            {"items": [str(folder.uuid)], "value": False},
-            format="json",
-        )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        response = self.client.delete(f"/api/v1/files/{folder.uuid}/pin")
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(PinnedFolder.objects.filter(owner=self.user).exists())
 
     def test_cannot_pin_file(self):
@@ -119,12 +101,9 @@ class PinnedFolderAPITests(APITestCase):
             owner=self.user, name="notafolder.txt", node_type=File.NodeType.FILE
         )
 
-        response = self.client.post(
-            "/api/v1/files/pinned",
-            {"items": [str(file.uuid)], "value": True},
-            format="json",
-        )
-        self.assertEqual(response.json()["items"], [])
+        response = self.client.put(f"/api/v1/files/{file.uuid}/pin")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("detail", response.json())
         self.assertFalse(PinnedFolder.objects.filter(owner=self.user).exists())
 
     def test_list_pinned_folders(self):
@@ -185,10 +164,10 @@ class PinnedFolderAPITests(APITestCase):
         # Reverse order
         response = self.client.post(
             "/api/v1/files/pinned/reorder",
-            {"order": [str(folder2.uuid), str(folder1.uuid)]},
+            {"uuids": [str(folder2.uuid), str(folder1.uuid)]},
             format="json",
         )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
 
         # Verify new order
         pins = PinnedFolder.objects.filter(owner=self.user).order_by("position")
@@ -210,7 +189,7 @@ class PinnedFolderAPITests(APITestCase):
         response = self.client.post(
             "/api/v1/files/pinned/reorder",
             {
-                "order": [{}, "whatever"],
+                "uuids": [{}, "whatever"],
             },
             format="json",
         )
@@ -221,7 +200,7 @@ class PinnedFolderAPITests(APITestCase):
         response = self.client.post(
             "/api/v1/files/pinned/reorder",
             {
-                "order": ["not-a-uuid"],
+                "uuids": ["not-a-uuid"],
             },
             format="json",
         )
@@ -234,7 +213,7 @@ class PinnedFolderAPITests(APITestCase):
         response = self.client.post(
             "/api/v1/files/pinned/reorder",
             {
-                "order": [str(a.uuid), str(a.uuid)],
+                "uuids": [str(a.uuid), str(a.uuid)],
             },
             format="json",
         )
@@ -251,11 +230,11 @@ class PinnedFolderAPITests(APITestCase):
         response = self.client.post(
             "/api/v1/files/pinned/reorder",
             {
-                "order": [str(c.uuid)],
+                "uuids": [str(c.uuid)],
             },
             format="json",
         )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
 
         positions = list(
             PinnedFolder.objects.filter(owner=self.user)
@@ -269,28 +248,40 @@ class PinnedFolderAPITests(APITestCase):
             .order_by("position")
             .values_list("folder_id", flat=True)
         )
-        self.assertEqual(ordered[0], c.uuid)
-        self.assertIn(a.uuid, ordered[1:])
-        self.assertIn(b.uuid, ordered[1:])
+        self.assertEqual(ordered, [c.uuid, a.uuid, b.uuid])
 
-    def test_reorder_ignores_unknown_uuids(self):
-        """Concurrent unpin in another tab must not 400 the reorder."""
-        a = self._make_pin("A", 0)
-        b = self._make_pin("B", 1)
-        ghost = uuid_module.uuid4()
-
+    def _reorder_naming(self, a, b, stranger):
         response = self.client.post(
             "/api/v1/files/pinned/reorder",
-            {
-                "order": [str(b.uuid), str(ghost), str(a.uuid)],
-            },
+            {"uuids": [str(b.uuid), str(stranger), str(a.uuid)]},
             format="json",
         )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-
         ordered = list(
             PinnedFolder.objects.filter(owner=self.user)
             .order_by("position")
             .values_list("folder_id", flat=True)
         )
-        self.assertEqual(ordered, [b.uuid, a.uuid])
+        return response, ordered
+
+    def test_reorder_refuses_an_unknown_uuid_and_moves_nothing(self):
+        a = self._make_pin("A", 0)
+        b = self._make_pin("B", 1)
+        ghost = uuid_module.uuid4()
+
+        response, ordered = self._reorder_naming(a, b, ghost)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(str(ghost), response.json()["uuids"][0])
+        self.assertEqual(ordered, [a.uuid, b.uuid])
+
+    def test_reorder_refuses_a_folder_that_is_not_pinned(self):
+        a = self._make_pin("A", 0)
+        b = self._make_pin("B", 1)
+        loose = File.objects.create(
+            owner=self.user, name="Loose", node_type=File.NodeType.FOLDER
+        )
+
+        response, ordered = self._reorder_naming(a, b, loose.uuid)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(ordered, [a.uuid, b.uuid])

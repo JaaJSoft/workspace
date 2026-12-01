@@ -275,7 +275,7 @@ class BackslashNameApiTests(APITestCase):
             {
                 "name": "a" + chr(92) + "b.txt",
                 "node_type": "file",
-                "content": SimpleUploadedFile("b.txt", b"x"),
+                "file": SimpleUploadedFile("b.txt", b"x"),
             },
             format="multipart",
         )

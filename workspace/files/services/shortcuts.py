@@ -149,7 +149,9 @@ def resolve_shortcuts(user, nodes):
     target_ids = {shortcut.shortcut_target_id for shortcut in shortcuts}
     targets = {
         target.pk: target
-        for target in with_scan(File.objects.filter(pk__in=target_ids))
+        for target in with_scan(
+            File.objects.filter(pk__in=target_ids).select_related("parent")
+        )
     }
     live = [target for target in targets.values() if target.deleted_at is None]
     trashed = [target for target in targets.values() if target.deleted_at is not None]

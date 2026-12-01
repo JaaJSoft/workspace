@@ -4,7 +4,7 @@ Rows of the file browser context menu. The panel around them is
 `ui/partials/context_menu_panel.html`, included from index.html, and it is
 what carries the `contextMenu()` component (see files/ui/js/context_menu.js).
 
-The node menu is driven entirely by `POST /api/v1/files/actions`: the
+The node menu is driven entirely by `POST /api/v1/files/available-actions`: the
 registry decides which actions exist and whether they're available, so
 nothing here may hard-code a row. The background menu (right-click on empty
 space) targets the current folder rather than a node, so it has no registry
@@ -34,7 +34,7 @@ entry and is written out below.
       >
         {% comment %}Download and open-in-new-tab need a real link to carry the
         download attribute / target. In bulk mode they fall back to the button
-        so the click goes through the /bulk-download endpoint instead.{% endcomment %}
+        so the click goes through `POST /api/v1/files/download` instead.{% endcomment %}
         {% include "ui/partials/context_menu_item.html" with bare=1 show="action.id === 'download' && !isBulkSelection" icon="download" label_expr="action.label" href_expr="`/api/v1/files/${nodeData.uuid}/download`" download_expr="nodeData.nodeType === 'folder' ? nodeData.name + '.zip' : nodeData.name" click="close()" only %}
         {% include "ui/partials/context_menu_item.html" with bare=1 show="action.id === 'open_new_tab' && !isBulkSelection" icon="external-link" label_expr="action.label" href_expr="`/api/v1/files/${nodeData.uuid}/content`" blank=1 click="close()" only %}
         {% include "ui/partials/context_menu_item.html" with bare=1 show="(action.id !== 'download' && action.id !== 'open_new_tab') || isBulkSelection" icon_expr="action.icon" icon_class_expr="iconClass(action)" label_expr="action.label" class_expr="action.css_class" click="executeAction(action)" shortcut_expr="action.shortcut" only %}

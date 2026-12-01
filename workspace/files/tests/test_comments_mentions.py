@@ -1,3 +1,5 @@
+import uuid
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from rest_framework import status
@@ -130,7 +132,7 @@ class CommentMentionNotificationTests(FileCommentMentionTestBase):
         resp = self._post_comment("draft note")
         comment_uuid = resp.json()["uuid"]
         resp = self.client.patch(
-            f"/api/v1/files/{self.file.uuid}/comments/{comment_uuid}",
+            f"/api/v1/files/comments/{comment_uuid}",
             {"body": "draft note, ping @shared"},
             format="json",
         )
@@ -142,11 +144,12 @@ class CommentMentionNotificationTests(FileCommentMentionTestBase):
     def test_edit_does_not_renotify_existing_mention(self):
         resp = self._post_comment("ping @shared")
         comment_uuid = resp.json()["uuid"]
-        self.client.patch(
-            f"/api/v1/files/{self.file.uuid}/comments/{comment_uuid}",
+        resp = self.client.patch(
+            f"/api/v1/files/comments/{comment_uuid}",
             {"body": "ping @shared again"},
             format="json",
         )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(self._notifs_for(self.shared).count(), 1)
 
 
@@ -179,21 +182,23 @@ class DottedUsernameMentionTests(FileCommentMentionTestBase):
     def test_edit_notifies_newly_mentioned_dotted_username(self):
         resp = self._post_comment("draft note")
         comment_uuid = resp.json()["uuid"]
-        self.client.patch(
-            f"/api/v1/files/{self.file.uuid}/comments/{comment_uuid}",
+        resp = self.client.patch(
+            f"/api/v1/files/comments/{comment_uuid}",
             {"body": "draft note, ping @jean.dupont"},
             format="json",
         )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(self._notifs_for(self.dotted).count(), 1)
 
     def test_edit_does_not_renotify_existing_dotted_mention(self):
         resp = self._post_comment("ping @jean.dupont")
         comment_uuid = resp.json()["uuid"]
-        self.client.patch(
-            f"/api/v1/files/{self.file.uuid}/comments/{comment_uuid}",
+        resp = self.client.patch(
+            f"/api/v1/files/comments/{comment_uuid}",
             {"body": "ping @jean.dupont again"},
             format="json",
         )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(self._notifs_for(self.dotted).count(), 1)
 
     def test_shorter_prefix_user_is_not_notified(self):
@@ -214,6 +219,40 @@ class CommentListShapeTests(FileCommentMentionTestBase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         (comment,) = resp.json()
         self.assertEqual(comment["body"], "hi")
+        self.assertEqual(
+            set(comment),
+            {"uuid", "file", "author", "body", "body_html", "edited_at", "created_at"},
+        )
+        self.assertEqual(
+            set(comment["author"]),
+            {"id", "username", "first_name", "last_name", "avatar_url"},
+        )
+        self.assertIsNone(comment["edited_at"])
+
+    def test_the_list_is_paged_oldest_first(self):
+        for number in range(3):
+            FileComment.objects.create(
+                file=self.file, author=self.owner, body=f"comment {number}"
+            )
+        url = f"/api/v1/files/{self.file.uuid}/comments"
+        first = self.client.get(url, {"limit": 2, "count": "true"})
+        rest = self.client.get(url, {"limit": 2, "offset": 2})
+        self.assertEqual([c["body"] for c in first.json()], ["comment 0", "comment 1"])
+        self.assertEqual(first["X-Has-More"], "true")
+        self.assertEqual(first["X-Total-Count"], "3")
+        self.assertEqual([c["body"] for c in rest.json()], ["comment 2"])
+        self.assertEqual(rest["X-Has-More"], "false")
+
+    def test_a_deleted_comment_leaves_the_list(self):
+        comment = FileComment.objects.create(
+            file=self.file, author=self.owner, body="hi"
+        )
+        deleted = self.client.delete(f"/api/v1/files/comments/{comment.uuid}")
+        self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
+        listed = self.client.get(f"/api/v1/files/{self.file.uuid}/comments")
+        self.assertEqual(listed.json(), [])
+        again = self.client.delete(f"/api/v1/files/comments/{comment.uuid}")
+        self.assertEqual(again.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_who_can_be_mentioned_has_its_own_endpoint(self):
         resp = self.client.get(f"/api/v1/files/{self.file.uuid}/mentionable-users")
@@ -226,14 +265,10 @@ class CommentListShapeTests(FileCommentMentionTestBase):
         )
 
     def test_who_can_be_mentioned_is_hidden_with_the_file(self):
-        import uuid as uuid_module
-
         stranger = User.objects.create_user(username="stranger", password="p")
         self.client.force_authenticate(stranger)
         hidden = self.client.get(f"/api/v1/files/{self.file.uuid}/mentionable-users")
-        unknown = self.client.get(
-            f"/api/v1/files/{uuid_module.uuid4()}/mentionable-users"
-        )
+        unknown = self.client.get(f"/api/v1/files/{uuid.uuid4()}/mentionable-users")
         self.assertEqual(hidden.status_code, status.HTTP_404_NOT_FOUND)
         self.assertEqual(
             (hidden.status_code, hidden.content), (unknown.status_code, unknown.content)
@@ -290,3 +325,61 @@ class CommentNotificationAudienceTests(FileCommentMentionTestBase):
 
         self.assertNotIn(self.owner, mentionable_users(group_file))
         self.assertFalse(self._notifs_for(self.owner).exists())
+
+
+class CommentOwnershipTests(FileCommentMentionTestBase):
+    """A comment is its author's to change, on a file they can still open."""
+
+    def setUp(self):
+        super().setUp()
+        self.comment = FileComment.objects.create(
+            file=self.file, author=self.owner, body="mine"
+        )
+        self.url = f"/api/v1/files/comments/{self.comment.uuid}"
+
+    def _unchanged(self):
+        self.comment.refresh_from_db()
+        return self.comment.body == "mine" and self.comment.deleted_at is None
+
+    def test_someone_else_who_sees_the_file_is_refused(self):
+        self.client.force_authenticate(user=self.shared)
+        edited = self.client.patch(self.url, {"body": "theirs"}, format="json")
+        deleted = self.client.delete(self.url)
+        self.assertEqual(edited.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(deleted.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn("detail", edited.json())
+        self.assertTrue(self._unchanged())
+
+    def test_a_comment_of_a_file_out_of_reach_answers_like_an_unknown_one(self):
+        self.client.force_authenticate(user=self.outsider)
+        ghost = f"/api/v1/files/comments/{uuid.uuid4()}"
+        for method, body in (("patch", {"body": "theirs"}), ("delete", None)):
+            with self.subTest(method=method):
+                call = getattr(self.client, method)
+                hidden = call(self.url, body, format="json")
+                absent = call(ghost, body, format="json")
+                self.assertEqual(hidden.status_code, status.HTTP_404_NOT_FOUND)
+                self.assertEqual(
+                    (hidden.status_code, hidden.content),
+                    (absent.status_code, absent.content),
+                )
+        self.assertTrue(self._unchanged())
+
+    def test_an_author_who_lost_the_file_cannot_edit_their_comment(self):
+        theirs = FileComment.objects.create(
+            file=self.file, author=self.shared, body="before leaving"
+        )
+        FileShare.objects.filter(file=self.file, shared_with=self.shared).delete()
+        self.client.force_authenticate(user=self.shared)
+        resp = self.client.patch(
+            f"/api/v1/files/comments/{theirs.uuid}", {"body": "after"}, format="json"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+        theirs.refresh_from_db()
+        self.assertEqual(theirs.body, "before leaving")
+
+    def test_the_author_edits_it(self):
+        resp = self.client.patch(self.url, {"body": "edited"}, format="json")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["body"], "edited")
+        self.assertIsNotNone(resp.data["edited_at"])

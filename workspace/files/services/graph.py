@@ -128,22 +128,15 @@ def build_file_graph(
         ).values("pk")
     base = annotate_for_serializer(base, user)
 
-    # Serialize nodes with the canonical FileSerializer so a graph node is the
-    # exact same DTO the rest of the API returns for a file (uuid, type, icon,
-    # is_favorite, parent, ...). annotate_for_serializer already supplied the
-    # annotations the serializer requires, so this stays N+1-free. Imported
-    # lazily: serializers imports the services, so a module-level import here
-    # would be circular.
-    from ..serializers import FileSerializer
-
-    files = list(base)
+    # The rows FileSerializer reads: a graph node is the file every other
+    # answer of the API shows.
+    nodes = list(base)
     if linked is not None:
-        files += annotate_for_serializer(linked, user)
-    nodes = FileSerializer(files, many=True).data
+        nodes += annotate_for_serializer(linked, user)
 
     edges = [
-        {"source": str(s), "target": str(t)}
-        for s, t in FileLink.objects.filter(
+        {"source": source, "target": target}
+        for source, target in FileLink.objects.filter(
             source_id__in=node_ids, target_id__in=node_ids
         ).values_list("source_id", "target_id")
     ]

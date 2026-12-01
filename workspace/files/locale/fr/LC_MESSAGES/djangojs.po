@@ -520,10 +520,6 @@ msgstr "Fichier"
 msgid "Show in Files: %(path)s"
 msgstr "Afficher dans Fichiers : %(path)s"
 
-#: ui/static/files/ui/js/pinned.js
-msgid "This folder cannot be pinned"
-msgstr "Ce dossier ne peut pas être épinglé"
-
 #: ui/static/files/ui/js/properties_panel.js
 msgid "Failed to load properties"
 msgstr "Impossible de charger les propriétés"

@@ -58,7 +58,7 @@
                 </span>
               </template>
               <template x-if="entry.type === 'user'">
-                <user-avatar :user-id="entry.id" :username="entry.username" size="sm" presence card></user-avatar>
+                <user-avatar :user-id="entry.target.id" :username="entry.target.username" size="sm" presence card></user-avatar>
               </template>
               <div class="flex-1 min-w-0">
                 <div

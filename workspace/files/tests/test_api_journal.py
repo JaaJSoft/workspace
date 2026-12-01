@@ -91,16 +91,13 @@ class JournalRenameGateTests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
 
     def test_content_update_journal_note_not_gated(self):
-        # Content-only PATCH (no 'name' key) must bypass the rename gate.
-        # The endpoint may still 4xx for unrelated reasons (content is a
-        # FileField that rejects raw JSON strings), but it must not 403
-        # from our gate.
-        resp = self.client.patch(
-            f"/api/v1/files/{self.journal_note.uuid}",
-            {"content": "# today\n\nsome content"},
-            format="json",
+        # Writing the note is not renaming it: the rename gate stays out of it.
+        resp = self.client.put(
+            f"/api/v1/files/{self.journal_note.uuid}/content",
+            data=b"# today\n\nsome content",
+            content_type="text/markdown",
         )
-        self.assertNotEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
 
     def test_move_journal_note_allowed(self):
         resp = run_operation(
@@ -112,7 +109,7 @@ class JournalRenameGateTests(APITestCase):
 
     def test_actions_endpoint_omits_rename_for_journal_note(self):
         resp = self.client.post(
-            "/api/v1/files/actions",
+            "/api/v1/files/available-actions",
             {"uuids": [str(self.journal_note.uuid)]},
             format="json",
         )
@@ -126,7 +123,7 @@ class JournalRenameGateTests(APITestCase):
 
     def test_actions_endpoint_includes_rename_for_normal_note(self):
         resp = self.client.post(
-            "/api/v1/files/actions",
+            "/api/v1/files/available-actions",
             {"uuids": [str(self.normal_note.uuid)]},
             format="json",
         )
@@ -140,7 +137,7 @@ class JournalRenameGateTests(APITestCase):
         # at a time: the setting behind it is read per request, not per file.
         with patch.object(journal, "get_setting", wraps=journal.get_setting) as read:
             resp = self.client.post(
-                "/api/v1/files/actions",
+                "/api/v1/files/available-actions",
                 {"uuids": [str(self.journal_note.uuid), str(self.normal_note.uuid)]},
                 format="json",
             )

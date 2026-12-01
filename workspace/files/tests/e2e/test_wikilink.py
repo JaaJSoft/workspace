@@ -83,14 +83,14 @@ class WikilinkEditorTests(PlaywrightTestCase):
         """Type into the editor and block until the search response for the
         final query has landed.
 
-        Every keystroke fires its own ``/api/v1/files?search=`` request and
+        Every keystroke fires its own ``/api/v1/files?q=`` request and
         only the last one's result is rendered (the generation guard in
         wikilink_autocomplete.js drops the rest), so asserting on an item
         right after typing races that round-trip on contended CI runners.
         The 20s ceiling matches the editor-mount wait in ``_open_editor``.
         """
         with self.page.expect_response(
-            lambda r: "/api/v1/files" in r.url and f"search={query}" in r.url,
+            lambda r: "/api/v1/files" in r.url and f"q={query}" in r.url,
             timeout=20000,
         ):
             self.page.keyboard.type(text)
@@ -173,20 +173,20 @@ class WikilinkEditorTests(PlaywrightTestCase):
         # update; landing within 200ms of the last "[[" keystroke it used to
         # replace the pending update's prevState with the already-typed doc,
         # so the menu never opened and no search was ever issued. Locally the
-        # lock POST resolves before the first keystroke, which is why this
+        # lock PUT resolves before the first keystroke, which is why this
         # only flaked on contended CI runners.
         held = []
 
-        def hold_lock_post(route):
-            if route.request.method == "POST":
+        def hold_lock_put(route):
+            if route.request.method == "PUT":
                 held.append(route)
             else:
                 route.fallback()
 
-        self.page.route("**/api/v1/files/*/lock", hold_lock_post)
+        self.page.route("**/api/v1/files/*/lock", hold_lock_put)
 
         with self.page.expect_request(
-            lambda r: "/lock" in r.url and r.method == "POST", timeout=20000
+            lambda r: "/lock" in r.url and r.method == "PUT", timeout=20000
         ):
             editor = self._open_editor()
         editor.click()
@@ -197,7 +197,7 @@ class WikilinkEditorTests(PlaywrightTestCase):
         # that follows the last keystroke. The trigger must survive it and
         # still fire the search.
         with self.page.expect_response(
-            lambda r: "/api/v1/files" in r.url and "search=beta" in r.url,
+            lambda r: "/api/v1/files" in r.url and "q=beta" in r.url,
             timeout=20000,
         ):
             held[0].continue_()

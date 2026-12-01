@@ -138,7 +138,7 @@ function sessionServer(file, { chunk = 40 * MB, offset = 0, override = () => nul
       return [200, { offset: state.offset }];
     }
     if (xhr.method === 'POST' && xhr.url === `${SESSION_URL}/finalize`) {
-      return [201, { uuid: 'f1', name: file.name, duplicates: [] }];
+      return [201, { uuid: 'f1', name: file.name }];
     }
     throw new Error(`unexpected ${xhr.method} ${xhr.url}`);
   };

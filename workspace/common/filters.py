@@ -12,11 +12,9 @@ nothing of ours: django-filter's ``DateFromToRangeFilter`` already reads
 import django_filters
 from django import forms
 from django.db.models import F, OrderBy, Q
-from django.db.models.functions import Lower
 from drf_spectacular.drainage import set_override
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
-from rest_framework import filters as drf_filters
 from rest_framework import serializers
 
 # Asks a filter for the rows holding no value: ``assignee=none``.
@@ -207,32 +205,3 @@ class OrderingFilter(django_filters.ChoiceFilter):
             OrderBy(expression, descending=descending, nulls_last=True),
             *self.tie_break,
         )
-
-
-class CaseInsensitiveOrderingFilter(drf_filters.OrderingFilter):
-    """OrderingFilter that wraps text fields in ``Lower()`` for case-insensitive sort.
-
-    Set ``ordering_case_insensitive_fields`` on the view to list which fields
-    should be lowered. Defaults to all ``ordering_fields`` when not set.
-    """
-
-    def get_ordering(self, request, queryset, view):
-        ordering = super().get_ordering(request, queryset, view)
-        if not ordering:
-            return ordering
-        ci_fields = set(
-            getattr(view, "ordering_case_insensitive_fields", None)
-            or getattr(view, "ordering_fields", [])
-        )
-        result = []
-        for field in ordering:
-            if not isinstance(field, str):
-                result.append(field)
-                continue
-            bare = field.lstrip("-")
-            if bare in ci_fields:
-                expr = Lower(bare)
-                result.append(expr.desc() if field.startswith("-") else expr)
-            else:
-                result.append(field)
-        return result

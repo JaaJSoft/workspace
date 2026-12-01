@@ -162,7 +162,7 @@ class ConcurrentUploadApiTests(APITestCase):
         payload = {
             "name": "a.txt",
             "node_type": "file",
-            "content": SimpleUploadedFile("a.txt", b"loser"),
+            "file": SimpleUploadedFile("a.txt", b"loser"),
             **extra,
         }
         return self.client.post("/api/v1/files", payload, format="multipart")
@@ -219,7 +219,7 @@ class NameTakenAnswerTests(APITestCase):
             {
                 "name": "docs",
                 "node_type": "file",
-                "content": SimpleUploadedFile("docs", b"x"),
+                "file": SimpleUploadedFile("docs", b"x"),
             },
             format="multipart",
         )

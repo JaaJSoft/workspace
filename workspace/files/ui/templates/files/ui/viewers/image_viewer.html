@@ -438,6 +438,17 @@
     const imageEditAvailable = {{ image_edit_available|yesno:"true,false" }};
     const openInEditMode = {{ start_editing|yesno:"true,false" }};
     const editedDownloadUrl = '{{ edited_download_url|escapejs }}';
+
+    // The picture behind each preview URL of editHistory: the next AI edit
+    // refines it and the saved copy is made of it.
+    const editBlobs = new Map();
+
+    function forgetEdits(urls) {
+      for (const url of urls) {
+        URL.revokeObjectURL(url);
+        editBlobs.delete(url);
+      }
+    }
     // The stage's p-4 padding, and the room the crop handles stick out into.
     const STAGE_PADDING = 16;
     const HANDLE_ROOM = 12;
@@ -585,6 +596,7 @@
       },
 
       destroy() {
+        forgetEdits(this.editHistory);
         if (this.convertedSrc) URL.revokeObjectURL(this.convertedSrc);
         if (this._resizeObserver) this._resizeObserver.disconnect();
         if (this._endCropDrag) this._endCropDrag();
@@ -879,13 +891,11 @@
 
       async loadFolders() {
         try {
-          const resp = await fetch('/api/v1/files?node_type=folder', {
-            credentials: 'same-origin'
+          this.folders = await window.fileActions.listAll({
+            node_type: 'folder',
+            parent: 'none',
+            scope: 'mine'
           });
-          if (resp.ok) {
-            const data = await resp.json();
-            this.folders = data.results || data;
-          }
         } catch (e) {}
       },
 
@@ -896,39 +906,41 @@
         this.editLoading = true;
         this.editError = null;
 
-        const body = {
-          prompt: prompt,
-          size: this.editSize
-        };
+        const body = new FormData();
+        body.append('prompt', prompt);
+        body.append('size', this.editSize);
         if (this.editPreview) {
-          body.source_image = this.editPreview.split(',')[1];
+          body.append('file', editBlobs.get(this.editPreview), 'edit.png');
         }
 
         try {
           const resp = await fetch('/api/v1/files/' + fileUuid + '/ai-edit', {
             method: 'POST',
             headers: {
-              'Content-Type': 'application/json',
               'X-CSRFToken': getCSRFToken(),
             },
             credentials: 'same-origin',
-            body: JSON.stringify(body),
+            body: body,
           });
 
           if (!resp.ok) {
             const err = await resp.json().catch(function() {
-              return {};
+              return null;
             });
-            throw new Error(err.error || interpolate('{{ ai_edit_failed_message|escapejs }}', {
-              status: resp.status
-            }, true));
+            throw new Error(window.fileActions.firstErrorMessage(
+              err,
+              interpolate('{{ ai_edit_failed_message|escapejs }}', {
+                status: resp.status
+              }, true)
+            ));
           }
 
-          const data = await resp.json();
-          const dataUrl = 'data:image/png;base64,' + data.image;
+          const blob = await resp.blob();
+          const url = URL.createObjectURL(blob);
+          editBlobs.set(url, blob);
 
-          this.editHistory.push(dataUrl);
-          this.editPreview = dataUrl;
+          this.editHistory.push(url);
+          this.editPreview = url;
           this.editPrompt = '';
         } catch (e) {
           this.editError = e.message;
@@ -939,11 +951,12 @@
 
       undoEdit() {
         if (this.editHistory.length <= 1) return;
-        this.editHistory.pop();
+        forgetEdits([this.editHistory.pop()]);
         this.editPreview = this.editHistory[this.editHistory.length - 1] || null;
       },
 
       discardEdits() {
+        forgetEdits(this.editHistory);
         this.editPreview = null;
         this.editHistory = [];
         this.editPrompt = '';
@@ -957,20 +970,10 @@
         this.saveAsLoading = true;
 
         try {
-          const b64 = this.editPreview.split(',')[1];
-          const binary = atob(b64);
-          const bytes = new Uint8Array(binary.length);
-          for (let i = 0; i < binary.length; i++) {
-            bytes[i] = binary.charCodeAt(i);
-          }
-          const blob = new Blob([bytes], {
-            type: 'image/png'
-          });
-
           const formData = new FormData();
           formData.append('name', this.saveAsName);
           formData.append('node_type', 'file');
-          formData.append('content', blob, this.saveAsName);
+          formData.append('file', editBlobs.get(this.editPreview), this.saveAsName);
           if (this.saveAsParent) {
             formData.append('parent', this.saveAsParent);
           }
@@ -986,13 +989,14 @@
 
           if (!resp.ok) {
             const err = await resp.json().catch(function() {
-              return {};
+              return null;
             });
-            throw new Error(err.detail || err.name || '{{ save_failed_message|escapejs }}');
+            throw new Error(window.fileActions.firstErrorMessage(err, '{{ save_failed_message|escapejs }}'));
           }
 
           const saved = await resp.json();
           this.showSaveAs = false;
+          forgetEdits(this.editHistory);
           this.editPreview = null;
           this.editHistory = [];
           this.editPrompt = '';

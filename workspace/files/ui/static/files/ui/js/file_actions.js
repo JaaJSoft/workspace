@@ -19,11 +19,38 @@
  *   }
  */
 window.fileActions = {
+    // The most rows one page of a list answers, and the most uuids one
+    // batch takes.
+    REQUEST_LIMIT: 1000,
+
+    // ── Lists ────────────────────────────────────────────
+
+    // Every row GET /api/v1/files answers for `params` (anything
+    // URLSearchParams takes), however many pages that is. Rejects when a
+    // page is refused: half a folder must not read as the whole of it.
+    listAll: async function(params) {
+        const query = new URLSearchParams(params);
+        query.set('limit', window.fileActions.REQUEST_LIMIT);
+        const rows = [];
+        for (;;) {
+            query.set('offset', rows.length);
+            const resp = await fetch('/api/v1/files?' + query, {
+                headers: { Accept: 'application/json' },
+                credentials: 'same-origin',
+            });
+            if (!resp.ok) throw new Error(gettext('Something went wrong'));
+            const page = await resp.json();
+            rows.push(...page);
+            if (resp.headers.get('X-Has-More') !== 'true' || page.length === 0) return rows;
+        }
+    },
+
     // ── Available actions ────────────────────────────────
 
-    // POST /api/v1/files/actions answers a catalogue of actions plus, per
-    // file, the catalogue keys that apply. Callers get { uuid: [action] }
-    // back, so the wire format stays a detail of this helper.
+    // POST /api/v1/files/available-actions answers a catalogue of actions
+    // plus, per file, the catalogue keys that apply. Callers get
+    // { uuid: [action] } back, so the wire format stays a detail of this
+    // helper.
     expandActions: function(payload) {
         const catalogue = payload.actions || {};
         const expanded = {};
@@ -35,7 +62,7 @@ window.fileActions = {
 
     // Resolves to { uuid: [action, ...] }, or null when the server refused.
     fetchActions: function(uuids) {
-        return fetch('/api/v1/files/actions', {
+        return fetch('/api/v1/files/available-actions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
             body: JSON.stringify({ uuids: uuids }),
@@ -47,41 +74,69 @@ window.fileActions = {
 
     // DRF answers either {detail: "..."} or {field: ["..."]}, nested under
     // the index of an item in a list; surface the first human-readable
-    // message from whichever shape came back.
-    firstErrorMessage: function(body) {
-        if (!body || typeof body !== 'object') return gettext('Unknown error');
+    // message from whichever shape came back, or `fallback` without one.
+    firstErrorMessage: function(body, fallback = gettext('Unknown error')) {
+        if (!body || typeof body !== 'object') return fallback;
         if (typeof body.detail === 'string') return body.detail;
         for (const value of Object.values(body)) {
             if (typeof value === 'string') return value;
             if (Array.isArray(value) && typeof value[0] === 'string') return value[0];
-            if (value && typeof value === 'object') return window.fileActions.firstErrorMessage(value);
+            if (value && typeof value === 'object') return window.fileActions.firstErrorMessage(value, fallback);
         }
-        return gettext('Unknown error');
+        return fallback;
     },
 
-    // ── Favorites and pins ───────────────────────────────
+    // Rejects with the reason a refused response gives, or `fallback`.
+    _refuse: function(resp, fallback) {
+        return resp.json().catch(function() { return null; }).then(function(body) {
+            throw new Error(window.fileActions.firstErrorMessage(body, fallback));
+        });
+    },
 
-    // Both resolve to the uuids now as asked: one the user may not mark is
-    // left out, the way an unknown one is.
+    // ── Favorites, pins and sensitive files ──────────────
+
+    // Each resolves to the uuids, all as asked, and rejects when the server
+    // refused: with its reason as the message, empty when it gave none, and
+    // in `done` the uuids of the slices that went through before.
     setFavorite: function(uuids, favorite) {
-        return window.fileActions._mark('/api/v1/files/favorites', uuids, favorite);
+        return window.fileActions._batch(favorite ? 'favorite' : 'unfavorite', uuids);
     },
 
     setPinned: function(uuids, pinned) {
-        return window.fileActions._mark('/api/v1/files/pinned', uuids, pinned);
+        return window.fileActions._batch(pinned ? 'pin' : 'unpin', uuids);
     },
 
-    _mark: function(url, uuids, value) {
-        return fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-            body: JSON.stringify({ items: uuids, value: value }),
-        }).then(function(resp) {
-            return resp.json().catch(function() { return {}; }).then(function(body) {
-                if (!resp.ok) throw new Error(window.fileActions.firstErrorMessage(body));
-                return body.items;
+    // Blurs the previews of the files for everyone who can open them, or
+    // stops blurring them.
+    setSensitive: function(uuids, sensitive) {
+        return window.fileActions._batch('edit', uuids, { is_sensitive: sensitive });
+    },
+
+    // POST /api/v1/files/batch changes every row it is sent or none, and
+    // takes REQUEST_LIMIT uuids: a larger selection goes in slices. A slice
+    // refused after another went through rejects like any refusal, so a
+    // caller that only handles success never takes half a selection for all
+    // of it; `error.done` says how far it got.
+    _batch: async function(action, uuids, data) {
+        const done = [];
+        for (let start = 0; start < uuids.length; start += window.fileActions.REQUEST_LIMIT) {
+            const slice = uuids.slice(start, start + window.fileActions.REQUEST_LIMIT);
+            const payload = { action: action, uuids: slice };
+            if (data) payload.data = data;
+            const resp = await fetch('/api/v1/files/batch', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
+                body: JSON.stringify(payload),
             });
-        });
+            if (!resp.ok) {
+                const body = await resp.json().catch(function() { return null; });
+                const error = new Error(window.fileActions.firstErrorMessage(body, ''));
+                error.done = done;
+                throw error;
+            }
+            done.push(...slice);
+        }
+        return done;
     },
 
     // ── Shortcuts ────────────────────────────────────────
@@ -149,9 +204,7 @@ window.fileActions = {
             }),
         }).then(function(resp) {
             if (!resp.ok) {
-                return resp.json().catch(function() { return {}; }).then(function(data) {
-                    throw new Error(data.name ? data.name[0] : (data.detail || gettext('Failed to create folder')));
-                });
+                return window.fileActions._refuse(resp, gettext('Failed to create folder'));
             }
             const dlg = document.getElementById('create-folder-dialog');
             if (dlg) dlg.close();
@@ -177,9 +230,7 @@ window.fileActions = {
             }),
         }).then(function(resp) {
             if (!resp.ok) {
-                return resp.json().catch(function() { return {}; }).then(function(data) {
-                    throw new Error(data.name ? data.name[0] : (data.detail || gettext('Failed to create group folder')));
-                });
+                return window.fileActions._refuse(resp, gettext('Failed to create group folder'));
             }
             const dlg = document.getElementById('create-group-folder-dialog');
             if (dlg) dlg.close();
@@ -197,13 +248,29 @@ window.fileActions = {
             body: JSON.stringify({ name: newName }),
         }).then(function(resp) {
             if (!resp.ok) {
-                return resp.json().catch(function() { return {}; }).then(function(data) {
-                    throw new Error(data.name ? data.name[0] : (data.detail || gettext('Failed to rename')));
-                });
+                return window.fileActions._refuse(resp, gettext('Failed to rename'));
             }
             const dlg = document.getElementById('rename-dialog');
             if (dlg) dlg.close();
             return resp.json();
+        });
+    },
+
+    // Replaces the bytes of a file with `content` (a string or a Blob) and
+    // resolves to the response: the file on success, 412 when it changed
+    // since `baseHash` was read, 423 while someone else holds its lock.
+    // The hash is always sent, quoted: an empty one (a row never hashed) is
+    // a precondition too, where no header at all would let the write land
+    // unchecked.
+    saveContent: function(uuid, content, contentType, baseHash) {
+        return fetch('/api/v1/files/' + uuid + '/content', {
+            method: 'PUT',
+            headers: {
+                'Content-Type': contentType,
+                'If-Match': '"' + (baseHash || '') + '"',
+                'X-CSRFToken': getCSRFToken(),
+            },
+            body: content,
         });
     },
 
@@ -226,14 +293,16 @@ window.fileActions = {
             });
         }, 1000);
         try {
-            const resp = await fetch('/api/v1/files/bulk-download', {
+            const resp = await fetch('/api/v1/files/download', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
                 body: JSON.stringify({ uuids: uuids }),
             });
             if (!resp.ok) {
-                const data = await resp.json().catch(function() { return {}; });
-                window.AppAlert.error(data.detail || gettext('Failed to download selected files'));
+                const body = await resp.json().catch(function() { return null; });
+                window.AppAlert.error(
+                    window.fileActions.firstErrorMessage(body, gettext('Failed to download selected files'))
+                );
                 return;
             }
             const blob = await resp.blob();

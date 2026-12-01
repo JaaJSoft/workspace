@@ -1,4 +1,5 @@
-// Upper bound of POST /api/v1/files/actions, mirrored from the endpoint.
+// How many items one POST /api/v1/files/available-actions asks about: small
+// enough for the first rows of a long listing to be usable before the last.
 const ACTIONS_BATCH_SIZE = 200;
 
 const SORT_OPTIONS = [
@@ -794,10 +795,9 @@ window.fileTableControls = function fileTableControls() {
 
       this.actionsLoading = true;
       try {
-        // The endpoint answers at most 200 UUIDs per call; a larger listing
-        // asks in slices. Each answer is merged as it lands: a row only
-        // needs its own entry, so the first rows are usable while the rest
-        // of the listing is still being answered.
+        // A long listing asks in slices. Each answer is merged as it lands:
+        // a row only needs its own entry, so the first rows are usable while
+        // the rest of the listing is still being answered.
         const slices = [];
         for (let i = 0; i < uuids.length; i += ACTIONS_BATCH_SIZE) {
           slices.push(uuids.slice(i, i + ACTIONS_BATCH_SIZE));
@@ -1439,7 +1439,7 @@ window.fileTableControls = function fileTableControls() {
       return true;
     },
 
-    // --- Tag filter (OR across selected tags, mirroring ?tags= on the API) ---
+    // --- Tag filter (OR across selected tags, mirroring ?tag= on the API) ---
     matchesTagFilter(rawTags) {
       if (!this.tagFilter.length) return true;
       const tags = (rawTags || '').trim().split(/\s+/);

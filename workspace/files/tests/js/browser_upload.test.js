@@ -7,6 +7,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadScripts } = require('../../../common/tests/js/loader');
+const { listPage } = require('./api');
 
 class FakeFormData {
   constructor() { this.fields = {}; }
@@ -16,7 +17,7 @@ class FakeFormData {
 function makePage({
   folder = 'folder-a', nameCollision = 'keep_both', existing = [], answers = [],
   search = '', inbox = {}, picked = null,
-  fetch = async () => ({ ok: true, json: async () => existing.map((name) => ({ name })) }),
+  fetch = async () => listPage(existing.map((name) => ({ name }))),
 } = {}) {
   const dialogs = [];
   const pickers = [];
@@ -118,6 +119,63 @@ test('files dropped in a folder still land there after the user navigates away',
     sent.map((xhr) => xhr.form.parent),
     ['folder-a', 'folder-a', 'folder-a', 'folder-a'],
   );
+});
+
+test('the bytes of a file go up in the file field', async () => {
+  const { browser, sent } = makePage({ folder: 'folder-a' });
+  const upload = fakeFile('one.jpg');
+
+  browser.uploadFiles([upload]);
+  await settle();
+
+  assert.deepEqual({ ...sent[0].form }, { name: 'one.jpg', node_type: 'file', file: upload, parent: 'folder-a', on_conflict: 'rename' });
+  assert.equal(`${sent[0].method} ${sent[0].url}`, 'POST /api/v1/files');
+});
+
+test('the names of a folder are read to its last page before a collision is decided', async () => {
+  const urls = [];
+  const first = Array.from({ length: 1000 }, (_, i) => ({ name: `photo-${i}.jpg` }));
+  const pages = [listPage(first, true), listPage([{ name: 'Late.JPG' }], false)];
+  const { browser, dialogs } = makePage({
+    folder: 'folder-a',
+    nameCollision: 'ask',
+    answers: ['skip'],
+    fetch: async (url) => { urls.push(url); return pages.shift(); },
+  });
+
+  await browser.uploadFiles([fakeFile('late.jpg')]);
+
+  assert.deepEqual(urls, [
+    '/api/v1/files?node_type=file&parent=folder-a&limit=1000&offset=0',
+    '/api/v1/files?node_type=file&parent=folder-a&limit=1000&offset=1000',
+  ]);
+  assert.equal(dialogs.length, 1, 'a name on the second page still collides');
+});
+
+test('the personal root is listed as the roots of the personal tree', async () => {
+  const urls = [];
+  const { browser } = makePage({
+    folder: '',
+    nameCollision: 'skip',
+    fetch: async (url) => { urls.push(url); return listPage([]); },
+  });
+
+  await browser.uploadFiles([fakeFile('a.jpg')]);
+
+  assert.deepEqual(urls, ['/api/v1/files?node_type=file&parent=none&scope=mine&limit=1000&offset=0']);
+});
+
+test('a folder that cannot be listed is taken as empty', async () => {
+  const { browser, sent, dialogs } = makePage({
+    nameCollision: 'ask',
+    fetch: async () => ({ ok: false, status: 503 }),
+  });
+
+  await browser.uploadFiles([fakeFile('a.jpg')]);
+  await settle();
+
+  assert.equal(dialogs.length, 0);
+  assert.equal(sent.length, 1);
 });
 
 test('a conflict answer can be applied to the remaining conflicts of the batch', async () => {
@@ -238,9 +296,9 @@ test('an uploaded folder recreates its subfolders and reuses one that exists', a
     const params = new URL(url, 'http://x').searchParams;
     if (params.get('node_type') === 'folder') {
       listed.push(params.get('parent'));
-      return { ok: true, json: async () => existingFolders[params.get('parent')] || [] };
+      return listPage(existingFolders[params.get('parent')] || []);
     }
-    return { ok: true, json: async () => [] };
+    return listPage([]);
   };
   const { browser, sent } = makePage({ folder: 'folder-a', fetch });
   browser.refreshFolderBrowser = () => {};

@@ -51,7 +51,7 @@ const RETRY_DELAYS = [1000, 2000, 4000, 8000, 15000, 30000, 30000, 30000];
 window.UPLOAD_STALL_TIMEOUT = 60 * 1000;
 
 window.createUploadQueue = function createUploadQueue({
-  send, discard, notify, confirm, release = () => {},
+  send, discard, notify, confirm, release = () => {}, duplicates = async () => [],
 }) {
   // Kept out of the reactive store: Alpine would proxy them, and an XHR
   // method called through a proxy throws "Illegal invocation".
@@ -385,6 +385,18 @@ window.createUploadQueue = function createUploadQueue({
       }
     },
 
+    // Asked once the file is up, without holding its slot: the upload is
+    // done whatever this answers, and a row discarded meanwhile has nothing
+    // left to offer.
+    _findDuplicates(item) {
+      duplicates(item.uuid).then(
+        (copies) => {
+          if (item.status === 'done' && Array.isArray(copies)) item.duplicates = copies;
+        },
+        () => {},
+      );
+    },
+
     _send(item) {
       item.status = 'uploading';
       item.loaded = 0;
@@ -415,9 +427,7 @@ window.createUploadQueue = function createUploadQueue({
           else item.outcome = body.name && body.name !== item.name ? 'renamed' : 'created';
           // Only a row this request created can be discarded again; a
           // replaced file is the user's existing file with new content.
-          if (item.outcome !== 'replaced' && Array.isArray(body.duplicates)) {
-            item.duplicates = body.duplicates;
-          }
+          if (item.outcome !== 'replaced' && item.uuid) this._findDuplicates(item);
           this._pump();
         },
         (error) => {
@@ -453,7 +463,7 @@ window.sendFileUpload = function sendFileUpload(file, options, onProgress, onRet
     const form = new FormData();
     form.append('name', file.name);
     form.append('node_type', 'file');
-    form.append('content', file);
+    form.append('file', file);
     if (folderId) form.append('parent', folderId);
     if (onConflict) form.append('on_conflict', onConflict);
 
@@ -760,6 +770,16 @@ window.sendResumableUpload = function sendResumableUpload(
   };
 };
 
+// The live files already holding the content of an uploaded one: each a File
+// (`uuid`, `name`, `path`).
+window.fetchUploadDuplicates = async function fetchUploadDuplicates(uuid) {
+  const response = await fetch(
+    `/api/v1/files/${uuid}/duplicates?limit=${window.fileActions.REQUEST_LIMIT}`,
+    { headers: { Accept: 'application/json' }, credentials: 'same-origin' },
+  );
+  return response.ok ? response.json() : [];
+};
+
 // One trash then one purge for the whole batch, so the discarded copies do
 // not linger in the trash. Resolves with the uuids that left their folder.
 window.discardFileUploads = async function discardFileUploads(uploads) {
@@ -865,6 +885,7 @@ document.addEventListener('alpine:init', () => {
     // AppDialog is a top-level const of dialogs.js: a global binding, not a property of window.
     confirm: (options) => AppDialog.confirm(options),
     release: window.releaseFileUpload,
+    duplicates: window.fetchUploadDuplicates,
   }));
 
   const screenLock = window.createScreenWakeLock(

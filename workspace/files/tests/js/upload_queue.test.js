@@ -7,8 +7,11 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadScripts } = require('../../../common/tests/js/loader');
 
-function makeQueue({ discardOk = () => true, confirmAnswer = true } = {}) {
+// `copies` maps the uuid of an uploaded file to the files the server says
+// hold the same content; `copiesFail` makes that lookup fail instead.
+function makeQueue({ discardOk = () => true, confirmAnswer = true, copies = {}, copiesFail = false } = {}) {
   const requests = [];
+  const duplicateLookups = [];
   const notified = [];
   const confirms = [];
   const discarded = [];
@@ -41,8 +44,13 @@ function makeQueue({ discardOk = () => true, confirmAnswer = true } = {}) {
     notify: (type) => notified.push(type),
     confirm: async (options) => { confirms.push(options); return confirmAnswer; },
     release: (file) => released.push(file.name),
+    duplicates: async (uuid) => {
+      duplicateLookups.push(uuid);
+      if (copiesFail) throw new Error('Network error');
+      return copies[uuid] || [];
+    },
   });
-  return { queue, requests, notified, confirms, discarded, discardCalls, released };
+  return { queue, requests, notified, confirms, discarded, discardCalls, released, duplicateLookups };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -208,13 +216,13 @@ test('a file the collision check skipped is listed but never sent', () => {
 });
 
 test('a duplicate upload is flagged and can be discarded from the panel', async () => {
-  const { queue, requests, discarded, notified } = makeQueue();
-  queue.add([{ file: file('a.jpg') }]);
-  requests[0].resolve({
-    status: 201,
-    body: { uuid: 'u1', name: 'a.jpg', duplicates: [{ path: 'Photos/a.jpg' }, { path: 'Old/a.jpg' }] },
+  const { queue, requests, discarded, notified, duplicateLookups } = makeQueue({
+    copies: { u1: [{ path: 'Photos/a.jpg' }, { path: 'Old/a.jpg' }] },
   });
+  queue.add([{ file: file('a.jpg') }]);
+  requests[0].resolve({ status: 201, body: { uuid: 'u1', name: 'a.jpg' } });
   await settle();
+  assert.deepEqual(duplicateLookups, ['u1']);
   assert.equal(queue.statusText(queue.items[0]), 'Same content as Photos/a.jpg and 1 more');
 
   await queue.discard(queue.items[0].id);
@@ -225,13 +233,86 @@ test('a duplicate upload is flagged and can be discarded from the panel', async 
 });
 
 test('a replaced file is never offered for discard', async () => {
-  const { queue, requests } = makeQueue();
+  const { queue, requests, duplicateLookups } = makeQueue({ copies: { u1: [{ path: 'x' }] } });
   queue.add([{ file: file('a.jpg'), onConflict: 'replace' }]);
-  requests[0].resolve({ status: 200, body: { uuid: 'u1', name: 'a.jpg', duplicates: [{ path: 'x' }] } });
+  requests[0].resolve({ status: 200, body: { uuid: 'u1', name: 'a.jpg' } });
+  await settle();
+
+  assert.deepEqual(duplicateLookups, []);
+  assert.equal(queue.items[0].duplicates.length, 0);
+  assert.equal(queue.statusText(queue.items[0]), 'Replaced the existing file');
+});
+
+test('an upload whose duplicates cannot be read is done all the same', async () => {
+  const { queue, requests, notified } = makeQueue({ copiesFail: true });
+  queue.add([{ file: file('a.jpg') }]);
+  requests[0].resolve({ status: 201, body: { uuid: 'u1', name: 'a.jpg' } });
+  await settle();
+
+  assert.deepEqual(statuses(queue), ['a.jpg:done']);
+  assert.equal(queue.duplicateCount, 0);
+  assert.deepEqual(notified, ['uploads-changed']);
+});
+
+test('the duplicates of an upload are asked for without holding its slot', async () => {
+  let answer;
+  const ctx = loadScripts(
+    ['workspace/common/static/ui/js/filesize.js', 'workspace/files/ui/static/files/ui/js/upload_queue.js'],
+    { document: { addEventListener: () => {} } },
+  );
+  const sent = [];
+  const queue = ctx.createUploadQueue({
+    send: (upload) => {
+      const request = { abort() {} };
+      request.promise = new Promise((resolve) => { request.resolve = resolve; });
+      sent.push({ name: upload.name, request });
+      return request;
+    },
+    discard: async () => [],
+    notify: () => {},
+    confirm: async () => true,
+    duplicates: () => new Promise((resolve) => { answer = resolve; }),
+  });
+  queue.add(['a', 'b', 'c', 'd'].map((name) => ({ file: file(`${name}.jpg`) })));
+  assert.equal(sent.length, 3);
+
+  sent[0].request.resolve({ status: 201, body: { uuid: 'u-a', name: 'a.jpg' } });
+  await settle();
+
+  assert.equal(sent.length, 4, 'the next file goes up while the lookup is pending');
+  assert.equal(queue.items[0].status, 'done');
+  answer([{ uuid: 'old', path: 'Old/a.jpg' }]);
+  await settle();
+  assert.equal(queue.duplicateCount, 1);
+});
+
+test('a duplicate found after its upload was discarded is not offered', async () => {
+  let answer;
+  const ctx = loadScripts(
+    ['workspace/common/static/ui/js/filesize.js', 'workspace/files/ui/static/files/ui/js/upload_queue.js'],
+    { document: { addEventListener: () => {} } },
+  );
+  let request;
+  const queue = ctx.createUploadQueue({
+    send: () => {
+      request = { abort() {} };
+      request.promise = new Promise((resolve) => { request.resolve = resolve; });
+      return request;
+    },
+    discard: async () => [],
+    notify: () => {},
+    confirm: async () => true,
+    duplicates: () => new Promise((resolve) => { answer = resolve; }),
+  });
+  queue.add([{ file: file('a.jpg') }]);
+  request.resolve({ status: 201, body: { uuid: 'u-a', name: 'a.jpg' } });
+  await settle();
+  queue.items[0].status = 'discarded';
+
+  answer([{ uuid: 'old', path: 'Old/a.jpg' }]);
   await settle();
 
   assert.equal(queue.items[0].duplicates.length, 0);
-  assert.equal(queue.statusText(queue.items[0]), 'Replaced the existing file');
 });
 
 test('closing with uploads pending asks first, then cancels them', async () => {
@@ -279,14 +360,36 @@ test('rows that need the user are listed first', async () => {
   );
 });
 
+test('the duplicates of an upload are the files the server says hold its content', async () => {
+  const urls = [];
+  const answers = [
+    { ok: true, json: async () => [{ uuid: 'old', name: 'a.jpg', path: 'Old/a.jpg' }] },
+    { ok: false, status: 404 },
+  ];
+  const ctx = loadScripts(
+    ['workspace/files/ui/static/files/ui/js/file_actions.js', 'workspace/files/ui/static/files/ui/js/upload_queue.js'],
+    {
+      document: { addEventListener: () => {}, getElementById: () => null },
+      fetch: async (url) => { urls.push(url); return answers.shift(); },
+    },
+  );
+
+  const copies = await ctx.fetchUploadDuplicates('u1');
+  const none = await ctx.fetchUploadDuplicates('gone');
+
+  assert.deepEqual(urls, ['/api/v1/files/u1/duplicates?limit=1000', '/api/v1/files/gone/duplicates?limit=1000']);
+  assert.deepEqual(Array.from(copies, (copy) => copy.path), ['Old/a.jpg']);
+  assert.deepEqual(Array.from(none), []);
+});
+
 async function queueWithDuplicates(names, options) {
-  const harness = makeQueue(options);
+  const copies = Object.fromEntries(
+    names.filter((name) => name.startsWith('dup')).map((name) => [`u-${name}`, [{ path: `Old/${name}` }]]),
+  );
+  const harness = makeQueue({ ...options, copies });
   harness.queue.add(names.map((name) => ({ file: file(name) })));
   for (const [i, name] of names.entries()) {
-    harness.requests[i].resolve({
-      status: 201,
-      body: { uuid: `u-${name}`, name, duplicates: name.startsWith('dup') ? [{ path: `Old/${name}` }] : [] },
-    });
+    harness.requests[i].resolve({ status: 201, body: { uuid: `u-${name}`, name } });
     await settle();
   }
   return harness;
@@ -306,10 +409,15 @@ test('every flagged duplicate can be discarded at once', async () => {
 });
 
 test('two copies uploaded side by side are never both discarded', async () => {
-  const { queue, requests, discarded } = makeQueue();
+  const { queue, requests, discarded } = makeQueue({
+    copies: {
+      'u-a': [{ uuid: 'u-b', path: 'b.jpg' }],
+      'u-b': [{ uuid: 'u-a', path: 'a.jpg' }],
+    },
+  });
   queue.add([{ file: file('a.jpg') }, { file: file('b.jpg') }]);
-  requests[0].resolve({ status: 201, body: { uuid: 'u-a', name: 'a.jpg', duplicates: [{ uuid: 'u-b', path: 'b.jpg' }] } });
-  requests[1].resolve({ status: 201, body: { uuid: 'u-b', name: 'b.jpg', duplicates: [{ uuid: 'u-a', path: 'a.jpg' }] } });
+  requests[0].resolve({ status: 201, body: { uuid: 'u-a', name: 'a.jpg' } });
+  requests[1].resolve({ status: 201, body: { uuid: 'u-b', name: 'b.jpg' } });
   await settle();
   assert.equal(queue.duplicateCount, 2);
 

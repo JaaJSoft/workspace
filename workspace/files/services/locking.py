@@ -92,11 +92,9 @@ def unlocked_for_q(user):
 def precondition_hash(request):
     """The ``content_hash`` *request* expects to be overwriting, or ``None``.
 
-    Accepted as an ``If-Match`` header (quoted or bare) or a ``base_hash``
-    part, so a browser save carrying multipart form data and a scripted PUT
-    can both express it. ``None`` means the caller sent no precondition and is
-    content with last-write-wins; ``*`` is the standard "any version" and says
-    the same.
+    Read from the ``If-Match`` header, quoted or bare. ``None`` means the
+    caller sent no precondition and is content with last-write-wins; ``*`` is
+    the standard "any version" and says the same.
 
     ``""`` is a precondition like any other, and the reason absence is spelled
     ``None`` rather than shared with it: a row the hash backfill has not
@@ -105,9 +103,6 @@ def precondition_hash(request):
     write land on a legacy row with nothing checked at all.
     """
     supplied = request.headers.get("If-Match")
-    if supplied is None:
-        body = getattr(request, "data", None)
-        supplied = body.get("base_hash") if hasattr(body, "get") else None
     if supplied is None:
         return None
     supplied = str(supplied).strip().strip('"')

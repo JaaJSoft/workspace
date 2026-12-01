@@ -11,7 +11,6 @@ from django.test import TestCase
 from workspace.files.models import File, StorageUsage
 from workspace.files.services import bucket_usage, quota, trash, tree
 from workspace.files.services.content_writes import (
-    clear_content,
     move_content_from,
     update_content,
 )
@@ -98,11 +97,6 @@ class CounterMatchesAggregateTests(TestCase):
         stale = File.objects.get(pk=f.pk)
         update_content(f, ContentFile(b"x" * 50, name="a.txt"), name="a.txt")
         update_content(stale, ContentFile(b"x" * 9, name="a.txt"), name="a.txt")
-        self.assertCountersMatch()
-
-    def test_content_cleared(self):
-        f = self._upload("a.txt", b"12345")
-        clear_content(f)
         self.assertCountersMatch()
 
     def test_move_onto_a_file_of_another_bucket(self):

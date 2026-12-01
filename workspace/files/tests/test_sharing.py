@@ -1,3 +1,5 @@
+import uuid
+
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.db import IntegrityError
@@ -5,7 +7,7 @@ from django.test import TestCase
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from workspace.files.models import File, FileShare
+from workspace.files.models import File, FileFavorite, FileShare
 from workspace.files.services import trash
 from workspace.files.tests.operations import outcome_of, run_operation
 
@@ -111,58 +113,61 @@ class ShareAPITests(APITestCase):
 
     def test_share_file(self):
         resp = self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.other_user.pk},
+            f"/api/v1/files/{self.file.uuid}/shares",
+            {"user": self.other_user.pk},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
-        self.assertTrue(
-            FileShare.objects.filter(
-                file=self.file,
-                shared_with=self.other_user,
-            ).exists()
-        )
+        share = FileShare.objects.get(file=self.file, shared_with=self.other_user)
+        self.assertEqual(resp.data["uuid"], str(share.pk))
+        self.assertEqual(resp.data["user"]["username"], "recipient")
+        self.assertIsNone(resp.data["group"])
+        self.assertIsNone(resp.data["project"])
 
     def test_share_folder_rejected(self):
         resp = self.client.post(
-            f"/api/v1/files/{self.folder.uuid}/share",
-            {"shared_with": self.other_user.pk},
+            f"/api/v1/files/{self.folder.uuid}/shares",
+            {"user": self.other_user.pk},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_share_duplicate(self):
         self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.other_user.pk},
+            f"/api/v1/files/{self.file.uuid}/shares",
+            {"user": self.other_user.pk},
             format="json",
         )
         resp = self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.other_user.pk},
-            format="json",
-        )
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-
-    def test_share_with_self(self):
-        resp = self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.user.pk},
+            f"/api/v1/files/{self.file.uuid}/shares",
+            {"user": self.other_user.pk},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("user", resp.data)
+        self.assertEqual(FileShare.objects.filter(file=self.file).count(), 1)
+
+    def test_share_with_self(self):
+        resp = self.client.post(
+            f"/api/v1/files/{self.file.uuid}/shares",
+            {"user": self.user.pk},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("user", resp.data)
 
     def test_share_invalid_user(self):
         resp = self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": 99999},
+            f"/api/v1/files/{self.file.uuid}/shares",
+            {"user": 99999},
             format="json",
         )
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("user", resp.data)
 
     def test_share_missing_param(self):
         resp = self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
+            f"/api/v1/files/{self.file.uuid}/shares",
             {},
             format="json",
         )
@@ -171,17 +176,13 @@ class ShareAPITests(APITestCase):
     # --- Unshare ---
 
     def test_unshare_file(self):
-        FileShare.objects.create(
+        share = FileShare.objects.create(
             file=self.file,
             shared_by=self.user,
             shared_with=self.other_user,
         )
-        resp = self.client.delete(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.other_user.pk},
-            format="json",
-        )
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        resp = self.client.delete(f"/api/v1/files/shares/{share.uuid}")
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(
             FileShare.objects.filter(
                 file=self.file, shared_with=self.other_user
@@ -189,11 +190,7 @@ class ShareAPITests(APITestCase):
         )
 
     def test_unshare_nonexistent(self):
-        resp = self.client.delete(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.other_user.pk},
-            format="json",
-        )
+        resp = self.client.delete(f"/api/v1/files/shares/{uuid.uuid4()}")
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
 
     # --- List shares ---
@@ -207,14 +204,14 @@ class ShareAPITests(APITestCase):
         resp = self.client.get(f"/api/v1/files/{self.file.uuid}/shares")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(len(resp.data), 1)
-        self.assertEqual(resp.data[0]["username"], "recipient")
+        self.assertEqual(resp.data[0]["user"]["username"], "recipient")
 
     def test_list_shares_empty(self):
         resp = self.client.get(f"/api/v1/files/{self.file.uuid}/shares")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data, [])
 
-    def test_list_shares_not_owner(self):
+    def test_list_shares_of_a_file_out_of_reach(self):
         self.client.force_authenticate(user=self.other_user)
         resp = self.client.get(f"/api/v1/files/{self.file.uuid}/shares")
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
@@ -223,7 +220,7 @@ class ShareAPITests(APITestCase):
 
     def test_shared_with_me_empty(self):
         self.client.force_authenticate(user=self.other_user)
-        resp = self.client.get("/api/v1/files/shared-with-me")
+        resp = self.client.get("/api/v1/files?scope=shared")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data, [])
 
@@ -234,7 +231,7 @@ class ShareAPITests(APITestCase):
             shared_with=self.other_user,
         )
         self.client.force_authenticate(user=self.other_user)
-        resp = self.client.get("/api/v1/files/shared-with-me")
+        resp = self.client.get("/api/v1/files?scope=shared")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(len(resp.data), 1)
         self.assertEqual(resp.data[0]["uuid"], str(self.file.uuid))
@@ -247,7 +244,7 @@ class ShareAPITests(APITestCase):
         )
         trash.trash_subtree(self.file)
         self.client.force_authenticate(user=self.other_user)
-        resp = self.client.get("/api/v1/files/shared-with-me")
+        resp = self.client.get("/api/v1/files?scope=shared")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data, [])
 
@@ -299,7 +296,9 @@ class ShareAPITests(APITestCase):
             {"name": "hacked.txt"},
             format="json",
         )
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.file.refresh_from_db()
+        self.assertEqual(self.file.name, "test.txt")
 
     def test_shared_user_cannot_delete(self):
         FileShare.objects.create(
@@ -319,8 +318,8 @@ class ShareAPITests(APITestCase):
 
     def test_share_with_rw_permission(self):
         resp = self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.other_user.pk, "permission": "rw"},
+            f"/api/v1/files/{self.file.uuid}/shares",
+            {"user": self.other_user.pk, "permission": "rw"},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
@@ -329,8 +328,8 @@ class ShareAPITests(APITestCase):
 
     def test_share_default_ro(self):
         resp = self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.other_user.pk},
+            f"/api/v1/files/{self.file.uuid}/shares",
+            {"user": self.other_user.pk},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
@@ -338,19 +337,18 @@ class ShareAPITests(APITestCase):
         self.assertEqual(share.permission, "ro")
 
     def test_update_permission(self):
-        FileShare.objects.create(
+        share = FileShare.objects.create(
             file=self.file,
             shared_by=self.user,
             shared_with=self.other_user,
             permission="ro",
         )
-        resp = self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.other_user.pk, "permission": "rw"},
-            format="json",
+        resp = self.client.patch(
+            f"/api/v1/files/shares/{share.uuid}", {"permission": "rw"}, format="json"
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        share = FileShare.objects.get(file=self.file, shared_with=self.other_user)
+        self.assertEqual(resp.data["permission"], "rw")
+        share.refresh_from_db()
         self.assertEqual(share.permission, "rw")
 
     def test_shares_list_includes_permission(self):
@@ -367,15 +365,13 @@ class ShareAPITests(APITestCase):
 
     def test_share_invalid_permission(self):
         resp = self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.other_user.pk, "permission": "admin"},
+            f"/api/v1/files/{self.file.uuid}/shares",
+            {"user": self.other_user.pk, "permission": "admin"},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_rw_shared_can_save_content(self):
-        from django.core.files.uploadedfile import SimpleUploadedFile
-
         FileShare.objects.create(
             file=self.file,
             shared_by=self.user,
@@ -383,19 +379,17 @@ class ShareAPITests(APITestCase):
             permission="rw",
         )
         self.client.force_authenticate(user=self.other_user)
-        new_content = SimpleUploadedFile(
-            "test.txt", b"Updated content", content_type="text/plain"
-        )
-        resp = self.client.patch(
-            f"/api/v1/files/{self.file.uuid}",
-            {"content": new_content},
-            format="multipart",
+        resp = self.client.put(
+            f"/api/v1/files/{self.file.uuid}/content",
+            data=b"Updated content",
+            content_type="text/plain",
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.file.refresh_from_db()
+        with self.file.content.open("rb") as handle:
+            self.assertEqual(handle.read(), b"Updated content")
 
     def test_ro_shared_cannot_save_content(self):
-        from django.core.files.uploadedfile import SimpleUploadedFile
-
         FileShare.objects.create(
             file=self.file,
             shared_by=self.user,
@@ -403,15 +397,15 @@ class ShareAPITests(APITestCase):
             permission="ro",
         )
         self.client.force_authenticate(user=self.other_user)
-        new_content = SimpleUploadedFile(
-            "test.txt", b"Updated content", content_type="text/plain"
+        resp = self.client.put(
+            f"/api/v1/files/{self.file.uuid}/content",
+            data=b"Updated content",
+            content_type="text/plain",
         )
-        resp = self.client.patch(
-            f"/api/v1/files/{self.file.uuid}",
-            {"content": new_content},
-            format="multipart",
-        )
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.file.refresh_from_db()
+        with self.file.content.open("rb") as handle:
+            self.assertEqual(handle.read(), b"Hello World")
 
     def test_rw_shared_cannot_rename(self):
         FileShare.objects.create(
@@ -452,16 +446,13 @@ class ShareAPITests(APITestCase):
             shared_with=self.other_user,
         )
         self.client.force_authenticate(user=self.other_user)
-        resp = self.client.post(
-            "/api/v1/files/favorites",
-            {"items": [str(self.file.uuid)], "value": True},
-            format="json",
+        resp = self.client.put(f"/api/v1/files/{self.file.uuid}/favorite")
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertTrue(
+            FileFavorite.objects.filter(owner=self.other_user, file=self.file).exists()
         )
-        self.assertEqual(resp.json()["items"], [str(self.file.uuid)])
 
     def test_shared_user_can_unfavorite(self):
-        from workspace.files.models import FileFavorite
-
         FileShare.objects.create(
             file=self.file,
             shared_by=self.user,
@@ -469,26 +460,21 @@ class ShareAPITests(APITestCase):
         )
         FileFavorite.objects.create(owner=self.other_user, file=self.file)
         self.client.force_authenticate(user=self.other_user)
-        resp = self.client.post(
-            "/api/v1/files/favorites",
-            {"items": [str(self.file.uuid)], "value": False},
-            format="json",
-        )
-        self.assertEqual(resp.json()["items"], [str(self.file.uuid)])
+        resp = self.client.delete(f"/api/v1/files/{self.file.uuid}/favorite")
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(FileFavorite.objects.filter(owner=self.other_user).exists())
 
     def test_unshared_user_cannot_favorite(self):
         self.client.force_authenticate(user=self.other_user)
-        resp = self.client.post(
-            "/api/v1/files/favorites",
-            {"items": [str(self.file.uuid)], "value": True},
-            format="json",
+        hidden = self.client.put(f"/api/v1/files/{self.file.uuid}/favorite")
+        absent = self.client.put(f"/api/v1/files/{uuid.uuid4()}/favorite")
+        self.assertEqual(hidden.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
         )
-        self.assertEqual(resp.json()["items"], [])
+        self.assertFalse(FileFavorite.objects.filter(owner=self.other_user).exists())
 
     def test_shared_favorite_appears_in_favorites_list(self):
-        from workspace.files.models import FileFavorite
-
         FileShare.objects.create(
             file=self.file,
             shared_by=self.user,
@@ -496,7 +482,7 @@ class ShareAPITests(APITestCase):
         )
         FileFavorite.objects.create(owner=self.other_user, file=self.file)
         self.client.force_authenticate(user=self.other_user)
-        resp = self.client.get("/api/v1/files?favorites=1")
+        resp = self.client.get("/api/v1/files?favorite=true")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         uuids = [f["uuid"] for f in resp.data]
         self.assertIn(str(self.file.uuid), uuids)

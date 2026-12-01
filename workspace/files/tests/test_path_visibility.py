@@ -57,10 +57,24 @@ class PathVisibilityTests(APITestCase):
                 self._share(permission)
                 self.client.force_login(self.bob)
 
-                listing = self.client.get("/api/v1/files", {"favorites": "true"})
+                listing = self.client.get("/api/v1/files", {"favorite": "true"})
 
                 self.assertEqual(listing.status_code, 200)
                 self.assertEqual([item["path"] for item in listing.json()], ["note.md"])
+
+    def test_a_recipient_reading_the_file_learns_nothing_of_its_folder(self):
+        for permission in ("ro", "rw"):
+            with self.subTest(permission=permission):
+                self._share(permission)
+                self.client.force_login(self.bob)
+
+                response = self.client.get(f"/api/v1/files/{self.doc.uuid}")
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["path"], "note.md")
+                self.assertIsNone(response.json()["parent"])
+                self.assertNotIn("MedicalPrivate", response.content.decode())
+                self.assertNotIn(str(self.doc.parent_id), response.content.decode())
 
     def test_the_owner_reads_the_full_path(self):
         self.client.force_login(self.alice)

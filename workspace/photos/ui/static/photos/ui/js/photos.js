@@ -44,7 +44,7 @@ const PHOTO_PREF_REFRESH = {
 // blurred under every blur preference but off.
 const SENSITIVE_MARKED_LEVEL = 4;
 
-// The actions endpoint refuses more than 200 uuids per call.
+// How many photos one request for their available actions asks about.
 const PHOTOS_ACTIONS_BATCH = 200;
 
 // The album actions its header menu offers: the ones on the album as a whole.
@@ -801,8 +801,7 @@ window.photosApp = function photosApp() {
 
     async toggleFavorite(uuid, isFavorite) {
       try {
-        const done = await window.fileActions.setFavorite([uuid], !isFavorite);
-        if (!done.length) throw new Error();
+        await window.fileActions.setFavorite([uuid], !isFavorite);
         const tile = this._tile(uuid);
         if (tile) tile.dataset.favorite = isFavorite ? '0' : '1';
         this._forgetActions([uuid]);
@@ -812,25 +811,24 @@ window.photosApp = function photosApp() {
     },
 
     // Blurs the photos for everyone who can open them, or stops blurring
-    // them. Resolves to whether the server took it.
+    // them. Resolves to whether the server took all of them; the tiles of
+    // those it took follow either way.
     async markSensitive(uuids, sensitive) {
+      let marked = uuids;
+      let refused = false;
       try {
-        const response = await fetch('/api/v1/files/sensitive', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-          body: JSON.stringify({ uuids, sensitive }),
-        });
-        if (!response.ok) throw new Error();
-      } catch (_) {
+        await window.fileActions.setSensitive(uuids, sensitive);
+      } catch (error) {
         window.AppAlert.error(gettext('Failed to update the photos'));
-        return false;
+        marked = error.done || [];
+        refused = true;
       }
-      uuids.forEach((uuid) => {
+      marked.forEach((uuid) => {
         const tile = this._tile(uuid);
         if (tile) tile.dataset.sensitive = sensitive ? String(SENSITIVE_MARKED_LEVEL) : '0';
       });
-      this._forgetActions(uuids);
-      return true;
+      this._forgetActions(marked);
+      return !refused;
     },
 
     async renamePhoto(uuid, name) {
@@ -1130,7 +1128,7 @@ window.photosApp = function photosApp() {
       const uuids = this.selection.slice();
       const add = action.add;
       this.selectionBusy = true;
-      const done = await window.fileActions.setFavorite(uuids, add).catch(() => []);
+      const done = await window.fileActions.setFavorite(uuids, add).catch((error) => error.done || []);
       this.selectionBusy = false;
       done.forEach((uuid) => {
         const tile = this._tile(uuid);

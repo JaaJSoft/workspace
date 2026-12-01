@@ -539,7 +539,6 @@ class ContentReplacementViaApiTests(ProcessingFailureAPITestCase):
     """The unit tests above, backed by one pass through the real REST entry point."""
 
     def test_patching_a_parked_file_makes_it_eligible_again(self):
-        from django.core.files.uploadedfile import SimpleUploadedFile
         from rest_framework import status
 
         from workspace.files.services.processing_failures import (
@@ -551,14 +550,10 @@ class ContentReplacementViaApiTests(ProcessingFailureAPITestCase):
         for _ in range(MAX_ATTEMPTS):
             record_failure(f, "thumbnails", ValueError("boom"))
 
-        resp = self.client.patch(
-            f"/api/v1/files/{f.uuid}",
-            {
-                "content": SimpleUploadedFile(
-                    "broken.jpg", _image_bytes(), content_type="image/jpeg"
-                )
-            },
-            format="multipart",
+        resp = self.client.put(
+            f"/api/v1/files/{f.uuid}/content",
+            data=_image_bytes(),
+            content_type="image/jpeg",
         )
 
         self.assertEqual(resp.status_code, status.HTTP_200_OK)

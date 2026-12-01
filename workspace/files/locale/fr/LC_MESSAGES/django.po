@@ -305,7 +305,7 @@ msgid "Only a move or a copy takes a conflict choice."
 msgstr ""
 "Seuls un déplacement ou une copie acceptent un choix en cas de conflit."
 
-#: serializers_tags.py
+#: serializers.py
 msgid "A tag with this name already exists."
 msgstr "Une étiquette portant ce nom existe déjà."
 
@@ -2429,12 +2429,6 @@ msgstr "L’analyseur antivirus a bloqué ce fichier."
 msgid "This item cannot be moved to the trash."
 msgstr "Cet élément ne peut pas être mis à la corbeille."
 
-#: views/files.py
-msgid "Shared write access only allows updating file content."
-msgstr ""
-"L’accès en écriture partagé permet uniquement de mettre à jour le contenu du "
-"fichier."
-
 #: views/operations.py
 msgid "No such operation."
 msgstr "Cette opération n’existe pas."
@@ -2467,10 +2461,6 @@ msgstr "Ce fichier est trop volumineux pour ce lien."
 msgid "This link is no longer accepting files."
 msgstr "Ce lien n’accepte plus de fichiers."
 
-#: views/tags.py
-msgid "Tag already assigned."
-msgstr "Étiquette déjà attribuée."
-
 #: views/uploads.py
 msgid "The folder this upload goes to no longer exists."
 msgstr "Le dossier de destination de ce téléversement n’existe plus."
@@ -2479,70 +2469,138 @@ msgstr "Le dossier de destination de ce téléversement n’existe plus."
 msgid "The uploaded file no longer exists."
 msgstr "Le fichier téléversé n’existe plus."
 
-#: viewsets/actions.py
-msgid "could not read file content"
-msgstr "impossible de lire le contenu du fichier"
-
-#: viewsets/actions.py
-msgid "invalid request (check prompt and AI configuration)"
-msgstr "requête invalide (vérifiez le prompt et la configuration de l’IA)"
-
-#: viewsets/actions.py
-msgid "image editing failed"
-msgstr "échec de la retouche d’image"
-
-#: viewsets/comments.py
-msgid "Comment not found."
-msgstr "Commentaire introuvable."
-
-#: viewsets/comments.py
-msgid "You can only modify your own comments."
-msgstr "Vous ne pouvez modifier que vos propres commentaires."
-
-#: viewsets/share.py
+#: views/shares.py
 msgid "Only files can be shared."
 msgstr "Seuls les fichiers peuvent être partagés."
 
-#: viewsets/share.py
-msgid "Project not found."
-msgstr "Projet introuvable."
-
-#: viewsets/share.py
-msgid "User not found."
-msgstr "Utilisateur introuvable."
-
-#: viewsets/share.py
-msgid "Group not found."
-msgstr "Groupe introuvable."
-
-#: viewsets/share.py
+#: views/shares.py
 #, python-format
 msgid "%(actor)s shared \"%(name)s\" with you"
 msgstr "%(actor)s a partagé « %(name)s » avec vous"
 
-#: viewsets/share.py
+#: views/shares.py
 #, python-format
 msgid "Permission updated to read & write on \"%(name)s\""
 msgstr "Autorisation passée en lecture et écriture sur « %(name)s »"
 
-#: viewsets/share.py
+#: views/shares.py
 #, python-format
 msgid "Permission updated to read only on \"%(name)s\""
 msgstr "Autorisation passée en lecture seule sur « %(name)s »"
 
-#: viewsets/share.py
-msgid "Share not found."
-msgstr "Partage introuvable."
-
-#: viewsets/share.py
+#: views/shares.py
 #, python-format
 msgid "%(actor)s revoked your access to \"%(name)s\""
 msgstr "%(actor)s a révoqué votre accès à « %(name)s »"
 
-#: viewsets/storage.py
+#: views/storage.py
 msgid "Storage analysis applies to folders."
 msgstr "L’analyse du stockage ne s’applique qu’aux dossiers."
 
-#: viewsets/sync.py
+#: views/storage.py
 msgid "Only folders can be synced."
 msgstr "Seuls les dossiers peuvent être synchronisés."
+
+#: serializers.py
+msgid "This cannot be changed."
+msgstr "Ne peut pas être modifié."
+
+#: serializers.py
+msgid "Replace the content with a PUT on the file's /content."
+msgstr "Remplacez le contenu par un PUT sur le /content du fichier."
+
+#: serializers.py
+msgid "A file is marked once it has been created."
+msgstr "Un fichier se marque une fois créé."
+
+#: serializers.py
+msgid "The group must be the parent folder's group."
+msgstr "Le groupe doit être celui du dossier parent."
+
+#: serializers.py
+msgid "This cannot be changed once set."
+msgstr "Ne peut plus être modifié une fois défini."
+
+#: serializers.py
+msgid "Give exactly one of user, group and project."
+msgstr "Indiquez un seul de user, group et project."
+
+#: serializers.py
+msgid "The file is already shared with them."
+msgstr "Le fichier est déjà partagé avec ce destinataire."
+
+#: views/content.py
+msgid "Only a file has content."
+msgstr "Seul un fichier a un contenu."
+
+#: views/content.py
+msgid "This file has no content."
+msgstr "Ce fichier n’a pas de contenu."
+
+#: views/content.py
+msgid "This file has no thumbnail."
+msgstr "Ce fichier n’a pas de vignette."
+
+#: views/files.py
+msgid "This file cannot be marked sensitive."
+msgstr "Ce fichier ne peut pas être marqué comme sensible."
+
+#: views/files.py
+msgid "One or more items cannot be marked."
+msgstr "Un ou plusieurs éléments ne peuvent pas être marqués."
+
+#: views/files.py
+msgid "Only folders can be pinned."
+msgstr "Seuls les dossiers peuvent être épinglés."
+
+#: views/files.py
+msgid "One or more folders cannot be pinned."
+msgstr "Un ou plusieurs dossiers ne peuvent pas être épinglés."
+
+#: views/files.py
+msgid "One or more items cannot be tagged."
+msgstr "Un ou plusieurs éléments ne peuvent pas recevoir d’étiquette."
+
+#: views/files.py
+msgid "One or more files cannot be marked sensitive."
+msgstr "Un ou plusieurs fichiers ne peuvent pas être marqués comme sensibles."
+
+#: views/image_edits.py
+msgid "This file cannot be rotated or cropped."
+msgstr "Ce fichier ne peut pas être pivoté ni recadré."
+
+#: views/image_edits.py
+msgid "No image model is configured."
+msgstr "Aucun modèle d’image n’est configuré."
+
+#: views/image_edits.py
+msgid "Only an image can be edited."
+msgstr "Seule une image peut être retouchée."
+
+#: views/image_edits.py
+msgid "The image model refused this request."
+msgstr "Le modèle d’image a refusé cette demande."
+
+#: views/image_edits.py
+msgid "Image editing failed."
+msgstr "La retouche de l’image a échoué."
+
+#: views/marks.py
+msgid "This item cannot be marked."
+msgstr "Cet élément ne peut pas être marqué."
+
+#: views/marks.py
+msgid "This folder cannot be pinned."
+msgstr "Ce dossier ne peut pas être épinglé."
+
+#: views/tags.py
+msgid "A tag cannot be merged into itself."
+msgstr "Une étiquette ne peut pas être fusionnée avec elle-même."
+
+#: views/tags.py
+msgid "This item cannot be tagged."
+msgstr "Cet élément ne peut pas recevoir d’étiquette."
+
+#: views/files.py
+msgid "The bytes of a file go in `file`."
+msgstr "Les octets d’un fichier vont dans `file`."

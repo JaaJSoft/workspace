@@ -11,6 +11,8 @@ const { sidebarPreferenceStub } = require('../../../core/tests/js/sidebar_prefer
 const { NOTES_SCRIPTS } = require('./notes_scripts');
 
 const JOURNAL = '22222222-2222-2222-2222-222222222222';
+// The folder a note sits in, as the files API answers it.
+const JOURNAL_FOLDER = { uuid: JOURNAL, name: 'Journal' };
 
 function jsonResponse(body) {
   return Promise.resolve({
@@ -34,10 +36,10 @@ function makeApp({ today = '2026-11-24', weekStart = 1, entries = [], entryQueue
         return entryQueue.length ? entryQueue.shift() : jsonResponse(entries);
       }
       if (method === 'POST') {
-        const name = init.body.fields.name;
-        return jsonResponse({ uuid: 'new-' + name, name: name, parent: JOURNAL });
+        const name = JSON.parse(init.body).name;
+        return jsonResponse({ uuid: 'new-' + name, name: name, parent: JOURNAL_FOLDER });
       }
-      return jsonResponse({ uuid: url.split('/').pop(), name: 'fetched.md', parent: JOURNAL });
+      return jsonResponse({ uuid: url.split('/').pop(), name: 'fetched.md', parent: JOURNAL_FOLDER });
     },
     sidebarPreference: sidebarPreferenceStub(),
     addEventListener: () => {},
@@ -46,11 +48,6 @@ function makeApp({ today = '2026-11-24', weekStart = 1, entries = [], entryQueue
     viewerPanelMixin: () => ({}),
     userTzDayKey: () => today,
     getUserLocale: () => 'en-US',
-    FormData: class {
-      constructor() { this.fields = {}; }
-      append(key, value) { this.fields[key] = value; }
-    },
-    Blob: class {},
     getCSRFToken: () => '',
     saveUserSetting: (module, key, value) => { saved.push([module, key, { ...value }]); return Promise.resolve(); },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
@@ -243,8 +240,12 @@ test('creating the offered day makes its note in the journal and opens it', asyn
 
   const posts = requests.filter((r) => r[0] === 'POST');
   assert.equal(posts.length, 1);
-  assert.equal(posts[0][2].fields.name, '2026-11-10.md');
-  assert.equal(posts[0][2].fields.parent, JOURNAL);
+  assert.deepEqual(JSON.parse(posts[0][2]), {
+    name: '2026-11-10.md',
+    node_type: 'file',
+    mime_type: 'text/markdown',
+    parent: JOURNAL,
+  });
   assert.equal(app.calPending, null);
   assert.deepEqual(app.selected, ['new-2026-11-10.md']);
   assert.ok(app.calDays().find((d) => d.key === '2026-11-10').hasNote);
@@ -265,11 +266,14 @@ test('a deleted note is unmarked', async () => {
 test('the open journal note is the selected day', async () => {
   const { app } = makeApp();
   await app.calReset();
-  app.selectedNote = { uuid: 'x', name: '2026-11-07.md', parent: JOURNAL };
+  app.selectedNote = { uuid: 'x', name: '2026-11-07.md', parent: JOURNAL_FOLDER };
 
   assert.equal(app.calSelectedDay(), '2026-11-07');
 
-  app.selectedNote = { uuid: 'y', name: '2026-11-07.md', parent: 'elsewhere' };
+  app.selectedNote = { uuid: 'y', name: '2026-11-07.md', parent: { uuid: 'elsewhere', name: 'Notes' } };
+  assert.equal(app.calSelectedDay(), null);
+
+  app.selectedNote = { uuid: 'z', name: '2026-11-07.md', parent: null };
   assert.equal(app.calSelectedDay(), null);
 });
 

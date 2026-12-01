@@ -9,7 +9,17 @@ sees what.
 import enum
 
 from django.contrib.auth.models import Group
-from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q
+from django.db.models import (
+    BooleanField,
+    Case,
+    Exists,
+    ExpressionWrapper,
+    F,
+    OuterRef,
+    Q,
+    Value,
+    When,
+)
 
 from .models import (
     File,
@@ -112,12 +122,72 @@ def accessible_file_ids(user, *, include_deleted=True):
     queryset falls back to ``Meta.ordering``, whose columns aren't in the
     single-column result set - DatabaseError at iteration.
     """
-    live = {} if include_deleted else {"deleted_at__isnull": True}
-    arms = [
-        File.objects.filter(**branch, **live).order_by().values_list("pk", flat=True)
-        for branch in _access_branches(user)
-    ]
+    arms = [_arm(branch, include_deleted) for branch in _access_branches(user)]
     return arms[0].union(*arms[1:]).order_by()
+
+
+def _arm(branch, include_deleted):
+    """The ids of one access branch.
+
+    A share branch is read from the shares, and tests the trash through an
+    expression. Tested on the column itself, SQLite plans the branch from the
+    ``deleted_at`` index whichever table the query names first, and walks
+    every live file of the instance to find the few that are shared.
+    """
+    shared = {
+        key.removeprefix("shares__"): value
+        for key, value in branch.items()
+        if key.startswith("shares__")
+    }
+    if not shared:
+        live = {} if include_deleted else {"deleted_at__isnull": True}
+        return (
+            File.objects.filter(**branch, **live)
+            .order_by()
+            .values_list("pk", flat=True)
+        )
+    shares = FileShare.objects.filter(**shared)
+    if not include_deleted:
+        shares = shares.annotate(
+            file_is_live=Case(
+                When(file__deleted_at__isnull=True, then=Value(True)),
+                default=Value(False),
+            )
+        ).filter(file_is_live=True)
+    return shares.order_by().values_list("file_id", flat=True)
+
+
+def reachable_files(user):
+    """The live nodes *user* can open, whichever way they reach them.
+
+    It reads everything they can open before anything narrows it: for a
+    list that crosses their trees. A request about nodes it names asks
+    ``reachable_among``, one about a folder ``tree_folders``.
+    """
+    return File.objects.filter(pk__in=accessible_file_ids(user, include_deleted=False))
+
+
+def reachable_among(user, uuids):
+    """The live nodes among *uuids* that *user* can open, in no order."""
+    nodes = list(File.objects.filter(pk__in=uuids, deleted_at__isnull=True))
+    permissions = get_permissions_bulk(user, nodes)
+    return [node for node in nodes if permissions[node.pk] is not None]
+
+
+def tree_folders(user, uuids):
+    """The live folders among *uuids* that sit in a tree of *user*'s: their
+    personal one, or a group's.
+
+    Everything below such a folder is in the same tree, so it is theirs to
+    list without asking node by node.
+    """
+    folders = list(
+        File.objects.filter(
+            pk__in=uuids, node_type=File.NodeType.FOLDER, deleted_at__isnull=True
+        )
+    )
+    permissions = get_permissions_bulk(user, folders)
+    return [folder for folder in folders if reads_full_path(permissions[folder.pk])]
 
 
 def user_files_qs(user):
@@ -246,11 +316,15 @@ def full_path_q(user):
 def annotate_for_serializer(queryset, user):
     """Prepare a File queryset for ``FileSerializer``."""
     # Imported lazily: the services package imports this module.
+    from .sensitivity import with_sensitivity
     from .services.scanning.policy import with_scan
     from .services.tags import viewer_file_tags
 
     return with_scan(
-        queryset.annotate(
+        with_sensitivity(queryset)
+        .select_related("owner", "group")
+        .annotate(
+            parent_name=F("parent__name"),
             is_favorite=Exists(
                 FileFavorite.objects.filter(owner=user, file_id=OuterRef("pk"))
             ),
@@ -268,7 +342,8 @@ def annotate_for_serializer(queryset, user):
             full_path_visible=ExpressionWrapper(
                 full_path_q(user), output_field=BooleanField()
             ),
-        ).prefetch_related(viewer_file_tags(user))
+        )
+        .prefetch_related(viewer_file_tags(user))
     )
 
 

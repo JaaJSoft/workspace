@@ -66,7 +66,9 @@ class ActionLabelLanguageTests(APITestCase):
 
     def _delete_label(self):
         response = self.client.post(
-            "/api/v1/files/actions", {"uuids": [str(self.file.uuid)]}, format="json"
+            "/api/v1/files/available-actions",
+            {"uuids": [str(self.file.uuid)]},
+            format="json",
         )
         self.assertEqual(response.status_code, 200)
         payload = response.json()
@@ -104,8 +106,8 @@ class NotificationLanguageTests(APITestCase):
     def test_share_notification_is_in_the_recipient_language(self):
         set_setting(self.actor, "core", "language", "en")
         response = self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.reader_fr.pk},
+            f"/api/v1/files/{self.file.uuid}/shares",
+            {"user": self.reader_fr.pk},
             format="json",
         )
         self.assertEqual(response.status_code, 201)
@@ -118,8 +120,8 @@ class NotificationLanguageTests(APITestCase):
         set_setting(self.actor, "core", "language", "fr")
         self.client.force_login(self.actor)
         response = self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.reader_en.pk},
+            f"/api/v1/files/{self.file.uuid}/shares",
+            {"user": self.reader_en.pk},
             format="json",
         )
         self.assertEqual(response.status_code, 201)

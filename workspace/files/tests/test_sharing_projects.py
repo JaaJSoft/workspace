@@ -6,6 +6,8 @@ groups can open the file, joining or leaving the project needs no row
 change.
 """
 
+import uuid
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.cache import cache
@@ -175,7 +177,7 @@ class ProjectShareServiceTests(ProjectShareFixtures, TestCase):
 class ProjectShareAPITests(ProjectShareFixtures, APITestCase):
     def setUp(self):
         super().setUp()
-        self.url = f"/api/v1/files/{self.file.uuid}/share"
+        self.url = f"/api/v1/files/{self.file.uuid}/shares"
 
     def test_owner_shares_with_a_project_they_can_open(self):
         self.client.force_authenticate(self.owner)
@@ -186,6 +188,10 @@ class ProjectShareAPITests(ProjectShareFixtures, APITestCase):
         share = FileShare.objects.get()
         self.assertEqual(share.shared_with_project, self.project)
         self.assertEqual(share.permission, "rw")
+        self.assertEqual(resp.data["project"]["uuid"], str(self.project.uuid))
+        self.assertEqual(resp.data["project"]["name"], "Website")
+        self.assertIsNone(resp.data["user"])
+        self.assertIsNone(resp.data["group"])
 
     def test_share_notifies_the_project_members_but_the_actor(self):
         self.client.force_authenticate(self.owner)
@@ -197,17 +203,27 @@ class ProjectShareAPITests(ProjectShareFixtures, APITestCase):
         )
         self.assertEqual(recipients, {"member", "grouped"})
 
-    def test_sharing_with_a_project_the_owner_cannot_open_is_404(self):
+    def test_a_project_the_owner_cannot_open_answers_like_an_unknown_one(self):
         secret = create_project(self.member, name="Secret")
         self.client.force_authenticate(self.owner)
-        resp = self.client.post(self.url, {"project": str(secret.uuid)})
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+        def answer(project_uuid):
+            resp = self.client.post(self.url, {"project": str(project_uuid)})
+            # The refusal quotes the uuid it was sent, the one thing that may differ.
+            return resp.status_code, resp.content.replace(
+                str(project_uuid).encode(), b"<uuid>"
+            )
+
+        hidden = answer(secret.uuid)
+        self.assertEqual(hidden[0], status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(hidden, answer(uuid.uuid4()))
         self.assertFalse(FileShare.objects.exists())
 
-    def test_malformed_project_id_is_404(self):
+    def test_malformed_project_id_is_400(self):
         self.client.force_authenticate(self.owner)
         resp = self.client.post(self.url, {"project": "not-a-uuid"})
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("project", resp.data)
 
     def test_two_targets_at_once_is_400(self):
         self.client.force_authenticate(self.owner)
@@ -217,10 +233,10 @@ class ProjectShareAPITests(ProjectShareFixtures, APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_unshare_removes_the_project_share(self):
-        self._share_with_project()
+        share = self._share_with_project()
         self.client.force_authenticate(self.owner)
-        resp = self.client.delete(self.url, {"project": str(self.project.uuid)})
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        resp = self.client.delete(f"/api/v1/files/shares/{share.uuid}")
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(FileShare.objects.exists())
 
     def test_shares_lists_the_project_entry(self):
@@ -228,9 +244,10 @@ class ProjectShareAPITests(ProjectShareFixtures, APITestCase):
         self.client.force_authenticate(self.owner)
         resp = self.client.get(f"/api/v1/files/{self.file.uuid}/shares")
         (entry,) = resp.data
-        self.assertEqual(entry["type"], "project")
-        self.assertEqual(entry["id"], str(self.project.uuid))
-        self.assertEqual(entry["name"], "Website")
+        self.assertEqual(entry["project"]["uuid"], str(self.project.uuid))
+        self.assertEqual(entry["project"]["name"], "Website")
+        self.assertIsNone(entry["user"])
+        self.assertIsNone(entry["group"])
         self.assertEqual(entry["permission"], "rw")
 
     def test_member_reads_the_content_through_the_project_share(self):

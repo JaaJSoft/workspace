@@ -2,10 +2,13 @@
 
 const assert = require('node:assert');
 const { test } = require('node:test');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 
 function makeMixin(extra = {}) {
-  const ctx = loadScript('workspace/files/ui/static/files/ui/js/tags.js', {
+  const ctx = loadScripts([
+    'workspace/files/ui/static/files/ui/js/file_actions.js',
+    'workspace/files/ui/static/files/ui/js/tags.js',
+  ], {
     getCSRFToken: () => 'token',
     document: { getElementById: () => null },
     ...extra,
@@ -62,9 +65,89 @@ test('deleteTag drops the tag locally and announces the change', async () => {
     dispatchEvent: (e) => events.push(e.type),
   });
   await m.deleteTag(m.allTags[0]);
-  assert.deepStrictEqual(calls, [['/api/v1/tags/b', 'DELETE']]);
+  assert.deepStrictEqual(calls, [['/api/v1/files/tags/b', 'DELETE']]);
   assert.deepStrictEqual(m.allTags.map((t) => t.uuid), ['a', 'c', 'd']);
   assert.deepStrictEqual(events, ['tags-changed']);
+});
+
+function taggingMixin(status) {
+  const calls = [];
+  const m = makeMixin({
+    fetch: async (url, opts) => {
+      calls.push([opts.method, url, opts.body]);
+      return { ok: status < 300, status };
+    },
+  });
+  m.selectedFile = { uuid: 'f1', tags: [{ uuid: 'a', name: 'Alpha' }] };
+  return { m, calls };
+}
+
+test('toggleFileTag puts a tag the file lacks and takes off one it carries', async () => {
+  const { m, calls } = taggingMixin(204);
+
+  await m.toggleFileTag(m.allTags[0]);
+  assert.deepStrictEqual(m.selectedFile.tags.map((t) => t.uuid), ['a', 'b']);
+
+  await m.toggleFileTag(m.allTags[1]);
+  assert.deepStrictEqual(m.selectedFile.tags.map((t) => t.uuid), ['b']);
+
+  assert.deepStrictEqual(calls, [
+    ['PUT', '/api/v1/files/f1/tags/b', undefined],
+    ['DELETE', '/api/v1/files/f1/tags/a', undefined],
+  ]);
+});
+
+test('a tag the server refused to put or take off leaves the chips as they were', async () => {
+  const { m } = taggingMixin(403);
+
+  await m.toggleFileTag(m.allTags[0]);
+  await m.toggleFileTag(m.allTags[1]);
+
+  assert.deepStrictEqual(m.selectedFile.tags.map((t) => t.uuid), ['a']);
+});
+
+test('a merge the server refuses shows the reason given for its target', async () => {
+  const m = makeMixin({
+    fetch: async () => ({
+      ok: false,
+      status: 400,
+      json: async () => ({ into: ['A tag cannot be merged into itself.'] }),
+    }),
+  });
+  m.tagManager.mergeSource = m.allTags[3];
+  m.tagManager.mergeTarget = 'd';
+
+  await m.confirmTagMerge();
+
+  assert.equal(m.tagManager.error, 'A tag cannot be merged into itself.');
+  assert.equal(m.allTags.length, 4);
+});
+
+test('purging the unused tags drops them once the server did', async () => {
+  const calls = [];
+  const m = makeMixin({
+    fetch: async (url, opts) => { calls.push([opts.method, url]); return { ok: true, status: 204 }; },
+    AppDialog: { confirm: async () => true },
+    CustomEvent: class { constructor(type) { this.type = type; } },
+    dispatchEvent: () => {},
+  });
+
+  await m.purgeUnusedTags();
+
+  assert.deepStrictEqual(calls, [['POST', '/api/v1/files/tags/purge-unused']]);
+  assert.deepStrictEqual(m.allTags.map((t) => t.uuid), ['a', 'd']);
+});
+
+test('the tags are read from the files API', async () => {
+  const urls = [];
+  const m = makeMixin({
+    fetch: async (url) => { urls.push(url); return { ok: true, json: async () => [{ uuid: 'z', name: 'Zed' }] }; },
+  });
+
+  await m.loadTags();
+
+  assert.deepStrictEqual(urls, ['/api/v1/files/tags']);
+  assert.deepStrictEqual(m.allTags.map((t) => t.uuid), ['z']);
 });
 
 test('confirmTagMerge replaces both tags with the merged one the server returns', async () => {
@@ -80,7 +163,7 @@ test('confirmTagMerge replaces both tags with the merged one the server returns'
   m.tagManager.mergeSource = m.allTags[3];
   m.tagManager.mergeTarget = 'a';
   await m.confirmTagMerge();
-  assert.deepStrictEqual(bodies, [['/api/v1/tags/d/merge', { into: 'a' }]]);
+  assert.deepStrictEqual(bodies, [['/api/v1/files/tags/d/merge', { into: 'a' }]]);
   assert.deepStrictEqual(m.allTags.map((t) => t.uuid), ['b', 'a', 'c']);
   assert.equal(m.allTags.find((t) => t.uuid === 'a').file_count, 4);
   assert.equal(m.tagManager.mergeSource, null);

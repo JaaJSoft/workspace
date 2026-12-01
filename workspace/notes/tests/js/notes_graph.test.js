@@ -4,36 +4,38 @@ const { loadScript } = require('../../../common/tests/js/loader');
 
 const ctx = loadScript('workspace/notes/ui/static/notes/ui/js/notes_graph.js');
 const nodeColorKey = ctx.notesGraph.nodeColorKey;
+// The folder a node sits in, as the graph answers it.
+const folder = (uuid) => ({ uuid, name: uuid });
 const fitZoom = ctx.notesGraph.fitZoom;
 const linkActive = ctx.notesGraph.linkActive;
 const makeFitLatch = ctx.notesGraph.makeFitLatch;
 
 test('favorite takes precedence over journal and regular', () => {
-  assert.equal(nodeColorKey({ is_favorite: true, parent: 'J' }, 'J'), 'favorite');
+  assert.equal(nodeColorKey({ is_favorite: true, parent: folder('J') }, 'J'), 'favorite');
 });
 
 test('journal when parent is the journal folder and not favorite', () => {
-  assert.equal(nodeColorKey({ is_favorite: false, parent: 'J' }, 'J'), 'journal');
+  assert.equal(nodeColorKey({ is_favorite: false, parent: folder('J') }, 'J'), 'journal');
 });
 
 test('regular otherwise', () => {
-  assert.equal(nodeColorKey({ is_favorite: false, parent: 'X' }, 'J'), 'regular');
+  assert.equal(nodeColorKey({ is_favorite: false, parent: folder('X') }, 'J'), 'regular');
   assert.equal(nodeColorKey({ is_favorite: false, parent: null }, 'J'), 'regular');
 });
 
 test('a file a note embeds is an attachment, whatever its flags', () => {
-  assert.equal(nodeColorKey({ type: 'png', is_favorite: true, parent: 'J' }, 'J'), 'attachment');
+  assert.equal(nodeColorKey({ type: 'png', is_favorite: true, parent: folder('J') }, 'J'), 'attachment');
   assert.equal(ctx.notesGraph.isAttachment({ type: 'pdf' }), true);
 });
 
 test('a note is never an attachment', () => {
-  assert.equal(nodeColorKey({ type: 'markdown', is_favorite: false, parent: 'X' }, 'J'), 'regular');
+  assert.equal(nodeColorKey({ type: 'markdown', is_favorite: false, parent: folder('X') }, 'J'), 'regular');
   assert.equal(ctx.notesGraph.isAttachment({ type: 'markdown' }), false);
   assert.equal(ctx.notesGraph.isAttachment({}), false);
 });
 
 test('no journal folder configured -> never journal', () => {
-  assert.equal(nodeColorKey({ is_favorite: false, parent: 'J' }, null), 'regular');
+  assert.equal(nodeColorKey({ is_favorite: false, parent: folder('J') }, null), 'regular');
 });
 
 test('fitZoom caps zoom-in at MAX_ZOOM so a small graph is not blown up', () => {

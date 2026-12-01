@@ -154,7 +154,7 @@ window.notesJournalCalendarMixin = function notesJournalCalendarMixin(config) {
         calSelectedDay() {
             if (this.calPending) return this.calPending;
             const note = this.selectedNote;
-            if (note && note.parent === this.notePrefs.journalFolderUuid) {
+            if (note && note.parent && note.parent.uuid === this.notePrefs.journalFolderUuid) {
                 const match = /^(\d{4}-\d{2}-\d{2})\.md$/.exec(note.name || '');
                 if (match) return match[1];
             }

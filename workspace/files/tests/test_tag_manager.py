@@ -1,3 +1,5 @@
+import uuid
+
 from django.contrib.auth import get_user_model
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -34,7 +36,7 @@ class TagFavoriteAndUsageAPITests(APITestCase):
         tag = Tag.objects.create(owner=self.user, name="work", is_favorite=True)
         FileTag.objects.create(file=_file(self.user, "a.md"), tag=tag)
         FileTag.objects.create(file=_file(self.user, "b.md"), tag=tag)
-        resp = self.client.get("/api/v1/tags")
+        resp = self.client.get("/api/v1/files/tags")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data[0]["file_count"], 2)
         self.assertTrue(resp.data[0]["is_favorite"])
@@ -46,19 +48,21 @@ class TagFavoriteAndUsageAPITests(APITestCase):
         f = _file(self.user, "a.md")
         FileTag.objects.create(file=f, tag=tag)
         trash.soft_delete(f)
-        resp = self.client.get("/api/v1/tags")
+        resp = self.client.get("/api/v1/files/tags")
         self.assertEqual(resp.data[0]["file_count"], 1)
 
     def test_patch_favorite(self):
         tag = Tag.objects.create(owner=self.user, name="work")
-        resp = self.client.patch(f"/api/v1/tags/{tag.uuid}", {"is_favorite": True})
+        resp = self.client.patch(
+            f"/api/v1/files/tags/{tag.uuid}", {"is_favorite": True}
+        )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertTrue(resp.data["is_favorite"])
         tag.refresh_from_db()
         self.assertTrue(tag.is_favorite)
 
     def test_create_defaults_to_not_favorite_with_zero_usage(self):
-        resp = self.client.post("/api/v1/tags", {"name": "new"})
+        resp = self.client.post("/api/v1/files/tags", {"name": "new"})
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         self.assertFalse(resp.data["is_favorite"])
         self.assertEqual(resp.data["file_count"], 0)
@@ -116,7 +120,8 @@ class TagMergeTests(APITestCase):
 
     def test_merge_endpoint_returns_the_target_with_its_new_count(self):
         resp = self.client.post(
-            f"/api/v1/tags/{self.source.uuid}/merge", {"into": str(self.target.uuid)}
+            f"/api/v1/files/tags/{self.source.uuid}/merge",
+            {"into": str(self.target.uuid)},
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data["uuid"], str(self.target.uuid))
@@ -125,26 +130,44 @@ class TagMergeTests(APITestCase):
 
     def test_merge_endpoint_rejects_self_and_malformed_target(self):
         resp = self.client.post(
-            f"/api/v1/tags/{self.source.uuid}/merge", {"into": str(self.source.uuid)}
+            f"/api/v1/files/tags/{self.source.uuid}/merge",
+            {"into": str(self.source.uuid)},
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         resp = self.client.post(
-            f"/api/v1/tags/{self.source.uuid}/merge", {"into": "nope"}
+            f"/api/v1/files/tags/{self.source.uuid}/merge", {"into": "nope"}
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
-        resp = self.client.post(f"/api/v1/tags/{self.source.uuid}/merge", {})
+        resp = self.client.post(f"/api/v1/files/tags/{self.source.uuid}/merge", {})
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(Tag.objects.filter(pk=self.source.pk).exists())
 
-    def test_merge_endpoint_404s_on_a_target_out_of_reach(self):
+    def test_merge_refusals_are_lists_under_into(self):
+        for into in (str(self.source.uuid), "nope"):
+            with self.subTest(into=into):
+                resp = self.client.post(
+                    f"/api/v1/files/tags/{self.source.uuid}/merge", {"into": into}
+                )
+                self.assertIsInstance(resp.json()["into"], list)
+
+    def test_a_target_out_of_reach_answers_like_an_unknown_one(self):
         other = User.objects.create_user(
             username="other", email="other@example.com", password="testpass123"
         )
         theirs = Tag.objects.create(owner=other, name="theirs")
-        resp = self.client.post(
-            f"/api/v1/tags/{self.source.uuid}/merge", {"into": str(theirs.uuid)}
-        )
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+        def answer(into):
+            resp = self.client.post(
+                f"/api/v1/files/tags/{self.source.uuid}/merge", {"into": str(into)}
+            )
+            # The refusal quotes the uuid it was sent, the one thing that may differ.
+            return resp.status_code, resp.content.replace(str(into).encode(), b"<uuid>")
+
+        hidden = answer(theirs.uuid)
+        self.assertEqual(hidden[0], status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(hidden, answer(uuid.uuid4()))
         self.assertTrue(Tag.objects.filter(pk=self.source.pk).exists())
+        self.assertEqual(FileTag.objects.filter(tag=theirs).count(), 0)
 
     def test_merge_endpoint_404s_on_a_source_out_of_reach(self):
         other = User.objects.create_user(
@@ -152,7 +175,7 @@ class TagMergeTests(APITestCase):
         )
         theirs = Tag.objects.create(owner=other, name="theirs")
         resp = self.client.post(
-            f"/api/v1/tags/{theirs.uuid}/merge", {"into": str(self.target.uuid)}
+            f"/api/v1/files/tags/{theirs.uuid}/merge", {"into": str(self.target.uuid)}
         )
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
 
@@ -179,9 +202,13 @@ class TagPurgeTests(APITestCase):
             set(Tag.objects.values_list("name", flat=True)), {"used", "their-unused"}
         )
 
-    def test_purge_endpoint_reports_how_many_went(self):
+    def test_purge_endpoint_drops_the_unused_tags(self):
+        used = Tag.objects.create(owner=self.user, name="used")
         Tag.objects.create(owner=self.user, name="unused")
-        resp = self.client.post("/api/v1/tags/purge-unused")
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data, {"deleted": 1})
-        self.assertEqual(Tag.objects.filter(owner=self.user).count(), 0)
+        FileTag.objects.create(file=_file(self.user, "a.md"), tag=used)
+        resp = self.client.post("/api/v1/files/tags/purge-unused")
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(
+            list(Tag.objects.filter(owner=self.user).values_list("name", flat=True)),
+            ["used"],
+        )

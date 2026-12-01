@@ -113,7 +113,7 @@ test('pinning a dropped folder refreshes the listing', async () => {
 test('saving the shares refreshes the listing so its shared badge updates', async () => {
   const modal = loadPage().shareModal();
   modal.fileUuid = 'file-uuid';
-  modal.pendingAdds = [{ type: 'user', id: 3, permission: 'ro' }];
+  modal.pendingAdds = [{ type: 'user', target: { id: 3, username: 'ann' }, permission: 'ro' }];
   modal.loadShares = async () => {};
   modal.closeModal = () => {};
   const calls = recordAjax(modal);
@@ -124,7 +124,7 @@ test('saving the shares refreshes the listing so its shared badge updates', asyn
 test('saving the shares from a page without a listing fetches nothing', async () => {
   const modal = loadPage({ listing: false, folderNav: false }).shareModal();
   modal.fileUuid = 'file-uuid';
-  modal.pendingAdds = [{ type: 'user', id: 3, permission: 'ro' }];
+  modal.pendingAdds = [{ type: 'user', target: { id: 3, username: 'ann' }, permission: 'ro' }];
   modal.loadShares = async () => {};
   let closed = false;
   modal.closeModal = () => { closed = true; };

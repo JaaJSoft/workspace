@@ -16,6 +16,9 @@ logger = logging.getLogger(__name__)
 
 VALID_SIZES = ("1024x1024", "1792x1024", "1024x1792")
 DEFAULT_SIZE = "1024x1024"
+# The largest picture an edit takes: it is read whole into memory, then
+# posted to the provider.
+MAX_EDIT_SOURCE_BYTES = 20 * 1024 * 1024
 
 # Sub-500 statuses a later call can still clear: request timeout, conflict,
 # too early, rate limit. Anything else below 500 is a rejection that would

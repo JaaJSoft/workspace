@@ -58,6 +58,7 @@ PAIR_LINKS = {
     "/api/v1/mail/messages/{message_uuid}/labels/{uuid}",
     "/api/v1/photos/albums/{album_uuid}/items/{uuid}",
     "/api/v1/photos/hidden/{uuid}",
+    "/api/v1/files/{file_uuid}/tags/{uuid}",
 }
 BANNED_SEGMENTS = {
     "delete",

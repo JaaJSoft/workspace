@@ -33,8 +33,6 @@ function makeApp(responses, extraGlobals = {}) {
     tagsMixin: () => ({}),
     viewerPanelMixin: () => ({}),
     userTzDayKey: () => TODAY,
-    FormData: class { append() {} },
-    Blob: class {},
     getCSRFToken: () => '',
   });
   const app = ctx.notesApp({});
@@ -100,8 +98,8 @@ test('the lookup ignores the filters the list is narrowed by', async () => {
 
   await app.openJournal();
 
-  assert.match(requests[0][1], /[?&]favorites=1/);
-  assert.doesNotMatch(requests[1][1], /favorites/);
+  assert.match(requests[0][1], /[?&]favorite=true/);
+  assert.doesNotMatch(requests[1][1], /favorite/);
   assert.deepEqual(requests.map((r) => r[0]), ['GET', 'GET']);
   assert.deepEqual(app.selected, [TODAY + '.md']);
 });

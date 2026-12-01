@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import TestCase, override_settings
 from rest_framework.test import APITestCase
@@ -93,17 +92,13 @@ class NoteSaveThroughTheApiTests(APITestCase):
         self.client.force_authenticate(self.user)
         self.note = _note(self.user)
 
-    def test_the_editor_patch_runs_no_content_detection(self):
+    def test_the_editor_save_runs_no_content_detection(self):
         with patch.object(detection, "detect_from_stream") as detect:
-            response = self.client.patch(
-                f"/api/v1/files/{self.note.uuid}",
-                {
-                    "content": SimpleUploadedFile(
-                        "note.md", b"# Saved\n", content_type="text/markdown"
-                    ),
-                    "base_hash": self.note.content_hash,
-                },
-                format="multipart",
+            response = self.client.put(
+                f"/api/v1/files/{self.note.uuid}/content",
+                data=b"# Saved\n",
+                content_type="text/markdown",
+                headers={"If-Match": f'"{self.note.content_hash}"'},
             )
         self.assertEqual(response.status_code, 200)
         detect.assert_not_called()

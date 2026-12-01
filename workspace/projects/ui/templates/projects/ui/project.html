@@ -330,10 +330,8 @@
     </form>
   </dialog>
   {# Attachment preview needs the files viewer stack: locking (the text #}
-  {# viewer calls it even read-only), the panel host mixin, the viewer, #}
-  {# and the action registry for a linked file's star. #}
+  {# viewer calls it even read-only), the panel host mixin and the viewer. #}
   <script src="{% static 'files/ui/js/file_lock.js' %}"></script>
-  <script src="{% static 'files/ui/js/file_actions.js' %}"></script>
   <script src="{% static 'files/ui/js/viewer_panel.js' %}"></script>
   <script src="{% static 'files/ui/js/file_viewer.js' %}"></script>
   <script src="{% static 'ui/js/attachment_input.js' %}"></script>

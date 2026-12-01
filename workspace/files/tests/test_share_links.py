@@ -1,7 +1,9 @@
 import secrets
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.core.files.base import ContentFile
 from django.db import IntegrityError
 from django.test import TestCase
@@ -9,8 +11,8 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from workspace.files.models import File, FileShareLink
-from workspace.files.services import trash
+from workspace.files.models import File, FileShare, FileShareLink
+from workspace.files.services import trash, tree
 
 User = get_user_model()
 
@@ -150,7 +152,7 @@ class ShareLinkAPITests(APITestCase):
         self.assertTrue(resp.data["has_password"])
         self.assertNotIn("password", resp.data)
 
-    def test_create_share_link_non_owner_forbidden(self):
+    def test_create_share_link_on_a_file_out_of_reach(self):
         self.client.force_authenticate(user=self.other_user)
         resp = self.client.post(
             f"/api/v1/files/{self.file.uuid}/share-links", {}, format="json"
@@ -169,7 +171,7 @@ class ShareLinkAPITests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(len(resp.data), 2)
 
-    def test_list_share_links_non_owner_forbidden(self):
+    def test_list_share_links_of_a_file_out_of_reach(self):
         self.client.force_authenticate(user=self.other_user)
         resp = self.client.get(f"/api/v1/files/{self.file.uuid}/share-links")
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
@@ -180,31 +182,101 @@ class ShareLinkAPITests(APITestCase):
             f"/api/v1/files/{self.file.uuid}/share-links", {}, format="json"
         )
         link_uuid = resp.data["uuid"]
-        resp = self.client.delete(
-            f"/api/v1/files/{self.file.uuid}/share-links/{link_uuid}"
-        )
+        resp = self.client.delete(f"/api/v1/files/share-links/{link_uuid}")
         self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         self.assertEqual(FileShareLink.objects.count(), 0)
 
-    def test_delete_share_link_non_owner_forbidden(self):
+    def test_get_one_share_link(self):
         self.client.force_authenticate(user=self.user)
-        resp = self.client.post(
+        created = self.client.post(
             f"/api/v1/files/{self.file.uuid}/share-links", {}, format="json"
         )
-        link_uuid = resp.data["uuid"]
-        self.client.force_authenticate(user=self.other_user)
-        resp = self.client.delete(
-            f"/api/v1/files/{self.file.uuid}/share-links/{link_uuid}"
+        resp = self.client.get(f"/api/v1/files/share-links/{created.data['uuid']}")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.json(), created.json())
+        self.assertEqual(
+            resp.data["qrcode_url"],
+            f"/api/v1/files/share-links/{created.data['uuid']}/qrcode",
         )
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_someone_elses_link_answers_like_an_unknown_one(self):
+        link = FileShareLink.objects.create(file=self.file, created_by=self.user)
+        self.client.force_authenticate(user=self.other_user)
+        for method in ("get", "delete"):
+            with self.subTest(method=method):
+                call = getattr(self.client, method)
+                hidden = call(f"/api/v1/files/share-links/{link.uuid}")
+                absent = call(f"/api/v1/files/share-links/{uuid.uuid4()}")
+                self.assertEqual(hidden.status_code, status.HTTP_404_NOT_FOUND)
+                self.assertEqual(
+                    (hidden.status_code, hidden.content),
+                    (absent.status_code, absent.content),
+                )
         self.assertEqual(FileShareLink.objects.count(), 1)
 
     def test_delete_nonexistent_share_link(self):
         self.client.force_authenticate(user=self.user)
-        resp = self.client.delete(
-            f"/api/v1/files/{self.file.uuid}/share-links/00000000-0000-0000-0000-000000000000"
-        )
+        resp = self.client.delete(f"/api/v1/files/share-links/{uuid.uuid4()}")
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class ShareLinkOwnershipTests(APITestCase):
+    """A public link is its owner's alone: seeing the node is not managing
+    its links."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user(username="owner", password="pass123")
+        self.member = User.objects.create_user(username="member", password="pass123")
+        self.sharee = User.objects.create_user(username="sharee", password="pass123")
+        team = Group.objects.create(name="Team")
+        self.owner.groups.add(team)
+        self.member.groups.add(team)
+        root = tree.create_folder(self.owner, "Team", group=team)
+        self.file = tree.create_file(
+            self.owner, "plan.txt", parent=root, content=ContentFile(b"plan")
+        )
+        FileShare.objects.create(
+            file=self.file,
+            shared_by=self.owner,
+            shared_with=self.sharee,
+            permission=FileShare.Permission.READ_WRITE,
+        )
+        self.link = FileShareLink.objects.create(file=self.file, created_by=self.owner)
+        self.links_url = f"/api/v1/files/{self.file.uuid}/share-links"
+
+    def test_who_sees_the_file_without_owning_it_is_refused(self):
+        for user in (self.member, self.sharee):
+            self.client.force_authenticate(user=user)
+            with self.subTest(user=user.username):
+                listed = self.client.get(self.links_url)
+                created = self.client.post(self.links_url, {}, format="json")
+                self.assertEqual(listed.status_code, status.HTTP_403_FORBIDDEN)
+                self.assertEqual(created.status_code, status.HTTP_403_FORBIDDEN)
+                self.assertIn("detail", listed.json())
+                self.assertNotIn(self.link.token, listed.content.decode())
+        self.assertEqual(FileShareLink.objects.count(), 1)
+
+    def test_the_owners_link_is_unknown_to_them(self):
+        for user in (self.member, self.sharee):
+            self.client.force_authenticate(user=user)
+            for method in ("get", "delete"):
+                with self.subTest(user=user.username, method=method):
+                    call = getattr(self.client, method)
+                    hidden = call(f"/api/v1/files/share-links/{self.link.uuid}")
+                    absent = call(f"/api/v1/files/share-links/{uuid.uuid4()}")
+                    self.assertEqual(hidden.status_code, status.HTTP_404_NOT_FOUND)
+                    self.assertEqual(
+                        (hidden.status_code, hidden.content),
+                        (absent.status_code, absent.content),
+                    )
+        self.assertTrue(FileShareLink.objects.filter(pk=self.link.pk).exists())
+
+    def test_the_owner_lists_and_revokes_it(self):
+        self.client.force_authenticate(user=self.owner)
+        listed = self.client.get(self.links_url)
+        self.assertEqual([row["uuid"] for row in listed.json()], [str(self.link.uuid)])
+        revoked = self.client.delete(f"/api/v1/files/share-links/{self.link.uuid}")
+        self.assertEqual(revoked.status_code, status.HTTP_204_NO_CONTENT)
 
 
 class PublicShareLinkAPITests(APITestCase):
@@ -237,7 +309,61 @@ class PublicShareLinkAPITests(APITestCase):
         self.assertEqual(resp.data["mime_type"], "text/plain")
         self.assertEqual(resp.data["size"], 11)
         self.assertFalse(resp.data["has_password"])
-        self.assertIn("is_viewable", resp.data)
+        self.assertEqual(
+            set(resp.data),
+            {
+                "node_type",
+                "name",
+                "mode",
+                "allows_read",
+                "allows_upload",
+                "has_password",
+                "created_by_name",
+                "max_file_bytes",
+                "mime_type",
+                "size",
+                "category",
+                "is_viewable",
+            },
+        )
+        self.assertEqual(resp.data["node_type"], "file")
+        self.assertIsNone(resp.data["max_file_bytes"])
+        self.assertTrue(resp.data["is_viewable"])
+
+    def test_every_refusal_of_a_public_route_has_a_body(self):
+        token = self.link.token
+        unknown = "/api/v1/files/shared/invalid-token-xxx"
+        refusals = [
+            (self.client.get(unknown), 404),
+            (self.client.get(f"{unknown}/content"), 404),
+            (self.client.get(f"{unknown}/download"), 404),
+            (self.client.get(f"{unknown}/thumbnail"), 404),
+            (self.client.post(f"{unknown}/verify", {"password": "x"}), 404),
+            (self.client.get(f"/api/v1/files/shared/{token}/thumbnail"), 404),
+            (
+                self.client.post(
+                    f"/api/v1/files/shared/{token}/verify", {"password": "x"}
+                ),
+                400,
+            ),
+        ]
+        self.link.expires_at = timezone.now() - timedelta(hours=1)
+        self.link.save()
+        refusals += [
+            (self.client.get(f"/api/v1/files/shared/{token}"), 410),
+            (self.client.get(f"/api/v1/files/shared/{token}/content"), 410),
+        ]
+        for response, expected in refusals:
+            with self.subTest(path=response.request["PATH_INFO"], status=expected):
+                self.assertEqual(response.status_code, expected)
+                self.assertIsInstance(response.json()["detail"], str)
+
+    def test_a_thumbnail_size_out_of_the_list_is_refused_under_its_name(self):
+        resp = self.client.get(
+            f"/api/v1/files/shared/{self.link.token}/thumbnail", {"size": 3}
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("size", resp.json())
 
     def test_get_metadata_invalid_token(self):
         resp = self.client.get("/api/v1/files/shared/invalid-token-xxx")
@@ -543,7 +669,8 @@ class ShareLinkIntegrationTests(APITestCase):
         token = resp.data["token"]
         link_uuid = resp.data["uuid"]
         # Revoke
-        self.client.delete(f"/api/v1/files/{self.file.uuid}/share-links/{link_uuid}")
+        revoked = self.client.delete(f"/api/v1/files/share-links/{link_uuid}")
+        self.assertEqual(revoked.status_code, status.HTTP_204_NO_CONTENT)
         # External user
         self.client.force_authenticate(user=None)
         resp = self.client.get(f"/api/v1/files/shared/{token}")

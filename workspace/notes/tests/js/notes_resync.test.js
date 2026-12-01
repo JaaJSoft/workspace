@@ -47,13 +47,13 @@ test('resync refreshes the sidebar and reloads the current view', async () => {
 
 test('resync reloads through the URL builder so filters survive', async () => {
   const { app, calls } = makeApp('folder');
-  app._buildNotesUrl = () => '/api/v1/files?parent=abc&search=draft';
+  app._buildNotesUrl = () => '/api/v1/files?parent=abc&q=draft';
 
   await app.resync();
 
   assert.deepStrictEqual(
     Array.from(calls.urls),
-    ['/api/v1/files?parent=abc&search=draft'],
+    ['/api/v1/files?parent=abc&q=draft'],
     'the active filters must not be dropped on reconnect'
   );
 });

@@ -138,6 +138,15 @@ class BatchView(GenericAPIView):
             },
         )(cls)
 
+    def get_rows(self, uuids):
+        """The rows *uuids* name, in the order asked, or the refusal naming
+        those out of reach.
+
+        Narrows ``get_queryset()``. A view whose reachable rows are costly
+        to list answers from the rows named instead, with the same refusal.
+        """
+        return rows_in_order(self.get_queryset(), uuids)
+
     def post(self, request, *args, **kwargs):
         action = request.data.get("action") if isinstance(request.data, dict) else None
         # A list or an object for an action cannot even be looked up.
@@ -149,7 +158,7 @@ class BatchView(GenericAPIView):
         )
         body.is_valid(raise_exception=True)
         with transaction.atomic() if self.atomic else nullcontext():
-            rows = rows_in_order(self.get_queryset(), body.validated_data["uuids"])
+            rows = self.get_rows(body.validated_data["uuids"])
             changed = getattr(self, f"perform_{action}")(
                 rows, body.validated_data.get("data", {})
             )

@@ -1,6 +1,11 @@
+import io
+import uuid
+import zipfile
+
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -54,8 +59,6 @@ class DownloadAPITests(APITestCase):
 
     def test_download_folder_zip(self):
         """Test downloading a folder returns a valid ZIP with correct content."""
-        import io
-        import zipfile
 
         folder = File.objects.create(
             owner=self.user,
@@ -86,8 +89,6 @@ class DownloadAPITests(APITestCase):
 
     def test_download_folder_excludes_trashed(self):
         """Test that trashed files inside a folder are excluded from the ZIP."""
-        import io
-        import zipfile
 
         folder = File.objects.create(
             owner=self.user,
@@ -128,8 +129,6 @@ class DownloadAPITests(APITestCase):
 
     def test_download_folder_nested_structure(self):
         """Test that nested folder structure is preserved in the ZIP."""
-        import io
-        import zipfile
 
         root = File.objects.create(
             owner=self.user,
@@ -179,7 +178,7 @@ class DownloadAPITests(APITestCase):
 
 
 class BulkDownloadAPITests(APITestCase):
-    """Tests for POST /api/v1/files/bulk-download."""
+    """Tests for POST /api/v1/files/download."""
 
     def setUp(self):
         self.user = User.objects.create_user(
@@ -209,8 +208,6 @@ class BulkDownloadAPITests(APITestCase):
         self.file_b.save()
 
     def _read_zip(self, response):
-        import io
-        import zipfile
 
         if hasattr(response, "streaming_content"):
             body = b"".join(response.streaming_content)
@@ -220,7 +217,7 @@ class BulkDownloadAPITests(APITestCase):
 
     def test_bulk_download_two_flat_files(self):
         resp = self.client.post(
-            "/api/v1/files/bulk-download",
+            "/api/v1/files/download",
             {"uuids": [str(self.file_a.uuid), str(self.file_b.uuid)]},
             format="json",
         )
@@ -252,7 +249,7 @@ class BulkDownloadAPITests(APITestCase):
         child.save()
 
         resp = self.client.post(
-            "/api/v1/files/bulk-download",
+            "/api/v1/files/download",
             {"uuids": [str(folder.uuid)]},
             format="json",
         )
@@ -264,7 +261,7 @@ class BulkDownloadAPITests(APITestCase):
 
     def test_bulk_download_rejects_empty_list(self):
         resp = self.client.post(
-            "/api/v1/files/bulk-download",
+            "/api/v1/files/download",
             {"uuids": []},
             format="json",
         )
@@ -288,7 +285,7 @@ class BulkDownloadAPITests(APITestCase):
 
     def _download_all(self, files):
         return self.client.post(
-            "/api/v1/files/bulk-download",
+            "/api/v1/files/download",
             {"uuids": [str(f.uuid) for f in files]},
             format="json",
         )
@@ -301,6 +298,18 @@ class BulkDownloadAPITests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         with self._read_zip(resp) as zf:
             self.assertEqual(sorted(zf.namelist()), sorted(f.name for f in files))
+
+    def test_a_selection_past_a_thousand_is_not_refused_for_its_size(self):
+        # A batch can be sent in slices of a thousand, an archive cannot.
+        unknown = [str(uuid.uuid4()) for _ in range(1001)]
+
+        resp = self.client.post(
+            "/api/v1/files/download", {"uuids": unknown}, format="json"
+        )
+
+        # Each one is named as unknown: the count itself refused nothing.
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(len(resp.json()["uuids"]), 1001)
 
     @override_settings(
         FILES_MALWARE_SCAN_ENABLED=True, FILES_MALWARE_ON_DETECTION="block"
@@ -321,37 +330,59 @@ class BulkDownloadAPITests(APITestCase):
         with self._read_zip(resp) as zf:
             self.assertEqual(sorted(zf.namelist()), sorted(f.name for f in files[1:]))
 
-    def test_bulk_download_tolerates_a_repeated_uuid(self):
+    def test_bulk_download_refuses_a_repeated_uuid(self):
         resp = self.client.post(
-            "/api/v1/files/bulk-download",
+            "/api/v1/files/download",
             {"uuids": [str(self.file_a.uuid), str(self.file_a.uuid)]},
             format="json",
         )
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        with self._read_zip(resp) as zf:
-            self.assertEqual(zf.namelist(), ["a.txt"])
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("uuids", resp.json())
 
     def test_bulk_download_rejects_a_malformed_uuid(self):
         resp = self.client.post(
-            "/api/v1/files/bulk-download",
+            "/api/v1/files/download",
             {"uuids": [str(self.file_a.uuid), "not-a-uuid"]},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(resp.json()["detail"], "uuids must be a list of UUIDs.")
+        self.assertIn("uuids", resp.json())
 
-    def test_bulk_download_unknown_uuid_returns_404(self):
+    def _download_with(self, stranger):
         resp = self.client.post(
-            "/api/v1/files/bulk-download",
-            {
-                "uuids": [
-                    str(self.file_a.uuid),
-                    "00000000-0000-0000-0000-000000000000",
-                ]
-            },
+            "/api/v1/files/download",
+            {"uuids": [str(self.file_a.uuid), str(stranger)]},
             format="json",
         )
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+        # The refusal quotes the uuid it was sent, the one thing that may differ.
+        return resp.status_code, resp.content.replace(str(stranger).encode(), b"<uuid>")
+
+    def test_bulk_download_refuses_an_unknown_uuid_naming_it(self):
+        ghost = "00000000-0000-0000-0000-000000000000"
+        resp = self.client.post(
+            "/api/v1/files/download",
+            {"uuids": [str(self.file_a.uuid), ghost]},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        (message,) = resp.json()["uuids"]
+        self.assertIn(ghost, message)
+
+    def test_a_file_out_of_reach_is_refused_like_an_unknown_one(self):
+        other = User.objects.create_user(username="bulkother", password="pass")
+        theirs = File.objects.create(
+            owner=other, name="theirs.txt", node_type=File.NodeType.FILE
+        )
+        hidden = self._download_with(theirs.uuid)
+        self.assertEqual(hidden[0], status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(hidden, self._download_with(uuid.uuid4()))
+
+    def test_a_trashed_file_is_refused_like_an_unknown_one(self):
+        self.file_b.deleted_at = timezone.now()
+        self.file_b.save(update_fields=["deleted_at"])
+        trashed = self._download_with(self.file_b.uuid)
+        self.assertEqual(trashed[0], status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(trashed, self._download_with(uuid.uuid4()))
 
     def test_bulk_download_response_is_streaming(self):
         """Regression guard: a buffered BytesIO impl would re-introduce OOM risk
@@ -359,7 +390,7 @@ class BulkDownloadAPITests(APITestCase):
         from django.http import StreamingHttpResponse
 
         resp = self.client.post(
-            "/api/v1/files/bulk-download",
+            "/api/v1/files/download",
             {"uuids": [str(self.file_a.uuid)]},
             format="json",
         )

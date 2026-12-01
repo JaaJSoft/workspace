@@ -109,12 +109,14 @@ window.calendarApp = function calendarApp() {
     // Agenda view state (custom list view, not FullCalendar)
     agenda: {
       events: [],
-      // The instant the list was opened at, and how many rows were read
-      // from it: every page counts its offset from that same instant.
+      // Where the next page reads from: the start of the last event held,
+      // and how many of the events held the list from there takes in again.
       start: null,
       offset: 0,
       hasMore: false,
       loading: false,
+      // The page that could not be read, 'more' or 'refresh', until retried.
+      failed: null,
       // A stream reconnection reloading the list in place (refreshAgenda).
       refreshing: false,
       initialLoaded: false,

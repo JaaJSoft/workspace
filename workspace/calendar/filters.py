@@ -1,9 +1,14 @@
 """The filters of the module's lists."""
 
+import re
+from datetime import date
+
 from django import forms
 from django.db.models import Q
+from django.utils import timezone
 from django.utils.functional import cached_property
 from django_filters import rest_framework as filters
+from django_filters.fields import IsoDateTimeField
 
 from workspace.common.filters import (
     BooleanFilter,
@@ -16,6 +21,29 @@ from workspace.common.filters import (
 
 from .models import Calendar, Event, Poll
 from .queries import undeclined_events, visible_calendar_ids
+from .services.timezones import local_day_start
+
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+class DayOrInstantField(IsoDateTimeField):
+    """An instant, or a bare day standing for its first instant in the
+    caller's zone: where the agenda places that day's all-day events."""
+
+    def to_python(self, value):
+        if isinstance(value, str) and _DAY.fullmatch(value.strip()):
+            try:
+                day = date.fromisoformat(value.strip())
+            except ValueError:
+                raise forms.ValidationError(
+                    self.error_messages["invalid"], code="invalid"
+                ) from None
+            return local_day_start(day, timezone.get_current_timezone())
+        return super().to_python(value)
+
+
+class DayOrInstantFilter(filters.IsoDateTimeFilter):
+    field_class = DayOrInstantField
 
 
 class CalendarFilter(filters.FilterSet):
@@ -40,14 +68,15 @@ class EventFilter(filters.FilterSet):
     ``filter_queryset``.
     """
 
-    start = filters.IsoDateTimeFilter(
+    start = DayOrInstantFilter(
         method="read_by_the_listing",
         help_text=(
             "Alone, lists what starts from this instant on, all-day events "
-            "of its day included. Now by default."
+            "of its day included. Now by default. A bare day stands for the "
+            "instant it starts at in the caller's zone."
         ),
     )
-    end = filters.IsoDateTimeFilter(
+    end = DayOrInstantFilter(
         method="read_by_the_listing",
         help_text="With it, lists what overlaps the window from `start` to `end`.",
     )

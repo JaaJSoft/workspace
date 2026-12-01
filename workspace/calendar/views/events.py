@@ -65,8 +65,13 @@ def _answer(event, context):
             "overlapping that window; with `start` alone, the ones starting "
             "from it on, a list that has no end while a series repeats: it "
             "cannot be counted, and is read ten thousand events deep at "
-            "most, after which `start` has to move forward. An occurrence "
-            "carries the uuid of its series and its `original_start`."
+            "most. To read on, pass as `start` the `start` of the last "
+            "event held - the one read with, when that is an all-day event "
+            "of the day the reading began on - and as `offset` the number "
+            "of events held that the list from there takes in again: an "
+            "all-day one from the day of `start` on, a timed one from its "
+            "instant on. An occurrence carries the uuid of its series and "
+            "its `original_start`."
         ),
     ),
     post=extend_schema(

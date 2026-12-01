@@ -389,6 +389,10 @@ msgstr "Aucun événement à venir"
 msgid "Recurring event"
 msgstr "Événement récurrent"
 
+#: ui/templates/calendar/ui/index.html
+msgid "The agenda could not be loaded."
+msgstr "Impossible de charger l’agenda."
+
 #: ui/templates/calendar/ui/partials/_calendar_modals.html
 #: ui/templates/calendar/ui/partials/_sidebar.html
 msgid "New calendar"

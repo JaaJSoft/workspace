@@ -12,7 +12,7 @@ Storage contract:
   fixed-step UTC expansion.
 """
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.utils import timezone as dj_timezone
@@ -36,6 +36,17 @@ def all_day_label(day: date) -> datetime:
     reader's Feb 1 (23:00 UTC the day before in Paris) are the wrong window.
     """
     return datetime(day.year, day.month, day.day, tzinfo=UTC)
+
+
+def local_day_start(day: date, tz) -> datetime:
+    """The first instant of *day* in *tz*: where the agenda places that
+    day's all-day events, and what a bare day given as ``start`` stands for.
+
+    A day whose midnight a DST change skips or repeats still starts once:
+    the gap resolves forward and the repeat to its first pass, where
+    ``make_aware`` would refuse both.
+    """
+    return datetime.combine(day, time.min, tzinfo=tz)
 
 
 def typed_day_label(value):

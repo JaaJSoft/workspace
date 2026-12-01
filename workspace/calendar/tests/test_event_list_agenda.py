@@ -2,20 +2,27 @@
 
 The list of what starts from an instant on has no end while a series
 repeats, so it is read a page at a time: `limit` and `offset` over a bare
-array, the `X-Has-More` header saying whether a row follows. Every page of
-one reading names the same `start`.
+array, the `X-Has-More` header saying whether a row follows. Pages of one
+`start` read it; the page itself reads on from the last event it holds
+(``AgendaReadOnTests``), which costs about a page however deep.
 """
 
-from datetime import UTC, datetime, timedelta
+import re
+from datetime import UTC, date, datetime, timedelta
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from workspace.calendar.models import Calendar, Event, EventMember
+from workspace.calendar.services import event_listing
 from workspace.calendar.services.event_listing import AGENDA_DEPTH
 from workspace.calendar.services.recurrence_rule import apply_rule
+from workspace.users.services.settings import set_setting
 
 User = get_user_model()
 
@@ -629,3 +636,248 @@ class AgendaPagingStabilityTests(AgendaMixin, APITestCase):
         self.assertEqual(len(resp2.data), 1)
         titles = [e["title"] for e in [*resp1.data, *resp2.data]]
         self.assertEqual(sorted(titles), [f"E{i:02d}" for i in range(21)])
+
+
+def read_on(held, start, tz):
+    """Where the agenda reads on from after *held*, read from *start*:
+    ``start`` and ``offset``, as ``_agendaResume`` in ``calendar_events.js``
+    works them out.
+
+    The start of the last event held, a bare day for an all-day one - save
+    an all-day one of the day *start* falls on, whose day starts before it.
+    As offset, the events held that the list from there takes in again: an
+    all-day one from that day on, a timed one from that instant on.
+    """
+    last = held[-1]
+
+    def day_of(value):
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            return date.fromisoformat(value)
+        return datetime.fromisoformat(value).astimezone(tz).date()
+
+    if last["is_all_day"] and day_of(last["start"]) == day_of(start):
+        resume = start
+    else:
+        resume = last["start"]
+
+    def taken_in(row):
+        if day_of(row["start"]) < day_of(resume):
+            return False
+        if row["is_all_day"] or re.fullmatch(r"\d{4}-\d{2}-\d{2}", resume):
+            return True
+        return datetime.fromisoformat(row["start"]) >= datetime.fromisoformat(resume)
+
+    return resume, sum(1 for row in held if taken_in(row))
+
+
+def _key(row):
+    return (row["uuid"], row["original_start"], row["start"], row["title"])
+
+
+class AgendaReadOnTests(APITestCase):
+    """The agenda reads on from the last event it holds rather than
+    counting an offset from the instant it opened at: each page then costs
+    about a page, and the pages still add up to one long read."""
+
+    url = "/api/v1/events"
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="reader", password="pw")
+        self.cal = Calendar.objects.create(name="Work", owner=self.user)
+
+    def tearDown(self):
+        cache.clear()
+
+    def _as_reader_in(self, tz):
+        set_setting(self.user, "core", "timezone", tz.key)
+        self.client.force_login(self.user)
+
+    def _event(self, title, start, end=None, **fields):
+        return Event.objects.create(
+            calendar=self.cal,
+            owner=self.user,
+            title=title,
+            start=start,
+            end=end,
+            **fields,
+        )
+
+    def _series(self, title, start, end, rule, **fields):
+        series = Event(
+            calendar=self.cal, owner=self.user, title=title, start=start, end=end
+        )
+        for name, value in fields.items():
+            setattr(series, name, value)
+        apply_rule(series, rule)
+        series.save()
+        return series
+
+    def _agenda_in(self, tz):
+        """A crowded agenda of the reader's March, opened at 15:00 on the 2nd.
+
+        On the 3rd, four all-day events share the start of the day with a
+        timed one at midnight, and four rows share 09:00: more rows at one
+        spot than a page holds. A daily series without end began a month
+        ago, one of its occurrences moved onto the next day's, another
+        cancelled; an all-day series repeats every Tuesday. New York changes
+        its clocks on the 8th.
+        """
+
+        def at(day, hour=0, minute=0):
+            return datetime(2026, 3, day, hour, minute, tzinfo=tz)
+
+        def label(month, day):
+            return datetime(2026, month, day, tzinfo=UTC)
+
+        self._event("Earlier today", at(2, 9), at(2, 10))
+        self._event("Today", label(3, 2), label(3, 3), all_day=True)
+        for name in ("A1", "A2", "A3"):
+            self._event(name, label(3, 3), label(3, 4), all_day=True)
+        self._event("Midnight", at(3), at(3, 0, 30))
+        for name in ("T1", "T2", "T3"):
+            self._event(name, at(3, 9), at(3, 10))
+        self._event("Evening", at(3, 21), at(3, 23))
+        self._event("Trip", label(3, 5), label(3, 8), all_day=True)
+        daily = self._series(
+            "Daily",
+            datetime(2026, 2, 2, 9, tzinfo=tz),
+            datetime(2026, 2, 2, 9, 15, tzinfo=tz),
+            "RRULE:FREQ=DAILY",
+            timezone=tz.key,
+        )
+        self._series(
+            "Bins", label(2, 3), label(2, 4), "RRULE:FREQ=WEEKLY", all_day=True
+        )
+        self._event(
+            "Moved daily",
+            at(5, 9),
+            at(5, 9, 15),
+            recurrence_parent=daily,
+            original_start=at(4, 9),
+        )
+        self._event(
+            "Cancelled daily",
+            at(6, 9),
+            at(6, 9, 15),
+            recurrence_parent=daily,
+            original_start=at(6, 9),
+            is_cancelled=True,
+        )
+        return at(2, 15)
+
+    def _read(self, start, limit, offset=0):
+        resp = self.client.get(
+            self.url, {"start": start, "limit": limit, "offset": offset}
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.content)
+        return resp.json(), resp["X-Has-More"] == "true"
+
+    def _read_on_walk(self, opened_at, tz, limit, depth):
+        """The first *depth* rows, read *limit* at a time from the last one
+        held, and the offsets sent on the way."""
+        held, offsets = [], []
+        start, offset = opened_at.isoformat(), 0
+        while len(held) < depth:
+            rows, more = self._read(start, limit, offset)
+            held += rows
+            if not more:
+                break
+            start, offset = read_on(held, start, tz)
+            offsets.append(offset)
+        return held[:depth], offsets
+
+    def _assert_pages_add_up_to_one_read(self, opened_at, tz, depth):
+        whole, _ = self._read(opened_at.isoformat(), depth)
+        for limit in (1, 2, 3):
+            with self.subTest(zone=tz.key, limit=limit):
+                walked, offsets = self._read_on_walk(opened_at, tz, limit, depth)
+                self.assertEqual(
+                    [_key(row) for row in walked], [_key(row) for row in whole]
+                )
+                # The rows skipped are those of the day reached, however deep.
+                self.assertLessEqual(max(offsets), 8)
+        return [row["title"] for row in whole]
+
+    def _assert_reads_on_in(self, tz):
+        self._as_reader_in(tz)
+        titles = self._assert_pages_add_up_to_one_read(self._agenda_in(tz), tz, 50)
+        self.assertNotIn("Earlier today", titles)
+        self.assertNotIn("Cancelled daily", titles)
+        self.assertEqual(titles[0], "Today")
+        # Rows sharing one spot, in the order their uuids give them.
+        self.assertEqual(
+            set(titles[1:6]), {"A1", "A2", "A3", "Midnight", "Bins"}, titles
+        )
+        self.assertEqual(set(titles[6:10]), {"T1", "T2", "T3", "Daily"}, titles)
+        self.assertEqual(titles[10:12], ["Evening", "Trip"])
+
+    def test_east_of_utc(self):
+        self._assert_reads_on_in(ZoneInfo("Asia/Tokyo"))
+
+    def test_west_of_utc(self):
+        self._assert_reads_on_in(ZoneInfo("America/New_York"))
+
+    def test_a_day_whose_midnight_the_clocks_skip_or_repeat(self):
+        """A bare day stands for the instant it starts at, even on the day
+        a clock change skips its midnight (Santiago) or plays it twice
+        (the Azores): refused there, the agenda would stop at that day."""
+        for zone, day in (
+            ("America/Santiago", date(2026, 9, 6)),
+            ("Atlantic/Azores", date(2026, 10, 25)),
+        ):
+            with self.subTest(zone=zone):
+                Event.objects.all().delete()
+                tz = ZoneInfo(zone)
+                self._as_reader_in(tz)
+                eve = datetime.combine(day - timedelta(days=1), datetime.min.time())
+                label = datetime(day.year, day.month, day.day, tzinfo=UTC)
+                self._event("Eve", label - timedelta(days=1), label, all_day=True)
+                for name in ("Day 1", "Day 2"):
+                    self._event(name, label, label + timedelta(days=1), all_day=True)
+                first_hour = datetime(day.year, day.month, day.day, 1, 30, tzinfo=tz)
+                self._event("Small hours", first_hour, first_hour + timedelta(hours=1))
+                self._event(
+                    "Next day",
+                    label + timedelta(days=1),
+                    label + timedelta(days=2),
+                    all_day=True,
+                )
+                titles = self._assert_pages_add_up_to_one_read(
+                    eve.replace(hour=20, tzinfo=tz), tz, 10
+                )
+                self.assertEqual(
+                    titles, ["Eve", "Day 1", "Day 2", "Small hours", "Next day"]
+                )
+
+    def test_reading_on_costs_the_same_however_deep(self):
+        """The twentieth page builds as many rows as the second: an offset
+        counted from where the agenda opened made each page rebuild every
+        row before it."""
+        tz = ZoneInfo("Asia/Tokyo")
+        self._as_reader_in(tz)
+        self._series(
+            "Daily",
+            datetime(2026, 2, 2, 9, tzinfo=tz),
+            datetime(2026, 2, 2, 9, 15, tzinfo=tz),
+            "RRULE:FREQ=DAILY",
+            timezone=tz.key,
+        )
+        built = []
+        real = event_listing.Listed
+
+        def counted(*fields):
+            built[-1] += 1
+            return real(*fields)
+
+        held, limit = [], 5
+        start, offset = datetime(2026, 3, 2, 15, tzinfo=tz).isoformat(), 0
+        with patch.object(event_listing, "Listed", counted):
+            for _ in range(20):
+                built.append(0)
+                rows, _ = self._read(start, limit, offset)
+                held += rows
+                start, offset = read_on(held, start, tz)
+
+        self.assertEqual(len(held), 100)
+        self.assertEqual(built[1:], [built[1]] * 19, built)
+        self.assertLessEqual(built[1], limit + 2)

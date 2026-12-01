@@ -18,6 +18,8 @@ window.calendarEventsMixin = function calendarEventsMixin() {
   const AGENDA_MAX_PAGE_SIZE = 100;
   // A window of the grid is read whole, in pages of the API's maximum.
   const WINDOW_PAGE_SIZE = 1000;
+  // The start of an all-day event: a day, where a timed one has an instant.
+  const BARE_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
   const RECURRING_ICON_SVG ='<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>';
 
@@ -322,6 +324,7 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       this.agenda.start = new Date().toISOString();
       this.agenda.offset = 0;
       this.agenda.hasMore = true;
+      this.agenda.failed = null;
       this.agenda.initialLoaded = false;
       this.agenda.seenIds = new Set();
       // Release the loading lock so a still-in-flight stale call can't keep
@@ -335,8 +338,7 @@ window.calendarEventsMixin = function calendarEventsMixin() {
     },
 
     // One page of the list of events starting from `start` on, or null when
-    // the request failed. Every page of one agenda names the same `start`:
-    // the offset counts from it.
+    // the request failed or was refused.
     async _fetchAgendaPage(start, offset, limit) {
       const params = new URLSearchParams({
         start,
@@ -344,14 +346,51 @@ window.calendarEventsMixin = function calendarEventsMixin() {
         limit: String(limit),
         offset: String(offset),
       });
-      const resp = await fetch(`/api/v1/events?${params}`, {
-        credentials: 'same-origin',
-      });
-      if (!resp.ok) return null;
-      return {
-        events: await resp.json(),
-        hasMore: resp.headers.get('X-Has-More') === 'true',
-      };
+      try {
+        const resp = await fetch(`/api/v1/events?${params}`, {
+          credentials: 'same-origin',
+        });
+        if (!resp.ok) return null;
+        return {
+          events: await resp.json(),
+          hasMore: resp.headers.get('X-Has-More') === 'true',
+        };
+      } catch (e) {
+        return null;
+      }
+    },
+
+    // Where the page after *events*, read from `from`, reads on from: the
+    // start of the last one (a bare day for an all-day event, read as that
+    // day's start in the user's zone), skipping as offset the events held
+    // that the list from there takes in again. A page then costs the server
+    // about a page, however far down the reader is.
+    _agendaResume(events, from) {
+      const last = events[events.length - 1];
+      const tz = window.getUserTimeZone ? window.getUserTimeZone() : undefined;
+      const dayOf = (start) => (
+        BARE_DAY.test(start) ? start : dayKeyFormatter(tz).format(new Date(start))
+      );
+      // An all-day event of the day the agenda opened on sits at that day's
+      // start, before `from`: read from there, the list would take in the
+      // morning `from` left out.
+      const start = last.is_all_day && last.start === dayOf(from) ? from : last.start;
+      // The API lists an all-day event from the day of `start` on, a timed
+      // one from the instant `start` stands for on.
+      const fromDay = dayOf(start);
+      let offset = 0;
+      for (let i = events.length - 1; i >= 0; i--) {
+        const event = events[i];
+        // The events are in agenda order: an earlier day is never taken in.
+        if (dayOf(event.start) < fromDay) break;
+        const takenIn = event.is_all_day || BARE_DAY.test(start)
+          // Two rows at one instant carry the same string: a Date would
+          // drop the microseconds that tell two others apart.
+          || event.start === start
+          || new Date(event.start) > new Date(start);
+        if (takenIn) offset++;
+      }
+      return { start, offset };
     },
 
     async loadMoreAgenda() {
@@ -362,14 +401,26 @@ window.calendarEventsMixin = function calendarEventsMixin() {
         const page = await this._fetchAgendaPage(
           this.agenda.start, this.agenda.offset, AGENDA_PAGE_SIZE,
         );
-        if (requestId !== this.agenda.requestId || !page) return;
+        if (requestId !== this.agenda.requestId) return;
+        if (!page) {
+          this.agenda.failed = 'more';
+          return;
+        }
+        this.agenda.failed = null;
 
         // An event created since the agenda opened shifts the rows after
         // it: one of them comes back at the top of the next page.
         const fresh = page.events.filter(e => !this.agenda.seenIds.has(this._occurrenceKey(e)));
         fresh.forEach(e => this.agenda.seenIds.add(this._occurrenceKey(e)));
         this.agenda.events = [...this.agenda.events, ...fresh];
-        this.agenda.offset += page.events.length;
+        if (fresh.length) {
+          const resume = this._agendaResume(this.agenda.events, this.agenda.start);
+          this.agenda.start = resume.start;
+          this.agenda.offset = resume.offset;
+        } else {
+          // Nothing new: the same start skips this page too.
+          this.agenda.offset += page.events.length;
+        }
         this.agenda.hasMore = page.hasMore;
       } finally {
         if (requestId === this.agenda.requestId) {
@@ -380,7 +431,8 @@ window.calendarEventsMixin = function calendarEventsMixin() {
 
     // Reload from now as many events as the agenda holds, into a list of its
     // own assigned once, so the rows and the scroll position stay where the
-    // reader left them. A failed request keeps the agenda as it was.
+    // reader left them. A failed request keeps the agenda as it was, and
+    // says so.
     async refreshAgenda() {
       if (this.currentView !== 'agenda') return;
       if (!this.agenda.initialLoaded) {
@@ -394,14 +446,18 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       this.agenda.refreshing = true;
       const events = [];
       const seenIds = new Set();
-      const start = new Date().toISOString();
+      let start = new Date().toISOString();
       let offset = 0;
       let hasMore = true;
       try {
         while (hasMore && events.length < wanted) {
           const limit = Math.min(AGENDA_MAX_PAGE_SIZE, wanted - events.length);
           const page = await this._fetchAgendaPage(start, offset, limit);
-          if (requestId !== this.agenda.requestId || !page) return;
+          if (requestId !== this.agenda.requestId) return;
+          if (!page) {
+            this.agenda.failed = 'refresh';
+            return;
+          }
           const before = events.length;
           for (const event of page.events) {
             const key = this._occurrenceKey(event);
@@ -409,16 +465,20 @@ window.calendarEventsMixin = function calendarEventsMixin() {
             seenIds.add(key);
             events.push(event);
           }
-          offset += page.events.length;
           hasMore = page.hasMore;
           // A page that brings nothing new would be asked for forever.
-          if (events.length === before) break;
+          if (events.length === before) {
+            offset += page.events.length;
+            break;
+          }
+          ({ start, offset } = this._agendaResume(events, start));
         }
         this.agenda.events = events;
         this.agenda.seenIds = seenIds;
         this.agenda.start = start;
         this.agenda.offset = offset;
         this.agenda.hasMore = hasMore;
+        this.agenda.failed = null;
       } finally {
         if (requestId === this.agenda.requestId) {
           this.agenda.refreshing = false;
@@ -431,6 +491,13 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       if (this.currentView === 'agenda') {
         this.loadAgenda();
       }
+    },
+
+    // The retry button of a page that could not be read.
+    retryAgenda() {
+      const failed = this.agenda.failed;
+      this.agenda.failed = null;
+      return failed === 'refresh' ? this.refreshAgenda() : this.loadMoreAgenda();
     },
 
     _setupAgendaObserver() {
@@ -450,6 +517,7 @@ window.calendarEventsMixin = function calendarEventsMixin() {
           if (!entry.isIntersecting) continue;
           if (this.currentView !== 'agenda') continue;
           if (!this.agenda.initialLoaded) continue; // wait for page 1 first
+          if (this.agenda.failed) continue; // the retry button asks again
           this.loadMoreAgenda();
         }
       }, {

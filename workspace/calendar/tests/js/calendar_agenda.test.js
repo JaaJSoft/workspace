@@ -1,19 +1,20 @@
 'use strict';
 
 // The agenda view pages through GET /api/v1/events with `limit` and
-// `offset`, every page of one reading naming the same `start`. These tests
-// drive the real mixin against a fake fetch.
+// `offset`, each page reading on from the last event the agenda holds.
+// These tests drive the real mixin against a fake fetch.
 
 const assert = require('node:assert');
 const { test } = require('node:test');
 const { loadScripts } = require('../../../common/tests/js/loader');
 
-function makeApp() {
+function makeApp(timeZone = 'UTC') {
   const ctx = loadScripts([
     'workspace/common/static/ui/js/zoned_formatter.js',
     'workspace/calendar/ui/static/calendar/ui/js/calendar_events.js',
   ], {
     document: { getElementById: () => null },
+    getUserTimeZone: () => timeZone,
     URLSearchParams,
   });
   const app = ctx.calendarEventsMixin();
@@ -27,6 +28,7 @@ function makeApp() {
       offset: 0,
       hasMore: false,
       loading: false,
+      failed: null,
       initialLoaded: false,
       seenIds: new Set(),
     },
@@ -34,13 +36,30 @@ function makeApp() {
   return { ctx, app };
 }
 
-// One page of the list: a bare array, X-Has-More saying whether a row follows.
-function page(uuids, hasMore) {
+// The instants of the events the tests name by a letter, in that order.
+const ORDER = ['a', 'b', ...Array.from({ length: 15 }, (_, i) => `n${i}`),
+  'c', 'd', 'e', 'f', 'g', 'h', 'stale', 'other'];
+
+function timed(uuid, start = new Date(Date.UTC(2026, 2, 2) + ORDER.indexOf(uuid) * 3600e3)
+  .toISOString().replace('.000Z', 'Z')) {
+  return { uuid, original_start: null, start, is_all_day: false };
+}
+
+function allDay(uuid, day) {
+  return { uuid, original_start: null, start: day, is_all_day: true };
+}
+
+function reply(events, hasMore) {
   return Promise.resolve({
     ok: true,
     headers: { get: (name) => (name === 'X-Has-More' ? String(hasMore) : null) },
-    json: () => Promise.resolve(uuids.map((uuid) => ({ uuid, original_start: null }))),
+    json: () => Promise.resolve(events),
   });
+}
+
+// One page of the list: a bare array, X-Has-More saying whether a row follows.
+function page(events, hasMore) {
+  return reply(events.map((e) => (typeof e === 'string' ? timed(e) : e)), hasMore);
 }
 
 function uuids(app) {
@@ -62,7 +81,7 @@ async function scrolledAgenda() {
   return { ctx, app };
 }
 
-test('the agenda opens on one page and loading more moves the offset', async () => {
+test('loading more reads on from the last event held', async () => {
   const { ctx, app } = makeApp();
   const asked = [];
   const pages = [page(['a', 'b'], true), page(['b', 'c'], false)];
@@ -75,13 +94,186 @@ test('the agenda opens on one page and loading more moves the offset', async () 
   assert.equal(asked[0].get('limit'), '20');
 
   await app.loadMoreAgenda();
+  assert.equal(asked[1].get('start'), timed('b').start, 'the start of the last event held');
+  assert.equal(asked[1].get('offset'), '1', 'only the events held from there are skipped');
   assert.deepEqual(uuids(app), ['a', 'b', 'c'], 'a row shifted onto the next page shows once');
   assert.equal(app.agenda.hasMore, false);
-  assert.equal(asked[1].get('offset'), '2');
-  assert.equal(asked[1].get('start'), asked[0].get('start'), 'the offset counts from one start');
 
   await app.loadMoreAgenda();
   assert.equal(asked.length, 2, 'an exhausted agenda asks for nothing more');
+});
+
+test('the offset stays the events of one spot however far the reader scrolls', async () => {
+  const { ctx, app } = makeApp();
+  const asked = [];
+  let hour = 0;
+  ctx.fetch = (url) => {
+    asked.push(params(url));
+    const events = Array.from({ length: 20 }, () => {
+      hour++;
+      return timed(`e${hour}`, new Date(Date.UTC(2026, 2, 2) + hour * 3600e3).toISOString());
+    });
+    return page(events, true);
+  };
+
+  await app.loadAgenda();
+  for (let i = 0; i < 30; i++) await app.loadMoreAgenda();
+
+  assert.equal(app.agenda.events.length, 620);
+  assert.deepEqual(asked.slice(1).map((q) => q.get('offset')), Array(30).fill('1'));
+  assert.equal(asked.at(-1).get('start'), app.agenda.events.at(-21).start);
+});
+
+test('the resume point of a timed event takes in the all-day events of its day', () => {
+  const { app } = makeApp('America/New_York');
+  const events = [
+    allDay('yesterday', '2026-03-02'),
+    allDay('one', '2026-03-03'),
+    allDay('two', '2026-03-03'),
+    // 08:00 in New York, before the two at 09:00: not taken in again.
+    timed('early', '2026-03-03T13:00:00Z'),
+    timed('tied', '2026-03-03T14:00:00Z'),
+    timed('last', '2026-03-03T14:00:00Z'),
+  ];
+
+  const resume = app._agendaResume(events, '2026-03-02T20:00:00.000Z');
+
+  assert.deepEqual({ ...resume }, { start: '2026-03-03T14:00:00Z', offset: 4 });
+});
+
+test('the day of a timed event is the one of the user zone', () => {
+  // 21:00 in New York on the 3rd is the 4th in UTC.
+  const events = [allDay('third', '2026-03-03'), timed('evening', '2026-03-04T02:00:00Z')];
+
+  const west = makeApp('America/New_York').app._agendaResume(events, '2026-03-03T12:00:00Z');
+  const utc = makeApp('UTC').app._agendaResume(events, '2026-03-03T12:00:00Z');
+
+  assert.equal(west.offset, 2);
+  assert.equal(utc.offset, 1);
+});
+
+test('an all-day event reads on from its day', () => {
+  const { app } = makeApp('Asia/Tokyo');
+  const events = [
+    timed('before', '2026-03-03T14:00:00Z'),
+    // Midnight in Tokyo, where the 4th starts: it shares the all-day spot.
+    timed('midnight', '2026-03-03T15:00:00Z'),
+    allDay('one', '2026-03-04'),
+    allDay('two', '2026-03-04'),
+  ];
+
+  const resume = app._agendaResume(events, '2026-03-03T14:00:00Z');
+
+  assert.deepEqual({ ...resume }, { start: '2026-03-04', offset: 3 });
+});
+
+test('the all-day events of the opening day read on from the opening instant', () => {
+  // Their day starts in the morning the agenda left out: read from there,
+  // the list would bring back the events before the opening instant.
+  const { app } = makeApp('Europe/Paris');
+  const events = [allDay('one', '2026-03-02'), allDay('two', '2026-03-02')];
+
+  const resume = app._agendaResume(events, '2026-03-02T14:00:00.000Z');
+
+  assert.deepEqual({ ...resume }, { start: '2026-03-02T14:00:00.000Z', offset: 2 });
+});
+
+test('two starts within one millisecond are told apart', () => {
+  const { app } = makeApp();
+  const events = [
+    timed('first', '2026-03-03T09:00:00.000100Z'),
+    timed('second', '2026-03-03T09:00:00.000200Z'),
+  ];
+
+  assert.equal(app._agendaResume(events, '2026-03-03T08:00:00Z').offset, 1);
+});
+
+// What GET /api/v1/events answers with `start` and no `end`, for a reader in
+// New York in winter (UTC-5 throughout): an all-day event from the reader's
+// day of `start` on, a timed one from its instant on, all-day events at the
+// start of their day, ties broken by uuid.
+function agendaServer(rows, asked) {
+  const dayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' });
+  const dayStart = (day) => Date.parse(`${day}T05:00:00Z`);
+  const position = (row) => (row.is_all_day ? dayStart(row.start) : Date.parse(row.start));
+  const sorted = [...rows].sort((x, y) => (
+    position(x) - position(y) || (x.uuid < y.uuid ? -1 : x.uuid > y.uuid ? 1 : 0)
+  ));
+  const listFrom = (start) => {
+    const bare = /^\d{4}-\d{2}-\d{2}$/.test(start);
+    const from = bare ? dayStart(start) : Date.parse(start);
+    const fromDay = bare ? start : dayKey.format(new Date(from));
+    return sorted.filter((row) => (
+      row.is_all_day ? row.start >= fromDay : Date.parse(row.start) >= from
+    ));
+  };
+  const fetch = (url) => {
+    const query = params(url);
+    const offset = Number(query.get('offset'));
+    const limit = Number(query.get('limit'));
+    asked.push({ start: query.get('start'), offset });
+    const listed = listFrom(query.get('start'));
+    return reply(listed.slice(offset, offset + limit), listed.length > offset + limit);
+  };
+  return { fetch, listFrom };
+}
+
+function crowdedWinter() {
+  const rows = [];
+  const dayOf = (offset) => new Date(Date.UTC(2027, 0, 4 + offset)).toISOString().slice(0, 10);
+  for (let d = 0; d < 30; d++) {
+    const day = dayOf(d);
+    rows.push(allDay(`${day}-all-day-1`, day), allDay(`${day}-all-day-2`, day));
+    // 09:00 in New York, three times over, and 21:00, the next day in UTC.
+    for (const name of ['x', 'y', 'z']) rows.push(timed(`${day}-nine-${name}`, `${day}T14:00:00Z`));
+    rows.push(timed(`${day}-evening`, `${dayOf(d + 1)}T02:00:00Z`));
+  }
+  // Midnight in New York, sharing the spot of the 10th's all-day events.
+  rows.push(timed('2027-01-10-midnight', '2027-01-10T05:00:00Z'));
+  return rows;
+}
+
+// Opened on the 4th at 15:00 in New York: that morning's 09:00 is gone.
+const OPENED_AT = '2027-01-04T20:00:00.000Z';
+
+test('the pages read on add up to one long read', async () => {
+  const { ctx, app } = makeApp('America/New_York');
+  const asked = [];
+  const server = agendaServer(crowdedWinter(), asked);
+  ctx.fetch = server.fetch;
+  Object.assign(app.agenda, {
+    start: OPENED_AT, offset: 0, hasMore: true, initialLoaded: true, requestId: 0,
+  });
+
+  for (let i = 0; i < 20 && app.agenda.hasMore; i++) await app.loadMoreAgenda();
+  assert.equal(app.agenda.hasMore, false);
+
+  const whole = server.listFrom(OPENED_AT).map((e) => e.uuid);
+  assert.ok(whole.length > 150);
+  assert.ok(!whole.includes('2027-01-04-nine-x'));
+  assert.deepEqual(uuids(app), whole);
+  assert.ok(asked.length >= 5);
+  assert.ok(asked.every((q) => q.offset <= 6), JSON.stringify(asked));
+});
+
+test('a refresh reads on page after page too', async () => {
+  const { ctx, app } = makeApp('America/New_York');
+  const asked = [];
+  const server = agendaServer(crowdedWinter(), asked);
+  ctx.fetch = server.fetch;
+  const held = server.listFrom(OPENED_AT);
+  Object.assign(app.agenda, {
+    events: held, start: held.at(-1).start, offset: 1, hasMore: false, initialLoaded: true,
+  });
+
+  await app.refreshAgenda();
+
+  // The refresh reads from now: before the winter of the fixture.
+  const whole = server.listFrom(asked[0].start).slice(0, held.length);
+  assert.ok(whole.length > 100, 'more than one page of a hundred');
+  assert.deepEqual(uuids(app), whole.map((e) => e.uuid));
+  assert.ok(asked.length >= 2);
+  assert.ok(asked.every((q) => q.offset <= 6), JSON.stringify(asked));
 });
 
 test('the agenda asks for the ticked calendars and the invitations', async () => {
@@ -100,14 +292,10 @@ test('the agenda asks for the ticked calendars and the invitations', async () =>
 
 test('two occurrences of one series are two rows', async () => {
   const { ctx, app } = makeApp();
-  ctx.fetch = () => Promise.resolve({
-    ok: true,
-    headers: { get: () => 'false' },
-    json: () => Promise.resolve([
-      { uuid: 's', original_start: '2026-03-02T09:00:00Z' },
-      { uuid: 's', original_start: '2026-03-09T09:00:00Z' },
-    ]),
-  });
+  ctx.fetch = () => reply([
+    { uuid: 's', original_start: '2026-03-02T09:00:00Z', start: '2026-03-02T09:00:00Z', is_all_day: false },
+    { uuid: 's', original_start: '2026-03-09T09:00:00Z', start: '2026-03-09T09:00:00Z', is_all_day: false },
+  ], false);
 
   await app.loadAgenda();
 
@@ -116,6 +304,52 @@ test('two occurrences of one series are two rows', async () => {
     app._occurrenceKey(app.agenda.events[0]),
     app._occurrenceKey(app.agenda.events[1]),
   );
+});
+
+test('a refused page is shown, and retrying asks for it again', async () => {
+  const { ctx, app } = await scrolledAgenda();
+  const { start, offset } = app.agenda;
+
+  // Past the depth the API reads to, or any other refusal.
+  ctx.fetch = () => Promise.resolve({ ok: false, status: 400 });
+  await app.loadMoreAgenda();
+
+  assert.equal(app.agenda.failed, 'more');
+  assert.equal(app.agenda.hasMore, true);
+  assert.deepEqual(uuids(app), ['a', 'b', 'c', 'd', 'e', 'f']);
+
+  const asked = [];
+  ctx.fetch = (url) => { asked.push(params(url)); return page(['g'], false); };
+  await app.retryAgenda();
+
+  assert.equal(app.agenda.failed, null);
+  assert.equal(asked[0].get('start'), start);
+  assert.equal(asked[0].get('offset'), String(offset));
+  assert.deepEqual(uuids(app).at(-1), 'g');
+});
+
+test('a page lost on the way is shown too', async () => {
+  const { ctx, app } = makeApp();
+  ctx.fetch = () => Promise.reject(new TypeError('offline'));
+
+  await app.loadAgenda();
+
+  assert.equal(app.agenda.failed, 'more');
+  assert.ok(app.agenda.initialLoaded);
+  assert.equal(app.agenda.loading, false);
+});
+
+test('a new reading clears the failure', async () => {
+  const { ctx, app } = makeApp();
+  ctx.fetch = () => Promise.resolve({ ok: false, status: 500 });
+  await app.loadAgenda();
+  assert.equal(app.agenda.failed, 'more');
+
+  ctx.fetch = () => page(['a'], false);
+  await app.loadAgenda();
+
+  assert.equal(app.agenda.failed, null);
+  assert.deepEqual(uuids(app), ['a']);
 });
 
 test('a refresh keeps the loaded events on screen until the new ones replace them', async () => {
@@ -138,30 +372,30 @@ test('a refresh keeps the loaded events on screen until the new ones replace the
   assert.equal(asked[0].get('limit'), '20', 'one request covers what was loaded');
   assert.equal(asked[0].get('offset'), '0', 'the refresh starts from now');
   assert.deepEqual(uuids(app), refreshed);
-  assert.equal(app.agenda.offset, 20);
+  assert.equal(app.agenda.start, timed('g').start);
+  assert.equal(app.agenda.offset, 1);
   assert.equal(app.agenda.hasMore, true);
-  assert.equal(app.agenda.start, asked[0].get('start'));
   assert.ok(app.agenda.initialLoaded, 'a silent refresh must not show the spinner');
   assert.equal(app.agenda.loading, false);
 
   ctx.fetch = (url) => { asked.push(params(url)); return page(['g', 'h'], false); };
   await app.loadMoreAgenda();
   assert.deepEqual(uuids(app), [...refreshed, 'h'], 'scrolling resumes after the refresh');
-  assert.equal(asked[1].get('offset'), '20');
-  assert.equal(asked[1].get('start'), asked[0].get('start'));
+  assert.equal(asked[1].get('start'), timed('g').start);
+  assert.equal(asked[1].get('offset'), '1');
 });
 
 test('a refresh follows the pages until it holds as many events as before', async () => {
   const { ctx, app } = await scrolledAgenda();
 
   const asked = [];
-  const pages = [page(['a', 'b', 'c'], true), page(['c', 'd', 'e', 'f'], false)];
+  const pages = [page(['a', 'b', 'c'], true), page(['d', 'e', 'f'], false)];
   ctx.fetch = (url) => { asked.push(params(url)); return pages.shift(); };
   await app.refreshAgenda();
 
   assert.equal(asked.length, 2);
-  assert.equal(asked[1].get('offset'), '3');
-  assert.equal(asked[1].get('start'), asked[0].get('start'));
+  assert.equal(asked[1].get('start'), timed('c').start);
+  assert.equal(asked[1].get('offset'), '1');
   assert.deepEqual(uuids(app), ['a', 'b', 'c', 'd', 'e', 'f']);
   assert.equal(app.agenda.hasMore, false);
 });
@@ -177,20 +411,38 @@ test('a refresh stops when a page brings nothing new', async () => {
   assert.deepEqual(uuids(app), ['a', 'b']);
 });
 
-test('a refresh whose request fails leaves the agenda as it was', async () => {
+test('loading more past a page that brought nothing new skips it', async () => {
   const { ctx, app } = await scrolledAgenda();
-  const start = app.agenda.start;
+  const asked = [];
+  const pages = [page(['f'], true), page(['g'], false)];
+  ctx.fetch = (url) => { asked.push(params(url)); return pages.shift(); };
+
+  await app.loadMoreAgenda();
+  await app.loadMoreAgenda();
+
+  assert.equal(asked[1].get('start'), asked[0].get('start'));
+  assert.equal(Number(asked[1].get('offset')), Number(asked[0].get('offset')) + 1);
+  assert.deepEqual(uuids(app).at(-1), 'g');
+});
+
+test('a refresh whose request fails leaves the agenda as it was, and says so', async () => {
+  const { ctx, app } = await scrolledAgenda();
+  const { start, offset } = app.agenda;
 
   ctx.fetch = () => Promise.resolve({ ok: false });
   await app.refreshAgenda();
 
   assert.deepEqual(uuids(app), ['a', 'b', 'c', 'd', 'e', 'f']);
-  assert.equal(app.agenda.offset, 6);
+  assert.equal(app.agenda.offset, offset);
   assert.equal(app.agenda.start, start);
+  assert.equal(app.agenda.failed, 'refresh');
 
-  ctx.fetch = () => page(['g'], false);
-  await app.loadMoreAgenda();
-  assert.deepEqual(uuids(app).at(-1), 'g', 'scrolling still works after a failed refresh');
+  let requests = 0;
+  ctx.fetch = () => { requests++; return page(['a', 'b', 'c', 'd', 'e', 'f', 'g'], false); };
+  await app.retryAgenda();
+  assert.equal(requests, 1, 'the retry refreshes again');
+  assert.equal(app.agenda.failed, null);
+  assert.deepEqual(uuids(app).at(-1), 'g');
 });
 
 test('a filter change during a refresh wins over it', async () => {

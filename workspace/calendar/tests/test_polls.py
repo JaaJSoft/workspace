@@ -5,6 +5,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import connection
+from django.db.models.signals import post_init
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -1475,3 +1476,93 @@ class PollWriteQueryCountTests(PollTestMixin, APITestCase):
             return spent
 
         self._compare(queries)
+
+
+class PollWriteVotesTests(PollTestMixin, APITestCase):
+    """A write reads the votes of its poll for its answer alone: checking
+    the creator, casting a vote or deleting the poll takes none of them."""
+
+    def tearDown(self):
+        cache.clear()
+
+    def _poll_with_votes(self, count):
+        poll, slot, other = self._make_poll_with_slots()
+        first = User.objects.count()
+        voters = [
+            User.objects.create_user(username=f"voter-{first + number}")
+            for number in range(count)
+        ]
+        PollVote.objects.bulk_create(
+            PollVote(slot=slot, user=voter, choice="yes") for voter in voters
+        )
+        return poll, other
+
+    def _write(self, name, count, user=None):
+        """The status of the write *name* on a poll holding *count* votes,
+        the queries it ran, the votes it built and the reads of the votes
+        table among its queries."""
+        poll, slot = self._poll_with_votes(count)
+        url = f"/api/v1/calendar/polls/{poll.uuid}"
+        method, url, author, body = {
+            "edit": ("patch", url, self.owner, {"title": "Renamed"}),
+            "vote": (
+                "post",
+                f"{url}/vote",
+                self.voter,
+                {"votes": [{"slot": str(slot.uuid), "choice": "maybe"}]},
+            ),
+            "finalize": (
+                "post",
+                f"{url}/finalize",
+                self.owner,
+                {"slot": str(slot.uuid)},
+            ),
+            "delete": ("delete", url, self.owner, None),
+        }[name]
+        built = []
+
+        def count_built(sender, **kwargs):
+            built.append(sender)
+
+        self.client.force_authenticate(user or author)
+        post_init.connect(count_built, sender=PollVote)
+        try:
+            with CaptureQueriesContext(connection) as captured:
+                resp = getattr(self.client, method)(url, body, format="json")
+        finally:
+            post_init.disconnect(count_built, sender=PollVote)
+        votes_read = [
+            query["sql"]
+            for query in captured
+            if query["sql"].startswith("SELECT")
+            and '"calendar_pollvote"' in query["sql"]
+        ]
+        return resp.status_code, len(captured), len(built), votes_read
+
+    def test_a_write_builds_the_votes_of_its_answer_alone(self):
+        # The votes the answer lists: a delete answers nothing, and the vote
+        # cast is built once to be written, then read back with the others.
+        answered = {
+            "edit": lambda count: count,
+            "vote": lambda count: count + 2,
+            "finalize": lambda count: count,
+            "delete": lambda count: 0,
+        }
+        for name, votes in answered.items():
+            with self.subTest(name):
+                # The first request of a run records the caller's presence
+                # and caches the creator's settings.
+                self._write(name, 1)
+                status_code, queries, built, _ = self._write(name, 3)
+                self.assertIn(status_code, (200, 204))
+                self.assertEqual(built, votes(3))
+                _, twice_the_votes, built, _ = self._write(name, 6)
+                self.assertEqual(built, votes(6))
+                self.assertEqual(twice_the_votes, queries)
+
+    def test_a_refused_write_reads_no_vote(self):
+        for name in ("edit", "finalize", "delete"):
+            with self.subTest(name):
+                status_code, _, built, votes_read = self._write(name, 3, self.voter)
+                self.assertEqual(status_code, status.HTTP_403_FORBIDDEN)
+                self.assertEqual((built, votes_read), (0, []))

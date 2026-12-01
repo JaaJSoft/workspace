@@ -11,7 +11,7 @@ import logging
 from collections import defaultdict
 from typing import NamedTuple
 
-from django.db import transaction
+from django.db import DatabaseError, transaction
 
 from workspace.common.logging import scrub
 
@@ -101,34 +101,43 @@ def flag_messages(messages, field, value):
     )
 
 
-def _each(messages, change, what):
-    """Run *change* on each message, one connection per account for the lot.
+def _each(messages, change, what, settle):
+    """Run *change* on each message, one connection per account for the lot,
+    then *settle* the messages changed and the folders whose counters moved.
 
-    Answers the outcome and the folders whose counters moved.
+    Only the server's failures are refusals. A local database error is
+    raised: the server may have moved the message already. What changed
+    before it is settled all the same.
     """
     changed = []
     refused = []
     touched = set()
-    with shared_connections():
-        for message in messages:
-            source = message.folder_id
-            try:
-                # refresh=False: the counters and the notifications are
-                # settled once for the lot.
-                if not change(message):
+    try:
+        with shared_connections():
+            for message in messages:
+                source = message.folder_id
+                try:
+                    # refresh=False: the counters and the notifications are
+                    # settled once for the lot.
+                    if not change(message):
+                        continue
+                except DatabaseError:
+                    raise
+                except Exception as error:
+                    refused.append(message)
+                    logger.warning(
+                        "IMAP %s failed for message %s: %s",
+                        scrub(what),
+                        message.uuid,
+                        scrub(error),
+                    )
                     continue
-            except Exception as error:
-                refused.append(message)
-                logger.warning(
-                    "IMAP %s failed for message %s: %s",
-                    scrub(what),
-                    message.uuid,
-                    scrub(error),
-                )
-                continue
-            changed.append(message)
-            touched.update({source, message.folder_id})
-    return Outcome(changed, refused), touched
+                changed.append(message)
+                touched.update({source, message.folder_id})
+    finally:
+        with transaction.atomic():
+            settle(changed, touched)
+    return Outcome(changed, refused)
 
 
 def _settle(messages):
@@ -162,29 +171,30 @@ def move_messages(messages, target):
         move_to_folder(message, target, refresh=False)
         return True
 
-    outcome, touched = _each(messages, move, "move")
-    with transaction.atomic():
+    def settle(changed, touched):
         refresh_folders_counts_bulk(touched | {target.pk})
-        _settle(_retired(outcome.changed))
-    return outcome
+        _settle(_retired(changed))
+
+    return _each(messages, move, "move", settle)
 
 
 def file_messages(messages, filing):
     """File *messages* the way *filing* says: ``delete`` (to the Trash, or for
     good from it), ``archive``, ``spam`` or ``not_spam``."""
     folders = SpecialFolders()
-    outcome, touched = _each(
+
+    def settle(changed, touched):
+        refresh_folders_counts_bulk(touched)
+        # The user is done with a deleted message, wherever it went; a filed
+        # one only when its move retired the row.
+        _settle(changed if filing == "delete" else _retired(changed))
+
+    return _each(
         messages,
         lambda message: FILINGS[filing](message, refresh=False, folders=folders),
         filing,
+        settle,
     )
-    # The user is done with a deleted message, wherever it went; a filed one
-    # only when its move retired the row.
-    done = outcome.changed if filing == "delete" else _retired(outcome.changed)
-    with transaction.atomic():
-        refresh_folders_counts_bulk(touched)
-        _settle(done)
-    return outcome
 
 
 def label_messages(messages, label, attached):

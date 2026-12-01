@@ -9,11 +9,14 @@ import uuid
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.db import OperationalError, connection
 from django.test import TestCase
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
 from workspace.mail.models import MailAccount, MailFolder, MailMessage
+from workspace.mail.services import bulk_triage
+from workspace.mail.services.counts import refresh_folders_counts_bulk
 from workspace.mail.tests.imap_fake import BARE, FULL, fake_imap
 
 User = get_user_model()
@@ -164,6 +167,96 @@ class BatchMoveIMAPFailureTests(BatchMoveMixin, TestCase):
         self.assertEqual(
             (self.msg.folder_id, self.msg.is_starred), (self.inbox.pk, True)
         )
+
+
+def _repoint_fails(after=0):
+    """Make the UPDATE re-pointing a moved row fail, past the first *after*."""
+    seen = []
+
+    def wrapper(execute, sql, params, many, context):
+        if sql.startswith('UPDATE "mail_mailmessage" SET "folder_id"'):
+            seen.append(sql)
+            if len(seen) > after:
+                raise OperationalError("database is locked")
+        return execute(sql, params, many, context)
+
+    return connection.execute_wrapper(wrapper)
+
+
+@patch("workspace.mail.services.imap_messages.move_message", return_value=900)
+class LocalFailureAfterTheServerMoveTests(BatchMoveMixin, TestCase):
+    """The server moved the message, then writing it here failed: that is no
+    refusal of the server, whose retry would MOVE a UID that is gone."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.raise_request_exception = False
+
+    def test_the_batch_answers_500_not_a_refused_message(self, _server_move):
+        with _repoint_fails():
+            resp = _move(self.client, [self.msg], self.archive)
+
+        self.assertEqual(resp.status_code, 500)
+
+    def test_the_message_patch_answers_500_not_502(self, _server_move):
+        with _repoint_fails():
+            resp = self.client.patch(
+                f"/api/v1/mail/messages/{self.msg.uuid}",
+                {"folder": str(self.archive.uuid)},
+                format="json",
+            )
+
+        self.assertEqual(resp.status_code, 500)
+
+    def test_the_folders_touched_before_the_failure_are_counted_again(
+        self, _server_move
+    ):
+        _server_move.side_effect = [900, 901]
+        MailMessage.objects.create(account=self.account, folder=self.inbox, imap_uid=43)
+        refresh_folders_counts_bulk([self.inbox.pk, self.archive.pk])
+
+        with _repoint_fails(after=1):
+            resp = _move(self.client, list(MailMessage.objects.all()), self.archive)
+
+        self.assertEqual(resp.status_code, 500)
+        self.inbox.refresh_from_db()
+        self.archive.refresh_from_db()
+        self.assertEqual((self.inbox.message_count, self.archive.message_count), (1, 1))
+
+
+class InterruptedBatchCountersTests(BatchMoveMixin, TestCase):
+    """A request stopped midway (a worker timeout raises SystemExit) still
+    counts again the folders the messages moved so far left and entered."""
+
+    def setUp(self):
+        super().setUp()
+        self.second = MailMessage.objects.create(
+            account=self.account, folder=self.inbox, imap_uid=43
+        )
+        refresh_folders_counts_bulk([self.inbox.pk, self.archive.pk])
+
+    def _assert_one_moved(self):
+        self.inbox.refresh_from_db()
+        self.archive.refresh_from_db()
+        self.assertEqual((self.inbox.message_count, self.archive.message_count), (1, 1))
+
+    @patch("workspace.mail.services.imap_messages.move_message")
+    def test_move_messages(self, move):
+        move.side_effect = [900, SystemExit(1)]
+
+        with self.assertRaises(SystemExit):
+            bulk_triage.move_messages([self.msg, self.second], self.archive)
+
+        self._assert_one_moved()
+
+    @patch("workspace.mail.services.imap_messages.move_message")
+    def test_file_messages(self, move):
+        move.side_effect = [900, SystemExit(1)]
+
+        with self.assertRaises(SystemExit):
+            bulk_triage.file_messages([self.msg, self.second], "archive")
+
+        self._assert_one_moved()
 
 
 class BatchAcrossAccountsTests(BatchMoveMixin, TestCase):

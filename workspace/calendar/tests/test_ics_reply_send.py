@@ -7,7 +7,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
 from rest_framework import status
-from rest_framework.test import APITestCase
+from rest_framework.test import APITestCase, APITransactionTestCase
 
 from workspace.calendar.models import Calendar, Event, EventMember
 from workspace.calendar.tasks import send_ics_reply
@@ -119,6 +119,26 @@ class EventRespondReplyTest(ReplyFixtureMixin, APITestCase):
         resp = self.client.put(url, {"status": "accepted"}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         mock_send.assert_not_called()
+
+
+class EventRespondReplyCommitTest(ReplyFixtureMixin, APITransactionTestCase):
+    """The answer commits for real, so the reply is queued inside the request."""
+
+    @patch(
+        "workspace.calendar.tasks.send_ics_reply.delay",
+        side_effect=ConnectionError("broker down"),
+    )
+    def test_a_broker_down_answers_an_error_once_the_answer_is_stored(self, _):
+        self.client.force_authenticate(self.user)
+        self.client.raise_request_exception = False
+        resp = self.client.put(
+            f"/api/v1/events/{self.event.pk}/response",
+            {"status": "accepted"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        membership = EventMember.objects.get(event=self.event, user=self.user)
+        self.assertEqual(membership.status, EventMember.Status.ACCEPTED)
 
 
 class SendIcsReplyMessageTest(ReplyFixtureMixin, TestCase):

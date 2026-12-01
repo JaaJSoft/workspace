@@ -165,8 +165,10 @@ class MessageFilter(filters.FilterSet):
         return queryset.filter(pinned_in__conversation=F("conversation"))
 
     def by_attachment_type(self, queryset, name, values):
-        held = MessageAttachment.objects.filter(_of_types(values))
-        return queryset.filter(pk__in=held.values("message_id"))
+        held = MessageAttachment.objects.filter(
+            _of_types(values), message=OuterRef("pk")
+        )
+        return queryset.filter(Exists(held))
 
 
 class AttachmentFilter(filters.FilterSet):

@@ -78,3 +78,16 @@ class MessageFilterPlanTests(ChatTestMixin, APITestCase):
         self.assertTrue(reads, plan)
         for line in reads:
             self.assertTrue(line.endswith("(uuid=?)"), plan)
+
+    def test_the_attachment_type_reads_the_attachments_of_the_listed_messages(self):
+        for kind in ("image", "media", "file", "image,file"):
+            with self.subTest(kind=kind):
+                plan = self._plan({"attachment_type": kind})
+                # U0 is the attachment table inside the filter's subquery.
+                attachment_reads = [
+                    line for line in plan if re.match(r"(SEARCH|SCAN) U0\b", line)
+                ]
+                self.assertTrue(attachment_reads, plan)
+                for line in attachment_reads:
+                    self.assertTrue(line.startswith("SEARCH U0"), plan)
+                    self.assertTrue(line.endswith("(message_id=?)"), plan)

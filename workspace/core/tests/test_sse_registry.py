@@ -8,6 +8,7 @@ collapse, and the three ways it used to drop events (a second tab draining it
 first, a reconnect with no way to resume, a lock that gave up).
 """
 
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -190,16 +191,39 @@ class UserEventMailboxTests(TestCase):
         self.assertEqual([payload for _seq, payload in entries], [{"type": "a"}])
         self.assertEqual(self._read("x", 7, cursor)[0], [{"type": "b"}])
 
-    def test_an_expired_entry_does_not_stall_the_cursor_behind_it(self):
-        """The held-back cursor is for entries in flight, not for missing ones:
-        a later entry that did arrive still carries the cursor forward."""
+    def test_a_number_taken_below_an_entry_is_not_skipped_before_its_entry_lands(
+        self,
+    ):
+        """Regression: of two pushes at the same moment, the one that took the
+        lower number can write last. A read in between used to carry its
+        cursor past that number, and the stream never got its event."""
+        from workspace.core.sse_registry import _entry_key, _next_seq, push_user_event
+
+        slow = _next_seq("x", 7)
+        push_user_event("x", 7, {"type": "fast"})
+
+        payloads, cursor = self._read("x", 7)
+        self.assertEqual((payloads, cursor), ([], 0))
+
+        entry = {"seq": slow, "at": time.time(), "payload": {"type": "slow"}}
+        cache.set(_entry_key("x", 7, slow), entry)
+
+        payloads, cursor = self._read("x", 7, cursor)
+        self.assertEqual(payloads, [{"type": "slow"}, {"type": "fast"}])
+        self.assertEqual(cursor, 2)
+
+    def test_a_number_whose_entry_never_comes_does_not_stall_the_cursor(self):
+        """Its entry expired, or its push died: once a push has had the time
+        to write, the entries queued after it carry the cursor forward."""
         from workspace.core.sse_registry import _entry_key, push_user_event
 
         push_user_event("x", 7, {"type": "a"})
         push_user_event("x", 7, {"type": "b"})
         cache.delete(_entry_key("x", 7, 1))  # aged out of the retention window
 
-        payloads, cursor = self._read("x", 7)
+        with patch.object(sse_registry, "_MAILBOX_WRITE_GRACE", 0):
+            payloads, cursor = self._read("x", 7)
+
         self.assertEqual(payloads, [{"type": "b"}])
         self.assertEqual(cursor, 2)
 

@@ -1,5 +1,6 @@
 import logging
 import threading
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -153,6 +154,10 @@ _MAILBOX_TTL = 300
 _MAILBOX_SEQ_TTL = _MAILBOX_TTL * 12
 # Ceiling on how far back a resuming stream replays, so one read stays bounded.
 _MAILBOX_MAX_REPLAY = 500
+# How long a push is given to write its entry once it has taken its number.
+# Read against the clock of the process that pushed: a skew between hosts
+# lengthens or shortens it by as much.
+_MAILBOX_WRITE_GRACE = 2
 
 
 def _entry_key(slug, user_id, seq):
@@ -205,7 +210,7 @@ def push_user_event(slug, user_id, payload, *, supersedes=None, dirty=True):
     """
     _refuse_undeclared(slug, payload)
     seq = _next_seq(slug, user_id)
-    entry = {"seq": seq, "payload": payload}
+    entry = {"seq": seq, "at": time.time(), "payload": payload}
     if supersedes is not None:
         field, value = supersedes
         entry["supersedes"] = [field, value]
@@ -246,16 +251,22 @@ def read_user_events(slug, user_id, cursor):
         (e for e in found.values() if isinstance(e, dict) and "payload" in e),
         key=lambda e: e["seq"],
     )
-    # A push takes the sequence number first and writes the entry second, so
-    # the newest numbers can be reserved while their entries are still in
-    # flight. Stopping below the highest one that is missing leaves them for
-    # the next read instead of stepping over them; `low` floors the walk so an
-    # entry that genuinely expired cannot stall the cursor for good.
-    found_seqs = {entry["seq"] for entry in entries}
-    new_cursor = head
-    while new_cursor > low and new_cursor not in found_seqs:
-        new_cursor -= 1
-    return _collapse_superseded(entries), new_cursor
+    # A push takes its sequence number first and writes its entry second, so a
+    # number can be taken while its entry is still in flight, below entries
+    # that are already there as well as above them. The cursor stops under
+    # such a number and leaves it, with what follows, for the next read. A
+    # number whose entry expired, or whose push died, has nothing coming: it
+    # is stepped over once an entry queued after it has been there longer
+    # than a push takes to write, and `low` floors the walk.
+    now = time.time()
+    new_cursor = low
+    for entry in entries:
+        numbers_missing_below = entry["seq"] > new_cursor + 1
+        if numbers_missing_below and now - entry.get("at", 0) < _MAILBOX_WRITE_GRACE:
+            break
+        new_cursor = entry["seq"]
+    readable = [entry for entry in entries if entry["seq"] <= new_cursor]
+    return _collapse_superseded(readable), new_cursor
 
 
 class MailboxSSEProvider(SSEProvider):

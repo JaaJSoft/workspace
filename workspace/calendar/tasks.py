@@ -43,6 +43,14 @@ def send_ics_reply(event_id, user_id, response_status):
         user = User.objects.get(pk=user_id)
     except User.DoesNotExist:
         return
+    if not user.is_active:
+        mark_reply_sent(event_id, user_id, response_status)
+        return
+    # An answer changed since: its own reply is owed, this one is not sent.
+    if not EventMember.objects.filter(
+        event_id=event_id, user_id=user_id, status=response_status
+    ).exists():
+        return
 
     account = event.calendar.mail_account
     if not account:

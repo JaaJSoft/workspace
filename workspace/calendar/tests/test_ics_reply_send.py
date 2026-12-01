@@ -167,6 +167,9 @@ class SendIcsReplyMessageTest(ReplyFixtureMixin, TestCase):
         cache.clear()
 
     def _sent_message(self, response_status):
+        EventMember.objects.filter(event=self.event, user=self.user).update(
+            status=response_status
+        )
         server = MagicMock()
         with patch("workspace.mail.services.smtp.connect_smtp", return_value=server):
             send_ics_reply(str(self.event.pk), self.user.id, response_status)
@@ -240,6 +243,20 @@ class ReplyOwedTest(ReplyFixtureMixin, TestCase):
         with patch("workspace.mail.services.smtp.connect_smtp"):
             send_ics_reply(str(self.event.pk), self.user.id, "accepted")
         self.assertIsNotNone(self._owed_since())
+
+    def test_a_reply_for_an_answer_changed_since_is_not_mailed(self):
+        self._owe("declined", timezone.now())
+        with patch("workspace.mail.services.smtp.connect_smtp") as connect:
+            send_ics_reply(str(self.event.pk), self.user.id, "accepted")
+        connect.assert_not_called()
+
+    def test_a_deactivated_account_sends_nothing_and_owes_nothing(self):
+        self._owe("accepted", timezone.now())
+        type(self.user).objects.filter(pk=self.user.pk).update(is_active=False)
+        with patch("workspace.mail.services.smtp.connect_smtp") as connect:
+            send_ics_reply(str(self.event.pk), self.user.id, "accepted")
+        connect.assert_not_called()
+        self.assertIsNone(self._owed_since())
 
     @patch("workspace.calendar.tasks.send_ics_reply.delay")
     def test_the_sweep_queues_a_reply_owed_for_a_while(self, mock_send):

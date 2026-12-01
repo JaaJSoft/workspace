@@ -1176,6 +1176,10 @@ msgstr "Aucune"
 msgid "No messages yet"
 msgstr "Aucun message pour l’instant"
 
+#: views/attachments.py
+msgid "Attachment not found."
+msgstr "Pièce jointe introuvable."
+
 #: views/avatar.py
 msgid "Avatars are only supported for group conversations."
 msgstr "Seules les conversations de groupe peuvent avoir un avatar."

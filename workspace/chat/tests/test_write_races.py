@@ -19,6 +19,9 @@ from django.test import TransactionTestCase
 from rest_framework.test import APIClient
 
 from workspace.ai.models import AgentGoal, BotProfile
+from workspace.ai.tests.agents import tool_context
+from workspace.ai.tool_registry import ToolError
+from workspace.ai.tools import AgentGoalToolProvider, CreateAgentGoalParams
 from workspace.chat.models import (
     Conversation,
     ConversationMember,
@@ -203,6 +206,50 @@ class ActiveGoalCapRaceTests(TransactionTestCase):
         thread.join(10)
 
         self.assertEqual(sorted(answers), [201, 409])
+        self.assertEqual(
+            AgentGoal.objects.filter(
+                conversation=conv, status=AgentGoal.Status.ACTIVE
+            ).count(),
+            1,
+        )
+
+    def test_the_assistant_tool_waits_on_the_same_cap(self):
+        user = User.objects.create_user(username="owner", password="pw")
+        bot = User.objects.create_user(username="goalbot", password="pw")
+        BotProfile.objects.create(user=bot, created_by=user)
+        conv = Conversation.objects.create(kind=Conversation.Kind.DM, created_by=user)
+        for member in (user, bot):
+            ConversationMember.objects.create(conversation=conv, user=member)
+        second_done = threading.Event()
+        answers = []
+
+        def is_count(sql):
+            return "COUNT(" in sql and '"ai_agentgoal"' in sql
+
+        wrapper = pause_after(is_count, second_done)
+
+        def create_with_the_tool():
+            ctx = tool_context(user=user, bot=bot, conversation_id=str(conv.uuid))
+            args = CreateAgentGoalParams(
+                title="Track it", goal="Track it", first_check_at="2099-01-01T09:00"
+            )
+            try:
+                AgentGoalToolProvider().create_agent_goal(ctx, args)
+                answers.append("created")
+            except ToolError:
+                answers.append("refused")
+
+        def first():
+            with connection.execute_wrapper(wrapper):
+                create_with_the_tool()
+
+        thread = in_thread(first)
+        self.assertTrue(wrapper.paused.wait(5))
+        create_with_the_tool()
+        second_done.set()
+        thread.join(10)
+
+        self.assertEqual(sorted(answers), ["created", "refused"])
         self.assertEqual(
             AgentGoal.objects.filter(
                 conversation=conv, status=AgentGoal.Status.ACTIVE

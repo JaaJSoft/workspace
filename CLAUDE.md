@@ -676,11 +676,14 @@ An occurrence changed on its own is a row with its own invitees: `EventListing` 
 ```python
 from workspace.files.queries import (
     accessible_files_q, can_access, get_permission, owned_files_qs, owned_share_links,
-    restorable_files_qs, user_files_qs, user_group_files_qs,
+    reachable_files, restorable_files_qs, user_files_qs, user_group_files_qs,
 )
 
 # All accessible files (owned + group + shared) - returns Q filter, does NOT filter deleted_at:
 q = accessible_files_q(user)
+
+# The live nodes the user can open, as a queryset: what the API lists and reads one from.
+qs = reachable_files(user)
 
 # Personal files only (owned, non-deleted, no group):
 qs = user_files_qs(user)
@@ -1612,11 +1615,11 @@ Use the `dialogs` partial for modal dialogs instead of inline modal HTML.
 
 ### File Actions
 
-Any frontend element that triggers an action on a file or folder (rename, delete, favorite, share, move, pin, download, etc.) **must** check availability against `POST /api/v1/files/actions` before letting the user click. Never hard-code availability rules in the frontend (no "is journal note?", no "is owner?", no "is shared with me?" checks duplicated client-side). The backend `ActionRegistry` (`workspace/files/actions/`) is the single source of truth, and `RenameAction.is_available()` / `DeleteAction.is_available()` / etc. already encode all the rules.
+Any frontend element that triggers an action on a file or folder (rename, delete, favorite, share, move, pin, download, etc.) **must** check availability against `POST /api/v1/files/available-actions` before letting the user click. Never hard-code availability rules in the frontend (no "is journal note?", no "is owner?", no "is shared with me?" checks duplicated client-side). The backend `ActionRegistry` (`workspace/files/actions/`) is the single source of truth, and `RenameAction.is_available()` / `DeleteAction.is_available()` / etc. already encode all the rules.
 
 **Rules:**
 
-- Context menus: fetch the action list for the target file(s) via `/api/v1/files/actions` and render only the returned actions - never render a static list of menu items.
+- Context menus: fetch the action list for the target file(s) through `fileActions.fetchActions(uuids)` and render only the returned actions - never render a static list of menu items.
 - Buttons, links, inline inputs (e.g., title input for rename): bind their `:disabled` / `:readonly` attribute to the presence of the corresponding action ID in the fetched list. Default to disabled while the list is loading (fail-safe).
 - When implementing a new file-manipulating UI element, first check that an `is_available` entry exists for the action in `workspace/files/actions/`. If not, add it - don't ship the UI without it.
 - Defence-in-depth: the JS handler that performs the action (e.g., `renameNote`, `deleteNote`) must also early-return if the action isn't in the cached list. Prevents stale state from producing a request the backend will 403 anyway.
@@ -1624,16 +1627,14 @@ Any frontend element that triggers an action on a file or folder (rename, delete
 **Endpoint contract:**
 
 ```js
-const resp = await fetch('/api/v1/files/actions', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-  body: JSON.stringify({ uuids: [fileUuid] }),
-});
-const data = await resp.json();
-// data[fileUuid] is an array of { id, label, icon, category, shortcut, css_class, bulk }
-const actionIds = (data[fileUuid] || []).map(a => a.id);
+// files/ui/js/file_actions.js, loaded by every page that shows files.
+const actions = await window.fileActions.fetchActions([fileUuid]);
+// actions[fileUuid] is an array of { id, label, icon, category, shortcut, css_class, bulk }
+const actionIds = ((actions && actions[fileUuid]) || []).map(a => a.id);
 ```
+
+On the wire the answer is not keyed by uuid alone, which is why pages go through the helper. The same dozen actions repeat for every file of a listing, so the endpoint answers a catalogue of the distinct ones and, per file, the keys that apply: `{"actions": {"rename": {...}, "toggle_favorite#2": {...}}, "files": {"<uuid>": ["rename", "toggle_favorite#2"]}}`. A key is the action id, suffixed with `#n` when the same action reads differently for some files (a toggle whose label follows the file's state). It is the one module whose answer differs from the shared `AvailableActionsView`, declared as `FILE_ACTIONS_SCHEMA` in `files/serializers.py`. A uuid the caller cannot reach comes back with an empty list, like everywhere else.
 
 Use a race-protection counter (see `_actionsFetchGen` in `workspace/notes/ui/static/notes/ui/js/notes.js`) when the fetched list feeds reactive state that depends on the current selection - rapid selection changes otherwise lead to stale results being applied.
 
-**Scope:** applies to the `files` module and every module whose UI manipulates files (notes, mail attachments, chat attachments, etc.). If a module manipulates another kind of entity with its own action registry (not files), follow the same principle against that module's equivalent endpoint - `POST /api/v1/projects/actions` for projects and tasks, `POST /api/v1/vault/actions` for vault entries. The vault one differs on a point worth knowing before you copy it: it never answers 404, because one unreachable UUID must not cost the rest of the batch its answer. Every submitted UUID comes back with a key - spelled the way you sent it - and an unreachable one comes back with an empty list. That is a batch-semantics choice, not a disclosure one: the projects 404 fires for "no such row" and "not yours" alike, so neither endpoint tells the two apart.
+**Scope:** applies to the `files` module and every module whose UI manipulates files (notes, mail attachments, chat attachments, etc.). If a module manipulates another kind of entity with its own action registry (not files), follow the same principle against that module's equivalent endpoint - `POST /api/v1/projects/available-actions` for projects and tasks, `POST /api/v1/vault/actions` for vault entries. None of them answers 404 for a uuid out of reach: every uuid sent comes back with a key, and one the caller cannot reach comes back with an empty list, so a stale uuid does not cost the rest of the batch its answer.

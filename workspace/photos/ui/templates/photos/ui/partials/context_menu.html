@@ -4,7 +4,7 @@ Rows of a photo's context menu. The panel around them is
 
 ctxMenuRows() in photos.js decides which rows show, in which group: every
 row is written out here, in that order, and asks it with ctxShows() and
-ctxRule(). The file actions it offers come from `POST /api/v1/files/actions`
+ctxRule(). The file actions it offers come from `POST /api/v1/files/available-actions`
 (see PHOTO_ACTIONS), so a row is only ever offered when the registry says the
 user may do it. The album rows follow the album action registry instead, the
 face rows the user's face grouping, Similar photos the instance's embeddings.

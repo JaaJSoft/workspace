@@ -1,10 +1,10 @@
+import uuid
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.core.files.base import ContentFile
-from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -53,8 +53,8 @@ class ShareNotificationTests(FileNotificationTestBase):
 
     def test_share_creates_notification(self):
         resp = self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.recipient.pk},
+            f"/api/v1/files/{self.file.uuid}/shares",
+            {"user": self.recipient.pk},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
@@ -68,31 +68,38 @@ class ShareNotificationTests(FileNotificationTestBase):
         self.assertEqual(n.file_id, self.file.pk)
 
     def test_share_duplicate_no_extra_notification(self):
-        """Re-sharing with the same permission should not create a new notification."""
-        self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.recipient.pk},
-            format="json",
-        )
-        self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.recipient.pk},
-            format="json",
-        )
+        """Sharing again with the same user is refused and tells them nothing."""
+        for _attempt in range(2):
+            self.client.post(
+                f"/api/v1/files/{self.file.uuid}/shares",
+                {"user": self.recipient.pk},
+                format="json",
+            )
         # Only the initial share notification should exist
         self.assertEqual(self._notifs_for(self.recipient).count(), 1)
 
-    def test_permission_update_creates_notification(self):
-        FileShare.objects.create(
+    def test_a_permission_set_to_what_it_already_is_tells_nobody(self):
+        share = FileShare.objects.create(
             file=self.file,
             shared_by=self.owner,
             shared_with=self.recipient,
             permission="ro",
         )
-        resp = self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.recipient.pk, "permission": "rw"},
-            format="json",
+        resp = self.client.patch(
+            f"/api/v1/files/shares/{share.uuid}", {"permission": "ro"}, format="json"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(self._notifs_for(self.recipient).count(), 0)
+
+    def test_permission_update_creates_notification(self):
+        share = FileShare.objects.create(
+            file=self.file,
+            shared_by=self.owner,
+            shared_with=self.recipient,
+            permission="ro",
+        )
+        resp = self.client.patch(
+            f"/api/v1/files/shares/{share.uuid}", {"permission": "rw"}, format="json"
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         notifs = self._notifs_for(self.recipient)
@@ -101,32 +108,26 @@ class ShareNotificationTests(FileNotificationTestBase):
         self.assertEqual(notifs.first().file_id, self.file.pk)
 
     def test_permission_update_ro_label(self):
-        FileShare.objects.create(
+        share = FileShare.objects.create(
             file=self.file,
             shared_by=self.owner,
             shared_with=self.recipient,
             permission="rw",
         )
-        self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.recipient.pk, "permission": "ro"},
-            format="json",
+        self.client.patch(
+            f"/api/v1/files/shares/{share.uuid}", {"permission": "ro"}, format="json"
         )
         notif = self._notifs_for(self.recipient).first()
         self.assertIn("read only", notif.title)
 
     def test_revoke_share_creates_notification(self):
-        FileShare.objects.create(
+        share = FileShare.objects.create(
             file=self.file,
             shared_by=self.owner,
             shared_with=self.recipient,
         )
-        resp = self.client.delete(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.recipient.pk},
-            format="json",
-        )
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        resp = self.client.delete(f"/api/v1/files/shares/{share.uuid}")
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         notifs = self._notifs_for(self.recipient)
         self.assertEqual(notifs.count(), 1)
         n = notifs.first()
@@ -134,11 +135,7 @@ class ShareNotificationTests(FileNotificationTestBase):
         self.assertEqual(n.url, "")  # no url since access removed
 
     def test_revoke_nonexistent_share_no_notification(self):
-        self.client.delete(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {"shared_with": self.recipient.pk},
-            format="json",
-        )
+        self.client.delete(f"/api/v1/files/shares/{uuid.uuid4()}")
         self.assertEqual(self._notifs_for(self.recipient).count(), 0)
 
 
@@ -307,13 +304,10 @@ class SharedEditNotificationTests(FileNotificationTestBase):
             permission="rw",
         )
         self.client.force_authenticate(user=self.recipient)
-        new_content = SimpleUploadedFile(
-            "doc.txt", b"Updated", content_type="text/plain"
-        )
-        resp = self.client.patch(
-            f"/api/v1/files/{self.file.uuid}",
-            {"content": new_content},
-            format="multipart",
+        resp = self.client.put(
+            f"/api/v1/files/{self.file.uuid}/content",
+            data=b"Updated",
+            content_type="text/plain",
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         notifs = self._notifs_for(self.owner)
@@ -326,14 +320,12 @@ class SharedEditNotificationTests(FileNotificationTestBase):
 
     def test_owner_edit_no_notification(self):
         """Owner editing their own file should not create a notification."""
-        new_content = SimpleUploadedFile(
-            "doc.txt", b"Updated by owner", content_type="text/plain"
+        resp = self.client.put(
+            f"/api/v1/files/{self.file.uuid}/content",
+            data=b"Updated by owner",
+            content_type="text/plain",
         )
-        self.client.patch(
-            f"/api/v1/files/{self.file.uuid}",
-            {"content": new_content},
-            format="multipart",
-        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(self._notifs_for(self.owner).count(), 0)
 
 

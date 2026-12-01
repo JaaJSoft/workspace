@@ -206,7 +206,7 @@ class ReservationTests(UploadSessionApiMixin, APITestCase):
             {
                 "name": "b.bin",
                 "node_type": "file",
-                "content": ContentFile(b"x" * 50 * KB, name="b.bin"),
+                "file": ContentFile(b"x" * 50 * KB, name="b.bin"),
             },
             format="multipart",
         )
@@ -382,9 +382,10 @@ class FinalizeTests(UploadSessionApiMixin, APITestCase):
 
         self.assertEqual(response.status_code, 201, response.content)
         self.assertEqual(response.data["name"], "video.mp4")
-        self.assertEqual(response.data["parent"], folder.uuid)
+        self.assertEqual(
+            response.data["parent"], {"uuid": str(folder.uuid), "name": "Videos"}
+        )
         self.assertEqual(response.data["content_hash"], DATA_SHA256)
-        self.assertEqual(response.data["duplicates"], [])
         stored = File.objects.get(pk=response.data["uuid"])
         self.assertEqual(_read(stored), DATA)
         self.assertEqual(stored.size, len(DATA))

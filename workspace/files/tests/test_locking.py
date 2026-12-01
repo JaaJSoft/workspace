@@ -63,11 +63,11 @@ class FileLockAPITests(APITestCase):
     def _url(self, uuid=None):
         return f"/api/v1/files/{uuid or self.file.uuid}/lock"
 
-    # ── POST (acquire / renew) ───────────────────────────
+    # ── PUT (acquire / renew) ────────────────────────────
 
     def test_acquire_lock(self):
         self.client.force_authenticate(self.user)
-        resp = self.client.post(self._url())
+        resp = self.client.put(self._url())
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.file.refresh_from_db()
         self.assertEqual(self.file.locked_by, self.user)
@@ -75,11 +75,11 @@ class FileLockAPITests(APITestCase):
 
     def test_renew_own_lock(self):
         self.client.force_authenticate(self.user)
-        self.client.post(self._url())
+        self.client.put(self._url())
         self.file.refresh_from_db()
         old_expires = self.file.lock_expires_at
 
-        resp = self.client.post(self._url())
+        resp = self.client.put(self._url())
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.file.refresh_from_db()
         self.assertGreaterEqual(self.file.lock_expires_at, old_expires)
@@ -87,12 +87,12 @@ class FileLockAPITests(APITestCase):
     def test_acquire_conflict(self):
         """Another user cannot acquire a lock held by someone else."""
         self.client.force_authenticate(self.user)
-        self.client.post(self._url())
+        self.client.put(self._url())
 
         self.client.force_authenticate(self.other)
-        resp = self.client.post(self._url())
-        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
-        self.assertIn("locked_by", resp.data)
+        resp = self.client.put(self._url())
+        self.assertEqual(resp.status_code, status.HTTP_423_LOCKED)
+        self.assertEqual(resp.data["locked_by"]["username"], "alice")
 
     def test_acquire_expired_lock(self):
         """Can acquire a lock that has expired."""
@@ -102,7 +102,7 @@ class FileLockAPITests(APITestCase):
             lock_expires_at=timezone.now() - timedelta(minutes=5),
         )
         self.client.force_authenticate(self.other)
-        resp = self.client.post(self._url())
+        resp = self.client.put(self._url())
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.file.refresh_from_db()
         self.assertEqual(self.file.locked_by, self.other)
@@ -111,7 +111,7 @@ class FileLockAPITests(APITestCase):
 
     def test_release_own_lock(self):
         self.client.force_authenticate(self.user)
-        self.client.post(self._url())
+        self.client.put(self._url())
         resp = self.client.delete(self._url())
         self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         self.file.refresh_from_db()
@@ -120,15 +120,16 @@ class FileLockAPITests(APITestCase):
     def test_other_user_cannot_force_release_active_lock(self):
         """A collaborator can't clear an active lock held by someone else.
 
-        Otherwise the 409 the POST acquire returns against an active lock
-        would be trivially bypassed by issuing DELETE then POST.
+        Otherwise the 423 an acquire answers against an active lock would
+        be trivially bypassed by issuing DELETE then PUT.
         """
         self.client.force_authenticate(self.user)
-        self.client.post(self._url())
+        self.client.put(self._url())
 
         self.client.force_authenticate(self.other)
         resp = self.client.delete(self._url())
-        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(resp.status_code, status.HTTP_423_LOCKED)
+        self.assertEqual(resp.data["locked_by"]["username"], "alice")
         self.file.refresh_from_db()
         self.assertEqual(self.file.locked_by, self.user)
 
@@ -151,34 +152,38 @@ class FileLockAPITests(APITestCase):
         self.client.force_authenticate(self.user)
         resp = self.client.get(self._url())
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertIsNone(resp.data["locked_by"])
+        self.assertEqual(
+            resp.data, {"locked_by": None, "locked_at": None, "expires_at": None}
+        )
 
     def test_get_lock_info_locked(self):
         self.client.force_authenticate(self.user)
-        self.client.post(self._url())
+        self.client.put(self._url())
         resp = self.client.get(self._url())
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data["locked_by"]["username"], "alice")
-        self.assertFalse(resp.data["is_expired"])
+        self.assertIsNotNone(resp.data["expires_at"])
 
     # ── Save protection ──────────────────────────────────
 
     def test_save_blocked_when_locked_by_other(self):
-        """PATCH returns 423 when file is locked by another user."""
+        """A content write answers 423 while another user holds the lock."""
         self.client.force_authenticate(self.user)
-        self.client.post(self._url())
+        self.client.put(self._url())
 
         self.client.force_authenticate(self.other)
-        resp = self.client.patch(
-            f"/api/v1/files/{self.file.uuid}",
-            {"name": "renamed.md"},
+        resp = self.client.put(
+            f"/api/v1/files/{self.file.uuid}/content",
+            data=b"clobbered",
+            content_type="text/markdown",
         )
         self.assertEqual(resp.status_code, status.HTTP_423_LOCKED)
+        self.assertEqual(resp.data["locked_by"]["username"], "alice")
 
     def test_save_allowed_for_lock_owner(self):
         """PATCH succeeds for the user who holds the lock."""
         self.client.force_authenticate(self.user)
-        self.client.post(self._url())
+        self.client.put(self._url())
 
         resp = self.client.patch(
             f"/api/v1/files/{self.file.uuid}",
@@ -199,11 +204,11 @@ class FileLockAPITests(APITestCase):
 
     def test_lock_nonexistent_file(self):
         self.client.force_authenticate(self.user)
-        resp = self.client.post(self._url("00000000-0000-0000-0000-000000000000"))
+        resp = self.client.put(self._url("00000000-0000-0000-0000-000000000000"))
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_lock_requires_authentication(self):
-        resp = self.client.post(self._url())
+        resp = self.client.put(self._url())
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
     # ── Access control ───────────────────────────────────
@@ -217,18 +222,17 @@ class FileLockAPITests(APITestCase):
     def test_acquire_lock_404_for_user_without_access(self):
         """Outsiders can't acquire on a file they have no rights to."""
         self.client.force_authenticate(self.outsider)
-        resp = self.client.post(self._url())
+        resp = self.client.put(self._url())
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
         self.file.refresh_from_db()
         self.assertIsNone(self.file.locked_by_id)
 
     # ── Expiry boundary ──────────────────────────────────
 
-    def test_is_expired_true_at_exact_boundary(self):
-        """At ``lock_expires_at == now``, GET reports ``is_expired=True`` -
-        matching the acquire predicate ``lock_expires_at <= now``. Without
-        this alignment a client could see ``is_expired=False`` and still
-        fail to acquire at the same instant.
+    def test_a_lock_at_its_deadline_reads_as_none(self):
+        """At ``lock_expires_at == now`` GET reads no lock, matching the
+        acquire predicate ``lock_expires_at <= now``: a client never sees a
+        holder at an instant where it could take the lock itself.
         """
         boundary = timezone.now() + timedelta(minutes=1)
         File.objects.filter(pk=self.file.pk).update(
@@ -237,15 +241,16 @@ class FileLockAPITests(APITestCase):
             lock_expires_at=boundary,
         )
         self.client.force_authenticate(self.user)
-        with patch("workspace.files.viewsets.sync.timezone.now", return_value=boundary):
+        with patch("workspace.files.views.locks.timezone.now", return_value=boundary):
             resp = self.client.get(self._url())
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertTrue(resp.data["is_expired"])
+        self.assertIsNone(resp.data["locked_by"])
+        self.assertIsNone(resp.data["expires_at"])
 
     def test_release_lock_404_for_user_without_access(self):
         """Outsiders can't release someone else's lock either."""
         self.client.force_authenticate(self.user)
-        self.client.post(self._url())
+        self.client.put(self._url())
 
         self.client.force_authenticate(self.outsider)
         resp = self.client.delete(self._url())
@@ -257,7 +262,7 @@ class FileLockAPITests(APITestCase):
 
     def test_acquire_under_race_does_not_overwrite_holder(self):
         """If the lock gets taken between the view's read and its update,
-        the conditional UPDATE matches 0 rows and the view returns 409 -
+        the conditional UPDATE matches 0 rows and the view returns 423 -
         the original holder's lock survives unchanged.
 
         Simulates the race window by hooking ``QuerySet.first`` to inject
@@ -286,9 +291,9 @@ class FileLockAPITests(APITestCase):
 
         self.client.force_authenticate(self.other)
         with patch.object(QuerySet, "first", first_then_inject):
-            resp = self.client.post(self._url())
+            resp = self.client.put(self._url())
 
-        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(resp.status_code, status.HTTP_423_LOCKED)
         self.file.refresh_from_db()
         self.assertEqual(self.file.locked_by, self.user)
 
@@ -296,11 +301,10 @@ class FileLockAPITests(APITestCase):
 class LockedContentWriteTests(APITestCase):
     """Every content write path answers 423 to a writer who isn't the holder.
 
-    The 423 used to live on ``partial_update`` alone, so a PUT carrying a
-    ``content`` part replaced the blob of a file someone else had open in the
-    editor - no warning, nothing to restore from. The owner is the one who can
-    PUT, and a collaborator editing their file is exactly who the lock is
-    there to protect.
+    A write that skipped the lock would replace the blob of a file someone
+    else has open in the editor - no warning, nothing to restore from. The
+    owner can always write, and a collaborator editing their file is exactly
+    who the lock is there to protect.
     """
 
     def setUp(self):
@@ -345,16 +349,9 @@ class LockedContentWriteTests(APITestCase):
         with self.file.content.open("rb") as handle:
             return handle.read()
 
-    def _put(self, **extra):
+    def _put(self):
         return self.client.put(
-            self._url(),
-            {
-                "name": "doc.md",
-                "node_type": File.NodeType.FILE,
-                "content": SimpleUploadedFile("doc.md", b"clobbered"),
-                **extra,
-            },
-            format="multipart",
+            f"{self._url()}/content", data=b"clobbered", content_type="text/markdown"
         )
 
     def test_put_with_content_blocked_when_locked_by_other(self):
@@ -363,11 +360,8 @@ class LockedContentWriteTests(APITestCase):
         self.assertEqual(resp.data["locked_by"]["username"], "holder")
         self.assertEqual(self._content(), b"original")
 
-    def test_put_rename_blocked_when_locked_by_other(self):
-        resp = self.client.put(
-            self._url(),
-            {"name": "renamed.md", "node_type": File.NodeType.FILE},
-        )
+    def test_rename_blocked_when_locked_by_other(self):
+        resp = self.client.patch(self._url(), {"name": "renamed.md"}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_423_LOCKED)
         self.file.refresh_from_db()
         self.assertEqual(self.file.name, "doc.md")
@@ -383,7 +377,7 @@ class LockedContentWriteTests(APITestCase):
         self.assertEqual(self._content(), b"clobbered")
 
     def test_serializer_refuses_a_locked_file_on_its_own(self):
-        """The rule holds for callers that never go through the viewset."""
+        """The rule holds for callers that never go through the view."""
         factory = APIRequestFactory()
         request = Request(factory.patch(self._url()))
         request.user = self.owner
@@ -392,14 +386,15 @@ class LockedContentWriteTests(APITestCase):
         ).first()
         serializer = FileSerializer(
             instance,
-            data={"content": SimpleUploadedFile("doc.md", b"clobbered")},
+            data={"name": "renamed.md"},
             partial=True,
             context={"request": request},
         )
         serializer.is_valid(raise_exception=True)
         with self.assertRaises(FileLocked):
             serializer.save()
-        self.assertEqual(self._content(), b"original")
+        self.file.refresh_from_db()
+        self.assertEqual(self.file.name, "doc.md")
 
 
 class StaleWriteTests(APITestCase):
@@ -433,11 +428,13 @@ class StaleWriteTests(APITestCase):
         with self.file.content.open("rb") as handle:
             return handle.read()
 
-    def _save(self, body, **extra):
-        return self.client.patch(
-            self._url(),
-            {"content": SimpleUploadedFile("note.md", body), **extra},
-            format="multipart",
+    def _save(self, body, if_match=None):
+        headers = {} if if_match is None else {"If-Match": f'"{if_match}"'}
+        return self.client.put(
+            f"{self._url()}/content",
+            data=body,
+            content_type="text/markdown",
+            headers=headers,
         )
 
     def _move_the_blob(self):
@@ -448,42 +445,40 @@ class StaleWriteTests(APITestCase):
         )
 
     def test_matching_precondition_saves(self):
-        resp = self._save(b"second", **{"base_hash": self.loaded_hash})
+        resp = self._save(b"second", if_match=self.loaded_hash)
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(self._content(), b"second")
 
-    def test_stale_base_hash_part_is_refused(self):
-        self._move_the_blob()
-        resp = self._save(b"clobbered", **{"base_hash": self.loaded_hash})
-        self.assertEqual(resp.status_code, status.HTTP_412_PRECONDITION_FAILED)
-        self.assertEqual(self._content(), b"somebody else's paragraphs")
+    def test_a_bare_if_match_is_read_like_a_quoted_one(self):
+        resp = self.client.put(
+            f"{self._url()}/content",
+            data=b"second",
+            content_type="text/markdown",
+            headers={"If-Match": self.loaded_hash},
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(self._content(), b"second")
 
     def test_stale_if_match_header_is_refused(self):
         self._move_the_blob()
-        resp = self.client.patch(
-            self._url(),
-            {"content": SimpleUploadedFile("note.md", b"clobbered")},
-            format="multipart",
-            headers={"If-Match": f'"{self.loaded_hash}"'},
-        )
+        resp = self._save(b"clobbered", if_match=self.loaded_hash)
         self.assertEqual(resp.status_code, status.HTTP_412_PRECONDITION_FAILED)
         self.assertEqual(resp.data["content_hash"], self.file.content_hash)
         self.assertEqual(self._content(), b"somebody else's paragraphs")
 
-    def test_stale_put_is_refused_too(self):
+    def test_a_stale_rename_is_refused_too(self):
+        """The only check a write without content gets against a stale page."""
         self._move_the_blob()
-        resp = self.client.put(
+        resp = self.client.patch(
             self._url(),
-            {
-                "name": "note.md",
-                "node_type": File.NodeType.FILE,
-                "content": SimpleUploadedFile("note.md", b"clobbered"),
-                "base_hash": self.loaded_hash,
-            },
-            format="multipart",
+            {"name": "renamed.md"},
+            format="json",
+            headers={"If-Match": f'"{self.loaded_hash}"'},
         )
         self.assertEqual(resp.status_code, status.HTTP_412_PRECONDITION_FAILED)
-        self.assertEqual(self._content(), b"somebody else's paragraphs")
+        self.assertEqual(resp.data["content_hash"], self.file.content_hash)
+        self.file.refresh_from_db()
+        self.assertEqual(self.file.name, "note.md")
 
     def test_a_save_without_a_precondition_is_unaffected(self):
         """Uploads, WebDAV and API scripts send no hash and keep working."""
@@ -557,7 +552,7 @@ class GroupFileEventTests(TestCase):
         """End to end: the DELETE on the lock endpoint reaches the group."""
         client = APIClient()
         client.force_authenticate(self.owner)
-        client.post(f"/api/v1/files/{self.file.uuid}/lock")
+        client.put(f"/api/v1/files/{self.file.uuid}/lock")
         resp = client.delete(f"/api/v1/files/{self.file.uuid}/lock")
         self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         self.assertEqual(self._event_types(self.member), ["files.lock.released"])
@@ -611,13 +606,11 @@ class WriteGuardScopeTests(APITestCase):
         self.assertNotIn("scopeholder", str(resp.data))
 
     def test_outsider_cannot_probe_the_content_hash(self):
-        resp = self.client.patch(
-            self._url(),
-            {
-                "content": SimpleUploadedFile("secret.md", b"clobbered"),
-                "base_hash": "not-the-stored-hash",
-            },
-            format="multipart",
+        resp = self.client.put(
+            f"{self._url()}/content",
+            data=b"clobbered",
+            content_type="text/markdown",
+            headers={"If-Match": '"not-the-stored-hash"'},
         )
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
         self.assertNotIn(self.file.content_hash, str(resp.data))
@@ -636,10 +629,8 @@ class WriteGuardScopeTests(APITestCase):
             locked_at=now,
             lock_expires_at=now + timedelta(minutes=5),
         )
-        resp = self.client.patch(
-            self._url(),
-            {"content": SimpleUploadedFile("secret.md", b"clobbered")},
-            format="multipart",
+        resp = self.client.put(
+            f"{self._url()}/content", data=b"clobbered", content_type="text/markdown"
         )
         self.assertEqual(resp.status_code, status.HTTP_423_LOCKED)
 
@@ -682,11 +673,13 @@ class ConcurrentWriteTests(APITestCase):
         with self.file.content.open("rb") as handle:
             return handle.read()
 
-    def _save(self, body, **extra):
-        return self.client.patch(
-            self._url(),
-            {"content": SimpleUploadedFile("race.md", body), **extra},
-            format="multipart",
+    def _save(self, body, if_match=None):
+        headers = {} if if_match is None else {"If-Match": f'"{if_match}"'}
+        return self.client.put(
+            f"{self._url()}/content",
+            data=body,
+            content_type="text/markdown",
+            headers=headers,
         )
 
     def _lock_for_the_rival(self):
@@ -709,7 +702,7 @@ class ConcurrentWriteTests(APITestCase):
         """Run *competitor* once, after the guards passed and before the write.
 
         The quota check is the first thing ``update_content`` does once the
-        viewset has decided the guards still hold, which puts it exactly in
+        view has decided the guards still hold, which puts it exactly in
         the window the conditional write exists to close.
         """
         from workspace.files.services import content_writes
@@ -730,7 +723,7 @@ class ConcurrentWriteTests(APITestCase):
     def test_the_second_writer_is_refused(self):
         injector, fired = self._during_the_write(self._rival_saves)
         with injector:
-            resp = self._save(b"mine", **{"base_hash": self.loaded_hash})
+            resp = self._save(b"mine", if_match=self.loaded_hash)
 
         self.assertTrue(fired, "the competing write never ran")
         self.assertEqual(resp.status_code, status.HTTP_412_PRECONDITION_FAILED)
@@ -748,7 +741,7 @@ class ConcurrentWriteTests(APITestCase):
         """
         injector, fired = self._during_the_write(self._lock_for_the_rival)
         with injector:
-            resp = self._save(b"mine", **{"base_hash": self.loaded_hash})
+            resp = self._save(b"mine", if_match=self.loaded_hash)
 
         self.assertTrue(fired, "the competing lock never ran")
         self.assertEqual(resp.status_code, status.HTTP_423_LOCKED)
@@ -765,7 +758,7 @@ class ConcurrentWriteTests(APITestCase):
 
         injector, fired = self._during_the_write(lambda: self._rival_saves(b"first"))
         with injector:
-            resp = self._save(b"mine", **{"base_hash": self.loaded_hash})
+            resp = self._save(b"mine", if_match=self.loaded_hash)
 
         self.assertTrue(fired, "the competing write never ran")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
@@ -811,17 +804,16 @@ class ConcurrentWriteTests(APITestCase):
 
         injector, fired = self._during_the_write(self._rival_saves)
         with injector:
-            resp = self._save(b"mine", **{"base_hash": ""})
+            resp = self._save(b"mine", if_match="")
 
         self.assertTrue(fired, "the competing write never ran")
         self.assertEqual(resp.status_code, status.HTTP_412_PRECONDITION_FAILED)
         self.assertEqual(self._content(), b"the rival's paragraphs")
 
-    def test_clearing_the_content_meets_the_lock_in_the_window(self):
-        """``content: null`` destroys content, so it is a content write too.
+    def test_emptying_the_file_meets_the_lock_in_the_window(self):
+        """A body of no bytes destroys content, so it is a content write too.
 
-        This path reads no upload, so there is no stream to hook: the rival
-        locks as the WHERE clause is being built instead, the last instant
+        The rival locks as the WHERE clause is being built, the last instant
         before the statement runs and long past both pre-write checks.
         """
         from workspace.files.services import locking
@@ -833,28 +825,22 @@ class ConcurrentWriteTests(APITestCase):
             return real(user)
 
         with patch("workspace.files.services.locking.unlocked_for_q", lock_then_ask):
-            resp = self.client.patch(self._url(), {"content": None}, format="json")
+            resp = self._save(b"")
 
         self.assertEqual(resp.status_code, status.HTTP_423_LOCKED)
         self.assertEqual(self._content(), b"first")
 
-    def test_clearing_the_content_is_refused_when_the_version_moved(self):
+    def test_emptying_the_file_is_refused_when_the_version_moved(self):
         self._rival_saves()
-        resp = self.client.patch(
-            self._url(),
-            {"content": None, "base_hash": self.loaded_hash},
-            format="json",
-        )
+        resp = self._save(b"", if_match=self.loaded_hash)
         self.assertEqual(resp.status_code, status.HTTP_412_PRECONDITION_FAILED)
         self.assertEqual(self._content(), b"the rival's paragraphs")
 
-    def test_clearing_the_content_empties_the_row(self):
-        resp = self.client.patch(self._url(), {"content": None}, format="json")
+    def test_an_empty_body_makes_an_empty_file(self):
+        resp = self._save(b"")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.file.refresh_from_db()
-        self.assertEqual(self.file.content.name, "")
-        self.assertIsNone(self.file.size)
-        self.assertEqual(self.file.content_hash, "")
+        self.assertEqual(resp.data["size"], 0)
+        self.assertEqual(self._content(), b"")
 
     def test_a_lock_let_go_before_the_reread_is_still_a_lock(self):
         """The read that classifies a refusal trails the write it explains.
@@ -959,7 +945,7 @@ class ConcurrentWriteTests(APITestCase):
                 {
                     "name": "race.md",
                     "node_type": File.NodeType.FILE,
-                    "content": SimpleUploadedFile("race.md", b"mine"),
+                    "file": SimpleUploadedFile("race.md", b"mine"),
                     "on_conflict": "replace",
                 },
                 format="multipart",
@@ -989,7 +975,7 @@ class LockNeedsWriteAccessTests(APITestCase):
 
     def test_a_read_only_recipient_cannot_lock_the_owner_out(self):
         self.client.force_authenticate(self.reader)
-        response = self.client.post(self.url)
+        response = self.client.put(self.url)
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
         self.file.refresh_from_db()
@@ -1050,7 +1036,7 @@ class LockHolderChangeTests(APITestCase):
         self.assertTrue(wopi_locks.lock(self.file, self.alice, "wopi-1").ok)
         self._expire_lock()
         self.client.force_authenticate(self.bob)
-        self.assertEqual(self.client.post(self.url).status_code, status.HTTP_200_OK)
+        self.assertEqual(self.client.put(self.url).status_code, status.HTTP_200_OK)
 
         self.assertFalse(wopi_locks.unlock(self.file, "wopi-1").ok)
         self.assertFalse(wopi_locks.refresh(self.file, "wopi-1").ok)
@@ -1077,7 +1063,7 @@ class LockHolderChangeTests(APITestCase):
         from django.db.models.query import QuerySet
 
         self.client.force_authenticate(self.alice)
-        self.client.post(self.url)
+        self.client.put(self.url)
         self._expire_lock()
         bobs_expiry = timezone.now() + timedelta(minutes=1)
         real_first = QuerySet.first
@@ -1100,10 +1086,10 @@ class LockHolderChangeTests(APITestCase):
             return result
 
         with patch.object(QuerySet, "first", first_then_take):
-            resp = self.client.post(self.url)
+            resp = self.client.put(self.url)
 
         self.assertTrue(injected)
-        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(resp.status_code, status.HTTP_423_LOCKED)
         self.file.refresh_from_db()
         self.assertEqual(self.file.locked_by, self.bob)
         self.assertEqual(self.file.lock_expires_at, bobs_expiry)
@@ -1118,7 +1104,7 @@ class LockHolderChangeTests(APITestCase):
         self.file.refresh_from_db()
         wopi_expiry = self.file.lock_expires_at
         self.client.force_authenticate(self.alice)
-        resp = self.client.post(self.url)
+        resp = self.client.put(self.url)
 
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data["locked_by"]["username"], "alice")

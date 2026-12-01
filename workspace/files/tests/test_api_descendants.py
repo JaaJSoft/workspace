@@ -8,7 +8,7 @@ User = get_user_model()
 
 
 class DescendantsAPITests(APITestCase):
-    """Tests for ?descendants=1 query parameter."""
+    """Tests for the ?ancestor= query parameter."""
 
     def setUp(self):
         self.user = User.objects.create_user(
@@ -69,7 +69,7 @@ class DescendantsAPITests(APITestCase):
             type="markdown",
         )
 
-    def test_without_descendants_returns_direct_children(self):
+    def test_parent_returns_direct_children(self):
         resp = self.client.get(
             "/api/v1/files",
             {"parent": str(self.root.uuid), "type": "markdown"},
@@ -78,13 +78,12 @@ class DescendantsAPITests(APITestCase):
         uuids = {item["uuid"] for item in resp.data}
         self.assertEqual(uuids, {str(self.note_root.uuid)})
 
-    def test_descendants_returns_all_nested_files(self):
+    def test_ancestor_returns_all_nested_files(self):
         resp = self.client.get(
             "/api/v1/files",
             {
-                "parent": str(self.root.uuid),
+                "ancestor": str(self.root.uuid),
                 "type": "markdown",
-                "descendants": "1",
             },
         )
         self.assertEqual(resp.status_code, 200)
@@ -98,37 +97,34 @@ class DescendantsAPITests(APITestCase):
             },
         )
 
-    def test_descendants_excludes_files_outside_tree(self):
+    def test_ancestor_excludes_files_outside_tree(self):
         resp = self.client.get(
             "/api/v1/files",
             {
-                "parent": str(self.root.uuid),
-                "descendants": "1",
+                "ancestor": str(self.root.uuid),
             },
         )
         uuids = {item["uuid"] for item in resp.data}
         self.assertNotIn(str(self.other.uuid), uuids)
 
-    def test_descendants_respects_node_type_filter(self):
+    def test_ancestor_respects_node_type_filter(self):
         resp = self.client.get(
             "/api/v1/files",
             {
-                "parent": str(self.root.uuid),
+                "ancestor": str(self.root.uuid),
                 "node_type": "folder",
-                "descendants": "1",
             },
         )
         self.assertEqual(resp.status_code, 200)
         uuids = {item["uuid"] for item in resp.data}
         self.assertEqual(uuids, {str(self.sub.uuid), str(self.deep.uuid)})
 
-    def test_descendants_from_subfolder(self):
+    def test_ancestor_from_subfolder(self):
         resp = self.client.get(
             "/api/v1/files",
             {
-                "parent": str(self.sub.uuid),
+                "ancestor": str(self.sub.uuid),
                 "type": "markdown",
-                "descendants": "1",
             },
         )
         self.assertEqual(resp.status_code, 200)
@@ -141,7 +137,7 @@ class DescendantsAPITests(APITestCase):
             },
         )
 
-    def test_descendants_with_group_folder(self):
+    def test_ancestor_with_group_folder(self):
         group = Group.objects.create(name="Team")
         self.user.groups.add(group)
         group_root = File.objects.create(
@@ -169,16 +165,15 @@ class DescendantsAPITests(APITestCase):
         resp = self.client.get(
             "/api/v1/files",
             {
-                "parent": str(group_root.uuid),
+                "ancestor": str(group_root.uuid),
                 "type": "markdown",
-                "descendants": "1",
             },
         )
         self.assertEqual(resp.status_code, 200)
         uuids = {item["uuid"] for item in resp.data}
         self.assertIn(str(group_note.uuid), uuids)
 
-    def test_descendants_does_not_leak_other_users_files(self):
+    def test_ancestor_does_not_leak_other_users_files(self):
         other = User.objects.create_user(username="bob", password="pass")
         sneaky = File.objects.create(
             owner=other,
@@ -190,8 +185,7 @@ class DescendantsAPITests(APITestCase):
         resp = self.client.get(
             "/api/v1/files",
             {
-                "parent": str(self.root.uuid),
-                "descendants": "1",
+                "ancestor": str(self.root.uuid),
             },
         )
         uuids = {item["uuid"] for item in resp.data}

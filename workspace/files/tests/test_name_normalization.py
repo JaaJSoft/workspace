@@ -157,7 +157,7 @@ class ApiNameTests(NameFormsTestCase):
             {
                 "name": DECOMPOSED,
                 "node_type": File.NodeType.FILE,
-                "content": SimpleUploadedFile(DECOMPOSED, b"new"),
+                "file": SimpleUploadedFile(DECOMPOSED, b"new"),
                 **extra,
             },
             format="multipart",

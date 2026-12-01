@@ -201,7 +201,7 @@ window.notesApp = function notesApp(config) {
         selectedNote: null,
 
         // Available actions on the currently selected note - driven by
-        // POST /api/v1/files/actions. Empty list = fail-safe (buttons disabled).
+        // POST /api/v1/files/available-actions. Empty list = fail-safe (buttons disabled).
         selectedNoteActionIds: [],
         _actionsFetchGen: 0,
         // Bumped by each back or forward; a restore still loading once a
@@ -446,11 +446,11 @@ window.notesApp = function notesApp(config) {
             if (folder.children) return; // already loaded
             this.loadingChildren = this.loadingChildren.concat([folder.uuid]);
 
-            const resp = await fetch('/api/v1/files?parent=' + folder.uuid + '&node_type=folder&ordering=name');
+            const children = await window.fileActions
+                .listAll({ parent: folder.uuid, node_type: 'folder', ordering: 'name' })
+                .catch(function() { return []; });
             this.loadingChildren = this.loadingChildren.filter(function(id) { return id !== folder.uuid; });
-            if (!resp.ok) { folder.children = []; return; }
 
-            const children = await resp.json();
             const childDepth = (folder.depth || 0) + 1;
             children.forEach(function(c) { c.depth = childDepth; });
             folder.children = children;
@@ -741,7 +741,7 @@ window.notesApp = function notesApp(config) {
         // the files root when the note lives at the top level.
         openInFilesHref(note) {
             if (!note || !note.uuid) return '/files';
-            const folder = note.parent ? '/' + note.parent : '';
+            const folder = note.parent ? '/' + note.parent.uuid : '';
             return '/files' + folder + '?open=' + note.uuid;
         },
 
@@ -1381,57 +1381,54 @@ window.notesApp = function notesApp(config) {
         _buildNotesUrl(offset) {
             const sort = '&ordering=' + this._sortParam();
             let base = '/api/v1/files?type=markdown';
-            const hasSearch = this.filters.search.trim();
+            // The user's personal notes, at any depth of their tree.
+            const personal = '&scope=mine';
+            const search = this.filters.search.trim();
 
             if (this.activeView === 'all') {
                 const notesRoot = this.notePrefs.defaultFolderUuid;
                 if (notesRoot) {
                     // "My Notes": everything under the Notes folder, recursively,
                     // minus the Journal subtree. Search (added later) stays scoped.
-                    base += '&parent=' + notesRoot + '&descendants=1';
+                    base += '&ancestor=' + notesRoot;
                     if (this.notePrefs.journalFolderUuid) {
-                        base += '&exclude_descendants_of=' + this.notePrefs.journalFolderUuid;
+                        base += '&exclude_ancestor=' + this.notePrefs.journalFolderUuid;
                     }
-                } else if (!hasSearch) {
+                } else {
                     // Prefs not ready: fall back to the legacy "all markdown" list.
-                    base += '&recent=1';
+                    base += personal;
                 }
                 base += sort;
             } else if (this.activeView === 'favorites') {
-                base += '&favorites=1' + sort;
-            } else if (this.activeView === 'recent') {
-                if (!hasSearch) base += '&recent=1';
-                base += sort;
-            } else if (this.activeView === 'tag') {
-                if (!hasSearch) base += '&recent=1';
-                base += '&tags=' + this.activeId + sort;
+                base += '&favorite=true' + sort;
             } else if (this.activeView === 'folder' || this.activeView === 'group_folder') {
-                base += '&parent=' + this.activeId + sort;
-                if (this._descendants) base += '&descendants=1';
+                base += (this._descendants ? '&ancestor=' : '&parent=') + this.activeId + sort;
             } else if (this.activeView === 'journal') {
                 base += '&parent=' + this.activeId + '&ordering=-name';
+            } else if (this.activeView === 'recent' && !search) {
+                // The view is its order: the sort preference would list
+                // every note from A to Z under "Recent".
+                base += personal + '&ordering=-updated_at';
             } else {
-                if (!hasSearch) base += '&recent=1';
-                base += sort;
+                base += personal + sort;
             }
 
             base += '&limit=' + NOTES_PAGE_SIZE + '&offset=' + (offset || 0);
 
             // Append filter params
-            if (hasSearch) {
-                base += '&search=' + encodeURIComponent(this.filters.search.trim());
+            if (search) {
+                base += '&q=' + encodeURIComponent(search);
             }
             if (this.filters.favorites && this.activeView !== 'favorites') {
-                base += '&favorites=1';
+                base += '&favorite=true';
             }
-            if (this.filters.tags.length > 0) {
-                let filterTags = this.filters.tags;
-                if (this.activeView === 'tag' && this.activeId) {
-                    filterTags = filterTags.filter(function(t) { return t !== this.activeId; }.bind(this));
-                }
-                if (filterTags.length > 0) {
-                    base += (base.indexOf('&tags=') === -1 ? '&tags=' : ',') + filterTags.join(',');
-                }
+            let tags = this.filters.tags;
+            if (this.activeView === 'tag' && this.activeId) {
+                const viewTag = this.activeId;
+                tags = [viewTag].concat(tags.filter(function(t) { return t !== viewTag; }));
+            }
+            if (tags.length > 0) {
+                base += '&tag=' + tags.join(',');
             }
 
             return base;
@@ -1526,19 +1523,14 @@ window.notesApp = function notesApp(config) {
         },
 
         async _createMdFile(name, parentUuid) {
-            const formData = new FormData();
-            formData.append('name', name);
-            formData.append('node_type', 'file');
-            formData.append('mime_type', 'text/markdown');
-            formData.append('content', new Blob([''], { type: 'text/markdown' }), name);
-            if (parentUuid) {
-                formData.append('parent', parentUuid);
-            }
+            // No bytes: a file created without any is an empty one.
+            const body = { name: name, node_type: 'file', mime_type: 'text/markdown' };
+            if (parentUuid) body.parent = parentUuid;
 
             const resp = await fetch('/api/v1/files', {
                 method: 'POST',
-                headers: { 'X-CSRFToken': getCSRFToken() },
-                body: formData,
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
+                body: JSON.stringify(body),
             });
 
             if (resp.ok) {

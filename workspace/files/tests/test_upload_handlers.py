@@ -68,7 +68,7 @@ class SpooledUploadApiTests(APITestCase):
         payload = {
             "name": "big.bin",
             "node_type": "file",
-            "content": SimpleUploadedFile("big.bin", data),
+            "file": SimpleUploadedFile("big.bin", data),
             **extra,
         }
         return self.client.post("/api/v1/files", payload, format="multipart")

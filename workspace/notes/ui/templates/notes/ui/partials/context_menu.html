@@ -3,7 +3,7 @@ Rows of the notes sidebar context menu. The panel around them is
 `ui/partials/context_menu_panel.html`, included from notes.html.
 
 One `<ul>` per node type - folders and notes each get their own set.
-Their actions come from `POST /api/v1/files/actions`, so both lists are
+Their actions come from `POST /api/v1/files/available-actions`, so both lists are
 rendered from whatever the registry returns; only the rows the registry
 knows nothing about (sidebar visibility, "Open in Files") are written out
 here. Tags have no context menu: the tag manager dialog holds their actions.

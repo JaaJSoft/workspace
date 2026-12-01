@@ -52,7 +52,7 @@ class ChatAttachmentViewerTests(PlaywrightTestCase):
         self.page.on(
             "request",
             lambda r: (
-                "/api/v1/files/actions" in r.url
+                "/api/v1/files/available-actions" in r.url
                 and self.registry_requests.append(r.url)
             ),
         )

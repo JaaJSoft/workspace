@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const { test } = require('node:test');
 const { loadScript } = require('../../../common/tests/js/loader');
 
-// POST /api/v1/files/actions answers a catalogue of distinct actions and,
+// POST /api/v1/files/available-actions answers a catalogue of distinct actions and,
 // per file, the keys that apply. Every consumer wants { uuid: [action] },
 // so the expansion lives in one place.
 function load(fetchImpl) {
@@ -53,7 +53,7 @@ test('fetchActions posts the uuids and hands back the expanded map', async () =>
     return { ok: true, json: async () => PAYLOAD };
   });
   const result = await ctx.fileActions.fetchActions(['plain', 'starred']);
-  assert.equal(calls[0].url, '/api/v1/files/actions');
+  assert.equal(calls[0].url, '/api/v1/files/available-actions');
   assert.equal(calls[0].options.method, 'POST');
   assert.deepStrictEqual({ ...JSON.parse(calls[0].options.body) }, { uuids: ['plain', 'starred'] });
   assert.equal(calls[0].options.headers['X-CSRFToken'], 'token');

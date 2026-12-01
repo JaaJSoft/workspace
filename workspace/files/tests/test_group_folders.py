@@ -491,7 +491,7 @@ class GroupFolderSerializerTests(APITestCase):
             },
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(resp.data["group"], self.group.id)
+        self.assertEqual(resp.data["group"], {"id": self.group.id, "name": "Marketing"})
 
     def test_a_non_numeric_group_is_a_400(self):
         self.client.force_authenticate(user=self.alice)
@@ -518,7 +518,7 @@ class GroupFolderSerializerTests(APITestCase):
             },
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(resp.data["group"], self.group.id)
+        self.assertEqual(resp.data["group"], {"id": self.group.id, "name": "Marketing"})
 
     def test_group_field_in_response(self):
         self.client.force_authenticate(user=self.alice)
@@ -530,7 +530,7 @@ class GroupFolderSerializerTests(APITestCase):
         )
         resp = self.client.get(f"/api/v1/files/{root.uuid}")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["group"], self.group.id)
+        self.assertEqual(resp.data["group"], {"id": self.group.id, "name": "Marketing"})
 
 
 class GroupFolderViewSetTests(APITestCase):
@@ -588,18 +588,28 @@ class GroupFolderViewSetTests(APITestCase):
         resp = self.client.get(f"/api/v1/files/{self.group_root.uuid}")
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
 
-    def test_create_group_root_non_member_denied(self):
+    def test_a_group_the_caller_is_not_in_answers_like_an_unknown_one(self):
         self.client.force_authenticate(user=self.outsider)
         group2 = Group.objects.create(name="Secret")
-        resp = self.client.post(
-            "/api/v1/files",
-            {
-                "name": "Hacked",
-                "node_type": "folder",
-                "group": group2.id,
-            },
-        )
-        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+        gone = Group.objects.create(name="Gone")
+        missing_id = gone.pk
+        gone.delete()
+
+        def answer(group_id):
+            resp = self.client.post(
+                "/api/v1/files",
+                {"name": "Hacked", "node_type": "folder", "group": group_id},
+            )
+            # The refusal quotes the id it was sent, the one thing that may differ.
+            return resp.status_code, resp.content.replace(
+                str(group_id).encode(), b"<id>"
+            )
+
+        hidden = answer(group2.id)
+        self.assertEqual(hidden[0], status.HTTP_400_BAD_REQUEST)
+        self.assertIn(b'"group"', hidden[1])
+        self.assertEqual(hidden, answer(missing_id))
+        self.assertFalse(File.objects.filter(name="Hacked").exists())
 
     def test_bob_can_delete_group_file(self):
         child = File.objects.create(
@@ -630,8 +640,8 @@ class GroupFolderViewSetTests(APITestCase):
 
 
 class GroupsQueryTests(APITestCase):
-    """``GET /api/v1/files?groups=1`` lists the root folder of each
-    group the user belongs to - and only those."""
+    """``GET /api/v1/files?parent=none&scope=groups`` lists the root folder
+    of each group the user belongs to - and only those."""
 
     def setUp(self):
         self.alice = User.objects.create_user(username="alice", password="pass")
@@ -666,23 +676,23 @@ class GroupsQueryTests(APITestCase):
 
     def test_lists_only_root_folders_of_own_groups(self):
         self.client.force_authenticate(user=self.alice)
-        resp = self.client.get("/api/v1/files?groups=1")
+        resp = self.client.get("/api/v1/files?parent=none&scope=groups")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(
             [f["uuid"] for f in resp.data], [str(self.marketing_root.uuid)]
         )
-        self.assertEqual(resp.data[0]["group"], self.marketing.id)
+        self.assertEqual(resp.data[0]["group"]["id"], self.marketing.id)
 
-    def test_false_value_keeps_the_personal_root_listing(self):
+    def test_the_personal_roots_leave_the_group_folders_out(self):
         self.client.force_authenticate(user=self.alice)
-        resp = self.client.get("/api/v1/files?groups=false")
+        resp = self.client.get("/api/v1/files?parent=none&scope=mine")
         self.assertEqual([f["name"] for f in resp.data], ["Personal"])
 
     def test_deleted_root_is_omitted(self):
         self.marketing_root.deleted_at = timezone.now()
         self.marketing_root.save(update_fields=["deleted_at"])
         self.client.force_authenticate(user=self.alice)
-        resp = self.client.get("/api/v1/files?groups=1")
+        resp = self.client.get("/api/v1/files?parent=none&scope=groups")
         self.assertEqual(resp.data, [])
 
 

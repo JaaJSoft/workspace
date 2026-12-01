@@ -298,29 +298,6 @@ def _write_content_row(file_obj, acting_user, expected_hash, fields):
     raise locking.LockConflict(None)
 
 
-def clear_content(file_obj, *, acting_user=None, expected_hash=None):
-    """Empty a file's content row, or refuse.
-
-    A PATCH sending ``content: null`` destroys content as surely as one
-    sending bytes, so it is decided by the same conditional statement -
-    the lock predicate, plus the caller's expectation when there is one.
-
-    The blob is left where it is, as the plain ``save()`` this replaced
-    also did: the row stops pointing at it and the storage sweep collects
-    it, which is what keeps a refused write from touching storage at all.
-    """
-    fields = _content_fields(
-        content="",
-        content_hash="",
-        size=None,
-        processing_status=File.ProcessingStatus.READY,
-    )
-    _write_content_row(file_obj, acting_user, expected_hash, fields)
-    for field, value in fields.items():
-        setattr(file_obj, field, value)
-    return file_obj
-
-
 def replace_content_from(target, source, *, acting_user=None, expected_hash=None):
     """Give *target* the bytes of *source*, streamed into a fresh blob.
 

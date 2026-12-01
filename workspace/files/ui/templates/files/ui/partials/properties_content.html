@@ -335,9 +335,9 @@ Context:
       <!-- Comments -->
       <div class="divider my-0 text-xs text-base-content/40">{% translate "Comments" %}</div>
 
-      {% url 'file-comments' uuid=file.uuid as comments_url %}
+      {% url 'file-comments' file_uuid=file.uuid as comments_url %}
       {% url 'file-mentionable-users' uuid=file.uuid as mentions_url %}
-      {% include "ui/partials/comments.html" with list_url=comments_url item_url=comments_url mentions_url=mentions_url current_user_id=request.user.id can_comment=True %}
+      {% include "ui/partials/comments.html" with list_url=comments_url item_url="/api/v1/files/comments" mentions_url=mentions_url current_user_id=request.user.id can_comment=True %}
     {% endif %}
 
     {% comment %}

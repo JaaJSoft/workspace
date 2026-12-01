@@ -83,12 +83,14 @@ function withOperations(ctx, failed = []) {
   return asked;
 }
 
-// Records each favorite request; refuses the uuids in *refused*.
+// Records each favorite request; refuses the uuids in *refused*. A selection
+// is starred whole or not at all: one refused uuid rejects.
 function favoriteActions(requests, refused = []) {
   return {
     async setFavorite(uuids, favorite) {
       requests.push([Array.from(uuids), favorite]);
-      return Array.from(uuids).filter((uuid) => !refused.includes(uuid));
+      if (Array.from(uuids).some((uuid) => refused.includes(uuid))) throw new Error('This item cannot be marked.');
+      return Array.from(uuids);
     },
   };
 }
@@ -445,6 +447,59 @@ test('favoriting flips the tile star once the server agrees', async () => {
   await app.toggleFavorite('u1', true);
   assert.equal(shown.dataset.favorite, '0');
   assert.deepEqual(requests, [[['u1'], true], [['u1'], false]]);
+});
+
+test('marking a photo sensitive goes through the files helper, then blurs its tile', async () => {
+  const requests = [];
+  const shown = tile();
+  const app = load({
+    fileActions: { async setSensitive(uuids, sensitive) { requests.push([Array.from(uuids), sensitive]); return uuids; } },
+    document: { getElementById: () => null, querySelector: () => shown },
+  }).ctx.photosApp();
+
+  assert.equal(await app.markSensitive(['u1'], true), true);
+  assert.notEqual(shown.dataset.sensitive, '0');
+  assert.equal(await app.markSensitive(['u1'], false), true);
+  assert.equal(shown.dataset.sensitive, '0');
+  assert.deepEqual(requests, [[['u1'], true], [['u1'], false]]);
+});
+
+test('a long selection refused part way blurs only the photos the server took', async () => {
+  // Every tile blurred, the page would show as marked what the server left.
+  const tiles = { u1: tile(), u2: tile() };
+  tiles.u1.dataset.sensitive = '0';
+  tiles.u2.dataset.sensitive = '0';
+  const errors = [];
+  const app = load({
+    fileActions: {
+      async setSensitive() { throw Object.assign(new Error('No.'), { done: ['u1'] }); },
+    },
+    AppAlert: { error: (m) => errors.push(m) },
+    document: {
+      getElementById: () => null,
+      querySelector: (selector) => (selector.includes('u1') ? tiles.u1 : tiles.u2),
+    },
+  }).ctx.photosApp();
+
+  assert.equal(await app.markSensitive(['u1', 'u2'], true), false);
+  assert.notEqual(tiles.u1.dataset.sensitive, '0');
+  assert.equal(tiles.u2.dataset.sensitive, '0');
+  assert.equal(errors.length, 1);
+});
+
+test('a sensitive mark the server refuses leaves the tile alone and says so', async () => {
+  const errors = [];
+  const shown = tile();
+  shown.dataset.sensitive = '0';
+  const app = load({
+    fileActions: { async setSensitive() { throw new Error('One or more files cannot be marked sensitive.'); } },
+    AppAlert: { error: (m) => errors.push(m) },
+    document: { getElementById: () => null, querySelector: () => shown },
+  }).ctx.photosApp();
+
+  assert.equal(await app.markSensitive(['u1'], true), false);
+  assert.equal(shown.dataset.sensitive, '0');
+  assert.deepEqual(errors, ['Failed to update the photos']);
 });
 
 test('a refused favorite leaves the star alone', async () => {
@@ -1318,13 +1373,37 @@ test('a single selected tile keeps its own menu', () => {
   assert.equal(app.ctxMenu.open, true);
 });
 
+test('a refused selection flips no star and says so', async () => {
+  const page = grid(['a', 'b']);
+  const alerts = [];
+  const app = load({
+    document: page.document,
+    fileActions: favoriteActions([], ['b']),
+    AppAlert: { error: (m) => alerts.push(['error', m]) },
+  }).ctx.photosApp();
+  app.selectAll();
+  app.selectionActions = [{ ...FAVORITE(false), add: true }];
+
+  await app.favoriteSelection();
+
+  assert.equal(page.tiles.a.dataset.favorite, '0');
+  assert.deepEqual(alerts, [['error', 'Failed to update favorites']]);
+  assert.equal(app.selectionBusy, false);
+});
+
 test('favoriting the selection flips the stars it could and reports the rest', async () => {
   const page = grid(['a', 'b', 'c']);
   const requests = [];
   const alerts = [];
   const app = load({
     document: page.document,
-    fileActions: favoriteActions(requests, ['b']),
+    // What a long selection resolves to when one of its slices is refused.
+    fileActions: {
+      async setFavorite(uuids, favorite) {
+        requests.push([Array.from(uuids), favorite]);
+        return ['a', 'c'];
+      },
+    },
     AppAlert: { success: (m) => alerts.push(['success', m]), warning: (m) => alerts.push(['warning', m]) },
   }).ctx.photosApp();
   app.selectAll();

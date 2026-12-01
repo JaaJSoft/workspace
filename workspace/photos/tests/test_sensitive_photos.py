@@ -1,3 +1,4 @@
+import uuid
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -450,21 +451,64 @@ class SensitiveFilesApiTests(TestCase):
         self.photo = make_photo(self.alice, "a.jpg", _at(2024, 7, 14))
         self.client.force_login(self.alice)
 
-    def _post(self, data):
+    def _post(self, body):
         return self.client.post(
-            "/api/v1/files/sensitive", data, content_type="application/json"
+            "/api/v1/files/batch", body, content_type="application/json"
+        )
+
+    def _mark(self, files, sensitive):
+        return self._post(
+            {
+                "action": "edit",
+                "uuids": [
+                    str(getattr(file_obj, "uuid", file_obj)) for file_obj in files
+                ],
+                "data": {"is_sensitive": sensitive},
+            }
         )
 
     def test_the_owner_marks_and_unmarks_a_photo(self):
-        response = self._post({"uuids": [str(self.photo.uuid)], "sensitive": True})
+        response = self._mark([self.photo], True)
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"marked": 1, "sensitive": True})
+        (marked,) = response.json()
+        self.assertEqual(marked["uuid"], str(self.photo.uuid))
+        self.assertIs(marked["is_sensitive"], True)
         self.assertEqual(_item(self.photo).sensitive_level, MAX_LEVEL)
 
-        self._post({"uuids": [str(self.photo.uuid)], "sensitive": False})
+        (unmarked,) = self._mark([self.photo], False).json()
+
+        self.assertIs(unmarked["is_sensitive"], False)
+        self.assertEqual(_item(self.photo).sensitive_level, 0)
+
+    def test_one_photo_is_marked_at_its_own_address(self):
+        url = f"/api/v1/files/{self.photo.uuid}"
+
+        response = self.client.patch(
+            url, {"is_sensitive": True}, content_type="application/json"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIs(response.json()["is_sensitive"], True)
+        self.assertIs(self.client.get(url).json()["is_sensitive"], True)
+        self.assertEqual(_item(self.photo).sensitive_level, MAX_LEVEL)
+
+        self.client.patch(url, {"is_sensitive": False}, content_type="application/json")
 
         self.assertEqual(_item(self.photo).sensitive_level, 0)
+
+    def test_a_rename_leaves_the_mark_alone(self):
+        mark_sensitive([self.photo.pk], True)
+
+        response = self.client.patch(
+            f"/api/v1/files/{self.photo.uuid}",
+            {"name": "renamed.jpg"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIs(response.json()["is_sensitive"], True)
+        self.assertEqual(_item(self.photo).sensitive_level, MAX_LEVEL)
 
     def test_a_group_member_marks_a_group_photo(self):
         group = Group.objects.create(name="Family")
@@ -473,7 +517,7 @@ class SensitiveFilesApiTests(TestCase):
         photo = make_photo(self.alice, "g.jpg", _at(2024, 7, 14), parent=folder)
         self.client.force_login(self.bob)
 
-        response = self._post({"uuids": [str(photo.uuid)], "sensitive": True})
+        response = self._mark([photo], True)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_item(photo).sensitive_level, MAX_LEVEL)
@@ -487,11 +531,15 @@ class SensitiveFilesApiTests(TestCase):
             acting_user=self.bob,
         )
 
-        response = self._post(
-            {"uuids": [str(self.photo.uuid), str(bobs.uuid)], "sensitive": True}
+        response = self._mark([self.photo, bobs], True)
+        alone = self.client.patch(
+            f"/api/v1/files/{bobs.uuid}",
+            {"is_sensitive": True},
+            content_type="application/json",
         )
 
         self.assertEqual(response.status_code, 403)
+        self.assertEqual(alone.status_code, 403)
         self.assertEqual(_item(self.photo).sensitive_level, 0)
         self.assertEqual(_item(bobs).sensitive_level, 0)
 
@@ -500,34 +548,47 @@ class SensitiveFilesApiTests(TestCase):
             owner=self.alice, name="n.md", content=ContentFile(b"# hi", name="n.md")
         )
 
-        response = self._post({"uuids": [str(note.uuid)], "sensitive": True})
+        response = self._mark([self.photo, note], True)
 
         self.assertEqual(response.status_code, 403)
+        self.assertEqual(_item(self.photo).sensitive_level, 0)
 
-    def test_someone_elses_photo_is_not_found(self):
+    def test_someone_elses_photo_is_refused_like_an_unknown_one(self):
         bobs = make_photo(self.bob, "b.jpg", _at(2024, 7, 14))
 
-        response = self._post({"uuids": [str(bobs.uuid)], "sensitive": True})
+        def answer(file_uuid):
+            response = self._mark([self.photo, file_uuid], True)
+            # The refusal quotes the uuid it was sent, the one thing that may differ.
+            return response.status_code, response.content.replace(
+                str(file_uuid).encode(), b"<uuid>"
+            )
 
-        self.assertEqual(response.status_code, 404)
+        hidden = answer(bobs.uuid)
+
+        self.assertEqual(hidden[0], 400)
+        self.assertEqual(hidden, answer(uuid.uuid4()))
         self.assertEqual(_item(bobs).sensitive_level, 0)
+        self.assertEqual(_item(self.photo).sensitive_level, 0)
 
     def test_a_malformed_body_is_refused(self):
+        one = [str(self.photo.uuid)]
         for body in (
-            {"uuids": [str(self.photo.uuid)]},
-            {"uuids": [str(self.photo.uuid)], "sensitive": "yes"},
-            {"uuids": ["nope"], "sensitive": True},
-            {"uuids": [], "sensitive": True},
-            [str(self.photo.uuid)],
+            {"action": "edit", "uuids": one},
+            {"action": "edit", "uuids": one, "data": {}},
+            {"action": "edit", "uuids": one, "data": {"is_sensitive": "maybe"}},
+            {"action": "edit", "uuids": ["nope"], "data": {"is_sensitive": True}},
+            {"action": "edit", "uuids": [], "data": {"is_sensitive": True}},
+            one,
         ):
             with self.subTest(body=body):
                 self.assertEqual(self._post(body).status_code, 400)
+        self.assertEqual(_item(self.photo).sensitive_level, 0)
 
     def test_the_actions_endpoint_offers_the_toggle_with_its_state(self):
         mark_sensitive([self.photo.pk], True)
 
         response = self.client.post(
-            "/api/v1/files/actions",
+            "/api/v1/files/available-actions",
             {"uuids": [str(self.photo.uuid)]},
             content_type="application/json",
         ).json()

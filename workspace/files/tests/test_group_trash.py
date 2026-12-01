@@ -79,12 +79,11 @@ class GroupTrashTests(APITestCase):
 
     def test_the_trash_lists_the_groups_trashed_nodes(self):
         api = self.client.get("/api/v1/files/trash")
-        trashed = self.client.get("/api/v1/files?trashed=1")
         self.client.force_login(self.alice)
         ui = self.client.get("/files/trash")
 
         self.assertEqual([n["name"] for n in api.json()], ["loose.txt"])
-        self.assertEqual([n["name"] for n in trashed.json()], ["loose.txt"])
+        self.assertEqual(api.json()[0]["permission"], "edit")
         self.assertEqual([n.name for n in ui.context["nodes"]], ["loose.txt"])
 
     def test_emptying_the_trash_leaves_other_members_nodes(self):
@@ -104,7 +103,9 @@ class GroupTrashTests(APITestCase):
 
     def test_the_action_registry_offers_restore_and_purge(self):
         response = self.client.post(
-            "/api/v1/files/actions", {"uuids": [str(self.loose.uuid)]}, format="json"
+            "/api/v1/files/available-actions",
+            {"uuids": [str(self.loose.uuid)]},
+            format="json",
         )
 
         self.assertEqual(response.status_code, 200, response.content)
@@ -131,7 +132,8 @@ class GroupTrashTests(APITestCase):
         self.assertEqual(content.status_code, 200)
         self.assertEqual(b"".join(content.streaming_content), b"loose")
         # Past the access check: a text file simply has no thumbnail.
-        self.assertEqual(thumbnail.json(), {"detail": "No thumbnail."})
+        self.assertEqual(thumbnail.status_code, 404)
+        self.assertEqual(thumbnail.json(), {"detail": "This file has no thumbnail."})
 
     def test_trash_rights_stop_at_the_trash(self):
         trash.soft_delete(self.folder, acting_user=self.bob)
@@ -145,23 +147,34 @@ class GroupTrashTests(APITestCase):
         self.client.force_authenticate(user)
         self.client.force_login(user)
 
-        restore = self.client.post(f"/api/v1/files/{self.loose.uuid}/restore")
-        purge = self.client.delete(f"/api/v1/files/{self.loose.uuid}/purge")
+        restore = run_operation(self.client, "restore", [self.loose])
+        purge = run_operation(self.client, "purge", [self.loose])
         listed = self.client.get("/api/v1/files/trash")
         ui = self.client.get("/files/trash")
         actions = self.client.post(
-            "/api/v1/files/actions", {"uuids": [str(self.loose.uuid)]}, format="json"
+            "/api/v1/files/available-actions",
+            {"uuids": [str(self.loose.uuid)]},
+            format="json",
         )
         preview = self.client.get(
             f"/files/view/{self.loose.uuid}", HTTP_X_ALPINE_REQUEST="true"
         )
+        content = self.client.get(f"/api/v1/files/{self.loose.uuid}/content")
+        thumbnail = self.client.get(f"/api/v1/files/{self.loose.uuid}/thumbnail")
 
-        self.assertEqual(restore.status_code, 404)
-        self.assertEqual(purge.status_code, 404)
+        # Out of reach reads as not there, and gives no name away.
+        self.assertEqual(outcome_of(restore), ({"failed": 1}, [("", "not_found")]))
+        self.assertEqual(outcome_of(purge), ({"failed": 1}, [("", "not_found")]))
         self.assertEqual(listed.json(), [])
         self.assertEqual(list(ui.context["nodes"]), [])
-        self.assertEqual(actions.status_code, 404)
+        self.assertEqual(actions.json()["files"], {str(self.loose.uuid): []})
         self.assertEqual(preview.status_code, 404)
+        self.assertEqual(content.status_code, 404)
+        self.assertEqual(
+            (content.status_code, content.content),
+            (thumbnail.status_code, thumbnail.content),
+        )
+        self.assertTrue(File.objects.filter(pk=self.loose.pk).exists())
         self.assertFalse(self._live(self.loose))
 
     def test_a_former_member_gets_none_of_it(self):

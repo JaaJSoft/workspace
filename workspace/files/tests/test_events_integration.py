@@ -53,7 +53,7 @@ class FileEventCreateTests(APITestCase):
             {
                 "name": "note.txt",
                 "node_type": "file",
-                "content": ContentFile(b"hello", name="note.txt"),
+                "file": ContentFile(b"hello", name="note.txt"),
             },
             format="multipart",
         )
@@ -66,7 +66,7 @@ class FileEventCreateTests(APITestCase):
 
 
 class FileEventUpdateTests(APITestCase):
-    """PATCH /api/v1/files/<uuid> writes RENAMED / MOVED / CONTENT_REPLACED."""
+    """A rename, a move and a content write each leave their event."""
 
     def setUp(self):
         self.user = User.objects.create_user(
@@ -81,8 +81,8 @@ class FileEventUpdateTests(APITestCase):
             node_type=File.NodeType.FILE,
             mime_type="text/plain",
         )
-        # Setup created an initial event via the model? No - direct ORM
-        # create bypasses the viewset, so the event log starts empty here.
+        # A direct ORM create bypasses the services, so the event log starts
+        # empty here.
         FileEvent.objects.all().delete()
 
     def test_rename_emits_renamed_event_with_old_and_new(self):
@@ -122,14 +122,10 @@ class FileEventUpdateTests(APITestCase):
         self.assertEqual(ev.metadata["new_parent_id"], str(target_folder.uuid))
 
     def test_content_replace_emits_content_replaced_event(self):
-        new_content = ContentFile(b"updated", name="doc.txt")
-
-        response = self.client.patch(
-            f"/api/v1/files/{self.file.uuid}",
-            {
-                "content": new_content,
-            },
-            format="multipart",
+        response = self.client.put(
+            f"/api/v1/files/{self.file.uuid}/content",
+            data=b"updated",
+            content_type="text/plain",
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -218,9 +214,9 @@ class FileEventShareTests(APITestCase):
 
     def test_share_post_emits_shared_event(self):
         response = self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
+            f"/api/v1/files/{self.file.uuid}/shares",
             {
-                "shared_with": self.recipient.pk,
+                "user": self.recipient.pk,
                 "permission": "ro",
             },
             format="json",
@@ -237,23 +233,20 @@ class FileEventShareTests(APITestCase):
 
     def test_share_permission_change_emits_permission_changed_event(self):
         # First share read-only
-        self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
+        share = self.client.post(
+            f"/api/v1/files/{self.file.uuid}/shares",
             {
-                "shared_with": self.recipient.pk,
+                "user": self.recipient.pk,
                 "permission": "ro",
             },
             format="json",
-        )
+        ).json()
         FileEvent.objects.all().delete()
 
         # Then upgrade to rw
-        response = self.client.post(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {
-                "shared_with": self.recipient.pk,
-                "permission": "rw",
-            },
+        response = self.client.patch(
+            f"/api/v1/files/shares/{share['uuid']}",
+            {"permission": "rw"},
             format="json",
         )
 
@@ -266,21 +259,15 @@ class FileEventShareTests(APITestCase):
         self.assertEqual(ev.metadata["new_permission"], "rw")
 
     def test_share_delete_emits_unshared_event(self):
-        FileShare.objects.create(
+        share = FileShare.objects.create(
             file=self.file,
             shared_by=self.owner,
             shared_with=self.recipient,
         )
 
-        response = self.client.delete(
-            f"/api/v1/files/{self.file.uuid}/share",
-            {
-                "shared_with": self.recipient.pk,
-            },
-            format="json",
-        )
+        response = self.client.delete(f"/api/v1/files/shares/{share.uuid}")
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
         events = list(FileEvent.objects.filter(file=self.file))
         self.assertEqual(len(events), 1)
         ev = events[0]
@@ -330,9 +317,7 @@ class FileEventShareLinkTests(APITestCase):
         )
         FileEvent.objects.all().delete()
 
-        response = self.client.delete(
-            f"/api/v1/files/{self.file.uuid}/share-links/{link.uuid}",
-        )
+        response = self.client.delete(f"/api/v1/files/share-links/{link.uuid}")
 
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
         events = list(FileEvent.objects.filter(file=self.file))

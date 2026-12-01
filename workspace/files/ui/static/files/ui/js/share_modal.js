@@ -50,9 +50,11 @@ window.shareModal = function shareModal() {
     fileUuid: null,
     fileName: '',
     nodeType: 'file',
-    shares: [],        // existing shares from server, each { type, id, ... }
+    // Existing shares, each { uuid, type, target, permission }: `type` is
+    // 'user', 'group' or 'project', `target` what the server says of it.
+    shares: [],
     groups: [],        // every group, for the group picker
-    pendingAdds: [],   // targets to add (staged), each { type, id, ..., permission }
+    pendingAdds: [],   // targets to add (staged), each { type, target, permission }
     pendingRemovals: new Set(), // entry keys to remove (staged)
     pendingPermissionChanges: new Map(), // entry key -> newPermission for existing shares
     loading: false,
@@ -80,16 +82,28 @@ window.shareModal = function shareModal() {
     qrLinkUuid: null,
     qrFailed: false,
 
+    // A user and a group are named by an id, a project by its uuid.
+    targetId(entry) {
+      return entry.type === 'project' ? entry.target.uuid : entry.target.id;
+    },
+
     // A share is addressed to a user or a group, and the two id spaces
     // overlap, so every entry is keyed by both.
-    entryKey(type, id) {
-      return type + ':' + id;
+    entryKey(entry) {
+      return entry.type + ':' + this.targetId(entry);
+    },
+
+    // The entry of a share as the server answers it: its one target that
+    // is not null says who it is with.
+    shareEntry(share) {
+      const type = ['user', 'group', 'project'].find(name => share[name]);
+      return { uuid: share.uuid, type, target: share[type], permission: share.permission };
     },
 
     get displayList() {
       const permChanges = this.pendingPermissionChanges;
       const existing = this.shares.map(s => {
-        const key = this.entryKey(s.type, s.id);
+        const key = this.entryKey(s);
         return {
           ...s,
           key,
@@ -100,7 +114,7 @@ window.shareModal = function shareModal() {
       });
       const added = this.pendingAdds.map(t => ({
         ...t,
-        key: this.entryKey(t.type, t.id),
+        key: this.entryKey(t),
         permission: t.permission || 'ro',
         _pending: true,
         _removed: false,
@@ -131,10 +145,10 @@ window.shareModal = function shareModal() {
       });
 
       window.addEventListener('share-user-selected', (e) => {
-        this.stageAdd({ type: 'user', ...e.detail.user });
+        this.stageAdd({ type: 'user', target: e.detail.user });
       });
       window.addEventListener('share-group-selected', (e) => {
-        this.stageAdd({ type: 'group', ...e.detail.group });
+        this.stageAdd({ type: 'group', target: e.detail.group });
       });
     },
 
@@ -146,7 +160,7 @@ window.shareModal = function shareModal() {
           credentials: 'same-origin',
         });
         if (resp.ok) {
-          this.shares = await resp.json();
+          this.shares = (await resp.json()).map(share => this.shareEntry(share));
         }
       } catch (e) {
         this.shares = [];
@@ -169,16 +183,16 @@ window.shareModal = function shareModal() {
       const taken = new Set(
         this.displayList
           .filter(entry => entry.type === 'group' && !entry._removed)
-          .map(entry => String(entry.id))
+          .map(entry => String(entry.target.id))
       );
       return this.groups.filter(g => !taken.has(String(g.id)));
     },
 
-    stageAdd(target) {
-      if (!target || !target.type) return;
-      const key = this.entryKey(target.type, target.id);
+    stageAdd(entry) {
+      if (!entry || !entry.type || !entry.target) return;
+      const key = this.entryKey(entry);
       // Already in existing shares?
-      if (this.shares.some(s => this.entryKey(s.type, s.id) === key)) {
+      if (this.shares.some(s => this.entryKey(s) === key)) {
         // If it was marked for removal, undo that
         if (this.pendingRemovals.has(key)) {
           this.pendingRemovals.delete(key);
@@ -187,15 +201,15 @@ window.shareModal = function shareModal() {
         return;
       }
       // Already in pending adds?
-      if (this.pendingAdds.some(t => this.entryKey(t.type, t.id) === key)) return;
-      this.pendingAdds = [...this.pendingAdds, { ...target, permission: 'ro' }];
+      if (this.pendingAdds.some(t => this.entryKey(t) === key)) return;
+      this.pendingAdds = [...this.pendingAdds, { ...entry, permission: 'ro' }];
     },
 
     stageRemove(key) {
       // If it's a pending add, just remove from the list
-      const idx = this.pendingAdds.findIndex(t => this.entryKey(t.type, t.id) === key);
+      const idx = this.pendingAdds.findIndex(t => this.entryKey(t) === key);
       if (idx !== -1) {
-        this.pendingAdds = this.pendingAdds.filter(t => this.entryKey(t.type, t.id) !== key);
+        this.pendingAdds = this.pendingAdds.filter(t => this.entryKey(t) !== key);
         return;
       }
       // Otherwise mark existing share for removal
@@ -212,12 +226,12 @@ window.shareModal = function shareModal() {
       if (isPending) {
         // Update permission on pending add
         this.pendingAdds = this.pendingAdds.map(t =>
-          this.entryKey(t.type, t.id) === key ? { ...t, permission } : t
+          this.entryKey(t) === key ? { ...t, permission } : t
         );
         return;
       }
       // For existing shares, check if it differs from original
-      const original = this.shares.find(s => this.entryKey(s.type, s.id) === key);
+      const original = this._shareAt(key);
       if (original && original.permission === permission) {
         this.pendingPermissionChanges.delete(key);
       } else {
@@ -226,28 +240,20 @@ window.shareModal = function shareModal() {
       this.pendingPermissionChanges = new Map(this.pendingPermissionChanges);
     },
 
-    // The request body naming a share target: { shared_with }, { group } or
-    // { project }.
-    targetBody(type, id) {
-      if (type === 'group') return { group: id };
-      if (type === 'project') return { project: id };
-      return { shared_with: id };
+    // The existing share behind an entry key.
+    _shareAt(key) {
+      return this.shares.find(s => this.entryKey(s) === key);
     },
 
     // Display name and kind label of an entry, whatever its target type.
     entryName(entry) {
-      return entry.type === 'user' ? entry.username : entry.name;
+      return entry.type === 'user' ? entry.target.username : entry.target.name;
     },
 
     entrySubtitle(entry) {
       if (entry.type === 'project') return gettext('Project');
       if (entry.type === 'group') return gettext('Group');
-      return ((entry.first_name || '') + ' ' + (entry.last_name || '')).trim();
-    },
-
-    splitKey(key) {
-      const sep = key.indexOf(':');
-      return { type: key.slice(0, sep), id: key.slice(sep + 1) };
+      return ((entry.target.first_name || '') + ' ' + (entry.target.last_name || '')).trim();
     },
 
     async save() {
@@ -259,40 +265,27 @@ window.shareModal = function shareModal() {
         'X-CSRFToken': csrfToken,
       };
       let errors = 0;
-
-      // Process additions
-      for (const target of this.pendingAdds) {
+      const send = async (url, options) => {
         try {
-          const resp = await fetch(`/api/v1/files/${this.fileUuid}/share`, {
-            method: 'POST', headers,
-            body: JSON.stringify({ ...this.targetBody(target.type, target.id), permission: target.permission || 'ro' }),
-          });
+          const resp = await fetch(url, { headers, ...options });
           if (!resp.ok) errors++;
         } catch (e) { errors++; }
+      };
+      const shareUrl = (share) => `/api/v1/files/shares/${share.uuid}`;
+
+      for (const entry of this.pendingAdds) {
+        await send(`/api/v1/files/${this.fileUuid}/shares`, {
+          method: 'POST',
+          body: JSON.stringify({ [entry.type]: this.targetId(entry), permission: entry.permission || 'ro' }),
+        });
       }
 
-      // Process permission changes for existing shares
       for (const [key, permission] of this.pendingPermissionChanges) {
-        const { type, id } = this.splitKey(key);
-        try {
-          const resp = await fetch(`/api/v1/files/${this.fileUuid}/share`, {
-            method: 'POST', headers,
-            body: JSON.stringify({ ...this.targetBody(type, id), permission }),
-          });
-          if (!resp.ok) errors++;
-        } catch (e) { errors++; }
+        await send(shareUrl(this._shareAt(key)), { method: 'PATCH', body: JSON.stringify({ permission }) });
       }
 
-      // Process removals
       for (const key of this.pendingRemovals) {
-        const { type, id } = this.splitKey(key);
-        try {
-          const resp = await fetch(`/api/v1/files/${this.fileUuid}/share`, {
-            method: 'DELETE', headers,
-            body: JSON.stringify(this.targetBody(type, id)),
-          });
-          if (!resp.ok) errors++;
-        } catch (e) { errors++; }
+        await send(shareUrl(this._shareAt(key)), { method: 'DELETE' });
       }
 
       this.saving = false;
@@ -458,7 +451,7 @@ window.shareModal = function shareModal() {
       const csrfToken = getCSRFToken();
       this.linkError = '';
       try {
-        const resp = await fetch(`/api/v1/files/${this.fileUuid}/share-links/${linkUuid}`, {
+        const resp = await fetch(`/api/v1/files/share-links/${linkUuid}`, {
           method: 'DELETE',
           headers: { 'X-CSRFToken': csrfToken },
           credentials: 'same-origin',
@@ -486,16 +479,9 @@ window.shareModal = function shareModal() {
       return `${link.qrcode_url}?kind=${kind}`;
     },
 
-    // The server's reason when it gave one: a detail, or the first message
-    // of the first field it refused.
     async _linkFailure(resp, fallback) {
       const data = await resp.json().catch(() => null);
-      if (!data || typeof data !== 'object') return fallback;
-      if (typeof data.detail === 'string') return data.detail;
-      const first = Object.values(data)[0];
-      if (Array.isArray(first) && typeof first[0] === 'string') return first[0];
-      if (typeof first === 'string') return first;
-      return fallback;
+      return window.fileActions.firstErrorMessage(data, fallback);
     },
 
     formatLinkExpiry(expiresAt) {

@@ -216,10 +216,12 @@ class FileAPITests(APITestCase):
             {"name": "Work", "node_type": "folder", "parent": str(parent.uuid)},
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(str(response.data["parent"]), str(parent.uuid))
+        self.assertEqual(
+            response.data["parent"], {"uuid": str(parent.uuid), "name": "Documents"}
+        )
 
     def test_list_only_root_files(self):
-        """Test that listing without parent filter returns only root items."""
+        """``parent=none`` keeps the roots."""
         root = File.objects.create(
             owner=self.user, name="Root", node_type=File.NodeType.FOLDER
         )
@@ -227,7 +229,7 @@ class FileAPITests(APITestCase):
             owner=self.user, name="Child", node_type=File.NodeType.FOLDER, parent=root
         )
 
-        response = self.client.get("/api/v1/files")
+        response = self.client.get("/api/v1/files?parent=none")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]["uuid"], str(root.uuid))
@@ -502,18 +504,35 @@ class FileAPITests(APITestCase):
         self.assertIsNone(root.deleted_at)
 
     def test_delete_of_a_file_out_of_reach_answers_like_a_missing_one(self):
-        other = User.objects.create_user(username="other", password="pw")
         theirs = File.objects.create(
-            owner=other, name="theirs.txt", node_type=File.NodeType.FILE
+            owner=self.other_user, name="theirs.txt", node_type=File.NodeType.FILE
         )
-        FileShare.objects.create(file=theirs, shared_by=other, shared_with=self.user)
 
         hidden = self.client.delete(f"/api/v1/files/{theirs.uuid}")
         absent = self.client.delete(f"/api/v1/files/{uuid.uuid4()}")
 
+        self.assertEqual(hidden.status_code, status.HTTP_404_NOT_FOUND)
         self.assertEqual(
             (hidden.status_code, hidden.content), (absent.status_code, absent.content)
         )
+        theirs.refresh_from_db()
+        self.assertIsNone(theirs.deleted_at)
+
+    def test_delete_of_a_file_shared_with_the_caller_is_refused(self):
+        theirs = File.objects.create(
+            owner=self.other_user, name="theirs.txt", node_type=File.NodeType.FILE
+        )
+        FileShare.objects.create(
+            file=theirs,
+            shared_by=self.other_user,
+            shared_with=self.user,
+            permission=FileShare.Permission.READ_WRITE,
+        )
+
+        response = self.client.delete(f"/api/v1/files/{theirs.uuid}")
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn("detail", response.json())
         theirs.refresh_from_db()
         self.assertIsNone(theirs.deleted_at)
 
@@ -541,14 +560,8 @@ class FileAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_update_content_resets_has_thumbnail(self):
-        """PATCH content must invalidate any cached thumbnail flag.
-
-        Regression: before the FileSerializer was routed through
-        update_content, the API path left has_thumbnail untouched,
-        so an image whose bytes were replaced kept serving the stale thumbnail.
-        """
-        from django.core.files.uploadedfile import SimpleUploadedFile
-
+        """A content write must invalidate any cached thumbnail flag: an
+        image whose bytes were replaced would keep serving the stale one."""
         file = File.objects.create(
             owner=self.user,
             name="photo.png",
@@ -558,22 +571,17 @@ class FileAPITests(APITestCase):
         file.content = ContentFile(b"old", name="photo.png")
         file.save()
 
-        new_content = SimpleUploadedFile(
-            "photo.png", b"new bytes", content_type="image/png"
-        )
-        resp = self.client.patch(
-            f"/api/v1/files/{file.uuid}",
-            {"content": new_content},
-            format="multipart",
+        resp = self.client.put(
+            f"/api/v1/files/{file.uuid}/content",
+            data=b"new bytes",
+            content_type="image/png",
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         file.refresh_from_db()
         self.assertFalse(file.has_thumbnail)
 
     def test_update_content_bumps_updated_at(self):
-        """PATCH content must advance updated_at."""
-        from django.core.files.uploadedfile import SimpleUploadedFile
-
+        """A content write must advance updated_at."""
         file = File.objects.create(
             owner=self.user,
             name="doc.txt",
@@ -583,20 +591,17 @@ class FileAPITests(APITestCase):
         file.save()
         original_updated_at = file.updated_at
 
-        new_content = SimpleUploadedFile("doc.txt", b"new", content_type="text/plain")
-        resp = self.client.patch(
-            f"/api/v1/files/{file.uuid}",
-            {"content": new_content},
-            format="multipart",
+        resp = self.client.put(
+            f"/api/v1/files/{file.uuid}/content",
+            data=b"new",
+            content_type="text/plain",
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         file.refresh_from_db()
         self.assertGreater(file.updated_at, original_updated_at)
 
     def test_update_content_persists_new_size(self):
-        """PATCH content must persist the new byte size on the row."""
-        from django.core.files.uploadedfile import SimpleUploadedFile
-
+        """A content write must persist the new byte size on the row."""
         file = File.objects.create(
             owner=self.user,
             name="doc.txt",
@@ -606,15 +611,10 @@ class FileAPITests(APITestCase):
         file.content = ContentFile(b"old", name="doc.txt")
         file.save()
 
-        new_content = SimpleUploadedFile(
-            "doc.txt",
-            b"much longer content",
+        resp = self.client.put(
+            f"/api/v1/files/{file.uuid}/content",
+            data=b"much longer content",
             content_type="text/plain",
-        )
-        resp = self.client.patch(
-            f"/api/v1/files/{file.uuid}",
-            {"content": new_content},
-            format="multipart",
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         file.refresh_from_db()
@@ -772,8 +772,8 @@ class EdgeCaseTests(APITestCase):
         self.assertIsNone(parent.deleted_at)
 
 
-class ExcludeDescendantsOfFilterTests(APITestCase):
-    """The ?exclude_descendants_of=<uuid> list filter drops a folder's subtree.
+class ExcludeAncestorFilterTests(APITestCase):
+    """The ?exclude_ancestor=<uuid> list filter drops a folder's subtree.
 
     Tree built under a root "Notes" folder:
         Notes/note1.md
@@ -838,16 +838,13 @@ class ExcludeDescendantsOfFilterTests(APITestCase):
         )
 
     def _list(self, extra=""):
-        url = (
-            f"/api/v1/files?type=markdown&parent={self.notes.uuid}&descendants=1"
-            + extra
-        )
+        url = f"/api/v1/files?type=markdown&ancestor={self.notes.uuid}" + extra
         resp = self.client.get(url)
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         return {row["uuid"] for row in resp.data}
 
     def test_excludes_journal_subtree(self):
-        uuids = self._list(f"&exclude_descendants_of={self.journal.uuid}")
+        uuids = self._list(f"&exclude_ancestor={self.journal.uuid}")
         self.assertIn(str(self.note1.uuid), uuids)  # direct child kept
         self.assertIn(str(self.note2.uuid), uuids)  # nested child kept
         self.assertIn(str(self.arch.uuid), uuids)  # sibling-prefix kept
@@ -867,21 +864,20 @@ class ExcludeDescendantsOfFilterTests(APITestCase):
     def test_malformed_param_returns_400(self):
         # A malformed UUID is a client error, not a silent no-op.
         resp = self.client.get(
-            f"/api/v1/files?type=markdown&parent={self.notes.uuid}"
-            "&descendants=1&exclude_descendants_of=nope"
+            f"/api/v1/files?type=markdown&ancestor={self.notes.uuid}"
+            "&exclude_ancestor=nope"
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("exclude_ancestor", resp.json())
 
     def test_unknown_uuid_is_noop(self):
         # Valid UUID that resolves to no file -> nothing excluded.
         ghost = "00000000-0000-0000-0000-000000000000"
-        self.assertIn(
-            str(self.daily.uuid), self._list(f"&exclude_descendants_of={ghost}")
-        )
+        self.assertIn(str(self.daily.uuid), self._list(f"&exclude_ancestor={ghost}"))
 
 
 class RecentFilesOrderingTests(APITestCase):
-    """Pins the recent view contract: most recently updated first, capped."""
+    """The recent listing: most recently updated first, capped by the page."""
 
     def setUp(self):
         self.user = User.objects.create_user(
@@ -908,13 +904,13 @@ class RecentFilesOrderingTests(APITestCase):
             self.files.append(f)
 
     def test_recent_orders_by_updated_at_desc(self):
-        resp = self.client.get("/api/v1/files?recent=1")
+        resp = self.client.get("/api/v1/files?ordering=-updated_at")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         names = [f["name"] for f in resp.json()]
         self.assertEqual(names[:3], ["doc2.txt", "doc1.txt", "doc0.txt"])
 
     def test_recent_limit_caps_results(self):
-        resp = self.client.get("/api/v1/files?recent=1&recent_limit=2")
+        resp = self.client.get("/api/v1/files?ordering=-updated_at&limit=2")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         names = [f["name"] for f in resp.json()]
         self.assertEqual(names, ["doc2.txt", "doc1.txt"])
@@ -923,7 +919,7 @@ class RecentFilesOrderingTests(APITestCase):
         from django.utils import timezone
 
         File.objects.filter(pk=self.files[2].pk).update(deleted_at=timezone.now())
-        resp = self.client.get("/api/v1/files?recent=1")
+        resp = self.client.get("/api/v1/files?ordering=-updated_at")
         names = [f["name"] for f in resp.json()]
         self.assertNotIn("doc2.txt", names)
 
@@ -943,16 +939,17 @@ class MalformedIdentifierTests(APITestCase):
                 self.assertEqual(resp.status_code, 404)
 
     def test_a_comment_or_link_id_that_is_not_a_uuid(self):
-        for path in ("comments/abc", "share-links/abc"):
+        for path in ("comments/abc", "share-links/abc", "shares/abc", "tags/abc"):
             with self.subTest(path=path):
-                resp = self.client.delete(f"/api/v1/files/{self.folder.uuid}/{path}")
+                resp = self.client.delete(f"/api/v1/files/{path}")
                 self.assertEqual(resp.status_code, 404)
 
     def test_a_parent_or_a_group_that_is_not_an_id_is_a_400(self):
-        for query in ("parent=abc", "parent=123", "group=abc", "group=1.5", "group=0"):
+        for query in ("parent=abc", "parent=123", "group=abc", "group=1.5"):
             with self.subTest(query=query):
                 response = self.client.get(f"/api/v1/files?{query}")
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn(query.split("=")[0], response.json())
 
     def test_an_empty_parent_is_no_parent(self):
         response = self.client.get("/api/v1/files?parent=")

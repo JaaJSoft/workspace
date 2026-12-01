@@ -21,7 +21,7 @@
 // _filesItems, _gallery, _viewerUrl, _downloadUrl).
 //
 // The actions of a Files file come from the registry
-// (POST /api/v1/files/actions); an item that is not one gets none, and no
+// (POST /api/v1/files/available-actions); an item that is not one gets none, and no
 // request. The shell stars and unstars the file itself, then raises
 // `file-favorite-changed` ({uuid, isFavorite}) for the page to update its
 // listing. A shell given `properties` also offers the page's properties
@@ -340,8 +340,7 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
       const isFavorite = !this.isFavorite;
       this._favoriteBusy = true;
       try {
-        const done = await window.fileActions.setFavorite([uuid], isFavorite);
-        if (!done.length) throw new Error();
+        await window.fileActions.setFavorite([uuid], isFavorite);
         if (this.fileUuid === uuid) this.isFavorite = isFavorite;
         window.dispatchEvent(new CustomEvent('file-favorite-changed', {
           detail: { uuid, isFavorite },
@@ -400,9 +399,8 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
 
     async _openFileFromUuid(fileUuid) {
       if (!isValidUuid(fileUuid)) return;
-      // A file only shared with the user is out of reach of the metadata
-      // endpoint (it answers 404 below edit rights), so the listing row -
-      // the "Shared with me" view renders one - is read first.
+      // The listing row, or the opener, already says what the request below
+      // would answer.
       const row = this._row(fileUuid);
       if (row) {
         const item = this._item(row);

@@ -63,7 +63,8 @@ function makeShell({ properties = false, favoriteOk = true } = {}) {
         },
         async setFavorite(uuids, favorite) {
           requests.push({ uuids: Array.from(uuids), favorite });
-          return favoriteOk ? Array.from(uuids) : [];
+          if (!favoriteOk) throw new Error('This item cannot be marked.');
+          return Array.from(uuids);
         },
       },
       document: {

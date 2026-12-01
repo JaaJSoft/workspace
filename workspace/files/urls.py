@@ -1,125 +1,199 @@
-from django.urls import include, path
-from rest_framework.routers import SimpleRouter
+from django.urls import path
 
-from .views.files import FileViewSet
-from .views.graph import FileGraphView
-from .views.operations import (
-    FileOperationCancelView,
-    FileOperationListView,
-    FileOperationView,
+from .views import (
+    comments,
+    content,
+    events,
+    files,
+    graph,
+    image_edits,
+    locks,
+    marks,
+    operations,
+    qrcodes,
+    share_links,
+    shares,
+    storage,
+    tags,
+    uploads,
+    wopi,
 )
-from .views.qrcodes import ShareLinkQRCodeView
-from .views.sensitive import SensitiveFilesView
-from .views.share_links import (
-    SharedFileContentView,
-    SharedFileDownloadView,
-    SharedFileMetaView,
-    SharedFileThumbnailView,
-    SharedFileVerifyView,
-    SharedFolderUploadView,
-)
-from .views.tags import FileTagView, TagViewSet
-from .views.uploads import (
-    UploadSessionFinalizeView,
-    UploadSessionListView,
-    UploadSessionView,
-)
-from .views.wopi import WopiFileContentsView, WopiFileView
 
-router = SimpleRouter(trailing_slash=False)
-router.register(r"files", FileViewSet, basename="file")
-router.register(r"tags", TagViewSet, basename="tag")
+FILES = "api/v1/files"
+NODE = f"{FILES}/<uuid:uuid>"
+# What is listed and created under a file, then addressed on its own.
+OF_FILE = f"{FILES}/<uuid:file_uuid>"
+SHARED = f"{FILES}/shared/<str:token>"
 
 urlpatterns = [
+    path(FILES, files.FileListView.as_view(), name="file-list"),
+    path(f"{FILES}/batch", files.FileBatchView.as_view(), name="file-batch"),
     path(
-        "api/v1/files/sensitive",
-        SensitiveFilesView.as_view(),
-        name="files-sensitive",
+        f"{FILES}/available-actions",
+        files.FileAvailableActionsView.as_view(),
+        name="file-available-actions",
     ),
-    # Ahead of the router, whose file detail route would take "uploads" for
-    # a file's id.
     path(
-        "api/v1/files/uploads",
-        UploadSessionListView.as_view(),
+        f"{FILES}/download",
+        content.SelectionDownloadView.as_view(),
+        name="file-selection-download",
+    ),
+    path(f"{FILES}/trash", files.FileTrashView.as_view(), name="file-trash"),
+    path(f"{FILES}/pinned", marks.PinnedListView.as_view(), name="file-pinned"),
+    path(
+        f"{FILES}/pinned/reorder",
+        marks.PinnedReorderView.as_view(),
+        name="file-pinned-reorder",
+    ),
+    path(f"{FILES}/graph", graph.FileGraphView.as_view(), name="file-graph"),
+    path(f"{FILES}/storage", storage.StorageView.as_view(), name="file-storage-root"),
+    path(f"{FILES}/sync", storage.SyncView.as_view(), name="file-sync-root"),
+    # --- tags ---
+    path(f"{FILES}/tags", tags.TagListView.as_view(), name="file-tags"),
+    path(
+        f"{FILES}/tags/purge-unused",
+        tags.TagPurgeView.as_view(),
+        name="file-tags-purge-unused",
+    ),
+    path(f"{FILES}/tags/<uuid:uuid>", tags.TagDetailView.as_view(), name="file-tag"),
+    path(
+        f"{FILES}/tags/<uuid:uuid>/merge",
+        tags.TagMergeView.as_view(),
+        name="file-tag-merge",
+    ),
+    # --- uploads and operations ---
+    path(
+        f"{FILES}/uploads",
+        uploads.UploadSessionListView.as_view(),
         name="file-upload-sessions",
     ),
     path(
-        "api/v1/files/uploads/<uuid:uuid>",
-        UploadSessionView.as_view(),
+        f"{FILES}/uploads/<uuid:uuid>",
+        uploads.UploadSessionView.as_view(),
         name="file-upload-session",
     ),
     path(
-        "api/v1/files/uploads/<uuid:uuid>/finalize",
-        UploadSessionFinalizeView.as_view(),
+        f"{FILES}/uploads/<uuid:uuid>/finalize",
+        uploads.UploadSessionFinalizeView.as_view(),
         name="file-upload-session-finalize",
     ),
-    # Ahead of the router for the same reason.
     path(
-        "api/v1/files/operations",
-        FileOperationListView.as_view(),
+        f"{FILES}/operations",
+        operations.FileOperationListView.as_view(),
         name="file-operations",
     ),
     path(
-        "api/v1/files/operations/<uuid:uuid>",
-        FileOperationView.as_view(),
+        f"{FILES}/operations/<uuid:uuid>",
+        operations.FileOperationView.as_view(),
         name="file-operation",
     ),
     path(
-        "api/v1/files/operations/<uuid:uuid>/cancel",
-        FileOperationCancelView.as_view(),
+        f"{FILES}/operations/<uuid:uuid>/cancel",
+        operations.FileOperationCancelView.as_view(),
         name="file-operation-cancel",
     ),
+    # --- what belongs to a file, addressed on its own ---
     path(
-        "api/v1/files/share-links/<uuid:uuid>/qrcode",
-        ShareLinkQRCodeView.as_view(),
+        f"{FILES}/comments/<uuid:uuid>",
+        comments.FileCommentDetailView.as_view(),
+        name="file-comment",
+    ),
+    path(
+        f"{FILES}/shares/<uuid:uuid>",
+        shares.FileShareDetailView.as_view(),
+        name="file-share",
+    ),
+    path(
+        f"{FILES}/share-links/<uuid:uuid>",
+        shares.ShareLinkDetailView.as_view(),
+        name="share-link",
+    ),
+    path(
+        f"{FILES}/share-links/<uuid:uuid>/qrcode",
+        qrcodes.ShareLinkQRCodeView.as_view(),
         name="share-link-qrcode",
     ),
+    # --- public links ---
+    path(SHARED, share_links.SharedFileMetaView.as_view(), name="shared-file-meta"),
     path(
-        "api/v1/files/shared/<str:token>",
-        SharedFileMetaView.as_view(),
-        name="shared-file-meta",
-    ),
-    path(
-        "api/v1/files/shared/<str:token>/verify",
-        SharedFileVerifyView.as_view(),
+        f"{SHARED}/verify",
+        share_links.SharedFileVerifyView.as_view(),
         name="shared-file-verify",
     ),
     path(
-        "api/v1/files/shared/<str:token>/content",
-        SharedFileContentView.as_view(),
+        f"{SHARED}/content",
+        share_links.SharedFileContentView.as_view(),
         name="shared-file-content",
     ),
     path(
-        "api/v1/files/shared/<str:token>/download",
-        SharedFileDownloadView.as_view(),
+        f"{SHARED}/download",
+        share_links.SharedFileDownloadView.as_view(),
         name="shared-file-download",
     ),
     path(
-        "api/v1/files/shared/<str:token>/thumbnail",
-        SharedFileThumbnailView.as_view(),
+        f"{SHARED}/thumbnail",
+        share_links.SharedFileThumbnailView.as_view(),
         name="shared-file-thumbnail",
     ),
     path(
-        "api/v1/files/shared/<str:token>/upload",
-        SharedFolderUploadView.as_view(),
+        f"{SHARED}/upload",
+        share_links.SharedFolderUploadView.as_view(),
         name="shared-folder-upload",
     ),
+    # --- one file or folder ---
+    path(NODE, files.FileDetailView.as_view(), name="file-detail"),
+    path(f"{NODE}/content", content.FileContentView.as_view(), name="file-content"),
+    path(f"{NODE}/download", content.FileDownloadView.as_view(), name="file-download"),
     path(
-        "api/v1/files/<uuid:file_uuid>/tags", FileTagView.as_view(), name="file-tag-add"
+        f"{NODE}/thumbnail", content.FileThumbnailView.as_view(), name="file-thumbnail"
     ),
     path(
-        "api/v1/files/<uuid:file_uuid>/tags/<uuid:tag_uuid>",
-        FileTagView.as_view(),
-        name="file-tag-remove",
+        f"{NODE}/duplicates",
+        files.FileDuplicatesView.as_view(),
+        name="file-duplicates",
     ),
-    path("api/v1/files/graph", FileGraphView.as_view(), name="file-graph"),
+    path(f"{NODE}/favorite", marks.FavoriteView.as_view(), name="file-favorite"),
+    path(f"{NODE}/pin", marks.PinView.as_view(), name="file-pin"),
+    path(f"{NODE}/lock", locks.FileLockView.as_view(), name="file-lock"),
+    path(
+        f"{NODE}/image-edit",
+        image_edits.ImageEditView.as_view(),
+        name="file-image-edit",
+    ),
+    path(
+        f"{NODE}/image-edit/rotate",
+        image_edits.ImageRotateView.as_view(),
+        name="file-image-rotate",
+    ),
+    path(f"{NODE}/ai-edit", image_edits.AIEditView.as_view(), name="file-ai-edit"),
+    path(f"{NODE}/storage", storage.FolderStorageView.as_view(), name="file-storage"),
+    path(f"{NODE}/sync", storage.FolderSyncView.as_view(), name="file-sync"),
+    path(
+        f"{NODE}/mentionable-users",
+        comments.MentionableUsersView.as_view(),
+        name="file-mentionable-users",
+    ),
+    path(
+        f"{OF_FILE}/comments",
+        comments.FileCommentListView.as_view(),
+        name="file-comments",
+    ),
+    path(f"{OF_FILE}/events", events.FileEventListView.as_view(), name="file-events"),
+    path(f"{OF_FILE}/shares", shares.FileShareListView.as_view(), name="file-shares"),
+    path(
+        f"{OF_FILE}/share-links",
+        shares.ShareLinkListView.as_view(),
+        name="file-share-links",
+    ),
+    path(
+        f"{OF_FILE}/tags/<uuid:uuid>", tags.FileTagView.as_view(), name="file-tag-link"
+    ),
     # WOPI host endpoints - the path shape is fixed by the protocol: the
     # editor appends /contents to the WOPISrc it was handed.
-    path("api/wopi/files/<uuid:uuid>", WopiFileView.as_view(), name="wopi-file"),
+    path("api/wopi/files/<uuid:uuid>", wopi.WopiFileView.as_view(), name="wopi-file"),
     path(
         "api/wopi/files/<uuid:uuid>/contents",
-        WopiFileContentsView.as_view(),
+        wopi.WopiFileContentsView.as_view(),
         name="wopi-file-contents",
     ),
-    path("api/v1/", include(router.urls)),
 ]

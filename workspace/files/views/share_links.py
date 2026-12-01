@@ -7,8 +7,10 @@ from django.db.models import F
 from django.http import FileResponse
 from django.utils import timezone
 from django.utils.translation import gettext as _
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
+from rest_framework.exceptions import NotFound
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -18,6 +20,13 @@ from rest_framework.views import APIView
 from workspace.common.http_ranges import serve_with_ranges
 from workspace.common.link_access import csrf_failure, keep_private
 from workspace.files.models import File, FileEvent, FileShareLink
+from workspace.files.serializers import (
+    SharedLinkQuerySerializer,
+    SharedLinkSerializer,
+    SharedLinkVerifySerializer,
+    SharedUploadSerializer,
+    ThumbnailQuerySerializer,
+)
 from workspace.files.services import tree
 from workspace.files.services.downloads import signed_redirect
 from workspace.files.services.events import record_event
@@ -31,10 +40,7 @@ from workspace.files.services.public_links import (
     schedule_upload_notification,
 )
 from workspace.files.services.scanning.policy import blocked_reason
-from workspace.files.services.thumbnails.generation import (
-    parse_thumbnail_size,
-    thumbnail_variant_path,
-)
+from workspace.files.services.thumbnails.generation import thumbnail_variant_path
 from workspace.files.sse_provider import push_file_event
 from workspace.files.ui.viewers import ViewerRegistry
 
@@ -76,6 +82,11 @@ class ShareLinkUploadIPThrottle(AnonRateThrottle):
         return settings.FILES_DROP_UPLOAD_RATE_IP
 
 
+def _not_found():
+    """The one answer of a link, a node or a thumbnail that is not there."""
+    return Response({"detail": NotFound.default_detail}, status=404)
+
+
 def _lookup_link(token):
     """The share link for *token*, or None. No policy, no status mapping."""
     return (
@@ -89,7 +100,7 @@ def _resolve_link(token):
     """Resolve a share link by token. Returns (link, error_response) tuple."""
     link = _lookup_link(token)
     if link is None:
-        return None, Response(status=status.HTTP_404_NOT_FOUND)
+        return None, _not_found()
     if link.is_expired:
         return None, Response(
             {"detail": _("This share link has expired.")},
@@ -145,13 +156,13 @@ class _LinkReadView(APIView):
         if pwd_err:
             return None, pwd_err
 
-        f, err = _target_node(link, request, "file")
+        f, err = _target_node(link, request)
         if err:
             return None, err
         if f.node_type != File.NodeType.FILE or (
             with_thumbnail and not f.has_thumbnail
         ):
-            return None, Response(status=status.HTTP_404_NOT_FOUND)
+            return None, _not_found()
 
         quarantined = _check_quarantine(f)
         if quarantined is not None:
@@ -194,21 +205,25 @@ def _record_access(link):
 def _require_read(link):
     """Error Response when *link* does not grant read access, else None."""
     if not link.allows_read:
-        return Response(status=status.HTTP_404_NOT_FOUND)
+        return _not_found()
     return None
 
 
-def _target_node(link, request, param):
-    """Resolve the ``?<param>=<uuid>`` node, defaulting to the link's own root.
+def _target_node(link, request):
+    """The node ``?file=`` names below the link's own, which it defaults to.
 
     Returns ``(node, error_response)``; exactly one of the two is None.
     """
-    raw = request.query_params.get(param)
-    if not raw:
+    query = SharedLinkQuerySerializer(data=request.query_params)
+    # A value that is no uuid names nothing, like a uuid outside the link.
+    if not query.is_valid():
+        return None, _not_found()
+    asked = query.validated_data.get("file")
+    if asked is None:
         return link.file, None
-    node = resolve_within(link, raw)
+    node = resolve_within(link, asked)
     if node is None:
-        return None, Response(status=status.HTTP_404_NOT_FOUND)
+        return None, _not_found()
     return node, None
 
 
@@ -219,20 +234,35 @@ class SharedFileMetaView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
 
+    @extend_schema(
+        summary="What a public link opens",
+        description=(
+            "Readable without an account, and before its password. 410 once "
+            "the link is past its expiry."
+        ),
+        responses={200: SharedLinkSerializer},
+    )
     def get(self, request, token):
         link, err = _resolve_link(token)
         if err:
             return err
 
+        node = link.file
+        is_folder = node.node_type == File.NodeType.FOLDER
         payload = {
-            "kind": "folder" if link.file.node_type == File.NodeType.FOLDER else "file",
-            "name": link.file.name,
+            "node_type": "folder" if is_folder else "file",
+            "name": node.name,
             "mode": link.mode,
             "allows_read": link.allows_read,
             "allows_upload": link.allows_upload,
             "has_password": link.has_password,
             "created_by_name": link.created_by.get_full_name()
             or link.created_by.username,
+            "max_file_bytes": None,
+            "mime_type": None,
+            "size": None,
+            "category": None,
+            "is_viewable": False,
         }
         if link.allows_upload:
             payload["max_file_bytes"] = min(
@@ -240,22 +270,15 @@ class SharedFileMetaView(APIView):
                 settings.FILES_DROP_MAX_FILE_BYTES,
             )
         # A write-only link says nothing about what is already inside.
-        if not link.allows_read:
-            return Response(payload)
-
-        f = link.file
-        if f.node_type == File.NodeType.FILE:
+        if link.allows_read and not is_folder:
             payload.update(
-                {
-                    "mime_type": f.mime_type,
-                    "size": f.size,
-                    "category": f.category,
-                    "is_viewable": ViewerRegistry.is_supported(f.type, f.name)
-                    if f.type
-                    else False,
-                }
+                mime_type=node.mime_type,
+                size=node.size,
+                category=node.category,
+                is_viewable=bool(node.type)
+                and ViewerRegistry.is_supported(node.type, node.name),
             )
-        return Response(payload)
+        return Response(SharedLinkSerializer(payload).data)
 
 
 @extend_schema(tags=["Files - Shared Links"])
@@ -266,6 +289,15 @@ class SharedFileVerifyView(APIView):
     authentication_classes = []
     throttle_classes = [ShareLinkVerifyThrottle]
 
+    @extend_schema(
+        summary="Unlock a public link with its password",
+        description=(
+            "Answers a cookie that opens the link's reads for this browser. "
+            "Five tries a minute for a link."
+        ),
+        request=SharedLinkVerifySerializer,
+        responses={204: None},
+    )
     def post(self, request, token):
         link, err = _resolve_link(token)
         if err:
@@ -277,7 +309,9 @@ class SharedFileVerifyView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        raw_password = request.data.get("password", "")
+        body = SharedLinkVerifySerializer(data=request.data)
+        # A body without a password is a wrong one.
+        raw_password = body.validated_data["password"] if body.is_valid() else ""
         if not check_password(raw_password, link.password):
             return Response(
                 {"detail": _("Invalid password.")},
@@ -294,6 +328,13 @@ class _SharedFileBytesView(_LinkReadView):
 
     attachment = False
 
+    @extend_schema(
+        parameters=[SharedLinkQuerySerializer],
+        responses={
+            (200, "*/*"): OpenApiTypes.BINARY,
+            (206, "*/*"): OpenApiTypes.BINARY,
+        },
+    )
     def get(self, request, token):
         f, err = self.readable_file(request, token)
         if err:
@@ -312,7 +353,7 @@ class _SharedFileBytesView(_LinkReadView):
         try:
             fh = f.content.open("rb")
         except FileNotFoundError:
-            return Response(status=status.HTTP_404_NOT_FOUND)
+            return _not_found()
         # Range support lets shared videos seek and interrupted downloads
         # resume, text included.
         disposition = "attachment_filename" if self.attachment else "inline_filename"
@@ -325,14 +366,18 @@ class _SharedFileBytesView(_LinkReadView):
         )
 
 
-@extend_schema(tags=["Files - Shared Links"])
+@extend_schema(
+    tags=["Files - Shared Links"], summary="Read a file through a public link"
+)
 class SharedFileContentView(_SharedFileBytesView):
-    """GET /api/v1/files/shared/{token}/content - serve file inline."""
+    """The bytes, to show in a page. Takes a `Range`."""
 
 
-@extend_schema(tags=["Files - Shared Links"])
+@extend_schema(
+    tags=["Files - Shared Links"], summary="Download a file through a public link"
+)
 class SharedFileDownloadView(_SharedFileBytesView):
-    """GET /api/v1/files/shared/{token}/download - download file."""
+    """The bytes, as an attachment."""
 
     attachment = True
 
@@ -341,17 +386,21 @@ class SharedFileDownloadView(_SharedFileBytesView):
 class SharedFileThumbnailView(_LinkReadView):
     """GET /api/v1/files/shared/{token}/thumbnail - public WebP thumbnail."""
 
+    @extend_schema(
+        summary="Get the thumbnail of a file through a public link",
+        parameters=[SharedLinkQuerySerializer, ThumbnailQuerySerializer],
+        responses={(200, "image/webp"): OpenApiTypes.BINARY},
+    )
     def get(self, request, token):
-        size = parse_thumbnail_size(request.query_params.get("size"))
-        if size is None:
-            return Response(status=status.HTTP_400_BAD_REQUEST)
+        query = ThumbnailQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
         node, err = self.readable_file(request, token, with_thumbnail=True)
         if err:
             return err
 
-        thumb_path = thumbnail_variant_path(node.uuid, size)
+        thumb_path = thumbnail_variant_path(node.uuid, query.validated_data["size"])
         if thumb_path is None:
-            return Response(status=status.HTTP_404_NOT_FOUND)
+            return _not_found()
 
         response = FileResponse(
             default_storage.open(thumb_path, "rb"), content_type="image/webp"
@@ -372,12 +421,21 @@ class SharedFolderUploadView(APIView):
     parser_classes = [MultiPartParser]
     throttle_classes = [ShareLinkUploadTokenThrottle, ShareLinkUploadIPThrottle]
 
+    @extend_schema(
+        summary="Drop a file into a folder through a public link",
+        description=(
+            "One file a request, on a link that takes files. Answers nothing "
+            "of what the folder holds, a name already taken included."
+        ),
+        request={"multipart/form-data": SharedUploadSerializer},
+        responses={204: None},
+    )
     def post(self, request, token):
         link = self._resolve_writable(token)
         if link is None:
             # One answer for "no such token", "expired" and "not a drop link":
             # the write path must not confirm that a token exists.
-            return Response(status=status.HTTP_404_NOT_FOUND)
+            return _not_found()
 
         pwd_err = _check_password_access(link, request)
         if pwd_err:
@@ -405,7 +463,7 @@ class SharedFolderUploadView(APIView):
 
         target = self._resolve_target(link, request)
         if target is None:
-            return Response(status=status.HTTP_404_NOT_FOUND)
+            return _not_found()
 
         if not self._reserve_slot(link):
             return Response(

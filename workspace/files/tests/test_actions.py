@@ -1,3 +1,5 @@
+import uuid
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.cache import cache
@@ -441,7 +443,7 @@ def actions_of(payload, uuid):
 
 
 class FilesActionsEndpointTests(APITestCase):
-    """Tests for POST /api/v1/files/actions."""
+    """Tests for POST /api/v1/files/available-actions."""
 
     def setUp(self):
         self.owner = User.objects.create_user(
@@ -457,12 +459,13 @@ class FilesActionsEndpointTests(APITestCase):
 
     def test_an_item_that_is_not_a_uuid_is_a_400(self):
         self.client.force_authenticate(user=self.owner)
-        for uuids in (["not-a-uuid"], [{}], [12]):
+        for uuids in (["not-a-uuid"], [{}], "not-a-list"):
             with self.subTest(uuids=uuids):
                 resp = self.client.post(
-                    "/api/v1/files/actions", {"uuids": uuids}, format="json"
+                    "/api/v1/files/available-actions", {"uuids": uuids}, format="json"
                 )
                 self.assertEqual(resp.status_code, 400)
+                self.assertIn("uuids", resp.json())
 
     def test_basic_request(self):
         self.client.force_authenticate(user=self.owner)
@@ -474,7 +477,7 @@ class FilesActionsEndpointTests(APITestCase):
             content=ContentFile(b"a", name="a.txt"),
         )
         resp = self.client.post(
-            "/api/v1/files/actions",
+            "/api/v1/files/available-actions",
             {"uuids": [str(f.uuid)]},
             format="json",
         )
@@ -511,7 +514,7 @@ class FilesActionsEndpointTests(APITestCase):
         FileFavorite.objects.create(owner=self.owner, file=starred)
 
         resp = self.client.post(
-            "/api/v1/files/actions",
+            "/api/v1/files/available-actions",
             {"uuids": [str(plain.uuid), str(starred.uuid)]},
             format="json",
         )
@@ -553,7 +556,7 @@ class FilesActionsEndpointTests(APITestCase):
             node_type=File.NodeType.FOLDER,
         )
         resp = self.client.post(
-            "/api/v1/files/actions",
+            "/api/v1/files/available-actions",
             {"uuids": [str(f.uuid), str(folder.uuid)]},
             format="json",
         )
@@ -578,7 +581,7 @@ class FilesActionsEndpointTests(APITestCase):
             content=ContentFile(b"b", name="b.txt"),
         )
         resp = self.client.post(
-            "/api/v1/files/actions",
+            "/api/v1/files/available-actions",
             {"uuids": [str(f.uuid)]},
             format="json",
         )
@@ -589,7 +592,7 @@ class FilesActionsEndpointTests(APITestCase):
     def test_empty_uuids(self):
         self.client.force_authenticate(user=self.owner)
         resp = self.client.post(
-            "/api/v1/files/actions",
+            "/api/v1/files/available-actions",
             {"uuids": []},
             format="json",
         )
@@ -598,20 +601,36 @@ class FilesActionsEndpointTests(APITestCase):
     def test_missing_uuids(self):
         self.client.force_authenticate(user=self.owner)
         resp = self.client.post(
-            "/api/v1/files/actions",
+            "/api/v1/files/available-actions",
             {},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
 
-    def test_unknown_uuid(self):
+    def test_unknown_uuid_has_no_action(self):
         self.client.force_authenticate(user=self.owner)
+        ghost = "00000000-0000-0000-0000-000000000000"
         resp = self.client.post(
-            "/api/v1/files/actions",
-            {"uuids": ["00000000-0000-0000-0000-000000000000"]},
+            "/api/v1/files/available-actions", {"uuids": [ghost]}, format="json"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.json(), {"actions": {}, "files": {ghost: []}})
+
+    def test_an_unknown_uuid_does_not_cost_the_others_their_answer(self):
+        self.client.force_authenticate(user=self.owner)
+        f = File.objects.create(
+            owner=self.owner, name="kept.txt", node_type=File.NodeType.FILE
+        )
+        ghost = str(uuid.uuid4())
+        resp = self.client.post(
+            "/api/v1/files/available-actions",
+            {"uuids": [ghost, str(f.uuid)]},
             format="json",
         )
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        data = resp.json()
+        self.assertEqual(data["files"][ghost], [])
+        self.assertIn("rename", data["files"][str(f.uuid)])
 
     def test_trash_file_actions(self):
         self.client.force_authenticate(user=self.owner)
@@ -624,7 +643,7 @@ class FilesActionsEndpointTests(APITestCase):
             deleted_at=timezone.now(),
         )
         resp = self.client.post(
-            "/api/v1/files/actions",
+            "/api/v1/files/available-actions",
             {"uuids": [str(f.uuid)]},
             format="json",
         )
@@ -634,7 +653,7 @@ class FilesActionsEndpointTests(APITestCase):
         self.assertIn("purge", action_ids)
         self.assertNotIn("delete", action_ids)
 
-    def test_other_user_no_access(self):
+    def test_a_file_out_of_reach_answers_like_an_unknown_one(self):
         self.client.force_authenticate(user=self.other)
         f = File.objects.create(
             owner=self.owner,
@@ -643,12 +662,21 @@ class FilesActionsEndpointTests(APITestCase):
             mime_type="text/plain",
             content=ContentFile(b"secret", name="private.txt"),
         )
-        resp = self.client.post(
-            "/api/v1/files/actions",
-            {"uuids": [str(f.uuid)]},
-            format="json",
-        )
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+        def answer(file_uuid):
+            resp = self.client.post(
+                "/api/v1/files/available-actions",
+                {"uuids": [str(file_uuid)]},
+                format="json",
+            )
+            # The answer is keyed by the uuid asked, the one thing that may differ.
+            return resp.status_code, resp.content.replace(
+                str(file_uuid).encode(), b"<uuid>"
+            )
+
+        hidden = answer(f.uuid)
+        self.assertEqual(hidden, (200, b'{"actions":{},"files":{"<uuid>":[]}}'))
+        self.assertEqual(hidden, answer(uuid.uuid4()))
 
     def test_group_file_actions(self):
         """A group member gets EDIT-level actions on a group file."""
@@ -671,7 +699,7 @@ class FilesActionsEndpointTests(APITestCase):
         )
         self.client.force_authenticate(user=self.other)
         resp = self.client.post(
-            "/api/v1/files/actions",
+            "/api/v1/files/available-actions",
             {"uuids": [str(f.uuid)]},
             format="json",
         )
@@ -698,7 +726,7 @@ class FilesActionsEndpointTests(APITestCase):
         )
         self.client.force_authenticate(user=self.other)
         resp = self.client.post(
-            "/api/v1/files/actions",
+            "/api/v1/files/available-actions",
             {"uuids": [str(f.uuid)]},
             format="json",
         )
@@ -711,7 +739,7 @@ class FilesActionsEndpointTests(APITestCase):
 
 
 class FilesActionsQueryCountTests(APITestCase):
-    """POST /api/v1/files/actions must not query per file (regression for
+    """POST /api/v1/files/available-actions must not query per file (regression for
     the per-file get_permission N+1)."""
 
     def setUp(self):
@@ -734,7 +762,7 @@ class FilesActionsQueryCountTests(APITestCase):
     def _query_count(self, uuids):
         with CaptureQueriesContext(connection) as ctx:
             resp = self.client.post(
-                "/api/v1/files/actions",
+                "/api/v1/files/available-actions",
                 {"uuids": uuids},
                 format="json",
             )

@@ -199,17 +199,28 @@
     let _noteLinkOver = null;
     let _noteLinkOut = null;
 
-    async function _searchNotes(query) {
-      const base = '/api/v1/files?type=markdown';
-      const url = query ?
-        base + '&search=' + encodeURIComponent(query) :
-        base + '&recent=1&recent_limit=8';
-      const resp = await fetch(url, {
+    // The eight personal files an autocomplete offers: the best matches of
+    // a query, the most recently changed ones before any.
+    async function _suggestFiles(kind, query) {
+      const params = new URLSearchParams({
+        ...kind,
+        scope: 'mine',
+        limit: 8
+      });
+      if (query) params.set('q', query);
+      else params.set('ordering', '-updated_at');
+      const resp = await fetch('/api/v1/files?' + params, {
         credentials: 'same-origin'
       });
       if (!resp.ok) throw new Error('search failed: ' + resp.status);
-      const data = await resp.json();
-      return (Array.isArray(data) ? data : []).slice(0, 8).map(function(f) {
+      return resp.json();
+    }
+
+    async function _searchNotes(query) {
+      const notes = await _suggestFiles({
+        type: 'markdown'
+      }, query);
+      return notes.map(function(f) {
         return {
           uuid: f.uuid,
           name: (f.name || '').replace(/\.md$/i, ''), // drop the .md for display
@@ -220,16 +231,10 @@
 
     // "![[": any file, by name or content; the recent ones before a query.
     async function _searchFiles(query) {
-      const base = '/api/v1/files?node_type=file';
-      const url = query ?
-        base + '&search=' + encodeURIComponent(query) :
-        base + '&recent=1&recent_limit=8';
-      const resp = await fetch(url, {
-        credentials: 'same-origin'
-      });
-      if (!resp.ok) throw new Error('search failed: ' + resp.status);
-      const data = await resp.json();
-      return (Array.isArray(data) ? data : []).slice(0, 8).map(function(f) {
+      const files = await _suggestFiles({
+        node_type: 'file'
+      }, query);
+      return files.map(function(f) {
         return {
           uuid: f.uuid,
           name: f.name || '',
@@ -308,7 +313,6 @@
       error: null,
       originalContent: '{{ content|escapejs }}',
       fileUuid: '{{ file.uuid }}',
-      fileName: '{{ file.name|escapejs }}',
       // The hash of the blob this buffer was loaded from. Sent with every
       // save so a write built on a version someone else has already replaced
       // is refused (412) instead of overwriting them.
@@ -472,20 +476,9 @@
 
         try {
           const content = _crepe.getMarkdown();
-          const blob = new Blob([content], {
-            type: 'text/markdown'
-          });
-          const formData = new FormData();
-          formData.append('content', blob, this.fileName || 'file.md');
-          formData.append('base_hash', this.baseHash || '');
-
-          const response = await fetch('/api/v1/files/' + this.fileUuid, {
-            method: 'PATCH',
-            headers: {
-              'X-CSRFToken': getCSRFToken()
-            },
-            body: formData,
-          });
+          const response = await window.fileActions.saveContent(
+            this.fileUuid, content, 'text/markdown', this.baseHash
+          );
 
           if (response.status === 412) {
             // Retrying would only overwrite the other save, so stop here and

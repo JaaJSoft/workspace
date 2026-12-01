@@ -87,10 +87,9 @@ class FileCardTagScopeTests(TestCase):
         FileFavorite.objects.create(owner=self.bob, file=self.doc)
         self.client.force_login(self.bob)
 
-        resp = self.client.get("/api/v1/files", {"favorites": "true"})
+        resp = self.client.get("/api/v1/files", {"favorite": "true"})
 
         self.assertEqual(resp.status_code, 200)
         items = resp.json()
-        items = items.get("results", items) if isinstance(items, dict) else items
         self.assertEqual([item["name"] for item in items], ["note.md"])
         self.assertEqual(items[0]["tags"], [])

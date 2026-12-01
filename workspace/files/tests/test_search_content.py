@@ -239,7 +239,7 @@ class SearchFilesAccessScopeTests(ContentSearchTestCase):
 
 
 class FileListSearchApiTests(APITestCase):
-    """The notes page and the file browser both filter through ?search=."""
+    """The notes page and the file browser both filter through ?q=."""
 
     def setUp(self):
         if connection.vendor != "sqlite" or not fts5_available():
@@ -266,23 +266,23 @@ class FileListSearchApiTests(APITestCase):
     def test_search_matches_a_word_only_in_the_body(self):
         self._note("minutes.md", b"the treasurer resigned")
         self._note("unrelated.md", b"nothing to see")
-        self.assertEqual(self._names({"search": "treasurer"}), ["minutes.md"])
+        self.assertEqual(self._names({"q": "treasurer"}), ["minutes.md"])
 
     def test_search_still_matches_the_name(self):
         self._note("Quarterly report.md", b"body text")
-        self.assertEqual(self._names({"search": "quarterly"}), ["Quarterly report.md"])
+        self.assertEqual(self._names({"q": "quarterly"}), ["Quarterly report.md"])
 
     def test_results_are_ordered_by_relevance(self):
         self._note("kraken.md", b"unrelated body")
         self._note("zzz.md", b"a passing mention of the kraken")
         # Alphabetically zzz.md would come last; the name hit outranks it.
-        self.assertEqual(self._names({"search": "kraken"}), ["kraken.md", "zzz.md"])
+        self.assertEqual(self._names({"q": "kraken"}), ["kraken.md", "zzz.md"])
 
     def test_an_explicit_ordering_wins_over_relevance(self):
         self._note("kraken.md", b"unrelated body")
         self._note("aaa.md", b"a passing mention of the kraken")
         self.assertEqual(
-            self._names({"search": "kraken", "ordering": "name"}),
+            self._names({"q": "kraken", "ordering": "name"}),
             ["aaa.md", "kraken.md"],
         )
 
@@ -292,10 +292,10 @@ class FileListSearchApiTests(APITestCase):
 
     def test_a_blank_search_is_not_a_filter(self):
         self._note("root.md", b"body")
-        self.assertEqual(self._names({"search": "  "}), ["root.md"])
+        self.assertEqual(self._names({"q": "  "}), ["root.md"])
 
     def test_search_no_longer_matches_the_file_type(self):
-        # `type` left the search document on purpose: ?search=pdf must find
+        # `type` left the search document on purpose: ?q=pdf must find
         # what is named or written "pdf", not every PDF in the tree.
         File.objects.create(
             owner=self.user,
@@ -304,10 +304,10 @@ class FileListSearchApiTests(APITestCase):
             mime_type="application/pdf",
             type="pdf",
         )
-        self.assertEqual(self._names({"search": "pdf"}), [])
+        self.assertEqual(self._names({"q": "pdf"}), [])
 
     def test_search_composes_with_the_type_filter(self):
-        # Narrowing a search to one file type is ?search=<term>&type=<type>.
+        # Narrowing a search to one file type is ?q=<term>&type=<type>.
         for name, file_type, mime in (
             ("quarterly.pdf", "pdf", "application/pdf"),
             ("quarterly.md", "markdown", "text/markdown"),
@@ -324,11 +324,11 @@ class FileListSearchApiTests(APITestCase):
         index_file(File.objects.get(name="quarterly.md"))
 
         self.assertEqual(
-            sorted(self._names({"search": "quarterly"})),
+            sorted(self._names({"q": "quarterly"})),
             ["quarterly.md", "quarterly.pdf"],
         )
         self.assertEqual(
-            self._names({"search": "quarterly", "type": "pdf"}), ["quarterly.pdf"]
+            self._names({"q": "quarterly", "type": "pdf"}), ["quarterly.pdf"]
         )
 
     def test_the_trash_listing_can_be_searched_by_content(self):
@@ -336,7 +336,7 @@ class FileListSearchApiTests(APITestCase):
         # runs through the same filter backend - can still find it.
         note = self._note("minutes.md", b"the treasurer resigned")
         trash.trash_subtree(note)
-        response = self.client.get("/api/v1/files/trash", {"search": "treasurer"})
+        response = self.client.get("/api/v1/files/trash", {"q": "treasurer"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual([row["name"] for row in response.data], ["minutes.md"])
 

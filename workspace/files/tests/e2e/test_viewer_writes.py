@@ -78,7 +78,9 @@ class ViewerWriteTests(PlaywrightTestCase):
 
         editor.focus()
         self.page.keyboard.type("eggs ")
-        with self.page.expect_response(self._is_write(file_obj)) as response:
+        with self.page.expect_response(
+            self._is_write(file_obj, "/content")
+        ) as response:
             self.page.keyboard.press("Control+s")
 
         self._assert_write_accepted(response)
@@ -91,7 +93,9 @@ class ViewerWriteTests(PlaywrightTestCase):
         editor.click()
         self.page.keyboard.press("End")
         self.page.keyboard.type(" more")
-        with self.page.expect_response(self._is_write(file_obj)) as response:
+        with self.page.expect_response(
+            self._is_write(file_obj, "/content")
+        ) as response:
             self.page.keyboard.press("Control+s")
 
         self._assert_write_accepted(response)

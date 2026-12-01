@@ -92,8 +92,7 @@ window.pinnedFoldersSection = function pinnedFoldersSection() {
       try {
         const data = JSON.parse(raw);
         if (!data.uuid) return;
-        const pinned = await window.fileActions.setPinned([data.uuid], true);
-        if (!pinned.length) throw new Error(gettext('This folder cannot be pinned'));
+        await window.fileActions.setPinned([data.uuid], true);
         window.dispatchEvent(new CustomEvent('pinned-folders-changed'));
         window.folderNav.refreshListing(this.$ajax);
       } catch (error) {
@@ -194,7 +193,7 @@ window.pinnedFoldersSection = function pinnedFoldersSection() {
             'Content-Type': 'application/json',
             'X-CSRFToken': getCSRFToken()
           },
-          body: JSON.stringify({ order: uuids })
+          body: JSON.stringify({ uuids })
         });
         if (!response.ok) {
           // Revert on error - refresh from server

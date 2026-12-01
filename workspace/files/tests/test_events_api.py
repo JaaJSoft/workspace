@@ -1,5 +1,7 @@
 """Tests for GET /api/v1/files/<uuid>/events."""
 
+import uuid
+
 from django.contrib.auth import get_user_model
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -50,10 +52,8 @@ class FileEventsListTests(APITestCase):
         response = self.client.get(f"/api/v1/files/{self.file.uuid}/events")
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        data = response.json()
-        self.assertEqual(data["count"], 3)
         self.assertEqual(
-            [e["action"] for e in data["results"]], ["shared", "renamed", "created"]
+            [e["action"] for e in response.json()], ["shared", "renamed", "created"]
         )
 
     def test_each_event_has_human_label_icon_and_actor(self):
@@ -66,43 +66,55 @@ class FileEventsListTests(APITestCase):
 
         response = self.client.get(f"/api/v1/files/{self.file.uuid}/events")
 
-        ev = response.json()["results"][0]
+        (ev,) = response.json()
+        self.assertEqual(
+            set(ev),
+            {"uuid", "action", "label", "icon", "actor", "metadata", "created_at"},
+        )
         self.assertEqual(ev["action"], "renamed")
         self.assertEqual(ev["label"], "Renamed")
         self.assertEqual(ev["icon"], "pencil")
+        self.assertEqual(
+            set(ev["actor"]),
+            {"id", "username", "first_name", "last_name", "avatar_url"},
+        )
         self.assertEqual(ev["actor"]["username"], "alice")
         self.assertEqual(ev["metadata"], {"old_name": "a", "new_name": "b"})
+        self.assertTrue(ev["created_at"].endswith("Z"))
+
+    def test_an_event_without_an_actor_reads_null(self):
+        record_event(self.file, None, FileEvent.Action.CREATED)
+
+        response = self.client.get(f"/api/v1/files/{self.file.uuid}/events")
+
+        self.assertIsNone(response.json()[0]["actor"])
 
     def test_pagination_limit_and_offset(self):
         for i in range(5):
             record_event(self.file, self.user, FileEvent.Action.RENAMED, {"i": i})
 
-        response = self.client.get(
-            f"/api/v1/files/{self.file.uuid}/events?limit=2&offset=1"
-        )
+        url = f"/api/v1/files/{self.file.uuid}/events"
+        page = self.client.get(f"{url}?limit=2&offset=1&count=true")
+        last = self.client.get(f"{url}?limit=2&offset=4")
 
-        data = response.json()
-        self.assertEqual(data["count"], 5)
-        self.assertEqual(data["limit"], 2)
-        self.assertEqual(data["offset"], 1)
-        self.assertEqual(len(data["results"]), 2)
+        # Newest first: the five events read i = 4, 3, 2, 1, 0.
+        self.assertEqual([e["metadata"]["i"] for e in page.json()], [3, 2])
+        self.assertEqual(page["X-Has-More"], "true")
+        self.assertEqual(page["X-Total-Count"], "5")
+        self.assertEqual([e["metadata"]["i"] for e in last.json()], [0])
+        self.assertEqual(last["X-Has-More"], "false")
+        self.assertNotIn("X-Total-Count", last)
 
-    def test_limit_capped_at_maximum(self):
+    def test_a_limit_out_of_bounds_is_refused(self):
         record_event(self.file, self.user, FileEvent.Action.CREATED)
 
-        response = self.client.get(f"/api/v1/files/{self.file.uuid}/events?limit=99999")
-
-        self.assertLessEqual(response.json()["limit"], 200)
-
-    def test_invalid_limit_falls_back_to_default(self):
-        record_event(self.file, self.user, FileEvent.Action.CREATED)
-
-        response = self.client.get(
-            f"/api/v1/files/{self.file.uuid}/events?limit=garbage"
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.json()["limit"], 50)
+        for limit in ("99999", "garbage"):
+            with self.subTest(limit=limit):
+                response = self.client.get(
+                    f"/api/v1/files/{self.file.uuid}/events?limit={limit}"
+                )
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn("limit", response.json())
 
     def test_unknown_uuid_returns_404(self):
         response = self.client.get(
@@ -111,13 +123,17 @@ class FileEventsListTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
-    def test_other_user_cannot_read_events(self):
+    def test_a_file_out_of_reach_answers_like_an_unknown_one(self):
         record_event(self.file, self.user, FileEvent.Action.RENAMED)
         self.client.force_authenticate(user=self.other_user)
 
-        response = self.client.get(f"/api/v1/files/{self.file.uuid}/events")
+        hidden = self.client.get(f"/api/v1/files/{self.file.uuid}/events")
+        absent = self.client.get(f"/api/v1/files/{uuid.uuid4()}/events")
 
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(hidden.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
 
     def test_shared_user_can_read_events(self):
         FileShare.objects.create(
@@ -137,7 +153,7 @@ class FileEventsListTests(APITestCase):
         response = self.client.get(f"/api/v1/files/{self.file.uuid}/events")
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.json()["count"], 1)
+        self.assertEqual(len(response.json()), 1)
 
     def test_events_from_other_files_are_not_included(self):
         other_file = File.objects.create(
@@ -152,4 +168,4 @@ class FileEventsListTests(APITestCase):
 
         response = self.client.get(f"/api/v1/files/{self.file.uuid}/events")
 
-        self.assertEqual(response.json()["count"], 1)
+        self.assertEqual([e["action"] for e in response.json()], ["created"])

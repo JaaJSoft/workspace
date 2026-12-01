@@ -123,7 +123,7 @@ class SubtreeReadsTests(APITestCase):
 
     def test_bulk_download_of_a_group_folder_zips_that_folder_only(self):
         response = self.client.post(
-            "/api/v1/files/bulk-download",
+            "/api/v1/files/download",
             {"uuids": [str(self.group_docs.uuid)]},
             format="json",
         )
@@ -139,7 +139,7 @@ class SubtreeReadsTests(APITestCase):
 
         response = self.client.get(
             "/api/v1/files",
-            {"parent": str(self.bob_docs.uuid), "descendants": "1"},
+            {"ancestor": str(self.bob_docs.uuid)},
         )
 
         self.assertEqual(response.status_code, 200)

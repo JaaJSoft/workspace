@@ -54,7 +54,7 @@ test('pasting an empty clipboard warns instead of failing silently', async () =>
   assert.deepEqual(Array.from(calls), [['warning', 'Clipboard is empty']]);
 });
 
-// The bulk-download endpoint answers a refusal with {detail: "..."}; the
+// The archive endpoint answers a refusal with {detail: "..."}; the
 // user has to see that reason, not a generic failure that hides it.
 // Timers default to never firing: the "preparing" notice is for a slow
 // archive, and each test decides whether the wait elapsed.

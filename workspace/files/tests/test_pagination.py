@@ -11,7 +11,7 @@ from workspace.files.services.search_index import index_file
 
 
 class FileListPaginationTests(TestCase):
-    """Opt-in ?limit=/?offset= slicing on the file list endpoint."""
+    """?limit=/?offset= slicing on the file list endpoint."""
 
     @classmethod
     def setUpTestData(cls):
@@ -51,14 +51,46 @@ class FileListPaginationTests(TestCase):
         query = "&".join(f"{k}={v}" for k, v in params.items() if v is not None)
         return f"/api/v1/files?type=markdown&parent={self.root.uuid}&{query}"
 
-    # ── Opt-in ────────────────────────────────────────────────
+    # ── The page ──────────────────────────────────────────────
 
-    def test_without_limit_the_full_list_is_returned(self):
-        self._make_notes(12)
+    def test_without_limit_the_first_fifty_are_returned(self):
+        self._make_notes(60)
         resp = self.client.get(self._url())
         self.assertEqual(resp.status_code, 200)
+        self.assertEqual(len(resp.json()), 50)
+        self.assertEqual(resp["X-Has-More"], "true")
+
+    def test_a_list_that_fits_the_page_reports_no_more(self):
+        self._make_notes(12)
+        resp = self.client.get(self._url())
         self.assertEqual(len(resp.json()), 12)
-        self.assertNotIn("X-Has-More", resp)
+        self.assertEqual(resp["X-Has-More"], "false")
+
+    def test_the_total_is_counted_only_when_asked(self):
+        self._make_notes(12)
+        counted = self.client.get(self._url(limit=5, count="true"))
+        plain = self.client.get(self._url(limit=5))
+        self.assertEqual(counted["X-Total-Count"], "12")
+        self.assertEqual(len(counted.json()), 5)
+        self.assertNotIn("X-Total-Count", plain)
+
+    def test_a_limit_or_an_offset_out_of_bounds_is_refused(self):
+        for params in (
+            {"limit": 1001},
+            {"limit": 0},
+            {"limit": "many"},
+            {"offset": -1},
+        ):
+            with self.subTest(params):
+                resp = self.client.get(self._url(**params))
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(list(resp.json()), list(params))
+
+    def test_the_largest_page_is_a_thousand(self):
+        self._make_notes(3)
+        resp = self.client.get(self._url(limit=1000))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(len(resp.json()), 3)
 
     def test_limit_slices_the_list_and_keeps_a_bare_array(self):
         self._make_notes(12)
@@ -122,18 +154,6 @@ class FileListPaginationTests(TestCase):
         order_by = selects[-1].rsplit("ORDER BY", 1)[1]
         self.assertIn("uuid", order_by)
 
-    def test_unpaginated_queries_keep_their_ordering_untouched(self):
-        self._make_notes(3)
-        with CaptureQueriesContext(connection) as ctx:
-            self.client.get(self._url(ordering="-updated_at"))
-        selects = [
-            q["sql"]
-            for q in ctx.captured_queries
-            if "files_file" in q["sql"] and "ORDER BY" in q["sql"]
-        ]
-        self.assertTrue(selects)
-        self.assertNotIn("uuid", selects[-1].rsplit("ORDER BY", 1)[1])
-
     def test_pages_are_stable_across_identical_requests(self):
         self._make_notes(120, same_timestamp=True)
         url = self._url(limit=40, offset=40, ordering="-updated_at")
@@ -150,7 +170,7 @@ class FileListPaginationTests(TestCase):
 
     # ── Composition with the existing filters ─────────────────
 
-    def test_paging_composes_with_descendants(self):
+    def test_paging_composes_with_ancestor(self):
         child = File.objects.create(
             owner=self.user,
             name="Sub",
@@ -160,11 +180,12 @@ class FileListPaginationTests(TestCase):
         self._make_notes(6)
         self._make_notes(6, parent=child, prefix="deep")
 
-        resp = self.client.get(self._url(limit=10, descendants=1))
+        below = f"/api/v1/files?type=markdown&ancestor={self.root.uuid}"
+        resp = self.client.get(f"{below}&limit=10")
         self.assertEqual(len(resp.json()), 10)
         self.assertEqual(resp["X-Has-More"], "true")
 
-        resp = self.client.get(self._url(limit=10, offset=10, descendants=1))
+        resp = self.client.get(f"{below}&limit=10&offset=10")
         self.assertEqual(len(resp.json()), 2)
         self.assertEqual(resp["X-Has-More"], "false")
 
@@ -175,22 +196,9 @@ class FileListPaginationTests(TestCase):
             index_file(note)
         for note in self._make_notes(5, prefix="beta"):
             index_file(note)
-        resp = self.client.get(self._url(limit=3, search="alpha"))
+        resp = self.client.get(self._url(limit=3, q="beta", count="true"))
         body = resp.json()
         self.assertEqual(len(body), 3)
-        self.assertTrue(all("alpha" in n["name"] for n in body))
+        self.assertTrue(all("beta" in n["name"] for n in body))
         self.assertEqual(resp["X-Has-More"], "true")
-
-    # ── Precedence over recent_limit ──────────────────────────
-
-    def test_limit_takes_precedence_over_recent_limit(self):
-        self._make_notes(40)
-        resp = self.client.get(
-            "/api/v1/files?type=markdown&recent=1&recent_limit=5&limit=20"
-        )
-        self.assertEqual(len(resp.json()), 20)
-
-    def test_recent_limit_still_caps_when_no_limit_is_given(self):
-        self._make_notes(40)
-        resp = self.client.get("/api/v1/files?type=markdown&recent=1&recent_limit=5")
-        self.assertEqual(len(resp.json()), 5)
+        self.assertEqual(resp["X-Total-Count"], "5")

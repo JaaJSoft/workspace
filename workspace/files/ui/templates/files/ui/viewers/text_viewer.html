@@ -585,20 +585,9 @@
 
         try {
           const content = _editor.getValue();
-          const blob = new Blob([content], {
-            type: 'text/plain'
-          });
-          const formData = new FormData();
-          formData.append('content', blob, this.fileName || 'file.txt');
-          formData.append('base_hash', this.baseHash || '');
-
-          const response = await fetch('/api/v1/files/' + this.fileUuid, {
-            method: 'PATCH',
-            headers: {
-              'X-CSRFToken': getCSRFToken()
-            },
-            body: formData,
-          });
+          const response = await window.fileActions.saveContent(
+            this.fileUuid, content, 'text/plain', this.baseHash
+          );
 
           if (response.status === 412) {
             // Saving again would only overwrite the other write, so stop and

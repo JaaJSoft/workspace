@@ -1027,9 +1027,9 @@ class SyncFolderScopeTests(SyncReconciliationTestCase):
 
         self.assertFalse(File.objects.filter(parent=theirs).exists())
 
-    def test_a_folder_shared_with_the_caller_is_not_found(self):
+    def test_a_folder_shared_with_the_caller_is_refused(self):
         """A share grants WRITE at most, which the action does not open a
-        folder for: it answers as for a folder that does not exist."""
+        folder for."""
         other = User.objects.create_user(username="other", password="pass")
         theirs = tree.create_folder(other, "Team")
         FileShare.objects.create(
@@ -1038,5 +1038,5 @@ class SyncFolderScopeTests(SyncReconciliationTestCase):
 
         response = self.client.post(f"/api/v1/files/{theirs.uuid}/sync")
 
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 403)
         self.assertFalse(File.objects.filter(parent=theirs).exists())

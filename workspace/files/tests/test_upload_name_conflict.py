@@ -100,7 +100,7 @@ class UploadOnConflictApiTests(APITestCase):
         payload = {
             "name": "report.txt",
             "node_type": "file",
-            "content": SimpleUploadedFile("report.txt", data),
+            "file": SimpleUploadedFile("report.txt", data),
             **extra,
         }
         return self.client.post("/api/v1/files", payload, format="multipart")
@@ -174,7 +174,7 @@ class UploadOnConflictApiTests(APITestCase):
                 "name": "plan.txt",
                 "node_type": "file",
                 "parent": str(root.uuid),
-                "content": SimpleUploadedFile("plan.txt", b"v2"),
+                "file": SimpleUploadedFile("plan.txt", b"v2"),
                 "on_conflict": "replace",
             },
             format="multipart",
@@ -197,7 +197,7 @@ class UploadOnConflictApiTests(APITestCase):
             format="multipart",
         )
         self.assertEqual(response.status_code, 400)
-        self.assertIn("content", response.data)
+        self.assertIn("file", response.data)
 
     def test_on_conflict_is_ignored_on_update(self):
         other = tree.create_file(self.user, "other.txt")

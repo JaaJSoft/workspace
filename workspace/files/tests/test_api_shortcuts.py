@@ -14,7 +14,7 @@ from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APITestCase
 
 from workspace.core.module_registry import SearchScope
-from workspace.files.models import File, FileShare
+from workspace.files.models import File, FileFavorite, FileShare
 from workspace.files.search import search_files
 from workspace.files.services import trash, tree
 from workspace.files.services.filetype import get_icon
@@ -192,13 +192,13 @@ class CreateShortcutApiTests(ShortcutApiFixtures, APITestCase):
                 "name": "link",
                 "node_type": "shortcut",
                 "shortcut_target": str(self.report.uuid),
-                "content": SimpleUploadedFile("link", b"bytes"),
+                "file": SimpleUploadedFile("link", b"bytes"),
             },
             format="multipart",
         )
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn("content", response.json())
+        self.assertIn("file", response.json())
 
     def test_a_shortcut_does_not_replace_a_file(self):
         response = self._post_shortcut(
@@ -270,14 +270,12 @@ class ShortcutUpdateApiTests(ShortcutApiFixtures, APITestCase):
         self.assertEqual(self.shortcut.shortcut_target_id, self.report.pk)
 
     def test_it_takes_no_content(self):
-        response = self.client.patch(
-            self.url,
-            {"content": SimpleUploadedFile("x", b"bytes")},
-            format="multipart",
+        response = self.client.put(
+            f"{self.url}/content", data=b"bytes", content_type="text/plain"
         )
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn("content", response.json())
+        self.assertIn("detail", response.json())
 
     def test_trash_restore_and_purge(self):
         for kind in ("trash", "restore", "trash", "purge"):
@@ -296,13 +294,12 @@ class ShortcutUpdateApiTests(ShortcutApiFixtures, APITestCase):
         self.assertEqual(copied.shortcut_target_id, self.report.pk)
 
     def test_favorite(self):
-        response = self.client.post(
-            "/api/v1/files/favorites",
-            {"items": [str(self.shortcut.uuid)], "value": True},
-            format="json",
-        )
+        response = self.client.put(f"{self.url}/favorite")
 
-        self.assertEqual(response.json()["items"], [str(self.shortcut.uuid)])
+        self.assertEqual(response.status_code, 204)
+        self.assertTrue(
+            FileFavorite.objects.filter(owner=self.alice, file=self.shortcut).exists()
+        )
 
 
 class ShortcutReadApiTests(ShortcutApiFixtures, APITestCase):
@@ -377,7 +374,7 @@ class ShortcutReadApiTests(ShortcutApiFixtures, APITestCase):
 
         def archive(*nodes):
             response = self.client.post(
-                "/api/v1/files/bulk-download",
+                "/api/v1/files/download",
                 {"uuids": [str(node.uuid) for node in nodes]},
                 format="json",
             )
@@ -394,8 +391,8 @@ class ShortcutReadApiTests(ShortcutApiFixtures, APITestCase):
         self.client.force_authenticate(user=self.alice)
 
         share = self.client.post(
-            f"/api/v1/files/{shortcut.uuid}/share",
-            {"shared_with": self.bob.pk, "permission": "ro"},
+            f"/api/v1/files/{shortcut.uuid}/shares",
+            {"user": self.bob.pk, "permission": "ro"},
             format="json",
         )
         link = self.client.post(
@@ -412,7 +409,9 @@ class ShortcutActionsTests(ShortcutApiFixtures, APITestCase):
     def _action_ids(self, user, node):
         self.client.force_authenticate(user=user)
         response = self.client.post(
-            "/api/v1/files/actions", {"uuids": [str(node.uuid)]}, format="json"
+            "/api/v1/files/available-actions",
+            {"uuids": [str(node.uuid)]},
+            format="json",
         )
         self.assertEqual(response.status_code, 200, response.content)
         data = response.json()

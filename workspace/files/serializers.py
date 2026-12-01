@@ -1,26 +1,45 @@
 from contextlib import contextmanager
 
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from django.core.files.base import ContentFile
 from django.db.models.manager import BaseManager
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.exceptions import APIException, PermissionDenied
+from rest_framework.fields import empty
 
+from workspace.ai.services.image import (
+    DEFAULT_SIZE,
+    MAX_EDIT_SOURCE_BYTES,
+    VALID_SIZES,
+)
 from workspace.common.qr import QR_IMAGE_KINDS
+from workspace.common.serializers import (
+    ActionSerializer,
+    ApiModelSerializer,
+    InstantField,
+    SummaryField,
+    UuidListSerializer,
+    ValuesField,
+)
 from workspace.common.services.mentions import render_comment_body
 from workspace.files.queries import (
     FilePermission,
     accessible_files_q,
-    annotate_for_serializer,
     can_create_in,
     get_permission,
     reads_full_path,
+    trash_permissions_bulk,
     visible_path,
 )
+from workspace.files.sensitivity import mark_sensitive, sensitive_level
 from workspace.files.services import tree
-from workspace.files.services.content_writes import clear_content, update_content
+from workspace.files.services.content_writes import update_content
 from workspace.files.services.image_edits import (
     ROTATIONS,
     edit_problem,
@@ -47,23 +66,37 @@ from workspace.files.services.scanning.policy import QuarantinedSource
 from workspace.files.services.sharing import share_link_url
 from workspace.files.services.shortcuts import (
     UNAVAILABLE,
+    ShortcutState,
     TargetUnreachable,
     attach_resolutions,
     create_shortcut,
     resolution_of,
 )
+from workspace.files.services.storage_analysis import CATEGORY_META, QUERY_MAX_LENGTH
+from workspace.files.services.thumbnails.generation import THUMBNAIL_SIZES
 from workspace.files.services.transfers import OnConflict, move_item
 from workspace.files.services.tree import GroupMismatch
 from workspace.files.services.uploads import CHUNK_SIZE
+from workspace.projects.models import Project
+from workspace.projects.queries import user_project_ids
+from workspace.projects.serializers import ProjectSummarySerializer
+from workspace.users.queries import nameable_groups
+from workspace.users.serializers import GroupSummarySerializer, UserSummarySerializer
 
 from .models import (
     File,
     FileComment,
+    FileEvent,
     FileOperation,
+    FileShare,
     FileShareLink,
+    FileTag,
+    Tag,
     UploadSession,
     canonical_name,
 )
+
+User = get_user_model()
 
 
 class FileLocked(APIException):
@@ -89,7 +122,7 @@ def locked_payload(holder):
     """The 423 body, holder included so the UI can name who is editing."""
     body = {"detail": FileLocked.default_detail}
     if holder is not None:
-        body["locked_by"] = {"id": holder.pk, "username": holder.username}
+        body["locked_by"] = UserSummarySerializer(holder).data
     return body
 
 
@@ -244,12 +277,106 @@ class ReachableNodeField(serializers.PrimaryKeyRelatedField):
         ).distinct()
 
 
-class FileListSerializer(serializers.ListSerializer):
-    """Resolves every shortcut of the page in one batch before serializing.
+def _reachable_nodes(queryset, context):
+    user = getattr(context.get("request"), "user", None)
+    if user is None:
+        return queryset.none()
+    # distinct: the share branches of the access filter join one row per
+    # share. Asked of one node by its key, where listing all a user can open
+    # would read their whole library for every node a request names.
+    return queryset.filter(accessible_files_q(user), deleted_at__isnull=True).distinct()
 
-    Without it each shortcut would resolve its target on its own: two or
-    three queries per row.
-    """
+
+def _own_groups(queryset, context):
+    return queryset.filter(user=context["request"].user)
+
+
+def permission_name(permission):
+    """A ``FilePermission`` as the API spells it; None for no access."""
+    return None if permission is None else FilePermission(permission).name.lower()
+
+
+PERMISSION_NAMES = [permission.name.lower() for permission in FilePermission]
+
+
+class FolderSummarySerializer(serializers.Serializer):
+    """A folder as a node names the one it sits in."""
+
+    uuid = serializers.UUIDField()
+    name = serializers.CharField()
+
+
+class ParentField(SummaryField):
+    """The folder a node sits in, a folder the caller can reach when written."""
+
+    def __init__(self, **kwargs):
+        super().__init__(
+            FolderSummarySerializer,
+            queryset=File.objects.all(),
+            narrow=_reachable_nodes,
+            **kwargs,
+        )
+
+    def get_attribute(self, instance):
+        # The folders above a node reached through a share are its owner's:
+        # neither their names nor their uuids.
+        if instance.parent_id is None or not _require_annotation(
+            instance, "full_path_visible"
+        ):
+            return None
+        return {
+            "uuid": instance.parent_id,
+            "name": _require_annotation(instance, "parent_name"),
+        }
+
+
+class SensitiveField(serializers.BooleanField):
+    """Whether previews of the file are blurred for those who asked for it."""
+
+    # A form that does not send it says nothing, where a checkbox would say no.
+    default_empty_html = empty
+
+    def get_attribute(self, instance):
+        return bool(sensitive_level(instance))
+
+
+class FileTagSerializer(serializers.Serializer):
+    """A tag of the caller's on a file."""
+
+    uuid = serializers.UUIDField(source="tag.uuid")
+    name = serializers.CharField(source="tag.name")
+    icon = serializers.CharField(source="tag.icon")
+    color = serializers.CharField(source="tag.color")
+    source = serializers.ChoiceField(choices=FileTag.Source.choices)
+
+
+class ShortcutTargetSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    name = serializers.CharField()
+    node_type = serializers.ChoiceField(choices=File.NodeType.choices)
+    parent = FolderSummarySerializer(allow_null=True)
+    path = serializers.CharField()
+    mime_type = serializers.CharField(allow_null=True)
+    type = serializers.CharField(allow_null=True)
+    category = serializers.CharField(allow_null=True)
+    size = serializers.IntegerField(allow_null=True)
+    type_icon = serializers.CharField()
+    type_color = serializers.CharField()
+    is_viewable = serializers.BooleanField()
+    is_quarantined = serializers.BooleanField()
+    has_thumbnail = serializers.BooleanField()
+
+
+class ShortcutSerializer(serializers.Serializer):
+    state = serializers.ChoiceField(
+        choices=[(state.value, state.value) for state in ShortcutState]
+    )
+    target = ShortcutTargetSerializer(allow_null=True)
+
+
+class FileListSerializer(serializers.ListSerializer):
+    """Resolves the shortcuts and the caller's permissions of the page in one
+    batch before serializing: each row would otherwise ask on its own."""
 
     def to_representation(self, data):
         iterable = data.all() if isinstance(data, BaseManager) else data
@@ -257,10 +384,44 @@ class FileListSerializer(serializers.ListSerializer):
         user = _viewer(self)
         if user is not None:
             attach_resolutions(user, items)
+            permissions = trash_permissions_bulk(user, items)
+            for item in items:
+                item.viewer_permission = permissions[item.pk]
         return [self.child.to_representation(item) for item in items]
 
 
-class FileSerializer(serializers.ModelSerializer):
+class FileSerializer(ApiModelSerializer):
+    # A default rather than `required=False` on both: the model's uniqueness
+    # checks ask for a value of every column they compare.
+    parent = ParentField(
+        default=None,
+        allow_null=True,
+        help_text=(
+            "The folder the node sits in, null at a root. A node that only "
+            "reached the caller through a share has none of theirs."
+        ),
+    )
+    owner = SummaryField(UserSummarySerializer, read_only=True)
+    group = SummaryField(
+        GroupSummarySerializer,
+        queryset=Group.objects.all(),
+        narrow=_own_groups,
+        default=None,
+        allow_null=True,
+        help_text=(
+            "The group whose folder holds the node, null in a personal tree. "
+            "Set on creation only, and it must be the parent folder's."
+        ),
+    )
+    file = serializers.FileField(
+        write_only=True,
+        required=False,
+        allow_empty_file=True,
+        help_text=(
+            "The bytes of a new file, as multipart/form-data. A file created "
+            "without them is empty."
+        ),
+    )
     is_folder = serializers.SerializerMethodField(
         help_text="True when node_type is 'folder'."
     )
@@ -274,7 +435,7 @@ class FileSerializer(serializers.ModelSerializer):
         help_text="True if file can be viewed in browser."
     )
     content_url = serializers.SerializerMethodField(
-        help_text="URL to fetch file content for viewing."
+        help_text="Where the bytes of the file are; null without any."
     )
     is_pinned = serializers.SerializerMethodField(
         help_text="True when the current user has pinned this folder to the sidebar."
@@ -282,7 +443,21 @@ class FileSerializer(serializers.ModelSerializer):
     is_shared = serializers.SerializerMethodField(
         help_text="True when the file has been shared with at least one user."
     )
-    tags = serializers.SerializerMethodField(help_text="Tags assigned to this file.")
+    is_sensitive = SensitiveField(
+        required=False,
+        help_text=(
+            "True when previews of the file are blurred for those who asked "
+            "for it. Writing it wins over automatic detection."
+        ),
+    )
+    permission = serializers.SerializerMethodField(
+        help_text=(
+            "What the caller may do: `view` reads, `write` also replaces the "
+            "content, `edit` also renames, moves and trashes, `manage` also "
+            "shares."
+        )
+    )
+    tags = FileTagSerializer(source="file_tags", many=True, read_only=True)
     path = serializers.SerializerMethodField(
         help_text=(
             "Slash-separated path from the root of the owner's tree or the "
@@ -354,7 +529,7 @@ class FileSerializer(serializers.ModelSerializer):
             "name",
             "node_type",
             "parent",
-            "content",
+            "file",
             "size",
             "mime_type",
             "type",
@@ -375,6 +550,8 @@ class FileSerializer(serializers.ModelSerializer):
             "content_url",
             "is_pinned",
             "is_shared",
+            "is_sensitive",
+            "permission",
             "tags",
             "has_children",
             "on_conflict",
@@ -393,7 +570,6 @@ class FileSerializer(serializers.ModelSerializer):
         read_only_fields = [
             "has_thumbnail",
             "image_edit",
-            "owner",
             "created_at",
             "updated_at",
             "deleted_at",
@@ -401,14 +577,6 @@ class FileSerializer(serializers.ModelSerializer):
             "content_hash",
             "path",
             "category",
-            "is_favorite",
-            "is_pinned",
-            "is_shared",
-            "tags",
-            "scan_status",
-            "scan_signature",
-            "is_quarantined",
-            "processing_status",
         ]
         extra_kwargs = {
             "uuid": {
@@ -416,19 +584,11 @@ class FileSerializer(serializers.ModelSerializer):
             },
             "name": {"help_text": "Display name of the file or folder."},
             "node_type": {"help_text": "One of 'file', 'folder' or 'shortcut'."},
-            "parent": {"help_text": "Parent folder UUID."},
-            "content": {
-                "help_text": "File payload. Must be empty for folders.",
-                "allow_empty_file": True,
-                "required": False,
-                "write_only": True,
-            },
             "size": {"help_text": "File size in bytes."},
             "content_hash": {
                 "help_text": "SHA-256 hex digest of the content. Empty for folders."
             },
             "mime_type": {"help_text": "MIME type for file nodes."},
-            "owner": {"help_text": "Owner user id."},
             "created_at": {"help_text": "Creation timestamp."},
             "updated_at": {"help_text": "Last update timestamp."},
         }
@@ -456,6 +616,15 @@ class FileSerializer(serializers.ModelSerializer):
         # returns False for folders.
         return obj.is_viewable()
 
+    @extend_schema_field(serializers.ChoiceField(choices=PERMISSION_NAMES))
+    def get_permission(self, obj):
+        if not hasattr(obj, "viewer_permission"):
+            user = _viewer(self)
+            obj.viewer_permission = (
+                None if user is None else trash_permissions_bulk(user, [obj])[obj.pk]
+            )
+        return permission_name(obj.viewer_permission)
+
     def _resolution(self, obj):
         user = _viewer(self)
         if user is None:
@@ -476,7 +645,7 @@ class FileSerializer(serializers.ModelSerializer):
             return _node_color(target) if target else _node_color(obj)
         return _node_color(obj)
 
-    @extend_schema_field(OpenApiTypes.OBJECT)
+    @extend_schema_field(ShortcutSerializer(allow_null=True))
     def get_shortcut(self, obj):
         from workspace.files.services.scanning.policy import is_blocked
 
@@ -485,33 +654,33 @@ class FileSerializer(serializers.ModelSerializer):
         resolution = self._resolution(obj)
         target = resolution.target
         if target is None:
-            return {"state": resolution.state, "target": None}
-        full_path_readable = reads_full_path(resolution.permission)
-        return {
-            "state": resolution.state,
-            "target": {
-                "uuid": str(target.uuid),
-                "name": target.name,
-                "node_type": target.node_type,
-                # The folders above a node reached through a share are the
-                # owner's: neither their names nor their uuids.
-                "parent": (
-                    str(target.parent_id)
-                    if full_path_readable and target.parent_id
-                    else None
-                ),
-                "path": visible_path(target, resolution.permission),
-                "mime_type": target.mime_type,
-                "type": target.type,
-                "category": target.category,
-                "size": target.size,
-                "type_icon": _node_icon(target),
-                "type_color": _node_color(target),
-                "is_viewable": not is_blocked(target) and target.is_viewable(),
-                "is_quarantined": is_blocked(target),
-                "has_thumbnail": target.has_thumbnail,
-            },
-        }
+            return ShortcutSerializer({"state": resolution.state, "target": None}).data
+        # The folders above a node reached through a share are the owner's:
+        # neither their names nor their uuids.
+        parent = None
+        if reads_full_path(resolution.permission) and target.parent_id:
+            parent = {"uuid": target.parent_id, "name": target.parent.name}
+        return ShortcutSerializer(
+            {
+                "state": resolution.state,
+                "target": {
+                    "uuid": target.uuid,
+                    "name": target.name,
+                    "node_type": target.node_type,
+                    "parent": parent,
+                    "path": visible_path(target, resolution.permission),
+                    "mime_type": target.mime_type,
+                    "type": target.type,
+                    "category": target.category,
+                    "size": target.size,
+                    "type_icon": _node_icon(target),
+                    "type_color": _node_color(target),
+                    "is_viewable": not is_blocked(target) and target.is_viewable(),
+                    "is_quarantined": is_blocked(target),
+                    "has_thumbnail": target.has_thumbnail,
+                },
+            }
+        ).data
 
     @extend_schema_field(OpenApiTypes.STR)
     def get_content_url(self, obj):
@@ -520,7 +689,7 @@ class FileSerializer(serializers.ModelSerializer):
         if is_blocked(obj):
             return None
         if obj.node_type == File.NodeType.FILE and obj.content:
-            return f"/api/v1/files/{obj.uuid}/content"
+            return reverse("file-content", kwargs={"uuid": obj.uuid})
         return None
 
     @extend_schema_field(OpenApiTypes.STR)
@@ -581,20 +750,6 @@ class FileSerializer(serializers.ModelSerializer):
             return False
         return bool(_require_annotation(obj, "has_children"))
 
-    @extend_schema_field({"type": "array", "items": {"type": "object"}})
-    def get_tags(self, obj):
-        fts = obj.file_tags.all()  # uses prefetch cache if available
-        return [
-            {
-                "uuid": str(ft.tag.uuid),
-                "name": ft.tag.name,
-                "icon": ft.tag.icon,
-                "color": ft.tag.color,
-                "source": ft.source,
-            }
-            for ft in fts
-        ]
-
     def validate_name(self, value):
         return validate_node_name(value)
 
@@ -613,34 +768,40 @@ class FileSerializer(serializers.ModelSerializer):
             if "uuid" in initial_data:
                 incoming_uuid = str(initial_data.get("uuid")).lower()
                 if incoming_uuid != str(self.instance.uuid).lower():
-                    errors["uuid"] = "This field is immutable."
-
-            if "owner" in initial_data:
-                incoming_owner = str(initial_data.get("owner"))
-                if incoming_owner != str(self.instance.owner_id):
-                    errors["owner"] = "This field is immutable."
+                    errors["uuid"] = [gettext("This cannot be changed.")]
 
             if "node_type" in initial_data:
                 if str(initial_data.get("node_type")) != self.instance.node_type:
-                    errors["node_type"] = "This field is immutable."
+                    errors["node_type"] = [gettext("This cannot be changed.")]
 
-            if "group" in initial_data:
-                errors["group"] = "Group cannot be changed directly."
+            if "group" in attrs:
+                attrs.pop("group")
+                errors["group"] = [gettext("This cannot be changed.")]
 
             # Unchanged is not a move: a client may send the row back whole.
             if "parent" in attrs and attrs.pop("parent") != self.instance.parent:
-                errors["parent"] = gettext(
-                    "Move items through /api/v1/files/operations."
-                )
+                errors["parent"] = [
+                    gettext("Move items through /api/v1/files/operations.")
+                ]
 
             if "shortcut_target" in attrs:
-                errors["shortcut_target"] = "This field is immutable."
+                errors["shortcut_target"] = [gettext("This cannot be changed.")]
 
-            if self.instance.node_type == File.NodeType.SHORTCUT and "content" in attrs:
-                errors["content"] = gettext("A shortcut has no content.")
+            if "file" in attrs:
+                errors["file"] = [
+                    gettext("Replace the content with a PUT on the file's /content.")
+                ]
 
             if errors:
                 raise serializers.ValidationError(errors)
+        elif "is_sensitive" in attrs:
+            raise serializers.ValidationError(
+                {
+                    "is_sensitive": [
+                        gettext("A file is marked once it has been created.")
+                    ]
+                }
+            )
 
         node_type = attrs.get("node_type")
         instance = self.instance
@@ -668,7 +829,7 @@ class FileSerializer(serializers.ModelSerializer):
                 tree.node_group(parent, attrs.get("group"))
             except GroupMismatch as error:
                 raise serializers.ValidationError(
-                    {"group": ["The group must be the parent folder's group."]}
+                    {"group": [gettext("The group must be the parent folder's group.")]}
                 ) from error
 
         # Validate file name uniqueness
@@ -683,23 +844,27 @@ class FileSerializer(serializers.ModelSerializer):
                 # A create told to rename picks the free name at its INSERT.
                 if conflict is not None and on_conflict != "rename":
                     if on_conflict == "replace":
-                        if attrs.get("content") is None:
+                        if attrs.get("file") is None:
                             raise serializers.ValidationError(
                                 {
-                                    "content": gettext(
-                                        "Content is required to replace "
-                                        "the existing file."
-                                    )
+                                    "file": [
+                                        gettext(
+                                            "Content is required to replace "
+                                            "the existing file."
+                                        )
+                                    ]
                                 }
                             )
                         self._replace_target = conflict
                     else:
                         raise serializers.ValidationError(
                             {
-                                "name": gettext(
-                                    "A file with the same name already "
-                                    "exists in this folder."
-                                )
+                                "name": [
+                                    gettext(
+                                        "A file with the same name already "
+                                        "exists in this folder."
+                                    )
+                                ]
                             }
                         )
 
@@ -719,9 +884,9 @@ class FileSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"shortcut_target": [gettext("A shortcut needs a target.")]}
             )
-        if attrs.get("content") is not None:
+        if attrs.get("file") is not None:
             raise serializers.ValidationError(
-                {"content": [gettext("A shortcut has no content.")]}
+                {"file": [gettext("A shortcut has no content.")]}
             )
         if on_conflict == "replace":
             raise serializers.ValidationError(
@@ -766,10 +931,10 @@ class FileSerializer(serializers.ModelSerializer):
             return self._replace_existing(replace_target, validated_data)
 
         if node_type == File.NodeType.SHORTCUT:
-            instance = self._create_shortcut(owner, validated_data)
-        elif node_type == File.NodeType.FOLDER:
+            return self._create_shortcut(owner, validated_data)
+        if node_type == File.NodeType.FOLDER:
             with name_refusals():
-                instance = tree.create_folder(
+                return tree.create_folder(
                     owner=owner,
                     name=validated_data["name"],
                     parent=validated_data.get("parent"),
@@ -778,43 +943,32 @@ class FileSerializer(serializers.ModelSerializer):
                     group=group,
                     acting_user=owner,
                 )
-        else:
-            try:
-                instance = tree.create_file(
-                    owner=owner,
-                    name=validated_data["name"],
-                    parent=validated_data.get("parent"),
-                    content=validated_data.get("content"),
-                    mime_type=validated_data.get("mime_type"),
-                    group=group,
-                    acting_user=owner,
-                    keep_both=self._on_conflict == "rename",
+        # A file sent without bytes is an empty file, not a row without content.
+        content = validated_data.get("file")
+        if content is None:
+            content = ContentFile(b"", name=validated_data["name"])
+        try:
+            return tree.create_file(
+                owner=owner,
+                name=validated_data["name"],
+                parent=validated_data.get("parent"),
+                content=content,
+                mime_type=validated_data.get("mime_type"),
+                group=group,
+                acting_user=owner,
+                keep_both=self._on_conflict == "rename",
+            )
+        except NameTaken as error:
+            # Free when validated, taken since by an upload that won the
+            # race: replacing it is what this one asked for.
+            winner = None
+            if self._on_conflict == "replace" and "file" in validated_data:
+                winner = find_name_conflict(
+                    owner, validated_data.get("parent"), validated_data["name"]
                 )
-            except NameTaken as error:
-                # Free when validated, taken since by an upload that won the
-                # race: replacing it is what this one asked for.
-                winner = None
-                if (
-                    self._on_conflict == "replace"
-                    and validated_data.get("content") is not None
-                ):
-                    winner = find_name_conflict(
-                        owner, validated_data.get("parent"), validated_data["name"]
-                    )
-                if winner is None:
-                    raise name_taken_error(error) from error
-                return self._replace_existing(winner, validated_data)
-
-        # A freshly-created node cannot have favorites, pins, shares, or
-        # children yet - attach the annotations the serializer now requires
-        # so the DRF `create()` response can be built without a re-fetch.
-        instance.is_favorite = False
-        instance.is_pinned = False
-        instance.is_shared = False
-        instance.has_children = False
-        # Its creator owns it, in their own tree or a group they are in.
-        instance.full_path_visible = True
-        return instance
+            if winner is None:
+                raise name_taken_error(error) from error
+            return self._replace_existing(winner, validated_data)
 
     def _replace_existing(self, target, validated_data):
         """Write the upload into the same-name file instead of a new row.
@@ -823,103 +977,42 @@ class FileSerializer(serializers.ModelSerializer):
         """
         user = self.context["request"].user
         ensure_replaceable(user, target)
-
-        instance = annotate_for_serializer(
-            File.objects.filter(pk=target.pk), user
-        ).first()
         with content_write_refusals():
             update_content(
-                instance,
-                validated_data["content"],
-                name=instance.name,
+                target,
+                validated_data["file"],
+                name=target.name,
                 mime_type=validated_data.get("mime_type"),
                 acting_user=user,
                 expected_hash=self.context.get("expected_content_hash"),
             )
         self.replaced_existing = True
-        return instance
+        return target
 
     def update(self, instance, validated_data):
-        # Pop content + caller-supplied mime_type so they go through the content services
-        # rather than the default ModelSerializer assignment loop.
-        content_provided = "content" in validated_data
-        uploaded = validated_data.pop("content", None)
-        explicit_mime_type = validated_data.pop("mime_type", None)
         acting_user = self.context["request"].user
-
-        # The 423 also lives on the viewset, which is where a PATCH/PUT gets
-        # its answer before any field is touched. Repeating it here is what
-        # makes the rule hold for every caller of the serializer - the
-        # shared-write fallback, a management command, a future endpoint.
         ensure_unlocked(acting_user, instance)
+        sensitive = validated_data.pop("is_sensitive", None)
 
         if "name" in validated_data and validated_data["name"] != instance.name:
             _rename(acting_user, instance, validated_data["name"])
 
         # DRF's update() ends in a bare save(), which writes every column back
-        # from an instance loaded when the request began. A PATCH that only
-        # renames or recolours would then revert a lock, or the content columns
-        # of a save, that landed while it was in flight - undoing from the side
-        # exactly what the conditional content write refuses head-on. Write the
-        # fields this request carries and leave the rest of the row alone.
+        # from an instance loaded when the request began: a PATCH that only
+        # renames or recolours would revert a lock, or the content columns of
+        # a save, that landed while it was in flight.
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         touched = [attr for attr in validated_data if attr in _WRITABLE_COLUMNS]
         if touched:
             instance.save(update_fields=touched)
-
-        if content_provided:
-            if uploaded is None:
-                # ``content: null`` destroys content as surely as bytes do, so
-                # it goes through the same conditional statement rather than a
-                # bare save() a lock taken meanwhile would never see.
-                with content_write_refusals():
-                    clear_content(
-                        instance,
-                        acting_user=acting_user,
-                        expected_hash=self.context.get("expected_content_hash"),
-                    )
-            elif instance.node_type == File.NodeType.FILE:
-                # The viewset answers 412 before a byte is read when the row has
-                # already moved; this passes the same expectation down so the
-                # database decides it, which is the half that holds under two
-                # writers racing with the same expectation.
-                with content_write_refusals():
-                    update_content(
-                        instance,
-                        uploaded,
-                        name=instance.name,
-                        mime_type=explicit_mime_type,
-                        acting_user=acting_user,
-                        expected_hash=self.context.get("expected_content_hash"),
-                        edit=True,
-                    )
-            else:
-                instance.content = uploaded
-                instance.size = None
-                instance.content_hash = ""
-                instance.save(update_fields=["content", "size", "content_hash"])
-        elif explicit_mime_type is not None:
-            instance.mime_type = explicit_mime_type
-            instance.save(update_fields=["mime_type"])
-
+        if sensitive is not None:
+            mark_sensitive([instance.pk], sensitive)
         return instance
 
 
-class FileCommentAuthorSerializer(serializers.Serializer):
-    id = serializers.IntegerField(source="pk")
-    username = serializers.CharField()
-    first_name = serializers.CharField()
-    last_name = serializers.CharField()
-    avatar_url = serializers.SerializerMethodField()
-
-    @extend_schema_field(OpenApiTypes.STR)
-    def get_avatar_url(self, obj):
-        return f"/api/v1/users/{obj.pk}/avatar"
-
-
-class FileCommentSerializer(serializers.ModelSerializer):
-    author = FileCommentAuthorSerializer(read_only=True)
+class FileCommentSerializer(ApiModelSerializer):
+    author = UserSummarySerializer(read_only=True)
     body_html = serializers.SerializerMethodField()
 
     class Meta:
@@ -932,29 +1025,12 @@ class FileCommentSerializer(serializers.ModelSerializer):
             "body_html",
             "edited_at",
             "created_at",
-            "deleted_at",
         ]
-        read_only_fields = [
-            "uuid",
-            "file",
-            "author",
-            "body_html",
-            "edited_at",
-            "created_at",
-            "deleted_at",
-        ]
+        read_only_fields = ["uuid", "file", "edited_at", "created_at"]
 
     @extend_schema_field(OpenApiTypes.STR)
     def get_body_html(self, obj):
         return render_comment_body(obj.body, self.context.get("mention_map") or {})
-
-
-class FileCommentCreateSerializer(serializers.Serializer):
-    body = serializers.CharField()
-
-
-class FileCommentEditSerializer(serializers.Serializer):
-    body = serializers.CharField()
 
 
 class ImageCropSerializer(serializers.Serializer):
@@ -983,52 +1059,6 @@ class ImageRotateSerializer(serializers.Serializer):
     """``POST /api/v1/files/<uuid>/image-edit/rotate``: clockwise quarter turns."""
 
     quarter_turns = serializers.ChoiceField(choices=(-1, 1))
-
-
-class FileMarksSerializer(serializers.Serializer):
-    items = serializers.ListField(
-        child=serializers.UUIDField(),
-        allow_empty=False,
-        max_length=MAX_ITEMS,
-        help_text="Files and folders to mark or unmark.",
-    )
-    value = serializers.BooleanField(
-        help_text="True to add the mark, false to take it off."
-    )
-
-
-class FileMarksResultSerializer(serializers.Serializer):
-    items = serializers.ListField(
-        child=serializers.UUIDField(),
-        help_text="The items that are now as asked.",
-    )
-
-
-class PinnedReorderSerializer(serializers.Serializer):
-    """Validate the payload of ``POST /api/v1/files/pinned/reorder``.
-
-    All checks live in ``validate_order`` so errors render as a flat list of
-    strings on the ``order`` key. The orjson renderer used project-wide cannot
-    serialize the int-keyed dicts that DRF's per-item ``ListField(child=...)``
-    validation produces, so we cannot delegate UUID parsing to ``UUIDField``.
-    """
-
-    order = serializers.ListField()
-
-    def validate_order(self, value):
-        import uuid as uuid_module
-
-        parsed = []
-        for item in value:
-            if not isinstance(item, str):
-                raise serializers.ValidationError("order items must be UUID strings.")
-            try:
-                parsed.append(uuid_module.UUID(item))
-            except ValueError:
-                raise serializers.ValidationError(f"Invalid UUID: {item}") from None
-        if len(set(parsed)) != len(parsed):
-            raise serializers.ValidationError("Duplicate UUIDs in order.")
-        return parsed
 
 
 class UploadSessionCreateSerializer(serializers.Serializer):
@@ -1262,13 +1292,6 @@ class FileOperationSerializer(serializers.ModelSerializer):
         return obj.cancel_requested_at is not None
 
 
-class FileListQuerySerializer(serializers.Serializer):
-    """The identifiers the listing takes from its query string."""
-
-    parent = serializers.UUIDField(required=False)
-    group = serializers.IntegerField(required=False, min_value=1)
-
-
 class ShareLinkCreateSerializer(serializers.Serializer):
     """The options of a new public link, typed. Which combinations a link may
     carry is the service's rule (``sharing.create_share_link``)."""
@@ -1293,7 +1316,7 @@ class ShareLinkCreateSerializer(serializers.Serializer):
     )
 
 
-class ShareLinkSerializer(serializers.ModelSerializer):
+class ShareLinkSerializer(ApiModelSerializer):
     url = serializers.SerializerMethodField()
     qrcode_url = serializers.SerializerMethodField()
     node_type = serializers.CharField(source="file.node_type", read_only=True)
@@ -1331,4 +1354,496 @@ class ShareLinkQRCodeQuerySerializer(serializers.Serializer):
         choices=QR_IMAGE_KINDS,
         default="svg",
         help_text="`svg` to show the code in a page, `png` to save or print it.",
+    )
+
+
+# --- tags --------------------------------------------------------------------------
+
+
+def _own_tags(queryset, context):
+    return queryset.filter(owner=context["request"].user)
+
+
+class TagSerializer(ApiModelSerializer):
+    file_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Tag
+        fields = [
+            "uuid",
+            "name",
+            "icon",
+            "color",
+            "is_favorite",
+            "file_count",
+            "created_at",
+        ]
+        read_only_fields = ["uuid", "created_at"]
+
+    def get_file_count(self, tag) -> int:
+        # Annotated by `tags_with_usage`; a tag answered by a write has not
+        # been counted and reports zero.
+        return getattr(tag, "file_count", 0)
+
+    def validate_name(self, value):
+        taken = Tag.objects.filter(owner=self.context["request"].user, name=value)
+        if self.instance:
+            taken = taken.exclude(pk=self.instance.pk)
+        if taken.exists():
+            raise serializers.ValidationError(
+                gettext("A tag with this name already exists.")
+            )
+        return value
+
+
+@extend_schema_field(OpenApiTypes.UUID)
+class OwnTagField(serializers.PrimaryKeyRelatedField):
+    """One of the caller's tags; anyone else's reads as unknown."""
+
+    def get_queryset(self):
+        return _own_tags(Tag.objects.all(), self.context)
+
+
+class TagMergeSerializer(serializers.Serializer):
+    into = OwnTagField(help_text="The tag that takes over every assignment.")
+
+
+class FileTaggingSerializer(serializers.Serializer):
+    tag = OwnTagField()
+
+
+class FileMarkingSerializer(serializers.Serializer):
+    is_sensitive = serializers.BooleanField()
+
+
+# --- shares ------------------------------------------------------------------------
+
+
+def _active_users(queryset, context):
+    return queryset.filter(is_active=True)
+
+
+def _nameable_groups(queryset, context):
+    return queryset.filter(pk__in=nameable_groups(context["request"].user))
+
+
+def _own_projects(queryset, context):
+    return queryset.filter(pk__in=user_project_ids(context["request"].user))
+
+
+SHARE_TARGETS = {
+    "user": "shared_with",
+    "group": "shared_with_group",
+    "project": "shared_with_project",
+}
+
+
+class FileShareSerializer(ApiModelSerializer):
+    user = SummaryField(
+        UserSummarySerializer,
+        source="shared_with",
+        queryset=User.objects.all(),
+        narrow=_active_users,
+        required=False,
+        allow_null=True,
+    )
+    group = SummaryField(
+        GroupSummarySerializer,
+        source="shared_with_group",
+        queryset=Group.objects.all(),
+        narrow=_nameable_groups,
+        required=False,
+        allow_null=True,
+    )
+    project = SummaryField(
+        ProjectSummarySerializer,
+        source="shared_with_project",
+        queryset=Project.objects.all(),
+        narrow=_own_projects,
+        required=False,
+        allow_null=True,
+    )
+
+    class Meta:
+        model = FileShare
+        fields = ["uuid", "user", "group", "project", "permission", "created_at"]
+        read_only_fields = ["uuid", "created_at"]
+        # The model's own checks would name the columns, not the fields.
+        validators = []
+
+    def validate(self, attrs):
+        targets = {
+            name: attrs[column]
+            for name, column in SHARE_TARGETS.items()
+            if attrs.get(column) is not None
+        }
+        if self.instance is not None:
+            if targets:
+                name = next(iter(targets))
+                raise serializers.ValidationError(
+                    {name: [gettext("This cannot be changed once set.")]}
+                )
+            return attrs
+        if len(targets) != 1:
+            raise serializers.ValidationError(
+                gettext("Give exactly one of user, group and project.")
+            )
+        (name, target), *_rest = targets.items()
+        if name == "user" and target.pk == self.context["request"].user.pk:
+            raise serializers.ValidationError(
+                {"user": [gettext("Cannot share with yourself.")]}
+            )
+        shared = FileShare.objects.filter(
+            file=self.context["file"], **{SHARE_TARGETS[name]: target}
+        )
+        if shared.exists():
+            raise serializers.ValidationError(
+                {name: [gettext("The file is already shared with them.")]}
+            )
+        return attrs
+
+
+# --- lock --------------------------------------------------------------------------
+
+
+class FileLockSerializer(serializers.Serializer):
+    """The editing lock of a file. One past its deadline reads as none."""
+
+    locked_by = serializers.SerializerMethodField()
+    locked_at = serializers.SerializerMethodField()
+    expires_at = serializers.SerializerMethodField()
+
+    def _held(self, file_obj):
+        deadline = file_obj.lock_expires_at
+        return (
+            file_obj.locked_by_id is not None
+            and deadline is not None
+            and deadline > timezone.now()
+        )
+
+    @extend_schema_field(UserSummarySerializer(allow_null=True))
+    def get_locked_by(self, file_obj):
+        if not self._held(file_obj):
+            return None
+        return UserSummarySerializer(file_obj.locked_by).data
+
+    @extend_schema_field(InstantField(allow_null=True))
+    def get_locked_at(self, file_obj):
+        if not self._held(file_obj):
+            return None
+        return InstantField().to_representation(file_obj.locked_at)
+
+    @extend_schema_field(InstantField(allow_null=True))
+    def get_expires_at(self, file_obj):
+        if not self._held(file_obj):
+            return None
+        return InstantField().to_representation(file_obj.lock_expires_at)
+
+
+# --- events ------------------------------------------------------------------------
+
+
+class FileEventSerializer(ApiModelSerializer):
+    label = serializers.CharField(source="short_label")
+    icon = serializers.CharField()
+    actor = UserSummarySerializer(allow_null=True)
+
+    class Meta:
+        model = FileEvent
+        fields = ["uuid", "action", "label", "icon", "actor", "metadata", "created_at"]
+        read_only_fields = fields
+
+
+# --- image edits -------------------------------------------------------------------
+
+
+class ImageEditResultSerializer(serializers.Serializer):
+    image_edit = serializers.JSONField(
+        allow_null=True, help_text="The edit now shown; null back on the original."
+    )
+    version = serializers.CharField(
+        help_text="The token the thumbnail URL carries for this edit."
+    )
+    thumbnail_ready = serializers.BooleanField(
+        help_text=(
+            "Whether that thumbnail is drawn yet; a `files.processing.settled` "
+            "event follows otherwise."
+        )
+    )
+
+
+class AIEditSerializer(serializers.Serializer):
+    prompt = serializers.CharField(help_text="What to change in the image.")
+    size = serializers.ChoiceField(choices=VALID_SIZES, default=DEFAULT_SIZE)
+    file = serializers.FileField(
+        required=False,
+        help_text=(
+            "The image to edit instead of the stored one: the result of a "
+            "previous edit, to refine it."
+        ),
+    )
+
+    def validate_file(self, upload):
+        if upload.size > MAX_EDIT_SOURCE_BYTES:
+            raise serializers.ValidationError(
+                gettext("This image is too large to edit.")
+            )
+        return upload
+
+
+# --- bytes -------------------------------------------------------------------------
+
+
+class FileSelectionSerializer(UuidListSerializer):
+    """The nodes of an archive, however many: a batch can be sent in slices,
+    an archive cannot."""
+
+    uuids = serializers.ListField(child=serializers.UUIDField(), allow_empty=False)
+
+
+class ThumbnailQuerySerializer(serializers.Serializer):
+    size = serializers.ChoiceField(
+        choices=THUMBNAIL_SIZES,
+        required=False,
+        default=THUMBNAIL_SIZES[-1],
+        help_text="Longest side in pixels; the largest without it.",
+    )
+
+
+# --- available actions -------------------------------------------------------------
+
+# Keyed by action then by uuid: the keys are data, so no serializer describes
+# it. The same dozen actions repeat for every file of a listing, hence a
+# catalogue of the distinct ones and, per file, the keys that apply.
+FILE_ACTIONS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "actions": {
+            "type": "object",
+            "description": (
+                "The distinct actions, by key: the action id, suffixed with "
+                "`#n` when the same action reads differently for some files "
+                "(a toggle whose label follows the file's state)."
+            ),
+            "additionalProperties": {
+                "type": "object",
+                "properties": {
+                    **{
+                        name: {"type": "boolean" if name == "bulk" else "string"}
+                        for name in ActionSerializer().fields
+                    },
+                    "state": {"type": "object"},
+                },
+                "required": list(ActionSerializer().fields),
+            },
+        },
+        "files": {
+            "type": "object",
+            "description": (
+                "For each uuid asked, the keys of the actions that apply. "
+                "Empty for a file the caller cannot reach."
+            ),
+            "additionalProperties": {"type": "array", "items": {"type": "string"}},
+        },
+    },
+    "required": ["actions", "files"],
+}
+
+
+# --- storage -----------------------------------------------------------------------
+
+
+class StorageQuerySerializer(serializers.Serializer):
+    category = serializers.ChoiceField(
+        choices=sorted(CATEGORY_META),
+        required=False,
+        help_text="Narrows the largest files to one category.",
+    )
+    q = serializers.CharField(
+        required=False,
+        max_length=QUERY_MAX_LENGTH,
+        help_text=(
+            "A fragment of a path: narrows the largest files to those "
+            "matching, and the duplicates to the groups with a matching copy."
+        ),
+    )
+
+
+class StorageFolderSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    name = serializers.CharField()
+    path = serializers.CharField()
+    parent = serializers.UUIDField(allow_null=True)
+    group = serializers.CharField(allow_null=True)
+
+
+class StorageCategorySerializer(serializers.Serializer):
+    key = serializers.CharField()
+    label = serializers.CharField()
+    icon = serializers.CharField()
+    css_class = serializers.CharField()
+    size = serializers.IntegerField()
+    count = serializers.IntegerField()
+    percent = serializers.FloatField()
+
+
+class StorageSubfolderSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField(
+        allow_null=True, help_text="Null for the files sitting in the folder itself."
+    )
+    name = serializers.CharField()
+    icon = serializers.CharField()
+    color = serializers.CharField()
+    size = serializers.IntegerField()
+    count = serializers.IntegerField()
+    percent = serializers.FloatField()
+
+
+class StorageFileSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    name = serializers.CharField()
+    path = serializers.CharField()
+    size = serializers.IntegerField()
+    type = serializers.CharField(allow_null=True)
+    category = serializers.CharField(allow_null=True)
+    parent = serializers.UUIDField(allow_null=True)
+    matches = serializers.BooleanField(help_text="Whether its path holds `q`.")
+
+
+class StorageDuplicateGroupSerializer(serializers.Serializer):
+    content_hash = serializers.CharField()
+    size = serializers.IntegerField()
+    copies = serializers.IntegerField()
+    wasted = serializers.IntegerField()
+    files = StorageFileSerializer(many=True)
+    omitted = serializers.IntegerField(help_text="Copies left out of `files`.")
+
+
+class StorageTotalsSerializer(serializers.Serializer):
+    size = serializers.IntegerField()
+    count = serializers.IntegerField()
+
+
+class StorageSerializer(serializers.Serializer):
+    """What takes up space in a folder, or in the caller's personal files."""
+
+    folder = StorageFolderSerializer(allow_null=True)
+    is_root = serializers.BooleanField()
+    total_size = serializers.IntegerField()
+    file_count = serializers.IntegerField()
+    folder_count = serializers.IntegerField()
+    categories = StorageCategorySerializer(many=True)
+    subfolders = StorageSubfolderSerializer(many=True)
+    largest_files = StorageFileSerializer(many=True)
+    largest_files_category = serializers.CharField(allow_null=True)
+    query = serializers.CharField(allow_null=True)
+    duplicates = StorageDuplicateGroupSerializer(many=True)
+    duplicates_truncated = serializers.BooleanField()
+    trash = StorageTotalsSerializer(allow_null=True)
+    quota = serializers.IntegerField(allow_null=True)
+    quota_used = serializers.IntegerField(allow_null=True)
+
+
+# --- sync --------------------------------------------------------------------------
+
+
+class SyncResultSerializer(serializers.Serializer):
+    """What a sync with the storage changed in the folder."""
+
+    files_created = serializers.IntegerField()
+    folders_created = serializers.IntegerField()
+    files_soft_deleted = serializers.IntegerField()
+    folders_soft_deleted = serializers.IntegerField()
+    shortcuts_renamed = serializers.IntegerField()
+    disk_entries_renamed = serializers.IntegerField()
+    renames_followed = serializers.IntegerField()
+    error_count = serializers.IntegerField()
+
+
+# --- graph -------------------------------------------------------------------------
+
+GRAPH_SCOPES = ("mine", "all")
+
+
+class FileGraphQuerySerializer(serializers.Serializer):
+    scope = serializers.ChoiceField(
+        choices=GRAPH_SCOPES,
+        default="mine",
+        help_text="`mine` for the caller's personal files, `all` for every file they can open.",
+    )
+    type = serializers.CharField(
+        required=False, help_text="Keeps the files of this type: `markdown`."
+    )
+    ancestor = serializers.UUIDField(
+        required=False, help_text="A folder: keeps what sits below it."
+    )
+    exclude_ancestor = serializers.UUIDField(
+        required=False, help_text="A folder to leave out, with what sits below it."
+    )
+    favorite = serializers.BooleanField(required=False, allow_null=True, default=None)
+    q = serializers.CharField(required=False, help_text="Text of the name.")
+    tag = ValuesField(
+        child=serializers.UUIDField(),
+        required=False,
+        help_text="Keeps the files carrying one of these tags.",
+    )
+    include_attachments = serializers.BooleanField(
+        default=False,
+        help_text=(
+            "With `type`: adds the files of another type the nodes link to "
+            "or embed, when the caller can open them."
+        ),
+    )
+
+
+class FileGraphEdgeSerializer(serializers.Serializer):
+    source = serializers.UUIDField()
+    target = serializers.UUIDField()
+
+
+class FileGraphSerializer(serializers.Serializer):
+    nodes = FileSerializer(many=True)
+    edges = FileGraphEdgeSerializer(many=True)
+
+
+# --- public links ------------------------------------------------------------------
+
+
+class SharedLinkQuerySerializer(serializers.Serializer):
+    file = serializers.UUIDField(
+        required=False,
+        help_text="A file below the folder the link opens; the link's own node without it.",
+    )
+
+
+class SharedLinkVerifySerializer(serializers.Serializer):
+    password = serializers.CharField(trim_whitespace=False)
+
+
+class SharedLinkSerializer(serializers.Serializer):
+    """What a public link says of itself before anything is read through it."""
+
+    node_type = serializers.ChoiceField(choices=["file", "folder"])
+    name = serializers.CharField()
+    mode = serializers.ChoiceField(choices=FileShareLink.Mode.choices)
+    allows_read = serializers.BooleanField()
+    allows_upload = serializers.BooleanField()
+    has_password = serializers.BooleanField()
+    created_by_name = serializers.CharField()
+    max_file_bytes = serializers.IntegerField(
+        allow_null=True, help_text="The largest file it takes; null when it takes none."
+    )
+    mime_type = serializers.CharField(allow_null=True)
+    size = serializers.IntegerField(allow_null=True)
+    category = serializers.CharField(allow_null=True)
+    is_viewable = serializers.BooleanField(
+        help_text="False for a folder, and for a link that only takes files."
+    )
+
+
+class SharedUploadSerializer(serializers.Serializer):
+    file = serializers.FileField(allow_empty_file=True)
+    node = serializers.UUIDField(
+        required=False,
+        help_text="A folder below the link's own, on a link that shows its tree.",
     )

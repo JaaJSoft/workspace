@@ -7,6 +7,7 @@ from rest_framework.test import APITestCase
 
 from workspace.files.models import File
 from workspace.files.serializers import FileSerializer
+from workspace.files.services import tree
 
 User = get_user_model()
 
@@ -75,13 +76,9 @@ class FileSerializerCreateTests(APITestCase):
         self.assertEqual(response.data["name"], "TestFolder")
         self.assertEqual(response.data["node_type"], "folder")
 
-    @patch("workspace.files.services.tree.create_folder")
+    @patch("workspace.files.services.tree.create_folder", wraps=tree.create_folder)
     def test_create_folder_calls_create_folder(self, mock_create_folder):
         """Verify tree.create_folder is called with correct args."""
-        mock_folder = File(owner=self.user, name="Docs", node_type=File.NodeType.FOLDER)
-        mock_folder.uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-        mock_create_folder.return_value = mock_folder
-
         response = self.client.post(
             "/api/v1/files",
             {
@@ -97,19 +94,9 @@ class FileSerializerCreateTests(APITestCase):
         self.assertEqual(call_kwargs.kwargs["name"], "Docs")
         self.assertEqual(call_kwargs.kwargs["owner"], self.user)
 
-    @patch("workspace.files.services.tree.create_folder")
+    @patch("workspace.files.services.tree.create_folder", wraps=tree.create_folder)
     def test_create_folder_passes_icon_and_color(self, mock_create_folder):
         """Icon and color must be forwarded to tree.create_folder."""
-        mock_folder = File(
-            owner=self.user,
-            name="Notes",
-            node_type=File.NodeType.FOLDER,
-            icon="book",
-            color="success",
-        )
-        mock_folder.uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-        mock_create_folder.return_value = mock_folder
-
         response = self.client.post(
             "/api/v1/files",
             {
@@ -126,18 +113,12 @@ class FileSerializerCreateTests(APITestCase):
         self.assertEqual(call_kwargs["icon"], "book")
         self.assertEqual(call_kwargs["color"], "success")
 
-    @patch("workspace.files.services.tree.create_folder")
+    @patch("workspace.files.services.tree.create_folder", wraps=tree.create_folder)
     def test_create_nested_folder_passes_parent(self, mock_create_folder):
         """Parent folder must be forwarded to tree.create_folder."""
         parent = File.objects.create(
             owner=self.user, name="Root", node_type=File.NodeType.FOLDER
         )
-        mock_folder = File(
-            owner=self.user, name="Sub", node_type=File.NodeType.FOLDER, parent=parent
-        )
-        mock_folder.uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-        mock_create_folder.return_value = mock_folder
-
         response = self.client.post(
             "/api/v1/files",
             {
@@ -172,19 +153,9 @@ class FileSerializerCreateTests(APITestCase):
 
     # ── File creation ─────────────────────────────────────
 
-    @patch("workspace.files.services.tree.create_file")
+    @patch("workspace.files.services.tree.create_file", wraps=tree.create_file)
     def test_create_file_calls_create_file(self, mock_create_file):
         """Verify tree.create_file is called for file nodes."""
-        mock_file = File(
-            owner=self.user,
-            name="note.md",
-            node_type=File.NodeType.FILE,
-            mime_type="text/markdown",
-            size=5,
-        )
-        mock_file.uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-        mock_create_file.return_value = mock_file
-
         response = self.client.post(
             "/api/v1/files",
             {
@@ -209,13 +180,27 @@ class FileSerializerCreateTests(APITestCase):
             {
                 "name": "test.txt",
                 "node_type": "file",
-                "content": content,
+                "file": content,
             },
             format="multipart",
         )
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data["name"], "test.txt")
+        self.assertEqual(response.data["size"], 11)
+        self.assertEqual(response.data["mime_type"], "text/plain")
+        self.assertNotIn("file", response.data)
+
+    def test_create_file_without_bytes_is_an_empty_file(self):
+        response = self.client.post(
+            "/api/v1/files", {"name": "empty.md", "node_type": "file"}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["size"], 0)
+        created = File.objects.get(pk=response.data["uuid"])
+        with created.content.open("rb") as handle:
+            self.assertEqual(handle.read(), b"")
 
     # ── Validation ────────────────────────────────────────
 

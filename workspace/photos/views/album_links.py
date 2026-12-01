@@ -19,10 +19,11 @@ from rest_framework.response import Response
 from workspace.common.exceptions import Gone
 from workspace.common.link_access import keep_private
 from workspace.core.module_guard import ModuleVisible
+from workspace.files.serializers import ThumbnailQuerySerializer
 from workspace.files.views.share_links import ShareLinkVerifyThrottle
 
 from ..queries import link_files
-from ..serializers import AlbumLinkVerifySerializer, ThumbnailQuerySerializer
+from ..serializers import AlbumLinkVerifySerializer
 from ..services.album_links import find_link, grant_access, has_access
 from .album_files import (
     archive_response,

@@ -30,7 +30,7 @@ class CreateParentAuthorizationTests(APITestCase):
                 "name": name,
                 "node_type": "file",
                 "parent": str(parent.uuid),
-                "content": SimpleUploadedFile(name, b"hello", "text/plain"),
+                "file": SimpleUploadedFile(name, b"hello", "text/plain"),
             },
             format="multipart",
         )
@@ -156,7 +156,7 @@ class CreateGroupMatchesParentTests(APITestCase):
         if group is not None:
             data["group"] = group.pk
         if node_type == "file":
-            data["content"] = SimpleUploadedFile("n", b"hello", "text/plain")
+            data["file"] = SimpleUploadedFile("n", b"hello", "text/plain")
             return self.client.post("/api/v1/files", data, format="multipart")
         return self.client.post("/api/v1/files", data, format="json")
 

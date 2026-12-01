@@ -14,7 +14,6 @@ from workspace.files.models import File, FileEvent, FileScan, ProcessingFailure
 from workspace.files.services import processors as registry
 from workspace.files.services import trash, tree
 from workspace.files.services.content_writes import (
-    clear_content,
     replace_content_storage,
     update_content,
 )
@@ -128,13 +127,6 @@ class WritePathStatusTests(PipelineTestCase):
         )
 
         self.assertEqual(self._status(f), Status.PENDING)
-
-    def test_emptying_the_content_leaves_nothing_to_process(self):
-        f = self._upload()
-
-        clear_content(f)
-
-        self.assertEqual(self._status(f), Status.READY)
 
     def test_replacing_the_content_drops_every_processor_failure(self):
         f = self._upload()

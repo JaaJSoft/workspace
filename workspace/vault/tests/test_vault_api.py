@@ -334,8 +334,8 @@ class VaultListTests(TestCase):
 
 class VaultReadTests(TestCase):
     def setUp(self):
-        self.user, _signer, self.identity = make_account("owner")
-        self.other, _signer, self.other_identity = make_account("other")
+        self.user, _, self.identity = make_account("owner")
+        self.other, _, self.other_identity = make_account("other")
         self.client.force_login(self.user)
         self.vault = make_vault(self.user)
 

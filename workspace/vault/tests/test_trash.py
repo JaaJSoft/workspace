@@ -13,7 +13,7 @@ from workspace.vault.tests.factories import make_account, make_vault
 
 class TrashServiceTests(TestCase):
     def setUp(self):
-        self.user, _signer, _identity = make_account("owner")
+        self.user = make_account("owner")[0]
         self.vault = make_vault(self.user)
         self.long_ago = timezone.now() - timedelta(days=30)
 

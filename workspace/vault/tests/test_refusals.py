@@ -28,7 +28,7 @@ class RefusalCase(TestCase):
         self.user, self.signer, self.identity = make_account("owner")
         self.client.force_login(self.user)
         self.vault = make_vault(self.user)
-        self.stranger, _signer, _identity = make_account("stranger")
+        self.stranger = make_account("stranger")[0]
         self.shared = make_vault(self.stranger)
         make_key_wrap(self.shared, self.user)
 

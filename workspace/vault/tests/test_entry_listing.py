@@ -35,10 +35,10 @@ NAME = sealed("AQID")
 
 class EntryListingCase(TestCase):
     def setUp(self):
-        self.user, _signer, self.identity = make_account("owner")
+        self.user, _, self.identity = make_account("owner")
         self.client.force_login(self.user)
         self.vault = make_vault(self.user)
-        self.other_user, _signer, _identity = make_account("stranger")
+        self.other_user = make_account("stranger")[0]
         self.other_vault = make_vault(self.other_user)
         self.clock = timezone.now() - timedelta(days=1)
 
@@ -127,7 +127,7 @@ class EntryListTests(EntryListingCase):
 
     def test_a_caller_with_no_account_reads_an_empty_list(self):
         self._entry(self.other_vault)
-        nobody, _signer, identity = make_account("nobody")
+        nobody, _, identity = make_account("nobody")
         identity.delete()
         self.client.force_login(nobody)
         self.assertEqual(self.listed(), [])

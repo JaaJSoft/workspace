@@ -31,7 +31,7 @@ class VerifySignatureTests(TestCase):
             verify_signature(self.payload, self.identity, signature)
 
     def test_a_signature_by_another_account_is_refused(self):
-        _stranger, signer, _identity = make_account("stranger")
+        signer = make_account("stranger")[1]
         with self.assertRaises(SignatureRefused):
             verify_signature(self.payload, self.identity, sign(signer, self.payload))
 
@@ -44,7 +44,7 @@ class VerifySignatureTests(TestCase):
 
 class StoreSignedTests(TestCase):
     def setUp(self):
-        self.user, _signer, _identity = make_account("owner")
+        self.user = make_account("owner")[0]
         self.vault = make_vault(self.user, metadata_sig="READ")
 
     def _stored(self):
@@ -111,7 +111,7 @@ class StoreSignedTests(TestCase):
 
 class MintingTests(TestCase):
     def setUp(self):
-        self.user, _signer, _identity = make_account("owner")
+        self.user = make_account("owner")[0]
         self.vault = make_vault(self.user)
 
     def test_a_uuid_already_held_is_refused_and_its_row_left_alone(self):

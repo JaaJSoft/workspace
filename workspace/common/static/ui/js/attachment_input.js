@@ -175,11 +175,8 @@ window.attachmentInputMixin = function attachmentInputMixin(opts = {}) {
             iconClass: 'bg-success/10 text-success',
           });
         } else {
-          const data = await resp.json().catch(() => ({}));
-          // {detail} refuses the request, {field: [...]} one value of it.
-          const fieldErrors = Object.values(data).find(Array.isArray);
           AppDialog.error({
-            message: data.detail || (fieldErrors && fieldErrors[0]) || gettext('Failed to save attachment.'),
+            message: await window.apiErrorFrom(resp, gettext('Failed to save attachment.')),
           });
         }
       } catch (e) {

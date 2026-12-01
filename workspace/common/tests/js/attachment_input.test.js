@@ -2,12 +2,17 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { loadScript } = require('./loader');
+const { loadScripts } = require('./loader');
 
 function make({ pickerResult, fetchImpl } = {}) {
   const fetchCalls = [];
   const dialogCalls = [];
-  const ctx = loadScript('workspace/common/static/ui/js/attachment_input.js', {
+  // base.html loads the reader of refused requests on every page.
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/common/static/ui/js/attachment_input.js',
+  ], {
     AppDialog: {
       filePicker: async (opts) => {
         dialogCalls.push({ kind: 'file', opts });
@@ -176,4 +181,13 @@ test('promptSaveAttachmentToFiles shows the first field error when there is no d
 
 test('promptSaveAttachmentToFiles falls back when the refusal says nothing', async () => {
   assert.equal(await errorShownFor({}), 'Failed to save attachment.');
+});
+
+test('promptSaveAttachmentToFiles falls back when the refusal is not JSON', async () => {
+  const { comp, dialogCalls } = make({
+    pickerResult: { uuid: 'folder-1', name: 'Docs' },
+    fetchImpl: async () => ({ ok: false, json: async () => { throw new SyntaxError('Unexpected token <'); } }),
+  });
+  await comp.promptSaveAttachmentToFiles('/x');
+  assert.deepEqual(dialogCalls.filter((c) => c.kind === 'error').map((c) => c.opts.message), ['Failed to save attachment.']);
 });

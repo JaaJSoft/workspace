@@ -7,6 +7,8 @@ from django.test import TestCase
 from workspace.calendar.models import Calendar, Event
 from workspace.mail.models import MailAccount, MailFolder, MailMessage
 
+ANSWERED_AT = datetime(2026, 8, 1, 12, tzinfo=UTC)
+
 User = get_user_model()
 
 
@@ -62,7 +64,7 @@ class ICSBuilderTest(TestCase):
     def test_build_reply_accepted(self):
         from workspace.calendar.services.ics_builder import build_reply
 
-        ics_bytes = build_reply(self.event, self.user, "accepted")
+        ics_bytes = build_reply(self.event, self.user, "accepted", ANSWERED_AT)
         cal = icalendar.Calendar.from_ical(ics_bytes)
         self.assertEqual(str(cal["METHOD"]), "REPLY")
         vevent = list(cal.walk("VEVENT"))[0]
@@ -74,7 +76,7 @@ class ICSBuilderTest(TestCase):
     def test_build_reply_declined(self):
         from workspace.calendar.services.ics_builder import build_reply
 
-        ics_bytes = build_reply(self.event, self.user, "declined")
+        ics_bytes = build_reply(self.event, self.user, "declined", ANSWERED_AT)
         cal = icalendar.Calendar.from_ical(ics_bytes)
         vevent = list(cal.walk("VEVENT"))[0]
         attendee = vevent["ATTENDEE"]
@@ -83,7 +85,14 @@ class ICSBuilderTest(TestCase):
     def test_build_reply_contains_organizer(self):
         from workspace.calendar.services.ics_builder import build_reply
 
-        ics_bytes = build_reply(self.event, self.user, "accepted")
+        ics_bytes = build_reply(self.event, self.user, "accepted", ANSWERED_AT)
         cal = icalendar.Calendar.from_ical(ics_bytes)
         vevent = list(cal.walk("VEVENT"))[0]
         self.assertIn("alice@example.com", str(vevent["ORGANIZER"]))
+
+    def test_build_reply_is_stamped_with_the_answer_time(self):
+        from workspace.calendar.services.ics_builder import build_reply
+
+        ics_bytes = build_reply(self.event, self.user, "accepted", ANSWERED_AT)
+        vevent = list(icalendar.Calendar.from_ical(ics_bytes).walk("VEVENT"))[0]
+        self.assertEqual(vevent["DTSTAMP"].dt, ANSWERED_AT)

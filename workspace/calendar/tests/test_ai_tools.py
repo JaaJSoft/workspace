@@ -713,7 +713,10 @@ class CalendarWriteToolsTests(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             self._respond(event_id=event.uuid, response="accepted", confirm=True)
 
-        mock_delay.assert_called_once_with(str(event.uuid), self.user.id, "accepted")
+        since = EventMember.objects.get(event=event, user=self.user).reply_pending_since
+        mock_delay.assert_called_once_with(
+            str(event.uuid), self.user.id, "accepted", since.isoformat()
+        )
 
     def test_answering_an_event_you_were_not_invited_to_errors(self):
         event = self._event()

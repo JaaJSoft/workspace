@@ -70,7 +70,8 @@ def respond_to_invitation(event_id, user, status):
     event = Event.objects.select_related("owner", "calendar").get(pk=event_id)
     owes_reply = bool(event.external_organizer and event.source_message_id)
     membership.status = status
-    membership.reply_pending_since = timezone.now() if owes_reply else None
+    answered_at = timezone.now()
+    membership.reply_pending_since = answered_at if owes_reply else None
     membership.save(update_fields=["status", "reply_pending_since"])
 
     if event.owner_id != user.id:
@@ -92,19 +93,32 @@ def respond_to_invitation(event_id, user, status):
         # A broker outage does not fail the answer: the reply is stored as
         # owed, and resend_pending_replies queues it again.
         transaction.on_commit(
-            lambda: send_ics_reply.delay(str(event.pk), user.id, answer),
+            lambda: send_ics_reply.delay(
+                str(event.pk), user.id, answer, answered_at.isoformat()
+            ),
             robust=True,
         )
     return membership, event
 
 
-def mark_reply_sent(event_id, user_id, status):
-    """Clear the reply owed for *user_id*'s answer *status*, once mailed.
+def owed_reply(event_id, user_id, status, answered_at):
+    """Whether the reply of the answer *status* given at *answered_at* is still
+    owed: an answer given since owes its own, and only that one is sent."""
+    return EventMember.objects.filter(
+        event_id=event_id,
+        user_id=user_id,
+        status=status,
+        reply_pending_since=answered_at,
+    ).exists()
 
-    An answer changed meanwhile keeps its own reply owed.
+
+def mark_reply_sent(event_id, user_id, answered_at):
+    """Clear the reply owed for the answer given at *answered_at*, once mailed.
+
+    An answer given since keeps its own reply owed.
     """
     EventMember.objects.filter(
-        event_id=event_id, user_id=user_id, status=status
+        event_id=event_id, user_id=user_id, reply_pending_since=answered_at
     ).update(reply_pending_since=None)
 
 
@@ -127,9 +141,9 @@ def resend_pending_replies():
         reply_pending_since__lt=now - REPLY_RETRY_AFTER,
         status__in=[EventMember.Status.ACCEPTED, EventMember.Status.DECLINED],
         user__isnull=False,
-    ).values_list("event_id", "user_id", "status")
+    ).values_list("event_id", "user_id", "status", "reply_pending_since")
     resent = 0
-    for event_id, user_id, status in owed:
-        send_ics_reply.delay(str(event_id), user_id, status)
+    for event_id, user_id, status, answered_at in owed:
+        send_ics_reply.delay(str(event_id), user_id, status, answered_at.isoformat())
         resent += 1
     return resent

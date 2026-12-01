@@ -1,5 +1,5 @@
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from celery import shared_task
 
@@ -16,8 +16,12 @@ logger = logging.getLogger(__name__)
     ignore_result=True,
     soft_time_limit=30,
 )
-def send_ics_reply(event_id, user_id, response_status):
-    """Send an iCalendar REPLY email to the event organizer."""
+def send_ics_reply(event_id, user_id, response_status, answered_at):
+    """Send an iCalendar REPLY email to the event organizer.
+
+    *answered_at* (ISO 8601) tells this answer from one given since: it is the
+    reply's DTSTAMP, which the organizer orders replies by.
+    """
     import email.policy
     from email.message import EmailMessage, MIMEPart
     from email.utils import formataddr, formatdate, make_msgid
@@ -28,11 +32,12 @@ def send_ics_reply(event_id, user_id, response_status):
 
     from workspace.calendar.models import Event, EventMember
     from workspace.calendar.services.ics_builder import build_reply
-    from workspace.calendar.services.invitations import mark_reply_sent
+    from workspace.calendar.services.invitations import mark_reply_sent, owed_reply
     from workspace.mail.services.smtp import connect_smtp
     from workspace.users.services.settings import get_user_language
 
     User = get_user_model()
+    answered_at = datetime.fromisoformat(answered_at)
 
     try:
         event = Event.objects.select_related("calendar__mail_account").get(pk=event_id)
@@ -44,21 +49,18 @@ def send_ics_reply(event_id, user_id, response_status):
     except User.DoesNotExist:
         return
     if not user.is_active:
-        mark_reply_sent(event_id, user_id, response_status)
+        mark_reply_sent(event_id, user_id, answered_at)
         return
-    # An answer changed since: its own reply is owed, this one is not sent.
-    if not EventMember.objects.filter(
-        event_id=event_id, user_id=user_id, status=response_status
-    ).exists():
+    if not owed_reply(event_id, user_id, response_status, answered_at):
         return
 
     account = event.calendar.mail_account
     if not account:
         # Nothing to send it from: it would stay owed forever.
-        mark_reply_sent(event_id, user_id, response_status)
+        mark_reply_sent(event_id, user_id, answered_at)
         return
 
-    ics_data = build_reply(event, user, response_status)
+    ics_data = build_reply(event, user, response_status, answered_at)
     name = user.get_full_name() or user.username
     values = {"name": name, "title": event.title}
 
@@ -92,7 +94,7 @@ def send_ics_reply(event_id, user_id, response_status):
         server.sendmail(account.email, [event.external_organizer], msg.as_bytes())
     finally:
         server.quit()
-    mark_reply_sent(event_id, user_id, response_status)
+    mark_reply_sent(event_id, user_id, answered_at)
 
 
 @shared_task(

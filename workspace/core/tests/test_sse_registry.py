@@ -118,7 +118,7 @@ class UserEventMailboxTests(TestCase):
 
         with patch("workspace.core.sse_registry.notify_sse") as notify:
             push_user_event("x", 7, {"type": "a"})
-        notify.assert_called_once_with("x", 7)
+        notify.assert_called_once_with("x", 7, dirty=True)
 
     def test_two_readers_of_the_same_user_both_receive_every_event(self):
         """Regression: one tab's read used to empty the mailbox for the other."""
@@ -295,3 +295,29 @@ class MailboxProviderTests(TestCase):
         provider = self._provider()
         push_user_event("x", 7, {"type": "a"})
         self.assertEqual(provider.poll(None), [("a", {"type": "a"}, "1")])
+
+
+class DeclaredEventNamesTests(TestCase):
+    """A push goes out under its ``type``, which has to be a name pages can
+    listen to: one the provider of the slug declares."""
+
+    def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_a_push_under_a_declared_name_is_queued(self):
+        sse_registry.push_user_event("files", 7, {"type": "operation"})
+        self.assertEqual(sse_registry.mailbox_head("files", 7), 1)
+
+    def test_a_push_under_an_undeclared_name_is_refused(self):
+        for payload in ({"type": "files.operation"}, {"type": "exploded"}, {}):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                sse_registry.push_user_event("files", 7, payload)
+        self.assertEqual(sse_registry.mailbox_head("files", 7), 0)
+
+    def test_a_clean_push_wakes_the_stream_clean(self):
+        with patch.object(sse_registry, "notify_sse") as notify:
+            sse_registry.push_user_event("x", 7, {"type": "a"}, dirty=False)
+        notify.assert_called_once_with("x", 7, dirty=False)

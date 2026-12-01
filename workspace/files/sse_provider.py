@@ -5,6 +5,16 @@ SLUG = "files"
 
 class FilesSSEProvider(MailboxSSEProvider):
     slug = SLUG
+    events = frozenset(
+        {
+            "file_created",
+            "file_updated",
+            "lock_released",
+            "operation",
+            "preview_ready",
+            "processing_settled",
+        }
+    )
 
 
 def push_file_event(file_obj, event_type, actor_username, exclude_user_id=None):

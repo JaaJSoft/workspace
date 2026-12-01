@@ -74,6 +74,9 @@ class SSERegistry:
                 )
             self._providers[provider_info.slug] = provider_info
 
+    def get(self, slug: str) -> SSEProviderInfo | None:
+        return self._providers.get(slug)
+
     def get_all(self) -> dict[str, SSEProviderInfo]:
         return dict(self._providers)
 
@@ -175,21 +178,39 @@ def mailbox_head(slug, user_id):
     return cache.get(_MAILBOX_SEQ_KEY.format(slug=slug, user_id=user_id)) or 0
 
 
-def push_user_event(slug, user_id, payload, *, supersedes=None):
+def _refuse_undeclared(slug, payload):
+    """A payload goes out under its ``type``, and pages listen to the names the
+    provider declares: under any other name it would reach nobody, silently.
+
+    A slug nobody registered has no provider to hold it to its names.
+    """
+    info = sse_registry.get(slug)
+    if info is None:
+        return
+    name = payload.get("type")
+    if name not in info.provider_cls.events:
+        raise ValueError(f"SSE provider '{slug}' declares no event named {name!r}")
+
+
+def push_user_event(slug, user_id, payload, *, supersedes=None, dirty=True):
     """Queue *payload* for *user_id* on provider *slug* and wake the stream.
 
     ``supersedes=(field, value)`` drops earlier queued payloads carrying the
     same value - for progress-style events where only the newest matters. The
     collapse happens when a stream reads, so it costs the push nothing and
     applies to every reader independently.
+
+    ``dirty`` as in ``notify_sse``: False when the payload is all there is to
+    tell, and nothing changed in the database.
     """
+    _refuse_undeclared(slug, payload)
     seq = _next_seq(slug, user_id)
     entry = {"seq": seq, "payload": payload}
     if supersedes is not None:
         field, value = supersedes
         entry["supersedes"] = [field, value]
     cache.set(_entry_key(slug, user_id, seq), entry, _MAILBOX_TTL)
-    notify_sse(slug, user_id)
+    notify_sse(slug, user_id, dirty=dirty)
 
 
 def _collapse_superseded(entries):

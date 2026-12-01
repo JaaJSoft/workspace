@@ -25,6 +25,8 @@ class AIStreamSSEProvider(SSEProvider):
     UUID for replay; steps are fire-and-forget and need no replay.
     """
 
+    events = frozenset({"bot_generating", "bot_step"})
+
     def __init__(self, user, last_event_id):
         super().__init__(user, last_event_id)
         from workspace.ai.services.stream_steps import latest_step_id
@@ -121,6 +123,8 @@ class AIStreamSSEProvider(SSEProvider):
 
 class AISSEProvider(SSEProvider):
     """SSE provider for AI task completion notifications."""
+
+    events = frozenset({"ai_tasks", "ai_task_complete"})
 
     def get_initial_events(self):
         tasks = AITask.objects.filter(

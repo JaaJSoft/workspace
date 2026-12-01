@@ -8,6 +8,8 @@ logger = logging.getLogger(__name__)
 
 
 class NotificationsSSEProvider(SSEProvider):
+    events = frozenset({"count"})
+
     def get_initial_events(self):
         # A failure is the caller's to log: it also has to say that its answer
         # is short of this count.

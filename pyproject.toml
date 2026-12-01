@@ -100,7 +100,7 @@ dependencies = [
     "iscc-tika>=0.6.0",
     # RSS/Atom parsing; also a trafilatura dependency, declared because the
     # feed parser imports it directly
-    "lxml>=6.1.3",
+    "lxml>=6.2.0",
     # streaming ZIP generation for bulk downloads (constant RAM)
     "zipstream-ng>=1.9.3",
     # OpenID Connect (SSO) login

@@ -9,7 +9,6 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.core.files.base import ContentFile
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
@@ -255,7 +254,7 @@ class GroupShareServiceTests(GroupShareFixtures, TestCase):
 class GroupShareAPITests(GroupShareFixtures, APITestCase):
     def setUp(self):
         super().setUp()
-        self.url = f"/api/v1/files/{self.file.uuid}/share"
+        self.url = f"/api/v1/files/{self.file.uuid}/shares"
         self.client.force_authenticate(user=self.owner)
 
     def tearDown(self):
@@ -266,8 +265,12 @@ class GroupShareAPITests(GroupShareFixtures, APITestCase):
             self.url, {"group": self.team.pk, "permission": "rw"}, format="json"
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(resp.data, {"shared": True, "permission": "rw"})
         share = FileShare.objects.get(file=self.file)
+        self.assertEqual(resp.data["uuid"], str(share.pk))
+        self.assertEqual(resp.data["group"], {"id": self.team.pk, "name": "Team"})
+        self.assertIsNone(resp.data["user"])
+        self.assertIsNone(resp.data["project"])
+        self.assertEqual(resp.data["permission"], "rw")
         self.assertEqual(share.shared_with_group, self.team)
         self.assertIsNone(share.shared_with)
 
@@ -277,12 +280,34 @@ class GroupShareAPITests(GroupShareFixtures, APITestCase):
         self.assertEqual(FileShare.objects.get(file=self.file).permission, "ro")
 
     def test_share_with_group_updates_permission(self):
+        share = self._share_with_team("ro")
+        resp = self.client.patch(
+            f"/api/v1/files/shares/{share.uuid}", {"permission": "rw"}, format="json"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["group"]["id"], self.team.pk)
+        self.assertEqual(FileShare.objects.get(file=self.file).permission, "rw")
+
+    def test_sharing_twice_with_the_group_is_refused(self):
         self._share_with_team("ro")
         resp = self.client.post(
             self.url, {"group": self.team.pk, "permission": "rw"}, format="json"
         )
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(FileShare.objects.get(file=self.file).permission, "rw")
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("group", resp.data)
+        self.assertEqual(FileShare.objects.get(file=self.file).permission, "ro")
+
+    def test_the_target_of_a_share_cannot_be_changed(self):
+        share = self._share_with_team("ro")
+        resp = self.client.patch(
+            f"/api/v1/files/shares/{share.uuid}",
+            {"user": self.outsider.pk},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        share.refresh_from_db()
+        self.assertEqual(share.shared_with_group, self.team)
+        self.assertIsNone(share.shared_with)
 
     def test_share_with_group_the_sharer_is_not_in(self):
         self.assertFalse(self.owner.groups.filter(pk=self.team.pk).exists())
@@ -291,7 +316,8 @@ class GroupShareAPITests(GroupShareFixtures, APITestCase):
 
     def test_share_with_unknown_group(self):
         resp = self.client.post(self.url, {"group": 999999}, format="json")
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("group", resp.data)
 
     def test_share_with_malformed_group(self):
         resp = self.client.post(self.url, {"group": "abc"}, format="json")
@@ -302,17 +328,18 @@ class GroupShareAPITests(GroupShareFixtures, APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         resp = self.client.post(
             self.url,
-            {"shared_with": self.member.pk, "group": self.team.pk},
+            {"user": self.member.pk, "group": self.team.pk},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(FileShare.objects.exists())
 
     def test_share_folder_with_group_rejected(self):
         folder = File.objects.create(
             owner=self.owner, name="Docs", node_type=File.NodeType.FOLDER
         )
         resp = self.client.post(
-            f"/api/v1/files/{folder.uuid}/share",
+            f"/api/v1/files/{folder.uuid}/shares",
             {"group": self.team.pk},
             format="json",
         )
@@ -330,17 +357,12 @@ class GroupShareAPITests(GroupShareFixtures, APITestCase):
         self.assertEqual(recipients, {self.member.pk})
 
     def test_unshare_group(self):
-        self._share_with_team()
-        resp = self.client.delete(self.url, {"group": self.team.pk}, format="json")
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data, {"shared": False})
+        share = self._share_with_team()
+        resp = self.client.delete(f"/api/v1/files/shares/{share.uuid}")
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         self.assertEqual(FileShare.objects.count(), 0)
 
-    def test_unshare_group_not_shared(self):
-        resp = self.client.delete(self.url, {"group": self.team.pk}, format="json")
-        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
-
-    def test_shares_list_carries_a_type_discriminator(self):
+    def test_shares_list_names_the_target_of_each_share(self):
         FileShare.objects.create(
             file=self.file,
             shared_by=self.owner,
@@ -350,20 +372,20 @@ class GroupShareAPITests(GroupShareFixtures, APITestCase):
         self._share_with_team("ro")
         resp = self.client.get(f"/api/v1/files/{self.file.uuid}/shares")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        by_type = {entry["type"]: entry for entry in resp.data}
-        self.assertEqual(set(by_type), {"user", "group"})
-        self.assertEqual(by_type["user"]["id"], self.outsider.pk)
-        self.assertEqual(by_type["user"]["username"], "outsider")
-        self.assertEqual(by_type["user"]["permission"], "rw")
-        self.assertEqual(by_type["group"]["id"], self.team.pk)
-        self.assertEqual(by_type["group"]["name"], "Team")
-        self.assertEqual(by_type["group"]["permission"], "ro")
-        self.assertIn("shared_at", by_type["group"])
+        to_user, to_group = resp.data
+        self.assertEqual(to_user["user"]["id"], self.outsider.pk)
+        self.assertEqual(to_user["user"]["username"], "outsider")
+        self.assertIsNone(to_user["group"])
+        self.assertEqual(to_user["permission"], "rw")
+        self.assertEqual(to_group["group"], {"id": self.team.pk, "name": "Team"})
+        self.assertIsNone(to_group["user"])
+        self.assertEqual(to_group["permission"], "ro")
+        self.assertTrue(to_group["created_at"].endswith("Z"))
 
     def test_shared_with_me_lists_group_shared_file(self):
         self._share_with_team()
         self.client.force_authenticate(user=self.member)
-        resp = self.client.get("/api/v1/files/shared-with-me")
+        resp = self.client.get("/api/v1/files?scope=shared")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual([f["uuid"] for f in resp.data], [str(self.file.uuid)])
 
@@ -373,13 +395,13 @@ class GroupShareAPITests(GroupShareFixtures, APITestCase):
             file=self.file, shared_by=self.owner, shared_with=self.member
         )
         self.client.force_authenticate(user=self.member)
-        resp = self.client.get("/api/v1/files/shared-with-me")
+        resp = self.client.get("/api/v1/files?scope=shared")
         self.assertEqual(len(resp.data), 1)
 
     def test_shared_with_me_empty_for_non_member(self):
         self._share_with_team()
         self.client.force_authenticate(user=self.outsider)
-        resp = self.client.get("/api/v1/files/shared-with-me")
+        resp = self.client.get("/api/v1/files?scope=shared")
         self.assertEqual(resp.data, [])
 
     def test_member_can_read_content_and_outsider_cannot(self):
@@ -392,16 +414,13 @@ class GroupShareAPITests(GroupShareFixtures, APITestCase):
 
     def test_rw_member_can_write_content_ro_member_cannot(self):
         self._share_with_team("ro")
-        url = f"/api/v1/files/{self.file.uuid}"
+        url = f"/api/v1/files/{self.file.uuid}/content"
         self.client.force_authenticate(user=self.member)
 
         def upload():
-            payload = SimpleUploadedFile(
-                "doc.txt", b"changed", content_type="text/plain"
-            )
-            return self.client.patch(url, {"content": payload}, format="multipart")
+            return self.client.put(url, data=b"changed", content_type="text/plain")
 
-        self.assertEqual(upload().status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(upload().status_code, status.HTTP_403_FORBIDDEN)
         FileShare.objects.filter(file=self.file).update(permission="rw")
         self.assertEqual(upload().status_code, status.HTTP_200_OK)
 
@@ -470,7 +489,7 @@ class HiddenGroupShareAPITests(GroupShareFixtures, APITestCase):
 
     def setUp(self):
         super().setUp()
-        self.url = f"/api/v1/files/{self.file.uuid}/share"
+        self.url = f"/api/v1/files/{self.file.uuid}/shares"
         GroupVisibility.objects.create(group=self.team, is_hidden=True)
         gone = Group.objects.create(name="Gone")
         self.missing_id = gone.pk
@@ -480,23 +499,16 @@ class HiddenGroupShareAPITests(GroupShareFixtures, APITestCase):
     def tearDown(self):
         cache.clear()
 
-    def _answer(self, method, group_id):
-        resp = getattr(self.client, method)(
-            self.url, {"group": group_id}, format="json"
-        )
-        return resp.status_code, resp.content
+    def _answer(self, group_id):
+        resp = self.client.post(self.url, {"group": group_id}, format="json")
+        # The refusal quotes the id it was sent, the one thing that may differ.
+        return resp.status_code, resp.content.replace(str(group_id).encode(), b"<id>")
 
     def test_sharing_with_it_answers_like_a_missing_group(self):
-        self.assertEqual(
-            self._answer("post", self.team.pk), self._answer("post", self.missing_id)
-        )
+        hidden = self._answer(self.team.pk)
+        self.assertEqual(hidden[0], status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(hidden, self._answer(self.missing_id))
         self.assertFalse(FileShare.objects.exists())
-
-    def test_unsharing_it_answers_like_a_missing_group(self):
-        self.assertEqual(
-            self._answer("delete", self.team.pk),
-            self._answer("delete", self.missing_id),
-        )
 
     def test_a_member_shares_with_it(self):
         self.owner.groups.add(self.team)
@@ -504,7 +516,7 @@ class HiddenGroupShareAPITests(GroupShareFixtures, APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
 
     def test_a_share_made_before_leaving_it_can_still_be_removed(self):
-        self._share_with_team()
-        resp = self.client.delete(self.url, {"group": self.team.pk}, format="json")
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        share = self._share_with_team()
+        resp = self.client.delete(f"/api/v1/files/shares/{share.uuid}")
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(FileShare.objects.exists())

@@ -87,20 +87,6 @@ def _store(path, data):
     raise OSError(f"Could not store thumbnail {path}")
 
 
-def parse_thumbnail_size(value):
-    """A ``?size=`` query value as one of THUMBNAIL_SIZES, or None when invalid.
-
-    No value asks for the full-size thumbnail.
-    """
-    if not value:
-        return THUMBNAIL_MAX_SIZE[0]
-    try:
-        size = int(value)
-    except ValueError:
-        return None
-    return size if size in THUMBNAIL_SIZES else None
-
-
 def thumbnail_variant_path(uuid, size):
     """The storage path of *uuid*'s thumbnail at *size*, or None without one.
 

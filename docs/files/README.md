@@ -271,6 +271,9 @@ off by default.
 
 The REST API lives under `/api/v1/files` and is documented in the Swagger UI
 (`/api/schema/swagger-ui`), resumable uploads (`/api/v1/files/uploads`)
-included. The WOPI endpoints under `/api/wopi/files/` follow the
+included. `GET /api/v1/files` lists everything the caller can open and takes
+the filters of every view of the app (`parent`, `scope`, `ancestor`, `tag`,
+`favorite`, `q`, `ordering`); the bytes of a file are read at its `/content`
+and replaced with a `PUT` there; tags are at `/api/v1/files/tags`. The WOPI endpoints under `/api/wopi/files/` follow the
 [WOPI protocol](https://learn.microsoft.com/en-us/microsoft-365/cloud-storage-partner-program/rest/)
 and only accept the editor's access tokens.

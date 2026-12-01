@@ -47,7 +47,7 @@ class SharedFolderReadTests(APITestCase):
     def test_meta_describes_a_folder_link(self):
         resp = self.client.get(f"/api/v1/files/shared/{self.read_link.token}")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.data["kind"], "folder")
+        self.assertEqual(resp.data["node_type"], "folder")
         self.assertEqual(resp.data["mode"], "read")
         self.assertTrue(resp.data["allows_read"])
         self.assertFalse(resp.data["allows_upload"])
@@ -58,8 +58,11 @@ class SharedFolderReadTests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data["name"], "Shared")
         self.assertTrue(resp.data["allows_upload"])
-        for leaked in ("size", "child_count", "mime_type", "category", "is_viewable"):
-            self.assertNotIn(leaked, resp.data)
+        self.assertNotIn("child_count", resp.data)
+        for withheld in ("size", "mime_type", "category"):
+            self.assertIsNone(resp.data[withheld])
+        self.assertIs(resp.data["is_viewable"], False)
+        self.assertIsNotNone(resp.data["max_file_bytes"])
 
     def test_download_reaches_a_descendant(self):
         resp = self.client.get(

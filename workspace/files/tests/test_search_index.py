@@ -663,7 +663,7 @@ class OffRequestExtractionTests(APITestCase):
             with self.captureOnCommitCallbacks() as callbacks:
                 response = self.client.post(
                     "/api/v1/files",
-                    {"name": "report.pdf", "node_type": "file", "content": upload},
+                    {"name": "report.pdf", "node_type": "file", "file": upload},
                     format="multipart",
                 )
 

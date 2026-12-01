@@ -40,7 +40,7 @@ class UploadFollowUpPriorityTests(APITestCase):
                 {
                     "name": "note.txt",
                     "node_type": "file",
-                    "content": ContentFile(b"hello", name="note.txt"),
+                    "file": ContentFile(b"hello", name="note.txt"),
                 },
                 format="multipart",
             )

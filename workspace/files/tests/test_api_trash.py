@@ -1,3 +1,5 @@
+import uuid
+
 from django.contrib.auth import get_user_model
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -97,8 +99,8 @@ class TrashAPITests(APITestCase):
         self.assertFalse(File.objects.filter(uuid=file.uuid).exists())
 
 
-class TrashedFlagOnDetailRoutesTests(APITestCase):
-    """``?trashed=1`` picks the trash listing, never a trashed row on a detail route."""
+class TrashedNodesOnDetailRoutesTests(APITestCase):
+    """The trash has its own listing: a detail route never finds a trashed row."""
 
     def setUp(self):
         self.user = User.objects.create_user(username="owner", password="pw")
@@ -109,17 +111,17 @@ class TrashedFlagOnDetailRoutesTests(APITestCase):
         trash.soft_delete(self.file)
 
     def test_a_trashed_file_is_not_retrieved(self):
-        flagged = self.client.get(f"/api/v1/files/{self.file.uuid}?trashed=1")
-        plain = self.client.get(f"/api/v1/files/{self.file.uuid}")
+        trashed = self.client.get(f"/api/v1/files/{self.file.uuid}")
+        absent = self.client.get(f"/api/v1/files/{uuid.uuid4()}")
 
-        self.assertEqual(flagged.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(trashed.status_code, status.HTTP_404_NOT_FOUND)
         self.assertEqual(
-            (flagged.status_code, flagged.content), (plain.status_code, plain.content)
+            (trashed.status_code, trashed.content), (absent.status_code, absent.content)
         )
 
     def test_a_trashed_file_is_not_renamed(self):
         response = self.client.patch(
-            f"/api/v1/files/{self.file.uuid}?trashed=1",
+            f"/api/v1/files/{self.file.uuid}",
             {"name": "renamed.txt"},
             format="json",
         )

@@ -13,6 +13,7 @@ from rest_framework.test import APITestCase
 
 from workspace.common.tests.s3 import S3StoragesMixin
 from workspace.files.models import File, FileScan, FileShareLink
+from workspace.files.views.content import file_etag
 
 User = get_user_model()
 
@@ -124,10 +125,8 @@ class SignedDownloadTests(_ObjectStorageContent):
         )
 
     def test_a_revalidation_still_gets_its_304(self):
-        from workspace.files.views.files import FileViewSet
-
         response = self.client.get(
-            self.content_url, HTTP_IF_NONE_MATCH=FileViewSet._file_etag(self.file)
+            self.content_url, HTTP_IF_NONE_MATCH=file_etag(self.file)
         )
 
         self.assertEqual(response.status_code, status.HTTP_304_NOT_MODIFIED)

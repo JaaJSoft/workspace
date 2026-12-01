@@ -137,7 +137,7 @@ class RestEnforcementTests(APITestCase):
     @override_settings(**BLOCKING)
     def test_bulk_download_omits_the_infected_file(self):
         resp = self.client.post(
-            "/api/v1/files/bulk-download",
+            "/api/v1/files/download",
             {"uuids": [str(self.infected.uuid), str(self.clean.uuid)]},
             format="json",
         )
@@ -159,7 +159,7 @@ class RestEnforcementTests(APITestCase):
     def test_bulk_download_of_a_folder_omits_the_infected_descendant(self):
         folder = self._folder_with_children()
         resp = self.client.post(
-            "/api/v1/files/bulk-download",
+            "/api/v1/files/download",
             {"uuids": [str(folder.uuid)]},
             format="json",
         )
@@ -173,7 +173,7 @@ class RestEnforcementTests(APITestCase):
         # into the ZIP path.
         with override_settings(**FLAGGING):
             resp = self.client.post(
-                "/api/v1/files/bulk-download",
+                "/api/v1/files/download",
                 {"uuids": [str(folder.uuid)]},
                 format="json",
             )
@@ -199,7 +199,7 @@ class RestEnforcementTests(APITestCase):
     @override_settings(**BLOCKING)
     def test_actions_endpoint_omits_download_and_view(self):
         resp = self.client.post(
-            "/api/v1/files/actions",
+            "/api/v1/files/available-actions",
             {"uuids": [str(self.infected.uuid)]},
             format="json",
         )
@@ -211,7 +211,7 @@ class RestEnforcementTests(APITestCase):
     @override_settings(**BLOCKING)
     def test_actions_endpoint_still_offers_them_for_a_clean_file(self):
         resp = self.client.post(
-            "/api/v1/files/actions",
+            "/api/v1/files/available-actions",
             {"uuids": [str(self.clean.uuid)]},
             format="json",
         )
@@ -440,7 +440,7 @@ class AiEnforcementTests(APITestCase):
             resp = self.client.post(
                 f"/api/v1/files/{self.file.uuid}/ai-edit",
                 {"prompt": "make it blue"},
-                format="json",
+                format="multipart",
             )
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
         self.assertEqual(resp.data["detail"], "File is quarantined.")
@@ -458,7 +458,7 @@ class AiEnforcementTests(APITestCase):
             resp = self.client.post(
                 f"/api/v1/files/{self.file.uuid}/ai-edit",
                 {"prompt": "make it blue"},
-                format="json",
+                format="multipart",
             )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
 
@@ -616,7 +616,7 @@ class CopyEnforcementTests(APITestCase):
     @override_settings(**BLOCKING)
     def test_copy_action_is_not_offered_for_an_infected_file(self):
         resp = self.client.post(
-            "/api/v1/files/actions",
+            "/api/v1/files/available-actions",
             {"uuids": [str(self.infected.uuid), str(self.clean.uuid)]},
             format="json",
         )

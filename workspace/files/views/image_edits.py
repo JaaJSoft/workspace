@@ -21,6 +21,7 @@ from workspace.common.exceptions import BadGateway, Unavailable
 
 from ..actions import ActionRegistry
 from ..models import File
+from ..queries import FilePermission
 from ..serializers import (
     AIEditSerializer,
     FileContentStale,
@@ -124,6 +125,8 @@ class ImageRotateView(_ImageEditView):
 @extend_schema(tags=["Files"])
 class AIEditView(NodeMixin, APIView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
+    # It spends the instance's AI budget: not for someone a file is shared with.
+    needs = {"POST": FilePermission.EDIT}
 
     @extend_schema(
         summary="Edit an image with a prompt",

@@ -111,15 +111,22 @@ class TimelineVisibilityTests(APITestCase):
                 self.assertIn("another file", html)
 
                 data = self._api(self.bob)
-                actions = [event["action"] for event in data["results"]]
+                actions = [event["action"] for event in data]
                 self.assertEqual(actions, ["renamed", "created"])
-                self.assertEqual(data["count"], 2)
-                created = data["results"][-1]
+                created = data[-1]
                 self.assertNotIn("source_name", created["metadata"])
                 self.assertEqual(created["metadata"], {"copied": True})
                 self.assertNotIn("Secret-source.md", str(data))
                 self.assertNotIn(str(self.source.uuid), str(data))
                 self.assertNotIn(str(self.source.uuid), html)
+
+    def test_the_total_a_recipient_is_given_counts_what_they_can_read(self):
+        self.client.force_authenticate(self.bob)
+        response = self.client.get(
+            f"/api/v1/files/{self.doc.uuid}/events", {"count": "true", "limit": 1}
+        )
+        self.assertEqual(response["X-Total-Count"], "2")
+        self.assertEqual(response["X-Has-More"], "true")
 
     def test_the_action_filter_offers_no_sharing_action_to_a_recipient(self):
         html = self._html(self.bob, action=FileEvent.Action.SHARED)
@@ -145,7 +152,7 @@ class TimelineVisibilityTests(APITestCase):
 
         self.assertNotIn("carol_secret_recipient", self._html(self.bob))
         self.assertEqual(
-            [event["action"] for event in self._api(self.bob)["results"]], ["created"]
+            [event["action"] for event in self._api(self.bob)], ["created"]
         )
 
     def test_the_owner_reads_the_whole_history(self):
@@ -155,11 +162,11 @@ class TimelineVisibilityTests(APITestCase):
         self.assertIn("Secret-source.md", html)
 
         data = self._api(self.alice, limit=50)
-        actions = {event["action"] for event in data["results"]}
+        actions = {event["action"] for event in data}
         self.assertLessEqual(
             {"shared", "share_permission_changed", "unshared"}, actions
         )
         self.assertLessEqual({"link_created", "link_revoked"}, actions)
-        created = data["results"][-1]
+        created = data[-1]
         self.assertEqual(created["metadata"]["source_name"], "Secret-source.md")
         self.assertEqual(created["metadata"]["source_uuid"], str(self.source.uuid))

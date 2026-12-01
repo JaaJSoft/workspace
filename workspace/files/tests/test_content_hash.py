@@ -1,6 +1,7 @@
 """Content hashing: computed on every write path, drives duplicate detection."""
 
 import hashlib
+import uuid
 from io import BytesIO
 from unittest.mock import patch
 
@@ -12,7 +13,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from rest_framework.test import APITestCase
 
-from workspace.files.models import File
+from workspace.files.models import File, FileShare
 from workspace.files.services import disk_sync, trash, tree
 from workspace.files.services.content_hash import (
     find_duplicates,
@@ -248,7 +249,7 @@ class FindDuplicatesTests(TestCase):
         self.assertEqual(list(find_duplicates(new)), [])
 
 
-class UploadDuplicateApiTests(APITestCase):
+class DuplicatesApiTests(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="alice", password="pass")
         self.other = User.objects.create_user(username="bob", password="pass")
@@ -258,33 +259,35 @@ class UploadDuplicateApiTests(APITestCase):
         payload = {
             "name": name,
             "node_type": "file",
-            "content": SimpleUploadedFile(name, data),
+            "file": SimpleUploadedFile(name, data),
         }
         if parent is not None:
             payload["parent"] = str(parent.uuid)
         return self.client.post("/api/v1/files", payload, format="multipart")
 
-    def test_first_upload_reports_no_duplicates(self):
+    def _duplicates(self, file_uuid):
+        return self.client.get(f"/api/v1/files/{file_uuid}/duplicates")
+
+    def test_first_upload_has_no_duplicates(self):
         response = self._post("a.txt")
         self.assertEqual(response.status_code, 201, response.content)
         self.assertEqual(response.data["content_hash"], HELLO_SHA256)
-        self.assertEqual(response.data["duplicates"], [])
+        duplicates = self._duplicates(response.data["uuid"])
+        self.assertEqual(duplicates.status_code, 200)
+        self.assertEqual(duplicates.json(), [])
 
-    def test_second_upload_of_identical_content_reports_where_it_lives(self):
+    def test_second_upload_of_identical_content_reads_where_the_first_lives(self):
         folder = tree.create_folder(self.user, "Docs")
         first = self._post("a.txt", parent=folder)
         second = self._post("copy.txt")
         self.assertEqual(second.status_code, 201, second.content)
+        (copy,) = self._duplicates(second.data["uuid"]).json()
         self.assertEqual(
-            second.data["duplicates"],
-            [
-                {
-                    "uuid": first.data["uuid"],
-                    "name": "a.txt",
-                    "path": "Docs/a.txt",
-                    "parent": str(folder.uuid),
-                }
-            ],
+            copy, self.client.get(f"/api/v1/files/{first.data['uuid']}").json()
+        )
+        self.assertEqual(
+            (copy["name"], copy["path"], copy["parent"]),
+            ("a.txt", "Docs/a.txt", {"uuid": str(folder.uuid), "name": "Docs"}),
         )
         # Never deduplicated silently: both rows exist with their own blob.
         rows = File.objects.filter(owner=self.user, node_type=File.NodeType.FILE)
@@ -297,39 +300,66 @@ class UploadDuplicateApiTests(APITestCase):
         )
         response = self._post("a.txt")
         self.assertEqual(response.status_code, 201, response.content)
-        self.assertEqual(response.data["duplicates"], [])
+        self.assertEqual(self._duplicates(response.data["uuid"]).json(), [])
+
+    def test_a_trashed_copy_is_not_a_duplicate(self):
+        first = self._post("a.txt")
+        second = self._post("copy.txt")
+        trash.soft_delete(File.objects.get(pk=first.data["uuid"]))
+        self.assertEqual(self._duplicates(second.data["uuid"]).json(), [])
+
+    def test_someone_a_file_is_shared_with_reads_only_the_copies_they_can_open(self):
+        # Both copies sit in alice's files; bob opens one of them alone.
+        kept = self._post("kept.txt")
+        shared = self._post("shared.txt")
+        FileShare.objects.create(
+            file_id=shared.data["uuid"], shared_by=self.user, shared_with=self.other
+        )
+        self.client.force_authenticate(user=self.other)
+
+        self.assertEqual(self._duplicates(shared.data["uuid"]).json(), [])
+
+        FileShare.objects.create(
+            file_id=kept.data["uuid"], shared_by=self.user, shared_with=self.other
+        )
+        (copy,) = self._duplicates(shared.data["uuid"]).json()
+        self.assertEqual(copy["uuid"], kept.data["uuid"])
+        self.assertEqual((copy["path"], copy["parent"]), ("kept.txt", None))
+
+    def test_a_file_out_of_reach_answers_like_an_unknown_one(self):
+        theirs = tree.create_file(
+            self.other, "secret.txt", content=ContentFile(HELLO, name="secret.txt")
+        )
+        hidden = self._duplicates(theirs.uuid)
+        absent = self._duplicates(uuid.uuid4())
+        self.assertEqual(hidden.status_code, 404)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
 
     def test_content_update_refreshes_hash(self):
         f = tree.create_file(
             self.user, "note.txt", content=ContentFile(HELLO, name="note.txt")
         )
-        response = self.client.patch(
-            f"/api/v1/files/{f.uuid}",
-            {"content": SimpleUploadedFile("note.txt", b"edited")},
-            format="multipart",
+        response = self.client.put(
+            f"/api/v1/files/{f.uuid}/content", data=b"edited", content_type="text/plain"
         )
         self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.data["content_hash"], _sha256(b"edited"))
         f.refresh_from_db()
         self.assertEqual(f.content_hash, _sha256(b"edited"))
 
-    def test_clearing_content_clears_the_hash(self):
+    def test_an_emptied_file_takes_the_hash_of_no_bytes(self):
         f = tree.create_file(
             self.user, "note.txt", content=ContentFile(HELLO, name="note.txt")
         )
-        response = self.client.patch(
-            f"/api/v1/files/{f.uuid}", {"content": None}, format="json"
+        response = self.client.put(
+            f"/api/v1/files/{f.uuid}/content", data=b"", content_type="text/plain"
         )
         self.assertEqual(response.status_code, 200, response.content)
         f.refresh_from_db()
-        self.assertFalse(f.content)
-        self.assertEqual(f.content_hash, "")
-
-    def test_folder_creation_has_no_duplicates_key(self):
-        response = self.client.post(
-            "/api/v1/files", {"name": "Docs", "node_type": "folder"}, format="json"
-        )
-        self.assertEqual(response.status_code, 201, response.content)
-        self.assertNotIn("duplicates", response.data)
+        self.assertEqual(f.content_hash, _sha256(b""))
+        self.assertEqual(f.size, 0)
 
 
 class ContentHashCatchUpTests(TestCase):

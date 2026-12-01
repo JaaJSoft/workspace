@@ -108,59 +108,75 @@ class MarksApiTests(APITestCase):
         self.docs = tree.create_folder(self.alice, "Docs")
         self.client.force_authenticate(self.alice)
 
-    def test_favorites(self):
-        response = self.client.post(
-            "/api/v1/files/favorites",
-            {"items": [str(self.docs.pk)], "value": True},
-            format="json",
+    def _url(self, node, mark):
+        return f"/api/v1/files/{getattr(node, 'pk', node)}/{mark}"
+
+    def test_a_favorite_set_twice_is_one_favorite(self):
+        for _attempt in range(2):
+            response = self.client.put(self._url(self.docs, "favorite"))
+            self.assertEqual(response.status_code, 204, response.content)
+
+        self.assertEqual(
+            FileFavorite.objects.filter(owner=self.alice, file=self.docs).count(), 1
         )
 
-        self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(response.json(), {"items": [str(self.docs.pk)]})
-        self.assertTrue(
-            FileFavorite.objects.filter(owner=self.alice, file=self.docs).exists()
-        )
+    def test_a_favorite_removed_twice_answers_alike(self):
+        FileFavorite.objects.create(owner=self.alice, file=self.docs)
 
-    def test_pins(self):
-        response = self.client.post(
-            "/api/v1/files/pinned",
-            {"items": [str(self.docs.pk)], "value": True},
-            format="json",
-        )
+        for _attempt in range(2):
+            response = self.client.delete(self._url(self.docs, "favorite"))
+            self.assertEqual(response.status_code, 204, response.content)
 
-        self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(response.json(), {"items": [str(self.docs.pk)]})
+        self.assertFalse(FileFavorite.objects.filter(owner=self.alice).exists())
+
+    def test_a_pin_set_twice_is_one_pin(self):
+        for _attempt in range(2):
+            response = self.client.put(self._url(self.docs, "pin"))
+            self.assertEqual(response.status_code, 204, response.content)
+
         listed = self.client.get("/api/v1/files/pinned").json()
         self.assertEqual([folder["uuid"] for folder in listed], [str(self.docs.pk)])
+
+    def test_a_pin_removed_twice_answers_alike(self):
+        PinnedFolder.objects.create(owner=self.alice, folder=self.docs)
+
+        for _attempt in range(2):
+            response = self.client.delete(self._url(self.docs, "pin"))
+            self.assertEqual(response.status_code, 204, response.content)
+
+        self.assertFalse(PinnedFolder.objects.filter(owner=self.alice).exists())
 
     def test_someone_elses_folder_answers_like_an_unknown_one(self):
         theirs = tree.create_folder(self.bob, "Theirs")
 
-        hidden = self.client.post(
-            "/api/v1/files/favorites",
-            {"items": [str(theirs.pk)], "value": True},
-            format="json",
-        )
-        absent = self.client.post(
-            "/api/v1/files/favorites",
-            {"items": [str(uuid.uuid4())], "value": True},
-            format="json",
-        )
+        for mark in ("favorite", "pin"):
+            for method in (self.client.put, self.client.delete):
+                with self.subTest(mark=mark, method=method.__name__):
+                    hidden = method(self._url(theirs, mark))
+                    absent = method(self._url(uuid.uuid4(), mark))
 
-        self.assertEqual(
-            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
-        )
+                    self.assertEqual(hidden.status_code, 404)
+                    self.assertEqual(
+                        (hidden.status_code, hidden.content),
+                        (absent.status_code, absent.content),
+                    )
+        self.assertFalse(FileFavorite.objects.filter(owner=self.alice).exists())
+        self.assertFalse(PinnedFolder.objects.filter(owner=self.alice).exists())
 
-    def test_a_request_without_items_or_value_is_refused(self):
-        for body in ({"items": [], "value": True}, {"items": [str(self.docs.pk)]}):
-            with self.subTest(body):
-                response = self.client.post(
-                    "/api/v1/files/favorites", body, format="json"
-                )
-                self.assertEqual(response.status_code, 400)
+    def test_a_trashed_node_is_not_marked(self):
+        trash.soft_delete(self.docs, acting_user=self.alice)
 
-    def test_the_item_routes_are_gone(self):
-        for suffix in ("favorite", "pin"):
-            with self.subTest(suffix):
-                response = self.client.post(f"/api/v1/files/{self.docs.pk}/{suffix}")
-                self.assertEqual(response.status_code, 404)
+        response = self.client.put(self._url(self.docs, "favorite"))
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_a_groups_root_folder_is_not_pinned(self):
+        team = Group.objects.create(name="Design")
+        self.alice.groups.add(team)
+        root = tree.create_folder(self.alice, "Design", group=team)
+
+        response = self.client.put(self._url(root, "pin"))
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("detail", response.json())
+        self.assertFalse(PinnedFolder.objects.filter(owner=self.alice).exists())

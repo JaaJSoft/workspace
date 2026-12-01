@@ -102,6 +102,13 @@ class FileListView(ListCreateAPIView):
         return context
 
     def create(self, request, *args, **kwargs):
+        # Dropped like any unknown field, they would leave an empty file
+        # behind a 201 and their sender none the wiser.
+        stray = [name for name in request.FILES if name != "file"]
+        if stray:
+            raise ValidationError(
+                {name: [_("The bytes of a file go in `file`.")] for name in stray}
+            )
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         node = serializer.save()

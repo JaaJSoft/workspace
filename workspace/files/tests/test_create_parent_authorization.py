@@ -30,7 +30,7 @@ class CreateParentAuthorizationTests(APITestCase):
                 "name": name,
                 "node_type": "file",
                 "parent": str(parent.uuid),
-                "content": SimpleUploadedFile(name, b"hello", "text/plain"),
+                "file": SimpleUploadedFile(name, b"hello", "text/plain"),
             },
             format="multipart",
         )

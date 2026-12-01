@@ -8,6 +8,7 @@ from django.test import TestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from workspace.people.models import Person
 from workspace.photos.models import Appearance
 from workspace.photos.queries import person_photos
 from workspace.photos.services import appearance_review
@@ -406,6 +407,24 @@ class AppearanceApiTests(FacesTestMixin, TestCase):
 
             self.assertEqual(response.status_code, 400, action)
             self.assertEqual(list(response.json()), ["data"])
+
+    def test_an_answer_names_no_contact_the_user_can_no_longer_see(self):
+        noah = contact(self.user, "Noah")
+        Appearance.objects.filter(pk=self.row.pk).update(person=noah)
+        token = self.batch("hide", [self.row]).json()["undo_token"]
+        bob = User.objects.create_user(username="bob", password="p")
+        Person.objects.filter(pk__in=[self.lea.pk, noah.pk]).update(owner=bob)
+
+        response = self.undo(token)
+
+        self.assertEqual(response.status_code, 200)
+        (restored,) = response.json()
+        self.assertIsNone(restored["person"])
+        self.assertIsNone(restored["suggested_person"])
+        self.row.refresh_from_db()
+        self.assertEqual(
+            (self.row.person_id, self.row.suggested_person_id), (noah.pk, self.lea.pk)
+        )
 
     def test_hide_names_nobody(self):
         response = self.batch("hide", [self.row])

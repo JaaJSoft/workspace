@@ -1406,17 +1406,52 @@ window.photosApp = function photosApp() {
       this._closePicker();
       const title = await this._askAlbumTitle();
       if (!title) return;
+      let album;
       try {
-        const album = await photosJson('POST', ALBUMS_API, { title });
-        const count = (await photosBatch(`${ALBUMS_API}/${album.uuid}/items/batch`, 'add', files)).length;
-        this.clearSelection();
-        window.AppAlert.success(interpolate(ngettext(
-          'Created "%(album)s" with %(count)s photo', 'Created "%(album)s" with %(count)s photos', count,
-        ), { album: album.title, count }, true), { duration: 3000 });
-        this._refresh(['photos-nav']);
+        album = await photosJson('POST', ALBUMS_API, { title });
       } catch (_) {
         window.AppAlert.error(gettext('Failed to create the album'));
+        return;
       }
+      let count;
+      try {
+        count = (await photosBatch(`${ALBUMS_API}/${album.uuid}/items/batch`, 'add', files)).length;
+      } catch (err) {
+        if (!err.remaining) {
+          await this._dropEmptyAlbum(album);
+          return;
+        }
+        // The slices before the refusal went in: the album is kept with them.
+        count = (err.answered || []).length;
+        this.clearSelection();
+        window.AppAlert.warning(interpolate(ngettext(
+          'Created "%(album)s" with %(count)s photo; the others could not be added',
+          'Created "%(album)s" with %(count)s photos; the others could not be added',
+          count,
+        ), { album: album.title, count }, true));
+        this._refresh(['photos-nav']);
+        return;
+      }
+      this.clearSelection();
+      window.AppAlert.success(interpolate(ngettext(
+        'Created "%(album)s" with %(count)s photo', 'Created "%(album)s" with %(count)s photos', count,
+      ), { album: album.title, count }, true), { duration: 3000 });
+      this._refresh(['photos-nav']);
+    },
+
+    // An album created for photos none of which went in: left behind, it
+    // would come back as a namesake with the next try.
+    async _dropEmptyAlbum(album) {
+      try {
+        await photosJson('DELETE', `${ALBUMS_API}/${album.uuid}`);
+      } catch (_) {
+        window.AppAlert.error(interpolate(
+          gettext('Could not add the photos to "%(album)s"'), { album: album.title }, true,
+        ));
+        this._refresh(['photos-nav']);
+        return;
+      }
+      window.AppAlert.error(gettext('Failed to create the album'));
     },
 
     async removeFromAlbum(uuids) {
@@ -1424,14 +1459,31 @@ window.photosApp = function photosApp() {
       if (!uuid || !this.albumAllows('remove_items') || !uuids.length) return;
       if (!uuids.every((u) => this._removable(u))) return;
       const files = uuids.slice();
+      let removed = files;
+      let refused = false;
       try {
         await photosBatch(`${ALBUMS_API}/${uuid}/items/batch`, 'remove', files);
-      } catch (_) {
-        window.AppAlert.error(gettext('Failed to remove from the album'));
+      } catch (err) {
+        // A refusal past the first thousand: the slices before it went through.
+        const left = new Set(err.remaining || files);
+        removed = files.filter((u) => !left.has(u));
+        refused = true;
+      }
+      this._removeTiles(removed);
+      this.clearSelection();
+      if (refused) {
+        // One photo taken out elsewhere refuses its whole slice: the album is
+        // read again, so the page shows what it holds and a retry can work.
+        window.AppAlert.error(removed.length
+          ? interpolate(ngettext(
+            'Removed %(count)s photo from the album; the others could not be removed',
+            'Removed %(count)s photos from the album; the others could not be removed',
+            removed.length,
+          ), { count: removed.length }, true)
+          : gettext('Failed to remove from the album'));
+        this._refresh(['photos-nav', 'photos-content']);
         return;
       }
-      this._removeTiles(files);
-      this.clearSelection();
       window.AppAlert.success(interpolate(ngettext(
         'Removed %(count)s photo from the album', 'Removed %(count)s photos from the album', files.length,
       ), { count: files.length }, true), { duration: 2000 });

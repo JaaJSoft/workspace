@@ -1005,14 +1005,31 @@ function pickerPage(uuids, routes, extra = {}) {
     document: { ...page.document, getElementById: (id) => (id === 'album-picker' ? dialog : null) },
     getCSRFToken: () => 't',
     fetch: jsonFetch(routes, requests),
-    AppAlert: { success: (m) => alerts.push(m), error: (m) => alerts.push(m) },
+    AppAlert: { success: (m) => alerts.push(m), error: (m) => alerts.push(m), warning: (m) => alerts.push(m) },
     location: { href: '/photos' },
     ...extra,
   }).ctx.photosApp();
-  app.$ajax = () => Promise.resolve();
+  const refreshed = [];
+  app.$ajax = (url, opts) => { refreshed.push(Array.from(opts.targets)); return Promise.resolve(); };
   for (const uuid of uuids) app.toggleTileSelection(page.tiles[uuid], { shiftKey: false });
   app.picker.files = app.selection.slice();
-  return { app, dialog, requests, alerts };
+  return { app, dialog, requests, alerts, refreshed };
+}
+
+// Answers a batch of one uuid with a 400 and any other request with `answer`
+// of what it was sent: past the first thousand, a refused slice.
+function refusingTheLastSlice(requests, answer = () => null) {
+  return (url, opts = {}) => {
+    const body = opts.body ? JSON.parse(opts.body) : undefined;
+    requests.push([opts.method || 'GET', url, body]);
+    if (body && body.uuids && body.uuids.length === 1) return Promise.resolve({ ok: false, status: 400 });
+    const answered = answer(url, body);
+    return Promise.resolve({
+      ok: true,
+      status: answered === null ? 204 : 200,
+      json: () => Promise.resolve(answered),
+    });
+  };
 }
 
 const ITEMS = (album) => `POST /api/v1/photos/albums/${album}/items/batch`;
@@ -1058,6 +1075,43 @@ test('a new album is created empty, then takes the photos', async () => {
   assert.deepEqual(alerts, ['Created "Winter" with 2 photos']);
 });
 
+test('an album none of the photos could go into is deleted again, the selection kept for a retry', async () => {
+  const requests = [];
+  const { app, alerts } = pickerPage(['a'], {}, {
+    fetch: refusingTheLastSlice(requests, (url) => (url === '/api/v1/photos/albums' ? { uuid: 'n', title: 'Winter' } : null)),
+  });
+  app._askAlbumTitle = async () => 'Winter';
+
+  await app.createAlbumFromPicker();
+
+  assert.deepEqual(requests.map((r) => [r[0], r[1]]), [
+    ['POST', '/api/v1/photos/albums'],
+    ['POST', '/api/v1/photos/albums/n/items/batch'],
+    ['DELETE', '/api/v1/photos/albums/n'],
+  ]);
+  assert.deepEqual(alerts, ['Failed to create the album']);
+  assert.deepEqual(Array.from(app.selection), ['a']);
+});
+
+test('an album filled part way is kept, and says the others could not be added', async () => {
+  const uuids = Array.from({ length: 1001 }, (_, i) => `u${i}`);
+  const requests = [];
+  const { app, alerts, refreshed } = pickerPage(uuids, {}, {
+    fetch: refusingTheLastSlice(requests, (url, body) => (url === '/api/v1/photos/albums'
+      ? { uuid: 'n', title: 'Winter' }
+      : body.uuids.map((uuid) => ({ uuid })))),
+  });
+  app._askAlbumTitle = async () => 'Winter';
+
+  await app.createAlbumFromPicker();
+  await app._refreshing;
+
+  assert.equal(requests.some((r) => r[0] === 'DELETE'), false);
+  assert.deepEqual(alerts, ['Created "Winter" with 1000 photos; the others could not be added']);
+  assert.deepEqual(refreshed, [['photos-nav']]);
+  assert.equal(app.selection.length, 0);
+});
+
 test('removing from the album takes the tiles off the page', async () => {
   const day = { querySelector: () => null, remove() { this.removed = true; } };
   const page = grid(['a', 'b'], { uuid: 'al1' });
@@ -1085,6 +1139,61 @@ test('removing from the album takes the tiles off the page', async () => {
   ]);
   assert.equal(page.tiles.a.removed, true);
   assert.equal(page.tiles.b.removed, undefined);
+});
+
+// An album page of `uuids`, every tile removable, the album API answering
+// through `fetch`.
+function albumPage(uuids, fetch) {
+  const day = { querySelector: () => null, remove() {} };
+  const page = grid(uuids, { uuid: 'al1' });
+  for (const t of Object.values(page.tiles)) {
+    t.dataset.removable = '1';
+    t.closest = () => day;
+    t.remove = () => { t.removed = true; };
+  }
+  const alerts = [];
+  const app = load({
+    document: page.document,
+    getCSRFToken: () => 't',
+    fetch: (url, opts) => (url.endsWith('/available-actions')
+      ? jsonFetch({ [ALBUM_ACTIONS]: { al1: [{ id: 'remove_items' }] } })(url, opts)
+      : fetch(url, opts)),
+    AppAlert: { success: (m) => alerts.push(m), error: (m) => alerts.push(m) },
+    location: { href: '/photos/albums/al1' },
+  }).ctx.photosApp();
+  const refreshed = [];
+  app.$ajax = (url, opts) => { refreshed.push(Array.from(opts.targets)); return Promise.resolve(); };
+  return { app, page, alerts, refreshed };
+}
+
+test('a removal refused past its first thousand takes off what went, then reads the album again', async () => {
+  const uuids = Array.from({ length: 1001 }, (_, i) => `u${i}`);
+  const { app, page, alerts, refreshed } = albumPage(uuids, refusingTheLastSlice([]));
+  await app.syncAlbum();
+  app.selectAll();
+
+  await app.removeFromAlbum(app.selection.slice());
+  await app._refreshing;
+
+  assert.equal(page.tiles.u999.removed, true);
+  assert.equal(page.tiles.u1000.removed, undefined);
+  assert.deepEqual(alerts, ['Removed 1000 photos from the album; the others could not be removed']);
+  assert.deepEqual(refreshed, [['photos-nav', 'photos-content']]);
+  assert.equal(app.selection.length, 0);
+});
+
+test('a removal refused outright reads the album again, so a retry starts from what it holds', async () => {
+  const { app, page, alerts, refreshed } = albumPage(['a'], refusingTheLastSlice([]));
+  await app.syncAlbum();
+  app.toggleTileSelection(page.tiles.a, { shiftKey: false });
+
+  await app.removeFromAlbum(['a']);
+  await app._refreshing;
+
+  assert.equal(page.tiles.a.removed, undefined);
+  assert.deepEqual(alerts, ['Failed to remove from the album']);
+  assert.deepEqual(refreshed, [['photos-nav', 'photos-content']]);
+  assert.equal(app.selection.length, 0);
 });
 
 test('removing does nothing where the registry did not offer it', async () => {

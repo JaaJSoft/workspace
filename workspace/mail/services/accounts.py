@@ -3,6 +3,7 @@ servers."""
 
 import logging
 
+from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
@@ -22,7 +23,9 @@ def create_account(owner, values):
     password = values.pop("password")
     account = MailAccount(owner=owner, **values)
     account.set_password(password)
-    account.save()
+    # With the labels its post_save seeds.
+    with transaction.atomic():
+        account.save()
     return account
 
 

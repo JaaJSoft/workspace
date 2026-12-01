@@ -32,13 +32,6 @@ function facesStale(err) {
   return err.status === 400 && !!err.data && Array.isArray(err.data.uuids);
 }
 
-// Every message of an error body: a batch nests those about its `data`.
-function facesErrorMessages(data) {
-  if (typeof data === 'string') return [data];
-  if (data && typeof data === 'object') return Object.values(data).flatMap(facesErrorMessages);
-  return [];
-}
-
 // Rejects with an Error whose `data` is the parsed error body, when there is
 // one: a refused merge names the people to choose between there.
 async function facesFetch(url, { method = 'GET', body } = {}) {
@@ -51,17 +44,10 @@ async function facesFetch(url, { method = 'GET', body } = {}) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
-    let data = null;
-    let detail = '';
-    try {
-      data = await response.json();
-      detail = data.detail || facesErrorMessages(data).join(' ');
-    } catch (_) {
-      // Not JSON: the status says enough.
-    }
-    const error = new Error(
-      detail || interpolate(gettext('Request failed (%(status)s)'), { status: response.status }, true),
-    );
+    const data = await response.json().catch(() => null);
+    const error = new Error(window.apiErrorMessage(
+      data, interpolate(gettext('Request failed (%(status)s)'), { status: response.status }, true),
+    ));
     error.data = data;
     error.status = response.status;
     throw error;

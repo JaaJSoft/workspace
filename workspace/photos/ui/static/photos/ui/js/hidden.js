@@ -56,7 +56,7 @@ window.photosHiddenMixin = function photosHiddenMixin() {
       try {
         answered = await photosBatch(`${PHOTOS_HIDDEN_API}/batch`, hide ? 'hide' : 'unhide', files);
       } catch (err) {
-        window.AppAlert.error(hide ? gettext('Failed to hide') : gettext('Failed to unhide'));
+        window.AppAlert.error(err.reason || (hide ? gettext('Failed to hide') : gettext('Failed to unhide')));
         // A refusal past the first thousand: the slices before it went through.
         const left = new Set(err.remaining || files);
         done = files.filter((uuid) => !left.has(uuid));
@@ -115,8 +115,8 @@ window.photosHiddenMixin = function photosHiddenMixin() {
       }
       try {
         await photosJson('PUT', `${PHOTOS_HIDDEN_API}/${picked.uuid}`);
-      } catch (_) {
-        window.AppAlert.error(gettext('Could not hide the folder'));
+      } catch (err) {
+        window.AppAlert.error(err.reason || gettext('Could not hide the folder'));
         return;
       }
       await this._reloadHiddenFolders();
@@ -126,8 +126,8 @@ window.photosHiddenMixin = function photosHiddenMixin() {
     async unhideFolder(folder) {
       try {
         await photosJson('DELETE', `${PHOTOS_HIDDEN_API}/${folder.uuid}`);
-      } catch (_) {
-        window.AppAlert.error(gettext('Could not show the folder again'));
+      } catch (err) {
+        window.AppAlert.error(err.reason || gettext('Could not show the folder again'));
         return;
       }
       this.hiddenFolders = this.hiddenFolders.filter((f) => f.uuid !== folder.uuid);

@@ -48,6 +48,8 @@ function modal(routes = {}, { failing = [] } = {}) {
   const copied = [];
   const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
   const ctx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
     'workspace/files/ui/static/files/ui/js/share_modal.js',
     'workspace/photos/ui/static/photos/ui/js/album_share.js',
   ], {
@@ -237,6 +239,18 @@ test('failed changes are counted', async () => {
   assert.deepEqual(alerts, [['error', 'Some changes failed (2 errors)']]);
 });
 
+test('failed changes say why the first one was refused', async () => {
+  const { m, alerts } = await opened(
+    { [`POST ${ALBUM_URL}/shares`]: { non_field_errors: ['This album is already shared with them.'] } },
+    { failing: [`POST ${ALBUM_URL}/shares`] },
+  );
+  m.stageAdd({ type: 'user', id: 3, username: 'carol' });
+
+  await m.save();
+
+  assert.deepEqual(alerts, [['error', 'Some changes failed (1 error) - This album is already shared with them.']]);
+});
+
 test('creating a link sends its settings and copies it', async () => {
   // The API gives the path of a link; the page hands out its whole address.
   const link = { uuid: 'l1', url: '/photos/shared/t', allow_download: true, view_count: 0 };
@@ -268,6 +282,35 @@ test('a failed link creation says so', async () => {
 
   assert.deepEqual(alerts, [['error', 'Failed to create the link']]);
   assert.equal(m.creatingLink, false);
+});
+
+test('a link the server refuses says why, and keeps the form open', async () => {
+  const { m, alerts } = await opened(
+    { [`POST ${ALBUM_URL}/links`]: { expires_at: ['The expiry date must be in the future.'] } },
+    { failing: [`POST ${ALBUM_URL}/links`] },
+  );
+  m.showLinkForm = true;
+
+  await m.createLink();
+
+  assert.deepEqual(alerts, [['error', 'The expiry date must be in the future.']]);
+  assert.equal(m.showLinkForm, true);
+  assert.equal(m.creatingLink, false);
+});
+
+test('a revocation the server refuses says why, and keeps the link', async () => {
+  const { m, alerts } = await opened(
+    {
+      [`GET ${ALBUM_URL}/links`]: [{ uuid: 'l1', url: '/photos/shared/a' }],
+      'DELETE /api/v1/photos/albums/links/l1': { detail: 'You do not have permission to perform this action.' },
+    },
+    { failing: ['DELETE /api/v1/photos/albums/links/l1'] },
+  );
+
+  await m.revokeLink('l1');
+
+  assert.deepEqual(alerts, [['error', 'You do not have permission to perform this action.']]);
+  assert.deepEqual(m.links.map((l) => l.uuid), ['l1']);
 });
 
 test('revoking a link drops it', async () => {

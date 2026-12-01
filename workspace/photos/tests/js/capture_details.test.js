@@ -240,3 +240,19 @@ test('a failed correction keeps the dialog open and says so', async () => {
   assert.equal(component.captureDialog.saving, false);
   assert.deepEqual(refreshed, []);
 });
+
+test('a correction the server refuses says why, and keeps the dialog open', async () => {
+  const alerts = [];
+  const tiles = [tile('a', { canEditDetails: '1' })];
+  // photosBatch rejects with what the server said as `reason`.
+  const refused = Object.assign(new Error('400'), { status: 400, reason: 'Ensure this value is less than or equal to 90.' });
+  const { component, dialog } = app({ tiles, alerts, response: Promise.reject(refused) });
+  component.openCaptureDialog(['a']);
+  component.captureDialog.dateMode = 'shift';
+  component.captureDialog.shiftHours = 1;
+
+  await component.saveCaptureDetails();
+
+  assert.deepEqual(alerts, [['error', 'Ensure this value is less than or equal to 90.']]);
+  assert.equal(dialog.open, true);
+});

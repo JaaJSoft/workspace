@@ -1,14 +1,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadScript, loadScripts } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 
+// What base.html loads on every page, ahead of faces.js.
+const API_ERRORS = ['workspace/common/static/ui/js/uuid.js', 'workspace/common/static/ui/js/api_errors.js'];
 const FACES_JS = 'workspace/photos/ui/static/photos/ui/js/faces.js';
 const API = '/api/v1/photos';
 const PEOPLE = '/api/v1/people';
 const PAGE = 'limit=1000&offset=0';
 
 function mixin(documentData = {}) {
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: {
       getElementById: (id) => (id in documentData ? { textContent: JSON.stringify(documentData[id]) } : null),
     },
@@ -34,7 +36,7 @@ const refusal = (status, data) => reply(data, { status });
 // answered by `respond`: the data of a 200, a reply(), or nothing for a 204.
 function api(respond = () => undefined, globals = {}) {
   const requests = [];
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: { getElementById: () => null },
     getCSRFToken: () => 'token',
     fetch: async (url, options) => {
@@ -354,6 +356,29 @@ test('a contact People refuses names nothing', async () => {
   assert.deepEqual(faces.reloads, []);
 });
 
+test('a refusal of several values reads as one sentence, the one about them all first', async () => {
+  const { faces, errors } = namingPage(['c1'], (url) => (url === PEOPLE
+    ? refusal(400, {
+      display_name: ['Ensure this field has no more than 255 characters.'],
+      non_field_errors: ['A contact needs a name or an email address.'],
+    })
+    : undefined));
+  faces.nameDialog.query = 'Léa';
+
+  await faces.createName();
+
+  assert.deepEqual(errors, ['A contact needs a name or an email address.']);
+});
+
+test('a refusal that says nothing names its status', async () => {
+  const { faces, errors } = namingPage(['c1'], (url) => (url === PEOPLE ? refusal(502, {}) : undefined));
+  faces.nameDialog.query = 'Léa';
+
+  await faces.createName();
+
+  assert.deepEqual(errors, ['Request failed (502)']);
+});
+
 test('a naming that fails takes the new contact back out of People', async () => {
   // c2 refuses: Léa would stay in People named after one cluster of two, and
   // a second try would add a namesake.
@@ -649,7 +674,7 @@ test('a failed reload after not this person is reported, not swallowed', async (
 // ── Review page ─────────────────────────────────────
 
 function review(documentData = {}) {
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: {
       getElementById: (id) => (id in documentData ? { textContent: JSON.stringify(documentData[id]) } : null),
     },
@@ -697,7 +722,7 @@ function reviewPage({
 } = {}) {
   const requests = [];
   const events = [];
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: {
       getElementById: (id) => (id === 'photos-review-data' ? { textContent: JSON.stringify({ cards, to_name: toName, to_check: toCheck }) } : null),
     },
@@ -1172,7 +1197,7 @@ test('the typed name belongs to the card whose field is in use', () => {
 
 function board({ responses = {}, alerts = [] } = {}) {
   const requests = [];
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: { getElementById: () => null },
     getCSRFToken: () => 'token',
     location: { pathname: '/photos/people/p1/faces', search: '' },
@@ -1492,7 +1517,7 @@ test('"Move to..." lists the contacts and the visible people nobody named', asyn
 });
 
 function plainBoard(data, options) {
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: { getElementById: (id) => (id === 'board-data' ? { textContent: JSON.stringify(data) } : null) },
   });
   const component = ctx.faceBoard('board-data', options);
@@ -1520,7 +1545,7 @@ test('on a person\'s board, a confirmed face stays and shows as confirmed', () =
 });
 
 test('a moment of a video reads the way its player shows it', () => {
-  const ctx = loadScript(FACES_JS);
+  const ctx = loadScripts([...API_ERRORS, FACES_JS]);
 
   assert.equal(ctx.faceTimeLabel(0), '0:00');
   assert.equal(ctx.faceTimeLabel(42.7), '0:42');
@@ -1530,7 +1555,7 @@ test('a moment of a video reads the way its player shows it', () => {
 
 function viewerEvents() {
   const events = [];
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: { getElementById: () => ({ close() {} }) },
     CustomEvent: class {
       constructor(type, init) {
@@ -1823,7 +1848,7 @@ test('a silhouette card puts its people with any contact with a face, and leaves
 
 function silhouettePage({ faces: tiles = [], total = tiles.length, responses = {}, alerts = [] } = {}) {
   const requests = [];
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: {
       getElementById: (id) => (id === 'silhouettes-data'
         ? { textContent: JSON.stringify({ faces: tiles, total }) }
@@ -1946,7 +1971,7 @@ test('looking for new faces waits for the card being settled', async () => {
 function facesSettingWriter(answer) {
   const requests = [];
   const errors = [];
-  const ctx = loadScripts(['workspace/core/static/core/js/user_settings.js', FACES_JS], {
+  const ctx = loadScripts([...API_ERRORS, 'workspace/core/static/core/js/user_settings.js', FACES_JS], {
     document: { getElementById: () => null },
     getCSRFToken: () => 't',
     fetch: (url, opts) => {
@@ -1988,7 +2013,7 @@ function frenchNgettext(singular, plural, count) {
 }
 
 test('counted labels follow the language\'s plural rules, not count === 1', () => {
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: { getElementById: () => null },
     ngettext: frenchNgettext,
   });

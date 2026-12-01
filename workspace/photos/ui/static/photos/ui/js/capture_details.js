@@ -204,7 +204,7 @@ window.photosCaptureDetailsMixin = function photosCaptureDetailsMixin() {
           this._refresh(['photos-nav', 'photos-content']);
           return;
         }
-        window.AppAlert.error(gettext('Failed to update the photos'));
+        window.AppAlert.error(err.reason || gettext('Failed to update the photos'));
         return;
       } finally {
         d.saving = false;

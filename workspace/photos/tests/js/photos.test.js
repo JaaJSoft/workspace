@@ -19,6 +19,8 @@ function load({ mobile = false, collapsed = false, observers = [], ...extra } = 
   }
   const ctx = loadScripts(
     [
+      'workspace/common/static/ui/js/uuid.js',
+      'workspace/common/static/ui/js/api_errors.js',
       'workspace/core/static/core/js/user_settings.js',
       // The real mixin: photos.js spreads it, and the menu drives it.
       'workspace/files/ui/static/files/ui/js/properties_panel.js',
@@ -499,6 +501,19 @@ test('a sensitive mark the server refuses leaves the tile alone and says so', as
 
   assert.equal(await app.markSensitive(['u1'], true), false);
   assert.equal(shown.dataset.sensitive, '0');
+  assert.deepEqual(errors, ['One or more files cannot be marked sensitive.']);
+});
+
+test('a sensitive mark refused without a reason says it failed', async () => {
+  const errors = [];
+  const app = load({
+    fileActions: { async setSensitive() { throw new Error(''); } },
+    AppAlert: { error: (m) => errors.push(m) },
+    document: { getElementById: () => null, querySelector: () => tile() },
+  }).ctx.photosApp();
+
+  await app.markSensitive(['u1'], true);
+
   assert.deepEqual(errors, ['Failed to update the photos']);
 });
 
@@ -556,6 +571,37 @@ test('trashing asks first, and a cancel sends nothing', async () => {
   await app.trashPhoto('u1', 'beach.jpg');
 
   assert.equal(called, false);
+});
+
+test('a photo the trash turns down stays, and the toast says why', async () => {
+  const alerts = [];
+  const shown = removableTile({ tiles: 1, querySelector: () => ({}), remove() {} });
+  const { ctx } = load({
+    AppDialog: { confirm: () => Promise.resolve(true) },
+    AppAlert: { error: (m) => alerts.push(m) },
+    document: { getElementById: () => null, querySelector: () => shown },
+  });
+  withOperations(ctx, ['u1']);
+
+  await ctx.photosApp().trashPhoto('u1', 'beach.jpg');
+
+  assert.equal(shown.removed, false);
+  assert.deepEqual(alerts, ['Not allowed.']);
+});
+
+test('a trash request the server refuses says why', async () => {
+  const alerts = [];
+  const { ctx } = load({
+    AppDialog: { confirm: () => Promise.resolve(true) },
+    AppAlert: { error: (m) => alerts.push(m) },
+  });
+  // run() rejects with a FileOperationRefused, its body as the server sent it.
+  const refusal = Object.assign(new Error('refused'), { status: 429, body: { detail: 'Too many operations in progress.' } });
+  ctx.Alpine = { store: () => ({ run: () => Promise.reject(refusal) }) };
+
+  await ctx.photosApp().trashPhoto('u1', 'beach.jpg');
+
+  assert.deepEqual(alerts, ['Too many operations in progress.']);
 });
 
 test('tag views of the shared partials point at the photos timeline', () => {
@@ -1016,13 +1062,16 @@ function pickerPage(uuids, routes, extra = {}) {
   return { app, dialog, requests, alerts, refreshed };
 }
 
-// Answers a batch of one uuid with a 400 and any other request with `answer`
-// of what it was sent: past the first thousand, a refused slice.
-function refusingTheLastSlice(requests, answer = () => null) {
+// Answers a batch of one uuid with a 400 saying `refusal` and any other
+// request with `answer` of what it was sent: past the first thousand, a
+// refused slice.
+function refusingTheLastSlice(requests, answer = () => null, refusal = {}) {
   return (url, opts = {}) => {
     const body = opts.body ? JSON.parse(opts.body) : undefined;
     requests.push([opts.method || 'GET', url, body]);
-    if (body && body.uuids && body.uuids.length === 1) return Promise.resolve({ ok: false, status: 400 });
+    if (body && body.uuids && body.uuids.length === 1) {
+      return Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve(refusal) });
+    }
     const answered = answer(url, body);
     return Promise.resolve({
       ok: true,
@@ -1091,6 +1140,46 @@ test('an album none of the photos could go into is deleted again, the selection 
   ]);
   assert.deepEqual(alerts, ['Failed to create the album']);
   assert.deepEqual(Array.from(app.selection), ['a']);
+});
+
+test('an album none of the photos could go into says why they could not', async () => {
+  const gone = '0190a7c2-5b1e-7c3d-9e4f-0a1b2c3d4e5f';
+  const { app, alerts } = pickerPage(['a'], {}, {
+    fetch: refusingTheLastSlice(
+      [],
+      (url) => (url === '/api/v1/photos/albums' ? { uuid: 'n', title: 'Winter' } : null),
+      { uuids: [`Item ${gone} does not exist or is out of your reach.`] },
+    ),
+  });
+  app._askAlbumTitle = async () => 'Winter';
+
+  await app.createAlbumFromPicker();
+
+  assert.deepEqual(alerts, ['1 item no longer exists or is out of your reach.']);
+});
+
+test('an album the server refuses to create says why', async () => {
+  const { app, alerts } = pickerPage([], {}, {
+    fetch: () => Promise.resolve({
+      ok: false,
+      status: 400,
+      json: () => Promise.resolve({ title: ['Ensure this field has no more than 200 characters.'] }),
+    }),
+  });
+  app._askAlbumTitle = async () => 'Winter';
+
+  await app.createAlbum();
+
+  assert.deepEqual(alerts, ['Ensure this field has no more than 200 characters.']);
+});
+
+test('an album that could not be reached says it failed', async () => {
+  const { app, alerts } = pickerPage([], {}, { fetch: () => Promise.reject(new TypeError('Failed to fetch')) });
+  app._askAlbumTitle = async () => 'Winter';
+
+  await app.createAlbum();
+
+  assert.deepEqual(alerts, ['Failed to create the album']);
 });
 
 test('an album filled part way is kept, and says the others could not be added', async () => {
@@ -1527,7 +1616,7 @@ test('a refused selection flips no star and says so', async () => {
   await app.favoriteSelection();
 
   assert.equal(page.tiles.a.dataset.favorite, '0');
-  assert.deepEqual(alerts, [['error', 'Failed to update favorites']]);
+  assert.deepEqual(alerts, [['error', 'This item cannot be marked.']]);
   assert.equal(app.selectionBusy, false);
 });
 
@@ -1665,6 +1754,24 @@ test('trashing the selection asks first, and a cancel sends nothing', async () =
 
   assert.equal(called, false);
   assert.equal(app.selection.length, 1);
+});
+
+test('a selection the trash turns down whole says why', async () => {
+  const page = grid(['a', 'b']);
+  const alerts = [];
+  const { ctx } = load({
+    document: page.document,
+    AppDialog: { confirm: () => Promise.resolve(true) },
+    AppAlert: { error: (m) => alerts.push(m) },
+  });
+  withOperations(ctx, ['a', 'b']);
+  const app = ctx.photosApp();
+  app.selectAll();
+  app.selectionActions = [BULK('delete')];
+
+  await app.trashSelection();
+
+  assert.deepEqual(alerts, ['Not allowed.']);
 });
 
 // ── Preferences ──────────────────────────────────────────
@@ -2050,6 +2157,26 @@ test('a refused hide leaves the tiles where they are', async () => {
   assert.equal(app.hiddenBusy, false);
 });
 
+test('a hide the server refuses says why', async () => {
+  const page = hiddenPage(['a']);
+  const alerts = [];
+  const app = load({
+    document: page.document,
+    getCSRFToken: () => 't',
+    fetch: () => Promise.resolve({
+      ok: false,
+      status: 400,
+      json: () => Promise.resolve({ uuids: ['This photo is in a group you left.'] }),
+    }),
+    AppAlert: { error: (m) => alerts.push(m) },
+  }).ctx.photosApp();
+
+  await app.setPhotosHidden(['a'], true);
+
+  assert.equal(page.tiles.a.removed, undefined);
+  assert.deepEqual(alerts, ['This photo is in a group you left.']);
+});
+
 test('the hidden folders come from the page and leave the list once shown again', async () => {
   const folders = [
     { uuid: 'f1', type: 'folder', name: 'Trips', path: 'Trips', group: null },
@@ -2326,6 +2453,29 @@ test('a failed album download says so', async () => {
   await app.downloadSelection();
 
   assert.deepEqual(alerts, ['Failed to download the photos']);
+});
+
+test('an album download the server refuses says why', async () => {
+  const alerts = [];
+  const page = grid(['a'], { uuid: 'al1' });
+  const app = load({
+    document: page.document,
+    getCSRFToken: () => 't',
+    fetch: () => Promise.resolve({
+      ok: false,
+      status: 400,
+      json: () => Promise.resolve({ detail: 'This archive would be larger than 4 GB.' }),
+    }),
+    AppAlert: { error: (m) => alerts.push(m) },
+  }).ctx.photosApp();
+  app.albumUuid = 'al1';
+  app.albumActions = ['download'];
+  app.selectAll();
+
+  await app.downloadSelection();
+
+  assert.deepEqual(alerts, ['This archive would be larger than 4 GB.']);
+  assert.equal(app.selectionBusy, false);
 });
 
 test('the share action opens the album share modal', () => {

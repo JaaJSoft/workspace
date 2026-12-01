@@ -191,7 +191,19 @@ window.photosCaptureDetailsMixin = function photosCaptureDetailsMixin() {
       try {
         const { uuids, ...data } = body;
         result = await photosBatch(PHOTOS_MEDIA_BATCH_API, 'edit', uuids, data);
-      } catch (_) {
+      } catch (err) {
+        if (err.remaining) {
+          // The first thousands went through: a second try on the whole
+          // selection would shift them twice.
+          d.uuids = err.remaining;
+          window.AppAlert.error(interpolate(ngettext(
+            'Only some photos were updated: %(count)s is left, try again',
+            'Only some photos were updated: %(count)s are left, try again',
+            err.remaining.length,
+          ), { count: err.remaining.length }, true));
+          this._refresh(['photos-nav', 'photos-content']);
+          return;
+        }
         window.AppAlert.error(gettext('Failed to update the photos'));
         return;
       } finally {

@@ -207,6 +207,24 @@ test('a shift that skipped undated photos says so', async () => {
   assert.deepEqual(alerts, [['success', 'Moved 1 photo, 1 without a date left as is']]);
 });
 
+test('a correction refused past the first thousand keeps only what is left to do', async () => {
+  // Shifted again with the rest, the photos already done would move twice.
+  const alerts = [];
+  const tiles = ['a', 'b', 'c'].map((uuid) => tile(uuid, { canEditDetails: '1' }));
+  const partial = Object.assign(new Error('403'), { remaining: ['c'] });
+  const { component, dialog, refreshed } = app({ tiles, alerts, response: Promise.reject(partial) });
+  component.openCaptureDialog(['a', 'b', 'c']);
+  component.captureDialog.dateMode = 'shift';
+  component.captureDialog.shiftHours = 1;
+
+  await component.saveCaptureDetails();
+
+  assert.deepEqual(Array.from(component.captureDialog.uuids), ['c']);
+  assert.deepEqual(alerts, [['error', 'Only some photos were updated: 1 is left, try again']]);
+  assert.equal(dialog.open, true);
+  assert.deepEqual(refreshed.map((targets) => Array.from(targets)), [['photos-nav', 'photos-content']]);
+});
+
 test('a failed correction keeps the dialog open and says so', async () => {
   const alerts = [];
   const tiles = [tile('a', { canEditDetails: '1' })];

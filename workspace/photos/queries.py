@@ -29,15 +29,16 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.db.models import (
     BooleanField,
+    Case,
     Count,
     Exists,
-    ExpressionWrapper,
     F,
     Max,
     Min,
     OuterRef,
     Q,
     Value,
+    When,
     Window,
 )
 from django.db.models.functions import Lower, RowNumber, StrIndex
@@ -129,8 +130,15 @@ def _visibility(user, files, hidden):
 def with_hidden_flag(user, files):
     """*files* carrying ``is_hidden``: hidden by *user* on their own, or
     through a folder they hid around them."""
+    # A Case, not the bare condition: comparing the null group of a personal
+    # file with a hidden group folder is unknown to SQL, and a null flag is
+    # neither hidden nor visible to a filter.
     return files.annotate(
-        is_hidden=ExpressionWrapper(_hidden_q(user), output_field=BooleanField())
+        is_hidden=Case(
+            When(_hidden_q(user), then=Value(True)),
+            default=Value(False),
+            output_field=BooleanField(),
+        )
     )
 
 

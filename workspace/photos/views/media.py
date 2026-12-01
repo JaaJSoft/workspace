@@ -7,6 +7,7 @@ the caller hid from their library is left out of a list unless asked for.
 
 from datetime import timedelta
 
+from django.db import transaction
 from django.db.models import F
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, extend_schema_view
@@ -100,18 +101,22 @@ class MediaDetailView(RetrieveUpdateAPIView):
         media = serializer.instance
         _require_correctable([media], {media.pk: get_permission(user, media)})
         changes = serializer.validated_data.get("media_item", {})
-        if "taken_at" in changes:
-            taken_at = changes["taken_at"]
-            if taken_at is None:
-                capture_details.restore_from_file([media.pk], taken_at=True)
-            else:
-                tz = get_user_timezone(user)
-                local = taken_at.astimezone(tz)
-                capture_details.set_taken_at([media.pk], local.date(), local.time(), tz)
-        if "latitude" in changes:
-            capture_details.set_location(
-                [media.pk], changes["latitude"], changes["longitude"]
-            )
+        # The date and the place together or neither.
+        with transaction.atomic():
+            if "taken_at" in changes:
+                taken_at = changes["taken_at"]
+                if taken_at is None:
+                    capture_details.restore_from_file([media.pk], taken_at=True)
+                else:
+                    tz = get_user_timezone(user)
+                    local = taken_at.astimezone(tz)
+                    capture_details.set_taken_at(
+                        [media.pk], local.date(), local.time(), tz
+                    )
+            if "latitude" in changes:
+                capture_details.set_location(
+                    [media.pk], changes["latitude"], changes["longitude"]
+                )
         serializer.instance = self.get_queryset().get(pk=media.pk)
 
 

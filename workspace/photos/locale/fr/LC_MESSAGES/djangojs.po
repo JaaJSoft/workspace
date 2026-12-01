@@ -42,6 +42,13 @@ msgid "Failed to update the photos"
 msgstr "Impossible de mettre à jour les photos"
 
 #: ui/static/photos/ui/js/capture_details.js
+msgid "Only some photos were updated: %(count)s is left, try again"
+msgid_plural "Only some photos were updated: %(count)s are left, try again"
+msgstr[0] "Mise à jour partielle : il reste %(count)s photo, réessayez"
+msgstr[1] "Mise à jour partielle : il reste %(count)s de photos, réessayez"
+msgstr[2] "Mise à jour partielle : il reste %(count)s photos, réessayez"
+
+#: ui/static/photos/ui/js/capture_details.js
 msgid "Moved %(count)s photo"
 msgid_plural "Moved %(count)s photos"
 msgstr[0] "%(count)s photo déplacée"

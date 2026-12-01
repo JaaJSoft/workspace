@@ -605,6 +605,25 @@ class FlagFilterTests(MediaApiTestCase):
         self.assertEqual(self.names(hidden="true"), ["inside.jpg", "secret.jpg"])
         self.assertNotIn("inside.jpg", self.names())
 
+    def test_a_hidden_group_folder_leaves_a_personal_one_of_the_same_path_alone(self):
+        """The personal photo has no group to compare with the hidden folder's:
+        unknown to SQL, the flag came out null, and a null flag was neither
+        hidden nor visible, so the photo was in no list at all."""
+        _family, root = self.family()
+        make_photo(self.bob, "theirs.jpg", _at(2024, 7, 6), parent=root)
+        own = tree.create_folder(owner=self.user, name="Family")
+        make_photo(self.user, "mine.jpg", _at(2024, 7, 5), parent=own)
+        HiddenFile.objects.create(owner=self.user, file=root)
+
+        self.assertIn("mine.jpg", self.names())
+        self.assertNotIn("theirs.jpg", self.names())
+        self.assertEqual(
+            self.names(hidden="true", scope="mine"), ["secret.jpg"], "mine.jpg is not"
+        )
+        everything = self.names(include_hidden="true")
+        self.assertIn("mine.jpg", everything)
+        self.assertIn("theirs.jpg", everything)
+
     def test_what_someone_else_hid_stays_in_the_callers_list(self):
         shared = self.shared_with_alice("shared.jpg", _at(2024, 7, 4))
         HiddenFile.objects.create(owner=self.bob, file=shared)
@@ -811,6 +830,26 @@ class MediaPatchTests(MediaApiTestCase):
         )
         analyze_media(photo)
         return photo
+
+    def test_the_date_and_the_place_are_written_together_or_not_at_all(self):
+        scan = make_photo(self.user, "scan.jpg", _at(2024, 7, 14))
+        self.client.raise_request_exception = False
+
+        with patch(
+            "workspace.photos.views.media.capture_details.set_location",
+            side_effect=RuntimeError("the place could not be written"),
+        ):
+            response = self.patch(
+                scan.pk,
+                {
+                    "taken_at": "1998-07-12T12:30:00Z",
+                    "latitude": 48.85,
+                    "longitude": 2.35,
+                },
+            )
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(MediaItem.objects.get(file=scan).taken_at, _at(2024, 7, 14))
 
     def test_sets_the_date(self):
         scan = make_photo(self.user, "scan.jpg", None)

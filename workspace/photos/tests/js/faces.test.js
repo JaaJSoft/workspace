@@ -370,13 +370,16 @@ test('a naming that fails takes the new contact back out of People', async () =>
   assert.deepEqual(faces.reloads, []);
 });
 
-test('someone new with no cluster to show gets no photo asked for', async () => {
+test('a name no face took takes the new contact back out of People', async () => {
   const { ctx, requests } = namingPage([]);
 
   const person = await ctx.nameAfterNewContact('Léa', async () => null);
 
-  assert.equal(person.uuid, 'p-lea');
-  assert.deepEqual(requests, [['POST', PEOPLE, { display_name: 'Léa' }]]);
+  assert.equal(person, null);
+  assert.deepEqual(requests, [
+    ['POST', PEOPLE, { display_name: 'Léa' }],
+    ['DELETE', `${PEOPLE}/p-lea`, null],
+  ]);
 });
 
 // ── Card menu ───────────────────────────────────────
@@ -982,6 +985,36 @@ test('a refused answer keeps the card, and reloads once something went through',
   assert.equal(component.reloads, 1);
 });
 
+test('a new name no face of the card took keeps the card and the contact out of People', async () => {
+  // Every face was skipped: settled, the card would leave with them still to review.
+  const loose = { key: 'k1', kind: 'unassigned', guess: null, faces: faces('f1', 'f2') };
+  const { component, requests, alerts } = reviewPage({
+    cards: [loose],
+    toName: 0,
+    toCheck: 1,
+    responses: {
+      [BATCH]: (body) => ({
+        changed: [],
+        skipped: body.uuids.map((uuid) => ({ uuid, reason: 'unavailable' })),
+        undo_token: null,
+        cluster: null,
+      }),
+    },
+  });
+
+  const settled = await component.pick(component.cards[0], { kind: 'create', name: 'Léa' });
+
+  assert.equal(settled, false);
+  assert.deepEqual(requests.map((r) => [r.method, r.url]), [
+    ['POST', PEOPLE], ['POST', BATCH], ['DELETE', `${PEOPLE}/p-new`],
+  ]);
+  assert.deepEqual(Array.from(component.cards, (c) => c.key), ['k1']);
+  assert.equal(component.toCheck, 1);
+  assert.deepEqual(alerts.map((a) => a.type), ['warning']);
+  assert.equal(component.reloads, 1);
+  assert.equal(component.saving, null);
+});
+
 test('a contact People refuses keeps the card as it was, with nothing to reload', async () => {
   const { component, requests, alerts } = reviewPage({
     cards: [clusterCard('c1', 'f1')],
@@ -1319,7 +1352,7 @@ test('assigning to a new name adds the contact, moves the picked faces, then giv
   assert.equal(alerts[0].message, '1 face moved to Léa');
 });
 
-test('a new name whose faces all stayed put gets no photo asked for', async () => {
+test('a new name whose faces all stayed put leaves no contact behind', async () => {
   const { component, requests } = board({
     responses: {
       [PEOPLE]: { uuid: 'p-lea', display_name: 'Léa' },
@@ -1331,7 +1364,29 @@ test('a new name whose faces all stayed put gets no photo asked for', async () =
 
   await component.assignToNewPerson();
 
-  assert.deepEqual(requests.map((r) => r.url), [PEOPLE, BATCH]);
+  assert.deepEqual(requests.map((r) => [r.method, r.url]), [
+    ['POST', PEOPLE], ['POST', BATCH], ['DELETE', `${PEOPLE}/p-lea`],
+  ]);
+});
+
+test('a new name whose batch is refused leaves no contact behind, and says why once', async () => {
+  const alerts = [];
+  const { component, requests } = board({
+    alerts,
+    responses: {
+      [PEOPLE]: { uuid: 'p-lea', display_name: 'Léa' },
+      [BATCH]: refusal(400, { uuids: ['Invalid pk "a" - object does not exist.'] }),
+    },
+  });
+  component.selectedFaces = ['a'];
+  component.assignDialog.query = 'Léa';
+
+  await component.assignToNewPerson();
+
+  assert.deepEqual(requests.map((r) => [r.method, r.url]), [
+    ['POST', PEOPLE], ['POST', BATCH], ['DELETE', `${PEOPLE}/p-lea`],
+  ]);
+  assert.deepEqual(alerts.map((a) => a.type), ['error']);
 });
 
 test('a new name with no face picked adds no contact', async () => {

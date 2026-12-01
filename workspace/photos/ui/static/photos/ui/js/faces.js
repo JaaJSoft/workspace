@@ -169,29 +169,31 @@ async function nameClusters(uuids, person) {
 // Names faces after someone new. The contact is created in People first, then
 // `assign(person)` says the faces are theirs and answers the uuid of the
 // cluster they went to, whose cover becomes the contact's photo. That photo
-// is best effort: the naming holds without it. Answers the contact.
+// is best effort: the naming holds without it. Answers the contact, or null
+// when `assign` answered no cluster: no face took the name.
 async function nameAfterNewContact(name, assign) {
   const person = await facesRequest(PEOPLE_API, { method: 'POST', body: { display_name: name } });
-  let cluster;
+  let cluster = null;
   try {
     cluster = await assign(person);
-  } catch (err) {
-    // Nobody was named after them: left in People, the contact would be a
-    // stranger there, and a second try would make a namesake. Deleting it
-    // also clears whatever part of the naming went through.
-    try {
-      await facesRequest(`${PEOPLE_API}/${person.uuid}`, { method: 'DELETE' });
-    } catch (_) {
-      // The naming error is the one to show.
+  } finally {
+    // Nobody was named after them, refused or skipped: left in People, the
+    // contact would be a stranger there, and a second try would make a
+    // namesake. Deleting it also clears whatever part of a naming went
+    // through before it failed.
+    if (!cluster) {
+      try {
+        await facesRequest(`${PEOPLE_API}/${person.uuid}`, { method: 'DELETE' });
+      } catch (_) {
+        // What `assign` had to say is what there is to show.
+      }
     }
-    throw err;
   }
-  if (cluster) {
-    try {
-      await facesRequest(`${FACES_API}/clusters/${cluster}/use-cover-as-avatar`, { method: 'POST' });
-    } catch (_) {
-      // No face picture to give: the contact has no photo yet.
-    }
+  if (!cluster) return null;
+  try {
+    await facesRequest(`${FACES_API}/clusters/${cluster}/use-cover-as-avatar`, { method: 'POST' });
+  } catch (_) {
+    // No face picture to give: the contact has no photo yet.
   }
   return person;
 }
@@ -2069,9 +2071,15 @@ window.facesReview = function facesReview() {
       this.saving = card.key;
       try {
         if (answer.create) {
-          await nameAfterNewContact(answer.name, (person) => this._send(
+          const named = await nameAfterNewContact(answer.name, (person) => this._send(
             card, reviewSteps(card, kept, left, { person: person.uuid }), sent,
           ));
+          if (!named) {
+            // No face took the name: the card stays, read again from the server.
+            this._announce(card, answer, sent);
+            this._reloadQueue();
+            return false;
+          }
         } else {
           await this._send(card, reviewSteps(card, kept, left, answer), sent);
         }

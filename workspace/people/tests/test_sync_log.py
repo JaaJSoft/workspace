@@ -161,6 +161,18 @@ class SyncLogTests(TestCase):
         self.assertEqual(object_revisions(self.user.pk, None), {zoe.pk: 1})
         self.assertEqual(object_revisions(None, self.team.pk), {shared.pk: 1})
 
+    def test_a_nested_batch_that_fails_leaves_nothing_to_stamp(self):
+        def fail_halfway():
+            with batched_changes():
+                create_person(owner=self.user, display_name="Ghost")
+                raise RuntimeError
+
+        with batched_changes():
+            zoe = create_person(owner=self.user, display_name="Zoe")
+            with self.assertRaises(RuntimeError):
+                fail_halfway()
+        self.assertEqual(object_revisions(self.user.pk, None), {zoe.pk: 1})
+
     def test_a_failed_batch_writes_and_stamps_nothing(self):
         def fail_halfway():
             with batched_changes():

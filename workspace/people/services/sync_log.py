@@ -126,6 +126,11 @@ class _Batch:
     def add(self, owner_id, group_id, object_uuid, name):
         self.names[(owner_id, group_id)][object_uuid] = name
 
+    def merge(self, other):
+        for book, names in other.names.items():
+            self.names[book].update(names)
+        self.uid_changed |= other.uid_changed
+
     def flush(self):
         if self.uid_changed:
             # Read now: a membership changed since was stamped on its own.
@@ -144,12 +149,10 @@ def batched_changes():
 
     Each address book is bumped once, and every card changed in it shares the
     new revision: a client syncing from any earlier token still sees each of
-    them. A block nested in another one is stamped with the outer one.
+    them. A block nested in another one is stamped with the outer one, and
+    only if its savepoint holds: a nested block rolled back stamps nothing.
     """
-    if _batch.get() is not None:
-        with transaction.atomic():
-            yield
-        return
+    outer = _batch.get()
     batch = _Batch()
     with transaction.atomic():
         token = _batch.set(batch)
@@ -157,7 +160,10 @@ def batched_changes():
             yield
         finally:
             _batch.reset(token)
-        batch.flush()
+        if outer is None:
+            batch.flush()
+    if outer is not None:
+        outer.merge(batch)
 
 
 def record_change(owner_id, group_id, object_uuid, name):

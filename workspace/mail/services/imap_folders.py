@@ -28,11 +28,14 @@ def create_folder(account, folder_name, parent_name=""):
     with imap_session(account) as client:
         client.create_folder(full_name)
 
-    folder = MailFolder.objects.create(
+    # A folder sync may have imported the new mailbox since the CREATE.
+    folder, _created = MailFolder.objects.get_or_create(
         account=account,
         name=full_name,
-        display_name=_display_name(full_name, account.imap_delimiter),
-        folder_type="other",
+        defaults={
+            "display_name": _display_name(full_name, account.imap_delimiter),
+            "folder_type": "other",
+        },
     )
     return folder
 

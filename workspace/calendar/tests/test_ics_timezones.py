@@ -13,6 +13,8 @@ from workspace.calendar.services.ical_objects import read_calendar
 from workspace.calendar.services.ics_builder import build_reply
 from workspace.calendar.services.timezones import zone_from_tzid
 
+ANSWERED_AT = datetime(2026, 8, 1, 12, tzinfo=UTC)
+
 User = get_user_model()
 
 PARIS = ZoneInfo("Europe/Paris")
@@ -164,18 +166,18 @@ class BuildReplyTimezoneTests(TestCase):
 
     def test_all_day_emits_value_date(self):
         event = self._event(all_day=True, start=datetime(2026, 8, 5, tzinfo=UTC))
-        ics = build_reply(event, self.user, "accepted").decode()
+        ics = build_reply(event, self.user, "accepted", ANSWERED_AT).decode()
         self.assertIn("DTSTART;VALUE=DATE:20260805", ics)
 
     def test_zoned_event_emits_tzid_wall_clock_and_vtimezone(self):
         event = self._event(timezone="Europe/Paris")
-        ics = build_reply(event, self.user, "accepted").decode()
+        ics = build_reply(event, self.user, "accepted", ANSWERED_AT).decode()
         self.assertIn("DTSTART;TZID=Europe/Paris:20260805T090000", ics)
         self.assertIn("BEGIN:VTIMEZONE", ics)
         self.assertIn("TZID:Europe/Paris", ics)
 
     def test_legacy_event_stays_utc(self):
         event = self._event()
-        ics = build_reply(event, self.user, "accepted").decode()
+        ics = build_reply(event, self.user, "accepted", ANSWERED_AT).decode()
         self.assertIn("DTSTART:20260805T070000Z", ics)
         self.assertNotIn("BEGIN:VTIMEZONE", ics)

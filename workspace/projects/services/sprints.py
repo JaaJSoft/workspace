@@ -32,6 +32,14 @@ def _locked_sprint(project, sprint):
     return next((s for s in sprints if s.pk == sprint.pk), None)
 
 
+def _stored(sprints, sprint):
+    """*sprint* among the locked *sprints*, as stored now."""
+    current = next((s for s in sprints if s.pk == sprint.pk), None)
+    if current is None:
+        raise Sprint.DoesNotExist
+    return current
+
+
 def start_sprint(sprint, *, actor=None):
     """Activate a planned sprint and bring its tasks onto the board.
 
@@ -39,14 +47,15 @@ def start_sprint(sprint, *, actor=None):
     of the project is active. ``start_date`` defaults to today when unset.
     Sprint tasks still sitting in a backlog column move to the project's
     first active column (the scrum board excludes backlog columns, so they
-    would otherwise stay invisible for the whole sprint).
+    would otherwise stay invisible for the whole sprint). Raises
+    ``Sprint.DoesNotExist`` when it was deleted meanwhile.
     """
     project = sprint.project
     with transaction.atomic():
         # Locking every sprint row serializes two concurrent starts, the
         # same way delete_status locks all columns.
         sprints = list(project.sprints.select_for_update())
-        current = next((s for s in sprints if s.pk == sprint.pk), sprint)
+        current = _stored(sprints, sprint)
         if current.state != Sprint.State.PLANNED:
             raise SprintStateError(_("Only a planned sprint can be started."))
         if any(s.state == Sprint.State.ACTIVE for s in sprints):
@@ -80,11 +89,12 @@ def complete_sprint(sprint, *, move_to=None, actor=None):
     in-progress task resumes where it stopped once that sprint starts.
     Done-column tasks keep the closed sprint - that history is what future
     velocity reports read. ``end_date`` defaults to today when unset.
+    Raises ``Sprint.DoesNotExist`` when it was deleted meanwhile.
     """
     project = sprint.project
     with transaction.atomic():
         sprints = list(project.sprints.select_for_update())
-        current = next((s for s in sprints if s.pk == sprint.pk), sprint)
+        current = _stored(sprints, sprint)
         if current.state != Sprint.State.ACTIVE:
             raise SprintStateError(_("Only the active sprint can be completed."))
         if move_to is not None:

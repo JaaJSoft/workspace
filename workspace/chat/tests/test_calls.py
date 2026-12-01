@@ -92,7 +92,8 @@ class LifecycleTests(TestCase):
     def test_join_broadcasts_participant_joined_to_members(self):
         calls.start_or_join_call(self.a, self.conv.uuid)
         before = queue_position(self.a.id)
-        calls.start_or_join_call(self.b, self.conv.uuid)
+        with self.captureOnCommitCallbacks(execute=True):
+            calls.start_or_join_call(self.b, self.conv.uuid)
         events = [name for name, _data in call_events(self.a.id, after=before)]
         self.assertEqual(events, ["chat.call_participant.joined"])
 
@@ -242,6 +243,20 @@ class CleanupTests(TestCase):
         self.assertTrue(ended)
         session.refresh_from_db()
         self.assertEqual(session.state, CallSession.State.ENDED)
+
+    def test_a_sweep_rolled_back_announces_nothing(self):
+        session, _, _ = calls.start_or_join_call(self.a, self.conv.uuid)
+        cache.clear()  # every heartbeat expired, the mailbox emptied
+        # Ending the call fails after the stale participant's left event.
+        with (
+            self.captureOnCommitCallbacks(execute=True),
+            mock.patch.object(calls, "format_duration", side_effect=RuntimeError),
+            self.assertRaises(RuntimeError),
+        ):
+            calls.cleanup_stale_participants(session)
+        session.refresh_from_db()
+        self.assertEqual(session.state, CallSession.State.ACTIVE)
+        self.assertEqual(call_events(self.a.id), [])
 
     def test_cleanup_keeps_session_with_fresh_presence(self):
         session, _, _ = calls.start_or_join_call(self.a, self.conv.uuid)

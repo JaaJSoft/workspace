@@ -8,6 +8,7 @@ answer are written here once.
 
 from contextlib import contextmanager, nullcontext
 
+from django.core.exceptions import ObjectNotUpdated
 from django.db import IntegrityError, transaction
 from drf_spectacular.utils import (
     PolymorphicProxySerializer,
@@ -15,7 +16,7 @@ from drf_spectacular.utils import (
     extend_schema_view,
 )
 from rest_framework import serializers, status
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
 
@@ -36,6 +37,21 @@ def taken_value_refused(field, message):
             yield
     except IntegrityError:
         raise ValidationError({field: [message]}) from None
+
+
+def save_or_not_found(instance, update_fields):
+    """Write *update_fields* of *instance*, or answer 404 when its row is gone.
+
+    Another request may delete the row between the view loading it and this
+    write, and ``save(update_fields=...)`` then matches nothing: the answer is
+    the 404 a request sent now gets, not a 500. The savepoint keeps the
+    request's transaction usable, which the failed save marks for rollback.
+    """
+    try:
+        with transaction.atomic():
+            instance.save(update_fields=update_fields)
+    except ObjectNotUpdated:
+        raise NotFound from None
 
 
 def unknown_rows(uuids):

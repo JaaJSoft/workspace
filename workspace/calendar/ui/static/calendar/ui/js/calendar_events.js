@@ -992,9 +992,7 @@ window.calendarEventsMixin = function calendarEventsMixin() {
         this.calendar.refetchEvents();
         this.refetchAgenda();
       } catch (e) {
-        // The answer may be recorded already, but a reply owed to an outside
-        // organiser only leaves on a request that succeeds: say so, so the
-        // invitee answers again.
+        // Refused or lost on the way: say so, so the invitee answers again.
         window.AppAlert?.error(gettext('Could not send your answer. Please try again.'));
       }
     },

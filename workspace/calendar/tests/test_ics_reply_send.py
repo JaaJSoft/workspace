@@ -1,15 +1,17 @@
 import email
 import email.policy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase, APITransactionTestCase
 
 from workspace.calendar.models import Calendar, Event, EventMember
+from workspace.calendar.services.invitations import resend_pending_replies
 from workspace.calendar.tasks import send_ics_reply
 from workspace.mail.models import MailAccount, MailFolder, MailMessage
 from workspace.users.services.settings import set_setting
@@ -74,17 +76,37 @@ class EventRespondReplyTest(ReplyFixtureMixin, APITestCase):
         with self.captureOnCommitCallbacks(execute=True):
             return self.client.put(url, {"status": answer}, format="json")
 
+    def _queued(self, answer):
+        """The arguments the reply of the stored *answer* is queued with."""
+        since = EventMember.objects.get(
+            event=self.event, user=self.user
+        ).reply_pending_since
+        return (str(self.event.pk), self.user.id, answer, since.isoformat())
+
     @patch("workspace.calendar.tasks.send_ics_reply.delay")
     def test_accept_sends_reply_email(self, mock_send):
         resp = self._answer("accepted")
         self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
-        mock_send.assert_called_once_with(str(self.event.pk), self.user.id, "accepted")
+        mock_send.assert_called_once_with(*self._queued("accepted"))
+
+    @patch("workspace.calendar.tasks.send_ics_reply.delay")
+    def test_the_answer_stores_the_reply_it_owes(self, _):
+        self._answer("accepted")
+        membership = EventMember.objects.get(event=self.event, user=self.user)
+        self.assertIsNotNone(membership.reply_pending_since)
+
+    @patch("workspace.calendar.tasks.send_ics_reply.delay")
+    def test_withdrawing_the_answer_drops_the_reply_owed(self, _):
+        self._answer("accepted")
+        self.client.delete(f"/api/v1/events/{self.event.pk}/response")
+        membership = EventMember.objects.get(event=self.event, user=self.user)
+        self.assertIsNone(membership.reply_pending_since)
 
     @patch("workspace.calendar.tasks.send_ics_reply.delay")
     def test_decline_sends_reply_email(self, mock_send):
         resp = self._answer("declined")
         self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
-        mock_send.assert_called_once_with(str(self.event.pk), self.user.id, "declined")
+        mock_send.assert_called_once_with(*self._queued("declined"))
 
     @patch("workspace.calendar.tasks.send_ics_reply.delay")
     def test_the_reply_leaves_once_the_answer_is_committed(self, mock_send):
@@ -95,19 +117,20 @@ class EventRespondReplyTest(ReplyFixtureMixin, APITestCase):
             mock_send.assert_not_called()
         for callback in callbacks:
             callback()
-        mock_send.assert_called_once_with(str(self.event.pk), self.user.id, "accepted")
+        mock_send.assert_called_once_with(*self._queued("accepted"))
 
     @patch(
         "workspace.calendar.tasks.send_ics_reply.delay",
         side_effect=ConnectionError("broker down"),
     )
-    def test_a_broker_down_keeps_the_answer_and_reports_the_lost_reply(self, _):
-        """Nothing else would send the reply: the failure reaches the client,
-        whose retry sends it again, and the answer itself is kept."""
-        with self.assertRaises(ConnectionError):
-            self._answer("accepted")
+    def test_a_broker_down_keeps_the_answer_and_the_reply_owed(self, _):
+        """The sweep sends the reply later: the answer succeeds."""
+        with self.assertLogs("django.test", "ERROR"):
+            resp = self._answer("accepted")
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         membership = EventMember.objects.get(event=self.event, user=self.user)
         self.assertEqual(membership.status, EventMember.Status.ACCEPTED)
+        self.assertIsNotNone(membership.reply_pending_since)
 
     @patch("workspace.calendar.tasks.send_ics_reply.delay")
     def test_no_reply_for_non_email_event(self, mock_send):
@@ -119,6 +142,8 @@ class EventRespondReplyTest(ReplyFixtureMixin, APITestCase):
         resp = self.client.put(url, {"status": "accepted"}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         mock_send.assert_not_called()
+        membership = EventMember.objects.get(event=self.event, user=self.user)
+        self.assertIsNone(membership.reply_pending_since)
 
 
 class EventRespondReplyCommitTest(ReplyFixtureMixin, APITransactionTestCase):
@@ -128,17 +153,18 @@ class EventRespondReplyCommitTest(ReplyFixtureMixin, APITransactionTestCase):
         "workspace.calendar.tasks.send_ics_reply.delay",
         side_effect=ConnectionError("broker down"),
     )
-    def test_a_broker_down_answers_an_error_once_the_answer_is_stored(self, _):
+    def test_a_broker_down_answers_success_with_the_reply_owed(self, _):
         self.client.force_authenticate(self.user)
-        self.client.raise_request_exception = False
-        resp = self.client.put(
-            f"/api/v1/events/{self.event.pk}/response",
-            {"status": "accepted"},
-            format="json",
-        )
-        self.assertEqual(resp.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        with self.assertLogs("django.db.backends.base", "ERROR"):
+            resp = self.client.put(
+                f"/api/v1/events/{self.event.pk}/response",
+                {"status": "accepted"},
+                format="json",
+            )
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         membership = EventMember.objects.get(event=self.event, user=self.user)
         self.assertEqual(membership.status, EventMember.Status.ACCEPTED)
+        self.assertIsNotNone(membership.reply_pending_since)
 
 
 class SendIcsReplyMessageTest(ReplyFixtureMixin, TestCase):
@@ -148,9 +174,18 @@ class SendIcsReplyMessageTest(ReplyFixtureMixin, TestCase):
         cache.clear()
 
     def _sent_message(self, response_status):
+        answered_at = timezone.now()
+        EventMember.objects.filter(event=self.event, user=self.user).update(
+            status=response_status, reply_pending_since=answered_at
+        )
         server = MagicMock()
         with patch("workspace.mail.services.smtp.connect_smtp", return_value=server):
-            send_ics_reply(str(self.event.pk), self.user.id, response_status)
+            send_ics_reply(
+                str(self.event.pk),
+                self.user.id,
+                response_status,
+                answered_at.isoformat(),
+            )
         sender, recipients, raw = server.sendmail.call_args.args
         self.assertEqual(sender, "bob@test.com")
         self.assertEqual(recipients, ["alice@external.com"])
@@ -183,3 +218,104 @@ class SendIcsReplyMessageTest(ReplyFixtureMixin, TestCase):
         ics = calendar_part.get_content()
         self.assertIn("METHOD:REPLY", ics)
         self.assertIn("PARTSTAT=DECLINED", ics)
+
+
+class ReplyOwedTest(ReplyFixtureMixin, TestCase):
+    """A reply owed is cleared once mailed, and queued again while it is not."""
+
+    def _owe(self, answer, since):
+        EventMember.objects.filter(event=self.event, user=self.user).update(
+            status=answer, reply_pending_since=since
+        )
+        return since
+
+    def _send(self, answer, answered_at):
+        send_ics_reply(
+            str(self.event.pk), self.user.id, answer, answered_at.isoformat()
+        )
+
+    def _owed_since(self):
+        return EventMember.objects.get(
+            event=self.event, user=self.user
+        ).reply_pending_since
+
+    def test_sending_the_reply_clears_it(self):
+        since = self._owe("accepted", timezone.now())
+        with patch("workspace.mail.services.smtp.connect_smtp"):
+            self._send("accepted", since)
+        self.assertIsNone(self._owed_since())
+
+    def test_a_failed_send_keeps_it(self):
+        since = self._owe("accepted", timezone.now())
+        with (
+            patch(
+                "workspace.mail.services.smtp.connect_smtp",
+                side_effect=OSError("smtp down"),
+            ),
+            self.assertRaises(OSError),
+        ):
+            self._send("accepted", since)
+        self.assertIsNotNone(self._owed_since())
+
+    def test_a_reply_for_an_answer_changed_since_is_not_mailed(self):
+        first = timezone.now() - timedelta(minutes=1)
+        self._owe("declined", timezone.now())
+        with patch("workspace.mail.services.smtp.connect_smtp") as connect:
+            self._send("accepted", first)
+        connect.assert_not_called()
+        self.assertIsNotNone(self._owed_since())
+
+    def test_a_reply_for_the_same_answer_given_again_since_is_not_mailed(self):
+        """Accepted, declined, accepted again: the first accept's task must
+        neither mail an answer older than the decline nor clear the new one."""
+        first = timezone.now() - timedelta(minutes=1)
+        again = self._owe("accepted", timezone.now())
+        with patch("workspace.mail.services.smtp.connect_smtp") as connect:
+            self._send("accepted", first)
+        connect.assert_not_called()
+        self.assertEqual(self._owed_since(), again)
+
+    def test_a_reply_cleared_by_a_newer_answer_once_mailed_keeps_it_owed(self):
+        """The first task mailed, then a newer answer stamped the row before
+        the first cleared it: the newer reply stays owed."""
+        first = self._owe("accepted", timezone.now() - timedelta(minutes=1))
+        again = timezone.now()
+
+        def answered_again_meanwhile(*args, **kwargs):
+            self._owe("accepted", again)
+
+        server = MagicMock()
+        server.sendmail.side_effect = answered_again_meanwhile
+        with patch("workspace.mail.services.smtp.connect_smtp", return_value=server):
+            self._send("accepted", first)
+        self.assertEqual(self._owed_since(), again)
+
+    def test_a_deactivated_account_sends_nothing_and_owes_nothing(self):
+        since = self._owe("accepted", timezone.now())
+        type(self.user).objects.filter(pk=self.user.pk).update(is_active=False)
+        with patch("workspace.mail.services.smtp.connect_smtp") as connect:
+            self._send("accepted", since)
+        connect.assert_not_called()
+        self.assertIsNone(self._owed_since())
+
+    @patch("workspace.calendar.tasks.send_ics_reply.delay")
+    def test_the_sweep_queues_a_reply_owed_for_a_while(self, mock_send):
+        since = self._owe("declined", timezone.now() - timedelta(minutes=30))
+        self.assertEqual(resend_pending_replies(), 1)
+        mock_send.assert_called_once_with(
+            str(self.event.pk), self.user.id, "declined", since.isoformat()
+        )
+
+    @patch("workspace.calendar.tasks.send_ics_reply.delay")
+    def test_the_sweep_leaves_a_fresh_reply_to_its_first_delivery(self, mock_send):
+        self._owe("accepted", timezone.now() - timedelta(minutes=1))
+        self.assertEqual(resend_pending_replies(), 0)
+        mock_send.assert_not_called()
+        self.assertIsNotNone(self._owed_since())
+
+    @patch("workspace.calendar.tasks.send_ics_reply.delay")
+    def test_the_sweep_gives_up_on_a_reply_owed_for_days(self, mock_send):
+        self._owe("accepted", timezone.now() - timedelta(days=2))
+        self.assertEqual(resend_pending_replies(), 0)
+        mock_send.assert_not_called()
+        self.assertIsNone(self._owed_since())

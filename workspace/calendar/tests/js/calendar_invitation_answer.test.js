@@ -2,8 +2,7 @@
 
 // Answering an invitation from the event panel: a refused or lost request
 // is told to the invitee, who can answer again, and leaves the answer shown
-// as it was. The server may have recorded it already, but a reply owed to
-// an outside organiser only leaves on a request that succeeds.
+// as it was.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { loadScripts } = require('../../../common/tests/js/loader');

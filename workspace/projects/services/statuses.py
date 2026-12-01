@@ -3,7 +3,7 @@ from django.db.models import Max
 from django.utils import timezone
 from django.utils.translation import gettext
 
-from ..models import Task, TaskEvent, TaskStatus
+from ..models import Project, Task, TaskEvent, TaskStatus
 from .events import move_event_type, task_event
 from .members import ProjectRuleError
 from .tasks import completion_stamp
@@ -21,16 +21,21 @@ def create_status(project, *, name, category, color=""):
     """Create a column at the end of the project's list.
 
     Duplicate names surface as IntegrityError (unique_status_name_per_project);
-    the caller maps it to a 400 field error, labels precedent.
+    the caller maps it to a 400 field error, labels precedent. Raises
+    ``Project.DoesNotExist`` when the project was deleted meanwhile.
     """
-    last = project.statuses.aggregate(last=Max("position"))["last"]
-    return TaskStatus.objects.create(
-        project=project,
-        name=name,
-        category=category,
-        color=color,
-        position=0 if last is None else last + 1,
-    )
+    with transaction.atomic():
+        # Two creates would read the same Max(position); the project row is
+        # the lock every writer takes first (see allocate_task_number).
+        Project.objects.select_for_update().get(pk=project.pk)
+        last = project.statuses.aggregate(last=Max("position"))["last"]
+        return TaskStatus.objects.create(
+            project=project,
+            name=name,
+            category=category,
+            color=color,
+            position=0 if last is None else last + 1,
+        )
 
 
 def reorder_statuses(project, ordered_uuids):

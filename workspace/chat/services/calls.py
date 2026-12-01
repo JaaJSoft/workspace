@@ -151,13 +151,19 @@ def user_summary(user):
 def _broadcast(
     conversation_id, event_type, data, exclude_user_id=None, member_ids=None
 ):
-    """Fan a call event out to every active conversation member, then wake them."""
+    """Fan a call event out to every active conversation member, then wake them.
+
+    Sent once the call change commits: one rolled back is never announced.
+    """
     if member_ids is None:
         member_ids = _active_member_ids(conversation_id)
-    for uid in member_ids:
-        if exclude_user_id is not None and uid == exclude_user_id:
-            continue
-        push_call_event(uid, event_type, data)
+    recipients = [uid for uid in member_ids if uid != exclude_user_id]
+
+    def push():
+        for uid in recipients:
+            push_call_event(uid, event_type, data)
+
+    transaction.on_commit(push, robust=True)
 
 
 def system_call_label(tool_data):

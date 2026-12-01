@@ -57,7 +57,10 @@ def check_allowed(user, task_type=None):
 def start_task(user, task_type, **fields):
     """Dispatch a task of *task_type* for *user* from fields already checked."""
     return dispatch(
-        owner=user, task_type=task_type, input_data=_INPUTS[task_type](user, **fields)
+        owner=user,
+        task_type=task_type,
+        input_data=_INPUTS[task_type](user, **fields),
+        check=_CHECKS.get(task_type),
     )
 
 
@@ -88,9 +91,7 @@ def _editor(user, *, action, content, language="", filename="", instructions="")
     return data
 
 
-def _classify(user, *, account=None, folder=None):
-    from workspace.mail.queries import folder_group_ids, user_accounts, user_messages
-
+def _refuse_recent_classify(user):
     recent = AITask.objects.filter(
         owner=user,
         task_type=AITask.TaskType.CLASSIFY,
@@ -106,6 +107,12 @@ def _classify(user, *, account=None, folder=None):
             _("A classification task is already in progress. Try again later.")
         )
 
+
+def _classify(user, *, account=None, folder=None):
+    from workspace.mail.queries import folder_group_ids, user_accounts, user_messages
+
+    # Refused early without the lock; dispatch asks again under it.
+    _refuse_recent_classify(user)
     accounts = user_accounts(user)
     if account is not None:
         accounts = accounts.filter(pk=account.pk)
@@ -136,3 +143,6 @@ _INPUTS = {
     AITask.TaskType.CLASSIFY: _classify,
 }
 STARTABLE_TYPES = tuple(_INPUTS)
+# Checked by dispatch under a lock on the person, in the transaction that
+# creates the task: a double click must not start two of them.
+_CHECKS = {AITask.TaskType.CLASSIFY: _refuse_recent_classify}

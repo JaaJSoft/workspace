@@ -28,7 +28,7 @@ def add_event_times(vevent, event):
         vevent.add("DTEND", event.end.astimezone(tz) if tz else event.end)
 
 
-def build_reply(event, user, status):
+def build_reply(event, user, status, answered_at):
     """Build a METHOD:REPLY .ics for accepting/declining an invitation.
 
     Parameters
@@ -39,6 +39,8 @@ def build_reply(event, user, status):
         The user responding.
     status : str
         'accepted' or 'declined'.
+    answered_at : datetime
+        When the user answered: the DTSTAMP an organizer orders replies by.
 
     Returns
     -------
@@ -54,6 +56,7 @@ def build_reply(event, user, status):
 
     vevent = icalendar.Event()
     vevent.add("UID", event.ical_uid)
+    vevent.add("DTSTAMP", answered_at)
     add_event_times(vevent, event)
     vevent.add("SUMMARY", event.title)
     vevent.add("SEQUENCE", event.ical_sequence)

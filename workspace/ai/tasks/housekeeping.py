@@ -49,3 +49,20 @@ def purge_ai_tasks(self):
         retention_days,
     )
     return {"deleted": count, "retention_days": retention_days}
+
+
+@shared_task(
+    name="ai.close_stale_tasks",
+    priority=BACKGROUND_PRIORITY,
+    bind=True,
+    max_retries=0,
+)
+def close_stale_tasks(self):
+    """Fail the RUNNING tasks a dead worker left open, so the purge can take
+    them in time."""
+    from workspace.ai.services.ai_task import close_stale_tasks as close_stale
+
+    closed = close_stale()
+    if closed:
+        logger.warning("Closed %d AI tasks whose worker never finished", closed)
+    return {"closed": closed}

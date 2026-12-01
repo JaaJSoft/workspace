@@ -70,6 +70,9 @@ class AddressEntrySerializer(serializers.Serializer):
 
 
 LINKED_USER_TAKEN = gettext_lazy("Another contact is already linked to this account.")
+CARD_NAME_TAKEN = gettext_lazy(
+    "That address book already holds a contact synced under the same card name."
+)
 
 _GROUP_HELP = (
     "The group whose address book holds it; null for the caller's own address book."

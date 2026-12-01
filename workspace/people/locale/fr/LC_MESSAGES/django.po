@@ -59,6 +59,13 @@ msgid "Another contact is already linked to this account."
 msgstr "Un autre contact est déjà associé à ce compte."
 
 #: serializers.py
+msgid ""
+"That address book already holds a contact synced under the same card name."
+msgstr ""
+"Ce carnet d’adresses contient déjà un contact synchronisé sous le même nom "
+"de fiche."
+
+#: serializers.py
 msgid "Give either an email or a user."
 msgstr "Indiquez soit une adresse e-mail, soit un utilisateur."
 

@@ -1,3 +1,4 @@
+from django.contrib.auth import get_user_model
 from django.db import DEFAULT_DB_ALIAS, transaction
 from django.db.models import CharField, Q, Value
 from django.db.models.functions import Concat
@@ -196,10 +197,11 @@ def get_conversation_role(user, conversation):
 
 
 def lock_conversation(conversation_id):
-    """Serialize the role changes of a conversation until the transaction ends.
+    """Serialize the writers of a conversation until the transaction ends.
 
     Two admins demoting each other, or the last two leaving at once, would
-    both see another admin left and leave the group with none.
+    both see another admin left and leave the group with none. Posting a
+    message takes the same row, through the bump of ``updated_at``.
     """
     from ..models import Conversation
 
@@ -388,6 +390,9 @@ def get_or_create_dm(user, other_user):
     from ..models import Conversation, ConversationMember
 
     user_ids = sorted([user.id, other_user.id])
+    # Two first messages between the same pair would each create a DM; the
+    # second waits here, then finds the first.
+    list(get_user_model().objects.select_for_update().filter(pk=user_ids[0]).only("pk"))
 
     # Find existing DM with both users as members
     existing = (

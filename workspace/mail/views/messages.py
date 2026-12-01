@@ -1,6 +1,7 @@
 import logging
 import re
 
+from django.db import DatabaseError
 from django.http import HttpResponse
 from django.utils.http import content_disposition_header
 from django.utils.translation import gettext as _
@@ -118,6 +119,9 @@ class MailMessageDetailView(RetrieveUpdateDestroyAPIView):
         if target is not None and canonical_folder_id(message.folder) != target.pk:
             try:
                 move_to_folder(message, target)
+            # Ours, not the server's, which may have moved the message already.
+            except DatabaseError:
+                raise
             except Exception as error:
                 logger.warning(
                     "IMAP move failed for message %s: %s", message.uuid, scrub(error)
@@ -141,6 +145,9 @@ class MailMessageDetailView(RetrieveUpdateDestroyAPIView):
     def perform_destroy(self, message):
         try:
             trash_message(message)
+        # Ours, not the server's, which may have moved the message already.
+        except DatabaseError:
+            raise
         except Exception as error:
             logger.warning(
                 "IMAP move to trash failed for message %s: %s",

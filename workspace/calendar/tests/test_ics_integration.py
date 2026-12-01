@@ -114,7 +114,12 @@ class EndToEndICSTest(APITestCase):
             self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
 
             # Verify REPLY would be sent
-            mock_reply.assert_called_once_with(str(event.pk), self.user.id, "accepted")
+            since = EventMember.objects.get(
+                event=event, user=self.user
+            ).reply_pending_since
+            mock_reply.assert_called_once_with(
+                str(event.pk), self.user.id, "accepted", since.isoformat()
+            )
 
         # Verify member status updated
         member.refresh_from_db()

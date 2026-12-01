@@ -164,6 +164,17 @@ jobs:
               - 'workspace/files/services/tree.py'
               - 'workspace/files/models.py'
               - 'workspace/files/tests/test_cleanup_races.py'
+              - 'workspace/chat/services/conversations.py'
+              - 'workspace/chat/services/deletion.py'
+              - 'workspace/chat/services/pins.py'
+              - 'workspace/chat/services/posting.py'
+              - 'workspace/chat/services/reactions.py'
+              - 'workspace/chat/views/goals.py'
+              - 'workspace/chat/tests/test_write_races.py'
+              - 'workspace/ai/tools.py'
+              - 'workspace/mail/views/rules.py'
+              - 'workspace/mail/tests/test_rules_views.py'
+              - 'workspace/common/tests/races.py'
               - 'workspace/settings/**'
               - 'pyproject.toml'
               - 'uv.lock'
@@ -751,6 +762,12 @@ jobs:
       #   statements (a restore against the trash purge, a member's upload
       #   against an extraction taking back its folders), which SQLite's writer
       #   lock makes impossible.
+      # - chat test_write_races: two connections race a chat write between its
+      #   read and its write (two first messages to one person, two goals past
+      #   the cap, a post during a clear, a reaction or a pin during a delete,
+      #   a pin during a clear).
+      # - mail rule create race: two rules created at once take their own
+      #   positions.
       - name: Run the PostgreSQL-only tests
         env:
           DATABASE_URL: postgres://workspace:workspace@localhost:5432/workspace
@@ -769,3 +786,5 @@ jobs:
           workspace.files.tests.test_search_scope
           workspace.projects.tests.test_file_links
           workspace.files.tests.test_cleanup_races
+          workspace.chat.tests.test_write_races
+          workspace.mail.tests.test_rules_views.MailRuleCreateRaceTests

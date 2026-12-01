@@ -26,10 +26,24 @@ from ..models import (
     PinnedMessage,
     Reaction,
 )
+from .conversations import lock_conversation
 from .reactions import invalidate_quick_reactions
 from .threads import recount_thread, retract_thread_reply
 
 logger = logging.getLogger(__name__)
+
+
+def lock_live_message(message):
+    """Lock *message* until the transaction ends; False once it is deleted.
+
+    A row hung off a message takes it first: a delete then purges that row or
+    has already stamped the message, and the row is refused.
+    """
+    return (
+        Message.objects.select_for_update()
+        .filter(pk=message.pk, deleted_at__isnull=True)
+        .exists()
+    )
 
 
 @transaction.atomic
@@ -187,12 +201,15 @@ def purge_deleted_message_backlog(
 
 def clear_conversation(conversation_id):
     """Hard-delete every message of the conversation, for everyone in it."""
-    messages = Message.objects.filter(conversation_id=conversation_id)
-    # Snapshot the attachments before the delete: their blobs and cached
-    # metadata are cleared AFTER the DB transaction commits, or a rollback
-    # would leave live rows pointing at missing files.
-    attachments = list(MessageAttachment.objects.filter(message__in=messages))
     with transaction.atomic():
+        # A message posted meanwhile commits first or after the clear, never
+        # between the snapshot and the delete that cascades to its attachments.
+        lock_conversation(conversation_id)
+        messages = Message.objects.filter(conversation_id=conversation_id)
+        # Snapshot the attachments before the delete: their blobs and cached
+        # metadata are cleared AFTER the DB transaction commits, or a rollback
+        # would leave live rows pointing at missing files.
+        attachments = list(MessageAttachment.objects.filter(message__in=messages))
         messages.delete()
         ConversationMember.objects.filter(
             conversation_id=conversation_id, left_at__isnull=True

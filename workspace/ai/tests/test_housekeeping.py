@@ -1,6 +1,7 @@
-"""Tests for ai.purge_ai_tasks (workspace.ai.tasks.housekeeping)."""
+"""Tests for the AI housekeeping tasks (workspace.ai.tasks.housekeeping)."""
 
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.db import connection
@@ -9,7 +10,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from workspace.ai.models import AITask
-from workspace.ai.tasks.housekeeping import purge_ai_tasks
+from workspace.ai.tasks.housekeeping import close_stale_tasks, purge_ai_tasks
 
 User = get_user_model()
 
@@ -144,3 +145,67 @@ class PurgeAiTasksTests(TestCase):
         self.assertIn(recent_done.pk, surviving)
         self.assertNotIn(old_done.pk, surviving)
         self.assertNotIn(old_failed.pk, surviving)
+
+
+class CloseStaleTasksTests(TestCase):
+    """A task whose worker died stays RUNNING: the sweep closes it."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="sweepuser", password="pw")
+
+    def _running(self, age, *, queued=timedelta(0)):
+        task = AITask.objects.create(
+            owner=self.user,
+            task_type=AITask.TaskType.CHAT,
+            status=AITask.Status.RUNNING,
+        )
+        now = timezone.now()
+        AITask.objects.filter(pk=task.pk).update(
+            created_at=now - age - queued, started_at=now - age
+        )
+        return task
+
+    def test_a_task_claimed_lately_after_a_long_wait_in_the_queue_is_left_alone(self):
+        recent = self._running(timedelta(minutes=5), queued=timedelta(hours=3))
+
+        self.assertEqual(close_stale_tasks.apply().result, {"closed": 0})
+
+        recent.refresh_from_db()
+        self.assertEqual(recent.status, AITask.Status.RUNNING)
+
+    def test_a_task_never_stamped_as_claimed_is_judged_on_its_creation(self):
+        stale = self._running(timedelta(hours=3))
+        AITask.objects.filter(pk=stale.pk).update(started_at=None)
+
+        self.assertEqual(close_stale_tasks.apply().result, {"closed": 1})
+
+    @patch("workspace.core.sse_registry.notify_sse")
+    def test_a_task_running_for_hours_is_failed(self, notify_sse):
+        stale = self._running(timedelta(hours=3))
+
+        self.assertEqual(close_stale_tasks.apply().result, {"closed": 1})
+
+        stale.refresh_from_db()
+        self.assertEqual(stale.status, AITask.Status.FAILED)
+        self.assertIsNotNone(stale.completed_at)
+        self.assertTrue(stale.error)
+        notify_sse.assert_called_once_with("ai", self.user.pk)
+
+    def test_a_task_running_within_the_time_limit_is_left_alone(self):
+        recent = self._running(timedelta(minutes=20))
+
+        self.assertEqual(close_stale_tasks.apply().result, {"closed": 0})
+
+        recent.refresh_from_db()
+        self.assertEqual(recent.status, AITask.Status.RUNNING)
+        self.assertIsNone(recent.completed_at)
+
+    def test_a_closed_stale_task_is_purged_in_time(self):
+        """The sweep is what lets the retention purge reach it at all."""
+        stale = self._running(timedelta(days=120))
+        close_stale_tasks.apply()
+        AITask.objects.filter(pk=stale.pk).update(
+            completed_at=timezone.now() - timedelta(days=120)
+        )
+        purge_ai_tasks()
+        self.assertFalse(AITask.objects.filter(pk=stale.pk).exists())

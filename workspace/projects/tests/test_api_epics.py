@@ -196,6 +196,18 @@ class EpicApiTests(ProjectTestMixin, APITestCase):
         self.assertTrue(epic.is_closed)
         self.assertEqual(epic.color, "#00ff00")
 
+    def test_an_epic_deleted_meanwhile_answers_like_an_absent_one(self):
+        epic = self.project.epics.create(name="Launch", color="#3b82f6")
+        url = f"/api/v1/projects/epics/{epic.uuid}"
+        self.client.force_authenticate(self.admin)
+        with written_meanwhile(
+            EpicSerializer, lambda: Epic.objects.filter(pk=epic.pk).delete()
+        ):
+            deleted = self.client.patch(url, {"is_closed": True}, format="json")
+        absent = self.client.patch(url, {"is_closed": True}, format="json")
+        self.assertEqual(deleted.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(deleted.content, absent.content)
+
     def test_closing_and_reopening_an_epic(self):
         epic = self.project.epics.create(name="Launch", color="#3b82f6")
         self.client.force_authenticate(self.admin)

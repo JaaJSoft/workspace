@@ -207,3 +207,19 @@ class MessagePinTests(ChatTestMixin, APITestCase):
         resp = self.client.put(self.url(self.message.uuid))
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
         self.assertFalse(self._pins().exists())
+
+    def test_a_message_deleted_while_the_request_ran_is_not_pinned(self):
+        from workspace.chat.services.deletion import soft_delete_message
+        from workspace.chat.views.messages import MessagePinView
+
+        get_object = MessagePinView.get_object
+
+        def deleted_meanwhile(view):
+            loaded = get_object(view)
+            soft_delete_message(Message.objects.get(pk=loaded.pk))
+            return loaded
+
+        with patch.object(MessagePinView, "get_object", deleted_meanwhile):
+            resp = self.client.put(self.url(self.message.uuid))
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertFalse(self._pins().exists())

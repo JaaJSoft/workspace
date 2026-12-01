@@ -9,23 +9,38 @@ single spot so adding a new AI feature is one entry instead of a grep
 across views.
 """
 
+from django.contrib.auth import get_user_model
+from django.db import transaction
+
 from workspace.ai.models import AITask
 from workspace.ai.services.ai_task import close_task
 
 
-def dispatch(*, owner, task_type: str, input_data: dict | None = None) -> AITask:
+def dispatch(
+    *, owner, task_type: str, input_data: dict | None = None, check=None
+) -> AITask:
     """Create an AITask row and enqueue the matching Celery worker.
 
     Raises ``ValueError`` if ``task_type`` has no mapped worker. Gating
     on ``is_ai_enabled()`` and per-user settings is the caller's job:
     contexts differ (auto-sync respects the user setting, a manual
     admin trigger may bypass it).
+
+    *check*, when given, is called with *owner* under a lock on the owner,
+    in the transaction that creates the row, and raises to refuse the task:
+    two requests of one person pass it one after the other, the second
+    seeing the row the first created. The worker is enqueued after that
+    transaction, so it never looks for a row not yet committed.
     """
-    ai_task = AITask.objects.create(
-        owner=owner,
-        task_type=task_type,
-        input_data=input_data or {},
-    )
+    with transaction.atomic():
+        if check is not None:
+            get_user_model().objects.select_for_update().filter(pk=owner.pk).first()
+            check(owner)
+        ai_task = AITask.objects.create(
+            owner=owner,
+            task_type=task_type,
+            input_data=input_data or {},
+        )
     try:
         _enqueue_worker(ai_task)
     except Exception as exc:

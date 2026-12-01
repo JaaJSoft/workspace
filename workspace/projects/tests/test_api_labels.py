@@ -114,6 +114,18 @@ class LabelApiTests(ProjectTestMixin, APITestCase):
         label.refresh_from_db()
         self.assertEqual((label.name, label.color), ("defect", "#00ff00"))
 
+    def test_a_label_deleted_meanwhile_answers_like_an_absent_one(self):
+        label = self.project.labels.create(name="bug", color="#ff0000")
+        url = f"/api/v1/projects/labels/{label.uuid}"
+        self.client.force_authenticate(self.admin)
+        with written_meanwhile(
+            LabelSerializer, lambda: Label.objects.filter(pk=label.pk).delete()
+        ):
+            deleted = self.client.patch(url, {"color": "#00ff00"}, format="json")
+        absent = self.client.patch(url, {"color": "#00ff00"}, format="json")
+        self.assertEqual(deleted.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(deleted.content, absent.content)
+
 
 class StatusApiTests(ProjectTestMixin, APITestCase):
     def test_member_lists_statuses_in_order(self):
@@ -146,3 +158,18 @@ class StatusApiTests(ProjectTestMixin, APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         column.refresh_from_db()
         self.assertEqual((column.position, column.color), (7, "#00ff00"))
+
+    def test_a_column_deleted_meanwhile_answers_like_an_absent_one(self):
+        column = self.project.statuses.create(
+            name="Review", category=TaskStatus.Category.ACTIVE, position=9
+        )
+        url = f"/api/v1/projects/statuses/{column.uuid}"
+        self.client.force_authenticate(self.admin)
+        with written_meanwhile(
+            TaskStatusSerializer,
+            lambda: TaskStatus.objects.filter(pk=column.pk).delete(),
+        ):
+            deleted = self.client.patch(url, {"color": "#00ff00"}, format="json")
+        absent = self.client.patch(url, {"color": "#00ff00"}, format="json")
+        self.assertEqual(deleted.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(deleted.content, absent.content)

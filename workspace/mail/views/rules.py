@@ -1,5 +1,6 @@
 import logging
 
+from django.db import transaction
 from django.http import Http404
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, extend_schema_view
@@ -16,7 +17,7 @@ from rest_framework.response import Response
 from workspace.common.views import ReorderView
 
 from ..filters import RuleFilter
-from ..models import MailRule, MailRuleLog
+from ..models import MailAccount, MailRule, MailRuleLog
 from ..queries import reachable_message, user_rule_logs, user_rules
 from ..serializers import (
     MailRuleApplyResultSerializer,
@@ -64,8 +65,11 @@ class MailRuleListView(ListCreateAPIView):
 
     def perform_create(self, serializer):
         account = serializer.validated_data["account"]
-        # After the others: rules stacked at position 0 have no order.
-        serializer.save(position=MailRule.objects.filter(account=account).count())
+        with transaction.atomic():
+            # Creates of one account queue on its row, so each counts the last.
+            list(MailAccount.objects.select_for_update().filter(pk=account.pk))
+            # After the others: rules stacked at position 0 have no order.
+            serializer.save(position=MailRule.objects.filter(account=account).count())
 
 
 @extend_schema(tags=["Mail - Rules"])

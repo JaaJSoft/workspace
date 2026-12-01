@@ -117,6 +117,13 @@ def _deliver_message(
     """
     author = message.author
 
+    # First, the lock order of a clear: the conversation, then its members.
+    # The message's foreign key takes no lock before the commit on PostgreSQL
+    # (deferred constraint), so this is the post's first lock on the row.
+    Conversation.objects.filter(pk=conversation.pk).update(
+        updated_at=timezone.now(),
+    )
+
     if message.thread_root_id:
         recipient_ids = _thread_delivery(message, author, mentioned_user_ids or set())
     else:
@@ -127,10 +134,6 @@ def _deliver_message(
         ).exclude(user=author).update(
             unread_count=F("unread_count") + 1,
         )
-
-    Conversation.objects.filter(pk=conversation.pk).update(
-        updated_at=timezone.now(),
-    )
 
     transaction.on_commit(
         lambda: notify_conversation_members(conversation, exclude_user=author),

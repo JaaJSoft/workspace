@@ -2,7 +2,7 @@ import uuid
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.db import connection
+from django.db import OperationalError, connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
@@ -15,6 +15,7 @@ from workspace.mail.models import (
     MailMessage,
     MailMessageLabel,
 )
+from workspace.mail.services import bulk_triage
 from workspace.mail.tests.imap_fake import fake_imap
 
 User = get_user_model()
@@ -174,6 +175,49 @@ class BatchFlagAnswerTests(TwoMessageBatchMixin, TestCase):
         self.inbox.refresh_from_db()
         label.refresh_from_db()
         self.assertEqual((self.inbox.unread_count, label.unread_count), (0, 0))
+
+
+class BatchServerCallsOutsideATransactionTests(TwoMessageBatchMixin, TestCase):
+    """The servers are asked outside any transaction: on SQLite one would hold
+    the write lock of the whole instance for every round trip."""
+
+    def _depths_during(self, server_call, answer, action, data):
+        depths = []
+
+        def call(*args):
+            depths.append(len(connection.atomic_blocks))
+            return answer
+
+        baseline = len(connection.atomic_blocks)
+        with patch(server_call, side_effect=call):
+            resp = _batch(self.client, action, self.messages, data)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(depths)
+        return baseline, depths
+
+    def test_a_flag(self):
+        baseline, depths = self._depths_during(
+            "workspace.mail.services.imap_messages.set_uids_flag",
+            None,
+            "edit",
+            {"is_read": True},
+        )
+        self.assertEqual(depths, [baseline])
+
+    def test_a_move(self):
+        MailFolder.objects.create(
+            account=self.account,
+            name="Archive",
+            display_name="Archive",
+            folder_type="archive",
+        )
+        baseline, depths = self._depths_during(
+            "workspace.mail.services.imap_messages.move_message",
+            None,
+            "archive",
+            None,
+        )
+        self.assertEqual(depths, [baseline] * 2)
 
 
 class BatchRequestTests(TwoMessageBatchMixin, TestCase):
@@ -348,6 +392,28 @@ class BatchLabelTests(TwoMessageBatchMixin, TestCase):
         )
         self.assertEqual(resp.data[0]["labels"], [])
         self.assertEqual(self._labels(self.messages[0]), [])
+
+    def _count_fails(self):
+        """Counting the label again fails, once its links are written."""
+        return patch(
+            "workspace.mail.services.bulk_triage.refresh_label_counts",
+            side_effect=OperationalError("database is locked"),
+        )
+
+    def test_a_label_whose_count_fails_is_put_on_no_message(self):
+        with self._count_fails(), self.assertRaises(OperationalError):
+            bulk_triage.label_messages(self.messages, self.label, attached=True)
+
+        self.assertFalse(MailMessageLabel.objects.filter(label=self.label).exists())
+
+    def test_a_label_whose_count_fails_is_taken_off_no_message(self):
+        for message in self.messages:
+            MailMessageLabel.objects.create(message=message, label=self.label)
+
+        with self._count_fails(), self.assertRaises(OperationalError):
+            bulk_triage.label_messages(self.messages, self.label, attached=False)
+
+        self.assertEqual(MailMessageLabel.objects.filter(label=self.label).count(), 2)
 
     def test_a_message_of_another_account_than_the_label_is_left_out(self):
         second = _account(self.user, "second@example.com")

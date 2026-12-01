@@ -621,6 +621,38 @@ class ClassifyTaskTests(MailFixtureMixin, APITestCase):
         self.client.force_authenticate(self.other)
         self.assertEqual(self._classify().status_code, status.HTTP_202_ACCEPTED)
 
+    @override_settings(CELERY_TASK_ALWAYS_EAGER=False)
+    @patch("workspace.ai.tasks.mail.classify_mail_messages.delay")
+    def test_a_double_click_starts_one_sorting(self, mock_delay):
+        """The first click's task lands while the second request gathers its
+        messages, after its early check: it is refused all the same."""
+        from workspace.mail import queries
+
+        real_user_messages = queries.user_messages
+
+        def first_click_lands(user):
+            AITask.objects.create(owner=user, task_type=AITask.TaskType.CLASSIFY)
+            return real_user_messages(user)
+
+        with patch.object(queries, "user_messages", first_click_lands):
+            resp = self._classify()
+        self.assertEqual(resp.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.assertEqual(AITask.objects.count(), 1)
+        mock_delay.assert_not_called()
+
+    @override_settings(CELERY_TASK_ALWAYS_EAGER=False)
+    @patch("workspace.ai.tasks.mail.classify_mail_messages.delay")
+    def test_the_sorting_is_enqueued_once_its_row_is_committed(self, mock_delay):
+        from django.db import connection
+
+        outside = len(connection.atomic_blocks)
+        depths = []
+        mock_delay.side_effect = lambda *args: depths.append(
+            len(connection.atomic_blocks)
+        )
+        self.assertEqual(self._classify().status_code, status.HTTP_202_ACCEPTED)
+        self.assertEqual(depths, [outside])
+
     def test_the_mail_sorting_switch_is_its_own(self):
         from workspace.users.services.settings import set_setting
 

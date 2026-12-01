@@ -5,6 +5,8 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from workspace.projects.models import Project
+from workspace.projects.serializers import TaskStatusSerializer
 from workspace.projects.services.projects import (
     create_project,
     get_or_create_personal_project,
@@ -12,7 +14,7 @@ from workspace.projects.services.projects import (
 from workspace.projects.services.statuses import reorder_statuses
 from workspace.projects.services.tasks import create_task
 
-from .base import ProjectTestMixin
+from .base import ProjectTestMixin, written_meanwhile
 
 
 class StatusCreateApiTests(ProjectTestMixin, APITestCase):
@@ -29,6 +31,18 @@ class StatusCreateApiTests(ProjectTestMixin, APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data["position"], 4)
         self.assertEqual(response.data["color"], "#22c55e")
+
+    def test_a_project_deleted_meanwhile_answers_like_an_absent_one(self):
+        self.client.force_authenticate(self.admin)
+        body = {"name": "Review", "category": "active"}
+        with written_meanwhile(
+            TaskStatusSerializer,
+            lambda: Project.objects.filter(pk=self.project.pk).delete(),
+        ):
+            deleted = self.client.post(self._url(), body, format="json")
+        absent = self.client.post(self._url(), body, format="json")
+        self.assertEqual(deleted.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(deleted.content, absent.content)
 
     def test_member_cannot_create_column(self):
         self.client.force_authenticate(self.member)

@@ -7,6 +7,7 @@ import uuid as uuid_lib
 from typing import Literal
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 from pydantic import BaseModel, Field, field_validator
 from pydantic_ai import RunContext
@@ -1139,18 +1140,6 @@ IMPORTANT: Always call list_agent_goals first — update the existing goal inste
         if not conversation_id:
             raise ToolError("no conversation context")
 
-        active_count = AgentGoal.objects.filter(
-            conversation_id=conversation_id,
-            bot=bot,
-            status=AgentGoal.Status.ACTIVE,
-        ).count()
-        if active_count >= AgentGoal.MAX_ACTIVE_PER_CONVERSATION:
-            raise ToolError(
-                f"this conversation already has {active_count} active goals "
-                f"(max {AgentGoal.MAX_ACTIVE_PER_CONVERSATION}). Complete or abandon "
-                f"one before creating a new goal."
-            )
-
         user_tz = get_user_timezone(user)
         first_check = parse_local_datetime(args.first_check_at.strip(), user_tz)
         if first_check is None:
@@ -1169,18 +1158,34 @@ IMPORTANT: Always call list_agent_goals first — update the existing goal inste
                     f"Use ISO format like 2026-06-01T18:00"
                 )
 
-        agent_goal = AgentGoal.objects.create(
-            conversation_id=conversation_id,
-            bot=bot,
-            created_by=user,
-            title=title,
-            goal=goal,
-            success_criteria=args.success_criteria.strip(),
-            constraints=args.constraints.strip(),
-            reporting=args.reporting.strip(),
-            deadline=deadline,
-            next_check_at=first_check,
-        )
+        from workspace.chat.services.conversations import lock_conversation
+
+        with transaction.atomic():
+            # The API's goal create takes the same lock before counting.
+            lock_conversation(conversation_id)
+            active_count = AgentGoal.objects.filter(
+                conversation_id=conversation_id,
+                bot=bot,
+                status=AgentGoal.Status.ACTIVE,
+            ).count()
+            if active_count >= AgentGoal.MAX_ACTIVE_PER_CONVERSATION:
+                raise ToolError(
+                    f"this conversation already has {active_count} active goals "
+                    f"(max {AgentGoal.MAX_ACTIVE_PER_CONVERSATION}). Complete or abandon "
+                    f"one before creating a new goal."
+                )
+            agent_goal = AgentGoal.objects.create(
+                conversation_id=conversation_id,
+                bot=bot,
+                created_by=user,
+                title=title,
+                goal=goal,
+                success_criteria=args.success_criteria.strip(),
+                constraints=args.constraints.strip(),
+                reporting=args.reporting.strip(),
+                deadline=deadline,
+                next_check_at=first_check,
+            )
         logger.info(
             "Agent goal created: %s bot=%s conversation=%s",
             agent_goal.uuid,

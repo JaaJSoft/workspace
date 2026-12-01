@@ -5,6 +5,7 @@ import uuid
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.db import OperationalError, connection
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -133,6 +134,19 @@ class AccountWriteTests(AccountApiTestCase):
         self.assertIs(created.imap_use_ssl, False)
         self.assertEqual(created.imap_port, 143)
         self.assertIs(resp.json()["has_imap_ssl"], False)
+
+    def test_an_account_whose_labels_cannot_be_seeded_is_not_kept(self):
+        def fail_on_labels(execute, sql, params, many, context):
+            if sql.startswith('INSERT INTO "mail_maillabel"'):
+                raise OperationalError("database is locked")
+            return execute(sql, params, many, context)
+
+        self.client.raise_request_exception = False
+        with connection.execute_wrapper(fail_on_labels):
+            resp = self.client.post(URL, self._payload(), format="json")
+
+        self.assertEqual(resp.status_code, 500)
+        self.assertFalse(MailAccount.objects.filter(email="new@example.org").exists())
 
     def test_create_needs_a_password(self):
         payload = self._payload()

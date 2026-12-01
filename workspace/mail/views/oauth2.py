@@ -3,6 +3,7 @@
 import logging
 
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.http import HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
@@ -145,7 +146,9 @@ def oauth2_callback(request):
             smtp_use_tls=config["smtp_use_tls"],
         )
         account.set_oauth2_data(tokens)
-        account.save()
+        # With the labels its post_save seeds.
+        with transaction.atomic():
+            account.save()
 
     account_data = MailAccountSerializer(account).data
 

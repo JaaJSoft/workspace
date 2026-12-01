@@ -1,12 +1,14 @@
 """Pinned conversations, each person's own, and pinned messages, shared by a
 conversation."""
 
+from django.db import transaction
 from django.db.models import Max
 
 from workspace.users.serializers import UserSummarySerializer
 
 from ..models import Conversation, PinnedConversation, PinnedMessage
 from .conversations import user_conversation_ids
+from .deletion import lock_live_message
 from .notifications import notify_conversation_members, push_conversation_event
 
 
@@ -69,14 +71,26 @@ def reorder_pinned_conversations(user, conversations):
 
 
 def pin_message(message, user):
-    """Pin *message* in its conversation, for everyone in it. Idempotent."""
-    _pin, created = PinnedMessage.objects.get_or_create(
-        conversation_id=message.conversation_id,
-        message=message,
-        defaults={"pinned_by": user},
-    )
+    """Pin *message* for everyone in its conversation; False if it was deleted.
+
+    Idempotent.
+    """
+    with transaction.atomic():
+        # Before the message, the order of a clear: the pin's row references
+        # the conversation, whose lock a clear holds while it deletes messages.
+        Conversation.objects.select_for_update(no_key=True).filter(
+            pk=message.conversation_id
+        ).exists()
+        if not lock_live_message(message):
+            return False
+        _pin, created = PinnedMessage.objects.get_or_create(
+            conversation_id=message.conversation_id,
+            message=message,
+            defaults={"pinned_by": user},
+        )
     if created:
         notify_conversation_members(message.conversation, exclude_user=user)
+    return True
 
 
 def unpin_message(message, user):

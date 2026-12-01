@@ -2,6 +2,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import TestCase
 
+from workspace.people.models import Person
 from workspace.people.services.lists import (
     ScopeMismatch,
     add_members,
@@ -37,6 +38,16 @@ class ListServiceTests(TestCase):
         person_list = create_list(owner=self.alice, name="Family")
         with self.assertRaises(ScopeMismatch):
             add_members(person_list, [self.teams])
+        self.assertEqual(person_list.members.count(), 0)
+
+    def test_a_contact_moved_to_another_book_since_it_was_read_is_refused(self):
+        """Judged on the row as stored: the copy read before the move still
+        names the list's address book."""
+        person_list = create_list(owner=self.alice, name="Family")
+        read_before_the_move = Person.objects.get(pk=self.mine.pk)
+        Person.objects.filter(pk=self.mine.pk).update(owner=None, group=self.team)
+        with self.assertRaises(ScopeMismatch):
+            add_members(person_list, [read_before_the_move])
         self.assertEqual(person_list.members.count(), 0)
 
     def test_remove_members(self):

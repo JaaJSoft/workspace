@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 from authlib.integrations.base_client.errors import OAuthError
 from django.contrib.auth import get_user_model
+from django.db import OperationalError, connection
 from django.test import RequestFactory, TestCase, override_settings
 
 from workspace.mail.models import MailAccount
@@ -758,6 +759,21 @@ class GenericProviderCallbackTests(TestCase):
         self.assertEqual(account.imap_host, "imap.example.com")
         self.assertEqual(account.smtp_host, "smtp.example.com")
         self.assertEqual(account.get_oauth2_data()["access_token"], "generic-access")
+
+    def test_an_account_whose_labels_cannot_be_seeded_is_not_kept(self):
+        def fail_on_labels(execute, sql, params, many, context):
+            if sql.startswith('INSERT INTO "mail_maillabel"'):
+                raise OperationalError("database is locked")
+            return execute(sql, params, many, context)
+
+        self.client.raise_request_exception = False
+        with connection.execute_wrapper(fail_on_labels):
+            response, _, _ = self._callback(
+                self._tokens(), userinfo={"email": "alice@example.com"}
+            )
+
+        self.assertEqual(response.status_code, 500)
+        self.assertFalse(MailAccount.objects.filter(owner=self.user).exists())
 
     @override_settings(OAUTH_GENERIC_USERINFO_URL="")
     def test_email_from_id_token_without_userinfo_endpoint(self):

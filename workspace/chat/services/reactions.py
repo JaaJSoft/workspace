@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+from django.db import transaction
 from django.db.models import Count
 from django.utils import timezone
 
@@ -58,15 +59,20 @@ def invalidate_quick_reactions(user_id) -> None:
 
 
 def set_reaction(message, user, emoji):
-    """*user* reacts to *message* with *emoji*. Idempotent."""
+    """*user* reacts to *message* with *emoji*; False if it was deleted. Idempotent."""
+    from .deletion import lock_live_message
     from .notifications import notify_conversation_members
 
-    _reaction, created = Reaction.objects.get_or_create(
-        message=message, user=user, emoji=emoji
-    )
+    with transaction.atomic():
+        if not lock_live_message(message):
+            return False
+        _reaction, created = Reaction.objects.get_or_create(
+            message=message, user=user, emoji=emoji
+        )
     if created:
         notify_conversation_members(message.conversation, exclude_user=user)
         invalidate_quick_reactions(user.id)
+    return True
 
 
 def remove_reaction(message, user, emoji):

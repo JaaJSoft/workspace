@@ -230,7 +230,9 @@ class ReactionView(MessageMixin, LinkView):
         return self.live_message()
 
     def perform_link(self, message, data):
-        set_reaction(message, self.request.user, self.emoji)
+        # False when the message was deleted while the request ran.
+        if not set_reaction(message, self.request.user, self.emoji):
+            raise Http404
 
     def perform_unlink(self, message):
         remove_reaction(message, self.request.user, self.emoji)
@@ -248,7 +250,8 @@ class MessagePinView(MessageMixin, LinkView):
         return self.message
 
     def perform_link(self, message, data):
-        pins.pin_message(self.live_message(), self.request.user)
+        if not pins.pin_message(self.live_message(), self.request.user):
+            raise Http404
 
     def perform_unlink(self, message):
         pins.unpin_message(message, self.request.user)

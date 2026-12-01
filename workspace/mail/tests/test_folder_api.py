@@ -2,13 +2,16 @@ import uuid
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.db import OperationalError, connection
 from django.test import TestCase
 from imapclient.exceptions import IMAPClientError
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from workspace.mail.models import MailAccount, MailFolder, MailMessage
-from workspace.mail.tests.imap_fake import fake_imap
+from workspace.mail.services import folder_changes
+from workspace.mail.services.folder_merge import merge_folder
+from workspace.mail.tests.imap_fake import FakeImapClient, fake_imap
 
 User = get_user_model()
 
@@ -691,6 +694,35 @@ class MailFolderNamesOnTheServerTests(MailTestMixin, APITestCase):
         self.assertEqual(resp.data["display_name"], "Réunions & co")
         self.assertIn("R&AOk-unions &- co", self.server.mailboxes)
 
+    def test_create_answers_the_row_a_sync_imported_meanwhile(self):
+        real_create = FakeImapClient.create_folder
+        imported = []
+
+        def create_while_a_sync_imports(client, name):
+            real_create(client, name)
+            imported.append(
+                MailFolder.objects.create(
+                    account=self.account,
+                    name=name,
+                    display_name=name,
+                    folder_type="other",
+                )
+            )
+
+        with patch.object(FakeImapClient, "create_folder", create_while_a_sync_imports):
+            resp = self.client.post(
+                self.list_url,
+                {"account": str(self.account.uuid), "display_name": "Projects"},
+                format="json",
+            )
+
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED, resp.data)
+        self.assertEqual(resp.data["uuid"], str(imported[0].uuid))
+        self.assertEqual(
+            MailFolder.objects.filter(account=self.account, name="Projects").count(),
+            1,
+        )
+
     def test_create_under_a_parent_with_a_non_ascii_name(self):
         parent = self._nested("R&AOk-unions", "Réunions")
 
@@ -773,6 +805,20 @@ class MailFolderNamesOnTheServerTests(MailTestMixin, APITestCase):
         self.assertEqual(self.custom.display_name, "MyFolder")
         self.assertIn("MyFolder", self.server.mailboxes)
 
+    def test_a_local_failure_after_the_server_renamed_is_no_server_refusal(self):
+        def fail_rename_here(execute, sql, params, many, context):
+            if sql.startswith('UPDATE "mail_mailfolder" SET "name"'):
+                raise OperationalError("database is locked")
+            return execute(sql, params, many, context)
+
+        self.client.raise_request_exception = False
+        with connection.execute_wrapper(fail_rename_here):
+            resp = self.client.patch(
+                self._url(self.custom), {"display_name": "Renamed"}, format="json"
+            )
+
+        self.assertEqual(resp.status_code, 500)
+
     def test_move_under_a_parent_renames_the_mailbox_on_the_server(self):
         parent = self._nested("Work", "Work")
 
@@ -834,6 +880,35 @@ class MailFolderNamesOnTheServerTests(MailTestMixin, APITestCase):
                 resp.data, {"parent": ["A folder cannot be moved into itself."]}
             )
         self.assertEqual(self.server.commands, [])
+
+    def test_a_merge_made_impossible_during_the_rename_answers_the_renamed_folder(
+        self,
+    ):
+        target = self._nested("Target", "Target")
+        elsewhere = self._nested("Elsewhere", "Elsewhere")
+        real_rename = folder_changes.rename_folder
+
+        def rename_while_another_request_merges(*args):
+            renamed = real_rename(*args)
+            merge_folder(MailFolder.objects.get(pk=target.pk), elsewhere)
+            return renamed
+
+        with patch.object(
+            folder_changes, "rename_folder", rename_while_another_request_merges
+        ):
+            resp = self.client.patch(
+                self._url(self.custom),
+                {"display_name": "Renamed", "alias_of": str(target.uuid)},
+                format="json",
+            )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        self.assertEqual(resp.data["name"], "Renamed")
+        self.assertIsNone(resp.data["alias_of"])
+        self.custom.refresh_from_db()
+        self.assertEqual(self.custom.name, "Renamed")
+        self.assertIsNone(self.custom.alias_of_id)
+        self.assertIn("Renamed", self.server.mailboxes)
 
     def test_move_refused_by_the_server_answers_502_and_changes_nothing(self):
         parent = self._nested("Work", "Work")

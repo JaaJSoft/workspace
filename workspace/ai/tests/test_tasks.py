@@ -165,7 +165,8 @@ class GenerateChatResponseTests(TestCase):
         task_id = queue_chat_task(self.conversation, self.message, self.bot_user)
 
         def record_the_status(*args, **kwargs):
-            seen.append(AITask.objects.get(pk=task_id).status)
+            task = AITask.objects.get(pk=task_id)
+            seen.append((task.status, task.started_at is not None))
             raise RuntimeError("stop here")
 
         # The run itself, not a scripted reply: a model answers off the thread
@@ -173,7 +174,7 @@ class GenerateChatResponseTests(TestCase):
         with patch("workspace.ai.tasks.chat.run_bot", side_effect=record_the_status):
             generate_chat_response(task_id)
 
-        self.assertEqual(seen[0], AITask.Status.RUNNING)
+        self.assertEqual(seen[0], (AITask.Status.RUNNING, True))
 
     def test_a_reply_to_a_vanished_conversation_is_closed(self):
         from workspace.ai.tasks.chat import generate_chat_response

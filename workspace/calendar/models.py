@@ -218,6 +218,9 @@ class EventMember(models.Model):
         choices=Status.choices,
         default=Status.PENDING,
     )
+    # Since when the iTIP REPLY of this answer is owed to an outside organiser;
+    # cleared once sent. A sweep queues again what the broker never delivered.
+    reply_pending_since = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

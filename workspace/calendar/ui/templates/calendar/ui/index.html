@@ -220,7 +220,7 @@
           <!-- Load more (fallback button; auto-load runs via IntersectionObserver) -->
           <div
             class="agenda-load-more"
-            x-show="agenda.nextAfter !== null && agenda.initialLoaded"
+            x-show="agenda.hasMore && agenda.initialLoaded"
           >
             <button
               type="button"

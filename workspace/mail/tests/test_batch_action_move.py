@@ -208,6 +208,19 @@ class LocalFailureAfterTheServerMoveTests(BatchMoveMixin, TestCase):
 
         self.assertEqual(resp.status_code, 500)
 
+    def test_the_message_delete_answers_500_not_502(self, _server_move):
+        MailFolder.objects.create(
+            account=self.account,
+            name="Trash",
+            display_name="Trash",
+            folder_type="trash",
+        )
+
+        with _repoint_fails():
+            resp = self.client.delete(f"/api/v1/mail/messages/{self.msg.uuid}")
+
+        self.assertEqual(resp.status_code, 500)
+
     def test_the_folders_touched_before_the_failure_are_counted_again(
         self, _server_move
     ):

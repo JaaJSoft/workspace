@@ -4,6 +4,7 @@ left to the assistant or not)."""
 
 import logging
 
+from django.db import DatabaseError
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
@@ -58,6 +59,9 @@ class ServerRefused(Exception):
 def _on_server(reason, account, call, *args):
     try:
         return call(account, *args)
+    # Ours, not the server's: the call writes here once the server answered.
+    except DatabaseError:
+        raise
     except Exception as error:
         logger.warning("%s for %s: %s", reason, scrub(account.email), scrub(error))
         raise ServerRefused(reason) from None

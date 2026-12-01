@@ -2,6 +2,7 @@ import uuid
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.db import OperationalError, connection
 from django.test import TestCase
 from imapclient.exceptions import IMAPClientError
 from rest_framework import status
@@ -803,6 +804,20 @@ class MailFolderNamesOnTheServerTests(MailTestMixin, APITestCase):
         self.assertEqual(self.custom.name, "MyFolder")
         self.assertEqual(self.custom.display_name, "MyFolder")
         self.assertIn("MyFolder", self.server.mailboxes)
+
+    def test_a_local_failure_after_the_server_renamed_is_no_server_refusal(self):
+        def fail_rename_here(execute, sql, params, many, context):
+            if sql.startswith('UPDATE "mail_mailfolder" SET "name"'):
+                raise OperationalError("database is locked")
+            return execute(sql, params, many, context)
+
+        self.client.raise_request_exception = False
+        with connection.execute_wrapper(fail_rename_here):
+            resp = self.client.patch(
+                self._url(self.custom), {"display_name": "Renamed"}, format="json"
+            )
+
+        self.assertEqual(resp.status_code, 500)
 
     def test_move_under_a_parent_renames_the_mailbox_on_the_server(self):
         parent = self._nested("Work", "Work")

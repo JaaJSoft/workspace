@@ -145,6 +145,9 @@ class MailMessageDetailView(RetrieveUpdateDestroyAPIView):
     def perform_destroy(self, message):
         try:
             trash_message(message)
+        # Ours, not the server's, which may have moved the message already.
+        except DatabaseError:
+            raise
         except Exception as error:
             logger.warning(
                 "IMAP move to trash failed for message %s: %s",

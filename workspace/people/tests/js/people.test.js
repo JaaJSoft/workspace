@@ -1,6 +1,6 @@
 const assert = require('node:assert');
 const { test } = require('node:test');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 const { sidebarPreferenceStub } = require('../../../core/tests/js/sidebar_preference_stub');
 
 // Each fetch call is captured as a deferred so tests control completion
@@ -28,7 +28,11 @@ function navStub({ returnsBack = false } = {}) {
 }
 
 function load(fetchImpl, extra = {}) {
-  return loadScript('workspace/people/ui/static/people/ui/js/people.js', {
+  return loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/people/ui/static/people/ui/js/people.js',
+  ], {
     document: { getElementById: () => null },
     sidebarPreference: sidebarPreferenceStub(),
     matchMedia: () => ({ matches: false }),
@@ -190,6 +194,78 @@ test('runImport surfaces the server error inside the dialog', async () => {
   await done;
   assert.equal(app.importError, 'This is not a vCard file.');
   assert.equal(app.importResult, null);
+});
+
+// Collects what the page shows through AppAlert.
+function shownAlerts() {
+  const shown = [];
+  return { shown, AppAlert: { show: ({ message }) => shown.push(message) } };
+}
+
+const refused = (status, body) => ({ ok: false, status, json: async () => body });
+
+test('patch shows a refusal nested under an entry of a list', async () => {
+  const { shown, AppAlert } = shownAlerts();
+  const ctx = load(async () => refused(400, { emails: [{}, { value: ['Enter a valid email address.'] }] }), {
+    AppAlert,
+  });
+  const panel = ctx.personPanel();
+  panel.person = { uuid: 'p1', emails: [], display_name: 'A' };
+
+  const updated = await panel.patch({ emails: [{ value: 'a@x.io' }, { value: 'nope' }] });
+
+  assert.equal(updated, null);
+  assert.deepStrictEqual(shown, ['Enter a valid email address.']);
+});
+
+test('createPerson shows what refused the contact, else its own words', async () => {
+  const { shown, AppAlert } = shownAlerts();
+  const answers = [
+    refused(400, { group: ['This item does not exist or is out of your reach.'] }),
+    refused(500, null),
+  ];
+  const ctx = load(async () => answers.shift(), { AppAlert });
+  const app = ctx.peopleApp({});
+  app.personForm = { name: 'Ada', email: '', scope: 'group:9' };
+
+  await app.createPerson();
+  await app.createPerson();
+
+  assert.deepStrictEqual(shown, [
+    'This item does not exist or is out of your reach.',
+    'Could not create the contact.',
+  ]);
+  assert.equal(app.saving, false);
+});
+
+test('a refused delete or list change says why', async () => {
+  const { shown, AppAlert } = shownAlerts();
+  const answers = [
+    refused(403, { detail: 'You do not have permission to perform this action.' }),
+    refused(404, { detail: 'Not found.' }),
+    refused(400, {}),
+  ];
+  const ctx = load(async () => answers.shift(), {
+    AppAlert,
+    AppDialog: { confirm: async () => true },
+  });
+  const app = ctx.peopleApp({});
+  const panel = ctx.personPanel();
+  panel.person = { uuid: 'p1' };
+  panel.lists = [{ uuid: 'l1', member: false }];
+  panel.listPick = 'l1';
+  panel.$refs = { listPickDialog: { close() {} } };
+
+  await app.deletePerson({ uuid: 'p1', name: 'Ada', scope: 'mine' });
+  await panel.confirmAddToList();
+  await panel.removeFromList('l1');
+
+  assert.deepStrictEqual(shown, [
+    'You do not have permission to perform this action.',
+    'Not found.',
+    'Could not remove from the list.',
+  ]);
+  assert.equal(panel.lists[0].member, false);
 });
 
 test('setScope clears the list filter and setList clears the scope', () => {

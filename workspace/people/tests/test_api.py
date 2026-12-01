@@ -327,6 +327,43 @@ class PersonApiTests(APITestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("linked_user", response.data)
 
+    def test_a_move_onto_a_card_name_the_book_holds_is_refused_on_group(self):
+        """A CardDAV client stored both cards under one name: the move trips
+        on that name, not on an account neither contact is linked to."""
+        person = create_person(owner=self.alice, display_name="Bob")
+        Person.objects.filter(pk=person.pk).update(dav_name="bob.vcf")
+        theirs = create_person(group=self.team, display_name="Robert")
+        Person.objects.filter(pk=theirs.pk).update(dav_name="bob.vcf")
+        response = self.client.patch(
+            f"/api/v1/people/{person.uuid}", {"group": self.team.id}, format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.data), ["group"])
+        person.refresh_from_db()
+        self.assertEqual(person.owner, self.alice)
+
+    def test_a_link_taken_during_a_move_is_refused_on_linked_user(self):
+        """The book took a contact linked to that account once the serializer
+        checked it: refused on the field that collides."""
+        from workspace.people.serializers import PersonSerializer
+
+        person = create_person(
+            owner=self.alice, display_name="Bob", linked_user=self.bob
+        )
+        real_validate = PersonSerializer.validate
+
+        def validate_then_link(serializer, attrs):
+            attrs = real_validate(serializer, attrs)
+            create_person(group=self.team, display_name="Bob", linked_user=self.bob)
+            return attrs
+
+        with patch.object(PersonSerializer, "validate", validate_then_link):
+            response = self.client.patch(
+                f"/api/v1/people/{person.uuid}", {"group": self.team.id}, format="json"
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.data), ["linked_user"])
+
     def test_a_move_and_a_link_in_one_request_are_judged_in_the_book_it_ends_in(self):
         """The account already has a contact in the book the contact leaves,
         and none in the one it goes to: nothing clashes where it lands."""

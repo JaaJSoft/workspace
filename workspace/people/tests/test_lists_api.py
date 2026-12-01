@@ -1,4 +1,5 @@
 import uuid
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -231,6 +232,19 @@ class ListMembershipTests(PeopleApiTestCase):
         response = self.batch("add_to_list", [self.person, teams])
         self.assertEqual(response.status_code, 400)
         self.assertEqual(list(response.data), ["uuids"])
+        self.assertFalse(self.family.members.exists())
+
+    def test_a_batch_failing_after_its_write_landed_keeps_nothing(self):
+        """The membership rows are written, then stamping the address book
+        for its sync clients fails: the rows go back with it."""
+        other = create_person(owner=self.alice, display_name="Carol")
+        self.client.raise_request_exception = False
+        with mock.patch(
+            "workspace.people.services.sync_log._stamp",
+            side_effect=RuntimeError("database is locked"),
+        ):
+            response = self.batch("add_to_list", [self.person, other])
+        self.assertEqual(response.status_code, 500)
         self.assertFalse(self.family.members.exists())
 
     def test_batch_refuses_a_contact_out_of_reach_like_one_that_does_not_exist(self):

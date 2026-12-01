@@ -1,3 +1,4 @@
+from django.db import IntegrityError, transaction
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import serializers, viewsets
@@ -16,6 +17,7 @@ from ..filters import PersonFilter
 from ..models import Person
 from ..queries import reachable_list, user_persons
 from ..serializers import (
+    CARD_NAME_TAKEN,
     LINKED_USER_TAKEN,
     ListDataSerializer,
     PersonSerializer,
@@ -80,14 +82,32 @@ class PersonViewSet(PersonRowsMixin, viewsets.ModelViewSet):
         book = book_of(person, fields, self.request.user)
         fields.pop("group", None)
         owner, group = book.get("owner"), book.get("group")
-        with taken_value_refused("linked_user", LINKED_USER_TAKEN):
-            if (owner, group) != (person.owner, person.group):
-                move_to_scope(person, owner=owner, group=group, **fields)
-            elif fields:
-                update_person(person, **fields)
+        moving = (owner, group) != (person.owner, person.group)
+        try:
+            with transaction.atomic():
+                if moving:
+                    move_to_scope(person, owner=owner, group=group, **fields)
+                elif fields:
+                    update_person(person, **fields)
+        except IntegrityError:
+            # Two unique values can trip: the account a contact is linked to,
+            # and the name a CardDAV client stored the card under.
+            if moving and _card_name_taken(person, book):
+                raise ValidationError({"group": [CARD_NAME_TAKEN]}) from None
+            raise ValidationError({"linked_user": [LINKED_USER_TAKEN]}) from None
 
     def perform_destroy(self, instance):
         delete_person(instance)
+
+
+def _card_name_taken(person, book):
+    """Whether another contact of *book* holds *person*'s CardDAV card name."""
+    return (
+        person.dav_name != ""
+        and Person.objects.filter(**book, dav_name=person.dav_name)
+        .exclude(pk=person.pk)
+        .exists()
+    )
 
 
 @extend_schema(tags=["People"], summary="Add or remove several contacts from a list")

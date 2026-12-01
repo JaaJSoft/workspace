@@ -18,8 +18,10 @@ function poll(uuid, extra = {}) {
 // Every fetch waits until the test answers it, in whatever order it likes.
 function makeApp() {
   const requests = [];
+  const alerts = [];
   const ctx = loadScripts([
     'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
     'workspace/common/static/ui/js/latest_only.js',
     'workspace/calendar/ui/static/calendar/ui/js/calendar_polls.js',
   ], {
@@ -28,6 +30,11 @@ function makeApp() {
     navHistory: { replace: () => {} },
     URLSearchParams,
     getCSRFToken: () => 'token',
+    AppAlert: {
+      success: (message) => alerts.push(['success', message]),
+      error: (message) => alerts.push(['error', message]),
+    },
+    AppDialog: { confirm: async () => true },
     fetch: (url, opts = {}) => new Promise((resolve, reject) => {
       requests.push({
         url,
@@ -64,7 +71,7 @@ function makeApp() {
     refetchAgenda: () => {},
     toLocalDatetime: (iso) => iso,
   };
-  return { app, requests };
+  return { app, requests, alerts };
 }
 
 const twoSlotForm = (title) => ({
@@ -259,7 +266,7 @@ test('a list that cannot be read again is not replaced', async () => {
 for (const [shape, body, shown] of [
   ['one slot', { slots: [{}, { start: ['Datetime has wrong format.'] }] }, 'Datetime has wrong format.'],
   ['the list', { slots: { non_field_errors: ['Too few slots.'] } }, 'Too few slots.'],
-  ['another field', { title: ['Required.'] }, 'Failed to create poll.'],
+  ['another field', { title: ['Ensure this field has no more than 200 characters.'] }, 'Ensure this field has no more than 200 characters.'],
 ]) {
   test(`a refusal about ${shape} shows as a sentence in the form`, async () => {
     const { app, requests } = makeApp();
@@ -270,3 +277,94 @@ for (const [shape, body, shown] of [
     assert.equal(app.pollFormError, shown);
   });
 }
+
+test('a refusal that says nothing shows the sentence of the form', async () => {
+  const { app, requests } = makeApp();
+  app.pollForm = twoSlotForm('Standup');
+  const submitting = app.submitPoll();
+  requests[0].answer(null, 500);
+  await submitting;
+  assert.equal(app.pollFormError, 'Failed to create poll.');
+});
+
+test('an edit the API refuses shows its sentence in the form', async () => {
+  const { app, requests } = makeApp();
+  app.currentPoll = poll(POLL_A);
+  app.pollForm = twoSlotForm('Standup');
+  const saving = app.savePollEdit();
+  requests[0].answer({ slots: [{ end: ['The end must come after the start.'] }] }, 400);
+  await saving;
+  assert.equal(app.pollFormError, 'The end must come after the start.');
+  assert.equal(app.pollEditSaving, false);
+});
+
+// A vote, a finalize or a delete the server turns down says why, and leaves
+// the poll on screen as it was.
+for (const [action, prepare, run, fallback] of [
+  ['vote', (app) => { app.pollMyVotes = { s1: 'yes' }; }, (app) => app.submitPollVotes(), 'Could not save your votes.'],
+  ['finalize', (app) => { app.pollFinalizeSlotId = 's1'; }, (app) => app.finalizePoll(), 'Could not finalize the poll.'],
+  ['delete', () => {}, (app) => app.deletePoll(POLL_A), 'Could not delete the poll.'],
+]) {
+  test(`a ${action} the server refuses says why`, async () => {
+    const { app, requests, alerts } = makeApp();
+    app.currentPoll = poll(POLL_A);
+    prepare(app);
+    const running = run(app);
+    await settled();
+    requests[0].answer({ detail: 'This poll is closed.' }, 409);
+    await running;
+    assert.deepEqual(alerts.map((a) => Array.from(a)), [['error', 'This poll is closed.']]);
+    assert.equal(app.currentPoll.status, 'open');
+  });
+
+  test(`a ${action} that gets no answer says it failed`, async () => {
+    const { app, requests, alerts } = makeApp();
+    app.currentPoll = poll(POLL_A);
+    prepare(app);
+    const running = run(app);
+    await settled();
+    requests[0].fail();
+    await running;
+    assert.deepEqual(alerts.map((a) => Array.from(a)), [['error', fallback]]);
+  });
+}
+
+test('an invitee the server refuses is not shown as invited, and the toast says why', async () => {
+  const { app, requests, alerts } = makeApp();
+  app.currentPoll = poll(POLL_A, { invitees: [invitee(17)] });
+
+  const adding = app.addPollInvitee({ detail: { user: invitee(42) } });
+  await settled();
+  requests[0].answer(poll(POLL_A, { invitees: [invitee(17)] }));
+  await settled();
+  requests[1].answer({ invitees: ['This item does not exist or is out of your reach.'] }, 400);
+  await adding;
+
+  assert.deepEqual(alerts.map((a) => Array.from(a)), [['error', 'This item does not exist or is out of your reach.']]);
+  assert.deepEqual(app.currentPoll.invitees.map((i) => i.id), [17]);
+});
+
+test('an invitation that cannot be changed says so, naming who', async () => {
+  const { app, requests, alerts } = makeApp();
+  app.currentPoll = poll(POLL_A, { invitees: [invitee(17)] });
+
+  const adding = app.addPollInvitee({ detail: { user: invitee(42) } });
+  await settled();
+  requests[0].fail();
+  await adding;
+
+  assert.deepEqual(alerts.map((a) => Array.from(a)), [['error', 'Could not invite user42.']]);
+});
+
+test('an invitation the server will not take back says why', async () => {
+  const { app, requests, alerts } = makeApp();
+  app.currentPoll = poll(POLL_A, { invitees: [invitee(17)] });
+
+  const removing = app.removePollInvitee(17);
+  await settled();
+  requests[0].answer({ detail: 'You do not have permission to perform this action.' }, 403);
+  await removing;
+
+  assert.equal(requests.length, 1);
+  assert.deepEqual(alerts.map((a) => Array.from(a)), [['error', 'You do not have permission to perform this action.']]);
+});

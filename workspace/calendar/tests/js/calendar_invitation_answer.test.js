@@ -14,6 +14,7 @@ function makeApp(reply) {
     'workspace/core/static/core/js/user_settings.js',
     'workspace/common/static/ui/js/zoned_formatter.js',
     'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
     'workspace/calendar/ui/static/calendar/ui/js/calendar_events.js',
     'workspace/calendar/ui/static/calendar/ui/js/calendar.js',
   ], {
@@ -58,4 +59,12 @@ test('a refused or lost answer is told and leaves the panel as it was', async ()
     assert.equal(app.eventMembers[0].status, 'pending');
     assert.deepEqual(alerts, ['Could not send your answer. Please try again.']);
   }
+});
+
+test('an answer the server refuses says why, and leaves the panel as it was', async () => {
+  const { app, alerts } = makeApp({ ok: false, status: 403, json: async () => ({ detail: 'Not invited.' }) });
+  await app.respondToInvitation('accepted');
+  assert.equal(app.myInviteStatus, 'pending');
+  assert.equal(app.eventMembers[0].status, 'pending');
+  assert.deepEqual(alerts, ['Not invited.']);
 });

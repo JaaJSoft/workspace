@@ -3,20 +3,6 @@
 // Calls into pollUtils helpers from polls.js for vote-class/icon and
 // slot date/time formatting (kept in polls.js because they're shared with
 // the standalone /polls/<token> guest-vote page).
-// The first sentence the API reports about the slots: one for the list
-// (too few slots), or one per slot and per field.
-function pollSlotsError(data) {
-  const slots = data?.slots;
-  if (!slots) return '';
-  if (!Array.isArray(slots)) return slots.non_field_errors?.[0] || '';
-  for (const slot of slots) {
-    if (typeof slot === 'string') return slot;
-    const sentences = Object.values(slot || {})[0];
-    if (sentences?.[0]) return sentences[0];
-  }
-  return '';
-}
-
 window.calendarPollsMixin = function calendarPollsMixin() {
   const POLL_PAGE_SIZE = 200;
 
@@ -129,8 +115,7 @@ window.calendarPollsMixin = function calendarPollsMixin() {
           this.showPollCreateModal = false;
           this.openPollDetail(created.uuid);
         } else {
-          const data = await resp.json().catch(() => null);
-          this.pollFormError = data?.detail || pollSlotsError(data) || gettext('Failed to create poll.');
+          this.pollFormError = await window.apiErrorFrom(resp, gettext('Failed to create poll.'));
         }
       } catch (e) {
         this.pollFormError = gettext('Network error. Please try again.');
@@ -238,8 +223,12 @@ window.calendarPollsMixin = function calendarPollsMixin() {
           const poll = await resp.json();
           if (this._isPollShown(pollUuid)) this.currentPoll = poll;
           if (window.AppAlert) window.AppAlert.success(gettext('Votes saved!'), { duration: 2000 });
+        } else {
+          window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not save your votes.')));
         }
-      } catch (e) {}
+      } catch (e) {
+        window.AppAlert?.error(gettext('Could not save your votes.'));
+      }
       this.pollVoting = false;
     },
 
@@ -260,8 +249,12 @@ window.calendarPollsMixin = function calendarPollsMixin() {
           if (this.calendar) this.calendar.refetchEvents();
           this.refetchAgenda();
           if (window.AppAlert) window.AppAlert.success(gettext('Poll finalized! Event created.'), { duration: 3000 });
+        } else {
+          window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not finalize the poll.')));
         }
-      } catch (e) {}
+      } catch (e) {
+        window.AppAlert?.error(gettext('Could not finalize the poll.'));
+      }
       this.pollFinalizing = false;
     },
 
@@ -281,15 +274,19 @@ window.calendarPollsMixin = function calendarPollsMixin() {
           credentials: 'same-origin',
           headers: { 'X-CSRFToken': getCSRFToken() },
         });
-        if (resp.ok || resp.status === 204) {
+        if (resp.ok) {
           if (this.showPollDetailModal) {
             this.closePollDetail();
             this.openPollList();
           } else {
             this.loadPolls();
           }
+        } else {
+          window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not delete the poll.')));
         }
-      } catch (e) {}
+      } catch (e) {
+        window.AppAlert?.error(gettext('Could not delete the poll.'));
+      }
     },
 
     copyPollShareLink() {
@@ -332,46 +329,56 @@ window.calendarPollsMixin = function calendarPollsMixin() {
     // The invitees of a poll are one field of it, sent whole. The list is
     // read again first: sent from the one this tab holds, it would drop an
     // invitee added from another tab since, and the votes they cast with it.
-    async _changePollInvitees(change) {
+    // Resolves to null once saved, else to what to tell the user: why the
+    // server refused, or `failure`.
+    async _changePollInvitees(change, failure) {
       const uuid = this.currentPoll.uuid;
       const url = `/api/v1/calendar/polls/${uuid}`;
-      const fresh = await fetch(url, { credentials: 'same-origin' });
-      if (!fresh.ok) return false;
-      const invited = (await fresh.json()).invitees.map(i => i.id);
-      const resp = await fetch(url, {
-        method: 'PATCH',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-        body: JSON.stringify({ invitees: change(invited) }),
-      });
-      if (!resp.ok) return false;
-      const poll = await resp.json();
-      if (this._isPollShown(uuid)) this.currentPoll = poll;
-      return true;
+      try {
+        const fresh = await fetch(url, { credentials: 'same-origin' });
+        if (!fresh.ok) return await window.apiErrorFrom(fresh, failure);
+        const invited = (await fresh.json()).invitees.map(i => i.id);
+        const resp = await fetch(url, {
+          method: 'PATCH',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
+          body: JSON.stringify({ invitees: change(invited) }),
+        });
+        if (!resp.ok) return await window.apiErrorFrom(resp, failure);
+        const poll = await resp.json();
+        if (this._isPollShown(uuid)) this.currentPoll = poll;
+        return null;
+      } catch (e) {
+        return failure;
+      }
     },
 
     async addPollInvitee(event) {
       const user = event.detail.user;
       if (!this.currentPoll) return;
       if ((this.currentPoll.invitees || []).some(i => i.id === user.id)) return;
-      try {
-        const added = await this._changePollInvitees(
-          ids => (ids.includes(user.id) ? ids : [...ids, user.id]),
-        );
-        if (added && window.AppAlert) {
-          window.AppAlert.success(interpolate(gettext('%(name)s invited!'), { name: user.username }, true), { duration: 2000 });
-        }
-      } catch (e) {}
+      const refusal = await this._changePollInvitees(
+        ids => (ids.includes(user.id) ? ids : [...ids, user.id]),
+        interpolate(gettext('Could not invite %(name)s.'), { name: user.username }, true),
+      );
+      if (refusal) {
+        window.AppAlert?.error(refusal);
+      } else {
+        window.AppAlert?.success(interpolate(gettext('%(name)s invited!'), { name: user.username }, true), { duration: 2000 });
+      }
     },
 
     async removePollInvitee(userId) {
       if (!this.currentPoll) return;
-      try {
-        const removed = await this._changePollInvitees(ids => ids.filter(id => id !== userId));
-        if (removed && window.AppAlert) {
-          window.AppAlert.success(gettext('Invitation removed'), { duration: 2000 });
-        }
-      } catch (e) {}
+      const refusal = await this._changePollInvitees(
+        ids => ids.filter(id => id !== userId),
+        gettext('Could not remove the invitation.'),
+      );
+      if (refusal) {
+        window.AppAlert?.error(refusal);
+      } else {
+        window.AppAlert?.success(gettext('Invitation removed'), { duration: 2000 });
+      }
     },
 
     pollCreatorLabel() {
@@ -446,8 +453,7 @@ window.calendarPollsMixin = function calendarPollsMixin() {
           if (window.AppAlert) window.AppAlert.success(gettext('Poll updated!'), { duration: 2000 });
 
         } else {
-          const data = await resp.json().catch(() => null);
-          this.pollFormError = data?.detail || pollSlotsError(data) || gettext('Failed to update poll.');
+          this.pollFormError = await window.apiErrorFrom(resp, gettext('Failed to update poll.'));
         }
       } catch (e) {
         this.pollFormError = gettext('Network error. Please try again.');

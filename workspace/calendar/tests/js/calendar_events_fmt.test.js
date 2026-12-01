@@ -32,6 +32,8 @@ function injectTzHelpers(ctx) {
 function makeEventsMixin(userTz) {
   const ctx = loadScripts([
     'workspace/common/static/ui/js/zoned_formatter.js',
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
     'workspace/calendar/ui/static/calendar/ui/js/calendar_events.js',
   ], {
     document: { getElementById: () => null },

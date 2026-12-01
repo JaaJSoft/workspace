@@ -980,8 +980,12 @@ window.calendarEventsMixin = function calendarEventsMixin() {
             this._selectInviteesFrom(this.eventMembers);
 
           }
+        } else {
+          window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not save.')));
         }
-      } catch (e) {}
+      } catch (e) {
+        window.AppAlert?.error(gettext('Could not save.'));
+      }
       this.saving = false;
     },
 
@@ -1003,12 +1007,16 @@ window.calendarEventsMixin = function calendarEventsMixin() {
             credentials: 'same-origin',
             headers: { 'X-CSRFToken': getCSRFToken() },
           });
-          if (resp.ok || resp.status === 204) {
+          if (resp.ok) {
             this.closePanel();
             this.calendar.refetchEvents();
             this.refetchAgenda();
+          } else {
+            window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not delete the event.')));
           }
-        } catch (e) {}
+        } catch (e) {
+          window.AppAlert?.error(gettext('Could not delete the event.'));
+        }
         this.deleting = false;
         return;
       }
@@ -1030,12 +1038,16 @@ window.calendarEventsMixin = function calendarEventsMixin() {
           credentials: 'same-origin',
           headers: { 'X-CSRFToken': getCSRFToken() },
         });
-        if (resp.ok || resp.status === 204) {
+        if (resp.ok) {
           this.closePanel();
           this.calendar.refetchEvents();
           this.refetchAgenda();
+        } else {
+          window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not delete the event.')));
         }
-      } catch (e) {}
+      } catch (e) {
+        window.AppAlert?.error(gettext('Could not delete the event.'));
+      }
       this.deleting = false;
     },
 
@@ -1052,7 +1064,10 @@ window.calendarEventsMixin = function calendarEventsMixin() {
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
           body: JSON.stringify({ status: newStatus }),
         });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        if (!resp.ok) {
+          window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not send your answer. Please try again.')));
+          return;
+        }
         this.myInviteStatus = newStatus;
         const currentUserId = String(document.body.dataset.userId);
         const member = this.eventMembers.find(m => String(m.user?.id) === currentUserId);
@@ -1106,7 +1121,7 @@ window.calendarEventsMixin = function calendarEventsMixin() {
           body: JSON.stringify(body),
         });
         if (!resp.ok) {
-          this.inviteeNotice = gettext('Could not add these invitees. Please try again.');
+          this.inviteeNotice = await window.apiErrorFrom(resp, gettext('Could not add these invitees. Please try again.'));
           return;
         }
         const data = await resp.json();

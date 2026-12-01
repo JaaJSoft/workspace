@@ -14,7 +14,7 @@ Params:
   - placeholder:     Django string, translated by the caller (default "Add label...")
   - no_create:       Django flag - hide the admin "Create ..." row (pure picker,
                      e.g. the filter bar, where creating an entry makes no sense)
-  - entity:          "label" (default) or "epic", picks the empty and error copy
+  - entity:          "label" (default) or "epic", picks the empty copy
   - icon:            lucide icon on the input (default "tag")
 
 Reads `role`, `writable` and `project` from the Django context: admins on a
@@ -106,13 +106,12 @@ label (handled once on the board root), then the selection event.
           {% translate "No matching labels" %}
         {% endif %}
       </p>
-      <p x-show="createError" x-cloak class="px-3 py-2 text-xs text-error">
-        {% if entity == "epic" %}
-          {% translate "Could not create the epic." %}
-        {% else %}
-          {% translate "Could not create the label." %}
-        {% endif %}
-      </p>
+      <p
+        x-show="createError"
+        x-text="createError"
+        x-cloak
+        class="px-3 py-2 text-xs text-error"
+      ></p>
     </div>
   </div>
 {% endwith %}

@@ -250,7 +250,7 @@
         headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
         body: JSON.stringify({ name: name, description: description, type: type }),
       }).then(async (resp) => {
-        if (!resp.ok) throw new Error('{{ create_project_failed|escapejs }}');
+        if (!resp.ok) throw new Error(await window.apiErrorFrom(resp, '{{ create_project_failed|escapejs }}'));
         const data = await resp.json();
         window.location.href = '/projects/' + data.uuid;
       }).catch((e) => { error = e.message; }).finally(() => { creating = false; });

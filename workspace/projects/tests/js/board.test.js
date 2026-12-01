@@ -7,10 +7,12 @@ const {
 } = require('../../../common/tests/js/loader');
 const { sidebarPreferenceStub } = require('../../../core/tests/js/sidebar_preference_stub');
 
-// board.js reads the shared <tag-chip> palette and the latest-only request
-// tracker, which base.html loads before it.
+// board.js reads the shared <tag-chip> palette, the latest-only request
+// tracker and the reader of refused requests, which base.html loads before it.
 const ctx = loadScripts(
   [
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
     'workspace/common/static/ui/js/tag_chip.js',
     'workspace/common/static/ui/js/latest_only.js',
     'workspace/common/static/ui/js/attachment_input.js',
@@ -101,6 +103,23 @@ test('deletePanelTask deletes, closes the panel, and refreshes', async () => {
     'DELETE /api/tasks/u1',
     'refresh',
   ]);
+});
+
+test('deletePanelTask shows why the delete was refused and keeps the panel', async () => {
+  const calls = [];
+  const alerts = [];
+  ctx.AppAlert = { error: (message) => alerts.push(message) };
+  ctx.AppDialog = { confirm: async () => true };
+  ctx.fetch = async () => ({
+    ok: false,
+    status: 403,
+    json: async () => ({ detail: 'You do not have permission to perform this action.' }),
+  });
+  const board = panelDeleteBoard(calls);
+  await board.deletePanelTask('u1', 'Task one');
+  assert.equal(board.panelTaskUuid, 'u1');
+  assert.deepStrictEqual(alerts, ['You do not have permission to perform this action.']);
+  assert.deepStrictEqual(Array.from(calls), ['refresh']);
 });
 
 test('_closeDrawerOnMobile unchecks drawer when on mobile', () => {
@@ -839,6 +858,61 @@ test('addLink shows what refuses the link, a field error included', async () => 
   assert.equal(panel.links.length, 0);
 });
 
+test('a refused checklist change says why and puts the item back', async () => {
+  const shown = [];
+  ctx.AppAlert = { error: (message) => shown.push(message) };
+  const { panel } = panelWithRequests([
+    answer(403, { detail: 'This project is archived.' }),
+    answer(400, { title: ['Ensure this field has no more than 200 characters.'] }),
+    answer(500, null),
+  ]);
+  panel.actions = ['edit'];
+  panel.refreshContent = () => {};
+  const item = { uuid: 's1', title: 'Write', is_done: false };
+  panel.subtasks = [item];
+
+  await panel.toggleSubtask(item);
+  panel.startSubtaskEdit(item);
+  panel.subtaskDraft = 'Write it all';
+  await panel.commitSubtaskEdit(item);
+  await panel.removeSubtask(item);
+
+  assert.deepStrictEqual(shown, [
+    'This project is archived.',
+    'Ensure this field has no more than 200 characters.',
+    'Could not remove the item.',
+  ]);
+  assert.equal(item.is_done, false);
+  assert.equal(item.title, 'Write');
+  assert.equal(panel.subtasks.length, 1);
+});
+
+test('refused attachments and links say why', async () => {
+  const shown = [];
+  ctx.AppAlert = { error: (message) => shown.push(message) };
+  const { panel } = panelWithRequests([
+    answer(400, { file: ['This file is too large.'] }),
+    answer(403, { detail: 'You do not have permission to perform this action.' }),
+  ]);
+  ctx.FormData = function () {
+    this.append = () => {};
+  };
+  panel._attachmentsUrl = '/api/v1/projects/tasks/t1/attachments';
+  panel.attachments = [];
+  panel.pendingFiles = ['<upload>'];
+  panel.links = [{ uuid: 'l1', task: { uuid: 't9' } }];
+
+  await panel.flushAttachments();
+  await panel.removeLink('l1');
+
+  assert.deepStrictEqual(shown, [
+    'This file is too large.',
+    'You do not have permission to perform this action.',
+  ]);
+  assert.equal(panel.attachments.length, 0);
+  assert.equal(panel.links.length, 1);
+});
+
 test('removeLink addresses the link without its task', async () => {
   const { panel, calls } = panelWithRequests([answer(204, null)]);
   panel.links = [{ uuid: 'l1' }, { uuid: 'l2' }];
@@ -1177,6 +1251,20 @@ test('patchTask surfaces the start_date detail on a 400 and still refreshes', as
   assert.deepStrictEqual(Array.from(calls), ['refresh']);
 });
 
+test('patchTask shows the refusal of whichever field it sent', async () => {
+  const alerts = [];
+  ctx.fetch = async () => ({
+    ok: false,
+    status: 400,
+    json: async () => ({ epic: ['This item does not exist or is out of your reach.'] }),
+  });
+  ctx.AppAlert = { error: (message) => alerts.push(message) };
+  const board = panelBoard();
+  board.refresh = () => {};
+  await board.patchTask('u1', { epic: 'e9' });
+  assert.deepStrictEqual(alerts, ['This item does not exist or is out of your reach.']);
+});
+
 test('patchTask keeps the toast generic and never leaks the exception on a network error', async () => {
   const calls = [];
   const alerts = [];
@@ -1379,18 +1467,33 @@ test('createLabel posts name and auto color then announces and selects', async (
   );
   assert.equal(sel.query, '');
   assert.equal(sel.creating, false);
-  assert.equal(sel.createError, false);
+  assert.strictEqual(sel.createError, '');
 });
 
-test('createLabel keeps the query and flags the error on failure', async () => {
+test('createLabel keeps the query and shows what refused the label', async () => {
   ctx.getCSRFToken = () => 'token';
-  ctx.fetch = async () => ({ ok: false });
+  ctx.fetch = async () => ({
+    ok: false,
+    json: async () => ({ name: ['Ensure this field has no more than 50 characters.'] }),
+  });
   const sel = labelPicker({ createUrl: '/api/labels' });
   sel.query = 'Urgent';
   await sel.createLabel();
-  assert.equal(sel.createError, true);
+  assert.equal(sel.createError, 'Ensure this field has no more than 50 characters.');
   assert.equal(sel.query, 'Urgent');
   assert.equal(sel.creating, false);
+});
+
+test('createLabel falls back to its own message when nothing says why', async () => {
+  ctx.getCSRFToken = () => 'token';
+  const sel = labelPicker({ createUrl: '/api/labels' });
+  sel.query = 'Urgent';
+  ctx.fetch = async () => ({ ok: false, json: async () => { throw new SyntaxError('html'); } });
+  await sel.createLabel();
+  assert.equal(sel.createError, 'Could not create the label.');
+  ctx.fetch = async () => { throw new TypeError('Failed to fetch'); };
+  await sel.createLabel();
+  assert.equal(sel.createError, 'Could not create the label.');
 });
 
 test('Enter selects the exact match instead of creating', () => {
@@ -1892,6 +1995,32 @@ test('startSprint confirms before posting', async () => {
   ]);
 });
 
+test('a refused sprint start or completion says why, a field included', async () => {
+  const calls = [];
+  const alerts = [];
+  ctx.AppAlert = { error: (message) => alerts.push(message) };
+  ctx.AppDialog = { confirm: async () => true };
+  const answers = [
+    { ok: false, status: 409, json: async () => ({ detail: 'Another sprint is already running.' }) },
+    {
+      ok: false,
+      status: 400,
+      json: async () => ({ move_to: ['This item does not exist or is out of your reach.'] }),
+    },
+    { ok: false, status: 400, json: async () => ({}) },
+  ];
+  ctx.fetch = async () => answers.shift();
+  const board = sprintBoard(calls, null);
+  await board.startSprint('s1', 'Sprint 1');
+  await board.completeSprint('s1', 'Sprint 1');
+  await board.completeSprint('s1', 'Sprint 1');
+  assert.deepStrictEqual(alerts, [
+    'Another sprint is already running.',
+    'This item does not exist or is out of your reach.',
+    'Could not complete the sprint.',
+  ]);
+});
+
 test('completeSprint offers backlog and planned sprints, backlog maps to null', async () => {
   const calls = [];
   ctx.AppDialog = {
@@ -2129,8 +2258,22 @@ test('bulkEdit reports any other refusal as a failure', async () => {
   const board = bulkBoard([], ['assign']);
   await board.bulkAssign('7', true);
   assert.equal(shown.warnings.length, 0);
-  assert.equal(shown.errors.length, 1);
+  assert.deepStrictEqual(shown.errors, ['Not a member.']);
   assert.deepStrictEqual(Array.from(board.selected), ['u1', 'u2']);
+});
+
+test('a refused lot whose answer says nothing reports its own failure', async () => {
+  const shown = alerts();
+  ctx.fetch = async () => ({ ok: false, status: 400, json: async () => ({}) });
+  const board = bulkBoard([], ['assign']);
+  await board.bulkAssign('7', true);
+  await board.moveTasks(['u1'], 's-active');
+  await board.assignSprint(['u1'], 'sp1');
+  assert.deepStrictEqual(shown.errors, [
+    'Could not update the tasks.',
+    'Could not move the tasks.',
+    'Could not update the sprint.',
+  ]);
 });
 
 test('a move refused for a task deleted meanwhile goes through when sent again', async () => {
@@ -2434,6 +2577,22 @@ test('a stale create answering leaves the reopened dialog alone', async () => {
   assert.equal(board.creatingTask, false);
 });
 
+test('saveTask shows in the dialog what refused the task, whichever value it is', async () => {
+  const calls = [];
+  const board = dialogBoard(calls);
+  ctx.fetch = async () => ({
+    ok: false,
+    status: 400,
+    json: async () => ({ labels: ['This item does not exist or is out of your reach.'] }),
+  });
+  board.newTask('s1');
+  await board.saveTask();
+  assert.equal(board.formError, 'This item does not exist or is out of your reach.');
+  ctx.fetch = async () => ({ ok: false, status: 400, json: async () => ({}) });
+  await board.saveTask();
+  assert.equal(board.formError, 'Could not save the task.');
+});
+
 test('a stale create failing toasts instead of flagging the reopened draft', async () => {
   const calls = [];
   const alerts = [];
@@ -2593,4 +2752,36 @@ test('a checklist item dropped on another takes its place', () => {
   assert.equal(order(movedOnto(items, 'd', 'a')), 'dabc');
   assert.equal(order(movedOnto(items, 'b', null)), 'acdb', 'onto the end of the list');
   assert.equal(movedOnto(items, 'b', 'b'), items);
+});
+
+test('a refused watch change says why and puts the state back', async () => {
+  const alerts = [];
+  ctx.AppAlert = { error: (message) => alerts.push(message) };
+  ctx.getCSRFToken = () => 'token';
+  ctx.document = { getElementById: () => null };
+  const answers = [
+    async () => ({
+      ok: false,
+      status: 404,
+      json: async () => ({ detail: 'No Task matches the given query.' }),
+    }),
+    async () => {
+      throw new TypeError('Failed to fetch');
+    },
+  ];
+  ctx.fetch = () => answers.shift()();
+  const watch = ctx.taskWatch({ url: '/w', state: '', userId: 7, username: 'ada' });
+
+  watch.set('watching');
+  assert.equal(watch.state, 'watching');
+  await settle();
+  watch.reset();
+  await settle();
+
+  assert.equal(watch.state, '');
+  assert.equal(watch.watchers.length, 0);
+  assert.deepStrictEqual(alerts, [
+    'No Task matches the given query.',
+    'Failed to save watch state',
+  ]);
 });

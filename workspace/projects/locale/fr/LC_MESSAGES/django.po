@@ -839,14 +839,6 @@ msgstr "Aucun epic correspondant"
 msgid "No matching labels"
 msgstr "Aucune étiquette correspondante"
 
-#: ui/templates/projects/ui/partials/_label_selector.html
-msgid "Could not create the epic."
-msgstr "Impossible de créer l’epic."
-
-#: ui/templates/projects/ui/partials/_label_selector.html
-msgid "Could not create the label."
-msgstr "Impossible de créer l’étiquette."
-
 #: ui/templates/projects/ui/partials/_preferences_content.html
 msgid "Due-date reminder time"
 msgstr "Heure du rappel d’échéance"

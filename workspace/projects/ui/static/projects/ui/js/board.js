@@ -27,13 +27,6 @@ function projectRowUrl(collection, uuid) {
 }
 window.projectRowUrl = projectRowUrl;
 
-// What a refused request says: its `detail`, else the first error of one of
-// *fields* (the ones the request sent), else *fallback*.
-function refusalMessage(body, fields, fallback) {
-  const field = fields.find((name) => body[name] && body[name][0]);
-  return body.detail || (field && body[field][0]) || fallback;
-}
-
 const TASK_ANIMATION = 'task-drag';
 
 function prefersReducedMotion() {
@@ -347,7 +340,7 @@ function labelSelector(eventName, allLabels, selectedUuids, createUrl) {
     showDropdown: false,
     highlight: -1,
     creating: false,
-    createError: false,
+    createError: '',
     eventName: eventName,
     allLabels: allLabels,
     selectedUuids: selectedUuids,
@@ -383,7 +376,7 @@ function labelSelector(eventName, allLabels, selectedUuids, createUrl) {
         l.name.toLowerCase().includes(needle)
       );
       this.highlight = -1;
-      this.createError = false;
+      this.createError = '';
       this.showDropdown = true;
     },
 
@@ -425,14 +418,14 @@ function labelSelector(eventName, allLabels, selectedUuids, createUrl) {
       this.results = [];
       this.showDropdown = false;
       this.highlight = -1;
-      this.createError = false;
+      this.createError = '';
     },
 
     async createLabel() {
       const name = this.trimmedQuery();
       if (!name || !this.createUrl || this.creating) return;
       this.creating = true;
-      this.createError = false;
+      this.createError = '';
       try {
         const resp = await fetch(this.createUrl, {
           method: 'POST',
@@ -445,14 +438,20 @@ function labelSelector(eventName, allLabels, selectedUuids, createUrl) {
             color: pickLabelColor(this.allLabels()),
           }),
         });
-        if (!resp.ok) throw new Error('Create failed');
+        if (!resp.ok) {
+          this.createError = await window.apiErrorFrom(
+            resp,
+            gettext('Could not create the label.')
+          );
+          return;
+        }
         const label = await resp.json();
         window.dispatchEvent(
           new CustomEvent('project-label-created', { detail: { label: label } })
         );
         this.select(label);
       } catch (e) {
-        this.createError = true;
+        this.createError = gettext('Could not create the label.');
       } finally {
         this.creating = false;
       }
@@ -1206,7 +1205,14 @@ function projectBoard(config) {
           if (this._dropGoneTasks(uuids, refused)) return;
           const late = refused.data && refused.data.due_date;
           const starting = Array.isArray(late) ? late.length : 0;
-          if (!starting) throw new Error('Bulk edit failed');
+          if (!starting) {
+            if (window.AppAlert) {
+              AppAlert.error(
+                window.apiErrorMessage(refused, gettext('Could not update the tasks.'))
+              );
+            }
+            return;
+          }
           if (window.AppAlert) {
             AppAlert.warning(
               interpolate(
@@ -1295,7 +1301,12 @@ function projectBoard(config) {
         if (!resp.ok) {
           const refused = await resp.json().catch(() => ({}));
           if (this._dropGoneTasks(uuids, refused)) return;
-          throw new Error('Bulk delete failed');
+          if (window.AppAlert) {
+            AppAlert.error(
+              window.apiErrorMessage(refused, gettext('Could not delete the tasks.'))
+            );
+          }
+          return;
         }
         this.selected = this.selected.filter((u) => !uuids.includes(u));
         if (this.panelTaskUuid && uuids.includes(this.panelTaskUuid)) {
@@ -1319,7 +1330,12 @@ function projectBoard(config) {
         if (!resp.ok) {
           const refused = await resp.json().catch(() => ({}));
           if (this._dropGoneTasks(uuids, refused)) return;
-          throw new Error('Move failed');
+          if (window.AppAlert) {
+            AppAlert.error(
+              window.apiErrorMessage(refused, gettext('Could not move the tasks.'))
+            );
+          }
+          return;
         }
         this.selected = this.selected.filter((u) => !uuids.includes(u));
       } catch (e) {
@@ -1363,7 +1379,12 @@ function projectBoard(config) {
         if (!resp.ok) {
           const refused = await resp.json().catch(() => ({}));
           if (this._dropGoneTasks(uuids, refused)) return;
-          throw new Error('Assign failed');
+          if (window.AppAlert) {
+            AppAlert.error(
+              window.apiErrorMessage(refused, gettext('Could not update the sprint.'))
+            );
+          }
+          return;
         }
         this.selected = this.selected.filter((u) => !uuids.includes(u));
       } catch (e) {
@@ -1419,8 +1440,9 @@ function projectBoard(config) {
           headers: this.headers(),
         });
         if (!resp.ok) {
-          const data = await resp.json().catch(() => ({}));
-          throw new Error(data.detail || gettext('Could not start the sprint.'));
+          throw new Error(
+            await window.apiErrorFrom(resp, gettext('Could not start the sprint.'))
+          );
         }
       } catch (e) {
         if (window.AppAlert) {
@@ -1479,8 +1501,9 @@ function projectBoard(config) {
           body: JSON.stringify({ move_to: moveTo }),
         });
         if (!resp.ok) {
-          const body = await resp.json().catch(() => ({}));
-          throw new Error(body.detail || gettext('Could not complete the sprint.'));
+          throw new Error(
+            await window.apiErrorFrom(resp, gettext('Could not complete the sprint.'))
+          );
         }
         // The completed sprint is no longer the board's default; drop the
         // explicit selection so the refresh lands on the current state.
@@ -1589,12 +1612,8 @@ function projectBoard(config) {
           headers: this.headers(),
           body: JSON.stringify(patch),
         });
-        if (!resp.ok) {
-          // A start/due ordering rejection carries the reason; anything
-          // else stays generic so a 500 body never reaches the toast.
-          const data = await resp.json().catch(() => ({}));
-          const detail = data.start_date && data.start_date[0];
-          if (window.AppAlert) AppAlert.error(detail || gettext('Could not save the task.'));
+        if (!resp.ok && window.AppAlert) {
+          AppAlert.error(await window.apiErrorFrom(resp, gettext('Could not save the task.')));
         }
       } catch (e) {
         if (window.AppAlert) AppAlert.error(gettext('Could not save the task.'));
@@ -1627,7 +1646,12 @@ function projectBoard(config) {
           method: 'DELETE',
           headers: this.headers(),
         });
-        if (!resp.ok) throw new Error('Delete failed');
+        if (!resp.ok) {
+          if (window.AppAlert) {
+            AppAlert.error(await window.apiErrorFrom(resp, gettext('Could not delete the task.')));
+          }
+          return;
+        }
         this.closePanel();
       } catch (e) {
         if (window.AppAlert) AppAlert.error(gettext('Could not delete the task.'));
@@ -1718,7 +1742,12 @@ function projectBoard(config) {
             color: pickLabelColor(this.epics),
           }),
         });
-        if (!resp.ok) throw new Error('Create failed');
+        if (!resp.ok) {
+          if (window.AppAlert) {
+            AppAlert.error(await window.apiErrorFrom(resp, gettext('Could not create the epic.')));
+          }
+          return null;
+        }
         const epic = await resp.json();
         this.epics.push({
           uuid: epic.uuid,
@@ -1757,9 +1786,10 @@ function projectBoard(config) {
           }),
         });
         if (!resp.ok) {
-          const data = await resp.json().catch(() => ({}));
-          const detail = data.start_date && data.start_date[0];
-          this._taskSaveFailed(opening, detail);
+          this._taskSaveFailed(
+            opening,
+            await window.apiErrorFrom(resp, gettext('Could not save the task.'))
+          );
           return;
         }
         // The task exists whichever opening asked for it, so the board
@@ -1767,7 +1797,7 @@ function projectBoard(config) {
         if (opening.isCurrent()) this.$refs.taskDialog.close();
         this.refresh();
       } catch (e) {
-        this._taskSaveFailed(opening);
+        this._taskSaveFailed(opening, gettext('Could not save the task.'));
       } finally {
         if (opening.isCurrent()) this.creatingTask = false;
       }
@@ -1775,8 +1805,7 @@ function projectBoard(config) {
 
     // The dialog of a superseded opening shows another draft now, so its
     // failure goes to a toast instead of that draft's error line.
-    _taskSaveFailed(opening, detail) {
-      const message = detail || gettext('Could not save the task.');
+    _taskSaveFailed(opening, message) {
       if (opening.isCurrent()) this.formError = message;
       else if (window.AppAlert) AppAlert.error(message);
     },
@@ -2032,7 +2061,12 @@ function taskPanel() {
           headers: this.headers(),
           body: JSON.stringify({ title: title }),
         });
-        if (!resp.ok) throw new Error('Create failed');
+        if (!resp.ok) {
+          if (window.AppAlert) {
+            AppAlert.error(await window.apiErrorFrom(resp, gettext('Could not add the item.')));
+          }
+          return;
+        }
         this.subtasks.push(await resp.json());
         this.newSubtask = '';
         this.refreshContent();
@@ -2052,7 +2086,13 @@ function taskPanel() {
           headers: this.headers(),
           body: JSON.stringify({ is_done: st.is_done }),
         });
-        if (!resp.ok) throw new Error('Save failed');
+        if (!resp.ok) {
+          st.is_done = !st.is_done;
+          if (window.AppAlert) {
+            AppAlert.error(await window.apiErrorFrom(resp, gettext('Could not save the item.')));
+          }
+          return;
+        }
         this.refreshContent();
       } catch (e) {
         st.is_done = !st.is_done;
@@ -2081,7 +2121,12 @@ function taskPanel() {
           headers: this.headers(),
           body: JSON.stringify({ title: title }),
         });
-        if (!resp.ok) throw new Error('Save failed');
+        if (!resp.ok) {
+          st.title = previous;
+          if (window.AppAlert) {
+            AppAlert.error(await window.apiErrorFrom(resp, gettext('Could not save the item.')));
+          }
+        }
       } catch (e) {
         st.title = previous;
         if (window.AppAlert) AppAlert.error(gettext('Could not save the item.'));
@@ -2095,7 +2140,12 @@ function taskPanel() {
           method: 'DELETE',
           headers: this.headers(),
         });
-        if (!resp.ok) throw new Error('Delete failed');
+        if (!resp.ok) {
+          if (window.AppAlert) {
+            AppAlert.error(await window.apiErrorFrom(resp, gettext('Could not remove the item.')));
+          }
+          return;
+        }
         this.subtasks = this.subtasks.filter((s) => s.uuid !== st.uuid);
         this.refreshContent();
       } catch (e) {
@@ -2142,7 +2192,14 @@ function taskPanel() {
           headers: this.headers(),
           body: JSON.stringify({ uuids: this.subtasks.map((s) => s.uuid) }),
         });
-        if (!resp.ok) throw new Error('Reorder failed');
+        if (!resp.ok) {
+          if (window.AppAlert) {
+            AppAlert.error(
+              await window.apiErrorFrom(resp, gettext('Could not reorder the checklist.'))
+            );
+          }
+          this.refresh();
+        }
       } catch (e) {
         if (window.AppAlert) AppAlert.error(gettext('Could not reorder the checklist.'));
         this.refresh();
@@ -2172,7 +2229,12 @@ function taskPanel() {
           credentials: 'same-origin',
           body: formData,
         });
-        if (!resp.ok) throw new Error('attach failed');
+        if (!resp.ok) {
+          if (window.AppAlert) {
+            AppAlert.error(await window.apiErrorFrom(resp, gettext('Could not attach the files.')));
+          }
+          return;
+        }
         this.attachments = this.attachments.concat(await resp.json());
       } catch (e) {
         if (window.AppAlert) AppAlert.error(gettext('Could not attach the files.'));
@@ -2192,7 +2254,14 @@ function taskPanel() {
           headers: { 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
         });
-        if (!resp.ok && resp.status !== 404) throw new Error('unlink failed');
+        if (!resp.ok && resp.status !== 404) {
+          if (window.AppAlert) {
+            AppAlert.error(
+              await window.apiErrorFrom(resp, gettext('Could not remove the attachment.'))
+            );
+          }
+          return;
+        }
         this.attachments = this.attachments.filter((a) => a.uuid !== att.uuid);
       } catch (e) {
         if (window.AppAlert) AppAlert.error(gettext('Could not remove the attachment.'));
@@ -2252,10 +2321,8 @@ function taskPanel() {
           }),
         });
         if (!resp.ok) {
-          const data = await resp.json().catch(() => ({}));
-          this.fileLinkError = refusalMessage(
-            data,
-            ['files'],
+          this.fileLinkError = await window.apiErrorFrom(
+            resp,
             gettext('Could not link the files.')
           );
           return;
@@ -2307,7 +2374,12 @@ function taskPanel() {
           headers: { 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
         });
-        if (!resp.ok && resp.status !== 404) throw new Error('unlink failed');
+        if (!resp.ok && resp.status !== 404) {
+          if (window.AppAlert) {
+            AppAlert.error(await window.apiErrorFrom(resp, gettext('Could not unlink the file.')));
+          }
+          return;
+        }
         this.fileLinks = this.fileLinks.filter((l) => l.uuid !== link.uuid);
       } catch (e) {
         if (window.AppAlert) AppAlert.error(gettext('Could not unlink the file.'));
@@ -2376,10 +2448,9 @@ function taskPanel() {
         });
         if (!resp.ok) {
           // Rule violations (cycle, duplicate) come back as a curated
-          // detail message worth surfacing verbatim.
-          const body = await resp.json().catch(() => ({}));
+          // message worth surfacing verbatim.
           throw new Error(
-            refusalMessage(body, ['task'], gettext('Could not link the tasks.'))
+            await window.apiErrorFrom(resp, gettext('Could not link the tasks.'))
           );
         }
         this.links = this.links.concat([await resp.json()]);
@@ -2404,7 +2475,12 @@ function taskPanel() {
           method: 'DELETE',
           headers: this.headers(),
         });
-        if (!resp.ok) throw new Error('Unlink failed');
+        if (!resp.ok) {
+          if (window.AppAlert) {
+            AppAlert.error(await window.apiErrorFrom(resp, gettext('Could not remove the link.')));
+          }
+          return;
+        }
         this.links = this.links.filter((l) => l.uuid !== uuid);
       } catch (e) {
         if (window.AppAlert) AppAlert.error(gettext('Could not remove the link.'));
@@ -2505,14 +2581,16 @@ function taskWatch(opts) {
       this.state = next;
       this._syncList();
       const gen = ++this._gen;
-      request().then((resp) => {
-        if (!resp.ok) throw new Error('rejected');
-      }).catch(() => {
-        if (gen !== this._gen) return;
-        this.state = previousState;
-        this.watchers = previousList;
-        if (window.AppAlert) AppAlert.error(gettext('Failed to save watch state'));
-      });
+      const failed = gettext('Failed to save watch state');
+      request()
+        .then((resp) => (resp.ok ? '' : window.apiErrorFrom(resp, failed)))
+        .catch(() => failed)
+        .then((failure) => {
+          if (!failure || gen !== this._gen) return;
+          this.state = previousState;
+          this.watchers = previousList;
+          if (window.AppAlert) AppAlert.error(failure);
+        });
     },
   };
 }

@@ -1271,3 +1271,12 @@ msgstr "Ce n’est plus disponible."
 #: exceptions.py
 msgid "This server does not offer this."
 msgstr "Ce serveur ne le propose pas."
+
+#: serializers.py
+msgid "This item does not exist or is out of your reach."
+msgstr "Cet élément n'existe pas ou ne vous est pas accessible."
+
+#: serializers.py
+#, python-format
+msgid "Item %(uuid)s does not exist or is out of your reach."
+msgstr "L'élément %(uuid)s n'existe pas ou ne vous est pas accessible."

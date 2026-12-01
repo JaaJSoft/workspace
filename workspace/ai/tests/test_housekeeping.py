@@ -153,14 +153,31 @@ class CloseStaleTasksTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="sweepuser", password="pw")
 
-    def _running(self, age):
+    def _running(self, age, *, queued=timedelta(0)):
         task = AITask.objects.create(
             owner=self.user,
             task_type=AITask.TaskType.CHAT,
             status=AITask.Status.RUNNING,
         )
-        AITask.objects.filter(pk=task.pk).update(created_at=timezone.now() - age)
+        now = timezone.now()
+        AITask.objects.filter(pk=task.pk).update(
+            created_at=now - age - queued, started_at=now - age
+        )
         return task
+
+    def test_a_task_claimed_lately_after_a_long_wait_in_the_queue_is_left_alone(self):
+        recent = self._running(timedelta(minutes=5), queued=timedelta(hours=3))
+
+        self.assertEqual(close_stale_tasks.apply().result, {"closed": 0})
+
+        recent.refresh_from_db()
+        self.assertEqual(recent.status, AITask.Status.RUNNING)
+
+    def test_a_task_never_stamped_as_claimed_is_judged_on_its_creation(self):
+        stale = self._running(timedelta(hours=3))
+        AITask.objects.filter(pk=stale.pk).update(started_at=None)
+
+        self.assertEqual(close_stale_tasks.apply().result, {"closed": 1})
 
     @patch("workspace.core.sse_registry.notify_sse")
     def test_a_task_running_for_hours_is_failed(self, notify_sse):

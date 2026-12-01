@@ -244,6 +244,8 @@ class AITask(models.Model):
     )
 
     created_at = models.DateTimeField(auto_now_add=True)
+    # When a worker claimed it: a job can wait long in the queue before that.
+    started_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:

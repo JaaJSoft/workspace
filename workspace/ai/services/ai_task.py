@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from datetime import timedelta
 
 from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone, translation
 
 from workspace.ai.models import AITask
@@ -54,11 +55,13 @@ def claim_task(ai_task):
     that landed while the job waited in the queue has closed it: neither may
     run the task again.
     """
+    started_at = timezone.now()
     claimed = AITask.objects.filter(pk=ai_task.pk, status=AITask.Status.PENDING).update(
-        status=AITask.Status.RUNNING
+        status=AITask.Status.RUNNING, started_at=started_at
     )
     if claimed:
         ai_task.status = AITask.Status.RUNNING
+        ai_task.started_at = started_at
     return bool(claimed)
 
 
@@ -152,12 +155,9 @@ def ai_task_lifecycle(task_id, *, log_label):
 
 
 def stale_running_cutoff():
-    """Tasks RUNNING since before this instant have lost their worker.
-
-    No run outlives ``CELERY_TASK_TIME_LIMIT``; counted from ``created_at``,
-    the margin also covers the time the job waited in the queue.
-    """
-    return timezone.now() - 4 * timedelta(seconds=settings.CELERY_TASK_TIME_LIMIT)
+    """Tasks RUNNING since before this instant have lost their worker: no run
+    outlives ``CELERY_TASK_TIME_LIMIT``."""
+    return timezone.now() - 2 * timedelta(seconds=settings.CELERY_TASK_TIME_LIMIT)
 
 
 def close_stale_tasks():
@@ -165,9 +165,15 @@ def close_stale_tasks():
     them. Returns how many were closed."""
     from workspace.core.sse_registry import notify_sse
 
-    stale = AITask.objects.filter(
-        status=AITask.Status.RUNNING, created_at__lt=stale_running_cutoff()
-    ).only("pk", "owner_id", "status")
+    cutoff = stale_running_cutoff()
+    stale = (
+        AITask.objects.filter(status=AITask.Status.RUNNING)
+        # A row set RUNNING by migration 0027 was never stamped when claimed.
+        .filter(
+            Q(started_at__lt=cutoff) | Q(started_at__isnull=True, created_at__lt=cutoff)
+        )
+        .only("pk", "owner_id", "status")
+    )
     closed = 0
     for ai_task in stale:
         if close_task(

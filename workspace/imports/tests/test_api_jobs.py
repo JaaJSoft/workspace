@@ -180,6 +180,15 @@ class JobCreationTests(JobsApiTestCase):
         self.assertEqual(refusal(other.pk), absent)
         self.assertFalse(ImportJob.objects.exists())
 
+    def test_a_broker_down_still_answers_the_pending_job(self):
+        """The job is stored before it is queued: a broker outage leaves it
+        pending for the recovery sweep instead of failing the request."""
+        self.enqueue.side_effect = ConnectionError("broker down")
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self._create()
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertEqual(ImportJob.objects.get().status, ImportJob.Status.PENDING)
+
     def test_end_to_end_through_the_api_in_eager_mode(self):
         # Nested patch of the same target overrides setUp's mock for this block.
         with patch(

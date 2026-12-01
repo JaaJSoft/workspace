@@ -111,6 +111,17 @@ class CreateLinkTests(ProjectTestMixin, TestCase):
             ).exists()
         )
 
+    def test_deleting_a_link_already_gone_records_nothing(self):
+        """Two concurrent deletes of one link: the second finds it gone and
+        leaves no second pair of UNLINKED events."""
+        link = create_link(self.task_a, self.task_b, "duplicates", actor=self.admin)
+        read_by_the_other_request = TaskLink.objects.get(pk=link.pk)
+        delete_link(link, actor=self.admin)
+        delete_link(read_by_the_other_request, actor=self.admin)
+        self.assertEqual(
+            TaskEvent.objects.filter(type=TaskEvent.Type.UNLINKED).count(), 2
+        )
+
     def test_task_deletion_cascades_links_but_keeps_events(self):
         create_link(self.task_a, self.task_b, "blocks", actor=self.admin)
         reference = self.task_b.reference

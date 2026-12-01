@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
+from django.db import DatabaseError, connection, transaction
 from django.test import TestCase
 from django.utils import timezone
 
@@ -40,6 +41,22 @@ class RecordEventTests(TestCase):
         self.assertEqual(stored.actor, self.user)
         self.assertEqual(stored.action, "renamed")
         self.assertEqual(stored.metadata, {"old": "a", "new": "b"})
+
+    def test_a_failed_insert_leaves_the_callers_transaction_usable(self):
+        """A failed event must not break the action that records it: the
+        savepoint ``FileEvent.save`` opens keeps the caller's transaction
+        running queries afterwards."""
+
+        def refuse_event_inserts(execute, sql, params, many, context):
+            if sql.startswith("INSERT") and FileEvent._meta.db_table in sql:
+                raise DatabaseError("disk I/O error")
+            return execute(sql, params, many, context)
+
+        with transaction.atomic():
+            with connection.execute_wrapper(refuse_event_inserts):
+                event = record_event(self.file, self.user, FileEvent.Action.RENAMED)
+            self.assertIsNone(event)
+            self.assertTrue(File.objects.filter(pk=self.file.pk).exists())
 
     def test_record_event_with_no_metadata_defaults_to_empty_dict(self):
         event = record_event(self.file, self.user, FileEvent.Action.CREATED)

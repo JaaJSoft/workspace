@@ -6,6 +6,7 @@ organiser. Both the REST view and the AI tool go through here so the mail
 and the notification always follow the status write.
 """
 
+from django.db import transaction
 from django.utils import translation
 from django.utils.translation import gettext as _
 
@@ -41,6 +42,7 @@ def withdraw_response(event_id, user):
     return membership
 
 
+@transaction.atomic
 def respond_to_invitation(event_id, user, status):
     """Record *user*'s answer to the invitation and fan out the consequences.
 
@@ -57,11 +59,6 @@ def respond_to_invitation(event_id, user, status):
     membership.save(update_fields=["status"])
     event = Event.objects.select_related("owner", "calendar").get(pk=event_id)
 
-    if event.external_organizer and event.source_message_id:
-        from workspace.calendar.tasks import send_ics_reply
-
-        send_ics_reply.delay(str(event.pk), user.id, membership.status)
-
     if event.owner_id != user.id:
         with translation.override(get_user_language(event.owner)):
             notify(
@@ -73,4 +70,16 @@ def respond_to_invitation(event_id, user, status):
                 actor=user,
                 source=event,
             )
+
+    if event.external_organizer and event.source_message_id:
+        from workspace.calendar.tasks import send_ics_reply
+
+        answer = membership.status
+        # Queued once the answer is committed, and last, so a broker outage
+        # costs no other callback. Not robust: nothing else would send the
+        # reply, so the failure must reach the client, whose retry sends it
+        # again - a repeated REPLY only restates the answer.
+        transaction.on_commit(
+            lambda: send_ics_reply.delay(str(event.pk), user.id, answer)
+        )
     return membership, event

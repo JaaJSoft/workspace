@@ -984,15 +984,19 @@ window.calendarEventsMixin = function calendarEventsMixin() {
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
           body: JSON.stringify({ status: newStatus }),
         });
-        if (resp.ok) {
-          this.myInviteStatus = newStatus;
-          const currentUserId = String(document.body.dataset.userId);
-          const member = this.eventMembers.find(m => String(m.user?.id) === currentUserId);
-          if (member) member.status = newStatus;
-          this.calendar.refetchEvents();
-          this.refetchAgenda();
-        }
-      } catch (e) {}
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        this.myInviteStatus = newStatus;
+        const currentUserId = String(document.body.dataset.userId);
+        const member = this.eventMembers.find(m => String(m.user?.id) === currentUserId);
+        if (member) member.status = newStatus;
+        this.calendar.refetchEvents();
+        this.refetchAgenda();
+      } catch (e) {
+        // The answer may be recorded already, but a reply owed to an outside
+        // organiser only leaves on a request that succeeds: say so, so the
+        // invitee answers again.
+        window.AppAlert?.error(gettext('Could not send your answer. Please try again.'));
+      }
     },
 
     // --- Members (event invitees) ---

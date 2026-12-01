@@ -110,7 +110,9 @@ def create_job(owner, connection, kinds, options=None):
         raise JobAlreadyRunning(
             _("An import is already running for this connection.")
         ) from exc
-    transaction.on_commit(lambda: _enqueue(job))
+    # A broker outage leaves the job pending for recover_stale_jobs: the
+    # request that stored it must not fail on it.
+    transaction.on_commit(lambda: _enqueue(job), robust=True)
     return job
 
 

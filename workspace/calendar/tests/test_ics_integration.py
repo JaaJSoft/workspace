@@ -109,7 +109,8 @@ class EndToEndICSTest(APITestCase):
         self.client.force_authenticate(self.user)
         with patch("workspace.calendar.tasks.send_ics_reply.delay") as mock_reply:
             url = f"/api/v1/events/{event.pk}/response"
-            resp = self.client.put(url, {"status": "accepted"}, format="json")
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.client.put(url, {"status": "accepted"}, format="json")
             self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
 
             # Verify REPLY would be sent

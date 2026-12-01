@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.utils import timezone
@@ -148,6 +150,29 @@ class ConversationPinReorderTests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(list(resp.data), ["uuids"])
         self.assertEqual(self._positions(), (0, 1))
+
+    def test_a_pin_taken_off_while_reordering_is_refused_and_moves_nothing(self):
+        """Another tab unpins a conversation after the list was checked: the
+        order asked for cannot be given, so nothing moves."""
+        from workspace.chat.services import pins
+
+        real_reorder = pins.reorder_pinned_conversations
+
+        def reorder(user, conversations):
+            PinnedConversation.objects.filter(pk=self.pin1.pk).delete()
+            return real_reorder(user, conversations)
+
+        self.client.force_authenticate(self.user)
+        with patch.object(pins, "reorder_pinned_conversations", reorder):
+            resp = self.client.post(
+                self.URL,
+                data={"uuids": [str(self.conv2.uuid), str(self.conv1.uuid)]},
+                format="json",
+            )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["uuids"])
+        self.pin2.refresh_from_db()
+        self.assertEqual(self.pin2.position, 1)
 
     def test_a_conversation_that_is_not_pinned_answers_like_an_unknown_one(self):
         """Whether it is one of the caller's, someone else's or none at all."""

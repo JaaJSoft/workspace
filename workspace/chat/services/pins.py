@@ -47,14 +47,20 @@ def pinned_conversations(user):
 
 
 def reorder_pinned_conversations(user, conversations):
-    """Give *user*'s pins the order of *conversations*, the whole list of them."""
+    """Give *user*'s pins the order of *conversations*, the whole list of them.
+
+    A conversation unpinned since the list was read is skipped: the caller
+    refuses the order once this returns.
+    """
     pins = {
         pin.conversation_id: pin
         for pin in PinnedConversation.objects.filter(owner=user)
     }
     moved = []
     for position, conversation in enumerate(conversations):
-        pin = pins[conversation.pk]
+        pin = pins.get(conversation.pk)
+        if pin is None:
+            continue
         pin.position = position
         moved.append(pin)
     PinnedConversation.objects.bulk_update(moved, ["position"])

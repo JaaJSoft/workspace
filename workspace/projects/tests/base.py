@@ -1,3 +1,5 @@
+from unittest import mock
+
 from django.contrib.auth import get_user_model
 
 from workspace.projects.models import ProjectMember
@@ -25,3 +27,15 @@ class ProjectTestMixin:
         self.admin_membership = ProjectMember.objects.get(
             project=self.project, user=self.admin
         )
+
+
+def written_meanwhile(serializer_class, write):
+    """Patch *serializer_class* so *write* lands once the view has loaded the
+    row - what another writer committing during the request looks like."""
+    real_is_valid = serializer_class.is_valid
+
+    def is_valid(serializer, *args, **kwargs):
+        write()
+        return real_is_valid(serializer, *args, **kwargs)
+
+    return mock.patch.object(serializer_class, "is_valid", is_valid)

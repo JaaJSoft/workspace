@@ -26,9 +26,16 @@ def notify_conversation_members(conversation, exclude_user=None, *, dirty=True):
     """Wake the chat stream of every active member of a conversation.
 
     ``dirty`` as in ``notify_sse``: False when nothing changed in the database.
+    Sent once the write commits: a stream woken earlier polls the rows as
+    they were and misses the change until its next wake-up.
     """
-    for uid in _active_member_ids(conversation, exclude_user):
-        notify_sse(SSE_SLUG, uid, dirty=dirty)
+
+    def wake():
+        for uid in _active_member_ids(conversation, exclude_user):
+            notify_sse(SSE_SLUG, uid, dirty=dirty)
+
+    # A failed wake-up must not turn a write that committed into an error.
+    transaction.on_commit(wake, robust=True)
 
 
 def push_conversation_event(conversation, payload, exclude_user=None):

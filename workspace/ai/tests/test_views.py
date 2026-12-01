@@ -555,6 +555,40 @@ class MemoryAPITests(APITestCase):
 
         self.assertEqual(self._rename(memory, "name").status_code, 200)
 
+    def _written_meanwhile(self, write):
+        from workspace.ai.serializers import UserMemorySerializer
+
+        real_is_valid = UserMemorySerializer.is_valid
+
+        def is_valid(serializer, *args, **kwargs):
+            valid = real_is_valid(serializer, *args, **kwargs)
+            write()
+            return valid
+
+        return patch.object(UserMemorySerializer, "is_valid", is_valid)
+
+    def test_a_key_the_assistant_takes_while_renaming_is_refused(self):
+        """The assistant saves a memory under that key after the check: the
+        rename is refused like a key already taken, not a 500."""
+        memory = self._memory("lang")
+        with self._written_meanwhile(lambda: self._memory("name")):
+            resp = self._rename(memory, "name")
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("key", resp.json())
+        memory.refresh_from_db()
+        self.assertEqual(memory.key, "lang")
+
+    def test_a_memory_forgotten_while_correcting_answers_like_an_absent_one(self):
+        memory = self._memory("lang")
+        with self._written_meanwhile(
+            lambda: UserMemory.objects.filter(pk=memory.pk).delete()
+        ):
+            forgotten = self._rename(memory, "language")
+        absent = self._rename(memory, "language")
+        self.assertEqual(forgotten.status_code, 404)
+        self.assertEqual(forgotten.content, absent.content)
+        self.assertFalse(UserMemory.objects.filter(pk=memory.pk).exists())
+
 
 @override_settings(AI_API_KEY="test-key")
 class ClassifyTaskTests(MailFixtureMixin, APITestCase):

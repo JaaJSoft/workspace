@@ -346,6 +346,55 @@ class TaskDetailTests(TaskApiMixin, APITestCase):
         self.task.refresh_from_db()
         self.assertEqual(self.task.title, "renamed")
 
+    def test_a_patch_that_fails_halfway_writes_nothing(self):
+        """The fields and the move are one change: a move that fails, on a
+        column deleted meanwhile, leaves the title the task had."""
+        self.client.force_authenticate(self.member)
+        self.client.raise_request_exception = False
+        with mock.patch(
+            "workspace.projects.views.tasks.change_task_status",
+            side_effect=TaskStatus.DoesNotExist,
+        ):
+            response = self.client.patch(
+                self.detail_url,
+                {"title": "renamed", "status": str(self.done.uuid)},
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.title, "t")
+
+    def test_a_patch_moving_the_task_locks_the_column_before_the_task(self):
+        """Every writer takes a column's lock before a task's (a reorder
+        does): the other order deadlocks with it on PostgreSQL."""
+        from django.db import connection
+        from django.db.models import QuerySet
+
+        steps = []
+        real_select_for_update = QuerySet.select_for_update
+
+        def select_for_update(queryset, *args, **kwargs):
+            steps.append(f"lock {queryset.model.__name__}")
+            return real_select_for_update(queryset, *args, **kwargs)
+
+        def record_task_updates(execute, sql, params, many, context):
+            if sql.startswith(f'UPDATE "{Task._meta.db_table}"'):
+                steps.append("update Task")
+            return execute(sql, params, many, context)
+
+        self.client.force_authenticate(self.member)
+        with (
+            mock.patch.object(QuerySet, "select_for_update", select_for_update),
+            connection.execute_wrapper(record_task_updates),
+        ):
+            response = self.client.patch(
+                self.detail_url,
+                {"title": "renamed", "status": str(self.done.uuid)},
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertLess(steps.index("lock TaskStatus"), steps.index("update Task"))
+
     def test_patching_status_to_done_sets_completed_at(self):
         self.client.force_authenticate(self.member)
         response = self.client.patch(

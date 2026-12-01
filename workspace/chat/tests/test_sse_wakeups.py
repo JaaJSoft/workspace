@@ -76,7 +76,8 @@ class ChatWakeUpTests(TestCase):
     def test_a_typing_ping_reaches_the_other_member_without_the_chat_queries(self):
         client = APIClient()
         client.force_authenticate(self.alice)
-        client.post(reverse("chat-typing", args=[self.conv.pk]))
+        with self.captureOnCommitCallbacks(execute=True):
+            client.post(reverse("chat-typing", args=[self.conv.pk]))
 
         with self.assertNumQueries(0):
             stream = self._bobs_stream()

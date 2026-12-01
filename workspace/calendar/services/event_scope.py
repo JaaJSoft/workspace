@@ -282,6 +282,7 @@ def _require_original_start(original_start, scope):
         raise EventScopeError(f"original_start is required for scope={scope}.")
 
 
+@transaction.atomic
 def update_event(event, data, user, *, scope, original_start=None):
     """Apply *data* to *event* under *scope*, and return the row that was written.
 

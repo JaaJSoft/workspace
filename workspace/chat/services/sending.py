@@ -10,9 +10,10 @@ from django.utils.translation import gettext as _
 
 from workspace.common.logging import scrub
 
-from ..models import MessageAttachment
+from ..models import MessageAttachment, attachment_blob_name
 from . import bot_replies
 from .conversations import is_bot_conversation
+from .deletion import delete_attachment_blob
 from .mentions import build_mention_map
 from .posting import post_message
 from .rendering import render_message_body
@@ -59,6 +60,59 @@ def _check_shape(body, uploads, picked_files, duration):
         )
 
 
+def _store_attachments(conversation, uploads, detections, viewers, duration, picked):
+    """The attachments of a message not posted yet, their bytes already stored.
+
+    Stored before the rows' transaction opens: on SQLite it holds the write
+    lock of the whole database, and on object storage each blob is a network
+    round trip. The caller drops the blobs if the rows never land.
+    """
+    field = MessageAttachment._meta.get_field("file")
+    attachments = []
+
+    def store(attachment, content, filename):
+        attachments.append(attachment)
+        name = attachment_blob_name(conversation.pk, attachment.uuid, filename)
+        attachment.file = field.storage.save(
+            field.storage.generate_filename(name), content, max_length=field.max_length
+        )
+
+    try:
+        for upload, detection, viewer in zip(uploads, detections, viewers, strict=True):
+            attachment = MessageAttachment(
+                original_name=upload.name,
+                mime_type=detection.mime_type,
+                type=detection.label,
+                category=detection.group or "unknown",
+                viewer=viewer,
+                size=upload.size,
+                duration_seconds=duration,
+            )
+            store(attachment, upload, upload.name)
+        for picked_file in picked:
+            attachment = MessageAttachment(
+                original_name=picked_file.name,
+                mime_type=picked_file.mime_type or "application/octet-stream",
+                type=picked_file.type or "unknown",
+                category=picked_file.category or "unknown",
+                viewer=picked_file.viewer,
+                size=picked_file.size or 0,
+            )
+            with picked_file.content.open("rb") as source:
+                content = DjangoFile(source, name=picked_file.name)
+                store(attachment, content, picked_file.name)
+    except BaseException:
+        _discard_blobs(attachments)
+        raise
+    return attachments
+
+
+def _discard_blobs(attachments):
+    for attachment in attachments:
+        if attachment.file:
+            delete_attachment_blob(attachment.file.name)
+
+
 def send_message(
     conversation,
     author,
@@ -102,7 +156,16 @@ def send_message(
         render_message_body(body, mention_map=mention_map or None) if body else ""
     )
 
-    attachments = []
+    try:
+        attachments = _store_attachments(
+            conversation, uploads, detections, viewers, duration, picked_files
+        )
+    except (FileNotFoundError, OSError) as exc:
+        logger.warning("Workspace file content unavailable: %s", scrub(str(exc)))
+        raise MessageRefused(
+            "files", _("One or more workspace file contents are unavailable.")
+        ) from None
+
     try:
         with transaction.atomic():
             message = post_message(
@@ -115,41 +178,12 @@ def send_message(
                 mentioned_user_ids={uid for uid in mention_map.values() if uid},
                 mention_everyone=has_everyone,
             )
-            for upload, detection, viewer in zip(
-                uploads, detections, viewers, strict=True
-            ):
-                attachments.append(
-                    MessageAttachment.objects.create(
-                        message=message,
-                        file=upload,
-                        original_name=upload.name,
-                        mime_type=detection.mime_type,
-                        type=detection.label,
-                        category=detection.group or "unknown",
-                        viewer=viewer,
-                        size=upload.size,
-                        duration_seconds=duration,
-                    )
-                )
-            for picked in picked_files:
-                attachment = MessageAttachment(
-                    message=message,
-                    original_name=picked.name,
-                    mime_type=picked.mime_type or "application/octet-stream",
-                    type=picked.type or "unknown",
-                    category=picked.category or "unknown",
-                    viewer=picked.viewer,
-                    size=picked.size or 0,
-                )
-                with picked.content.open("rb") as source:
-                    attachment.file = DjangoFile(source, name=picked.name)
-                    attachment.save()
-                attachments.append(attachment)
-    except (FileNotFoundError, OSError) as exc:
-        logger.warning("Workspace file content unavailable: %s", scrub(str(exc)))
-        raise MessageRefused(
-            "files", _("One or more workspace file contents are unavailable.")
-        ) from None
+            for attachment in attachments:
+                attachment.message = message
+                attachment.save()
+    except BaseException:
+        _discard_blobs(attachments)
+        raise
 
     if any(a.is_image for a in attachments) and is_bot_conversation(conversation.pk):
         from workspace.ai.tasks.captions import enqueue_caption_if_image

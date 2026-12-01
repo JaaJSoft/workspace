@@ -321,11 +321,17 @@ class PinnedConversation(models.Model):
         return f"{self.owner} pinned {self.conversation}"
 
 
-def attachment_upload_path(instance, filename):
+def attachment_blob_name(conversation_id, attachment_uuid, filename):
     import os
 
     ext = os.path.splitext(filename)[1]
-    return f"chat/{instance.message.conversation_id}/{instance.uuid}{ext}"
+    return f"chat/{conversation_id}/{attachment_uuid}{ext}"
+
+
+def attachment_upload_path(instance, filename):
+    return attachment_blob_name(
+        instance.message.conversation_id, instance.uuid, filename
+    )
 
 
 class MessageAttachment(models.Model):

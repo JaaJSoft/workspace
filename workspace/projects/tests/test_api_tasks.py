@@ -8,6 +8,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from workspace.common.search import fts5_available
 from workspace.projects.models import Task, TaskEvent, TaskStatus
 from workspace.projects.services.projects import create_project
 from workspace.projects.services.statuses import create_status
@@ -274,6 +275,45 @@ class TaskListOrderingTests(TaskApiMixin, APITestCase):
         )
         self.assertEqual([t["title"] for t in response.data], ["urgent", "medium"])
         self.assertEqual(response.headers["X-Has-More"], "true")
+
+
+class TaskSearchOrderTests(TaskApiMixin, APITestCase):
+    def setUp(self):
+        super().setUp()
+        if not fts5_available():
+            self.skipTest("FTS unavailable")
+        self.named = create_task(self.project, self.admin, title="Kickoff")
+        self.close = create_task(self.project, self.admin, title="release 1 release 1")
+        self.loose = create_task(
+            self.project,
+            self.admin,
+            title="release 1 notes, a long title where the number is one word of many",
+        )
+        # The closer match is the older one: sorted by date it would come last.
+        Task.objects.filter(pk=self.close.pk).update(
+            created_at=datetime(2026, 1, 1, tzinfo=UTC)
+        )
+        Task.objects.filter(pk=self.loose.pk).update(
+            created_at=datetime(2026, 2, 1, tzinfo=UTC)
+        )
+        self.client.force_authenticate(self.member)
+
+    def test_a_reference_comes_first_then_the_text_matches_by_relevance(self):
+        for url in (self.tasks_url, "/api/v1/projects/tasks"):
+            with self.subTest(url=url):
+                response = self.client.get(url, {"q": "1"})
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertEqual(
+                    [t["uuid"] for t in response.data],
+                    [str(self.named.uuid), str(self.close.uuid), str(self.loose.uuid)],
+                )
+
+    def test_a_text_query_orders_by_relevance(self):
+        response = self.client.get(self.tasks_url, {"q": "release"})
+        self.assertEqual(
+            [t["uuid"] for t in response.data],
+            [str(self.close.uuid), str(self.loose.uuid)],
+        )
 
 
 class TaskListPaginationTests(TaskApiMixin, APITestCase):

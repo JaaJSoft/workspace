@@ -118,7 +118,7 @@ def _prep_key(key_field, item):
         return _INCORRECT_TYPE
     try:
         return key_field.get_prep_value(item)
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         return _INCORRECT_TYPE
 
 

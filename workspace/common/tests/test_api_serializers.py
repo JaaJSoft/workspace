@@ -242,6 +242,8 @@ class ToManyRelationTests(TestCase):
             [{"id": first}],
             [[first]],
             [2**70],
+            [True, float("inf")],
+            ["abc", float("inf")],
             "not a list",
             5,
             {"id": first},
@@ -252,6 +254,13 @@ class ToManyRelationTests(TestCase):
                     self._answers(_GroupSerializer, permissions),
                     self._answers(_PerIdGroupSerializer, permissions),
                 )
+
+    def test_a_float_no_integer_holds_is_refused_as_a_wrong_type(self):
+        # JSON's 1e309 parses to infinity; a lookup per identifier crashes on it.
+        self.assertEqual(
+            self._answers(_GroupSerializer, [float("inf")]),
+            {"permissions": ["Incorrect type. Expected pk value, received float."]},
+        )
 
     def test_an_empty_list_is_refused_where_the_field_says_so(self):
         for permissions in ([], [self.outside.pk], [987654]):

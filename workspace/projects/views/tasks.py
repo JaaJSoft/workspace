@@ -40,6 +40,7 @@ from ..services.tasks import (
     create_task,
     delete_task,
     has_field_updates,
+    lock_column,
     move_tasks,
     reorder_tasks,
     settle_moved_due_dates,
@@ -161,6 +162,9 @@ class TaskDetailView(TaskContextMixin, RetrieveUpdateDestroyAPIView):
         # The status is not the serializer's to write: it moves together with
         # the position and completed_at, in change_task_status's locked write.
         new_status = serializer.validated_data.pop("status", None)
+        if new_status is not None:
+            # The save below holds the task's row lock until the commit.
+            lock_column(new_status)
         task = serializer.save()
         # Recorded before the status move: a task entering a board column
         # joins the running sprint there, and change_task_status records that

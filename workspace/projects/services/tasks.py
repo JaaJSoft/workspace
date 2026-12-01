@@ -115,6 +115,16 @@ def next_position(project, status):
     return 0 if last is None else last + 1
 
 
+def lock_column(status):
+    """Lock *status*'s row for the rest of the transaction.
+
+    Every writer takes a column's lock before any task row's, keeping the
+    lock order deadlock-free: a transaction that writes a task and then
+    moves it takes this first.
+    """
+    TaskStatus.objects.select_for_update().get(pk=status.pk)
+
+
 def _locked_tail_position(project, status):
     """next_position with the *status* row locked for the transaction.
 
@@ -122,10 +132,9 @@ def _locked_tail_position(project, status):
     appending to the same column would otherwise read the same
     Max(position) and write duplicate positions. Locking the status row
     first serializes every append path on the column. Must be called
-    inside a transaction, before any task-row locks (all writers take
-    the status lock first, keeping the lock order deadlock-free).
+    inside a transaction, before any task-row locks (see ``lock_column``).
     """
-    TaskStatus.objects.select_for_update().get(pk=status.pk)
+    lock_column(status)
     return next_position(project, status)
 
 

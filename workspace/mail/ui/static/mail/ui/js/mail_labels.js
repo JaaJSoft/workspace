@@ -142,55 +142,52 @@ window.mailLabelsMixin = function mailLabelsMixin() {
       }
     },
 
+    // Puts `label` on the messages `ids` names, or takes it off, showing the
+    // change at once. The batch answers the messages it changed: one of
+    // another account than the label's is skipped, and one that no longer
+    // exists refuses the lot. Every row it does not list shows what it
+    // showed before.
+    async _labelMessages(label, ids, adding) {
+      const prevUnreadCount = label.unread_count || 0;
+      const shown = [];
+      for (const msgId of ids) {
+        const msg = this.messages.find(m => m.uuid === msgId);
+        if (!msg) continue;
+        const holds = (msg.labels || []).some(l => l.uuid === label.uuid);
+        if (holds === adding) continue;
+        shown.push({ msg, prevLabels: msg.labels });
+        msg.labels = adding
+          ? [...(msg.labels || []), { uuid: label.uuid, name: label.name, color: label.color, icon: label.icon }]
+          : msg.labels.filter(l => l.uuid !== label.uuid);
+        if (!msg.is_read) label.unread_count = Math.max(0, (label.unread_count || 0) + (adding ? 1 : -1));
+      }
+
+      let changed = new Set();
+      try {
+        const rows = await this._batchMessages(
+          { action: adding ? 'add_label' : 'remove_label', data: { label: label.uuid } },
+          ids,
+        );
+        changed = new Set(Array.from(rows, row => row.uuid));
+      } catch (e) {
+        window.AppAlert.error(e.reason || gettext('The action could not be applied.'));
+      }
+
+      let unreadChanged = 0;
+      for (const { msg, prevLabels } of shown) {
+        if (!changed.has(msg.uuid)) msg.labels = prevLabels;
+        else if (!msg.is_read) unreadChanged += 1;
+      }
+      label.unread_count = Math.max(0, prevUnreadCount + (adding ? unreadChanged : -unreadChanged));
+      // The server's count also covers the messages the list does not hold.
+      await this.fetchLabels(label.account.uuid);
+    },
+
     // ----- Toggle label on a message (context menu) -----
     async toggleMsgLabel(label) {
       const ids = this._getMsgCtxTargetIds();
       if (!ids.length) return;
-      const hasLabel = this._msgCtxHasLabel(label.uuid);
-      const adding = !hasLabel;
-
-      // Snapshot for rollback on failure (shallow-copy each labels array
-      // so the live mutation below cannot poison the snapshot).
-      const snapshots = [];
-      for (const msgId of ids) {
-        const msg = this.messages.find(m => m.uuid === msgId);
-        if (!msg) continue;
-        snapshots.push({ msg, prevLabels: msg.labels ? [...msg.labels] : msg.labels });
-      }
-      const prevUnreadCount = label.unread_count;
-
-      // Optimistic UI update
-      for (const { msg } of snapshots) {
-        if (!msg.labels) msg.labels = [];
-        if (adding) {
-          if (!msg.labels.some(l => l.uuid === label.uuid)) {
-            msg.labels.push({ uuid: label.uuid, name: label.name, color: label.color, icon: label.icon });
-            if (!msg.is_read) label.unread_count = (label.unread_count || 0) + 1;
-          }
-        } else {
-          msg.labels = msg.labels.filter(l => l.uuid !== label.uuid);
-          if (!msg.is_read) label.unread_count = Math.max(0, (label.unread_count || 0) - 1);
-        }
-      }
-
-      try {
-        const res = await this._fetch('/api/v1/mail/messages/batch', {
-          method: 'POST',
-          body: {
-            action: adding ? 'add_label' : 'remove_label',
-            uuids: ids,
-            data: { label: label.uuid },
-          },
-        });
-        if (!res.ok) throw new Error('Toggle label failed');
-      } catch (e) {
-        // Rollback the optimistic mutation so the UI doesn't lie.
-        for (const { msg, prevLabels } of snapshots) {
-          msg.labels = prevLabels;
-        }
-        label.unread_count = prevUnreadCount;
-        console.warn('Toggle label failed:', e);
-      }
+      await this._labelMessages(label, ids, !this._msgCtxHasLabel(label.uuid));
     },
 
     // ----- Drag & drop (labels) -----
@@ -207,27 +204,13 @@ window.mailLabelsMixin = function mailLabelsMixin() {
 
     async onLabelDrop(event, label) {
       this.dragOverLabel = null;
+      let ids = null;
       try {
-        const raw = event.dataTransfer.getData('text/plain');
-        const ids = JSON.parse(raw);
-        if (!Array.isArray(ids) || !ids.length) return;
-        // Optimistic UI update
-        for (const msgId of ids) {
-          const msg = this.messages.find(m => m.uuid === msgId);
-          if (!msg) continue;
-          if (!msg.labels) msg.labels = [];
-          if (!msg.labels.some(l => l.uuid === label.uuid)) {
-            msg.labels.push({ uuid: label.uuid, name: label.name, color: label.color, icon: label.icon });
-            if (!msg.is_read) label.unread_count = (label.unread_count || 0) + 1;
-          }
-        }
-        await this._fetch('/api/v1/mail/messages/batch', {
-          method: 'POST',
-          body: { action: 'add_label', uuids: ids, data: { label: label.uuid } },
-        });
+        ids = JSON.parse(event.dataTransfer.getData('text/plain'));
       } catch (e) {
-        console.warn('Label drop failed:', e);
+        // Something other than messages was dropped.
       }
+      if (Array.isArray(ids) && ids.length) await this._labelMessages(label, ids, true);
       this._draggingMsgIds = null;
     },
   };

@@ -35,13 +35,18 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     // One change on several messages. Answers those that changed: a message
     // its server refused, or one that had nowhere to go, is left out. Throws
     // when the request is refused as a whole, as it is when one of the
-    // messages no longer exists.
+    // messages no longer exists, with the server's reason in `reason`.
     async _batchMessages(request, uuids) {
       const res = await this._fetch('/api/v1/mail/messages/batch', {
         method: 'POST',
         body: { ...request, uuids },
       });
-      if (!res.ok) throw new Error('Batch refused');
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        const error = new Error('Batch refused');
+        error.reason = (data && data.detail) || mailFirstFieldError(data);
+        throw error;
+      }
       return res.json();
     },
 

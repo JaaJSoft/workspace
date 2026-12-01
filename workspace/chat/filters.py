@@ -1,7 +1,7 @@
 """The filters of the module's lists."""
 
 from django import forms
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django_filters import rest_framework as filters
 
 from workspace.common.datetimes import local_date_range
@@ -13,7 +13,7 @@ from workspace.common.filters import (
 )
 from workspace.users.services.settings import get_user_timezone
 
-from .models import Conversation, Message, MessageAttachment
+from .models import Conversation, Message, MessageAttachment, PinnedMessage
 from .services.conversations import members_named
 from .services.message_search import fts_messages
 
@@ -112,7 +112,7 @@ class MessageFilter(filters.FilterSet):
         ),
     )
     pinned = BooleanFilter(
-        field_name="pinned_in", lookup_expr="isnull", exclude=True, distinct=True
+        method="by_pin", help_text="Whether the message is pinned in its conversation."
     )
     deleted = BooleanFilter(
         field_name="deleted_at",
@@ -154,6 +154,15 @@ class MessageFilter(filters.FilterSet):
             return queryset
         found = fts_messages(queryset.filter(deleted_at__isnull=True), value)
         return found.order_by("-search_rank", "-created_at", "-uuid")
+
+    def by_pin(self, queryset, name, value):
+        if not value:
+            return queryset.filter(
+                ~Exists(PinnedMessage.objects.filter(message=OuterRef("pk")))
+            )
+        # Always true of a pin, and what lets the database start from the
+        # conversation's pins rather than walk every one of its messages.
+        return queryset.filter(pinned_in__conversation=F("conversation"))
 
     def by_attachment_type(self, queryset, name, values):
         held = MessageAttachment.objects.filter(_of_types(values))

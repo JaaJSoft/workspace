@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 
 // What the page embeds with |json_script, as the imports view builds it.
 const PAGE_DATA = {
@@ -21,7 +21,12 @@ const PAGE_DATA = {
 };
 
 function app(fetchStub, extraGlobals = {}) {
-  const ctx = loadScript('workspace/imports/ui/static/imports/ui/js/imports.js', {
+  // base.html loads the reader of refused requests on every page.
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/imports/ui/static/imports/ui/js/imports.js',
+  ], {
     document: {
       getElementById: (id) => (id in PAGE_DATA ? { textContent: JSON.stringify(PAGE_DATA[id]) } : null),
       addEventListener: () => {},
@@ -563,4 +568,54 @@ test('a dialog closed while starting can be submitted again once reopened', asyn
     'DELETE /api/v1/imports/login-flows/f1',
     'POST /api/v1/imports/login-flows',
   ]);
+});
+
+test('the connection form names each field the server refused', async () => {
+  const { component } = signInApp([[400, { base_url: ['Enter a valid URL.'], username: ['This field may not be blank.'] }]]);
+  component.connForm.provider = 'webdav';
+  component.onProviderChange();
+
+  await component.saveConnection();
+
+  assert.equal(component.connError, 'base_url: Enter a valid URL. · username: This field may not be blank.');
+});
+
+test('an import the server refuses says what was wrong, without the field path', async () => {
+  // The destination folder was deleted while the wizard was open.
+  const refusal = { options: { files: { destination: ['Destination folder not found.'] } } };
+  const { component } = app(() => Promise.resolve({ ok: false, status: 400, json: async () => refusal }));
+  component.launchBody = () => ({});
+
+  await component.launch();
+
+  assert.equal(component.wizard.error, 'Destination folder not found.');
+  assert.equal(component.wizard.launching, false);
+});
+
+test('a remote folder the server refuses to list says why', async () => {
+  const refusal = { path: ["The path must not contain '.' or '..' segments."] };
+  const { component } = app(() => Promise.resolve({ ok: false, status: 400, json: async () => refusal }));
+  component.wizard.connection = { uuid: 'c1' };
+
+  await component.loadBrowse('/Photos/../Private');
+
+  assert.equal(component.browse.error, "The path must not contain '.' or '..' segments.");
+});
+
+test('a connection that cannot be removed says why', async () => {
+  const alerts = [];
+  const { component } = app(
+    () => Promise.resolve({ ok: false, status: 409, json: async () => ({ detail: 'An import is still running.' }) }),
+    {
+      AppDialog: { confirm: async () => true },
+      AppAlert: { error: (message) => alerts.push(message) },
+    },
+  );
+  const conn = { uuid: 'c1', name: 'Cloud' };
+  component.connections = [conn];
+
+  await component.deleteConnection(conn);
+
+  assert.deepStrictEqual(alerts, ['An import is still running.']);
+  assert.equal(component.connections.length, 1);
 });

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models.signals import post_save
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -156,6 +156,56 @@ class TaskAttachmentApiTests(ProjectTestMixin, APITestCase):
                 [],
             )
 
+        self.assertEqual(TaskAttachment.objects.count(), 0)
+        self.assertEqual(
+            list(default_storage.iter_blobs(f"projects/tasks/{self.task.uuid}")), []
+        )
+
+    def test_blobs_are_stored_outside_the_transaction(self):
+        """Every blob is stored before the rows' transaction opens: one held
+        open keeps every other writer of the instance waiting meanwhile."""
+        src = self._make_file(self.member)
+        storage = TaskAttachment._meta.get_field("file").storage
+        real_save = storage.save
+        baseline = len(connection.atomic_blocks)
+        depths = []
+
+        def save(*args, **kwargs):
+            depths.append(len(connection.atomic_blocks))
+            return real_save(*args, **kwargs)
+
+        self.client.force_authenticate(self.member)
+        with patch.object(storage, "save", side_effect=save):
+            resp = self.client.post(
+                self.url,
+                data={
+                    "file": [SimpleUploadedFile("notes.txt", b"minutes")],
+                    "files": [str(src.uuid)],
+                },
+                format="multipart",
+            )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(depths, [baseline, baseline])
+
+    def test_a_failure_after_the_first_row_landed_leaves_nothing(self):
+        """The rows are written in one transaction once every blob is stored:
+        an error recording the event takes back the rows and drops the blobs."""
+        with (
+            patch(
+                "workspace.projects.services.attachments.record_task_event",
+                side_effect=RuntimeError("database is locked"),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            create_attachments(
+                self.member,
+                self.task,
+                [
+                    SimpleUploadedFile("a.txt", b"first"),
+                    SimpleUploadedFile("b.txt", b"second"),
+                ],
+                [],
+            )
         self.assertEqual(TaskAttachment.objects.count(), 0)
         self.assertEqual(
             list(default_storage.iter_blobs(f"projects/tasks/{self.task.uuid}")), []

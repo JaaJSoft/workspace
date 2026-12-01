@@ -207,6 +207,40 @@ class BulkEditTests(BulkTestsBase):
             self.assertEqual(task.priority, "medium")
             self.assertFalse(self._events(task, TaskEvent.Type.UPDATED).exists())
 
+    def test_a_lot_refused_after_its_first_writes_leaves_nothing_behind(self):
+        """A start date moved past the due date once the view checked it: the
+        service writes and notifies for t1, then the lot is refused on t2.
+        Nothing of t1's write survives, no notification, nothing queued."""
+
+        def start_later_then_edit(project, uuids, **kwargs):
+            self.t2.start_date = datetime.date(2030, 6, 1)
+            self.t2.save(update_fields=["start_date"])
+            return bulk_update_tasks(project, uuids, **kwargs)
+
+        with (
+            mock.patch(
+                "workspace.projects.views.tasks.bulk_update_tasks",
+                start_later_then_edit,
+            ),
+            self.captureOnCommitCallbacks() as callbacks,
+        ):
+            response = self._post(
+                {
+                    "tasks": self._uuids(self.t1, self.t2),
+                    "assign": [self.admin.pk],
+                    "due_date": "2030-01-15",
+                }
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("due_date", response.data["data"])
+        self.t1.refresh_from_db()
+        self.assertIsNone(self.t1.due_date)
+        self.assertFalse(self.t1.assignees.exists())
+        self.assertFalse(self._events(self.t1, TaskEvent.Type.ASSIGNED).exists())
+        self.assertFalse(Notification.objects.filter(recipient=self.admin).exists())
+        self.assertEqual(callbacks, [])
+
     def test_a_task_of_another_project_refuses_the_whole_lot(self):
         other = create_project(self.admin, name="Other")
         foreign = create_task(other, self.admin, title="foreign")

@@ -1,5 +1,6 @@
 from django.db import transaction
 from django.db.models import Count, Q
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
@@ -98,7 +99,10 @@ class SprintDetailView(_OneSprintMixin, RetrieveUpdateDestroyAPIView):
 )
 class SprintStartView(_OneSprintMixin, GenericAPIView):
     def post(self, request, *args, **kwargs):
-        start_sprint(self.row, actor=request.user)
+        try:
+            start_sprint(self.row, actor=request.user)
+        except Sprint.DoesNotExist:
+            raise Http404 from None
         return Response(self.get_serializer(self.get_object()).data)
 
 
@@ -118,7 +122,10 @@ class SprintCompleteView(_OneSprintMixin, GenericAPIView):
             data=request.data, context=self.get_serializer_context()
         )
         body.is_valid(raise_exception=True)
-        complete_sprint(
-            self.row, move_to=body.validated_data["move_to"], actor=request.user
-        )
+        try:
+            complete_sprint(
+                self.row, move_to=body.validated_data["move_to"], actor=request.user
+            )
+        except Sprint.DoesNotExist:
+            raise Http404 from None
         return Response(self.get_serializer(self.get_object()).data)

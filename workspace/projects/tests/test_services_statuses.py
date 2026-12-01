@@ -1,5 +1,8 @@
 from datetime import UTC, datetime
+from unittest import mock
 
+from django.db import connection
+from django.db.models import QuerySet
 from django.test import TestCase
 
 from workspace.projects.models import Task, TaskEvent, TaskStatus
@@ -33,6 +36,30 @@ class CreateStatusTests(ProjectTestMixin, TestCase):
             color="#22c55e",
         )
         self.assertEqual(status.color, "#22c55e")
+
+    def test_locks_the_project_before_reading_the_last_position(self):
+        """Two concurrent creates would read the same Max(position) and share
+        a position on PostgreSQL: the project row serializes them."""
+        steps = []
+        real_select_for_update = QuerySet.select_for_update
+
+        def select_for_update(queryset, *args, **kwargs):
+            steps.append(f"lock {queryset.model.__name__}")
+            return real_select_for_update(queryset, *args, **kwargs)
+
+        def record_max(execute, sql, params, many, context):
+            if "MAX(" in sql and TaskStatus._meta.db_table in sql:
+                steps.append("read max")
+            return execute(sql, params, many, context)
+
+        with (
+            mock.patch.object(QuerySet, "select_for_update", select_for_update),
+            connection.execute_wrapper(record_max),
+        ):
+            create_status(
+                self.project, name="Review", category=TaskStatus.Category.ACTIVE
+            )
+        self.assertEqual(steps, ["lock Project", "read max"])
 
 
 class ReorderStatusesTests(ProjectTestMixin, TestCase):

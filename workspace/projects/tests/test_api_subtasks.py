@@ -38,6 +38,21 @@ class SubtaskApiTests(ProjectTestMixin, APITestCase):
         first.refresh_from_db()
         self.assertEqual((first.position, first.done), (1, True))
 
+    def test_an_item_deleted_meanwhile_answers_like_an_absent_one(self):
+        item = create_subtask(self.task, "first")
+        self.client.force_authenticate(self.member)
+        with written_meanwhile(
+            SubtaskSerializer, lambda: Subtask.objects.filter(pk=item.pk).delete()
+        ):
+            deleted = self.client.patch(
+                self._detail_url(item), {"is_done": True}, format="json"
+            )
+        absent = self.client.patch(
+            self._detail_url(item), {"is_done": True}, format="json"
+        )
+        self.assertEqual(deleted.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(deleted.content, absent.content)
+
     # ── List ──────────────────────────────────────────────
 
     def test_member_lists_subtasks_in_position_order(self):

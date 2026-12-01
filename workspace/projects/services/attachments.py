@@ -33,52 +33,52 @@ def create_attachments(user, task, uploads, workspace_files):
     file's content is unavailable; callers map that to a 4xx. One
     activity event covers the whole batch.
 
-    All or nothing: a failure takes back the rows already written, and the
-    blobs with them. Storage does not roll back, so they are dropped by hand
-    once the rows are gone.
+    Every blob is stored before the transaction writing the rows opens: a
+    transaction holds the SQLite write lock from its first statement, and
+    each blob can be 50 MB or a network round trip. All or nothing: a
+    failure drops the blobs already stored, since storage does not roll back.
     """
-    # Every attachment a save was attempted for: the bytes are stored before
-    # the row is written, so one whose save failed may already hold a blob.
     attempted = []
     try:
+        for f in uploads:
+            detection = detect_from_stream(f, f.name)
+            attachment = TaskAttachment(
+                task=task,
+                original_name=f.name,
+                mime_type=detection.mime_type,
+                type=detection.label,
+                category=detection.group or "unknown",
+                viewer=pin_viewer_for_upload(detection.label, f.content_type),
+                size=f.size,
+                added_by=user,
+            )
+            attempted.append(attachment)
+            attachment.file.save(f.name, f, save=False)
+        for ws_file in workspace_files:
+            attachment = TaskAttachment(
+                task=task,
+                original_name=ws_file.name,
+                mime_type=ws_file.mime_type or "application/octet-stream",
+                type=ws_file.type or "unknown",
+                category=ws_file.category or "unknown",
+                viewer=ws_file.viewer,
+                size=ws_file.size or 0,
+                added_by=user,
+            )
+            attempted.append(attachment)
+            with ws_file.content.open("rb") as fh:
+                attachment.file.save(
+                    ws_file.name, DjangoFile(fh, name=ws_file.name), save=False
+                )
         with transaction.atomic():
-            for f in uploads:
-                detection = detect_from_stream(f, f.name)
-                attachment = TaskAttachment(
-                    task=task,
-                    file=f,
-                    original_name=f.name,
-                    mime_type=detection.mime_type,
-                    type=detection.label,
-                    category=detection.group or "unknown",
-                    viewer=pin_viewer_for_upload(detection.label, f.content_type),
-                    size=f.size,
-                    added_by=user,
-                )
-                attempted.append(attachment)
+            for attachment in attempted:
                 attachment.save()
-            for ws_file in workspace_files:
-                attachment = TaskAttachment(
-                    task=task,
-                    original_name=ws_file.name,
-                    mime_type=ws_file.mime_type or "application/octet-stream",
-                    type=ws_file.type or "unknown",
-                    category=ws_file.category or "unknown",
-                    viewer=ws_file.viewer,
-                    size=ws_file.size or 0,
-                    added_by=user,
-                )
-                attempted.append(attachment)
-                with ws_file.content.open("rb") as fh:
-                    attachment.file = DjangoFile(fh, name=ws_file.name)
-                    attachment.save()
             if attempted:
                 record_task_event(task, type=TaskEvent.Type.ATTACHED, actor=user)
     except BaseException:
         for attachment in attempted:
-            # Until its bytes are stored, the field holds the name the file
-            # came with, which is no blob of ours to delete.
-            if attachment.file and attachment.file._committed:
+            # A save that never stored anything leaves the field empty.
+            if attachment.file:
                 _delete_blob(attachment.file.name)
         raise
     return attempted

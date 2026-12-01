@@ -6,15 +6,19 @@ from knox.models import AuthToken
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from workspace.projects.models import Project, Sprint, TaskEvent
-from workspace.projects.serializers import SprintSerializer
+from workspace.projects.models import Project, Sprint, Task, TaskEvent
+from workspace.projects.serializers import SprintCompleteSerializer, SprintSerializer
 from workspace.projects.services.projects import create_project
-from workspace.projects.services.sprints import complete_sprint, start_sprint
+from workspace.projects.services.sprints import (
+    assign_tasks_to_sprint,
+    complete_sprint,
+    start_sprint,
+)
 from workspace.projects.services.tasks import create_task
 from workspace.projects.views.sprints import SprintDetailView
 from workspace.users.services.settings import set_setting
 
-from .base import ProjectTestMixin
+from .base import ProjectTestMixin, written_meanwhile
 
 
 class ScrumProjectMixin(ProjectTestMixin):
@@ -122,6 +126,18 @@ class SprintCrudApiTests(ScrumProjectMixin, APITestCase):
         self.assertEqual(sprint.goal, "Ship")
         self.assertEqual(sprint.state, Sprint.State.CLOSED)
         self.assertIsNotNone(sprint.closed_at)
+
+    def test_editing_a_sprint_deleted_meanwhile_answers_like_an_absent_one(self):
+        sprint = self.scrum.sprints.create(name="Sprint 1")
+        url = f"{self.sprint_url}/{sprint.uuid}"
+        self.client.force_authenticate(self.admin)
+        with written_meanwhile(
+            SprintSerializer, lambda: Sprint.objects.filter(pk=sprint.pk).delete()
+        ):
+            deleted = self.client.patch(url, {"goal": "Ship"}, format="json")
+        absent = self.client.patch(url, {"goal": "Ship"}, format="json")
+        self.assertEqual(deleted.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(deleted.content, absent.content)
 
     def test_delete_planned_sprint_keeps_tasks(self):
         sprint = self.scrum.sprints.create(name="Sprint 1")
@@ -250,6 +266,40 @@ class SprintLifecycleApiTests(ScrumProjectMixin, APITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
 
+    def test_starting_a_sprint_deleted_meanwhile_answers_like_an_absent_one(self):
+        """Another admin deletes it after this request found it: the start
+        answers the 404 a request sent now gets, never the copy it loaded."""
+        # Another sprint running: the stale copy would earn a 409 instead.
+        self.scrum.sprints.create(name="Sprint 0", state=Sprint.State.ACTIVE)
+        sprint = self.scrum.sprints.create(name="Sprint 1")
+        url = f"{self.sprint_url}/{sprint.uuid}/start"
+
+        def delete_then_start(row, **kwargs):
+            Sprint.objects.filter(pk=row.pk).delete()
+            return start_sprint(row, **kwargs)
+
+        self.client.force_authenticate(self.admin)
+        with mock.patch(
+            "workspace.projects.views.sprints.start_sprint", delete_then_start
+        ):
+            deleted = self.client.post(url)
+        absent = self.client.post(url)
+        self.assertEqual(deleted.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(deleted.content, absent.content)
+
+    def test_completing_a_sprint_deleted_meanwhile_answers_like_an_absent_one(self):
+        sprint = self.scrum.sprints.create(name="Sprint 1", state=Sprint.State.ACTIVE)
+        url = f"{self.sprint_url}/{sprint.uuid}/complete"
+        self.client.force_authenticate(self.admin)
+        with written_meanwhile(
+            SprintCompleteSerializer,
+            lambda: Sprint.objects.filter(pk=sprint.pk).delete(),
+        ):
+            deleted = self.client.post(url, {}, format="json")
+        absent = self.client.post(url, {}, format="json")
+        self.assertEqual(deleted.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(deleted.content, absent.content)
+
     def test_complete_planned_sprint_is_409(self):
         sprint = self.scrum.sprints.create(name="Sprint 1")
         self.client.force_authenticate(self.admin)
@@ -351,6 +401,48 @@ class AssignSprintApiTests(ScrumProjectMixin, APITestCase):
         self.assertIn("detail", response.data)
         self.t1.refresh_from_db()
         self.assertIsNone(self.t1.sprint)
+
+    def test_planning_that_fails_after_its_first_write_keeps_nothing(self):
+        """Planning into the running sprint writes the tasks' sprint, then
+        pulls them onto the board: a failure there takes the sprint back."""
+        self.sprint.state = Sprint.State.ACTIVE
+        self.sprint.save(update_fields=["state"])
+        self.client.force_authenticate(self.member)
+        self.client.raise_request_exception = False
+        with mock.patch(
+            "workspace.projects.services.sprints.move_tasks",
+            side_effect=RuntimeError("database is locked"),
+        ):
+            response = self._plan(self.sprint, self.t1)
+        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.t1.refresh_from_db()
+        self.assertIsNone(self.t1.sprint)
+        self.assertFalse(
+            TaskEvent.objects.filter(task=self.t1, type=TaskEvent.Type.SPRINT).exists()
+        )
+
+    def test_a_task_deleted_while_planning_into_the_running_sprint(self):
+        """The task goes once the view resolved the lot: the lot is refused
+        naming it, and the other task is not planned either."""
+        self.sprint.state = Sprint.State.ACTIVE
+        self.sprint.save(update_fields=["state"])
+        real_assign = assign_tasks_to_sprint
+
+        def delete_then_assign(project, sprint, uuids, **kwargs):
+            Task.objects.filter(pk=self.t2.pk).delete()
+            return real_assign(project, sprint, uuids, **kwargs)
+
+        self.client.force_authenticate(self.member)
+        with mock.patch(
+            "workspace.projects.views.tasks.assign_tasks_to_sprint",
+            delete_then_assign,
+        ):
+            response = self._plan(self.sprint, self.t1, self.t2)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(str(self.t2.uuid), response.data["uuids"][0])
+        self.t1.refresh_from_db()
+        self.assertIsNone(self.t1.sprint)
+        self.assertEqual(self.t1.status_id, self.backlog.pk)
 
 
 class ScrumBoardEntryApiTests(ScrumProjectMixin, APITestCase):

@@ -16,6 +16,7 @@ from workspace.common.serializers import (
     UuidListSerializer,
 )
 from workspace.common.services.mentions import render_comment_body
+from workspace.common.views import save_or_not_found
 from workspace.files.services.filetype import get_color, get_icon
 from workspace.users.queries import nameable_groups
 from workspace.users.serializers import GroupSummarySerializer, UserSummarySerializer
@@ -50,13 +51,14 @@ def save_written_columns(instance, validated_data, *, also=()):
     ``ModelSerializer.update`` ends in a bare ``save()``, which republishes
     every column as loaded when the request began - a state transition or a
     stamp another writer landed meanwhile would be reverted. *also* names
-    columns the model maintains itself (``auto_now``).
+    columns the model maintains itself (``auto_now``). A row deleted
+    meanwhile answers 404.
     """
     for attr, value in validated_data.items():
         setattr(instance, attr, value)
     columns = [*validated_data, *also]
     if columns:
-        instance.save(update_fields=columns)
+        save_or_not_found(instance, columns)
     return instance
 
 

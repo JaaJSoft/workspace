@@ -12,6 +12,10 @@ const { loadScript, loadScripts } = require('../../../common/tests/js/loader');
 const JS = 'workspace/chat/ui/static/chat/ui/js/';
 const THUMBS_UP = '\u{1F44D}';
 
+// base.html loads the reader of refused requests on every page.
+const API_ERRORS = ['workspace/common/static/ui/js/uuid.js', 'workspace/common/static/ui/js/api_errors.js'];
+const refused = (status, body) => ({ ok: false, status, json: async () => body });
+
 function recorder(answer = () => ({ ok: true, json: async () => ({}) })) {
   const requests = [];
   const fetch = async (url, options = {}) => {
@@ -88,7 +92,7 @@ test('the pinned messages are the message list filtered, sorted by the server', 
 
 function conversations(answer) {
   const { requests, fetch } = recorder(answer);
-  const ctx = loadScripts([`${JS}members.js`, `${JS}conversations.js`], {
+  const ctx = loadScripts([...API_ERRORS, `${JS}members.js`, `${JS}conversations.js`], {
     getCSRFToken: () => 'token',
     fetch,
     console: { error: () => {} },
@@ -139,15 +143,25 @@ test('a new order names every pin, whatever the sidebar shows of them', async ()
 });
 
 test('an order the server refuses is said, not dropped in silence', async () => {
+  // b was unpinned in another tab between the listing and the new order.
+  const b = '0190a7c2-5b1e-7c3d-9e4f-0a1b2c3d4e5f';
   const { app, alerts } = conversations((url) =>
     url === PINNED
-      ? { ok: true, json: async () => [{ uuid: 'a' }, { uuid: 'b' }] }
-      : { ok: false, status: 400 },
+      ? { ok: true, json: async () => [{ uuid: 'a' }, { uuid: b }] }
+      : refused(400, { uuids: [`Invalid pk "${b}" - object does not exist.`] }),
   );
+
+  await dropPinned(app, b, 'a');
+
+  assert.deepStrictEqual(alerts, ['1 item no longer exists or is out of your reach.']);
+});
+
+test('an order that never reached the server says it failed', async () => {
+  const { app, alerts } = conversations(() => { throw new TypeError('Failed to fetch'); });
 
   await dropPinned(app, 'b', 'a');
 
-  assert.equal(alerts.length, 1);
+  assert.deepStrictEqual(alerts, ['Could not reorder the pinned conversations']);
 });
 
 test('the notification level is the one of the reader membership', () => {
@@ -172,20 +186,30 @@ test('a new level is written on the reader membership, in the list too', async (
   assert.equal(app.notificationLevel(app.conversations[0]), 'none');
 });
 
-test('a level the server refuses goes back to what it was', async () => {
-  const { app, alerts } = conversations(() => ({ ok: false, status: 403 }));
+test('a level the server refuses goes back to what it was, and says why', async () => {
+  const { app, alerts } = conversations(() => refused(400, { notification_level: ['"loud" is not a valid choice.'] }));
+
+  await app.setNotificationLevel('loud');
+
+  assert.equal(app.notificationLevel(), 'all');
+  assert.deepStrictEqual(alerts, ['"loud" is not a valid choice.']);
+});
+
+test('a level refused with nothing to read falls back to the failure', async () => {
+  const notJson = { ok: false, status: 502, json: async () => { throw new SyntaxError('Unexpected token <'); } };
+  const { app, alerts } = conversations(() => notJson);
 
   await app.setNotificationLevel('none');
 
   assert.equal(app.notificationLevel(), 'all');
-  assert.equal(alerts.length, 1);
+  assert.deepStrictEqual(alerts, ['Could not change the notification level']);
 });
 
 test('people are added one request each, and whoever is refused stays selected', async () => {
   const { app, requests, alerts } = conversations((url, options) => {
     const { user } = JSON.parse(options.body);
     return user === 4
-      ? { ok: false, status: 400 }
+      ? refused(400, { user: ['Invalid pk "4" - object does not exist.'] })
       : { ok: true, json: async () => ({ role: 'member', notification_level: null, user: { id: user } }) };
   });
   app.addMemberSelected = [{ id: 3 }, { id: 4 }];
@@ -199,7 +223,34 @@ test('people are added one request each, and whoever is refused stays selected',
   assert.deepStrictEqual(Array.from(app.activeConversation.members, (m) => m.user.id), [1, 2, 3]);
   assert.deepStrictEqual(Array.from(app.addMemberSelected, (u) => u.id), [4]);
   assert.equal(app.closed, undefined);
-  assert.equal(alerts.length, 1);
+  assert.deepStrictEqual(alerts, ['Invalid pk "4" - object does not exist.']);
+});
+
+test('a voice message the server refuses says why', async () => {
+  // The message it answers was deleted while the reply was being recorded.
+  const { requests, fetch } = recorder(() => refused(400, { reply_to: ['Invalid pk "m1" - object does not exist.'] }));
+  const ctx = loadScripts([...API_ERRORS, `${JS}messages.js`], {
+    getCSRFToken: () => 'token',
+    fetch,
+    FormData: class { append() {} },
+  });
+  const alerts = [];
+  ctx.AppAlert = { error: (message) => alerts.push(message) };
+  const app = Object.assign(ctx.chatMessagesMixin(), {
+    activeConversation: { uuid: 'c1' },
+    replyingTo: { uuid: 'm1' },
+    isBotConversation: () => false,
+    _injectOptimisticMessage: () => {},
+    _removeOptimisticMessage: () => {},
+    $nextTick: () => {},
+  });
+
+  const sent = await app.sendVoiceMessage({ name: 'voice.webm' }, 3);
+
+  // The recorder keeps the recording when the send is refused.
+  assert.equal(sent, false);
+  assert.equal(requests[0].url, '/api/v1/chat/conversations/c1/messages');
+  assert.deepStrictEqual(alerts, ['Invalid pk "m1" - object does not exist.']);
 });
 
 test('leaving is taking oneself off the members', async () => {

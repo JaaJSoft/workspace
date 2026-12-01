@@ -390,12 +390,12 @@ window.chatBotMixin = function chatBotMixin() {
 
       this.goalEditor.saving = true;
       this.goalEditor.error = '';
-      const updated = await this._patchGoal({ uuid: this.goalEditor.goal_uuid }, payload);
+      const { goal, refusal } = await this._patchGoal({ uuid: this.goalEditor.goal_uuid }, payload);
       this.goalEditor.saving = false;
-      if (updated) {
+      if (goal) {
         this.goalEditor.open = false;
       } else {
-        this.goalEditor.error = gettext('Could not save the goal. Please try again.');
+        this.goalEditor.error = window.apiErrorMessage(refusal, gettext('Could not save the goal. Please try again.'));
       }
     },
 
@@ -405,6 +405,8 @@ window.chatBotMixin = function chatBotMixin() {
       });
     },
 
+    // { goal } as the server saved it, or { refusal }: the body of its answer,
+    // null when there was none.
     async _patchGoal(goal, payload) {
       try {
         const resp = await fetch(
@@ -419,14 +421,14 @@ window.chatBotMixin = function chatBotMixin() {
             body: JSON.stringify(payload),
           },
         );
-        if (!resp.ok) return null;
+        if (!resp.ok) return { refusal: await resp.json().catch(() => null) };
         const updated = await resp.json();
         const idx = this.agentGoals.findIndex(g => g.uuid === goal.uuid);
         if (idx !== -1) this.agentGoals[idx] = updated;
-        return updated;
+        return { goal: updated };
       } catch (e) {
         console.error('Failed to update agent goal', e);
-        return null;
+        return { refusal: null };
       }
     },
 

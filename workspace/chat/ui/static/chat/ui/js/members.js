@@ -292,6 +292,8 @@ window.chatMembersMixin = function chatMembersMixin() {
       // One request per person: each answers the membership it made.
       const url = `/api/v1/chat/conversations/${this.activeConversation.uuid}/members`;
       const refused = [];
+      // What the server said of the first person it refused.
+      let refusal = null;
       for (const user of this.addMemberSelected) {
         try {
           const resp = await fetch(url, {
@@ -300,8 +302,12 @@ window.chatMembersMixin = function chatMembersMixin() {
             credentials: 'same-origin',
             body: JSON.stringify({ user: user.id }),
           });
-          if (resp.ok) this._applyMember(await resp.json());
-          else refused.push(user);
+          if (resp.ok) {
+            this._applyMember(await resp.json());
+          } else {
+            refused.push(user);
+            refusal ??= await resp.json().catch(() => null);
+          }
         } catch (e) {
           console.error('Failed to add a member', e);
           refused.push(user);
@@ -310,7 +316,7 @@ window.chatMembersMixin = function chatMembersMixin() {
       // Whoever could not be added stays selected, to be tried again.
       this.addMemberSelected = refused;
       if (refused.length === 0) this.$refs.addMemberDialog.close();
-      else window.AppAlert.error(gettext('Some people could not be added'));
+      else window.AppAlert.error(window.apiErrorMessage(refusal, gettext('Some people could not be added')));
       this.refreshConversationList();
       this.addMemberSaving = false;
     },

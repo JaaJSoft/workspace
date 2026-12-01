@@ -28,6 +28,7 @@ def send_ics_reply(event_id, user_id, response_status):
 
     from workspace.calendar.models import Event, EventMember
     from workspace.calendar.services.ics_builder import build_reply
+    from workspace.calendar.services.invitations import mark_reply_sent
     from workspace.mail.services.smtp import connect_smtp
     from workspace.users.services.settings import get_user_language
 
@@ -45,6 +46,8 @@ def send_ics_reply(event_id, user_id, response_status):
 
     account = event.calendar.mail_account
     if not account:
+        # Nothing to send it from: it would stay owed forever.
+        mark_reply_sent(event_id, user_id, response_status)
         return
 
     ics_data = build_reply(event, user, response_status)
@@ -81,6 +84,24 @@ def send_ics_reply(event_id, user_id, response_status):
         server.sendmail(account.email, [event.external_organizer], msg.as_bytes())
     finally:
         server.quit()
+    mark_reply_sent(event_id, user_id, response_status)
+
+
+@shared_task(
+    name="calendar.resend_pending_replies",
+    priority=LOW_PRIORITY,
+    ignore_result=True,
+)
+def resend_pending_replies():
+    """Queue again the invitation replies the broker never delivered."""
+    from workspace.calendar.services.invitations import (
+        resend_pending_replies as resend_owed,
+    )
+
+    resent = resend_owed()
+    if resent:
+        logger.info("Queued %d invitation replies again", resent)
+    return resent
 
 
 @shared_task(

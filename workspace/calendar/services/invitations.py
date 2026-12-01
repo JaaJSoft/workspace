@@ -6,13 +6,24 @@ organiser. Both the REST view and the AI tool go through here so the mail
 and the notification always follow the status write.
 """
 
+import logging
+from datetime import timedelta
+
 from django.db import transaction
-from django.utils import translation
+from django.utils import timezone, translation
 from django.utils.translation import gettext as _
 
 from workspace.users.services.settings import get_user_language
 
 from ..models import Event, EventMember
+
+logger = logging.getLogger(__name__)
+
+# A reply still owed this long after the answer never reached the broker, or
+# its delivery was lost: the sweep queues it again.
+REPLY_RETRY_AFTER = timedelta(minutes=10)
+# Past this the organiser has moved on, or the mail account cannot send.
+REPLY_GIVE_UP_AFTER = timedelta(days=1)
 
 
 class NotInvitedError(Exception):
@@ -38,7 +49,8 @@ def withdraw_response(event_id, user):
     if not membership:
         raise NotInvitedError
     membership.status = EventMember.Status.PENDING
-    membership.save(update_fields=["status"])
+    membership.reply_pending_since = None
+    membership.save(update_fields=["status", "reply_pending_since"])
     return membership
 
 
@@ -55,9 +67,11 @@ def respond_to_invitation(event_id, user, status):
     if not membership:
         raise NotInvitedError
 
-    membership.status = status
-    membership.save(update_fields=["status"])
     event = Event.objects.select_related("owner", "calendar").get(pk=event_id)
+    owes_reply = bool(event.external_organizer and event.source_message_id)
+    membership.status = status
+    membership.reply_pending_since = timezone.now() if owes_reply else None
+    membership.save(update_fields=["status", "reply_pending_since"])
 
     if event.owner_id != user.id:
         with translation.override(get_user_language(event.owner)):
@@ -71,15 +85,51 @@ def respond_to_invitation(event_id, user, status):
                 source=event,
             )
 
-    if event.external_organizer and event.source_message_id:
+    if owes_reply:
         from workspace.calendar.tasks import send_ics_reply
 
         answer = membership.status
-        # Queued once the answer is committed, and last, so a broker outage
-        # costs no other callback. Not robust: nothing else would send the
-        # reply, so the failure must reach the client, whose retry sends it
-        # again - a repeated REPLY only restates the answer.
+        # A broker outage does not fail the answer: the reply is stored as
+        # owed, and resend_pending_replies queues it again.
         transaction.on_commit(
-            lambda: send_ics_reply.delay(str(event.pk), user.id, answer)
+            lambda: send_ics_reply.delay(str(event.pk), user.id, answer),
+            robust=True,
         )
     return membership, event
+
+
+def mark_reply_sent(event_id, user_id, status):
+    """Clear the reply owed for *user_id*'s answer *status*, once mailed.
+
+    An answer changed meanwhile keeps its own reply owed.
+    """
+    EventMember.objects.filter(
+        event_id=event_id, user_id=user_id, status=status
+    ).update(reply_pending_since=None)
+
+
+def resend_pending_replies():
+    """Queue again the replies owed for a while; returns how many.
+
+    A reply owed for too long is dropped, so a mail account that cannot send
+    is not retried forever.
+    """
+    from workspace.calendar.tasks import send_ics_reply
+
+    now = timezone.now()
+    dropped = EventMember.objects.filter(
+        reply_pending_since__lt=now - REPLY_GIVE_UP_AFTER
+    ).update(reply_pending_since=None)
+    if dropped:
+        logger.warning("Gave up sending %d invitation replies", dropped)
+
+    owed = EventMember.objects.filter(
+        reply_pending_since__lt=now - REPLY_RETRY_AFTER,
+        status__in=[EventMember.Status.ACCEPTED, EventMember.Status.DECLINED],
+        user__isnull=False,
+    ).values_list("event_id", "user_id", "status")
+    resent = 0
+    for event_id, user_id, status in owed:
+        send_ics_reply.delay(str(event_id), user_id, status)
+        resent += 1
+    return resent

@@ -184,6 +184,12 @@ CELERY_BEAT_SCHEDULE = {
         "task": "chat.end_stale_calls",
         "schedule": 60.0,  # Every minute: reap calls whose tabs all vanished
     },
+    # Invitation replies a broker outage kept from leaving.
+    "resend-invitation-replies": {
+        "task": "calendar.resend_pending_replies",
+        "schedule": 600.0,  # Every 10 minutes
+        "options": {"expires": 600.0},
+    },
     "sync-external-calendars": {
         "task": "calendar.sync_all_external_calendars",
         "schedule": 900.0,  # Every 15 minutes

@@ -266,8 +266,12 @@ def _set_read_at(notification, read_at):
     if changed:
         notification.read_at = read_at
         _announce([notification.recipient_id])
-    elif not rows.exists():
+        return
+    stored = rows.values("read_at").first()
+    if stored is None:
         raise Notification.DoesNotExist
+    # Already in that state, maybe by another tab: answer it as stored.
+    notification.read_at = stored["read_at"]
 
 
 def mark_read(notification):

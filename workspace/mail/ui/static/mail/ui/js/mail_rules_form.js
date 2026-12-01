@@ -178,8 +178,7 @@ window.mailRulesFormMixin = function mailRulesFormMixin() {
           });
         }
         if (!resp.ok) {
-          const data = await resp.json().catch(() => ({}));
-          this.rulesForm.error = data.detail || JSON.stringify(data);
+          this.rulesForm.error = await window.apiErrorFrom(resp, gettext('Could not save.'));
           return;
         }
         this.rulesEditing = null;

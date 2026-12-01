@@ -7,13 +7,17 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 
 const json = (body, status = 200) => ({ ok: status < 300, status, json: async () => body });
 
 function makeApp(answer) {
   const calls = { requests: [], dialogs: [], opened: [] };
-  const ctx = loadScript('workspace/mail/ui/static/mail/ui/js/mail_accounts.js', {
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/mail/ui/static/mail/ui/js/mail_accounts.js',
+  ], {
     AppDialog: { async message(options) { calls.dialogs.push(options); } },
     screen: { width: 1280, height: 900 },
     document: { getElementById: () => ({ showModal() {}, close() {} }) },

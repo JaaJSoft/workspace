@@ -6,7 +6,7 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 
 function _defaultCompose() {
   return {
@@ -30,7 +30,11 @@ function makeLocalStorage() {
 
 function setup() {
   const localStorage = makeLocalStorage();
-  const ctx = loadScript('workspace/mail/ui/static/mail/ui/js/mail_compose.js', {
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/mail/ui/static/mail/ui/js/mail_compose.js',
+  ], {
     localStorage,
     _defaultCompose,
     _parseEmails: (v) => (Array.isArray(v) ? v : []),

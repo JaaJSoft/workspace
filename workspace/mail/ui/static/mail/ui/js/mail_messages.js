@@ -35,16 +35,16 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     // One change on several messages. Answers those that changed: a message
     // its server refused, or one that had nowhere to go, is left out. Throws
     // when the request is refused as a whole, as it is when one of the
-    // messages no longer exists, with the server's reason in `reason`.
+    // messages no longer exists, with the server's reason in `reason` ('' when
+    // it gave none).
     async _batchMessages(request, uuids) {
       const res = await this._fetch('/api/v1/mail/messages/batch', {
         method: 'POST',
         body: { ...request, uuids },
       });
       if (!res.ok) {
-        const data = await res.json().catch(() => null);
         const error = new Error('Batch refused');
-        error.reason = (data && data.detail) || mailFirstFieldError(data);
+        error.reason = await window.apiErrorFrom(res, '');
         throw error;
       }
       return res.json();
@@ -520,7 +520,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       } catch (e) {
         // Rolling back optimistic flag/remove changes for an arbitrary batch
         // is fragile; reload from the server to reconcile.
-        window.AppAlert.error(gettext('The action could not be applied.'));
+        window.AppAlert.error(e.reason || gettext('The action could not be applied.'));
         await this.loadMessages();
       } finally {
         this.batchInProgress = false;
@@ -642,7 +642,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       } catch (e) {
         // Reinserting removed messages at their original positions in a paged
         // list is fragile; reload to reconcile with the server.
-        window.AppAlert.error(gettext('The action could not be applied.'));
+        window.AppAlert.error(e.reason || gettext('The action could not be applied.'));
         await this.loadMessages();
       } finally {
         this.batchInProgress = false;
@@ -739,7 +739,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
           await this.loadMessages();
         }
       } catch (e) {
-        window.AppAlert.error(gettext('Some messages could not be moved.'));
+        window.AppAlert.error(e.reason || gettext('Some messages could not be moved.'));
         await this.loadMessages();
       } finally {
         this.actionsInFlight -= 1;
@@ -784,12 +784,11 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       document.getElementById('mail-headers-dialog')?.showModal();
       try {
         const res = await this._fetch(`/api/v1/mail/messages/${msg.uuid}/headers`);
-        const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          this.headersDialog.error = data.detail || gettext('Failed to load the headers.');
+          this.headersDialog.error = await window.apiErrorFrom(res, gettext('Failed to load the headers.'));
           return;
         }
-        this.headersDialog.text = data.headers;
+        this.headersDialog.text = (await res.json()).headers;
       } catch (e) {
         this.headersDialog.error = gettext('Failed to load the headers.');
       } finally {

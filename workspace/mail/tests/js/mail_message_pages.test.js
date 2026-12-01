@@ -21,6 +21,8 @@ function mails(from, to) {
 function makeApp(server) {
   const ctx = loadScripts(
     [
+      'workspace/common/static/ui/js/uuid.js',
+      'workspace/common/static/ui/js/api_errors.js',
       'workspace/common/static/ui/js/latest_only.js',
       'workspace/common/static/ui/js/attachment_input.js',
       'workspace/mail/ui/static/mail/ui/js/mail_accounts.js',

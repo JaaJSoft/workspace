@@ -45,7 +45,11 @@ async function _mailCardAction(event, anchor) {
         headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(res.status);
+      if (!res.ok) {
+        button.disabled = false;
+        AppAlert.error(await window.apiErrorFrom(res, gettext('Could not add to contacts')));
+        return;
+      }
       await _mailCard.refresh(anchor);
     } catch (e) {
       button.disabled = false;

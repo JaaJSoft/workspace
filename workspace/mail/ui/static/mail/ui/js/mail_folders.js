@@ -315,10 +315,10 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       // A 502 is a mailbox that refused the flag: the messages are read
       // here all the same, and its next sync makes them unread again.
       if (res.status === 502) {
-        const data = await res.json().catch(() => ({}));
-        window.AppAlert.warning(
-          data.detail || gettext('The mail server refused this change. It will be undone at the next sync.'),
-        );
+        window.AppAlert.warning(await window.apiErrorFrom(
+          res,
+          gettext('The mail server refused this change. It will be undone at the next sync.'),
+        ));
       }
       if (res.ok || res.status === 502) {
         folder.unread_count = 0;
@@ -369,8 +369,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
         await this.loadFolders(accountUuid);
 
       } else {
-        const data = await res.json().catch(() => ({}));
-        await AppDialog.error({ message: data.detail || gettext('Failed to create folder') });
+        await AppDialog.error({ message: await window.apiErrorFrom(res, gettext('Failed to create folder')) });
       }
     },
 
@@ -403,8 +402,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
         }
 
       } else {
-        const data = await res.json().catch(() => ({}));
-        await AppDialog.error({ message: data.detail || gettext('Failed to rename folder') });
+        await AppDialog.error({ message: await window.apiErrorFrom(res, gettext('Failed to rename folder')) });
       }
     },
 
@@ -444,8 +442,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
         }
 
       } else {
-        const data = await res.json().catch(() => ({}));
-        await AppDialog.error({ message: data.detail || gettext('Failed to delete folder') });
+        await AppDialog.error({ message: await window.apiErrorFrom(res, gettext('Failed to delete folder')) });
       }
     },
 
@@ -513,8 +510,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
         }
 
       } else {
-        const data = await res.json().catch(() => ({}));
-        await AppDialog.error({ message: data.detail || gettext('Failed to move folder') });
+        await AppDialog.error({ message: await window.apiErrorFrom(res, gettext('Failed to move folder')) });
       }
     },
 
@@ -555,8 +551,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
         }
 
       } else {
-        const data = await res.json().catch(() => ({}));
-        await AppDialog.error({ message: data.detail || gettext('Failed to hide folder') });
+        await AppDialog.error({ message: await window.apiErrorFrom(res, gettext('Failed to hide folder')) });
       }
     },
 
@@ -604,10 +599,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
           await this.loadMessages();
         }
       } else {
-        const data = await res.json().catch(() => ({}));
-        await AppDialog.error({
-          message: data.detail || (data.alias_of || [])[0] || gettext('Failed to merge folder'),
-        });
+        await AppDialog.error({ message: await window.apiErrorFrom(res, gettext('Failed to merge folder')) });
       }
     },
 
@@ -643,8 +635,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
           document.getElementById('mail-merged-folders-dialog').close();
         }
       } else {
-        const data = await res.json().catch(() => ({}));
-        await AppDialog.error({ message: data.detail || gettext('Failed to unmerge folder') });
+        await AppDialog.error({ message: await window.apiErrorFrom(res, gettext('Failed to unmerge folder')) });
       }
     },
 
@@ -663,8 +654,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
           this.selectedFolder.is_ai_classified = next;
         }
       } else {
-        const data = await res.json().catch(() => ({}));
-        await AppDialog.error({ message: data.detail || gettext('Failed to update folder') });
+        await AppDialog.error({ message: await window.apiErrorFrom(res, gettext('Failed to update folder')) });
       }
     },
 
@@ -691,8 +681,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
           document.getElementById('mail-hidden-folders-dialog').close();
         }
       } else {
-        const data = await res.json().catch(() => ({}));
-        await AppDialog.error({ message: data.detail || gettext('Failed to restore folder') });
+        await AppDialog.error({ message: await window.apiErrorFrom(res, gettext('Failed to restore folder')) });
       }
     },
 

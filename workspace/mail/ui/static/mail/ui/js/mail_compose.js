@@ -126,14 +126,16 @@ window.mailComposeMixin = function mailComposeMixin() {
     async _composeFrom(msg, mode) {
       const session = ++this._composeSession;
       let prefill = null;
+      let failure = gettext('Could not open the message');
       try {
         const res = await this._fetch(
           `/api/v1/mail/messages/${msg.uuid}/compose?mode=${mode}`);
         if (res.ok) prefill = await res.json();
+        else failure = await window.apiErrorFrom(res, failure);
       } catch (e) {}
       if (session !== this._composeSession) return;
       if (!prefill) {
-        AppAlert.error(gettext('Could not open the message'));
+        AppAlert.error(failure);
         return;
       }
       await this.showCompose({
@@ -298,7 +300,7 @@ window.mailComposeMixin = function mailComposeMixin() {
       try {
         const res = await this._fetch('/api/v1/people/promote', { method: 'POST', body });
         if (!res.ok) {
-          AppAlert.error(gettext('Could not add to contacts'));
+          AppAlert.error(await window.apiErrorFrom(res, gettext('Could not add to contacts')));
           return;
         }
         const person = await res.json();
@@ -382,8 +384,7 @@ window.mailComposeMixin = function mailComposeMixin() {
           // Delete the draft after sending
           if (sent.replaces) this._deleteDraft(sent.replaces, sent.account);
         } else {
-          const data = await res.json().catch(() => ({}));
-          sent.error = data.detail || mailFirstFieldError(data) || gettext('Failed to send email');
+          sent.error = await window.apiErrorFrom(res, gettext('Failed to send email'));
         }
       } catch (e) {
         // Network failure (offline, DNS, CORS, abort) - fetch rejects without

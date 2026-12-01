@@ -31,6 +31,7 @@ function makeApp() {
   const ctx = loadScripts(
     [
       'workspace/common/static/ui/js/uuid.js',
+      'workspace/common/static/ui/js/api_errors.js',
       'workspace/common/static/ui/js/latest_only.js',
       'workspace/common/static/ui/js/attachment_input.js',
       'workspace/mail/ui/static/mail/ui/js/mail_accounts.js',
@@ -151,4 +152,28 @@ test('the summary of the message on screen still lands', async () => {
 
   assert.equal(app.aiSummary, '<p>About A</p>');
   assert.equal(app.aiSummarizing, false);
+});
+
+// ----- Original message: headers -----
+
+test('the headers of a message are shown as the server sends them', async () => {
+  const { app } = makeApp();
+  app._fetch = async () => ({ ok: true, status: 200, json: async () => ({ headers: 'From: alice@example.com' }) });
+
+  await app.showHeaders({ uuid: MSG_A, subject: 'Hi' });
+
+  assert.equal(app.headersDialog.text, 'From: alice@example.com');
+  assert.equal(app.headersDialog.error, '');
+  assert.equal(app.headersDialog.loading, false);
+});
+
+test('headers the server could not read say why', async () => {
+  const { app } = makeApp();
+  const detail = 'The mail server did not answer.';
+  app._fetch = async () => ({ ok: false, status: 502, json: async () => ({ detail }) });
+
+  await app.showHeaders({ uuid: MSG_A, subject: 'Hi' });
+
+  assert.equal(app.headersDialog.error, detail);
+  assert.equal(app.headersDialog.loading, false);
 });

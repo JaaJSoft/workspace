@@ -6,7 +6,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 
 const ACCOUNT = 'acc-1';
 
@@ -48,7 +48,11 @@ function makeApp({ dialog = {}, answer = () => json({}) } = {}) {
     calls.dialogs.push({ kind, options });
     return dialog[kind];
   };
-  const ctx = loadScript('workspace/mail/ui/static/mail/ui/js/mail_folders.js', {
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/mail/ui/static/mail/ui/js/mail_folders.js',
+  ], {
     AppDialog: { prompt: ask('prompt'), select: ask('select'), confirm: ask('confirm'), error: ask('error') },
     AppAlert: { warning: (message) => calls.warnings.push(message) },
     document: {
@@ -163,6 +167,31 @@ test('a folder cannot be moved into itself or into what it holds', async () => {
 
   const offered = Array.from(calls.dialogs[0].options.options, (o) => o.value);
   assert.deepEqual(offered, ['', 'inbox-uuid', 'old-uuid']);
+});
+
+test('a move refused for its parent shows the sentence of that field', async () => {
+  // The parent picked was deleted by a sync since the sidebar was read.
+  const refusal = 'This item does not exist or is out of your reach.';
+  const { app, calls } = makeApp({
+    dialog: { select: 'work-uuid' },
+    answer: () => json({ parent: [refusal] }, 400),
+  });
+
+  await app._moveFolder(ARCHIVE_2024);
+
+  assert.deepEqual(errors(calls), [refusal]);
+  assert.deepEqual(calls.folderLoads, []);
+});
+
+test('a move refused with nothing to read falls back to the generic sentence', async () => {
+  const { app, calls } = makeApp({
+    dialog: { select: 'work-uuid' },
+    answer: () => ({ ok: false, status: 502, json: async () => { throw new SyntaxError('Unexpected token <'); } }),
+  });
+
+  await app._moveFolder(ARCHIVE_2024);
+
+  assert.deepEqual(errors(calls), ['Failed to move folder']);
 });
 
 // ----- Merge and unmerge -----

@@ -84,13 +84,16 @@ test('an existing address is matched against the lowercased suggestion', () => {
 function makeComposer(suggestions) {
   const timers = [];
   const requests = [];
+  const alerts = [];
   const composeCtx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
     'workspace/mail/ui/static/mail/ui/js/mail_compose.js',
     'workspace/mail/ui/static/mail/ui/js/mail.js',
   ], {
     setTimeout: (fn) => { timers.push(fn); return timers.length; },
     clearTimeout() {},
-    AppAlert: { error() {} },
+    AppAlert: { error: (message) => alerts.push(message) },
   });
   const app = composeCtx.mailComposeMixin();
   Object.assign(app, {
@@ -101,7 +104,7 @@ function makeComposer(suggestions) {
       return { ok: true, status: 200, json: async () => suggestions };
     },
   });
-  return { app, requests, typed: () => timers.at(-1)() };
+  return { app, requests, alerts, typed: () => timers.at(-1)() };
 }
 
 test('typing asks for recipients by q and by the composing account', async () => {
@@ -158,4 +161,16 @@ test('a directory account is promoted by its user, a correspondent by its addres
     { url: '/api/v1/people/promote', body: { user: 7 } },
     { url: '/api/v1/people/promote', body: { email: 'bob@example.com', name: 'Bob' } },
   ]);
+});
+
+test('a correspondent the address book refuses says why', async () => {
+  const { app, alerts } = makeComposer([]);
+  app._fetch = async () => ({ ok: false, status: 400, json: async () => ({ email: ['Enter a valid email address.'] }) });
+  const [historyRow] = rows([history]);
+
+  await app._acAddToContacts(historyRow);
+
+  assert.deepEqual(alerts, ['Enter a valid email address.']);
+  assert.equal(historyRow.person_uuid ?? null, null);
+  assert.equal(historyRow.promoting, false);
 });

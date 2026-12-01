@@ -66,8 +66,7 @@ window.mailLabelsMixin = function mailLabelsMixin() {
           await this.fetchLabels(m.accountId);
           this.closeLabelModal();
         } else {
-          const data = await resp.json().catch(() => ({}));
-          m.error = data.name?.[0] || data.description?.[0] || data.detail || gettext('Failed to save label.');
+          m.error = await window.apiErrorFrom(resp, gettext('Failed to save label.'));
         }
       } catch (e) {
         m.error = gettext('Network error.');

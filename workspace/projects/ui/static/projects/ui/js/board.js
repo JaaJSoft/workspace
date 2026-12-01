@@ -121,6 +121,14 @@ function bulkActionIntersection(uuids, actionsMap) {
   return ids === null ? [] : Array.from(ids);
 }
 
+// The tasks of *uuids* a refused lot names as gone: a lot is all or
+// nothing, and its refusal names each task it could not find, deleted or
+// out of reach, in a message holding its uuid.
+function goneTasks(uuids, body) {
+  const named = body && Array.isArray(body.uuids) ? body.uuids.map(String) : [];
+  return uuids.filter((uuid) => named.some((message) => message.includes(uuid)));
+}
+
 function taskParamUrl(href, uuid) {
   const url = new URL(href);
   if (uuid) {
@@ -587,6 +595,7 @@ function projectBoard(config) {
       window.addEventListener('project-fragment-bound', () => {
         this.collectionLoading = false;
         this.syncSidebarCounts();
+        this._recheckSelection();
         // A change announced while this fragment was loading may be newer.
         this._scheduleRemoteChanges();
       });
@@ -1105,7 +1114,7 @@ function projectBoard(config) {
       for (let i = 0; i < uuids.length; i += ACTIONS_BATCH_SIZE) {
         slices.push(uuids.slice(i, i + ACTIONS_BATCH_SIZE));
       }
-      let ids = [];
+      let answered = null;
       try {
         const parts = await Promise.all(
           slices.map(async (slice) => {
@@ -1118,13 +1127,58 @@ function projectBoard(config) {
             return resp.json();
           })
         );
-        ids = bulkActionIntersection(uuids, Object.assign({}, ...parts));
+        answered = Object.assign({}, ...parts);
       } catch (e) {
         // Nothing offered: the toolbar stays disabled rather than
         // offering what the backend may refuse.
       }
       if (generation !== this._bulkGeneration) return;
-      this.bulkActionIds = ids;
+      // In a project that takes changes, every task the caller reaches
+      // offers actions: one answered with none is gone, and would get
+      // every lot naming it refused. The watch on `selected` asks again
+      // about what is left.
+      const gone =
+        answered && config.writable
+          ? uuids.filter((uuid) => !(answered[uuid] || []).length)
+          : [];
+      if (gone.length) {
+        this.selected = this.selected.filter((u) => !gone.includes(u));
+        return;
+      }
+      this.bulkActionIds = answered ? bulkActionIntersection(uuids, answered) : [];
+    },
+
+    // A fragment no longer showing a selected task may follow its deletion
+    // elsewhere: the server is asked about the selection again, and
+    // loadBulkActions lets go of what is gone. A task selected under
+    // another filter stays selected while it exists.
+    _recheckSelection() {
+      if (!this.selected.length) return;
+      const shown = new Set(this.visibleTaskUuids());
+      if (this.selected.every((uuid) => shown.has(uuid))) return;
+      this.scheduleBulkActions();
+    },
+
+    // A lot refused for tasks deleted since they were selected: they leave
+    // the selection, so the same action goes through when sent again.
+    _dropGoneTasks(uuids, refused) {
+      const gone = goneTasks(uuids, refused);
+      if (!gone.length) return false;
+      this.selected = this.selected.filter((u) => !gone.includes(u));
+      if (window.AppAlert) {
+        AppAlert.warning(
+          interpolate(
+            ngettext(
+              '%(count)s task no longer exists: nothing was changed.',
+              '%(count)s tasks no longer exist: nothing was changed.',
+              gone.length
+            ),
+            { count: gone.length },
+            true
+          )
+        );
+      }
+      return true;
     },
 
     bulkCan(actionId) {
@@ -1149,6 +1203,7 @@ function projectBoard(config) {
           // date refuses it whole, and the answer names each of them under
           // the field it refuses.
           const refused = await resp.json().catch(() => ({}));
+          if (this._dropGoneTasks(uuids, refused)) return;
           const late = refused.data && refused.data.due_date;
           const starting = Array.isArray(late) ? late.length : 0;
           if (!starting) throw new Error('Bulk edit failed');
@@ -1237,7 +1292,11 @@ function projectBoard(config) {
           headers: this.headers(),
           body: JSON.stringify({ action: 'delete', uuids: uuids }),
         });
-        if (!resp.ok) throw new Error('Bulk delete failed');
+        if (!resp.ok) {
+          const refused = await resp.json().catch(() => ({}));
+          if (this._dropGoneTasks(uuids, refused)) return;
+          throw new Error('Bulk delete failed');
+        }
         this.selected = this.selected.filter((u) => !uuids.includes(u));
         if (this.panelTaskUuid && uuids.includes(this.panelTaskUuid)) {
           this.closePanel();
@@ -1257,7 +1316,11 @@ function projectBoard(config) {
           headers: this.headers(),
           body: JSON.stringify({ action: 'move', uuids: uuids, data: { status: statusUuid } }),
         });
-        if (!resp.ok) throw new Error('Move failed');
+        if (!resp.ok) {
+          const refused = await resp.json().catch(() => ({}));
+          if (this._dropGoneTasks(uuids, refused)) return;
+          throw new Error('Move failed');
+        }
         this.selected = this.selected.filter((u) => !uuids.includes(u));
       } catch (e) {
         if (window.AppAlert) AppAlert.error(gettext('Could not move the tasks.'));
@@ -1297,7 +1360,11 @@ function projectBoard(config) {
             data: { sprint: sprintUuid || null },
           }),
         });
-        if (!resp.ok) throw new Error('Assign failed');
+        if (!resp.ok) {
+          const refused = await resp.json().catch(() => ({}));
+          if (this._dropGoneTasks(uuids, refused)) return;
+          throw new Error('Assign failed');
+        }
         this.selected = this.selected.filter((u) => !uuids.includes(u));
       } catch (e) {
         if (window.AppAlert) AppAlert.error(gettext('Could not update the sprint.'));
@@ -2386,6 +2453,7 @@ window.projectBoardHelpers = {
   taskFilterUrl: taskFilterUrl,
   pickLabelColor: pickLabelColor,
   bulkActionIntersection: bulkActionIntersection,
+  goneTasks: goneTasks,
   regionHasDraft: regionHasDraft,
   keepScroll: keepScroll,
 };

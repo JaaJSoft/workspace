@@ -2082,34 +2082,163 @@ test('bulkEdit says how many tasks refused a due date, and that nothing changed'
   assert.equal(errors.length, 0);
 });
 
-test('bulkEdit takes a task deleted meanwhile for a failure, even while dating', async () => {
-  const warnings = [];
-  const errors = [];
-  ctx.AppAlert = { warning: (m) => warnings.push(m), error: (m) => errors.push(m) };
-  ctx.fetch = async () => ({
-    ok: false,
-    status: 400,
-    json: async () => ({ uuids: ['Invalid pk "u2" - object does not exist.'] }),
-  });
-  const board = bulkBoard([], ['set_due']);
+test('goneTasks reads the tasks a refused lot names, in any language', () => {
+  const { goneTasks } = ctx.projectBoardHelpers;
+  const refused = { uuids: ['Clé primaire «u2» non valide - l’objet n’existe pas.'] };
+  assert.deepStrictEqual(Array.from(goneTasks(['u1', 'u2'], refused)), ['u2']);
+  assert.deepStrictEqual(Array.from(goneTasks(['u1'], { detail: 'u1 refused.' })), []);
+  assert.deepStrictEqual(Array.from(goneTasks(['u1'], { uuids: 'u1' })), []);
+  assert.deepStrictEqual(Array.from(goneTasks(['u1'], null)), []);
+});
+
+// What a lot naming a task deleted meanwhile is refused with.
+const GONE_U2 = {
+  ok: false,
+  status: 400,
+  json: async () => ({ uuids: ['Invalid pk "u2" - object does not exist.'] }),
+};
+
+function alerts() {
+  const shown = { warnings: [], errors: [] };
+  ctx.AppAlert = {
+    warning: (m) => shown.warnings.push(m),
+    error: (m) => shown.errors.push(m),
+  };
+  return shown;
+}
+
+test('bulkEdit unselects a task deleted meanwhile, even while dating, and says so', async () => {
+  const shown = alerts();
+  ctx.fetch = async () => GONE_U2;
+  const calls = [];
+  const board = bulkBoard(calls, ['set_due']);
   await board.bulkDueDate('2030-01-01');
-  assert.equal(warnings.length, 0);
-  assert.equal(errors.length, 1);
+  assert.deepStrictEqual(Array.from(board.selected), ['u1']);
+  assert.deepStrictEqual(shown.warnings, ['1 task no longer exists: nothing was changed.']);
+  assert.equal(shown.errors.length, 0);
+  assert.deepStrictEqual(calls, ['refresh']);
 });
 
 test('bulkEdit reports any other refusal as a failure', async () => {
-  const warnings = [];
-  const errors = [];
-  ctx.AppAlert = { warning: (m) => warnings.push(m), error: (m) => errors.push(m) };
+  const shown = alerts();
   ctx.fetch = async () => ({
     ok: false,
     status: 400,
-    json: async () => ({ uuids: ['Invalid pk "u2" - object does not exist.'] }),
+    json: async () => ({ data: { assign: ['Not a member.'] } }),
   });
   const board = bulkBoard([], ['assign']);
   await board.bulkAssign('7', true);
-  assert.equal(warnings.length, 0);
-  assert.equal(errors.length, 1);
+  assert.equal(shown.warnings.length, 0);
+  assert.equal(shown.errors.length, 1);
+  assert.deepStrictEqual(Array.from(board.selected), ['u1', 'u2']);
+});
+
+test('a move refused for a task deleted meanwhile goes through when sent again', async () => {
+  const shown = alerts();
+  const sent = [];
+  const answers = [GONE_U2, { ok: true, json: async () => [] }];
+  ctx.fetch = async (url, opts) => {
+    sent.push(JSON.parse(opts.body).uuids);
+    return answers.shift();
+  };
+  const board = bulkBoard([], ['move']);
+  board.statuses = [{ uuid: 's-todo', category: 'active' }];
+  await board.sendSelected();
+  assert.deepStrictEqual(Array.from(board.selected), ['u1']);
+  assert.deepStrictEqual(shown.warnings, ['1 task no longer exists: nothing was changed.']);
+  assert.equal(shown.errors.length, 0);
+  await board.sendSelected();
+  assert.deepStrictEqual(sent.map((uuids) => Array.from(uuids)), [['u1', 'u2'], ['u1']]);
+  assert.deepStrictEqual(Array.from(board.selected), []);
+});
+
+test('a sprint change refused for tasks deleted meanwhile unselects them', async () => {
+  const shown = alerts();
+  ctx.fetch = async () => ({
+    ok: false,
+    status: 400,
+    json: async () => ({
+      uuids: [
+        'Invalid pk "u1" - object does not exist.',
+        'Invalid pk "u2" - object does not exist.',
+      ],
+    }),
+  });
+  const board = bulkBoard([], []);
+  board.selected = ['u1', 'u2', 'u3'];
+  await board.sendSelectedToSprint('sp1');
+  assert.deepStrictEqual(Array.from(board.selected), ['u3']);
+  assert.deepStrictEqual(shown.warnings, ['2 tasks no longer exist: nothing was changed.']);
+  assert.equal(shown.errors.length, 0);
+});
+
+test('a delete refused for a task deleted meanwhile unselects it and keeps the panel', async () => {
+  const shown = alerts();
+  ctx.AppDialog = { confirm: async () => true };
+  ctx.fetch = async () => GONE_U2;
+  const board = bulkBoard([], ['delete']);
+  board.panelTaskUuid = 'u1';
+  await board.bulkDeleteSelected();
+  assert.deepStrictEqual(Array.from(board.selected), ['u1']);
+  assert.equal(board.panelTaskUuid, 'u1');
+  assert.equal(shown.warnings.length, 1);
+  assert.equal(shown.errors.length, 0);
+});
+
+function actionsAnswer(map) {
+  ctx.fetch = async () => ({ ok: true, json: async () => map });
+}
+
+test('the action lookup lets go of a selected task answered with no action', async () => {
+  // In a project that takes changes, a task the caller reaches always
+  // offers actions: none means it was deleted, or is out of reach.
+  actionsAnswer({ u1: [{ id: 'move', bulk: true }], u2: [] });
+  const board = bulkBoard([], null);
+  await board.loadBulkActions();
+  assert.deepStrictEqual(Array.from(board.selected), ['u1']);
+  // The toolbar waits for the answer about what is left.
+  assert.equal(board.bulkActionIds, null);
+});
+
+test('the action lookup keeps a selection whose tasks all exist', async () => {
+  actionsAnswer({ u1: [{ id: 'move', bulk: true }], u2: [{ id: 'move', bulk: true }] });
+  const board = bulkBoard([], null);
+  await board.loadBulkActions();
+  assert.deepStrictEqual(Array.from(board.selected), ['u1', 'u2']);
+  assert.deepStrictEqual(Array.from(board.bulkActionIds), ['move']);
+});
+
+test('the action lookup unselects nothing when it fails or the project is archived', async () => {
+  ctx.fetch = async () => ({ ok: false });
+  const board = bulkBoard([], null);
+  await board.loadBulkActions();
+  assert.deepStrictEqual(Array.from(board.selected), ['u1', 'u2']);
+
+  actionsAnswer({ u1: [], u2: [] });
+  ctx.getCSRFToken = () => 'token';
+  const archived = ctx.projectBoard({
+    apiBase: '/api', taskApi: '/api/tasks', projectBase: '/projects/p', writable: false,
+  });
+  archived.selected = ['u1', 'u2'];
+  await archived.loadBulkActions();
+  assert.deepStrictEqual(Array.from(archived.selected), ['u1', 'u2']);
+});
+
+test('a refreshed board missing a selected task asks the server about the selection', () => {
+  const board = bulkBoard([], ['move']);
+  const asked = [];
+  board.scheduleBulkActions = () => asked.push(Array.from(board.selected));
+  ctx.document = backlogDom(['u1', 'u2']);
+  board._recheckSelection();
+  assert.deepStrictEqual(asked, []);
+
+  ctx.document = backlogDom(['u1']);
+  board._recheckSelection();
+  assert.deepStrictEqual(asked, [['u1', 'u2']]);
+
+  board.selected = [];
+  board._recheckSelection();
+  assert.equal(asked.length, 1);
 });
 
 test('bulkDeleteSelected aborts without a request when declined', async () => {

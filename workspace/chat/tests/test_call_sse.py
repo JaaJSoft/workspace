@@ -7,6 +7,10 @@ from workspace.chat.services import call_signaling as sig
 from workspace.chat.sse_provider import ChatSSEProvider
 
 
+def _names(events):
+    return [name for name, _data, _id in events]
+
+
 class CallSseDeliveryTests(TestCase):
     def setUp(self):
         cache.clear()
@@ -21,22 +25,61 @@ class CallSseDeliveryTests(TestCase):
         cache.clear()
 
     def test_poll_emits_queued_call_events(self):
-        sig.enqueue_event(self.user.id, "call_started", {"session_id": "s1"})
         provider = ChatSSEProvider(self.user, None)
-        events = provider.poll("dirty")
-        names = [e[0] for e in events]
-        self.assertIn("call_started", names)
+        sig.push_call_event(self.user.id, "call_started", {"session_id": "s1"})
+        self.assertIn("call_started", _names(provider.poll("dirty")))
 
     def test_call_events_emitted_even_when_not_dirty(self):
         # Signaling latency matters: deliver on the None (timeout) poll too.
-        sig.enqueue_event(self.user.id, "call_signal", {"from_user_id": 2})
         provider = ChatSSEProvider(self.user, None)
-        events = provider.poll(None)
-        names = [e[0] for e in events]
-        self.assertIn("call_signal", names)
+        sig.send_signal("s1", self.user.id, 2, {"type": "offer"})
+        self.assertIn("call_signal", _names(provider.poll(None)))
 
-    def test_drained_events_are_not_re_emitted(self):
-        sig.enqueue_event(self.user.id, "call_started", {})
+    def test_an_event_is_sent_once_per_stream(self):
         provider = ChatSSEProvider(self.user, None)
+        sig.push_call_event(self.user.id, "call_started", {})
         provider.poll(None)
         self.assertEqual(provider.poll(None), [])
+
+    def test_every_stream_of_a_user_gets_the_signal(self):
+        """The voice room and any other page of the user each run a stream:
+        whichever polls first must not take the signal from the other."""
+        other_page = ChatSSEProvider(self.user, None)
+        voice_room = ChatSSEProvider(self.user, None)
+        sig.send_signal("s1", self.user.id, 2, {"type": "offer"})
+
+        self.assertEqual(_names(other_page.poll(None)), ["call_signal"])
+        self.assertEqual(_names(voice_room.poll(None)), ["call_signal"])
+
+    def test_a_page_that_just_loaded_is_not_sent_what_came_before(self):
+        sig.push_call_event(self.user.id, "call_started", {})
+        provider = ChatSSEProvider(self.user, None)
+        self.assertEqual(_names(provider.get_initial_events()), ["unread"])
+        self.assertEqual(provider.poll(None), [])
+
+    def test_a_stream_opened_again_gets_what_was_queued_while_it_was_closed(self):
+        first = ChatSSEProvider(self.user, None)
+        sig.send_signal("s1", self.user.id, 2, {"type": "offer"})
+        ((_name, _data, resume_point),) = first.poll(None)
+        # The stream drops here, and the peer goes on signaling.
+        sig.send_signal("s1", self.user.id, 2, {"type": "ice"})
+
+        reopened = ChatSSEProvider(self.user, resume_point)
+        queued = [
+            data["signal"]["type"]
+            for name, data, _id in reopened.get_initial_events()
+            if name == "call_signal"
+        ]
+
+        self.assertEqual(queued, ["ice"])
+        self.assertEqual(reopened.poll(None), [])
+
+    def test_a_stream_that_sent_nothing_yet_still_names_where_it_stands(self):
+        """The id of another provider's event carries this resume point: the
+        stream reopened from it must not start the mailbox over."""
+        first = ChatSSEProvider(self.user, None)
+        sig.push_call_event(self.user.id, "call_started", {})
+
+        reopened = ChatSSEProvider(self.user, first.resume_point())
+
+        self.assertIn("call_started", _names(reopened.get_initial_events()))

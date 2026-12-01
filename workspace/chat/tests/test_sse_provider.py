@@ -74,6 +74,26 @@ class InteractionSSETests(TestCase):
             [e[0] for e in events2],
         )
 
+    def test_a_stream_opened_again_resumes_after_the_last_message_it_sent(self):
+        provider = ChatSSEProvider(self.user, last_event_id=None)
+        Message.objects.create(conversation=self.conv, author=self.bot, body="one")
+        ((_name, _data, resume_point),) = [
+            event for event in provider.poll("dirty") if event[0] == "message"
+        ]
+        # The stream drops here, and the conversation goes on.
+        second = Message.objects.create(
+            conversation=self.conv, author=self.bot, body="two"
+        )
+
+        reopened = ChatSSEProvider(self.user, last_event_id=resume_point)
+        sent = [
+            data["message"]["uuid"]
+            for name, data, _id in reopened.poll("dirty")
+            if name == "message"
+        ]
+
+        self.assertEqual(sent, [str(second.uuid)])
+
     def test_emits_conversation_updated_on_title_change(self):
         provider = ChatSSEProvider(self.user, last_event_id=None)
         self.conv.title = "Fresh AI title"

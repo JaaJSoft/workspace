@@ -108,8 +108,7 @@ set up (see [Notifications](../notifications/README.md)).
 - **Test call connection**, in the preferences, checks your microphone, the
   network path and a full loopback through the server. It does not start a
   real call. The *Connection diagnostic* button in the room runs the same
-  check during a call. Run it in a single tab: a second tab open on the app
-  can intercept the test.
+  check during a call.
 
 ## Administration
 

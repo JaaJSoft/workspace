@@ -8,6 +8,7 @@ collapse, and the three ways it used to drop events (a second tab draining it
 first, a reconnect with no way to resume, a lock that gave up).
 """
 
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -118,7 +119,7 @@ class UserEventMailboxTests(TestCase):
 
         with patch("workspace.core.sse_registry.notify_sse") as notify:
             push_user_event("x", 7, {"type": "a"})
-        notify.assert_called_once_with("x", 7)
+        notify.assert_called_once_with("x", 7, dirty=True)
 
     def test_two_readers_of_the_same_user_both_receive_every_event(self):
         """Regression: one tab's read used to empty the mailbox for the other."""
@@ -190,16 +191,39 @@ class UserEventMailboxTests(TestCase):
         self.assertEqual([payload for _seq, payload in entries], [{"type": "a"}])
         self.assertEqual(self._read("x", 7, cursor)[0], [{"type": "b"}])
 
-    def test_an_expired_entry_does_not_stall_the_cursor_behind_it(self):
-        """The held-back cursor is for entries in flight, not for missing ones:
-        a later entry that did arrive still carries the cursor forward."""
+    def test_a_number_taken_below_an_entry_is_not_skipped_before_its_entry_lands(
+        self,
+    ):
+        """Regression: of two pushes at the same moment, the one that took the
+        lower number can write last. A read in between used to carry its
+        cursor past that number, and the stream never got its event."""
+        from workspace.core.sse_registry import _entry_key, _next_seq, push_user_event
+
+        slow = _next_seq("x", 7)
+        push_user_event("x", 7, {"type": "fast"})
+
+        payloads, cursor = self._read("x", 7)
+        self.assertEqual((payloads, cursor), ([], 0))
+
+        entry = {"seq": slow, "at": time.time(), "payload": {"type": "slow"}}
+        cache.set(_entry_key("x", 7, slow), entry)
+
+        payloads, cursor = self._read("x", 7, cursor)
+        self.assertEqual(payloads, [{"type": "slow"}, {"type": "fast"}])
+        self.assertEqual(cursor, 2)
+
+    def test_a_number_whose_entry_never_comes_does_not_stall_the_cursor(self):
+        """Its entry expired, or its push died: once a push has had the time
+        to write, the entries queued after it carry the cursor forward."""
         from workspace.core.sse_registry import _entry_key, push_user_event
 
         push_user_event("x", 7, {"type": "a"})
         push_user_event("x", 7, {"type": "b"})
         cache.delete(_entry_key("x", 7, 1))  # aged out of the retention window
 
-        payloads, cursor = self._read("x", 7)
+        with patch.object(sse_registry, "_MAILBOX_WRITE_GRACE", 0):
+            payloads, cursor = self._read("x", 7)
+
         self.assertEqual(payloads, [{"type": "b"}])
         self.assertEqual(cursor, 2)
 
@@ -295,3 +319,29 @@ class MailboxProviderTests(TestCase):
         provider = self._provider()
         push_user_event("x", 7, {"type": "a"})
         self.assertEqual(provider.poll(None), [("a", {"type": "a"}, "1")])
+
+
+class DeclaredEventNamesTests(TestCase):
+    """A push goes out under its ``type``, which has to be a name pages can
+    listen to: one the provider of the slug declares."""
+
+    def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_a_push_under_a_declared_name_is_queued(self):
+        sse_registry.push_user_event("files", 7, {"type": "operation"})
+        self.assertEqual(sse_registry.mailbox_head("files", 7), 1)
+
+    def test_a_push_under_an_undeclared_name_is_refused(self):
+        for payload in ({"type": "files.operation"}, {"type": "exploded"}, {}):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                sse_registry.push_user_event("files", 7, payload)
+        self.assertEqual(sse_registry.mailbox_head("files", 7), 0)
+
+    def test_a_clean_push_wakes_the_stream_clean(self):
+        with patch.object(sse_registry, "notify_sse") as notify:
+            sse_registry.push_user_event("x", 7, {"type": "a"}, dirty=False)
+        notify.assert_called_once_with("x", 7, dirty=False)

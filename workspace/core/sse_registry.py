@@ -1,5 +1,6 @@
 import logging
 import threading
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -73,6 +74,9 @@ class SSERegistry:
                     f"SSE provider with slug '{provider_info.slug}' is already registered"
                 )
             self._providers[provider_info.slug] = provider_info
+
+    def get(self, slug: str) -> SSEProviderInfo | None:
+        return self._providers.get(slug)
 
     def get_all(self) -> dict[str, SSEProviderInfo]:
         return dict(self._providers)
@@ -150,6 +154,10 @@ _MAILBOX_TTL = 300
 _MAILBOX_SEQ_TTL = _MAILBOX_TTL * 12
 # Ceiling on how far back a resuming stream replays, so one read stays bounded.
 _MAILBOX_MAX_REPLAY = 500
+# How long a push is given to write its entry once it has taken its number.
+# Read against the clock of the process that pushed: a skew between hosts
+# lengthens or shortens it by as much.
+_MAILBOX_WRITE_GRACE = 2
 
 
 def _entry_key(slug, user_id, seq):
@@ -175,21 +183,39 @@ def mailbox_head(slug, user_id):
     return cache.get(_MAILBOX_SEQ_KEY.format(slug=slug, user_id=user_id)) or 0
 
 
-def push_user_event(slug, user_id, payload, *, supersedes=None):
+def _refuse_undeclared(slug, payload):
+    """A payload goes out under its ``type``, and pages listen to the names the
+    provider declares: under any other name it would reach nobody, silently.
+
+    A slug nobody registered has no provider to hold it to its names.
+    """
+    info = sse_registry.get(slug)
+    if info is None:
+        return
+    name = payload.get("type")
+    if name not in info.provider_cls.events:
+        raise ValueError(f"SSE provider '{slug}' declares no event named {name!r}")
+
+
+def push_user_event(slug, user_id, payload, *, supersedes=None, dirty=True):
     """Queue *payload* for *user_id* on provider *slug* and wake the stream.
 
     ``supersedes=(field, value)`` drops earlier queued payloads carrying the
     same value - for progress-style events where only the newest matters. The
     collapse happens when a stream reads, so it costs the push nothing and
     applies to every reader independently.
+
+    ``dirty`` as in ``notify_sse``: False when the payload is all there is to
+    tell, and nothing changed in the database.
     """
+    _refuse_undeclared(slug, payload)
     seq = _next_seq(slug, user_id)
-    entry = {"seq": seq, "payload": payload}
+    entry = {"seq": seq, "at": time.time(), "payload": payload}
     if supersedes is not None:
         field, value = supersedes
         entry["supersedes"] = [field, value]
     cache.set(_entry_key(slug, user_id, seq), entry, _MAILBOX_TTL)
-    notify_sse(slug, user_id)
+    notify_sse(slug, user_id, dirty=dirty)
 
 
 def _collapse_superseded(entries):
@@ -225,16 +251,22 @@ def read_user_events(slug, user_id, cursor):
         (e for e in found.values() if isinstance(e, dict) and "payload" in e),
         key=lambda e: e["seq"],
     )
-    # A push takes the sequence number first and writes the entry second, so
-    # the newest numbers can be reserved while their entries are still in
-    # flight. Stopping below the highest one that is missing leaves them for
-    # the next read instead of stepping over them; `low` floors the walk so an
-    # entry that genuinely expired cannot stall the cursor for good.
-    found_seqs = {entry["seq"] for entry in entries}
-    new_cursor = head
-    while new_cursor > low and new_cursor not in found_seqs:
-        new_cursor -= 1
-    return _collapse_superseded(entries), new_cursor
+    # A push takes its sequence number first and writes its entry second, so a
+    # number can be taken while its entry is still in flight, below entries
+    # that are already there as well as above them. The cursor stops under
+    # such a number and leaves it, with what follows, for the next read. A
+    # number whose entry expired, or whose push died, has nothing coming: it
+    # is stepped over once an entry queued after it has been there longer
+    # than a push takes to write, and `low` floors the walk.
+    now = time.time()
+    new_cursor = low
+    for entry in entries:
+        numbers_missing_below = entry["seq"] > new_cursor + 1
+        if numbers_missing_below and now - entry.get("at", 0) < _MAILBOX_WRITE_GRACE:
+            break
+        new_cursor = entry["seq"]
+    readable = [entry for entry in entries if entry["seq"] <= new_cursor]
+    return _collapse_superseded(readable), new_cursor
 
 
 class MailboxSSEProvider(SSEProvider):

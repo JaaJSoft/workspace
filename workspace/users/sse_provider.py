@@ -15,6 +15,8 @@ class PresenceSSEProvider(SSEProvider):
     only the statuses that moved since the last event.
     """
 
+    events = frozenset({"presence_snapshot", "presence_changes"})
+
     def __init__(self, user, last_event_id):
         super().__init__(user, last_event_id)
         self._watched = set()

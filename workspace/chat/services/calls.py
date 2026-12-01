@@ -2,7 +2,7 @@
 
 Durable state (CallSession, CallParticipant, the system message) is in the DB.
 Live presence is a cache heartbeat (auto-expiring) so a crashed/closed tab is
-reaped without a clean "leave". Lifecycle mutations fan out cache events via
+reaped without a clean "leave". Lifecycle mutations fan out events via
 ``call_signaling`` so the SSE poll delivers them in near real time.
 """
 
@@ -12,9 +12,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone, translation
 from django.utils.translation import gettext
 
-from workspace.core.sse_registry import notify_sse
-
-from .call_signaling import enqueue_event
+from .call_signaling import push_call_event
 
 DEFAULT_MEDIA_STATE = {"audio": True}
 
@@ -150,8 +148,7 @@ def _broadcast(conversation_id, event, data, exclude_user_id=None, member_ids=No
     for uid in member_ids:
         if exclude_user_id is not None and uid == exclude_user_id:
             continue
-        enqueue_event(uid, event, data)
-        notify_sse("chat", uid)
+        push_call_event(uid, event, data)
 
 
 def system_call_label(tool_data):

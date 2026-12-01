@@ -14,6 +14,7 @@ _REVISION_KEY = "projects:revision:{project_uuid}"
 
 class ProjectsSSEProvider(MailboxSSEProvider):
     slug = SLUG
+    events = frozenset({CHANGED})
 
 
 def _revision_floor():

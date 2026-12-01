@@ -391,10 +391,10 @@ class CallSystemMessageTests(MessagePostingMixin, TestCase):
         mock_push.assert_not_called()
 
     def test_announces_the_call_to_every_member(self, _push):
-        from workspace.chat.services.call_signaling import drain_events
+        from workspace.chat.tests.call_events import call_events
 
         self._start()
 
         for user in (self.author, self.alice, self.bob, self.bot):
-            events = [e["event"] for e in drain_events(user.id)]
+            events = [e["type"] for e in call_events(user.id)]
             self.assertIn("call_started", events, user.username)

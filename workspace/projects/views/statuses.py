@@ -1,10 +1,11 @@
+from django.http import Http404
 from django.utils.translation import gettext_lazy
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework.generics import ListCreateAPIView, RetrieveUpdateDestroyAPIView
 
 from workspace.common.views import ReorderView, taken_value_refused
 
-from ..models import TaskStatus
+from ..models import Project, TaskStatus
 from ..serializers import StatusDeleteQuerySerializer, TaskStatusSerializer
 from ..services.statuses import create_status, delete_status, reorder_statuses
 from .context import (
@@ -45,10 +46,13 @@ class StatusListView(_StatusWrites, ProjectContextMixin, ListCreateAPIView):
         return self.project.statuses.order_by("position", "created_at", "uuid")
 
     def perform_create(self, serializer):
-        with taken_value_refused("name", self.name_taken):
-            serializer.instance = create_status(
-                self.project, **serializer.validated_data
-            )
+        try:
+            with taken_value_refused("name", self.name_taken):
+                serializer.instance = create_status(
+                    self.project, **serializer.validated_data
+                )
+        except Project.DoesNotExist:
+            raise Http404 from None
 
 
 @extend_schema(tags=["Projects - Statuses & Labels"])

@@ -1159,6 +1159,22 @@ class PollFinalizeTests(PollTestMixin, APITestCase):
         self.assertEqual(self.poll.status, Poll.Status.OPEN)
         self.assertFalse(Event.objects.filter(title="Lunch").exists())
 
+    def test_a_slot_removed_as_the_finalize_takes_the_lock_is_refused(self):
+        """The owner's edit commits just before the finalize locks the poll:
+        the slot is looked up under the lock, so it is found gone."""
+        self.client.force_authenticate(self.owner)
+        with _slot_removed_before_lock(self.slot):
+            resp = self.client.post(
+                f"/api/v1/calendar/polls/{self.poll.uuid}/finalize",
+                {"slot": str(self.slot.uuid)},
+                format="json",
+            )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("slot", resp.data)
+        self.poll.refresh_from_db()
+        self.assertEqual(self.poll.status, Poll.Status.OPEN)
+        self.assertFalse(Event.objects.filter(title="Lunch").exists())
+
 
 # ── Invitations ──────────────────────────────────────────────────
 

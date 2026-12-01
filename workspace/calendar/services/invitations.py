@@ -59,15 +59,6 @@ def respond_to_invitation(event_id, user, status):
     membership.save(update_fields=["status"])
     event = Event.objects.select_related("owner", "calendar").get(pk=event_id)
 
-    if event.external_organizer and event.source_message_id:
-        from workspace.calendar.tasks import send_ics_reply
-
-        answer = membership.status
-        # A broker down must not turn the recorded answer into an error.
-        transaction.on_commit(
-            lambda: send_ics_reply.delay(str(event.pk), user.id, answer), robust=True
-        )
-
     if event.owner_id != user.id:
         with translation.override(get_user_language(event.owner)):
             notify(
@@ -79,4 +70,16 @@ def respond_to_invitation(event_id, user, status):
                 actor=user,
                 source=event,
             )
+
+    if event.external_organizer and event.source_message_id:
+        from workspace.calendar.tasks import send_ics_reply
+
+        answer = membership.status
+        # Queued once the answer is committed, and last, so a broker outage
+        # costs no other callback. Not robust: nothing else would send the
+        # reply, so the failure must reach the client, whose retry sends it
+        # again - a repeated REPLY only restates the answer.
+        transaction.on_commit(
+            lambda: send_ics_reply.delay(str(event.pk), user.id, answer)
+        )
     return membership, event

@@ -101,9 +101,11 @@ class EventRespondReplyTest(ReplyFixtureMixin, APITestCase):
         "workspace.calendar.tasks.send_ics_reply.delay",
         side_effect=ConnectionError("broker down"),
     )
-    def test_a_broker_down_keeps_the_answer_and_answers_204(self, _mock_send):
-        resp = self._answer("accepted")
-        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+    def test_a_broker_down_keeps_the_answer_and_reports_the_lost_reply(self, _):
+        """Nothing else would send the reply: the failure reaches the client,
+        whose retry sends it again, and the answer itself is kept."""
+        with self.assertRaises(ConnectionError):
+            self._answer("accepted")
         membership = EventMember.objects.get(event=self.event, user=self.user)
         self.assertEqual(membership.status, EventMember.Status.ACCEPTED)
 

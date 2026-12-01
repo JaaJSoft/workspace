@@ -2,7 +2,6 @@
 album, and nothing outside it."""
 
 import io
-import uuid
 import zipfile
 from datetime import UTC, datetime
 
@@ -11,12 +10,13 @@ from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.test import TestCase
+from django.utils import timezone
 from PIL import Image
 
 from workspace.files.models import File
 from workspace.files.services.sharing import share_file
 from workspace.files.services.thumbnails.generation import get_thumbnail_path
-from workspace.photos.models import AlbumShare
+from workspace.photos.models import AlbumItem, AlbumShare, MediaItem
 from workspace.photos.services.album_sharing import share_album
 from workspace.photos.services.albums import add_items, create_album
 
@@ -244,6 +244,43 @@ class AlbumArchiveTests(AlbumFilesTestCase):
 
         self.assertEqual(self.archive(response).namelist(), ["beach.jpg"])
 
+    def test_a_selection_of_any_size(self):
+        # A batch goes in slices; an archive is one download, so select all
+        # on a large album must fit in one request.
+        many = File.objects.bulk_create(
+            File(
+                owner=self.owner,
+                name=f"{i}.jpg",
+                node_type=File.NodeType.FILE,
+                path=f"{i}.jpg",
+                type="jpeg",
+                content="",
+            )
+            for i in range(1000)
+        )
+        MediaItem.objects.bulk_create(
+            MediaItem(
+                file=f, media_type=MediaItem.MediaType.PHOTO, analyzed_at=timezone.now()
+            )
+            for f in many
+        )
+        AlbumItem.objects.bulk_create(
+            AlbumItem(album=self.album, file=f, added_by=self.owner, position=i)
+            for i, f in enumerate(many, start=100)
+        )
+        uuids = [self.photo.uuid, self.second.uuid, *(f.uuid for f in many)]
+
+        response = self.client.post(
+            f"{API}/{self.album.uuid}/download",
+            {"uuids": [str(u) for u in uuids]},
+            content_type="application/json",
+        )
+
+        # The rows without bytes are left out of the archive.
+        self.assertEqual(
+            sorted(self.archive(response).namelist()), ["beach (2).jpg", "beach.jpg"]
+        )
+
     def test_a_selection_reaching_outside_the_album(self):
         elsewhere = make_photo(self.owner, "private.jpg", _at(15))
 
@@ -266,7 +303,6 @@ class AlbumArchiveTests(AlbumFilesTestCase):
             {"uuids": ["nope"]},
             {"uuids": []},
             {"uuids": [twice, twice]},
-            {"uuids": [str(uuid.uuid4()) for _ in range(1001)]},
         ):
             with self.subTest(size=len(body.get("uuids", ()))):
                 response = self.client.post(

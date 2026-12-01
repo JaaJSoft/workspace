@@ -1262,6 +1262,37 @@ test('a drag from a selected tile carries the selection, in page order', async (
   assert.deepEqual(target.inserted, ['a', 'c']);
 });
 
+test('a drag of more than the move takes goes in slices that keep the selection in order', async () => {
+  const uuids = Array.from({ length: 1001 }, (_, i) => `u${i}`);
+  for (const side of ['after', 'before']) {
+    const page = grid([...uuids, 'target'], { uuid: 'al1' });
+    const requests = [];
+    const app = load({
+      document: page.document,
+      getCSRFToken: () => 't',
+      fetch: jsonFetch((url) => (url.endsWith('/available-actions') ? { al1: [{ id: 'reorder' }] } : null), requests),
+    }).ctx.photosApp();
+    await app.syncAlbum();
+    app.selectAll();
+    app.toggleTileSelection(page.tiles.target, { shiftKey: false });
+    const target = page.tiles.target;
+    target.getBoundingClientRect = () => ({ left: 0, width: 100 });
+    const inserted = [];
+    target.after = (...moved) => inserted.push(...moved.map((t) => t.dataset.uuid));
+    target.before = (moved) => inserted.push(moved.dataset.uuid);
+
+    app.startTileDrag({ dataTransfer: dataTransfer() }, page.tiles.u0);
+    await app.dropTileDrag({ clientX: side === 'after' ? 80 : 20, preventDefault() {} }, target);
+
+    // The second slice lands next to the first, never next to the target.
+    assert.deepEqual(requests.slice(1).map((r) => [r[2].uuids.length, r[2][side]]), [
+      [1000, 'target'],
+      [1, side === 'after' ? 'u999' : 'target'],
+    ]);
+    assert.deepEqual(inserted, uuids);
+  }
+});
+
 test('no drag starts where the registry does not offer reorder', async () => {
   const page = grid(['a'], { uuid: 'al1' });
   const app = load({

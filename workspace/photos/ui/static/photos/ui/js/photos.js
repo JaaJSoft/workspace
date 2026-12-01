@@ -1663,16 +1663,24 @@ window.photosApp = function photosApp() {
       event.preventDefault();
       const side = this._dropSide(event, tile);
       this.endTileDrag();
+      // The move takes a thousand photos at a time. Each slice lands right
+      // after the one before it, so a selection of any size keeps its order,
+      // and the tiles of the slices that went through follow a refusal.
+      const done = [];
+      let anchor = target;
       try {
-        await photosJson('POST', `${ALBUMS_API}/${this.albumUuid}/items/move`, {
-          uuids: drag.uuids,
-          [side]: target,
-        });
+        for (const slice of photosBatches(drag.uuids, PHOTOS_BATCH_SIZE)) {
+          await photosJson('POST', `${ALBUMS_API}/${this.albumUuid}/items/move`, {
+            uuids: slice,
+            [side]: anchor,
+          });
+          done.push(...slice);
+          if (side === 'after') anchor = slice[slice.length - 1];
+        }
       } catch (_) {
         window.AppAlert.error(gettext('Failed to reorder the album'));
-        return;
       }
-      const moved = drag.uuids.map((u) => this._tile(u)).filter(Boolean);
+      const moved = done.map((u) => this._tile(u)).filter(Boolean);
       if (side === 'before') {
         moved.forEach((el) => tile.before(el));
       } else {

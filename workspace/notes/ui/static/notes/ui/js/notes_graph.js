@@ -15,7 +15,7 @@ const NODE_REL = 4;
 const MAX_ZOOM = 2;
 
 // A file a note embeds or links to, drawn next to the notes (the graph asks
-// for them with attachments=1): anything that is not a note.
+// for them with include_attachments=true): anything that is not a note.
 function isAttachment(node) {
   return !!(node && node.type && node.type !== 'markdown');
 }
@@ -26,7 +26,7 @@ function isAttachment(node) {
 function nodeColorKey(node, journalUuid) {
   if (isAttachment(node)) return 'attachment';
   if (node && node.is_favorite) return 'favorite';
-  if (journalUuid && node && node.parent === journalUuid) return 'journal';
+  if (journalUuid && node && node.parent && node.parent.uuid === journalUuid) return 'journal';
   return 'regular';
 }
 
@@ -255,26 +255,26 @@ async function _load() {
   // fetch resolves, the gen checks below discard this now-stale response.
   const gen = ++_openGen;
   _setLoading(true);
-  const params = ['type=markdown', 'attachments=1'];
+  const params = ['type=markdown', 'include_attachments=true'];
   if (_state.scope === 'all') params.push('scope=all');
-  // "mine" scope = the Notes folder subtree (under=); the "journal" kind narrows
+  // "mine" scope = the Notes folder subtree (ancestor=); the "journal" kind narrows
   // it to the Journal subtree instead. Other kinds map to generic favorite /
   // exclude filters - journal stays a notes concept, resolved here client-side.
   let under = _state.scope === 'mine' ? _state.notesRoot : null;
   if (_state.kind === 'favorite') {
-    params.push('favorites=1');
+    params.push('favorite=true');
   } else if (_state.kind === 'journal') {
     under = _state.journalUuid || under;
   } else if (_state.kind === 'regular') {
-    params.push('favorites=0');
+    params.push('favorite=false');
     if (_state.journalUuid) {
-      params.push('exclude_descendants_of=' + encodeURIComponent(_state.journalUuid));
+      params.push('exclude_ancestor=' + encodeURIComponent(_state.journalUuid));
     }
   }
-  if (under) params.push('under=' + encodeURIComponent(under));
-  if (_state.search) params.push('search=' + encodeURIComponent(_state.search));
+  if (under) params.push('ancestor=' + encodeURIComponent(under));
+  if (_state.search) params.push('q=' + encodeURIComponent(_state.search));
   if (_state.tags && _state.tags.length) {
-    params.push('tags=' + encodeURIComponent(_state.tags.join(',')));
+    params.push('tag=' + encodeURIComponent(_state.tags.join(',')));
   }
   const url = '/api/v1/files/graph?' + params.join('&');
   try {

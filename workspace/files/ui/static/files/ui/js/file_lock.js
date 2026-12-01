@@ -43,8 +43,8 @@ window.fileLock = function(fileUuid, getCSRFToken) {
   function startHeartbeat(self, onConflict) {
     stopHeartbeat();
     _heartbeatTimer = setInterval(function() {
-      _fetch('POST').then(function(resp) {
-        if (resp.status === 409) {
+      _fetch('PUT').then(function(resp) {
+        if (resp.status === 423) {
           resp.json().then(function(data) {
             self.lockOwner = data.locked_by ? data.locked_by.username : gettext('Another user');
             if (onConflict) onConflict();
@@ -86,13 +86,13 @@ window.fileLock = function(fileUuid, getCSRFToken) {
         }
       });
 
-      _fetch('POST').then(function(resp) {
+      _fetch('PUT').then(function(resp) {
         if (resp.ok) {
           _hasLock = true;
           self.lockOwner = null;
           if (callbacks && callbacks.onAcquired) callbacks.onAcquired();
           startHeartbeat(self, callbacks && callbacks.onLocked);
-        } else if (resp.status === 409) {
+        } else if (resp.status === 423) {
           _hasLock = false;
           resp.json().then(function(data) {
             self.lockOwner = data.locked_by ? data.locked_by.username : gettext('Another user');
@@ -114,7 +114,7 @@ window.fileLock = function(fileUuid, getCSRFToken) {
     forceUnlock: function(self, callbacks) {
       _fetch('DELETE').then(function() {
         _hasLock = false;
-        return _fetch('POST');
+        return _fetch('PUT');
       }).then(function(resp) {
         if (resp.ok) {
           _hasLock = true;

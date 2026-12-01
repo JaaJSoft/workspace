@@ -118,7 +118,7 @@ window.tagsMixin = function tagsMixin() {
         },
 
         async toggleTagFavorite(tag) {
-            const resp = await fetch('/api/v1/tags/' + tag.uuid, {
+            const resp = await fetch('/api/v1/files/tags/' + tag.uuid, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
                 body: JSON.stringify({ is_favorite: !tag.is_favorite }),
@@ -141,7 +141,7 @@ window.tagsMixin = function tagsMixin() {
                 iconClass: 'bg-error/10 text-error',
             });
             if (!confirmed) return;
-            const resp = await fetch('/api/v1/tags/' + tag.uuid, {
+            const resp = await fetch('/api/v1/files/tags/' + tag.uuid, {
                 method: 'DELETE',
                 headers: { 'X-CSRFToken': getCSRFToken() },
             });
@@ -171,15 +171,15 @@ window.tagsMixin = function tagsMixin() {
             if (!m.mergeSource || !m.mergeTarget || m.busy) return;
             m.busy = true;
             m.error = '';
-            const resp = await fetch('/api/v1/tags/' + m.mergeSource.uuid + '/merge', {
+            const resp = await fetch('/api/v1/files/tags/' + m.mergeSource.uuid + '/merge', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
                 body: JSON.stringify({ into: m.mergeTarget }),
             });
             m.busy = false;
             if (!resp.ok) {
-                const data = await resp.json().catch(() => ({}));
-                m.error = data.into || data.detail || gettext('Failed to merge the tags.');
+                const data = await resp.json().catch(() => null);
+                m.error = window.fileActions.firstErrorMessage(data, gettext('Failed to merge the tags.'));
                 return;
             }
             const merged = await resp.json();
@@ -201,7 +201,7 @@ window.tagsMixin = function tagsMixin() {
                 iconClass: 'bg-error/10 text-error',
             });
             if (!confirmed) return;
-            const resp = await fetch('/api/v1/tags/purge-unused', {
+            const resp = await fetch('/api/v1/files/tags/purge-unused', {
                 method: 'POST',
                 headers: { 'X-CSRFToken': getCSRFToken() },
             });
@@ -227,26 +227,17 @@ window.tagsMixin = function tagsMixin() {
             const target = this._tagTarget();
             if (!target) return;
             const hasIt = this.fileHasTag(tag.uuid);
+            const resp = await fetch('/api/v1/files/' + target.uuid + '/tags/' + tag.uuid, {
+                method: hasIt ? 'DELETE' : 'PUT',
+                headers: { 'X-CSRFToken': getCSRFToken() },
+            });
+            if (!resp.ok) return;
             if (hasIt) {
-                await fetch('/api/v1/files/' + target.uuid + '/tags/' + tag.uuid, {
-                    method: 'DELETE',
-                    headers: { 'X-CSRFToken': getCSRFToken() },
-                });
                 target.tags = target.tags.filter(function(t) {
                     return t.uuid !== tag.uuid;
                 });
             } else {
-                const resp = await fetch('/api/v1/files/' + target.uuid + '/tags', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-CSRFToken': getCSRFToken(),
-                    },
-                    body: JSON.stringify({ tag: tag.uuid }),
-                });
-                if (resp.ok) {
-                    target.tags.push({ uuid: tag.uuid, name: tag.name, icon: tag.icon, color: tag.color });
-                }
+                target.tags.push({ uuid: tag.uuid, name: tag.name, icon: tag.icon, color: tag.color });
             }
         },
 
@@ -283,7 +274,7 @@ window.tagsMixin = function tagsMixin() {
             m.error = '';
 
             const isEdit = !!m.uuid;
-            const url = isEdit ? '/api/v1/tags/' + m.uuid : '/api/v1/tags';
+            const url = isEdit ? '/api/v1/files/tags/' + m.uuid : '/api/v1/files/tags';
             const resp = await fetch(url, {
                 method: isEdit ? 'PATCH' : 'POST',
                 headers: {
@@ -294,8 +285,8 @@ window.tagsMixin = function tagsMixin() {
             });
 
             if (!resp.ok) {
-                const data = await resp.json().catch(function() { return {}; });
-                m.error = data.name ? data.name[0] : (data.detail || gettext('Failed to save tag.'));
+                const data = await resp.json().catch(function() { return null; });
+                m.error = window.fileActions.firstErrorMessage(data, gettext('Failed to save tag.'));
                 m.saving = false;
                 return;
             }
@@ -334,7 +325,7 @@ window.tagsMixin.requestTags = (function () {
     let shared = null;
     return function requestTags() {
         if (!shared) {
-            shared = fetch('/api/v1/tags').then((resp) => (resp.ok ? resp.json() : null));
+            shared = fetch('/api/v1/files/tags').then((resp) => (resp.ok ? resp.json() : null));
             Promise.resolve().then(() => { shared = null; });
         }
         return shared;

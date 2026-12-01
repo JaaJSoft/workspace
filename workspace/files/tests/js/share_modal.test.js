@@ -1,11 +1,28 @@
 const assert = require('node:assert');
 const { test } = require('node:test');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScript, loadScripts } = require('../../../common/tests/js/loader');
+const { reply } = require('./api');
+
+const SCRIPTS = [
+  'workspace/files/ui/static/files/ui/js/file_actions.js',
+  'workspace/files/ui/static/files/ui/js/share_modal.js',
+];
 
 function modal() {
   const ctx = loadScript('workspace/files/ui/static/files/ui/js/share_modal.js');
   return ctx.shareModal();
 }
+
+const ann = { id: 3, username: 'ann', first_name: 'Ann', last_name: 'Lee', avatar_url: null };
+const team = { id: 3, name: 'Team' };
+const roadmap = { uuid: 'p1', name: 'Roadmap', key: 'RM' };
+
+// Shares as GET /api/v1/files/<uuid>/shares answers them.
+const SHARES = [
+  { uuid: 's1', user: ann, group: null, project: null, permission: 'ro', created_at: '2030-01-01T00:00:00Z' },
+  { uuid: 's2', user: null, group: team, project: null, permission: 'rw', created_at: '2030-01-02T00:00:00Z' },
+  { uuid: 's3', user: null, group: null, project: roadmap, permission: 'ro', created_at: '2030-01-03T00:00:00Z' },
+];
 
 test('a file target offers no mode choice', () => {
   const app = modal();
@@ -47,12 +64,22 @@ test('only a file target offers user-to-user sharing', () => {
   assert.equal(app.canShareWithPeople(), false);
 });
 
+test('a share reads as an entry naming who it is with', () => {
+  const app = modal();
+  const entries = SHARES.map(share => app.shareEntry(share));
+  assert.deepStrictEqual(
+    entries.map(e => [e.uuid, e.type, app.entryKey(e), app.entryName(e), app.entrySubtitle(e), e.permission]),
+    [
+      ['s1', 'user', 'user:3', 'ann', 'Ann Lee', 'ro'],
+      ['s2', 'group', 'group:3', 'Team', 'Group', 'rw'],
+      ['s3', 'project', 'project:p1', 'Roadmap', 'Project', 'ro'],
+    ],
+  );
+});
+
 test('user and group entries with the same id are distinct', () => {
   const app = modal();
-  app.shares = [
-    { type: 'user', id: 3, username: 'ann', permission: 'ro' },
-    { type: 'group', id: 3, name: 'Team', permission: 'rw' },
-  ];
+  app.shares = SHARES.slice(0, 2).map(share => app.shareEntry(share));
   const keys = Array.from(app.displayList).map(e => e.key);
   assert.deepStrictEqual(keys, ['user:3', 'group:3']);
 
@@ -63,20 +90,77 @@ test('user and group entries with the same id are distinct', () => {
 
 test('a group already shared with is not offered again', () => {
   const app = modal();
-  app.groups = [{ id: 1, name: 'Team' }, { id: 2, name: 'Ops' }];
-  app.shares = [{ type: 'group', id: 1, name: 'Team', permission: 'ro' }];
+  app.groups = [{ id: 3, name: 'Team' }, { id: 2, name: 'Ops' }];
+  app.shares = [app.shareEntry(SHARES[1])];
   assert.deepStrictEqual(Array.from(app.selectableGroups()).map(g => g.id), [2]);
 
-  app.stageAdd({ type: 'group', id: 2, name: 'Ops' });
+  app.stageAdd({ type: 'group', target: { id: 2, name: 'Ops' } });
   assert.deepStrictEqual(Array.from(app.selectableGroups()), []);
   assert.equal(app.pendingAdds.length, 1);
 });
 
-test('a share target maps to its request body', () => {
+test('someone already shared with is not staged a second time', () => {
   const app = modal();
-  assert.deepStrictEqual({ ...app.targetBody('group', 7) }, { group: 7 });
-  assert.deepStrictEqual({ ...app.targetBody('user', 7) }, { shared_with: 7 });
-  assert.deepStrictEqual({ ...app.splitKey('group:7') }, { type: 'group', id: '7' });
+  app.shares = [app.shareEntry(SHARES[0])];
+  app.stageRemove('user:3');
+
+  app.stageAdd({ type: 'user', target: ann });
+
+  assert.equal(app.pendingAdds.length, 0);
+  assert.equal(app.pendingRemovals.size, 0, 'picking them again undoes the removal');
+});
+
+function sharingModal() {
+  const requests = [];
+  const ctx = loadScripts(SCRIPTS, {
+    fetch: async (url, options = {}) => {
+      requests.push([options.method || 'GET', url, options.body ? JSON.parse(options.body) : null]);
+      return reply(url.endsWith('/shares') && !options.method ? 200 : 204, SHARES);
+    },
+    getCSRFToken: () => 'token',
+    AppAlert: { success() {}, error() {} },
+    dispatchEvent: () => true,
+    CustomEvent: class { constructor(type) { this.type = type; } },
+  });
+  const app = ctx.shareModal();
+  app.fileUuid = 'f1';
+  app.closeModal = () => {};
+  return { app, requests };
+}
+
+test('the shares of a file are loaded as entries', async () => {
+  const { app, requests } = sharingModal();
+  await app.loadShares();
+  assert.deepStrictEqual(requests, [['GET', '/api/v1/files/f1/shares', null]]);
+  assert.deepStrictEqual(Array.from(app.displayList).map(e => e.key), ['user:3', 'group:3', 'project:p1']);
+});
+
+test('saving adds each new target, changes a permission and removes a share at its own address', async () => {
+  const { app, requests } = sharingModal();
+  await app.loadShares();
+  requests.length = 0;
+
+  app.stageAdd({ type: 'user', target: { id: 9, username: 'bob' } });
+  app.stageAdd({ type: 'group', target: { id: 4, name: 'Ops' } });
+  app.stagePermissionChange('group:4', 'rw', true);
+  app.stagePermissionChange('user:3', 'rw', false);
+  app.stageRemove('project:p1');
+  await app.save();
+
+  assert.deepStrictEqual(requests.slice(0, 4), [
+    ['POST', '/api/v1/files/f1/shares', { user: 9, permission: 'ro' }],
+    ['POST', '/api/v1/files/f1/shares', { group: 4, permission: 'rw' }],
+    ['PATCH', '/api/v1/files/shares/s1', { permission: 'rw' }],
+    ['DELETE', '/api/v1/files/shares/s3', null],
+  ]);
+});
+
+test('a permission put back to what the share holds is not sent', async () => {
+  const { app } = sharingModal();
+  await app.loadShares();
+  app.stagePermissionChange('user:3', 'rw', false);
+  app.stagePermissionChange('user:3', 'ro', false);
+  assert.equal(app.hasChanges, false);
 });
 
 test('a failed group listing clears the groups from the previous open', async () => {
@@ -90,7 +174,7 @@ test('a failed group listing clears the groups from the previous open', async ()
 });
 
 function linkModal(fetchImpl) {
-  const ctx = loadScript('workspace/files/ui/static/files/ui/js/share_modal.js', {
+  const ctx = loadScripts(SCRIPTS, {
     fetch: fetchImpl,
     getCSRFToken: () => 'token',
     gettext: (text) => text,
@@ -99,12 +183,6 @@ function linkModal(fetchImpl) {
   app.fileUuid = 'f1';
   return app;
 }
-
-const reply = (status, body) => ({
-  ok: status >= 200 && status < 300,
-  status,
-  json: async () => body,
-});
 
 test('a revoke the server refused keeps the link listed and says so', async () => {
   const app = linkModal(async () => reply(500, {}));
@@ -115,9 +193,14 @@ test('a revoke the server refused keeps the link listed and says so', async () =
 });
 
 test('a revoked link leaves the list', async () => {
-  const app = linkModal(async () => reply(204, null));
+  const requests = [];
+  const app = linkModal(async (url, options) => {
+    requests.push([options.method, url]);
+    return reply(204, null);
+  });
   app.shareLinks = [{ uuid: 'l1' }, { uuid: 'l2' }];
   await app.deleteShareLink('l1');
+  assert.deepStrictEqual(requests, [['DELETE', '/api/v1/files/share-links/l1']]);
   assert.deepStrictEqual(app.shareLinks.map(l => l.uuid), ['l2']);
   assert.equal(app.linkError, '');
 });

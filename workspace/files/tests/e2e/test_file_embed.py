@@ -340,7 +340,7 @@ class FileEmbedTests(RealDragMixin, PlaywrightTestCase):
         self.page.keyboard.press("End")
         self.page.keyboard.press("Enter")
         with self.page.expect_response(
-            lambda r: "/api/v1/files" in r.url and "search=report" in r.url,
+            lambda r: "/api/v1/files" in r.url and "q=report" in r.url,
             timeout=20000,
         ):
             self.page.keyboard.type("![[report")

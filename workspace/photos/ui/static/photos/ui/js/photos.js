@@ -44,7 +44,7 @@ const PHOTO_PREF_REFRESH = {
 // blurred under every blur preference but off.
 const SENSITIVE_MARKED_LEVEL = 4;
 
-// The actions endpoint refuses more than 200 uuids per call.
+// How many photos one request for their available actions asks about.
 const PHOTOS_ACTIONS_BATCH = 200;
 
 // The album actions its header menu offers: the ones on the album as a whole.
@@ -801,8 +801,7 @@ window.photosApp = function photosApp() {
 
     async toggleFavorite(uuid, isFavorite) {
       try {
-        const done = await window.fileActions.setFavorite([uuid], !isFavorite);
-        if (!done.length) throw new Error();
+        await window.fileActions.setFavorite([uuid], !isFavorite);
         const tile = this._tile(uuid);
         if (tile) tile.dataset.favorite = isFavorite ? '0' : '1';
         this._forgetActions([uuid]);
@@ -815,12 +814,7 @@ window.photosApp = function photosApp() {
     // them. Resolves to whether the server took it.
     async markSensitive(uuids, sensitive) {
       try {
-        const response = await fetch('/api/v1/files/sensitive', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-          body: JSON.stringify({ uuids, sensitive }),
-        });
-        if (!response.ok) throw new Error();
+        await window.fileActions.setSensitive(uuids, sensitive);
       } catch (_) {
         window.AppAlert.error(gettext('Failed to update the photos'));
         return false;

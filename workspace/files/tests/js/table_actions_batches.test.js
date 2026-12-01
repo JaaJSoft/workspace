@@ -4,9 +4,9 @@ const assert = require('node:assert');
 const { test } = require('node:test');
 const { loadScripts } = require('../../../common/tests/js/loader');
 
-// The actions endpoint refuses more than 200 UUIDs per call. A listing
-// larger than that used to get a 400 back and no actions at all: no
-// context menu, no favourite toggle, no bulk bar. The fetch has to slice.
+// A long listing asks for its actions in slices, so the first rows get
+// their context menu, favourite toggle and bulk bar before the last ones
+// are answered.
 function makeTable(fetchCalls, { deferred = false, failing = [] } = {}) {
   const ctx = loadScripts([
     'workspace/files/ui/static/files/ui/js/file_actions.js',
@@ -53,7 +53,7 @@ test('fetchActions asks in slices of 200 and merges the answers', async () => {
   await table.fetchActions();
 
   assert.deepStrictEqual(fetchCalls.map((c) => c.uuids.length), [200, 200, 50]);
-  assert.ok(fetchCalls.every((c) => c.url === '/api/v1/files/actions'));
+  assert.ok(fetchCalls.every((c) => c.url === '/api/v1/files/available-actions'));
   assert.deepStrictEqual(Array.from(fetchCalls.flatMap((c) => c.uuids)), table.originalRows.map((r) => r.dataset.uuid));
   assert.equal(Object.keys(table.actionsMap).length, 450);
   assert.equal(table.actionsMap['uuid-449'][0].id, 'rename');

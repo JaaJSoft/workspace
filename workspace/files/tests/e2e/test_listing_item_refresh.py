@@ -54,7 +54,10 @@ class ListingItemRefreshTests(PlaywrightTestCase):
     def _open(self, mode="list", items=3):
         set_setting(self.owner, "files", "preferences", {"defaultViewMode": mode})
         with self.page.expect_response(
-            lambda r: r.request.method == "POST" and "/api/v1/files/actions" in r.url
+            lambda r: (
+                r.request.method == "POST"
+                and "/api/v1/files/available-actions" in r.url
+            )
         ):
             self.page.goto(f"{self.live_server_url}/files")
         self.page.evaluate("document.getElementById('djDebugRoot')?.remove()")

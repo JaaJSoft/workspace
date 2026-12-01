@@ -31,11 +31,13 @@ class MarkdownViewerOpenTests(PlaywrightTestCase):
             mime_type="text/markdown",
         )
         writes = []
+        # The save alone: taking the editing lock is a PUT on the same file.
+        content_url = f"/api/v1/files/{note.uuid}/content"
         self.page.on(
             "request",
             lambda r: (
                 writes.append(r.url)
-                if r.method in ("PATCH", "PUT") and str(note.uuid) in r.url
+                if r.method == "PUT" and r.url.split("?")[0].endswith(content_url)
                 else None
             ),
         )

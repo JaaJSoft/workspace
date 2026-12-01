@@ -125,6 +125,8 @@
     <script src="{% static 'ui/js/card_popover.js' %}"></script>
     <script src="{% static 'users/ui/js/avatar.js' %}"></script>
     <script src="{% static 'files/ui/js/note_card.js' %}"></script>
+    {# The file picker above lists folders through it, and so do the viewers any page may open. #}
+    <script src="{% static 'files/ui/js/file_actions.js' %}"></script>
     {# The image viewer's rotation and crop geometry: any page may open the viewer. #}
     <script src="{% static 'files/ui/js/image_edit.js' %}"></script>
     <script src="{% static 'users/ui/js/user_selector.js' %}"></script>

@@ -1,5 +1,5 @@
 """E2E test: the file context menu renders exactly the actions the
-``POST /api/v1/files/actions`` endpoint declares for the target file.
+``POST /api/v1/files/available-actions`` endpoint declares for the target file.
 
 CLAUDE.md > File Actions makes the rule explicit: the backend
 ``ActionRegistry`` is the single source of truth, and the UI must never
@@ -48,7 +48,7 @@ class ContextMenuMatchesActionsEndpointTests(PlaywrightTestCase):
 
         self.login_as(user)
 
-        # ``fileBrowser().init()`` fires ``POST /api/v1/files/actions``
+        # ``fileBrowser().init()`` fires ``POST /api/v1/files/available-actions``
         # for all visible row UUIDs as the page mounts. Capturing that
         # response gives us *both* the canonical API payload (which the
         # UI is supposed to mirror) AND a synchronization point: by the
@@ -60,7 +60,10 @@ class ContextMenuMatchesActionsEndpointTests(PlaywrightTestCase):
         # (``[x-data="fileBrowser()"]`` with the parens) and to whatever
         # name the component happens to use today.
         with self.page.expect_response(
-            lambda r: r.request.method == "POST" and "/api/v1/files/actions" in r.url
+            lambda r: (
+                r.request.method == "POST"
+                and "/api/v1/files/available-actions" in r.url
+            )
         ) as resp_info:
             self.page.goto(f"{self.live_server_url}/files")
         api_response = resp_info.value
@@ -128,7 +131,7 @@ class ContextMenuMatchesActionsEndpointTests(PlaywrightTestCase):
         self.assertEqual(
             sorted(menu_labels),
             api_labels,
-            "context menu labels diverge from /api/v1/files/actions:\n"
+            "context menu labels diverge from /api/v1/files/available-actions:\n"
             f"  menu: {sorted(menu_labels)}\n"
             f"  api:  {api_labels}",
         )

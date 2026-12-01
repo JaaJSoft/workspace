@@ -292,39 +292,26 @@ window.fileBrowser = function fileBrowser() {
         }
       }
 
-      const file = new File([''], finalName, {
-        type: mimeType || 'application/octet-stream'
-      });
-      const formData = new FormData();
-      formData.append('name', finalName);
-      formData.append('node_type', 'file');
-      formData.append('content', file);
-      if (mimeType) {
-        formData.append('mime_type', mimeType);
-      }
-      if (this.currentFolder) {
-        formData.append('parent', this.currentFolder);
-      }
+      // No bytes: the server makes a file created without any an empty one.
+      const body = { name: finalName, node_type: 'file' };
+      if (mimeType) body.mime_type = mimeType;
+      if (this.currentFolder) body.parent = this.currentFolder;
 
       try {
         const response = await fetch('/api/v1/files', {
           method: 'POST',
           headers: {
+            'Content-Type': 'application/json',
             'X-CSRFToken': getCSRFToken()
           },
-          body: formData
+          body: JSON.stringify(body)
         });
         if (response.ok) {
           document.getElementById('create-file-dialog').close();
           this.refreshFolderBrowser();
         } else {
-          let data = {};
-          try {
-            data = await response.json();
-          } catch (error) {
-            data = {};
-          }
-          window.AppAlert.error(data.detail || gettext('Failed to create file'));
+          const refusal = await response.json().catch(() => null);
+          window.AppAlert.error(window.fileActions.firstErrorMessage(refusal, gettext('Failed to create file')));
         }
       } catch (error) {
         window.AppAlert.error(gettext('Failed to create file'));
@@ -400,14 +387,23 @@ window.fileBrowser = function fileBrowser() {
       this.refreshFolderBrowser();
     },
 
+    // What to ask the list for the nodes of one type sitting in *folderId*,
+    // the personal root when there is none.
+    _childrenQuery(folderId, nodeType) {
+      return folderId
+        ? { node_type: nodeType, parent: folderId }
+        : { node_type: nodeType, parent: 'none', scope: 'mine' };
+    },
+
     async _childFolders(folderId) {
-      const params = new URLSearchParams({ node_type: 'folder' });
-      if (folderId) params.set('parent', folderId);
       const folders = new Map();
-      const response = await fetch(`/api/v1/files?${params}`, { headers: { Accept: 'application/json' } });
-      if (!response.ok) return folders;
-      const rows = await response.json();
-      for (const row of Array.isArray(rows) ? rows : rows.results || []) {
+      let rows;
+      try {
+        rows = await window.fileActions.listAll(this._childrenQuery(folderId, 'folder'));
+      } catch (_) {
+        return folders;
+      }
+      for (const row of rows) {
         folders.set(row.name.toLowerCase(), row.uuid);
       }
       return folders;
@@ -541,13 +537,9 @@ window.fileBrowser = function fileBrowser() {
     },
 
     async _siblingFileNames(folderId) {
-      const params = new URLSearchParams({ node_type: 'file' });
-      if (folderId) params.set('parent', folderId);
       try {
-        const response = await fetch(`/api/v1/files?${params}`, { headers: { Accept: 'application/json' } });
-        if (!response.ok) return new Set();
-        const rows = await response.json();
-        return new Set((Array.isArray(rows) ? rows : rows.results || []).map(f => f.name.toLowerCase()));
+        const rows = await window.fileActions.listAll(this._childrenQuery(folderId, 'file'));
+        return new Set(rows.map(f => f.name.toLowerCase()));
       } catch (_) {
         return new Set();
       }
@@ -723,35 +715,16 @@ window.fileBrowser = function fileBrowser() {
     },
 
 
-    // Blurs the previews for everyone who can open the files, or stops
-    // blurring them.
     async markSensitive(uuids, sensitive) {
       if (!uuids.length) return;
-      uuids.forEach(uuid => this._startLoading(uuid));
+      this._startLoading(...uuids);
       try {
-        const response = await fetch('/api/v1/files/sensitive', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRFToken': getCSRFToken()
-          },
-          body: JSON.stringify({ uuids, sensitive })
-        });
-        if (response.ok) {
-          this.refreshFolderBrowser();
-          return;
-        }
-        let data = {};
-        try {
-          data = await response.json();
-        } catch (error) {
-          data = {};
-        }
-        window.AppAlert.error(data.detail || gettext('Failed to update the files'));
+        await window.fileActions.setSensitive(uuids, sensitive);
+        this.refreshFolderBrowser();
       } catch (error) {
-        window.AppAlert.error(gettext('Failed to update the files'));
+        window.AppAlert.error(error.message || gettext('Failed to update the files'));
       } finally {
-        uuids.forEach(uuid => this._stopLoading(uuid));
+        this._stopLoading(...uuids);
       }
     },
 

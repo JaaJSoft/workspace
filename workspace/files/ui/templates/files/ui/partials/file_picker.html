@@ -60,11 +60,9 @@
 
     async fetchSpaces() {
       try {
-        const res = await fetch('/api/v1/files?groups=1', { credentials: 'same-origin' });
-        if (!res.ok) return;
-        const roots = await res.json();
+        const roots = await window.fileActions.listAll({ parent: 'none', scope: 'groups', node_type: 'folder' });
         const groupSpaces = roots
-          .map(f => ({ key: 'group:' + f.group, name: f.name, rootUuid: f.uuid, groupId: f.group }))
+          .map(f => ({ key: 'group:' + f.group.id, name: f.name, rootUuid: f.uuid, groupId: f.group.id }))
           .sort((a, b) => a.name.localeCompare(b.name));
         this.spaces = [this.personalSpace, ...groupSpaces];
       } catch (e) { /* ignore */ }
@@ -104,22 +102,18 @@
     async fetchItems(parentUuid) {
       this.loading = true;
       try {
-        let url = '/api/v1/files';
-        if (!this.isFileMode) url += '?node_type=folder';
-        if (parentUuid) url += (url.includes('?') ? '&' : '?') + 'parent=' + parentUuid;
-        const res = await fetch(url, { credentials: 'same-origin' });
-        if (res.ok) {
-          const data = await res.json();
-          // Once per node: a folder can hold a file and shortcuts to it.
-          const seen = new Set();
-          const all = (data.results || data)
-            .map((item) => this.throughShortcut(item))
-            .filter((item) => item && !seen.has(item.uuid) && seen.add(item.uuid));
-          this.items = all.sort((a, b) => {
-            if (a.node_type !== b.node_type) return a.node_type === 'folder' ? -1 : 1;
-            return a.name.localeCompare(b.name);
-          });
-        }
+        const params = parentUuid ? { parent: parentUuid } : { parent: 'none', scope: 'mine' };
+        if (!this.isFileMode) params.node_type = 'folder';
+        const rows = await window.fileActions.listAll(params);
+        // Once per node: a folder can hold a file and shortcuts to it.
+        const seen = new Set();
+        const all = rows
+          .map((item) => this.throughShortcut(item))
+          .filter((item) => item && !seen.has(item.uuid) && seen.add(item.uuid));
+        this.items = all.sort((a, b) => {
+          if (a.node_type !== b.node_type) return a.node_type === 'folder' ? -1 : 1;
+          return a.name.localeCompare(b.name);
+        });
       } catch (e) { /* ignore */ }
       this.loading = false;
     },
@@ -127,13 +121,11 @@
     async searchFiles(query) {
       this.loading = true;
       try {
-        let url = '/api/v1/files?node_type=file&search=' + encodeURIComponent(query);
-        if (this.space.groupId) url += '&group=' + this.space.groupId;
-        const res = await fetch(url, { credentials: 'same-origin' });
-        if (res.ok) {
-          const data = await res.json();
-          this.items = (data.results || data).sort((a, b) => a.name.localeCompare(b.name));
-        }
+        const params = { node_type: 'file', q: query };
+        if (this.space.groupId) params.group = this.space.groupId;
+        else params.scope = 'mine';
+        const rows = await window.fileActions.listAll(params);
+        this.items = rows.sort((a, b) => a.name.localeCompare(b.name));
       } catch (e) { /* ignore */ }
       this.loading = false;
     },
@@ -222,7 +214,7 @@
           await this.fetchItems(this.currentFolder?.uuid || this.space.rootUuid);
         } else {
           const err = await res.json().catch(() => ({}));
-          AppDialog.error({ message: err.detail || err.name?.[0] || '{{ create_folder_failed_message|escapejs }}' });
+          AppDialog.error({ message: window.fileActions.firstErrorMessage(err, '{{ create_folder_failed_message|escapejs }}') });
         }
       } catch (e) { /* ignore */ }
       this.creatingFolder = false;

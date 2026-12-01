@@ -159,7 +159,7 @@ class _ListingItemInteractions:
         with self.page.expect_response(
             lambda r: (
                 r.request.method == "POST"
-                and r.url.endswith("/api/v1/files/favorites")
+                and r.url.endswith("/api/v1/files/batch")
                 and str(self.note.uuid) in (r.request.post_data or "")
             )
         ):

@@ -6,11 +6,13 @@ client that next opened the entry would read a legitimate half-write as
 tampering.
 """
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from ..models import EntryField, VaultEntry
 from ..queries import visible_folders, visible_tags
 from .metadata import entry_metadata_payload
+from .records import minting, store_signed, verify_signature
 
 
 class EntryWriteError(Exception):
@@ -32,10 +34,15 @@ class UnknownTag(EntryWriteError):
     pass
 
 
-# What a write stores: the columns entry_signature_payload covers, the
-# signature over them, and the timestamp. The trash stamp and last use are
-# outside the signature and belong to other writers; republishing them from
-# the instance the request loaded would undo a trash that landed meanwhile.
+class Unstorable(EntryWriteError):
+    """The model refused the row. ``resolve_folder`` already scoped the
+    folder to the vault, so this is a floor that should never be reached."""
+
+
+# What a write stores: the columns entry_signature_payload covers and the
+# signature over them. The trash stamp and last use are outside the signature
+# and belong to other writers; republishing them from the instance the request
+# loaded would undo a trash that landed meanwhile.
 SIGNED_ENTRY_COLUMNS = (
     "type",
     "folder",
@@ -45,7 +52,6 @@ SIGNED_ENTRY_COLUMNS = (
     "entry_version",
     "is_favorite",
     "metadata_sig",
-    "updated_at",
 )
 
 
@@ -101,16 +107,44 @@ def resolve_tags(user, vault, tag_uuids):
     return [found[value] for value in wanted]
 
 
+def stored_entry_data(entry):
+    """What *entry* stores, in the words of a write: what a partial update
+    is laid over. Reads the prefetched tags and fields."""
+    return {
+        "type": entry.type,
+        "folder": entry.folder_id,
+        "tags": [tag.uuid for tag in entry.tags.all()],
+        "is_favorite": entry.is_favorite,
+        "encrypted_name": entry.encrypted_name,
+        "encrypted_notes": entry.encrypted_notes,
+        "fields": {
+            field.field_id: field.encrypted_value for field in entry.fields.all()
+        },
+    }
+
+
 @transaction.atomic
-def write_entry(entry, *, tags, fields):
+def write_entry(entry, *, tags, fields, read_signature=None):
     """Store *entry*, its tag set and its complete field set.
+
+    A new entry is inserted, and a uuid already taken raises IntegrityError
+    instead of overwriting the row that holds it. An existing one is written
+    where *read_signature* still stands.
 
     The field set is replaced wholesale rather than diffed: the signature
     covers the whole set, so a diff would be an optimisation of the one
     operation whose atomicity is the point.
     """
-    entry.full_clean(exclude=["uuid"])
-    entry.save(update_fields=SIGNED_ENTRY_COLUMNS)
+    try:
+        entry.full_clean(exclude=["uuid"])
+    except ValidationError:
+        raise Unstorable from None
+    if read_signature is None:
+        entry.save(force_insert=True)
+    else:
+        # The row first: under PostgreSQL its lock serialises this write with
+        # another one before a tag or a field moves.
+        store_signed(entry, SIGNED_ENTRY_COLUMNS, read_signature=read_signature)
     entry.tags.set(tags)
     entry.fields.all().delete()
     EntryField.objects.bulk_create(
@@ -118,6 +152,49 @@ def write_entry(entry, *, tags, fields):
         for field_id, value in fields.items()
     )
     return entry
+
+
+def _filled(entry, user, identity, data):
+    """Lay *data* on *entry* and check its signature: the tags to store.
+
+    Nothing touches the database before the signature verifies: the payload
+    is built from the instance carrying exactly the columns about to be
+    written.
+    """
+    folder = resolve_folder(user, entry.vault, data["folder"])
+    tags = resolve_tags(user, entry.vault, data["tags"])
+    entry.type = data["type"]
+    entry.folder = folder
+    entry.is_favorite = data["is_favorite"]
+    entry.encrypted_name = data["encrypted_name"]
+    entry.encrypted_notes = data["encrypted_notes"]
+    entry.metadata_sig = data["metadata_sig"]
+    payload = entry_signature_payload(
+        entry,
+        signer_account_uuid=identity.uuid,
+        tag_uuids=[tag.uuid for tag in tags],
+        fields=data["fields"],
+    )
+    verify_signature(payload, identity, data["metadata_sig"])
+    return tags
+
+
+def create_entry(user, identity, vault, data):
+    # The generation the vault key is on right now, never the column default:
+    # an entry created after a rotation would otherwise sign a key generation
+    # it was not encrypted under.
+    entry = VaultEntry(uuid=data["uuid"], vault=vault, key_version=vault.key_version)
+    tags = _filled(entry, user, identity, data)
+    with minting():
+        write_entry(entry, tags=tags, fields=data["fields"])
+    return entry
+
+
+def update_entry(user, identity, entry, data):
+    """Store *data*, every signed attribute of *entry*, over it."""
+    read_signature = entry.metadata_sig
+    tags = _filled(entry, user, identity, data)
+    write_entry(entry, tags=tags, fields=data["fields"], read_signature=read_signature)
 
 
 def entry_queryset():
@@ -130,8 +207,9 @@ def entry_queryset():
 def required_entry_actions(entry, data):
     """The registry actions a write of *data* over *entry* amounts to.
 
-    A write carries every signed field, so what it asks for is what differs
-    from the stored row. A write that differs from nothing requires nothing,
+    *data* names every signed attribute - a partial update was laid over the
+    stored ones first - so what it asks for is what differs from the stored
+    row. A write that differs from nothing requires nothing,
     which is why re-sending a trashed entry unchanged stays harmless. Reads
     the prefetched tags and fields: no query of its own.
     """

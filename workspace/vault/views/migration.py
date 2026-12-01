@@ -6,81 +6,72 @@ sends back. The listing is a shortcut, never a guarantee - a server that omits
 rows only leaves them where they are, which refusing the writes would do too.
 """
 
-from django.utils.decorators import method_decorator
-from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
+from django.utils.translation import gettext as _
+from django.views.decorators.debug import sensitive_variables
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from workspace.common.mixins import CacheControlMixin
+from workspace.common.exceptions import Conflict
 
-from ..queries import active_identity, reachable_vault
-from ..serializers import MigrateBatchSerializer
+from ..queries import reachable_vault
+from ..serializers import MigrateBatchSerializer, StaleRowsSerializer
+from ..services import migration
 from ..services.census import stale_rows
-from ..services.migration import Conflict, Refused, RowOutOfReach, apply_batch
 from ..throttling import MigrateUserThrottle
-
-SENSITIVE_BODY_FIELDS = (
-    "encrypted_name",
-    "encrypted_description",
-    "encrypted_notes",
-    "fields",
-    "metadata_sig",
-    "expected_sig",
-    "wrapped_key",
-    "wrapped_key_expected",
-)
+from .context import VaultApiMixin, require_identity
 
 
-class MigrationListView(CacheControlMixin, APIView):
-    cache_no_store = True
-
+@extend_schema(tags=["Vault"])
+class MigrationListView(VaultApiMixin, APIView):
     @extend_schema(
-        tags=["Vault"], summary="List the caller's rows under a superseded algorithm"
+        summary="List what the caller still holds under a superseded algorithm",
+        description=(
+            "One row per vault with something to rewrite, trashed entries "
+            "included. Not paginated: a vault is one row."
+        ),
+        responses=StaleRowsSerializer(many=True),
     )
     def get(self, request):
-        if active_identity(request.user) is None:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-        return Response({"vaults": stale_rows(request.user)})
+        return Response(StaleRowsSerializer(stale_rows(request.user), many=True).data)
 
 
-@method_decorator(sensitive_post_parameters(*SENSITIVE_BODY_FIELDS), name="dispatch")
-class VaultMigrateView(CacheControlMixin, APIView):
-    cache_no_store = True
+@extend_schema(tags=["Vault"])
+class VaultMigrateView(VaultApiMixin, APIView):
     throttle_classes = [MigrateUserThrottle]
 
     @extend_schema(
-        tags=["Vault"],
         summary="Rewrite rows under the current suite, all or nothing",
+        description=(
+            "Each item carries the ciphertexts of one row sealed again, its "
+            "new signature, and the one it was read with: 409 when a row "
+            "changed since."
+        ),
         request=MigrateBatchSerializer,
         responses={204: None},
     )
     @sensitive_variables()
     def post(self, request, uuid):
-        identity = active_identity(request.user)
         vault = reachable_vault(request.user, uuid)
-        if identity is None or vault is None:
-            return Response(status=status.HTTP_404_NOT_FOUND)
+        if vault is None:
+            raise NotFound
+        identity = require_identity(request.user)
         serializer = MigrateBatchSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            apply_batch(
+            migration.apply_batch(
                 request.user, identity, vault, serializer.validated_data["items"]
             )
-        except RowOutOfReach:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-        except Conflict as conflict:
-            return Response(
-                {
-                    "detail": "A row changed since it was read.",
-                    "kind": conflict.kind,
-                    "uuid": str(conflict.uuid) if conflict.uuid else None,
-                },
-                status=status.HTTP_409_CONFLICT,
-            )
-        except Refused as refusal:
-            return Response(
-                {"detail": refusal.detail}, status=status.HTTP_400_BAD_REQUEST
-            )
+        except migration.RowOutOfReach:
+            # One answer for a row that does not exist, one of another vault
+            # and one that is not the caller's to rewrite.
+            raise ValidationError(
+                {"items": [_("An item names a row that is not in this vault.")]}
+            ) from None
+        except migration.Conflict:
+            raise Conflict(_("A row changed since it was read.")) from None
+        except migration.Refused as refusal:
+            raise ValidationError({"detail": refusal.detail}) from None
         return Response(status=status.HTTP_204_NO_CONTENT)

@@ -1,14 +1,15 @@
 """Applying a batch of migration rewrites, all or nothing.
 
 Three phases, in this order, so a row out of reach is never told apart from a
-missing one by a 409: resolve every row (404), check every precondition (409),
-then verify and write. Every signed payload is rebuilt from the plaintext
+missing one by a 409: resolve every row, check every precondition (409), then
+verify and write. Every signed payload is rebuilt from the plaintext
 columns already stored - the body carries ciphertexts and a signature only.
 """
 
 from collections import defaultdict
 
 from django.db import transaction
+from django.utils.translation import gettext_lazy as _
 
 from ..models import (
     EntryField,
@@ -102,28 +103,28 @@ def _current(value, key_version, *, may_be_empty, was_empty):
     every non-empty one is under the current suite."""
     if not value:
         if not (may_be_empty and was_empty):
-            raise Refused("A ciphertext was emptied or filled.")
+            raise Refused(_("A ciphertext was emptied or filled."))
         return
     if may_be_empty and was_empty:
-        raise Refused("A ciphertext was emptied or filled.")
+        raise Refused(_("A ciphertext was emptied or filled."))
     try:
         suites.check_current_ciphertext(decode_base64url(value), key_version)
     except suites.UnsupportedCiphertext, AttestationError:
-        raise Refused("A ciphertext is not under the current suite.") from None
+        raise Refused(_("A ciphertext is not under the current suite.")) from None
 
 
 def _verify(payload, identity, signature):
     try:
         verify_record(payload, identity.sig_public, signature)
     except AttestationError:
-        raise Refused("A signature does not verify.") from None
+        raise Refused(_("A signature does not verify.")) from None
 
 
 def _check(identity, vault, row, item):
     kind = item["kind"]
     if kind == "wrap":
         if item["hpke_suite"] != suites.current_hpke_suite():
-            raise Refused("The key wrap is not under the current suite.")
+            raise Refused(_("The key wrap is not under the current suite."))
         return
     if kind == "metadata":
         _current(
@@ -181,7 +182,7 @@ def _check(identity, vault, row, item):
         return
     stored_fields = {field.field_id for field in row.fields.all()}
     if set(item["fields"]) != stored_fields:
-        raise Refused("A migration cannot add or remove a field.")
+        raise Refused(_("A migration cannot add or remove a field."))
     _current(
         item["encrypted_name"], row.key_version, may_be_empty=False, was_empty=False
     )

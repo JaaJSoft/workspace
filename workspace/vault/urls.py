@@ -1,106 +1,89 @@
 from django.urls import path
 
-from .views import account, actions, entries, folders, migration, tags, vaults
+from .views import account, entries, folders, migration, tags, vaults
+
+V = "api/v1/vault"
 
 urlpatterns = [
+    path(f"{V}/account", account.AccountView.as_view(), name="vault-account"),
     path(
-        "api/v1/vault/migration",
-        migration.MigrationListView.as_view(),
-        name="vault-migration",
-    ),
-    path(
-        "api/v1/vault/account/init",
-        account.AccountInitView.as_view(),
-        name="vault-account-init",
-    ),
-    path(
-        "api/v1/vault/account/finalize",
+        f"{V}/account/finalize",
         account.AccountFinalizeView.as_view(),
         name="vault-account-finalize",
     ),
     path(
-        "api/v1/vault/account/envelope",
-        account.AccountEnvelopeView.as_view(),
-        name="vault-account-envelope",
-    ),
-    path(
-        "api/v1/vault/account/rotate",
+        f"{V}/account/rotate",
         account.AccountRotateView.as_view(),
         name="vault-account-rotate",
     ),
     path(
-        "api/v1/vault/account/confirm",
+        f"{V}/account/confirm",
         account.AccountConfirmView.as_view(),
         name="vault-account-confirm",
     ),
     path(
-        "api/v1/vault/vaults",
-        vaults.VaultListView.as_view(),
-        name="vault-list",
+        f"{V}/migrations",
+        migration.MigrationListView.as_view(),
+        name="vault-migrations",
+    ),
+    path(f"{V}/vaults", vaults.VaultListView.as_view(), name="vault-list"),
+    path(
+        f"{V}/vaults/available-actions",
+        vaults.VaultAvailableActionsView.as_view(),
+        name="vault-available-actions",
     ),
     path(
-        "api/v1/vault/vaults/<uuid:uuid>",
+        f"{V}/vaults/<uuid:uuid>",
         vaults.VaultDetailView.as_view(),
         name="vault-detail",
     ),
     path(
-        "api/v1/vault/vaults/<uuid:uuid>/migrate",
+        f"{V}/vaults/<uuid:uuid>/migrate",
         migration.VaultMigrateView.as_view(),
         name="vault-migrate",
     ),
+    path(f"{V}/folders", folders.FolderListView.as_view(), name="vault-folder-list"),
     path(
-        "api/v1/vault/folders",
-        folders.FolderListView.as_view(),
-        name="vault-folder-list",
+        f"{V}/folders/batch",
+        folders.FolderBatchView.as_view(),
+        name="vault-folder-batch",
     ),
     path(
-        "api/v1/vault/folders/<uuid:uuid>",
+        f"{V}/folders/<uuid:uuid>",
         folders.FolderDetailView.as_view(),
         name="vault-folder-detail",
     ),
+    path(f"{V}/tags", tags.TagListView.as_view(), name="vault-tag-list"),
+    path(f"{V}/tags/batch", tags.TagBatchView.as_view(), name="vault-tag-batch"),
     path(
-        "api/v1/vault/folders/<uuid:uuid>/delete",
-        folders.FolderDeleteView.as_view(),
-        name="vault-folder-delete",
-    ),
-    path(
-        "api/v1/vault/tags",
-        tags.TagListView.as_view(),
-        name="vault-tag-list",
-    ),
-    path(
-        "api/v1/vault/tags/<uuid:uuid>",
+        f"{V}/tags/<uuid:uuid>",
         tags.TagDetailView.as_view(),
         name="vault-tag-detail",
     ),
+    path(f"{V}/entries", entries.EntryListView.as_view(), name="vault-entry-list"),
     path(
-        "api/v1/vault/tags/<uuid:uuid>/delete",
-        tags.TagDeleteView.as_view(),
-        name="vault-tag-delete",
+        f"{V}/entries/trash",
+        entries.EntryTrashView.as_view(),
+        name="vault-entry-trash",
     ),
     path(
-        "api/v1/vault/entries",
-        entries.EntryListView.as_view(),
-        name="vault-entry-list",
+        f"{V}/entries/batch",
+        entries.EntryBatchView.as_view(),
+        name="vault-entry-batch",
     ),
     path(
-        "api/v1/vault/entries/purge",
-        entries.EntryBatchPurgeView.as_view(),
-        name="vault-entry-batch-purge",
+        f"{V}/entries/available-actions",
+        entries.EntryAvailableActionsView.as_view(),
+        name="vault-entry-available-actions",
     ),
     path(
-        "api/v1/vault/entries/<uuid:uuid>",
+        f"{V}/entries/<uuid:uuid>",
         entries.EntryDetailView.as_view(),
         name="vault-entry-detail",
     ),
     path(
-        "api/v1/vault/entries/<uuid:uuid>/restore",
+        f"{V}/entries/<uuid:uuid>/restore",
         entries.EntryRestoreView.as_view(),
         name="vault-entry-restore",
-    ),
-    path(
-        "api/v1/vault/actions",
-        actions.VaultActionsView.as_view(),
-        name="vault-actions",
     ),
 ]

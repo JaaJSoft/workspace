@@ -6,7 +6,7 @@ from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext as _
-from django.utils.translation import ngettext
+from django.utils.translation import gettext_lazy, ngettext
 from rest_framework import serializers
 
 from workspace.common.serializers import (
@@ -682,7 +682,10 @@ class TaskLinkSerializer(serializers.Serializer):
     relation = serializers.ChoiceField(choices=sorted(RELATIONS))
     label = serializers.CharField(read_only=True)
     task = SummaryField(
-        LinkedTaskSerializer, queryset=Task.objects.all(), narrow=_linkable
+        LinkedTaskSerializer,
+        queryset=Task.objects.all(),
+        narrow=_linkable,
+        error_messages={"does_not_exist": gettext_lazy("Task not found.")},
     )
 
     def validate_task(self, other):

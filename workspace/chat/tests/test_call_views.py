@@ -119,13 +119,13 @@ class CallViewTests(TestCase):
         )
         self.assertEqual(resp.status_code, 204)
         self.assertEqual(resp.content, b"")
-        delivered = call_events(self.b.id, after=before)
-        self.assertEqual([e["type"] for e in delivered], ["call_signal"])
-        self.assertEqual(delivered[0]["from_user_id"], self.a.id)
+        ((event_type, data),) = call_events(self.b.id, after=before)
+        self.assertEqual(event_type, "chat.call_signal.sent")
+        self.assertEqual(data["sender"]["id"], self.a.id)
         # The envelope must carry the active call SESSION id (not the
         # conversation id), so clients can scope signals to the right call.
         session = calls.get_active_call(self.conv.uuid)
-        self.assertEqual(delivered[0]["session_id"], str(session.uuid))
+        self.assertEqual(data["call"], str(session.uuid))
 
     def test_a_signal_to_a_non_member_answers_like_one_to_nobody(self):
         self.client.force_authenticate(self.a)

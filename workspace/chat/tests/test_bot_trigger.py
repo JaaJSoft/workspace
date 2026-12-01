@@ -73,8 +73,8 @@ class BotReplyDispatchTests(APITestCase):
         self.assertEqual(
             events[0],
             (
-                "bot_generating",
-                {"conversation_ids": [str(self.conversation.uuid)]},
+                "ai.generation.changed",
+                {"conversations": [str(self.conversation.uuid)]},
                 None,
             ),
         )

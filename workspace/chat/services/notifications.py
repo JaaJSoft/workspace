@@ -38,8 +38,8 @@ def notify_conversation_members(conversation, exclude_user=None, *, dirty=True):
     transaction.on_commit(wake, robust=True)
 
 
-def push_conversation_event(conversation, payload, exclude_user=None):
-    """Queue *payload* on the chat stream of every active member, and wake it.
+def push_conversation_event(conversation, event_type, data, exclude_user=None):
+    """Queue an event on the chat stream of every active member, and wake it.
 
     For a change the stream cannot find by polling the database: a row that
     was deleted leaves nothing newer than its cursor. Sent once the write
@@ -48,7 +48,7 @@ def push_conversation_event(conversation, payload, exclude_user=None):
 
     def push():
         for uid in _active_member_ids(conversation, exclude_user):
-            push_user_event(SSE_SLUG, uid, payload)
+            push_user_event(SSE_SLUG, uid, event_type, data)
 
     # A failed push must not turn a write that committed into an error.
     transaction.on_commit(push, robust=True)

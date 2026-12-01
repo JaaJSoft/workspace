@@ -7,15 +7,17 @@ from workspace.users.services import presence_stream
 # minutes), so a stream re-reads them on a timer rather than on a notification.
 POLL_INTERVAL = 10  # seconds
 
+PRESENCE_CHANGED = "users.presence.changed"
+
 
 class PresenceSSEProvider(SSEProvider):
     """Streams the presence of the users the viewer watches.
 
-    One ``presence_snapshot`` on connect, then ``presence_changes`` carrying
-    only the statuses that moved since the last event.
+    Every event is a map of user id to status. The one sent on connect names
+    every watched user, the following ones only those whose status moved.
     """
 
-    events = frozenset({"presence_snapshot", "presence_changes"})
+    events = frozenset({PRESENCE_CHANGED})
 
     def __init__(self, user, last_event_id):
         super().__init__(user, last_event_id)
@@ -30,7 +32,7 @@ class PresenceSSEProvider(SSEProvider):
         self._watched = presence_stream.watched_user_ids(self.user.id)
         self._sent = presence_stream.statuses_of(self._watched)
         self._last_check = time.monotonic()
-        return [("presence_snapshot", presence_stream.as_snapshot(self._sent), None)]
+        return [(PRESENCE_CHANGED, presence_stream.as_payload(self._sent), None)]
 
     def poll(self, cache_value):
         if cache_value is not None:
@@ -49,4 +51,4 @@ class PresenceSSEProvider(SSEProvider):
         self._sent = current
         if not changes:
             return []
-        return [("presence_changes", presence_stream.as_payload(changes), None)]
+        return [(PRESENCE_CHANGED, presence_stream.as_payload(changes), None)]

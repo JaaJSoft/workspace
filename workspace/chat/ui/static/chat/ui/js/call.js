@@ -24,8 +24,8 @@ function chatCallMediaState(isMuted, cameraOn, sharing) {
 }
 
 function chatCallFromApi(call, conversationUuid) {
-  // The call as the page keeps it, in the words the stream events speak:
-  // a session id, and participants named by user id.
+  // The call as the page keeps it: a session id, and participants named by
+  // user id.
   return {
     session_id: call.uuid,
     conversation_id: conversationUuid,
@@ -34,7 +34,7 @@ function chatCallFromApi(call, conversationUuid) {
     media_kind: call.media_kind,
     participants: (call.participants || []).map((p) => ({
       user_id: p.user.id,
-      display_name: `${p.user.first_name || ''} ${p.user.last_name || ''}`.trim() || p.user.username,
+      display_name: window.chatUserName(p.user),
       media_state: p.media_state,
     })),
   };
@@ -50,7 +50,7 @@ function chatCallEventForCurrentSession(detail, callSession) {
   // True when an incoming call event belongs to the session the mixin is
   // currently tracking (the call you are in, or the banner you are showing).
   // Guards against a different conversation's call events corrupting this one.
-  return !!callSession && !!detail && detail.session_id === callSession.session_id;
+  return !!callSession && !!detail && detail.call === callSession.session_id;
 }
 
 function chatCallShouldDriveIceRestart(selfId, peerId) {
@@ -193,7 +193,7 @@ window.chatCallMixin = function chatCallMixin() {
     async leaveCall() {
       // Stop the room's speaking meter and duration timer if present (room tab
       // only; optional chaining makes this a no-op on the main chat tab).
-      // Covers both the explicit Leave and the call_ended path, which both route
+      // Covers both the explicit Leave and the chat.call.ended path, which both route
       // through leaveCall.
       this._stopSpeakingMeter?.();
       this._stopDurationTimer?.();
@@ -545,14 +545,14 @@ window.chatCallMixin = function chatCallMixin() {
 
     // -- SSE handlers (wired in index.html) ------------------
     onCallStarted(detail) {
-      if (!this.activeConversation || detail.conversation_id !== this.activeConversation.uuid) return;
+      if (!this.activeConversation || detail.conversation !== this.activeConversation.uuid) return;
       if (this.inCall) return;
       // Show the "call in progress" banner; fetch authoritative state.
       this._refreshCallState();
     },
     onCallEnded(detail) {
-      if (this.callSession && detail && detail.session_id !== this.callSession.session_id) return;
-      // Single active call per conversation: any call_ended clears the banner
+      if (this.callSession && detail && detail.uuid !== this.callSession.session_id) return;
+      // Single active call per conversation: any call that ends clears the banner
       // and tears down our local peer connections if we were in the call.
       this.callSession = null;
       this.callParticipants = [];
@@ -564,11 +564,15 @@ window.chatCallMixin = function chatCallMixin() {
     onCallParticipantJoined(detail) {
       if (!this.inCall) { this._refreshCallState(); return; }
       if (!window.chatCallEventForCurrentSession(detail, this.callSession)) return;
-      const id = detail.user_id;
+      const id = detail.user.id;
       if (id === this.currentUserId) return;
       this._playCallCue('peer-join');
       if (!this.callParticipants.find((p) => p.user_id === id)) {
-        this.callParticipants.push({ user_id: id, display_name: detail.display_name, media_state: detail.media_state });
+        this.callParticipants.push({
+          user_id: id,
+          display_name: window.chatUserName(detail.user),
+          media_state: detail.media_state,
+        });
       }
       // Existing participant (me) offers to the newcomer.
       if (window.chatCallShouldOffer(this.currentUserId, id)) {
@@ -577,21 +581,21 @@ window.chatCallMixin = function chatCallMixin() {
     },
     onCallParticipantLeft(detail) {
       if (this.inCall && !window.chatCallEventForCurrentSession(detail, this.callSession)) return;
-      if (this.inCall && detail.user_id !== this.currentUserId) {
+      if (this.inCall && detail.user.id !== this.currentUserId) {
         this._playCallCue('peer-leave');
       }
-      this.callParticipants = this.callParticipants.filter((p) => p.user_id !== detail.user_id);
-      this._closePeer(detail.user_id);
+      this.callParticipants = this.callParticipants.filter((p) => p.user_id !== detail.user.id);
+      this._closePeer(detail.user.id);
       if (!this.inCall) this._refreshCallState();
     },
     onCallParticipantUpdated(detail) {
       if (this.inCall && !window.chatCallEventForCurrentSession(detail, this.callSession)) return;
-      const p = this.callParticipants.find((x) => x.user_id === detail.user_id);
+      const p = this.callParticipants.find((x) => x.user_id === detail.user.id);
       if (p) p.media_state = detail.media_state;
     },
     async onCallSignal(detail) {
       if (!this.inCall) return;
-      const fromId = detail.from_user_id;
+      const fromId = detail.sender.id;
       const signal = detail.signal || {};
       const peer = this._ensurePeer(fromId, /* initiateOffer */ false);
       const pc = peer.pc;

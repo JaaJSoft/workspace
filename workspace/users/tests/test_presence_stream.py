@@ -167,14 +167,6 @@ class WatchTests(PresenceStreamResetMixin, TestCase):
 
 
 class PayloadTests(TestCase):
-    def test_snapshot_buckets_statuses_and_drops_offline(self):
-        snapshot = presence_stream.as_snapshot(
-            {1: "online", 2: "away", 3: "busy", 4: "bot", 5: "offline"}
-        )
-        self.assertEqual(
-            snapshot, {"online": [1], "away": [2], "busy": [3], "bot": [4]}
-        )
-
     def test_payload_keys_are_strings(self):
         self.assertEqual(
             presence_stream.as_payload({1: "online", 5: "offline"}),

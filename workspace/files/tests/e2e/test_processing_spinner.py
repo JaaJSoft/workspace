@@ -1,8 +1,8 @@
 """E2E: the processing spinner goes away once the file's pipeline settles.
 
 The listing renders the spinner server-side, so nothing would take it down
-before a reload: the page listens for the ``files.processing_settled`` push
-and re-renders. It re-renders on ``files.preview_ready`` too, so the
+before a reload: the page listens for the ``files.processing.settled`` push
+and re-renders. It re-renders on ``files.preview.generated`` too, so the
 thumbnail shows while the rest of the pipeline runs. The pushes are
 dispatched by hand here, as the SSE client does on receipt.
 """
@@ -38,7 +38,7 @@ class ProcessingSpinnerTests(PlaywrightTestCase):
     def _push(self, event_type):
         self.page.evaluate(
             "([type, uuid]) => window.dispatchEvent(new CustomEvent("
-            "'sse:files.' + type, { detail: { file_uuid: uuid } }))",
+            "'sse:' + type, { detail: { file: uuid, actor: null } }))",
             [event_type, str(self.file.uuid)],
         )
 
@@ -46,7 +46,7 @@ class ProcessingSpinnerTests(PlaywrightTestCase):
         File.objects.filter(pk=self.file.pk).update(
             processing_status=File.ProcessingStatus.READY
         )
-        self._push("processing_settled")
+        self._push("files.processing.settled")
 
     def test_the_listing_drops_the_spinner_without_a_reload(self):
         self.page.goto(f"{self.live_server_url}/files")
@@ -66,7 +66,7 @@ class ProcessingSpinnerTests(PlaywrightTestCase):
         expect(thumbnail).to_have_count(0)
 
         File.objects.filter(pk=self.file.pk).update(has_thumbnail=True)
-        self._push("preview_ready")
+        self._push("files.preview.generated")
 
         expect(thumbnail).to_have_count(1)
         expect(card.locator(SPINNER)).to_have_count(1)

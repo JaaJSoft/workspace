@@ -90,7 +90,7 @@ class CallSignalView(ConversationMixin, APIView):
         if session is None:
             raise Conflict(_("No active call."))
         send_signal(
-            session.uuid, recipient, request.user.id, body.validated_data["signal"]
+            session.uuid, recipient, request.user, body.validated_data["signal"]
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -114,10 +114,10 @@ class CallHeartbeatView(ConversationMixin, APIView):
         if calls.touch_presence(session.uuid, request.user.id, media_state):
             calls._broadcast(
                 conversation_uuid,
-                "call_participant_updated",
+                "chat.call_participant.updated",
                 {
-                    "session_id": str(session.uuid),
-                    "user_id": request.user.id,
+                    "call": str(session.uuid),
+                    "user": calls.user_summary(request.user),
                     "media_state": media_state,
                 },
                 exclude_user_id=request.user.id,

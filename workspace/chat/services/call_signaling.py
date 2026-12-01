@@ -8,23 +8,24 @@ Nothing here is durable - the source of truth for call state is the DB.
 """
 
 from workspace.core.sse_registry import push_user_event
+from workspace.users.serializers import UserSummarySerializer
 
 from .notifications import SSE_SLUG
 
 
-def push_call_event(user_id, event, data, *, dirty=True):
+def push_call_event(user_id, event_type, data, *, dirty=True):
     """Queue a call event for *user_id* and wake their streams."""
-    push_user_event(SSE_SLUG, user_id, {"type": event, **data}, dirty=dirty)
+    push_user_event(SSE_SLUG, user_id, event_type, data, dirty=dirty)
 
 
-def send_signal(session_id, to_user_id, from_user_id, signal):
+def send_signal(session_id, to_user_id, sender, signal):
     """Deliver a WebRTC signal envelope to a single peer."""
     push_call_event(
         to_user_id,
-        "call_signal",
+        "chat.call_signal.sent",
         {
-            "session_id": str(session_id),
-            "from_user_id": from_user_id,
+            "call": str(session_id),
+            "sender": dict(UserSummarySerializer(sender).data),
             "signal": signal,
         },
         dirty=False,
@@ -44,7 +45,7 @@ def send_diagnostic_signal(user_id, lane, signal, run_id):
     """
     push_call_event(
         user_id,
-        "call_diagnostic_signal",
+        "chat.call_diagnostic_signal.sent",
         {"lane": lane, "signal": signal, "run_id": run_id},
         dirty=False,
     )

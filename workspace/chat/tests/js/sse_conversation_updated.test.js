@@ -22,10 +22,10 @@ function buildSseApp() {
   return { app, calls };
 }
 
-test('conversation_updated syncs the list entry and the active conversation', () => {
+test('chat.conversation.updated syncs the list entry and the active conversation', () => {
   const { app, calls } = buildSseApp();
 
-  app.handleSSEConversationUpdated({ conversation_id: 'conv-1', title: 'New title' });
+  app.handleSSEConversationUpdated({ uuid: 'conv-1', title: 'New title' });
 
   assert.equal(app.conversations[0].title, 'New title');
   assert.equal(app.activeConversation.title, 'New title');
@@ -34,24 +34,24 @@ test('conversation_updated syncs the list entry and the active conversation', ()
   assert.equal(calls.refresh[0].options.bump, false, 'a title change must not bump the row');
 });
 
-test('conversation_updated leaves the active conversation alone when another one changed', () => {
+test('chat.conversation.updated leaves the active conversation alone when another one changed', () => {
   const { app } = buildSseApp();
 
-  app.handleSSEConversationUpdated({ conversation_id: 'conv-2', title: 'Renamed' });
+  app.handleSSEConversationUpdated({ uuid: 'conv-2', title: 'Renamed' });
 
   assert.equal(app.conversations[1].title, 'Renamed');
   assert.equal(app.activeConversation.title, 'Old title');
 });
 
-test('conversation_updated clears the regenerate loader for the matching conversation', () => {
+test('chat.conversation.updated clears the regenerate loader for the matching conversation', () => {
   const { app } = buildSseApp();
   app.titleRegeneratingUuid = 'conv-1';
 
-  app.handleSSEConversationUpdated({ conversation_id: 'conv-1', title: 'New title' });
+  app.handleSSEConversationUpdated({ uuid: 'conv-1', title: 'New title' });
   assert.equal(app.titleRegeneratingUuid, null);
 
   app.titleRegeneratingUuid = 'conv-2';
-  app.handleSSEConversationUpdated({ conversation_id: 'conv-1', title: 'Again' });
+  app.handleSSEConversationUpdated({ uuid: 'conv-1', title: 'Again' });
   assert.equal(app.titleRegeneratingUuid, 'conv-2', 'a different conversation keeps its loader');
 });
 

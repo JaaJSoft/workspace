@@ -302,7 +302,7 @@ class UserPresenceView(GenericAPIView):
         description=(
             "Answers the status of each listed user, keyed by id, and adds "
             "them to the users the caller's SSE streams follow: later "
-            "changes arrive as `presence.presence_changes` events."
+            "changes arrive as `users.presence.changed` events."
         ),
         responses={200: PRESENCE_MAP_SCHEMA},
     )

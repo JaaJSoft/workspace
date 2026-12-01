@@ -396,5 +396,5 @@ class CallSystemMessageTests(MessagePostingMixin, TestCase):
         self._start()
 
         for user in (self.author, self.alice, self.bob, self.bot):
-            events = [e["type"] for e in call_events(user.id)]
-            self.assertIn("call_started", events, user.username)
+            events = [name for name, _data in call_events(user.id)]
+            self.assertIn("chat.call.started", events, user.username)

@@ -70,9 +70,9 @@ async function checkAndWait(tab) {
   await settle();
 }
 
-const COUNT_4 = { event: 'notifications.count', data: { unread: 4 } };
-const COUNT_5 = { event: 'notifications.count', data: { unread: 5 } };
-const OPERATION = { event: 'files.operation', data: {} };
+const COUNT_4 = { type: 'notifications.unread.changed', data: { count: 4 } };
+const COUNT_5 = { type: 'notifications.unread.changed', data: { count: 5 } };
+const OPERATION = { type: 'files.operation.progressed', data: {} };
 
 // -- one stream, for every tab ----------------------------------------------
 
@@ -95,19 +95,17 @@ test('the worker runs the file the page loaded, under the name of its user', asy
   assert.equal(tab.sharedWorkers[0].name, 'workspace-sse:7');
 });
 
-test('an event is dispatched in every tab, aliases included', async () => {
+test('an event is dispatched once in every tab, under its type', async () => {
   const browser = new FakeBrowser();
   const [first, second] = await openTabs(browser, 2);
 
-  browser.worker().stream().deliver({ event: 'chat.unread', data: { total: 3 } }, 'c1');
-  browser.worker().stream().deliver({ event: 'ai_stream.bot_step', data: { id: 'x' } });
+  browser.worker().stream().deliver({ type: 'chat.unread.changed', data: { total: 3 } }, 'c1');
+  browser.worker().stream().deliver({ type: 'ai.tool_call.started', data: { uuid: 'x' } });
   await settle();
 
   const expected = [
-    { type: 'sse:chat.unread', detail: { total: 3 } },
-    { type: 'chat-unread', detail: { total: 3 } },
-    { type: 'sse:ai_stream.bot_step', detail: { id: 'x' } },
-    { type: 'ai-stream-bot_step', detail: { id: 'x' } },
+    { type: 'sse:chat.unread.changed', detail: { total: 3 } },
+    { type: 'sse:ai.tool_call.started', detail: { uuid: 'x' } },
   ];
   assert.deepStrictEqual(first.events, expected);
   assert.deepStrictEqual(second.events, expected);
@@ -129,7 +127,7 @@ test('tabs of two accounts share nothing, and each stream names its own', async 
 
   myWorker.stream().deliver(COUNT_4);
   await settle();
-  assert.deepStrictEqual(mine.types(), ['sse:notifications.count']);
+  assert.deepStrictEqual(mine.types(), ['sse:notifications.unread.changed']);
   assert.deepStrictEqual(theirs.types(), []);
 });
 
@@ -145,7 +143,7 @@ test('the tab that starts the stream reads no snapshot, the next ones do', async
   assert.deepStrictEqual(first.fetches, [], 'its stream is about to send them');
   assert.deepStrictEqual(second.fetches, [SNAPSHOT]);
   assert.deepStrictEqual(second.events, [
-    { type: 'sse:notifications.count', detail: { unread: 4 } },
+    { type: 'sse:notifications.unread.changed', detail: { count: 4 } },
   ]);
 });
 
@@ -163,7 +161,7 @@ test('events wait for the snapshot and are applied after it', async () => {
   await settle();
 
   assert.deepStrictEqual(
-    tab.events.map((event) => event.detail.unread),
+    tab.events.map((event) => event.detail.count),
     [4, 5],
     'the newer value must be the one left standing',
   );
@@ -184,8 +182,8 @@ test('a reopening announced while the snapshot loads is not replayed to a page t
   answers[0].resolve(answering([COUNT_4]));
   await settle();
 
-  assert.deepStrictEqual(first.types(), ['sse:reconnect', 'sse:notifications.count']);
-  assert.deepStrictEqual(tab.types(), ['sse:notifications.count', 'sse:notifications.count']);
+  assert.deepStrictEqual(first.types(), ['sse:reconnect', 'sse:notifications.unread.changed']);
+  assert.deepStrictEqual(tab.types(), ['sse:notifications.unread.changed', 'sse:notifications.unread.changed']);
 });
 
 test('a refused snapshot leaves the events flowing', async () => {
@@ -200,7 +198,7 @@ test('a refused snapshot leaves the events flowing', async () => {
   answers[0].resolve({ ok: false, json: () => Promise.resolve({ events: [COUNT_4] }) });
   await settle();
 
-  assert.deepStrictEqual(tab.types(), ['sse:files.operation']);
+  assert.deepStrictEqual(tab.types(), ['sse:files.operation.progressed']);
 });
 
 test('an answer that is no snapshot leaves the events flowing', async () => {
@@ -214,7 +212,7 @@ test('an answer that is no snapshot leaves the events flowing', async () => {
   answers[0].resolve({ ok: true, json: () => Promise.resolve({}) });
   await settle();
 
-  assert.deepStrictEqual(tab.types(), ['sse:files.operation']);
+  assert.deepStrictEqual(tab.types(), ['sse:files.operation.progressed']);
 });
 
 test('a snapshot that never answers stops holding the events back', async () => {
@@ -232,7 +230,7 @@ test('a snapshot that never answers stops holding the events back', async () => 
 
   tab.timers.advance(SNAPSHOT_TIMEOUT_MS);
   await settle();
-  assert.deepStrictEqual(tab.types(), ['sse:files.operation']);
+  assert.deepStrictEqual(tab.types(), ['sse:files.operation.progressed']);
 });
 
 test('a snapshot answered after the page was set aside is dropped', async () => {
@@ -269,8 +267,8 @@ test('a snapshot asked during an earlier stay does not answer for the next', asy
   answers[1].resolve(answering([COUNT_5]));
   await settle();
   assert.deepStrictEqual(tab.events, [
-    { type: 'sse:notifications.count', detail: { unread: 5 } },
-    { type: 'sse:files.operation', detail: {} },
+    { type: 'sse:notifications.unread.changed', detail: { count: 5 } },
+    { type: 'sse:files.operation.progressed', detail: {} },
   ]);
 });
 
@@ -289,7 +287,7 @@ test('events that beat the page to its listeners are kept for them', async () =>
 
   tab.documentHandlers['alpine:initialized']();
 
-  assert.deepStrictEqual(tab.events.map((event) => event.detail.unread), [4, 5]);
+  assert.deepStrictEqual(tab.events.map((event) => event.detail.count), [4, 5]);
 
   browser.worker().stream().deliver(COUNT_4);
   await settle();
@@ -305,7 +303,7 @@ test('a page where Alpine never starts listens once it has loaded, and once only
   tab.windowHandlers.load();
   tab.documentHandlers['alpine:initialized']();
 
-  assert.deepStrictEqual(tab.types(), ['sse:notifications.count']);
+  assert.deepStrictEqual(tab.types(), ['sse:notifications.unread.changed']);
 });
 
 // -- where a page stands, for the day it comes back ---------------------------
@@ -388,7 +386,7 @@ test('a snapshot that failed leaves the page where it stood', async () => {
   tab.events.length = 0;
   worker.stream().deliver(OPERATION, 'cursor-9');
   await settle();
-  assert.deepStrictEqual(tab.types(), ['sse:files.operation']);
+  assert.deepStrictEqual(tab.types(), ['sse:files.operation.progressed']);
 
   tab.setAside();
   tab.bringBack();
@@ -415,7 +413,7 @@ test('a page whose snapshot failed asks again at its next check, and moves on on
 
   answers[1].resolve(answering([COUNT_4]));
   await settle();
-  assert.deepStrictEqual(tab.types(), ['sse:notifications.count']);
+  assert.deepStrictEqual(tab.types(), ['sse:notifications.unread.changed']);
 
   // Caught up: its cursor follows the events again, and nothing more is asked.
   worker.stream().deliver(OPERATION, 'cursor-8');
@@ -460,7 +458,7 @@ test('a snapshot that came short is applied, and asked again', async () => {
   // A provider failed on the server: the others answered.
   answers[0].resolve(answering([COUNT_4], false));
   await settle();
-  assert.deepStrictEqual(tab.types(), ['sse:notifications.count']);
+  assert.deepStrictEqual(tab.types(), ['sse:notifications.unread.changed']);
 
   tab.timers.advance(CHECK_INTERVAL_MS);
   await settle();
@@ -471,8 +469,8 @@ test('a snapshot that came short is applied, and asked again', async () => {
 });
 
 for (const [outcome, answer, expected] of [
-  ['comes', answering([COUNT_4]), ['sse:notifications.count', 'sse:files.operation', 'sse:reconnect', 'sse:notifications.count']],
-  ['fails again', REFUSED, ['sse:files.operation', 'sse:reconnect', 'sse:notifications.count']],
+  ['comes', answering([COUNT_4]), ['sse:notifications.unread.changed', 'sse:files.operation.progressed', 'sse:reconnect', 'sse:notifications.unread.changed']],
+  ['fails again', REFUSED, ['sse:files.operation.progressed', 'sse:reconnect', 'sse:notifications.unread.changed']],
 ]) {
   test(`a reopening announced while a page asks again is kept for it, whether the snapshot ${outcome}`, async () => {
     const browser = new FakeBrowser();
@@ -718,7 +716,7 @@ test('an event without an id leaves the resume point of the stream alone', async
   worker.timers.advance(RETRY_MIN_MS);
 
   // A new connection has no last id of its own until an event brings one.
-  worker.stream().deliver({ event: 'chat.typing', data: {} });
+  worker.stream().deliver({ type: 'chat.typing.changed', data: {} });
   worker.stream().fail();
   worker.timers.advance(2 * RETRY_MIN_MS);
 
@@ -903,7 +901,7 @@ test('a hidden page keeps applying the events while its re-sync waits', async ()
   stream.deliver(COUNT_4, 'cursor-7');
   await settle();
 
-  assert.deepStrictEqual(tab.types(), ['sse:notifications.count']);
+  assert.deepStrictEqual(tab.types(), ['sse:notifications.unread.changed']);
 });
 
 test('a page shown with nothing missed does not re-sync', async () => {
@@ -974,8 +972,8 @@ test('a tab that goes costs the others nothing', async () => {
   worker.stream().deliver(OPERATION);
   await settle();
 
-  assert.deepStrictEqual(second.types(), ['sse:files.operation'], 'no re-sync either');
-  assert.deepStrictEqual(third.types(), ['sse:files.operation']);
+  assert.deepStrictEqual(second.types(), ['sse:files.operation.progressed'], 'no re-sync either');
+  assert.deepStrictEqual(third.types(), ['sse:files.operation.progressed']);
   assert.equal(worker.sources.length, 1);
 });
 
@@ -993,7 +991,7 @@ test('a tab that navigates leaves the stream alone and joins it again', async ()
   assert.equal(worker.stream().closed, false);
   assert.deepStrictEqual(staying.types(), []);
   assert.deepStrictEqual(landed.fetches, [SNAPSHOT]);
-  assert.deepStrictEqual(landed.types(), ['sse:notifications.count']);
+  assert.deepStrictEqual(landed.types(), ['sse:notifications.unread.changed']);
 });
 
 test('the stream goes with the last tab listening, and comes back with the next', async () => {
@@ -1025,7 +1023,7 @@ test('a page set aside is sent nothing, and keeps no timer running', async () =>
   browser.worker().stream().deliver(OPERATION);
   await settle();
 
-  assert.deepStrictEqual(staying.types(), ['sse:files.operation']);
+  assert.deepStrictEqual(staying.types(), ['sse:files.operation.progressed']);
   assert.deepStrictEqual(aside.types(), []);
   assert.equal(aside.timers.pending(), 0);
 });
@@ -1063,7 +1061,7 @@ for (const [leaving, returning] of [['pagehide', 'pageshow'], ['freeze', 'resume
     assert.deepStrictEqual(away.types(), ['sse:reconnect']);
     assert.deepStrictEqual(away.fetches, [SNAPSHOT, from(SNAPSHOT, 'cursor-7')]);
     assert.equal(worker.sources.length, 1, 'the stream never moved');
-    assert.deepStrictEqual(staying.types(), ['sse:files.operation', 'sse:files.operation']);
+    assert.deepStrictEqual(staying.types(), ['sse:files.operation.progressed', 'sse:files.operation.progressed']);
   });
 }
 
@@ -1107,7 +1105,7 @@ test('a page that comes back twice is not handed the same events twice', async (
   tab.bringBack();
   await settle();
   // What was queued while it was away, replayed by the stream it started.
-  worker.stream().deliver({ event: 'files.lock_released', data: {} }, 'cursor-8');
+  worker.stream().deliver({ type: 'files.lock.released', data: {} }, 'cursor-8');
   await settle();
 
   tab.setAside();
@@ -1135,7 +1133,7 @@ test('a restore that fires both resume and pageshow joins once', async () => {
   tab.events.length = 0;
   browser.worker().stream().deliver(OPERATION);
   await settle();
-  assert.deepStrictEqual(tab.types(), ['sse:files.operation'], 'a second port would hear it twice');
+  assert.deepStrictEqual(tab.types(), ['sse:files.operation.progressed'], 'a second port would hear it twice');
 });
 
 // -- a worker that is not there -----------------------------------------------
@@ -1168,7 +1166,7 @@ test('a worker the browser ended is replaced by the page that notices', async ()
 
   replacement.stream().deliver(OPERATION, 'cursor-8');
   await settle();
-  assert.deepStrictEqual(tab.types(), ['sse:reconnect', 'sse:files.operation']);
+  assert.deepStrictEqual(tab.types(), ['sse:reconnect', 'sse:files.operation.progressed']);
 
   // The other tab finds out the same way, and joins the same worker.
   await checkAndWait(other);
@@ -1362,7 +1360,7 @@ test('a page left without a worker resumes its own stream where it stood', async
   assert.deepStrictEqual(tab.types(), ['sse:reconnect']);
 
   tab.stream().deliver(OPERATION, 'cursor-8');
-  assert.deepStrictEqual(tab.types(), ['sse:reconnect', 'sse:files.operation']);
+  assert.deepStrictEqual(tab.types(), ['sse:reconnect', 'sse:files.operation.progressed']);
 });
 
 test('without shared workers every tab keeps a stream of its own', async () => {
@@ -1379,7 +1377,7 @@ test('without shared workers every tab keeps a stream of its own', async () => {
 
   first.stream().deliver(OPERATION);
   await settle();
-  assert.deepStrictEqual(first.types(), ['sse:files.operation']);
+  assert.deepStrictEqual(first.types(), ['sse:files.operation.progressed']);
   assert.deepStrictEqual(second.types(), []);
 });
 

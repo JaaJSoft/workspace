@@ -331,7 +331,7 @@ def catch_up_file(name, file_uuid, reanalyze=False):
 )
 def redraw_edited_thumbnail(file_uuid):
     """Draw the thumbnail of an image just rotated or cropped, then tell its
-    open listings (``processing_settled``) so they fetch it.
+    open listings (``files.processing.settled``) so they fetch it.
 
     Interactive: the person who saved the edit is looking at the tile. The
     edit left the file without a thumbnail (``has_thumbnail=False``), which is
@@ -351,7 +351,7 @@ def redraw_edited_thumbnail(file_uuid):
         return {"status": "skipped"}
     stored = run_processor(get_processor("thumbnails"), file_obj)
     try:
-        push_file_event(file_obj, "processing_settled", None)
+        push_file_event(file_obj, "files.processing.settled")
     except Exception:
         logger.exception("Could not announce the thumbnail of %s", scrub(file_obj.uuid))
     return {"status": "ok" if stored else "failed"}

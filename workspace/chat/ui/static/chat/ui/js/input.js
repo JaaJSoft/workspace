@@ -245,9 +245,9 @@ window.chatInputMixin = function chatInputMixin() {
         this.clearBotStep?.();
       });
 
-      window.addEventListener('chat-message_interaction_updated', (e) => {
+      window.addEventListener('sse:chat.interaction.updated', (e) => {
         const data = e.detail || {};
-        if (data.conversation_id === this.activeConversation?.uuid) {
+        if (data.conversation === this.activeConversation?.uuid) {
           window.dispatchEvent(new CustomEvent('chat:refresh-messages', {
             detail: { reason: 'sse-interaction-update' },
           }));
@@ -668,12 +668,12 @@ window.chatInputMixin = function chatInputMixin() {
     typingText() {
       const users = this.activeTypingUsers();
       if (users.length === 0) return '';
-      const first = users[0].display_name;
+      const first = window.chatUserName(users[0]);
       if (users.length === 1) return interpolate(gettext('%(name)s is typing'), { name: first }, true);
       if (users.length === 2) {
         return interpolate(
           gettext('%(name)s and %(other)s are typing'),
-          { name: first, other: users[1].display_name },
+          { name: first, other: window.chatUserName(users[1]) },
           true,
         );
       }

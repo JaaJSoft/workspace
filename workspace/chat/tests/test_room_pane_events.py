@@ -8,11 +8,15 @@ from pathlib import Path
 from django.test import SimpleTestCase
 
 TEMPLATES = Path(__file__).resolve().parents[1] / "ui" / "templates" / "chat" / "ui"
-BINDING = re.compile(r"@((?:chat|ai-stream)-[a-z_-]+)\.window=\"([^\"]+)\"")
+BINDING = re.compile(r"@((?:sse:)?(?:chat|ai)-[a-z_-]+)(?:\.dot)?\.window=\"([^\"]+)\"")
 
 # What the chat page binds for its own furniture: the conversation list
 # (unread counts, renames) and the banner offering to join a call.
-CHAT_PAGE_ONLY = {"chat-unread", "chat-conversation_updated", "chat-call_started"}
+CHAT_PAGE_ONLY = {
+    "sse:chat-unread-changed",
+    "sse:chat-conversation-updated",
+    "sse:chat-call-started",
+}
 
 
 def _bindings(name):

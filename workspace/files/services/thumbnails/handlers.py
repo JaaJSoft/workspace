@@ -23,5 +23,5 @@ register_processor(
     # listing is told as soon as it is drawn rather than once every later
     # processor has run.
     order=10,
-    announce="preview_ready",
+    announce="files.preview.generated",
 )

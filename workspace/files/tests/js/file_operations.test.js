@@ -118,9 +118,9 @@ test('an operation that lasts shows in the panel and follows the event stream', 
   assert.equal(store.rows.length, 1);
   assert.equal(store.activeCount, 1);
 
-  store.receive({ operation_uuid: 'op-1', status: 'running', total: 3, processed: 1, counts: { done: 1 } });
+  store.receive({ uuid: 'op-1', kind: 'move', status: 'running', total: 3, processed: 1, counts: { done: 1 } });
   assert.equal(store.rows[0].processed, 1);
-  store.receive({ operation_uuid: 'op-1', status: 'completed', total: 3, processed: 3, counts: { done: 2, failed: 1 } });
+  store.receive({ uuid: 'op-1', kind: 'move', status: 'completed', total: 3, processed: 3, counts: { done: 2, failed: 1 } });
   const report = await finished;
 
   assert.deepEqual(plain(report.errors), plain(failed.errors), 'the errors come from the report');

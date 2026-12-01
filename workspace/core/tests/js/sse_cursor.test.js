@@ -75,7 +75,7 @@ test('a page-driven reconnect carries the last event id it received', () => {
   const { instances, windowHandlers } = loadSse();
 
   assert.equal(instances[0].url, '/api/v1/stream');
-  instances[0].deliver({ event: 'files.file_changed', data: {} }, 'cursor-7');
+  instances[0].deliver({ type: 'files.file.updated', data: {} }, 'cursor-7');
 
   windowHandlers.pageshow({ persisted: true });
 
@@ -89,9 +89,9 @@ test('a page-driven reconnect carries the last event id it received', () => {
 test('the cursor advances with every id-carrying event', () => {
   const { instances, documentHandlers } = loadSse();
 
-  instances[0].deliver({ event: 'files.file_changed', data: {} }, 'cursor-7');
-  instances[0].deliver({ event: 'chat.typing', data: {} }, '');
-  instances[0].deliver({ event: 'imports.job', data: {} }, 'cursor-9');
+  instances[0].deliver({ type: 'files.file.updated', data: {} }, 'cursor-7');
+  instances[0].deliver({ type: 'chat.typing.changed', data: {} }, '');
+  instances[0].deliver({ type: 'imports.job.progressed', data: {} }, 'cursor-9');
 
   instances[0].readyState = 2; // CLOSED, so visibilitychange reconnects
   documentHandlers.visibilitychange();
@@ -102,7 +102,7 @@ test('the cursor advances with every id-carrying event', () => {
 test('an id needing escaping does not break the query string', () => {
   const { instances, windowHandlers } = loadSse();
 
-  instances[0].deliver({ event: 'files.file_changed', data: {} }, 'a&b=c d');
+  instances[0].deliver({ type: 'files.file.updated', data: {} }, 'a&b=c d');
   windowHandlers.pageshow({ persisted: true });
 
   assert.equal(instances[1].url, '/api/v1/stream?last_event_id=a%26b%3Dc%20d');

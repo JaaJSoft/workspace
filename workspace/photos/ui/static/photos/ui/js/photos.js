@@ -294,8 +294,8 @@ window.photosApp = function photosApp() {
         const { uuid, imageEdit, version, thumbnailReady } = e.detail;
         this._noteTileEdit(uuid, { edit: imageEdit, version, ready: thumbnailReady });
       });
-      window.addEventListener('sse:files.processing_settled', (e) => {
-        const uuid = e.detail && e.detail.file_uuid;
+      window.addEventListener('sse:files.processing.settled', (e) => {
+        const uuid = e.detail && e.detail.file;
         if (photosTileEdits.has(uuid)) this._noteTileEdit(uuid, { ready: true });
       });
       // Tag counts in the sidebar follow assignments made from the panel.

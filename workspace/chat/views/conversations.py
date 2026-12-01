@@ -369,9 +369,7 @@ class TypingIndicatorView(ConversationMixin, APIView):
         summary="Tell the others one is typing", request=None, responses={204: None}
     )
     def post(self, request, uuid):
-        set_typing(
-            uuid, request.user.id, request.user.get_full_name() or request.user.username
-        )
+        set_typing(uuid, request.user)
         notify_conversation_members(
             Conversation(pk=uuid), exclude_user=request.user, dirty=False
         )

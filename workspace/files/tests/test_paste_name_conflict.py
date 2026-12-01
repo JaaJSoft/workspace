@@ -196,8 +196,8 @@ class GroupReplaceTests(APITestCase):
         push_file_event.assert_called_once()
         args, kwargs = push_file_event.call_args
         self.assertEqual(args[0].pk, self.theirs.pk)
-        self.assertEqual(args[1], "file_updated")
-        self.assertEqual(args[2], self.user.username)
+        self.assertEqual(args[1], "files.file.updated")
+        self.assertEqual(args[2], self.user)
         self.assertEqual(kwargs["exclude_user_id"], self.user.pk)
         self.assertTrue(
             Notification.objects.filter(

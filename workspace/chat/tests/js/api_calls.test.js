@@ -226,8 +226,8 @@ test('leaving is taking oneself off the members', async () => {
   assert.equal(app.conversations.length, 0);
 });
 
-test('a call the API answers is kept in the words the stream speaks', () => {
-  const ctx = loadScript(`${JS}call.js`);
+test('a call the API answers is kept as the page tracks it, participants named by user id', () => {
+  const ctx = loadScripts([`${JS}ui_helpers.js`, `${JS}call.js`]);
 
   const call = ctx.chatCallFromApi(
     {

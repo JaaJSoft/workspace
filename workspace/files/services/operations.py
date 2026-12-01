@@ -163,8 +163,7 @@ def progress_event(operation):
     which only a request knows.
     """
     return {
-        "type": "operation",
-        "operation_uuid": str(operation.pk),
+        "uuid": str(operation.pk),
         "kind": operation.kind,
         "status": operation.status,
         "total": operation.total,
@@ -179,8 +178,9 @@ def push_progress(operation):
     push_user_event(
         SLUG,
         operation.owner_id,
+        "files.operation.progressed",
         progress_event(operation),
-        supersedes=("operation_uuid", str(operation.pk)),
+        supersedes=("uuid", str(operation.pk)),
     )
 
 

@@ -79,8 +79,8 @@ window.fileLock = function(fileUuid, getCSRFToken) {
       const _this = this;
       _removeSSEListeners();
 
-      _addSSEListener('sse:files.lock_released', function(e) {
-        if (e.detail && e.detail.file_uuid === fileUuid) {
+      _addSSEListener('sse:files.lock.released', function(e) {
+        if (e.detail && e.detail.file === fileUuid) {
           self.lockOwner = null;
           _this.acquire(self, callbacks);
         }

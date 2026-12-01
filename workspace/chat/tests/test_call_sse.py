@@ -20,24 +20,25 @@ class CallSseDeliveryTests(TestCase):
             kind=Conversation.Kind.DM, created_by=self.user
         )
         ConversationMember.objects.create(conversation=self.conv, user=self.user)
+        self.peer = User.objects.create_user(username="peer", password="x")
 
     def tearDown(self):
         cache.clear()
 
     def test_poll_emits_queued_call_events(self):
         provider = ChatSSEProvider(self.user, None)
-        sig.push_call_event(self.user.id, "call_started", {"session_id": "s1"})
-        self.assertIn("call_started", _names(provider.poll("dirty")))
+        sig.push_call_event(self.user.id, "chat.call.started", {"uuid": "s1"})
+        self.assertIn("chat.call.started", _names(provider.poll("dirty")))
 
     def test_call_events_emitted_even_when_not_dirty(self):
         # Signaling latency matters: deliver on the None (timeout) poll too.
         provider = ChatSSEProvider(self.user, None)
-        sig.send_signal("s1", self.user.id, 2, {"type": "offer"})
-        self.assertIn("call_signal", _names(provider.poll(None)))
+        sig.send_signal("s1", self.user.id, self.peer, {"type": "offer"})
+        self.assertIn("chat.call_signal.sent", _names(provider.poll(None)))
 
     def test_an_event_is_sent_once_per_stream(self):
         provider = ChatSSEProvider(self.user, None)
-        sig.push_call_event(self.user.id, "call_started", {})
+        sig.push_call_event(self.user.id, "chat.call.started", {})
         provider.poll(None)
         self.assertEqual(provider.poll(None), [])
 
@@ -46,29 +47,29 @@ class CallSseDeliveryTests(TestCase):
         whichever polls first must not take the signal from the other."""
         other_page = ChatSSEProvider(self.user, None)
         voice_room = ChatSSEProvider(self.user, None)
-        sig.send_signal("s1", self.user.id, 2, {"type": "offer"})
+        sig.send_signal("s1", self.user.id, self.peer, {"type": "offer"})
 
-        self.assertEqual(_names(other_page.poll(None)), ["call_signal"])
-        self.assertEqual(_names(voice_room.poll(None)), ["call_signal"])
+        self.assertEqual(_names(other_page.poll(None)), ["chat.call_signal.sent"])
+        self.assertEqual(_names(voice_room.poll(None)), ["chat.call_signal.sent"])
 
     def test_a_page_that_just_loaded_is_not_sent_what_came_before(self):
-        sig.push_call_event(self.user.id, "call_started", {})
+        sig.push_call_event(self.user.id, "chat.call.started", {})
         provider = ChatSSEProvider(self.user, None)
-        self.assertEqual(_names(provider.get_initial_events()), ["unread"])
+        self.assertEqual(_names(provider.get_initial_events()), ["chat.unread.changed"])
         self.assertEqual(provider.poll(None), [])
 
     def test_a_stream_opened_again_gets_what_was_queued_while_it_was_closed(self):
         first = ChatSSEProvider(self.user, None)
-        sig.send_signal("s1", self.user.id, 2, {"type": "offer"})
+        sig.send_signal("s1", self.user.id, self.peer, {"type": "offer"})
         ((_name, _data, resume_point),) = first.poll(None)
         # The stream drops here, and the peer goes on signaling.
-        sig.send_signal("s1", self.user.id, 2, {"type": "ice"})
+        sig.send_signal("s1", self.user.id, self.peer, {"type": "ice"})
 
         reopened = ChatSSEProvider(self.user, resume_point)
         queued = [
             data["signal"]["type"]
             for name, data, _id in reopened.get_initial_events()
-            if name == "call_signal"
+            if name == "chat.call_signal.sent"
         ]
 
         self.assertEqual(queued, ["ice"])
@@ -78,8 +79,8 @@ class CallSseDeliveryTests(TestCase):
         """The id of another provider's event carries this resume point: the
         stream reopened from it must not start the mailbox over."""
         first = ChatSSEProvider(self.user, None)
-        sig.push_call_event(self.user.id, "call_started", {})
+        sig.push_call_event(self.user.id, "chat.call.started", {})
 
         reopened = ChatSSEProvider(self.user, first.resume_point())
 
-        self.assertIn("call_started", _names(reopened.get_initial_events()))
+        self.assertIn("chat.call.started", _names(reopened.get_initial_events()))

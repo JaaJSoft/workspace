@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from workspace.common.uuids import parse_uuid_or_none
 from workspace.core.sse_registry import SSEProvider, mailbox_head, read_user_events
+from workspace.users.serializers import UserSummarySerializer
 
 from .models import (
     Conversation,
@@ -44,25 +45,26 @@ def _split_resume_point(last_event_id):
 class ChatSSEProvider(SSEProvider):
     events = frozenset(
         {
-            "call_diagnostic_signal",
-            "call_ended",
-            "call_participant_joined",
-            "call_participant_left",
-            "call_participant_updated",
-            "call_signal",
-            "call_started",
-            "conversation_updated",
-            "link_preview",
-            "message",
-            "message_deleted",
-            "message_edited",
-            "message_interaction_updated",
-            "message_pinned",
-            "message_unpinned",
-            "reaction",
-            "read",
-            "typing",
-            "unread",
+            "chat.call.ended",
+            "chat.call.started",
+            "chat.call_diagnostic_signal.sent",
+            "chat.call_participant.joined",
+            "chat.call_participant.left",
+            "chat.call_participant.updated",
+            "chat.call_signal.sent",
+            "chat.conversation.read",
+            "chat.conversation.updated",
+            "chat.interaction.updated",
+            "chat.link_preview.created",
+            "chat.message.created",
+            "chat.message.deleted",
+            "chat.message.pinned",
+            "chat.message.unpinned",
+            "chat.message.updated",
+            "chat.reaction.added",
+            "chat.reaction.removed",
+            "chat.typing.changed",
+            "chat.unread.changed",
         }
     )
 
@@ -135,7 +137,8 @@ class ChatSSEProvider(SSEProvider):
             SSE_SLUG, self.user.id, self._mailbox_cursor
         )
         return [
-            (payload["type"], payload, self._resume_id(seq)) for seq, payload in entries
+            (event_type, data, self._resume_id(seq))
+            for seq, event_type, data in entries
         ]
 
     def get_initial_events(self):
@@ -143,7 +146,7 @@ class ChatSSEProvider(SSEProvider):
         # is short of these counts.
         unread = get_unread_counts(self.user)
         self._last_unread_push = time.time()
-        return [("unread", unread, None), *self._queued_events()]
+        return [("chat.unread.changed", unread, None), *self._queued_events()]
 
     def poll(self, cache_value):
         events = []
@@ -155,7 +158,7 @@ class ChatSSEProvider(SSEProvider):
         typing_data = get_typing_users(self._member_conv_ids, exclude_user_id=user_id)
         if typing_data != self._last_typing_state:
             self._last_typing_state = typing_data
-            events.append(("typing", typing_data, None))
+            events.append(("chat.typing.changed", typing_data, None))
 
         # Always read, like typing, so signaling latency stays low even on
         # idle (None) polls.
@@ -170,7 +173,7 @@ class ChatSSEProvider(SSEProvider):
         if now - self._last_unread_push >= 5:
             try:
                 unread = get_unread_counts(self.user)
-                events.append(("unread", unread, None))
+                events.append(("chat.unread.changed", unread, None))
             except Exception:
                 logger.exception(
                     "Failed to send unread counts for user %s",
@@ -187,12 +190,8 @@ class ChatSSEProvider(SSEProvider):
         current_titles = self._current_titles()
         for conv_id, title in current_titles.items():
             if conv_id in self._conv_titles and self._conv_titles[conv_id] != title:
-                data = {
-                    "type": "conversation_updated",
-                    "conversation_id": str(conv_id),
-                    "title": title,
-                }
-                events.append(("conversation_updated", data, None))
+                data = {"uuid": str(conv_id), "title": title}
+                events.append(("chat.conversation.updated", data, None))
         self._conv_titles = current_titles
 
         # New messages
@@ -210,12 +209,12 @@ class ChatSSEProvider(SSEProvider):
         for msg in new_messages:
             self._seen_message_ids.add(msg.uuid)
             data = {
-                "type": "message",
-                "conversation_id": str(msg.conversation_id),
+                "uuid": str(msg.uuid),
+                "conversation": str(msg.conversation_id),
                 "message": MessageSerializer(msg).data,
             }
             self._last_message_id = str(msg.uuid)
-            events.append(("message", data, self.resume_point()))
+            events.append(("chat.message.created", data, self.resume_point()))
             self._since = max(self._since, msg.created_at)
 
         # Edited messages
@@ -235,14 +234,13 @@ class ChatSSEProvider(SSEProvider):
                 continue
             self._seen_edit_keys.add(edit_key)
             data = {
-                "type": "message_edited",
-                "conversation_id": str(msg.conversation_id),
-                "message_id": str(msg.uuid),
+                "uuid": str(msg.uuid),
+                "conversation": str(msg.conversation_id),
                 "body": msg.body,
                 "body_html": msg.body_html,
                 "edited_at": msg.edited_at.isoformat(),
             }
-            events.append(("message_edited", data, None))
+            events.append(("chat.message.updated", data, None))
 
         # Interaction updates (someone answered an ask_user_question prompt)
         updated_interactions = (
@@ -261,12 +259,12 @@ class ChatSSEProvider(SSEProvider):
                 continue
             self._seen_interaction_keys.add(key)
             data = {
-                "type": "message_interaction_updated",
-                "conversation_id": str(interaction.message.conversation_id),
-                "message_id": str(interaction.message_id),
+                "uuid": str(interaction.uuid),
+                "conversation": str(interaction.message.conversation_id),
+                "message": str(interaction.message_id),
                 "interaction": MessageInteractionSerializer(interaction).data,
             }
-            events.append(("message_interaction_updated", data, None))
+            events.append(("chat.interaction.updated", data, None))
 
         # Deleted messages
         deleted_messages = (
@@ -284,11 +282,10 @@ class ChatSSEProvider(SSEProvider):
                 continue
             self._seen_delete_keys.add(del_key)
             data = {
-                "type": "message_deleted",
-                "conversation_id": str(msg.conversation_id),
-                "message_id": str(msg.uuid),
+                "uuid": str(msg.uuid),
+                "conversation": str(msg.conversation_id),
             }
-            events.append(("message_deleted", data, None))
+            events.append(("chat.message.deleted", data, None))
 
         # Reactions
         new_reactions = (
@@ -304,17 +301,12 @@ class ChatSSEProvider(SSEProvider):
         for reaction in new_reactions:
             self._seen_reaction_ids.add(reaction.uuid)
             data = {
-                "type": "reaction",
-                "conversation_id": str(reaction.message.conversation_id),
-                "message_id": str(reaction.message.uuid),
+                "message": str(reaction.message.uuid),
+                "conversation": str(reaction.message.conversation_id),
                 "emoji": reaction.emoji,
-                "user": {
-                    "id": reaction.user.id,
-                    "username": reaction.user.username,
-                },
-                "action": "added",
+                "user": dict(UserSummarySerializer(reaction.user).data),
             }
-            events.append(("reaction", data, None))
+            events.append(("chat.reaction.added", data, None))
 
         # Pinned messages
         new_pins = (
@@ -330,15 +322,11 @@ class ChatSSEProvider(SSEProvider):
         for pin in new_pins:
             self._seen_pin_ids.add(pin.uuid)
             data = {
-                "type": "message_pinned",
-                "conversation_id": str(pin.conversation_id),
-                "message_id": str(pin.message_id),
-                "pinned_by": {
-                    "id": pin.pinned_by.id,
-                    "username": pin.pinned_by.username,
-                },
+                "uuid": str(pin.message_id),
+                "conversation": str(pin.conversation_id),
+                "pinned_by": dict(UserSummarySerializer(pin.pinned_by).data),
             }
-            events.append(("message_pinned", data, None))
+            events.append(("chat.message.pinned", data, None))
 
         # Link previews
         new_link_previews = (
@@ -360,11 +348,8 @@ class ChatSSEProvider(SSEProvider):
             )
             self._seen_link_preview_ids |= recent_lp_ids
             for conv_id in lp_conv_ids:
-                data = {
-                    "type": "link_preview",
-                    "conversation_id": str(conv_id),
-                }
-                events.append(("link_preview", data, None))
+                data = {"conversation": str(conv_id)}
+                events.append(("chat.link_preview.created", data, None))
 
         # Read receipts: detect members who read conversations since last poll
         recent_reads = (
@@ -381,10 +366,6 @@ class ChatSSEProvider(SSEProvider):
         if read_conv_ids:
             self._last_read_check = timezone.now()
             for conv_id in read_conv_ids:
-                data = {
-                    "type": "read",
-                    "conversation_id": str(conv_id),
-                }
-                events.append(("read", data, None))
+                events.append(("chat.conversation.read", {"uuid": str(conv_id)}, None))
 
         return events

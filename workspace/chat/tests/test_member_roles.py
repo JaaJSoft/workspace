@@ -163,6 +163,21 @@ class MemberRoleViewTests(ChatTestMixin, APITestCase):
         self.assertEqual(list(resp.data), ["detail"])
         self.assertEqual(_role(self.group, self.creator), ADMIN)
 
+    def test_a_refused_step_down_keeps_the_notification_level(self):
+        self.client.force_authenticate(self.creator)
+        resp = self.client.patch(
+            self.url(self.group, self.creator),
+            {"notification_level": "none", "role": MEMBER},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(
+            ConversationMember.objects.get(
+                conversation=self.group, user=self.creator
+            ).notification_level,
+            ConversationMember.NotificationLevel.ALL,
+        )
+
     def test_unknown_role_rejected(self):
         resp = self._patch(self.creator, self.member, "owner")
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)

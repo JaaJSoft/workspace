@@ -11,7 +11,7 @@ from rest_framework.response import Response
 from workspace.files.queries import resolve_accessible_files
 
 from ..models import TaskFileLink, TaskLink
-from ..queries import get_project_role
+from ..queries import project_roles
 from ..serializers import (
     TaskFileLinkCreateSerializer,
     TaskFileLinkSerializer,
@@ -84,11 +84,9 @@ class TaskLinkDetailView(ProjectContextMixin, GenericAPIView):
         if link is None:
             raise Http404
         self.link = link
-        reachable = [
-            task
-            for task in (link.source, link.target)
-            if get_project_role(self.request.user, task.project) is not None
-        ]
+        ends = (link.source, link.target)
+        self.roles = project_roles(self.request.user, [task.project for task in ends])
+        reachable = [task for task in ends if self.roles[task.project_id] is not None]
         if not reachable:
             raise Http404
         # Acted on from an end whose project still takes changes, if any.
@@ -96,6 +94,9 @@ class TaskLinkDetailView(ProjectContextMixin, GenericAPIView):
             (task for task in reachable if not task.project.is_archived), reachable[0]
         )
         return self.task.project
+
+    def resolve_role(self, project):
+        return self.roles[project.pk]
 
     def changed_task_uuid(self):
         return self.task.pk

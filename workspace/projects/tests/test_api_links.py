@@ -1,6 +1,8 @@
 import uuid as uuid_module
 
 from django.core.cache import cache
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -203,6 +205,21 @@ class TaskLinkApiTests(ProjectTestMixin, APITestCase):
         response = self.client.delete(self._link_url(link.uuid))
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(TaskLink.objects.exists())
+
+    def test_removing_a_link_reads_the_caller_roles_once(self):
+        elsewhere = create_project(self.admin, name="Elsewhere")
+        far = create_task(elsewhere, self.admin, title="Far")
+        link = create_link(self.task, far, "blocks")
+        self.client.force_authenticate(self.member)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.delete(self._link_url(link.uuid))
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        role_reads = [
+            q
+            for q in queries.captured_queries
+            if '"projects_projectmember"."role"' in q["sql"]
+        ]
+        self.assertEqual(len(role_reads), 1)
 
     def test_a_link_out_of_reach_answers_like_one_that_does_not_exist(self):
         link = create_link(self.task, self.other, "blocks")

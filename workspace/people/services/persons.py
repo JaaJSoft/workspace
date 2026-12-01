@@ -2,6 +2,7 @@ from django.db import transaction
 
 from ..models import Person, require_one_scope
 from ..queries import person_with_email, user_persons
+from .sync_log import batched_changes
 
 
 def create_person(*, owner=None, group=None, **fields):
@@ -17,7 +18,7 @@ def update_person(person, **fields):
     return person
 
 
-@transaction.atomic
+@batched_changes()
 def move_to_scope(person, *, owner=None, group=None, **fields):
     """Re-home a person and drop it from lists that no longer share its scope.
 
@@ -32,12 +33,11 @@ def move_to_scope(person, *, owner=None, group=None, **fields):
     for name, value in fields.items():
         setattr(person, name, value)
     person.save(update_fields=["owner", "group", *fields, "updated_at"])
-    foreign_lists = person.lists.exclude(owner=owner, group=group)
-    for person_list in foreign_lists:
-        person_list.members.remove(person)
+    person.lists.remove(*person.lists.exclude(owner=owner, group=group))
     return person
 
 
+@batched_changes()
 def delete_person(person):
     if person.has_avatar:
         from .avatar import delete_avatar

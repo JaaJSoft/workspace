@@ -3,7 +3,8 @@
 import math
 from datetime import UTC
 
-from django.db import models
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import connections, models
 from django.utils import timezone
 from django.utils.translation import gettext as _
 from drf_spectacular.extensions import OpenApiSerializerFieldExtension
@@ -11,6 +12,7 @@ from drf_spectacular.plumbing import build_array_type, build_basic_type
 from drf_spectacular.types import OpenApiTypes
 from rest_framework import serializers
 from rest_framework.fields import empty
+from rest_framework.relations import MANY_RELATION_KWARGS, ManyRelatedField
 
 from .filters import ME
 from .services.image import SOURCE_TYPES
@@ -41,7 +43,99 @@ class ApiModelSerializer(serializers.ModelSerializer):
     }
 
 
-class SummaryField(serializers.PrimaryKeyRelatedField):
+class _OneQueryManyRelatedField(ManyRelatedField):
+    def to_internal_value(self, data):
+        if isinstance(data, str) or not hasattr(data, "__iter__"):
+            self.fail("not_a_list", input_type=type(data).__name__)
+        if not self.allow_empty and len(data) == 0:
+            self.fail("empty")
+        return self.child_relation.to_internal_values(data)
+
+
+class ManyInOneQuery:
+    """Mixin of a ``PrimaryKeyRelatedField``: with ``many=True``, the list of
+    identifiers is resolved in one query where DRF runs one per identifier.
+
+    The answer is DRF's: the rows in the order sent, a repeated identifier
+    repeated, and the error of the first identifier refused.
+    """
+
+    @classmethod
+    def many_init(cls, *args, **kwargs):
+        list_kwargs = {
+            key: value for key, value in kwargs.items() if key in MANY_RELATION_KWARGS
+        }
+        return _OneQueryManyRelatedField(
+            child_relation=cls(*args, **kwargs), **list_kwargs
+        )
+
+    def to_internal_values(self, data):
+        if not data:
+            return []
+        queryset = self.get_queryset()
+        key_field = queryset.model._meta.pk
+        lookups = []
+        for item in data:
+            try:
+                lookups.append(self._lookup(item, key_field))
+            except (serializers.ValidationError, DjangoValidationError) as error:
+                lookups.append(error)
+        keys = {
+            lookup[1]
+            for lookup in lookups
+            if not isinstance(lookup, Exception) and lookup[1] is not None
+        }
+        keys = _storable(keys, key_field, connections[queryset.db])
+        rows = {row.pk: row for row in queryset.filter(pk__in=keys)} if keys else {}
+        resolved = []
+        for lookup in lookups:
+            if isinstance(lookup, Exception):
+                raise lookup
+            item, key = lookup
+            if key not in rows:
+                self.fail("does_not_exist", pk_value=item)
+            resolved.append(rows[key])
+        return resolved
+
+    def _lookup(self, item, key_field):
+        """The item and the key ``queryset.get(pk=item)`` would look for,
+        refused as that lookup refuses it."""
+        if self.pk_field is not None:
+            item = self.pk_field.to_internal_value(item)
+        key = _prep_key(key_field, item)
+        if key is _INCORRECT_TYPE:
+            self.fail("incorrect_type", data_type=type(item).__name__)
+        return item, key
+
+
+_INCORRECT_TYPE = object()
+
+
+def _prep_key(key_field, item):
+    """*item* as the key column holds it, or ``_INCORRECT_TYPE`` when the
+    column cannot hold that type."""
+    if isinstance(item, bool):
+        return _INCORRECT_TYPE
+    try:
+        return key_field.get_prep_value(item)
+    except TypeError, ValueError, OverflowError:
+        return _INCORRECT_TYPE
+
+
+def _storable(keys, key_field, connection):
+    """The keys the column can hold. Django's exact lookup answers no row for
+    an integer out of range, where SQLite refuses an ``IN`` holding one."""
+    if not isinstance(key_field, models.IntegerField):
+        return keys
+    low, high = connection.ops.integer_field_range(key_field.get_internal_type())
+    return {
+        key
+        for key in keys
+        if (low is None or key >= low) and (high is None or key <= high)
+    }
+
+
+class SummaryField(ManyInOneQuery, serializers.PrimaryKeyRelatedField):
     """A relation: a small object when read, its identifier when written.
 
     *summary* is the serializer of the small object - the identifier plus

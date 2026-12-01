@@ -129,6 +129,9 @@ def get_daily_counts(user_id, date_from, date_to, viewer_id=None, allowed_source
 # How many events a search reads before giving up on filling its page.
 SEARCH_SCAN_LIMIT = 5000
 SEARCH_BATCH = 200
+# Each round reads from the newest event again: five times deeper takes the
+# smallest batch to the scan limit in three rounds.
+SEARCH_GROWTH = 5
 
 
 def get_recent_events(
@@ -194,16 +197,17 @@ def get_recent_events(
 
     # Events are built by each module in Python, so a search filters them
     # here. It reads further back until the page is full or the feed runs
-    # out, each round twice as deep, up to SEARCH_SCAN_LIMIT events.
+    # out, each round SEARCH_GROWTH times as deep, up to SEARCH_SCAN_LIMIT
+    # events.
     query = search.lower()
     wanted = offset + limit
-    depth = max(wanted * 2, SEARCH_BATCH)
+    depth = min(max(wanted * 4, SEARCH_BATCH), SEARCH_SCAN_LIMIT)
     while True:
         events = fetch(depth, 0)
         matches = [e for e in events if _matches(e, query)]
         if len(matches) >= wanted or len(events) < depth or depth >= SEARCH_SCAN_LIMIT:
             return matches[offset:wanted]
-        depth = min(depth * 2, SEARCH_SCAN_LIMIT)
+        depth = min(depth * SEARCH_GROWTH, SEARCH_SCAN_LIMIT)
 
 
 def _matches(event, query):

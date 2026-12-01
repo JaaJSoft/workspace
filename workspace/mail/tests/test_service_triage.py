@@ -356,14 +356,17 @@ class MoveToFolderTests(TriageServiceTestCase):
         self.assertEqual(self.inbox.message_count, 0)
 
     def test_a_retired_unread_message_leaves_its_label_counts(self):
+        from workspace.mail.services.bulk_triage import move_messages
+
         label = MailLabel.objects.get(account=self.account, name="Urgent")
         MailMessageLabel.objects.create(message=self.message, label=label)
         MailLabel.objects.filter(pk=label.pk).update(unread_count=1)
 
+        # Through the batch, which defers the label counters of a retired row.
         with patch(
             "workspace.mail.services.imap_messages.move_message", return_value=None
         ):
-            move_to_folder(self.message, self.archive, refresh=False)
+            move_messages([self.message], self.archive)
 
         label.refresh_from_db()
         self.assertEqual(label.unread_count, 0)

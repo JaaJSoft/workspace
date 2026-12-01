@@ -107,18 +107,28 @@ def notify_status_changed(moved, actor):
     project = moved[0][0].project
     allowed = {u.pk: u for u in project_users(project) if u.is_active}
     states = watch_states([task for task, _ in moved])
-    for task, _old_status in moved:
-        watchers = [
-            allowed[uid]
+    watchers = {
+        task: [
+            uid
             for uid, muted in states.get(task.pk, {}).items()
             if not muted and uid in allowed and (actor is None or uid != actor.pk)
         ]
-        recipients, priority_map = apply_levels(project.pk, watchers)
-        if not recipients:
-            continue
-        for users in in_recipient_languages(recipients):
+        for task, _old_status in moved
+    }
+    audience = dict.fromkeys(uid for uids in watchers.values() for uid in uids)
+    if not audience:
+        return
+    recipients, priority_map = apply_levels(
+        project.pk, [allowed[uid] for uid in audience]
+    )
+    for users in in_recipient_languages(recipients):
+        reading = {u.pk for u in users}
+        for task, uids in watchers.items():
+            recipient_ids = [uid for uid in uids if uid in reading]
+            if not recipient_ids:
+                continue
             notify_stream(
-                recipient_ids=[u.pk for u in users],
+                recipient_ids=recipient_ids,
                 source=task,
                 origin="projects",
                 title=_status_change_title(task, actor),

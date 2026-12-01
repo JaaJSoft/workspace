@@ -1,8 +1,12 @@
 import uuid
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 
 from workspace.common.tests.parameter_limit import sqlite_parameter_limit
 from workspace.mail.models import (
@@ -17,6 +21,8 @@ from workspace.mail.services.rules.engine import (
     apply_rule_to_folder,
     run_rules_for_messages,
 )
+from workspace.mail.tests.imap_fake import fake_imap
+from workspace.mail.tests.test_batch_cost import statements_without_savepoints
 
 User = get_user_model()
 
@@ -312,6 +318,19 @@ class ApplyRuleToFolderTests(TestCase):
         self.assertEqual(rule.match_count, 0)
         self.assertIsNone(rule.last_matched_at)
 
+    def test_the_audit_survives_a_settle_that_fails(self):
+        m = self._msg(imap_uid=1)
+        rule = self._rule()
+        with patch(
+            "workspace.mail.services.rules.engine.ActionBatch.finish",
+            side_effect=Exception("db down"),
+        ):
+            result = apply_rule_to_folder(rule, self.folder, dry_run=False)
+        self.assertEqual(result["applied"], 1)
+        self.assertEqual(MailRuleLog.objects.filter(rule=rule, message=m).count(), 1)
+        rule.refresh_from_db()
+        self.assertEqual(rule.match_count, 1)
+
     def test_delete_action_clears_an_existing_unread_notification(self):
         """apply_rule_to_folder runs against existing messages, unlike the
         sync path, so a message it deletes can already carry a notification
@@ -474,3 +493,104 @@ class EngineBatchingTests(TestCase):
         rule.refresh_from_db()
         self.assertEqual(rule.match_count, 0)
         self.assertIsNone(rule.last_matched_at)
+
+
+class ApplyRuleCostTests(TestCase):
+    """Applying a rule to a folder runs the same statements whatever the
+    folder holds, but for what its action writes on each message, stated per
+    test. Each run scans a folder of its own, every message carrying a label
+    so that the label counters have something to count."""
+
+    NEWS = {"field": "from", "op": "contains", "value": "@news.com"}
+
+    def setUp(self):
+        self.addCleanup(cache.clear)
+        self.user = User.objects.create_user(username="cost", password="p")
+        self.account = MailAccount.objects.create(
+            owner=self.user,
+            email="cost@x.com",
+            imap_host="x",
+            smtp_host="x",
+            username="cost@x.com",
+        )
+        self.server = self.enterContext(fake_imap())
+        for name, folder_type in (("Projects", "other"), ("Trash", "trash")):
+            MailFolder.objects.create(
+                account=self.account,
+                name=name,
+                display_name=name,
+                folder_type=folder_type,
+            )
+            self.server.mailbox(name)
+        self.label, self.other_label = self.account.labels.all()[:2]
+        self.runs = 0
+
+    def run_rule(self, count, actions, conditions=NEWS, dry_run=False):
+        self.runs += 1
+        name = f"Run{self.runs}"
+        folder = MailFolder.objects.create(
+            account=self.account, name=name, display_name=name, folder_type="other"
+        )
+        for _ in range(count):
+            message = MailMessage.objects.create(
+                account=self.account,
+                folder=folder,
+                imap_uid=self.server.deliver(name),
+                from_email="newsletter@news.com",
+                date=datetime(2026, 5, 1, tzinfo=UTC),
+            )
+            MailMessageLabel.objects.create(message=message, label=self.label)
+        rule = MailRule.objects.create(
+            account=self.account, name=name, conditions=conditions, actions=actions
+        )
+        with CaptureQueriesContext(connection) as captured:
+            result = apply_rule_to_folder(rule, folder, dry_run=dry_run)
+        self.assertEqual(result["matched"], count)
+        self.assertEqual(result["imap_failed"], 0)
+        return len(statements_without_savepoints(captured))
+
+    def assertCostPerMessage(self, per_message, actions):
+        self.run_rule(1, actions)
+        small = self.run_rule(3, actions)
+        large = self.run_rule(6, actions)
+        self.assertEqual(large - small, 3 * per_message, (small, large))
+
+    def test_add_label(self):
+        # The link's lookup and its INSERT.
+        self.assertCostPerMessage(
+            2, [{"type": "add_label", "label_id": str(self.other_label.uuid)}]
+        )
+
+    def test_remove_label(self):
+        # The DELETE of the link.
+        self.assertCostPerMessage(
+            1, [{"type": "remove_label", "label_id": str(self.label.uuid)}]
+        )
+
+    def test_mark_read(self):
+        # The UPDATE of the flag.
+        self.assertCostPerMessage(1, [{"type": "mark_read"}])
+
+    def test_move_to_folder(self):
+        # The check that the copy's UID is free and the UPDATE re-pointing.
+        projects = MailFolder.objects.get(account=self.account, name="Projects")
+        self.assertCostPerMessage(
+            2, [{"type": "move_to_folder", "folder_id": str(projects.uuid)}]
+        )
+
+    def test_delete(self):
+        # The same, into the Trash.
+        self.assertCostPerMessage(2, [{"type": "delete"}])
+
+    def test_a_naive_date_reads_the_owner_timezone_once(self):
+        from workspace.users.services import settings as user_settings
+
+        conditions = {"field": "date", "op": "greater_than", "value": "2000-01-01"}
+        with patch.object(
+            user_settings,
+            "get_user_timezone",
+            wraps=user_settings.get_user_timezone,
+        ) as zone:
+            self.run_rule(4, [{"type": "mark_read"}], conditions, dry_run=True)
+
+        self.assertEqual(zone.call_count, 1)

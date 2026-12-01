@@ -15,6 +15,7 @@ from workspace.projects.models import (
 from workspace.projects.queries import (
     assigned_open_tasks,
     get_project_role,
+    project_roles,
     project_users,
     user_project_ids,
     visible_task_events_q,
@@ -153,6 +154,63 @@ class GetProjectRoleTests(TestCase):
         self.admin.groups.add(group)
         self.project.groups.add(group)
         self.assertEqual(get_project_role(self.admin, self.project), "admin")
+
+
+class ProjectRolesTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(username="owner1", password="pass123")
+        self.user = User.objects.create_user(username="member1", password="pass123")
+        self.group = Group.objects.create(name="devs")
+        self.user.groups.add(self.group)
+
+    def _project(self, name, *, role=None, left=False, group=False):
+        project = create_project(self.owner, name=name)
+        if role is not None:
+            ProjectMember.objects.create(
+                project=project,
+                user=self.user,
+                role=role,
+                left_at=timezone.now() if left else None,
+            )
+        if group:
+            project.groups.add(self.group)
+        return project
+
+    def test_each_project_gets_the_role_get_project_role_gives(self):
+        projects = [
+            self._project("Admin", role=ProjectMember.Role.ADMIN, group=True),
+            self._project("Member", role=ProjectMember.Role.MEMBER),
+            self._project("Group", group=True),
+            self._project(
+                "Left with group", role=ProjectMember.Role.ADMIN, left=True, group=True
+            ),
+            self._project("Left", role=ProjectMember.Role.ADMIN, left=True),
+            self._project("Elsewhere"),
+        ]
+
+        with self.assertNumQueries(2):
+            roles = project_roles(self.user, projects)
+
+        self.assertEqual(
+            roles,
+            {p.pk: get_project_role(self.user, p) for p in projects},
+        )
+        self.assertEqual(
+            [roles[p.pk] for p in projects],
+            ["admin", "member", "member", "member", None, None],
+        )
+
+    def test_one_query_when_every_project_has_a_membership(self):
+        projects = [
+            self._project(f"P{i}", role=ProjectMember.Role.MEMBER) for i in range(3)
+        ]
+        with self.assertNumQueries(1):
+            roles = project_roles(self.user, projects)
+        self.assertEqual(set(roles.values()), {"member"})
+
+    def test_no_project_no_query(self):
+        with self.assertNumQueries(0):
+            self.assertEqual(project_roles(self.user, []), {})
 
 
 class ProjectUsersTests(TestCase):

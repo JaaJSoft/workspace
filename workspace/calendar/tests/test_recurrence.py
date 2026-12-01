@@ -3,7 +3,9 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -746,6 +748,77 @@ class RecurrenceExceptionTests(CalendarTestMixin, APITestCase):
         resp = self.client.get("/api/v1/events", params)
         titles = [e["title"] for e in resp.data if e.get("is_recurring")]
         self.assertIn("Special Meeting", titles)
+
+
+class SeriesWriteQueryCountTests(CalendarTestMixin, APITestCase):
+    """A write that removes a series' exceptions costs the same whatever their
+    number: each one deleted must not stamp the series again."""
+
+    START = datetime(2026, 3, 2, 10, tzinfo=UTC)
+
+    def _series(self, exceptions):
+        master = Event(
+            calendar=self.calendar,
+            title="Weekly",
+            start=self.START,
+            end=self.START + timedelta(hours=1),
+            owner=self.owner,
+        )
+        apply_rule(master, "RRULE:FREQ=WEEKLY")
+        master.save()
+        for week in range(1, exceptions + 1):
+            slot = self.START + timedelta(weeks=week)
+            Event.objects.create(
+                calendar=self.calendar,
+                title=f"Moved {week}",
+                start=slot + timedelta(hours=2),
+                owner=self.owner,
+                recurrence_parent=master,
+                original_start=slot,
+            )
+        return master
+
+    def _queries(self, method, exceptions, occurrences, body=None):
+        master = self._series(exceptions)
+        params = {"occurrences": occurrences}
+        if occurrences != "all":
+            params["original_start"] = (self.START + timedelta(weeks=1)).isoformat()
+        self.client.force_authenticate(self.owner)
+        with CaptureQueriesContext(connection) as captured:
+            resp = getattr(self.client, method)(
+                f"/api/v1/events/{master.uuid}",
+                body,
+                format="json",
+                query_params=params,
+            )
+        self.assertIn(resp.status_code, (200, 204), resp.content)
+        self.assertFalse(
+            Event.objects.filter(
+                recurrence_parent=master, original_start__gt=self.START
+            ).exists()
+        )
+        return len(captured)
+
+    def _compare(self, method, occurrences, body=None):
+        # The first request of a run also records the user's presence.
+        self._queries(method, 1, occurrences, body)
+        self.assertEqual(
+            self._queries(method, 6, occurrences, body),
+            self._queries(method, 3, occurrences, body),
+        )
+
+    def test_deleting_a_series_costs_the_same_whatever_its_exceptions(self):
+        self._compare("delete", "all")
+
+    def test_deleting_the_following_occurrences_costs_the_same_whatever_they_hold(
+        self,
+    ):
+        self._compare("delete", "future")
+
+    def test_editing_the_following_occurrences_costs_the_same_whatever_they_hold(
+        self,
+    ):
+        self._compare("patch", "future", {"title": "From now on"})
 
 
 class MovedOccurrenceTests(CalendarTestMixin, APITestCase):

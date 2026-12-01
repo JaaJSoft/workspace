@@ -8,6 +8,7 @@ account than the folder or the label) is in neither.
 """
 
 import logging
+from collections import defaultdict
 from typing import NamedTuple
 
 from django.db import transaction
@@ -22,7 +23,9 @@ from .counts import (
     refresh_labels_for_messages,
 )
 from .imap_connection import shared_connections
+from .notifications import settle_message_notifications
 from .triage import (
+    SpecialFolders,
     archive_message,
     flag_operations,
     mark_not_spam,
@@ -110,7 +113,8 @@ def _each(messages, change, what):
         for message in messages:
             source = message.folder_id
             try:
-                # refresh=False: the counters are recomputed once for the lot.
+                # refresh=False: the counters and the notifications are
+                # settled once for the lot.
                 if not change(message):
                     continue
             except Exception as error:
@@ -125,6 +129,23 @@ def _each(messages, change, what):
             changed.append(message)
             touched.update({source, message.folder_id})
     return Outcome(changed, refused), touched
+
+
+def _settle(messages):
+    """Count the labels of *messages* again and mark their notifications read,
+    once for the lot: what each message's filing left to its caller."""
+    refresh_labels_for_messages([message.pk for message in messages])
+    pks_by_owner = defaultdict(list)
+    for message in messages:
+        pks_by_owner[message.account.owner].append(message.pk)
+    for owner, pks in pks_by_owner.items():
+        settle_message_notifications(owner, pks)
+
+
+def _retired(messages):
+    """Those of *messages* whose filing retired the row rather than
+    re-pointing it at the copy."""
+    return [message for message in messages if message.deleted_at is not None]
 
 
 def move_messages(messages, target):
@@ -142,20 +163,27 @@ def move_messages(messages, target):
         return True
 
     outcome, touched = _each(messages, move, "move")
-    refresh_folders_counts_bulk(touched | {target.pk})
+    with transaction.atomic():
+        refresh_folders_counts_bulk(touched | {target.pk})
+        _settle(_retired(outcome.changed))
     return outcome
 
 
 def file_messages(messages, filing):
     """File *messages* the way *filing* says: ``delete`` (to the Trash, or for
     good from it), ``archive``, ``spam`` or ``not_spam``."""
+    folders = SpecialFolders()
     outcome, touched = _each(
-        messages, lambda message: FILINGS[filing](message, refresh=False), filing
+        messages,
+        lambda message: FILINGS[filing](message, refresh=False, folders=folders),
+        filing,
     )
+    # The user is done with a deleted message, wherever it went; a filed one
+    # only when its move retired the row.
+    done = outcome.changed if filing == "delete" else _retired(outcome.changed)
     with transaction.atomic():
         refresh_folders_counts_bulk(touched)
-        if filing == "delete":
-            refresh_labels_for_messages([message.pk for message in outcome.changed])
+        _settle(done)
     return outcome
 
 

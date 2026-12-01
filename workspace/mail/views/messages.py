@@ -177,7 +177,12 @@ class MailMessageBatchView(BatchView):
     atomic = False
 
     def get_queryset(self):
-        return live_messages(self.request.user).select_related("account", "folder")
+        # Notifications are settled for the owner; no action reads the bodies.
+        return (
+            live_messages(self.request.user)
+            .select_related("account__owner", "folder")
+            .defer("body_text", "body_html")
+        )
 
     def _answer(self, asked, *outcomes):
         """The changed rows, in the order they were asked in.

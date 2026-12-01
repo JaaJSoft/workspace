@@ -580,6 +580,22 @@ def with_person_flag(user, faces):
     )
 
 
+def with_person_flags(user, appearances):
+    """*appearances* with their contacts, carrying ``person_visible`` and
+    ``suggested_person_visible``: whether *user* can still see each of them.
+
+    As for a cluster (``cluster_person``), the link outlives the contact
+    moving to a book the user is not in, but it names nobody to them.
+    """
+    visible = user_persons(user)
+    return appearances.select_related("person", "suggested_person").annotate(
+        person_visible=Exists(visible.filter(pk=OuterRef("person_id"))),
+        suggested_person_visible=Exists(
+            visible.filter(pk=OuterRef("suggested_person_id"))
+        ),
+    )
+
+
 def user_appearances(user):
     """The people found by their body the user may see and answer for: those
     of their live photos."""

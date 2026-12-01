@@ -59,6 +59,7 @@ from ..queries import visible_calendar_ids
 from ..services.calendar_objects import (
     calendar_masters,
     find_object,
+    find_objects,
     masters_in_range,
     store_object,
 )
@@ -492,18 +493,23 @@ class CalendarCollectionView(_CalDavView):
         raise DavError(403, message="Calendars are deleted from the web app.")
 
     def _multiget(self, calendar, path, root, mode, requested):
-        masters, missing = [], []
-        for node in root.iterfind(_d("href")):
-            name = unquote((node.text or "").strip().rstrip("/").rsplit("/", 1)[-1])
-            master = find_object(calendar, name) if name else None
-            if master is None:
-                missing.append(f"{path}{name}")
-            else:
-                masters.append(master)
+        names = [
+            unquote((node.text or "").strip().rstrip("/").rsplit("/", 1)[-1])
+            for node in root.iterfind(_d("href"))
+        ]
+        found = find_objects(calendar, names)
         multistatus = Multistatus()
-        _add_objects(multistatus, path, calendar, masters, mode, requested)
-        for href in missing:
-            multistatus.add_status(href, 404)
+        _add_objects(
+            multistatus,
+            path,
+            calendar,
+            [found[name] for name in names if name in found],
+            mode,
+            requested,
+        )
+        for name in names:
+            if name not in found:
+                multistatus.add_status(f"{path}{name}", 404)
         return multistatus.response()
 
     def _query(self, calendar, path, root, mode, requested):

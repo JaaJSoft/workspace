@@ -36,7 +36,7 @@ def task_event(
     categories of the statuses involved. *from_ref*/*to_ref* carry the
     identity behind a name in *from_value*/*to_value* (a sprint's UUID)."""
     return TaskEvent(
-        project=task.project,
+        project_id=task.project_id,
         task=task,
         task_title=task.title,
         task_number=task.number,

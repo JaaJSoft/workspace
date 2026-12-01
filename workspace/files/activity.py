@@ -25,6 +25,14 @@ class FileFeedActivityProvider(ActivityProvider):
         markdown = {f"{prefix}mime_type": "text/markdown"}
         return qs.filter(**markdown) if self.notes else qs.exclude(**markdown)
 
+    @staticmethod
+    def _viewer(viewer_id):
+        from django.contrib.auth import get_user_model
+
+        # The access helpers only read the pk: an unsaved stub spares a user
+        # fetch on every provider call (files and notes are two of them).
+        return get_user_model()(pk=viewer_id)
+
     def _viewer_accessible_file_ids(self, viewer_id):
         """IDs of files the viewer can access (owned + group + shared).
 
@@ -33,12 +41,9 @@ class FileFeedActivityProvider(ActivityProvider):
         reimplementation. That helper does not filter ``deleted_at``, so
         events on trashed files stay reachable for users who can see them.
         """
-        from django.contrib.auth import get_user_model
-
         from workspace.files.queries import accessible_file_ids
 
-        viewer = get_user_model().objects.get(pk=viewer_id)
-        return accessible_file_ids(viewer)
+        return accessible_file_ids(self._viewer(viewer_id))
 
     @staticmethod
     def _is_own_view(user_id, viewer_id):
@@ -100,8 +105,6 @@ class FileFeedActivityProvider(ActivityProvider):
     def get_recent_events(
         self, user_id, limit=10, offset=0, *, viewer_id=None, exclude_actor_id=None
     ):
-        from django.contrib.auth import get_user_model
-
         from workspace.files.models import FILE_FEED_Q, NOTE_FEED_Q
         from workspace.files.queries import owned_files_q
         from workspace.files.services.events import recent_feed_events
@@ -114,7 +117,7 @@ class FileFeedActivityProvider(ActivityProvider):
         if self._is_own_view(user_id, viewer_id):
             feed_q &= owned_files_q(user_id)
         elif viewer_id is not None:
-            viewer = get_user_model().objects.get(pk=viewer_id)
+            viewer = self._viewer(viewer_id)
         feed = recent_feed_events(
             feed_q,
             owner_id=user_id,

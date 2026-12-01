@@ -16,7 +16,7 @@ the derived index columns, which are never rendered.
 """
 
 from django.db.models import F, QuerySet
-from django.db.models.signals import post_delete, post_init, post_save
+from django.db.models.signals import post_delete, post_init, post_save, pre_delete
 from django.dispatch import receiver
 
 from ..models import Calendar, CalendarObjectChange, Event
@@ -126,13 +126,48 @@ def _deleted_on_its_own(origin):
     return isinstance(origin, QuerySet) and origin.model is Event
 
 
+class _Deletion:
+    """The events one deletion removes and the masters it owes a stamp.
+
+    Kept on the object the deletion started from: Django sends every
+    pre_delete of a deletion before its first post_delete, so by then both
+    sets are complete whatever the order the rows come in.
+    """
+
+    def __init__(self):
+        self.events = set()
+        self.owed = set()
+
+
+def _deletion(origin):
+    if not hasattr(origin, "_sync_deletion"):
+        origin._sync_deletion = _Deletion()
+    return origin._sync_deletion
+
+
+@receiver(pre_delete, sender=Event)
+def _on_event_deleting(sender, instance, origin=None, **kwargs):
+    if not _deleted_on_its_own(origin):
+        return
+    deletion = _deletion(origin)
+    deletion.events.add(instance.pk)
+    if instance.recurrence_parent_id:
+        deletion.owed.add(instance.recurrence_parent_id)
+
+
 @receiver(post_delete, sender=Event)
 def _on_event_deleted(sender, instance, origin=None, **kwargs):
     if not _deleted_on_its_own(origin):
         return
-    if instance.recurrence_parent_id:
-        # Gone already when the whole series is deleted at once: the master's
-        # own signal reports it.
-        _touch_master(instance.recurrence_parent_id)
-    else:
+    master_id = instance.recurrence_parent_id
+    if master_id is None:
         record_change(instance.calendar_id, instance.uuid, object_name(instance))
+        return
+    deletion = _deletion(origin)
+    if master_id not in deletion.owed:
+        return
+    # Once per master however many of its exceptions go, and not at all when
+    # the master goes too: its own signal reports the object.
+    deletion.owed.discard(master_id)
+    if master_id not in deletion.events:
+        _touch_master(master_id)

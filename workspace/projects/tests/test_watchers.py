@@ -2,6 +2,7 @@
 
 from unittest import mock
 
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
 from django.utils import timezone
@@ -15,7 +16,12 @@ from workspace.projects.models import (
     TaskWatcher,
 )
 from workspace.projects.services.comments import notify_comment_added
-from workspace.projects.services.tasks import change_task_status, create_task
+from workspace.projects.services.members import add_member
+from workspace.projects.services.tasks import (
+    change_task_status,
+    create_task,
+    move_tasks,
+)
 from workspace.projects.services.watchers import (
     auto_watch,
     clear_watch_state,
@@ -25,6 +31,8 @@ from workspace.projects.services.watchers import (
 from workspace.users.services.settings import set_setting
 
 from .base import ProjectTestMixin
+
+User = get_user_model()
 
 
 class WatcherTestsBase(ProjectTestMixin, TestCase):
@@ -202,6 +210,40 @@ class StatusChangeTests(WatcherTestsBase):
         self._move(task, self.done, self.admin)
 
         self.assertFalse(self._unread(task, self.member).exists())
+
+    def test_a_batch_move_notifies_each_watcher_in_their_language_and_level(self):
+        first = self._task(title="First", status=self.todo)
+        second = self._task(title="Second", status=self.todo)
+        unwatched = self._task(title="Third", status=self.todo)
+        reader = User.objects.create_user(username="reader1", password="pass123")
+        add_member(self.project, reader)
+        set_setting(reader, "core", "language", "fr")
+        ProjectNotificationLevel.objects.create(
+            project=self.project,
+            user=self.member,
+            level=ProjectNotificationLevel.Level.IN_APP,
+        )
+        set_watch_state(first, self.member, muted=False)
+        set_watch_state(first, reader, muted=False)
+        set_watch_state(second, reader, muted=False)
+        in_progress = self.project.statuses.get(name="In progress")
+
+        move_tasks(
+            self.project,
+            in_progress,
+            [first.uuid, second.uuid, unwatched.uuid],
+            actor=self.admin,
+        )
+
+        mine = self._unread(first, self.member).get()
+        self.assertEqual(mine.title, 'admin1 moved "First" to In progress')
+        self.assertEqual(mine.priority, "low")
+        self.assertFalse(self._unread(second, self.member).exists())
+        for task in (first, second):
+            theirs = self._unread(task, reader).get()
+            self.assertIn(f"admin1 a déplacé «\xa0{task.title}\xa0»", theirs.title)
+            self.assertEqual(theirs.priority, "normal")
+        self.assertFalse(Notification.objects.filter(task=unwatched).exists())
 
 
 class ReminderTests(WatcherTestsBase):

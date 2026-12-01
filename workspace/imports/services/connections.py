@@ -107,25 +107,40 @@ def update_connection(
 def test_connection(connection):
     """Re-check a stored connection, refreshing its capabilities. A check the
     remote fails is no error of the caller's: it is recorded on the row, in
-    ``last_error``, and the connection is answered either way."""
+    ``last_error``, and the connection is answered either way.
+
+    The check describes the credentials it loaded, so it is written only
+    while they are still the ones stored: an edit that changed them while
+    the remote answered keeps the result of its own check, and the
+    connection is answered as stored. Raises
+    ``ImportConnection.DoesNotExist`` when it was deleted meanwhile.
+    """
+    tested = {
+        "username": connection.username,
+        "base_url": connection.base_url,
+        "secret_encrypted": connection.secret_encrypted,
+    }
     try:
         prov = get_available_provider(connection.provider)
-        connection.capabilities = prov.test_connection(connection)
+        changes = {"capabilities": prov.test_connection(connection), "last_error": ""}
     except REPORTED_ERRORS as exc:
-        connection.last_error = exc.user_message
-        connection.last_checked_at = timezone.now()
-        connection.save(update_fields=["last_error", "last_checked_at", "updated_at"])
+        changes = {"last_error": exc.user_message}
         logger.info(
             "Import connection %s failed its check: %s",
             connection.pk,
             scrub(exc.user_message),
         )
-        return connection
-    connection.last_error = ""
-    connection.last_checked_at = timezone.now()
-    connection.save(
-        update_fields=["capabilities", "last_error", "last_checked_at", "updated_at"]
+    now = timezone.now()
+    changes["last_checked_at"] = now
+    written = ImportConnection.objects.filter(pk=connection.pk, **tested).update(
+        **changes, updated_at=now
     )
+    if not written:
+        connection.refresh_from_db()
+        return connection
+    for name, value in changes.items():
+        setattr(connection, name, value)
+    connection.updated_at = now
     return connection
 
 

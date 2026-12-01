@@ -161,7 +161,11 @@ class ConnectionTestView(ConnectionRowsMixin, GenericAPIView):
         responses=ConnectionSerializer,
     )
     def post(self, request, *args, **kwargs):
-        connection = connections_service.test_connection(self.get_object())
+        try:
+            connection = connections_service.test_connection(self.get_object())
+        except ImportConnection.DoesNotExist:
+            # Deleted while the remote answered: the 404 a request sent now gets.
+            connection = self.get_object()
         return Response(self.get_serializer(connection).data)
 
 

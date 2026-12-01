@@ -1,4 +1,5 @@
 import uuid
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.test import override_settings
@@ -249,6 +250,47 @@ class ConnectionsApiTests(ImportsApiTestCase):
         self.assertEqual(response.json()["last_error"], "bad secret")
         conn.refresh_from_db()
         self.assertEqual(conn.last_error, "bad secret")
+
+    def test_a_secret_changed_during_a_check_keeps_the_result_of_its_own(self):
+        """A PATCH rotates the secret while the remote is being asked about
+        the old one: the old one's refusal is not written over the new one,
+        which its own check verified, and the answer is the row as stored."""
+        conn = self.connection()
+        real_test = self.provider.test_connection
+
+        def patched_meanwhile(connection):
+            if connection.get_secret() == "good":
+                self.provider.valid_secret = "rotated"
+                response = self.client.patch(
+                    f"{BASE}/connections/{conn.uuid}",
+                    {"secret": "rotated"},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 200)
+            return real_test(connection)
+
+        with mock.patch.object(self.provider, "test_connection", patched_meanwhile):
+            response = self.client.post(f"{BASE}/connections/{conn.uuid}/test")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["last_error"], "")
+        conn.refresh_from_db()
+        self.assertEqual(conn.last_error, "")
+        self.assertEqual(conn.get_secret(), "rotated")
+
+    def test_a_connection_deleted_during_a_check_answers_like_an_absent_one(self):
+        conn = self.connection()
+        url = f"{BASE}/connections/{conn.uuid}/test"
+        real_test = self.provider.test_connection
+
+        def deleted_meanwhile(connection):
+            ImportConnection.objects.filter(pk=conn.pk).delete()
+            return real_test(connection)
+
+        with mock.patch.object(self.provider, "test_connection", deleted_meanwhile):
+            deleted = self.client.post(url)
+        absent = self.client.post(url)
+        self.assertEqual(deleted.status_code, 404)
+        self.assertEqual(deleted.content, absent.content)
 
     # the remote, listed
 

@@ -168,7 +168,7 @@ dev = [
     # Encodes the HEIC fixtures of the files and photos tests (pi-heif-decoder, which
     # the application ships, only decodes). Its wheels bundle x265 (GPL-2.0):
     # fine for a test tool nothing distributes, never an application dependency.
-    "pillow-heif>=1.8.1",
+    "pillow-heif>=1.9.0",
     # Reads the .po catalogs in core.tests.test_translation_catalogs, which
     # checks the committed .mo files were compiled from them.
     "polib>=1.2.0",

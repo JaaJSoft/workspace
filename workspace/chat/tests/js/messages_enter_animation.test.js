@@ -75,7 +75,7 @@ function buildApp() {
 test('an incoming message animates its own bubble only, not the re-rendered ones', async () => {
   const { app, byId } = buildApp();
 
-  await app.handleSSEMessage({ conversation_id: 'c1', message: { uuid: 'new', author: { id: 3 } } });
+  await app.handleSSEMessage({ uuid: 'new', conversation: 'c1', message: { uuid: 'new', author: { id: 3 } } });
 
   assert.ok(byId.get('msg-new').classList.contains('msg-enter'), 'the new bubble should animate in');
   assert.ok(!byId.get('msg-old').classList.contains('msg-enter'), 'a re-rendered bubble must stay still');
@@ -85,7 +85,7 @@ test('a message already rendered is left alone', async () => {
   const { app, byId } = buildApp();
   byId.set('msg-new', makeElement('msg-new'));
 
-  await app.handleSSEMessage({ conversation_id: 'c1', message: { uuid: 'new', author: { id: 3 } } });
+  await app.handleSSEMessage({ uuid: 'new', conversation: 'c1', message: { uuid: 'new', author: { id: 3 } } });
 
   assert.ok(!byId.get('msg-new').classList.contains('msg-enter'));
 });

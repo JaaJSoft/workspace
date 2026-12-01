@@ -1,7 +1,7 @@
 // Imports page: connections, jobs with live progress, and the import wizard.
 //
 // Talks to /api/v1/imports (JSON). Progress arrives over the global SSE stream
-// as "imports.job" events; each event triggers a refetch of that job so the
+// as "imports.job.progressed" events; each event triggers a refetch of that job so the
 // list always reflects the server, and a slow poll covers a missed event.
 
 const IMPORTS_API = '/api/v1/imports';
@@ -199,7 +199,7 @@ window.importsApp = function importsApp() {
       this.groups = readJson('groups-data', []);
       this._onJobEvent = (e) => this.onJobEvent(e.detail);
       this._onReconnect = () => this.refreshJobs();
-      window.addEventListener('sse:imports.job', this._onJobEvent);
+      window.addEventListener('sse:imports.job.progressed', this._onJobEvent);
       window.addEventListener('sse:reconnect', this._onReconnect);
       this._schedulePoll();
       if (readJson('open-wizard-data', false)) {
@@ -218,7 +218,7 @@ window.importsApp = function importsApp() {
     destroy() {
       if (this._pollTimer) clearTimeout(this._pollTimer);
       this._abandonLoginFlow();
-      window.removeEventListener('sse:imports.job', this._onJobEvent);
+      window.removeEventListener('sse:imports.job.progressed', this._onJobEvent);
       window.removeEventListener('sse:reconnect', this._onReconnect);
     },
 
@@ -437,8 +437,8 @@ window.importsApp = function importsApp() {
     // -- jobs: live updates ------------------------------------------------
 
     async onJobEvent(detail) {
-      if (!detail || !detail.job) return;
-      await this.refreshJob(detail.job);
+      if (!detail || !detail.uuid) return;
+      await this.refreshJob(detail.uuid);
     },
 
     async refreshJob(uuid) {

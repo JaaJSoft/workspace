@@ -286,7 +286,8 @@ function buildSseApp({ openThreadRoot = null, showInline = false } = {}) {
 }
 
 const reply = (threadRoot) => ({
-  conversation_id: 'c1',
+  uuid: 'm9',
+  conversation: 'c1',
   message: { uuid: 'm9', thread_root: threadRoot },
 });
 

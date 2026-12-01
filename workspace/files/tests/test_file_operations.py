@@ -529,8 +529,12 @@ class CancelTests(OperationFixture):
 
 
 class ProgressEventTests(OperationFixture):
-    def events(self, stream):
-        return [payload for _name, payload, _id in stream.poll("dirty")]
+    def progress(self, stream):
+        return [
+            data
+            for name, data, _id in stream.poll("dirty")
+            if name == "files.operation.progressed"
+        ]
 
     def test_the_owner_is_told_how_it_ended_and_nobody_else(self):
         mine = FilesSSEProvider(self.alice, None)
@@ -540,12 +544,11 @@ class ProgressEventTests(OperationFixture):
 
         self.run_to_end(operation)
 
-        last = [e for e in self.events(mine) if e["type"] == "operation"][-1]
+        last = self.progress(mine)[-1]
         self.assertEqual(
             last,
             {
-                "type": "operation",
-                "operation_uuid": str(operation.pk),
+                "uuid": str(operation.pk),
                 "kind": "move",
                 "status": "completed",
                 "total": 3,
@@ -555,9 +558,7 @@ class ProgressEventTests(OperationFixture):
                 "counts": {"done": 2, "failed": 1},
             },
         )
-        self.assertEqual(
-            [e for e in self.events(theirs) if e["type"] == "operation"], []
-        )
+        self.assertEqual(self.progress(theirs), [])
 
     def test_a_stream_only_reads_the_latest_progress_of_an_operation(self):
         mine = FilesSSEProvider(self.alice, None)
@@ -566,8 +567,9 @@ class ProgressEventTests(OperationFixture):
         with patch.object(operations, "_PROGRESS_INTERVAL", 0):
             self.run_to_end(operation)
 
-        progress = [e for e in self.events(mine) if e["type"] == "operation"]
-        self.assertEqual([e["status"] for e in progress], ["completed"])
+        self.assertEqual(
+            [data["status"] for data in self.progress(mine)], ["completed"]
+        )
 
     def test_progress_is_published_while_it_runs(self):
         operation = self.start(MOVE, self.files, self.dst)
@@ -578,7 +580,7 @@ class ProgressEventTests(OperationFixture):
         ):
             self.run_to_end(operation)
 
-        seen = [call.args[2]["processed"] for call in push.call_args_list]
+        seen = [call.args[3]["processed"] for call in push.call_args_list]
         self.assertEqual(seen, [0, 1, 2, 3])
 
 
@@ -608,8 +610,8 @@ class RecoveryTests(OperationFixture):
         self.assertEqual(alive.status, Status.RUNNING)
         self.assertEqual(
             {
-                (payload["operation_uuid"], payload["status"])
-                for _name, payload, _id in stream.poll("dirty")
+                (data["uuid"], data["status"])
+                for _name, data, _id in stream.poll("dirty")
             },
             {(str(lost.pk), "failed")},
         )

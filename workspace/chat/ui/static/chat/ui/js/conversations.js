@@ -786,7 +786,7 @@ window.chatConversationsMixin = function chatConversationsMixin() {
     },
 
     // The endpoint only enqueues the generation task (202); the new title
-    // arrives through the conversation_updated SSE event, which also clears
+    // arrives through the chat.conversation.updated event, which also clears
     // the spinner. The timeout is a safety net for a task that fails
     // server-side (no SSE event is emitted in that case).
     async regenerateConversationTitle(uuid) {

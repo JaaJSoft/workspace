@@ -11,7 +11,7 @@
  * FileOperationRefused when the server turns the request itself down (a
  * destination out of reach, too many operations in progress).
  *
- * Progress arrives as `sse:files.operation` events. The stream can be down - a
+ * Progress arrives as `sse:files.operation.progressed` events. The stream can be down - a
  * reconnect, a laptop waking up - so the store also asks every few seconds: an
  * operation never waits on an event that was lost.
  *
@@ -197,9 +197,9 @@ window.createFileOperations = function createFileOperations({
       return finished;
     },
 
-    // An `operation` event from the files stream.
+    // A `files.operation.progressed` event from the stream.
     receive(event) {
-      const row = this._find(event.operation_uuid);
+      const row = this._find(event.uuid);
       if (!row || row.settled) return;
       for (const field of PROGRESS_FIELDS) row[field] = event[field];
       if (window.isOperationFinished(row)) this._settle(row);
@@ -351,5 +351,5 @@ document.addEventListener('alpine:init', () => {
     request: requestJson,
     notify: (type, detail) => window.dispatchEvent(new CustomEvent(type, { detail })),
   }));
-  window.addEventListener('sse:files.operation', (e) => Alpine.store('fileOperations').receive(e.detail));
+  window.addEventListener('sse:files.operation.progressed', (e) => Alpine.store('fileOperations').receive(e.detail));
 });

@@ -1,6 +1,12 @@
 // Shared UI helpers used by both the chat page (chatApp) and the voice room
 // (chatRoomApp): viewport checks, the active composer ref, autoresize, and
 // display/date formatting. Kept in a mixin so both factories expose them.
+
+// The name to show for a user as the API and the stream describe one.
+window.chatUserName = function chatUserName(user) {
+  return `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.username;
+};
+
 window.chatUiHelpersMixin = function chatUiHelpersMixin() {
   return {
     isMobile() {

@@ -39,7 +39,7 @@ function buildApp() {
 test('first count event is the initial snapshot and does not refresh', () => {
   const { fire, runTimers, ajaxCalls } = buildApp();
 
-  fire('sse:notifications.count');
+  fire('sse:notifications.unread.changed');
   runTimers();
 
   assert.equal(ajaxCalls.length, 0);
@@ -48,8 +48,8 @@ test('first count event is the initial snapshot and does not refresh', () => {
 test('a later count event refreshes the grid fragment', () => {
   const { fire, runTimers, ajaxCalls } = buildApp();
 
-  fire('sse:notifications.count');
-  fire('sse:notifications.count');
+  fire('sse:notifications.unread.changed');
+  fire('sse:notifications.unread.changed');
   runTimers();
 
   assert.equal(ajaxCalls.length, 1);
@@ -60,8 +60,8 @@ test('a later count event refreshes the grid fragment', () => {
 test('a burst of count events coalesces into one refresh', () => {
   const { fire, runTimers, ajaxCalls } = buildApp();
 
-  fire('sse:notifications.count');
-  for (let i = 0; i < 5; i++) fire('sse:notifications.count');
+  fire('sse:notifications.unread.changed');
+  for (let i = 0; i < 5; i++) fire('sse:notifications.unread.changed');
   runTimers();
 
   assert.equal(ajaxCalls.length, 1);
@@ -78,8 +78,8 @@ test('reconnect refreshes immediately without debounce', () => {
 test('reconnect supersedes a queued debounced refresh', () => {
   const { fire, runTimers, ajaxCalls } = buildApp();
 
-  fire('sse:notifications.count');
-  fire('sse:notifications.count'); // debounced refresh pending
+  fire('sse:notifications.unread.changed');
+  fire('sse:notifications.unread.changed'); // debounced refresh pending
   fire('sse:reconnect');
   runTimers();
 
@@ -89,14 +89,14 @@ test('reconnect supersedes a queued debounced refresh', () => {
 test('destroy removes the window listeners and pending timer', () => {
   const { app, fire, runTimers, ajaxCalls, listeners } = buildApp();
 
-  fire('sse:notifications.count');
-  fire('sse:notifications.count'); // debounced refresh pending
+  fire('sse:notifications.unread.changed');
+  fire('sse:notifications.unread.changed'); // debounced refresh pending
   app.destroy();
   runTimers();
-  fire('sse:notifications.count');
+  fire('sse:notifications.unread.changed');
   fire('sse:reconnect');
 
   assert.equal(ajaxCalls.length, 0);
-  assert.equal(listeners['sse:notifications.count'].length, 0);
+  assert.equal(listeners['sse:notifications.unread.changed'].length, 0);
   assert.equal(listeners['sse:reconnect'].length, 0);
 });

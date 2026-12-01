@@ -94,8 +94,8 @@ class LifecycleTests(TestCase):
         before = queue_position(self.a.id)
         with self.captureOnCommitCallbacks(execute=True):
             calls.start_or_join_call(self.b, self.conv.uuid)
-        events = [e["type"] for e in call_events(self.a.id, after=before)]
-        self.assertEqual(events, ["call_participant_joined"])
+        events = [name for name, _data in call_events(self.a.id, after=before)]
+        self.assertEqual(events, ["chat.call_participant.joined"])
 
     def test_rejoin_reactivates_left_participant(self):
         session, _, _ = calls.start_or_join_call(self.a, self.conv.uuid)

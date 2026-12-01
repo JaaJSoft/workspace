@@ -10,7 +10,11 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 
 from workspace.users.services import presence_stream
-from workspace.users.sse_provider import POLL_INTERVAL, PresenceSSEProvider
+from workspace.users.sse_provider import (
+    POLL_INTERVAL,
+    PRESENCE_CHANGED,
+    PresenceSSEProvider,
+)
 from workspace.users.tests.test_presence_stream import PresenceStreamResetMixin
 
 User = get_user_model()
@@ -54,7 +58,7 @@ class PresenceSSEProviderTests(PresenceStreamResetMixin, TestCase):
             presence_stream._watch_key(self.user.id), presence_stream.WATCH_TTL
         )
 
-    def test_snapshot_carries_only_watched_users(self):
+    def test_the_first_event_carries_only_watched_users(self):
         presence_stream.watch(self.user.id, [101, 104])
         self.instance = {
             101: "online",
@@ -71,14 +75,27 @@ class PresenceSSEProviderTests(PresenceStreamResetMixin, TestCase):
             events,
             [
                 (
-                    "presence_snapshot",
-                    {"online": [101], "away": [self.user.id], "busy": [], "bot": [104]},
+                    PRESENCE_CHANGED,
+                    {"101": "online", "104": "bot", str(self.user.id): "away"},
                     None,
                 )
             ],
         )
 
-    def test_unchanged_statuses_send_nothing_after_the_snapshot(self):
+    def test_the_first_event_names_the_watched_users_who_are_offline(self):
+        """A page only moves the users an event lists: one who went offline
+        while the stream was down keeps their dot unless this event says so."""
+        presence_stream.watch(self.user.id, [101, 102])
+        self.instance = {101: "online"}
+
+        _, [(_type, statuses, _id)] = self._connect()
+
+        self.assertEqual(
+            statuses,
+            {"101": "online", "102": "offline", str(self.user.id): "offline"},
+        )
+
+    def test_unchanged_statuses_send_nothing_after_the_first_event(self):
         presence_stream.watch(self.user.id, [101, 102])
         self.instance = {101: "online"}
         provider, _ = self._connect()
@@ -104,7 +121,7 @@ class PresenceSSEProviderTests(PresenceStreamResetMixin, TestCase):
         self._elapse(provider)
         self.assertEqual(
             provider.poll(cache_value=None),
-            [("presence_changes", {"102": "away", "103": "busy"}, None)],
+            [(PRESENCE_CHANGED, {"102": "away", "103": "busy"}, None)],
         )
 
         # A user going offline is a change too, sent explicitly.
@@ -112,7 +129,7 @@ class PresenceSSEProviderTests(PresenceStreamResetMixin, TestCase):
         self._elapse(provider)
         self.assertEqual(
             provider.poll(cache_value=None),
-            [("presence_changes", {"101": "offline"}, None)],
+            [(PRESENCE_CHANGED, {"101": "offline"}, None)],
         )
 
     def test_poll_waits_for_the_interval(self):
@@ -131,5 +148,5 @@ class PresenceSSEProviderTests(PresenceStreamResetMixin, TestCase):
         # Notified, so the interval does not hold the answer back.
         self.assertEqual(
             provider.poll(cache_value="notified"),
-            [("presence_changes", {"102": "busy", "103": "offline"}, None)],
+            [(PRESENCE_CHANGED, {"102": "busy", "103": "offline"}, None)],
         )

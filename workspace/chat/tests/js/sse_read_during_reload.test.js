@@ -72,7 +72,7 @@ test('a read during a reload is refreshed by a request sent after that reload la
   const { app, page, requests, runTimers } = buildApp();
 
   const reload = app._refreshCurrentMessages();
-  const reading = app.handleSSERead({ conversation_id: 'c1' });
+  const reading = app.handleSSERead({ uuid: 'c1' });
   // Past the refresh delay while the first request is still out.
   await runTimers();
   assert.equal(requests.length, 1);
@@ -92,7 +92,7 @@ test('a read during a full load (jump to the present) is refreshed once that loa
   const { app, page, requests, runTimers } = buildApp();
 
   const loading = app.jumpToPresent();
-  const reading = app.handleSSERead({ conversation_id: 'c1' });
+  const reading = app.handleSSERead({ uuid: 'c1' });
   await runTimers();
   assert.equal(requests.length, 1);
 

@@ -780,8 +780,8 @@ class FileViewSet(
                 if updated_file:
                     push_file_event(
                         updated_file,
-                        "file_updated",
-                        request.user.username,
+                        "files.file.updated",
+                        request.user,
                         exclude_user_id=request.user.pk,
                     )
             return response
@@ -819,8 +819,8 @@ class FileViewSet(
 
             push_file_event(
                 file_obj,
-                "file_updated",
-                request.user.username,
+                "files.file.updated",
+                request.user,
                 exclude_user_id=request.user.pk,
             )
             if can_access(file_obj.owner, file_obj):

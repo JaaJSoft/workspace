@@ -26,6 +26,10 @@ class SSEProvider(ABC):
     for every page the user has open, never for the one that caused it.
     """
 
+    # Types of the events the provider sends, ``<module>.<resource>.<verb>``.
+    # A page listens to ``sse:<type>``, and may only listen to these.
+    events: frozenset[str] = frozenset()
+
     def __init__(self, user, last_event_id: str | None):
         self.user = user
         self.last_event_id = last_event_id
@@ -38,7 +42,7 @@ class SSEProvider(ABC):
         (``stream_snapshot``), from a provider discarded right after: describe
         the current state, and consume nothing.
 
-        Returns list of (event_name, data_dict, event_id_or_None).
+        Returns list of (event_type, data_dict, event_id_or_None).
         """
 
     @abstractmethod
@@ -47,7 +51,7 @@ class SSEProvider(ABC):
 
         cache_value is non-None after a dirty notification (``notify_sse`` with
         ``dirty=True``), None on a timer tick or a clean wake-up.
-        Returns list of (event_name, data_dict, event_id_or_None).
+        Returns list of (event_type, data_dict, event_id_or_None).
         """
 
     def resume_point(self) -> str | None:
@@ -183,34 +187,33 @@ def mailbox_head(slug, user_id):
     return cache.get(_MAILBOX_SEQ_KEY.format(slug=slug, user_id=user_id)) or 0
 
 
-def _refuse_undeclared(slug, payload):
-    """A payload goes out under its ``type``, and pages listen to the names the
-    provider declares: under any other name it would reach nobody, silently.
+def _refuse_undeclared(slug, event_type):
+    """Pages listen to the types a provider declares: an event of any other
+    type would reach nobody, silently.
 
-    A slug nobody registered has no provider to hold it to its names.
+    A slug nobody registered has no provider to hold it to its types.
     """
     info = sse_registry.get(slug)
-    if info is None:
-        return
-    name = payload.get("type")
-    if name not in info.provider_cls.events:
-        raise ValueError(f"SSE provider '{slug}' declares no event named {name!r}")
+    if info is not None and event_type not in info.provider_cls.events:
+        raise ValueError(
+            f"SSE provider '{slug}' declares no event of type {event_type!r}"
+        )
 
 
-def push_user_event(slug, user_id, payload, *, supersedes=None, dirty=True):
-    """Queue *payload* for *user_id* on provider *slug* and wake the stream.
+def push_user_event(slug, user_id, event_type, data, *, supersedes=None, dirty=True):
+    """Queue an event for *user_id* on provider *slug* and wake the stream.
 
-    ``supersedes=(field, value)`` drops earlier queued payloads carrying the
-    same value - for progress-style events where only the newest matters. The
-    collapse happens when a stream reads, so it costs the push nothing and
-    applies to every reader independently.
+    ``supersedes=(field, value)`` drops earlier queued events whose data
+    carries the same value - for progress-style events where only the newest
+    matters. The collapse happens when a stream reads, so it costs the push
+    nothing and applies to every reader independently.
 
-    ``dirty`` as in ``notify_sse``: False when the payload is all there is to
+    ``dirty`` as in ``notify_sse``: False when the event is all there is to
     tell, and nothing changed in the database.
     """
-    _refuse_undeclared(slug, payload)
+    _refuse_undeclared(slug, event_type)
     seq = _next_seq(slug, user_id)
-    entry = {"seq": seq, "at": time.time(), "payload": payload}
+    entry = {"seq": seq, "at": time.time(), "type": event_type, "data": data}
     if supersedes is not None:
         field, value = supersedes
         entry["supersedes"] = [field, value]
@@ -225,15 +228,15 @@ def _collapse_superseded(entries):
         supersedes = entry.get("supersedes")
         if supersedes:
             field, value = supersedes
-            kept = [e for e in kept if e["payload"].get(field) != value]
+            kept = [e for e in kept if e["data"].get(field) != value]
         kept.append(entry)
-    return [(entry["seq"], entry["payload"]) for entry in kept]
+    return [(entry["seq"], entry["type"], entry["data"]) for entry in kept]
 
 
 def read_user_events(slug, user_id, cursor):
     """Return ``(entries, new_cursor)`` for what was queued after *cursor*.
 
-    ``entries`` is a list of ``(seq, payload)`` in queue order. The read leaves
+    ``entries`` is a list of ``(seq, event_type, data)`` in queue order. The read leaves
     the mailbox untouched: the caller advances its own cursor and every other
     stream of the same user still sees the same entries.
     """
@@ -248,7 +251,7 @@ def read_user_events(slug, user_id, cursor):
     keys = [_entry_key(slug, user_id, seq) for seq in range(low + 1, head + 1)]
     found = cache.get_many(keys)
     entries = sorted(
-        (e for e in found.values() if isinstance(e, dict) and "payload" in e),
+        (e for e in found.values() if isinstance(e, dict) and "data" in e),
         key=lambda e: e["seq"],
     )
     # A push takes its sequence number first and writes its entry second, so a
@@ -301,4 +304,4 @@ class MailboxSSEProvider(SSEProvider):
 
     def _read(self):
         entries, self._cursor = read_user_events(self.slug, self.user.id, self._cursor)
-        return [(payload["type"], payload, str(seq)) for seq, payload in entries]
+        return [(event_type, data, str(seq)) for seq, event_type, data in entries]

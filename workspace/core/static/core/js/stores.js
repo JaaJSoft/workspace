@@ -74,25 +74,9 @@ document.addEventListener('alpine:init', function () {
     busy: new Set(),
     bot: new Set(),
 
-    handleSnapshot(data) {
-      // Only overwrite a bucket when the payload actually carries it. A
-      // presence update that omits a category (partial/empty/malformed
-      // payload) must NOT wipe the previous membership - otherwise every
-      // ring in that bucket flickers to "offline" until the next good
-      // snapshot. This matters most for `bot`, which is static identity
-      // (bots have no UserPresence row, so their ring depends solely on
-      // this list): a missing `bot` array would erase every bot ring for
-      // no reason. Keep the previous info when none is received.
-      if (!data) return;
-      if (Array.isArray(data.online)) this.online = new Set(data.online);
-      if (Array.isArray(data.away)) this.away = new Set(data.away);
-      if (Array.isArray(data.busy)) this.busy = new Set(data.busy);
-      if (Array.isArray(data.bot)) this.bot = new Set(data.bot);
-    },
-
     handleChanges(changes) {
       // { "<user id>": "online" | "away" | "busy" | "bot" | "offline" }, from a
-      // presence_changes event or the watch endpoint. Only the listed users
+      // users.presence.changed event or the watch endpoint. Only the listed users
       // move; everyone else keeps their bucket.
       if (!changes || typeof changes !== 'object') return;
       const buckets = {
@@ -114,10 +98,10 @@ document.addEventListener('alpine:init', function () {
 
     setLocalStatus(userId, status) {
       // Optimistic local update when the current user picks a status from the
-      // navbar, applied before the next SSE snapshot confirms it. Reassign the
+      // navbar, applied before the stream confirms it. Reassign the
       // Sets instead of mutating them in place: Alpine reactivity does not
       // track `Set.add`/`Set.delete`, so an in-place mutation would leave the
-      // user's own ring stale until the next snapshot.
+      // user's own ring stale until the next presence event.
       const uid = Number(userId);
       const online = new Set(this.online);
       const away = new Set(this.away);
@@ -164,10 +148,7 @@ document.addEventListener('alpine:init', function () {
     },
   });
 
-  window.addEventListener('sse:presence.presence_snapshot', function (e) {
-    Alpine.store('presence').handleSnapshot(e.detail);
-  });
-  window.addEventListener('sse:presence.presence_changes', function (e) {
+  window.addEventListener('sse:users.presence.changed', function (e) {
     streamSeq += 1;
     for (const key of Object.keys(e.detail || {})) streamSeqOf.set(Number(key), streamSeq);
     Alpine.store('presence').handleChanges(e.detail);
@@ -272,8 +253,8 @@ document.addEventListener('alpine:init', function () {
     },
   });
 
-  window.addEventListener('sse:notifications.count', function (e) {
-    Alpine.store('notifications').setCount(e.detail.unread);
+  window.addEventListener('sse:notifications.unread.changed', function (e) {
+    Alpine.store('notifications').setCount(e.detail.count);
   });
 
   // Catch up on what the stream missed while it was closed (mobile resume, bfcache, 600 s cut).

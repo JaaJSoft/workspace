@@ -32,7 +32,8 @@ function buildApp(fetched) {
 }
 
 const message = (conversation) => ({
-  conversation_id: conversation,
+  uuid: 'm-1',
+  conversation,
   message: { uuid: 'm-1', author: { id: 2 }, body: 'hi', created_at: '2026-02-01T00:00:00Z' },
 });
 

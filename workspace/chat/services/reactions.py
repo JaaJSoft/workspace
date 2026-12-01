@@ -5,6 +5,7 @@ from django.db.models import Count
 from django.utils import timezone
 
 from workspace.common.cache import cached, invalidate_tags
+from workspace.users.serializers import UserSummarySerializer
 
 from ..models import Reaction
 
@@ -85,13 +86,12 @@ def remove_reaction(message, user, emoji):
         return
     push_conversation_event(
         message.conversation,
+        "chat.reaction.removed",
         {
-            "type": "reaction",
-            "conversation_id": str(message.conversation_id),
-            "message_id": str(message.uuid),
+            "message": str(message.uuid),
+            "conversation": str(message.conversation_id),
             "emoji": emoji,
-            "user": {"id": user.id, "username": user.username},
-            "action": "removed",
+            "user": dict(UserSummarySerializer(user).data),
         },
         exclude_user=user,
     )

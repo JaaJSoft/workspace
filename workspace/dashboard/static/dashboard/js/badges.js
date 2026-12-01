@@ -23,11 +23,11 @@ function dashboardBadges(refreshUrl) {
       };
       // A reopened stream may have missed pushes - re-sync immediately.
       this._onReconnect = () => this.refresh();
-      window.addEventListener('sse:notifications.count', this._onCount);
+      window.addEventListener('sse:notifications.unread.changed', this._onCount);
       window.addEventListener('sse:reconnect', this._onReconnect);
     },
     destroy() {
-      window.removeEventListener('sse:notifications.count', this._onCount);
+      window.removeEventListener('sse:notifications.unread.changed', this._onCount);
       window.removeEventListener('sse:reconnect', this._onReconnect);
       if (this._timer) {
         clearTimeout(this._timer);

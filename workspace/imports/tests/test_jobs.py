@@ -156,8 +156,8 @@ class RunJobTests(JobsTestCase):
         svc.run_job(job.pk)
         polled = provider.poll("dirty")
         self.assertEqual(len(polled), 1)  # newest payload supersedes the older ones
-        # The stream puts the slug in front: the page hears sse:imports.job.
-        self.assertEqual(polled[0][0], "job")
+        self.assertEqual(polled[0][0], "imports.job.progressed")
+        self.assertEqual(polled[0][1]["uuid"], str(job.pk))
         self.assertEqual(polled[0][1]["status"], "completed")
         self.assertEqual(provider.poll("dirty"), [])
 

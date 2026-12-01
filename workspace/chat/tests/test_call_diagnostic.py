@@ -36,12 +36,10 @@ class CallDiagnosticSignalTests(TestCase):
         self.assertEqual(
             call_events(self.user.id),
             [
-                {
-                    "type": "call_diagnostic_signal",
-                    "lane": "to_callee",
-                    "signal": signal,
-                    "run_id": "run-123",
-                }
+                (
+                    "chat.call_diagnostic_signal.sent",
+                    {"lane": "to_callee", "signal": signal, "run_id": "run-123"},
+                )
             ],
         )
 
@@ -50,7 +48,7 @@ class CallDiagnosticSignalTests(TestCase):
 
     def test_signal_delivered_through_chat_sse_poll(self):
         # Evidence: the echo enqueued by the endpoint must be re-emitted by the
-        # same user's ChatSSEProvider.poll() as a call_diagnostic_signal event.
+        # same user's ChatSSEProvider.poll() as a diagnostic signal event.
         from workspace.chat.sse_provider import ChatSSEProvider
 
         self.client.force_authenticate(self.user)
@@ -65,8 +63,10 @@ class CallDiagnosticSignalTests(TestCase):
 
         events = provider.poll(None)
         names = [name for (name, _data, _id) in events]
-        self.assertIn("call_diagnostic_signal", names)
-        env = next(d for (n, d, _i) in events if n == "call_diagnostic_signal")
+        self.assertIn("chat.call_diagnostic_signal.sent", names)
+        env = next(
+            d for (n, d, _i) in events if n == "chat.call_diagnostic_signal.sent"
+        )
         self.assertEqual(env["run_id"], "run-xyz")
         self.assertEqual(env["lane"], "to_callee")
 

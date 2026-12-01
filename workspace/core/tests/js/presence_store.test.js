@@ -4,9 +4,9 @@
 //
 // The store drives the presence ring/dot around every user avatar. Bots are
 // static identity (they have no UserPresence row, so they only ever appear in
-// the `bot` bucket): a presence update that does not carry a `bot` array must
-// NOT erase the previously known bots, otherwise every bot ring flickers to
-// "offline" until the next full snapshot. These tests pin that behaviour.
+// the `bot` bucket): a presence change that names no bot must NOT erase the
+// previously known bots, otherwise every bot ring drops to "offline" the
+// first time anyone else moves. These tests pin that behaviour.
 
 const assert = require('node:assert');
 const { test } = require('node:test');
@@ -75,52 +75,53 @@ function loadPresenceEnv() {
   return env;
 }
 
-test('handleSnapshot buckets users and bots from a full snapshot', () => {
+test('handleChanges buckets every user it names, bots and offline ones included', () => {
+  // What the first event of a stream looks like: every watched user.
   const p = loadPresenceStore();
-  p.handleSnapshot({ online: [1], away: [2], busy: [3], bot: [42] });
+  p.handleChanges({ 1: 'online', 2: 'away', 3: 'busy', 42: 'bot', 5: 'offline' });
 
   assert.equal(p.statusOf(1), 'online');
   assert.equal(p.statusOf(2), 'away');
   assert.equal(p.statusOf(3), 'busy');
   assert.equal(p.statusOf(42), 'bot');
+  assert.equal(p.statusOf(5), 'offline');
 });
 
-test('a snapshot that omits `bot` keeps the previously known bots', () => {
+test('a change that names no bot keeps the previously known bots', () => {
   const p = loadPresenceStore();
-  p.handleSnapshot({ online: [1], away: [], busy: [], bot: [42] });
+  p.handleChanges({ 1: 'online', 42: 'bot' });
   assert.equal(p.statusOf(42), 'bot');
 
-  // A later presence update carries no bot info (e.g. partial/empty payload).
-  // The bot ring must survive - this is the regression: with a destructive
-  // full-replace (`new Set(data.bot || [])`) the bot would drop to 'offline'.
-  p.handleSnapshot({ online: [1], away: [], busy: [] });
+  // Later events only name the users that moved, and a bot never does. The
+  // bot ring must survive - this is the regression: rebuilding the buckets
+  // from each event alone would drop the bot to 'offline'.
+  p.handleChanges({ 1: 'away' });
   assert.equal(p.statusOf(42), 'bot');
 });
 
 test('a null/undefined payload does not clear existing presence', () => {
   const p = loadPresenceStore();
-  p.handleSnapshot({ online: [1], away: [], busy: [], bot: [42] });
+  p.handleChanges({ 1: 'online', 42: 'bot' });
 
-  p.handleSnapshot(undefined);
-  p.handleSnapshot(null);
+  p.handleChanges(undefined);
+  p.handleChanges(null);
 
   assert.equal(p.statusOf(1), 'online');
   assert.equal(p.statusOf(42), 'bot');
 });
 
-test('an explicit empty `bot` array still clears bots (real deletion)', () => {
+test('a bot explicitly reported offline leaves the bot bucket (real deletion)', () => {
   const p = loadPresenceStore();
-  p.handleSnapshot({ online: [], away: [], busy: [], bot: [42] });
+  p.handleChanges({ 42: 'bot' });
   assert.equal(p.statusOf(42), 'bot');
 
-  // When the server explicitly reports zero bots, honour it.
-  p.handleSnapshot({ online: [], away: [], busy: [], bot: [] });
+  // When the server names the bot as gone, honour it.
+  p.handleChanges({ 42: 'offline' });
   assert.equal(p.statusOf(42), 'offline');
 });
 
 test('setLocalStatus moves the user into the chosen bucket', () => {
   const p = loadPresenceStore();
-  p.handleSnapshot({ online: [], away: [], busy: [], bot: [] });
 
   p.setLocalStatus(7, 'busy');
   assert.equal(p.statusOf(7), 'busy');
@@ -138,7 +139,6 @@ test('setLocalStatus moves the user into the chosen bucket', () => {
 
 test('setLocalStatus reassigns the Sets so Alpine reactivity fires', () => {
   const p = loadPresenceStore();
-  p.handleSnapshot({ online: [], away: [], busy: [], bot: [] });
 
   const beforeOnline = p.online;
   const beforeBusy = p.busy;
@@ -152,7 +152,7 @@ test('setLocalStatus reassigns the Sets so Alpine reactivity fires', () => {
 
 test('setLocalStatus does not disturb other users or bots', () => {
   const p = loadPresenceStore();
-  p.handleSnapshot({ online: [1], away: [], busy: [], bot: [42] });
+  p.handleChanges({ 1: 'online', 42: 'bot' });
 
   p.setLocalStatus(7, 'away');
   assert.equal(p.statusOf(1), 'online');
@@ -160,18 +160,19 @@ test('setLocalStatus does not disturb other users or bots', () => {
   assert.equal(p.statusOf(7), 'away');
 });
 
-test('volatile buckets still update to empty (users genuinely go offline)', () => {
+test('volatile buckets still empty out (users genuinely go offline)', () => {
   const p = loadPresenceStore();
-  p.handleSnapshot({ online: [1], away: [], busy: [], bot: [] });
+  p.handleChanges({ 1: 'online', 2: 'away', 3: 'busy' });
   assert.equal(p.statusOf(1), 'online');
 
-  p.handleSnapshot({ online: [], away: [], busy: [], bot: [] });
+  p.handleChanges({ 1: 'offline', 2: 'offline', 3: 'offline' });
   assert.equal(p.statusOf(1), 'offline');
+  assert.equal(p.online.size + p.away.size + p.busy.size, 0);
 });
 
 test('handleChanges moves only the listed users', () => {
   const p = loadPresenceStore();
-  p.handleSnapshot({ online: [1, 2], away: [3], busy: [], bot: [42] });
+  p.handleChanges({ 1: 'online', 2: 'online', 3: 'away', 42: 'bot' });
 
   p.handleChanges({ 1: 'busy', 3: 'offline', 9: 'online' });
 
@@ -184,7 +185,7 @@ test('handleChanges moves only the listed users', () => {
 
 test('handleChanges reassigns the Sets so Alpine reactivity fires', () => {
   const p = loadPresenceStore();
-  p.handleSnapshot({ online: [1], away: [], busy: [], bot: [] });
+  p.handleChanges({ 1: 'online' });
   const before = p.online;
 
   p.handleChanges({ 1: 'away' });
@@ -228,11 +229,11 @@ test('a stream reconnect sends every watched id again', () => {
   assert.deepStrictEqual(Array.from(env.posts[1].body.ids), [5, 6]);
 });
 
-test('a presence_changes event applies the changes', () => {
+test('a users.presence.changed event applies the changes', () => {
   const env = loadPresenceEnv();
-  env.store.handleSnapshot({ online: [1], away: [], busy: [], bot: [] });
+  env.store.handleChanges({ 1: 'online' });
 
-  env.dispatch('sse:presence.presence_changes', { detail: { 1: 'away' } });
+  env.dispatch('sse:users.presence.changed', { detail: { 1: 'away' } });
 
   assert.equal(env.store.statusOf(1), 'away');
 });
@@ -246,7 +247,7 @@ test('an answer does not override a stream change received after the request', a
   env.store.statusOf(5);
   env.flush();
 
-  env.dispatch('sse:presence.presence_changes', { detail: { 5: 'away' } });
+  env.dispatch('sse:users.presence.changed', { detail: { 5: 'away' } });
   answer({ 5: 'online', 6: 'busy' });
   await settle();
 

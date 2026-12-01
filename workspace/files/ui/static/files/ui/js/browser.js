@@ -1194,16 +1194,16 @@ window.fileBrowser = function fileBrowser() {
         maxWait: 2000,
       });
       const onProcessed = (e) => {
-        const uuid = e.detail && e.detail.file_uuid;
+        const uuid = e.detail && e.detail.file;
         if (!uuid) return;
-        if (e.type === 'sse:files.processing_settled' && this.propertiesUuid === uuid) {
+        if (e.type === 'sse:files.processing.settled' && this.propertiesUuid === uuid) {
           this.reloadPropertiesPanel();
         }
         processed.add(uuid);
         refreshProcessed();
       };
-      window.addEventListener('sse:files.preview_ready', onProcessed);
-      window.addEventListener('sse:files.processing_settled', onProcessed);
+      window.addEventListener('sse:files.preview.generated', onProcessed);
+      window.addEventListener('sse:files.processing.settled', onProcessed);
 
       // Whoever started it - this page, another tab's panel, a page reload -
       // what an operation changed shows once it is over.

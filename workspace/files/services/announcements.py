@@ -14,8 +14,8 @@ def announce_replaced(instance, actor):
 
     push_file_event(
         instance,
-        "file_updated",
-        actor.username,
+        "files.file.updated",
+        actor,
         exclude_user_id=actor.pk,
     )
     if instance.owner_id != actor.pk and can_access(instance.owner, instance):

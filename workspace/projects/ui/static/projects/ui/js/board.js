@@ -515,7 +515,7 @@ function projectBoard(config) {
     // Keyed by task so opening another task starts from its own defaults.
     panelSections: null,
     panelSectionsTask: null,
-    // Live updates (sse:projects.changed): the newest revision announced for
+    // Live updates (sse:projects.project.changed): the newest revision announced for
     // the project, and for the open task, against the revision the fragments
     // on screen were rendered at. The tab that made a change refreshes on its
     // own and then shows that revision, so its own echo is skipped.
@@ -549,7 +549,7 @@ function projectBoard(config) {
       // Catch up on board changes made elsewhere while the stream was down
       // (resumed tab, or a bfcache restore after a mobile back).
       window.addEventListener('sse:reconnect', () => this.resync());
-      window.addEventListener('sse:projects.changed', (e) =>
+      window.addEventListener('sse:projects.project.changed', (e) =>
         this.onProjectChanged(e.detail)
       );
       // A change held back while the user was busy, or the tab hidden,
@@ -593,7 +593,7 @@ function projectBoard(config) {
     },
 
     onProjectChanged(detail) {
-      if (!detail || detail.project !== config.projectUuid) return;
+      if (!detail || detail.uuid !== config.projectUuid) return;
       const revision = Number(detail.revision) || 0;
       this._announcedRevision = Math.max(this._announcedRevision, revision);
       // A change naming no task (a reorder, a bulk edit, a renamed status)

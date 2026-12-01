@@ -25,7 +25,7 @@ from .base import ProjectTestMixin
 
 def announced(user):
     entries, _cursor = read_user_events(SLUG, user.pk, 0)
-    return [payload for _seq, payload in entries]
+    return [(event_type, data) for _seq, event_type, data in entries]
 
 
 class _LiveUpdatesBase(ProjectTestMixin):
@@ -53,17 +53,17 @@ class ProjectChangeApiTests(_LiveUpdatesBase, APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
         for user in (self.admin, self.member):
-            [event] = announced(user)
-            self.assertEqual(event["type"], CHANGED)
-            self.assertEqual(event["project"], str(self.project.uuid))
-            self.assertEqual(event["task"], str(self.task.uuid))
+            [(event_type, data)] = announced(user)
+            self.assertEqual(event_type, CHANGED)
+            self.assertEqual(data["uuid"], str(self.project.uuid))
+            self.assertEqual(data["task"], str(self.task.uuid))
         self.assertEqual(announced(self.outsider), [])
 
     def test_the_event_carries_no_content(self):
         """Pages re-render through their own access-checked views."""
         self._patch_task(self.member, title="Secret roadmap")
-        [event] = announced(self.admin)
-        self.assertEqual(set(event), {"type", "project", "task", "revision"})
+        [(_type, data)] = announced(self.admin)
+        self.assertEqual(set(data), {"uuid", "task", "revision"})
 
     def test_users_reaching_the_project_through_a_group_are_told(self):
         team = Group.objects.create(name="Team")
@@ -88,8 +88,8 @@ class ProjectChangeApiTests(_LiveUpdatesBase, APITestCase):
                 format="json",
             )
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
-        [event] = announced(self.admin)
-        self.assertIsNone(event["task"])
+        [(_type, data)] = announced(self.admin)
+        self.assertIsNone(data["task"])
 
     def test_a_refused_write_announces_nothing(self):
         self.client.force_authenticate(self.member)
@@ -124,19 +124,20 @@ class ProjectChangeApiTests(_LiveUpdatesBase, APITestCase):
                 f"{self.api}", {"name": "Website v2"}, format="json"
             )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        [event] = announced(self.member)
-        self.assertIsNone(event["task"])
+        [(_type, data)] = announced(self.member)
+        self.assertIsNone(data["task"])
 
-    def test_a_member_stream_delivers_the_change_as_projects_changed(self):
-        """The name board.js listens to, once the stream prefixed it with the slug."""
+    def test_a_member_stream_delivers_the_change_as_a_project_change(self):
+        """The type board.js listens to, about the project it shows."""
         stream = ProjectsSSEProvider(self.member, None)
         self._patch_task(self.admin, title="Ship it today")
-        [(name, payload, event_id)] = stream.poll("dirty")
+        [(event_type, data, event_id)] = stream.poll("dirty")
 
-        frame = _emit(SLUG, name, payload, event_id, {})
-        data = orjson.loads(frame.split("data: ", 1)[1])
-        self.assertEqual(data["event"], "projects.changed")
-        self.assertEqual(data["data"]["task"], str(self.task.uuid))
+        frame = _emit(SLUG, event_type, data, event_id, {})
+        message = orjson.loads(frame.split("data: ", 1)[1])
+        self.assertEqual(message["type"], "projects.project.changed")
+        self.assertEqual(message["subject"], str(self.project.uuid))
+        self.assertEqual(message["data"]["task"], str(self.task.uuid))
 
 
 class AssistantChangeTests(_LiveUpdatesBase, TestCase):
@@ -146,8 +147,8 @@ class AssistantChangeTests(_LiveUpdatesBase, TestCase):
                 tool_context(user=self.member),
                 MoveTaskParams(task_uuid=str(self.task.uuid), status="Done"),
             )
-        [event] = announced(self.admin)
-        self.assertEqual(event["task"], str(self.task.uuid))
+        [(_type, data)] = announced(self.admin)
+        self.assertEqual(data["task"], str(self.task.uuid))
 
 
 class PageRevisionTests(_LiveUpdatesBase, TestCase):
@@ -166,8 +167,8 @@ class PageRevisionTests(_LiveUpdatesBase, TestCase):
                 {"title": "Ship it today"},
                 content_type="application/json",
             )
-        [event] = announced(self.member)
-        return event["revision"]
+        [(_type, data)] = announced(self.member)
+        return data["revision"]
 
     def test_a_page_rendered_before_a_change_is_behind_it(self):
         shown = self._rendered_revision(f"/projects/{self.project.uuid}/board")

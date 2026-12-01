@@ -230,7 +230,7 @@ class ImageEditApiTests(ImageEditTestMixin, APITestCase):
             for callback in callbacks:
                 callback()
         push.assert_called_once()
-        self.assertEqual(push.call_args.args[1], "processing_settled")
+        self.assertEqual(push.call_args.args[1], "files.processing.settled")
         expected = {
             "rotation": 90,
             "crop": {"x": 0, "y": 0, "width": 1, "height": 0.5},

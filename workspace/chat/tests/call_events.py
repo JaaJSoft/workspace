@@ -10,6 +10,13 @@ def queue_position(user_id):
 
 
 def call_events(user_id, after=0):
-    """The call events queued for *user_id* past *after*, oldest first."""
+    """The call events queued for *user_id* past *after*, oldest first.
+
+    Each one as ``(event_type, data)``.
+    """
     entries, _cursor = read_user_events(SSE_SLUG, user_id, after)
-    return [payload for _seq, payload in entries if payload["type"].startswith("call_")]
+    return [
+        (event_type, data)
+        for _seq, event_type, data in entries
+        if event_type.startswith("chat.call")
+    ]

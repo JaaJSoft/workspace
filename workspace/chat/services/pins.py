@@ -3,6 +3,8 @@ conversation."""
 
 from django.db.models import Max
 
+from workspace.users.serializers import UserSummarySerializer
+
 from ..models import Conversation, PinnedConversation, PinnedMessage
 from .conversations import user_conversation_ids
 from .notifications import notify_conversation_members, push_conversation_event
@@ -85,11 +87,11 @@ def unpin_message(message, user):
         return
     push_conversation_event(
         message.conversation,
+        "chat.message.unpinned",
         {
-            "type": "message_unpinned",
-            "conversation_id": str(message.conversation_id),
-            "message_id": str(message.uuid),
-            "unpinned_by": {"id": user.id, "username": user.username},
+            "uuid": str(message.uuid),
+            "conversation": str(message.conversation_id),
+            "unpinned_by": dict(UserSummarySerializer(user).data),
         },
         exclude_user=user,
     )

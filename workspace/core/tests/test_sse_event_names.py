@@ -1,35 +1,36 @@
-"""A page may only listen to an event a stream provider declares.
+"""The mechanical half of the stream events standard.
 
-The stream sends ``<slug>.<name>`` and a page binds to it by that name. The
-two are plain strings in two languages: a listener on a name nothing sends
-raises no error, the page just never hears of it. The imports page listened
-to ``imports.job`` while the stream sent ``imports.imports.job``, and a slow
-poll hid it.
+An event has a type, ``<module>.<resource>.<verb>``, which its provider
+declares, and a page binds to it as ``sse:<type>``. The two are plain strings
+in two languages: a listener on a type nothing sends raises no error, the page
+just never hears of it. The imports page listened to ``imports.job`` while the
+stream sent ``imports.imports.job``, and a slow poll hid it.
 
-The check runs one way. An event nobody listens to is fine: a provider does
-not know its readers.
+The listener check runs one way. An event nobody listens to is fine: a
+provider does not know its readers.
 """
 
 import re
+from collections import Counter
 from pathlib import Path
 
+from django.apps import apps
 from django.test import SimpleTestCase
 
 from workspace.core.sse_registry import sse_registry
 
 WORKSPACE = Path(__file__).resolve().parents[2]
-SSE_JS = WORKSPACE / "core" / "static" / "core" / "js" / "sse.js"
 
 # Dispatched by sse.js itself, not by a provider.
-CLIENT_EVENTS = {"sse:reconnect"}
-# The dot-free names sse.js gives the events of two providers, for Alpine's
-# @event.window: prefix -> slug.
-ALIASES = {"chat-": "chat", "ai-stream-": "ai_stream"}
+CLIENT_EVENTS = {"reconnect"}
 
-_PREFIXES = "|".join(["sse:", *ALIASES])
-LISTENED = re.compile(
-    rf"""(?:EventListener\(\s*['"]|@)((?:{_PREFIXES})[\w.:-]+?)(?:['"]|\.window)"""
-)
+# No dash: Alpine's .dot modifier turns every dash of a binding into a dot.
+TYPE = re.compile(r"[a-z][a-z_]*\.[a-z][a-z_]*\.[a-z][a-z_]*")
+
+# 'sse:files.lock.released' in a script, whatever it is handed to.
+QUOTED = re.compile(r"""['"]sse:([\w.-]+)['"]""")
+# @sse:chat-message-created.dot.window in a template.
+BOUND = re.compile(r"""(?:@|x-on:)sse:([\w-]+)((?:\.[\w-]+)*)=""")
 
 
 def _authored_sources():
@@ -44,75 +45,92 @@ def _authored_sources():
 
 
 def _declared():
-    return {
-        slug: info.provider_cls.events for slug, info in sse_registry.get_all().items()
-    }
-
-
-def _sent_by_a_page(name, sources):
-    """Whether the front end dispatches *name* itself: a window event that
-    only shares the prefix of an alias."""
-    sent = re.compile(
-        rf"""(?:\$dispatch\(|CustomEvent\(|_event=)\s*['"]{re.escape(name)}['"]"""
+    """Every declared type, as many times as providers declare it."""
+    return Counter(
+        event_type
+        for info in sse_registry.get_all().values()
+        for event_type in info.provider_cls.events
     )
-    return any(sent.search(text) for text in sources.values())
 
 
-def _undeclared(name, declared, sources):
-    if name in CLIENT_EVENTS:
-        return False
-    if name.startswith("sse:"):
-        slug, _, event = name.removeprefix("sse:").partition(".")
-        return event not in declared.get(slug, ())
-    for prefix, slug in ALIASES.items():
-        if name.startswith(prefix):
-            event = name.removeprefix(prefix)
-            return event not in declared[slug] and not _sent_by_a_page(name, sources)
-    return True
+def listened(text):
+    """The events *text* listens to, as sse.js names them without ``sse:``.
+
+    A binding written with dashes and no ``.dot`` comes back as written: it
+    names an event the stream never dispatches.
+    """
+    names = set(QUOTED.findall(text))
+    for name, modifiers in BOUND.findall(text):
+        dotted = "dot" in modifiers.split(".")
+        names.add(name.replace("-", ".") if dotted else name)
+    return names
 
 
 class SseEventNamesTests(SimpleTestCase):
     def test_every_provider_declares_what_it_sends(self):
-        silent = [slug for slug, events in _declared().items() if not events]
+        silent = [
+            slug
+            for slug, info in sse_registry.get_all().items()
+            if not info.provider_cls.events
+        ]
         self.assertEqual(silent, [], "Set `events` on the provider class")
 
-    def test_pages_only_listen_to_declared_events(self):
-        declared = _declared()
-        sources = {
-            path: path.read_text(encoding="utf-8") for path in _authored_sources()
+    def test_a_type_is_module_resource_verb(self):
+        modules = {
+            config.label
+            for config in apps.get_app_configs()
+            if config.name.startswith("workspace.")
         }
+        malformed = sorted(
+            event_type
+            for event_type in _declared()
+            if not TYPE.fullmatch(event_type) or event_type.split(".")[0] not in modules
+        )
+        self.assertEqual(
+            malformed,
+            [],
+            "A type is <module>.<resource>.<verb>: lowercase words, an "
+            "underscore inside a word, never a dash",
+        )
+
+    def test_a_type_has_one_provider(self):
+        shared = sorted(
+            event_type for event_type, count in _declared().items() if count > 1
+        )
+        self.assertEqual(shared, [])
+
+    def test_pages_only_listen_to_declared_events(self):
+        known = set(_declared()) | CLIENT_EVENTS
         offenders = sorted(
-            f"{path.relative_to(WORKSPACE).as_posix()}: {name}"
-            for path, text in sources.items()
-            for name in set(LISTENED.findall(text))
-            if _undeclared(name, declared, sources)
+            f"{path.relative_to(WORKSPACE).as_posix()}: sse:{name}"
+            for path in _authored_sources()
+            for name in listened(path.read_text(encoding="utf-8"))
+            if name not in known
         )
 
         self.assertEqual(
             offenders,
             [],
             "No stream provider declares these events: the page would never "
-            "hear them. Fix the name, or add it to the provider's `events`.",
+            "hear them. Fix the type, add it to the provider's `events`, or "
+            "add .dot to a template binding written with dashes.",
         )
 
-    def test_the_listener_pattern_reads_both_ways_of_binding(self):
+    def test_both_ways_of_listening_are_read(self):
         source = """
-            window.addEventListener('sse:files.operation', fn);
-            window.removeEventListener("sse:imports.job", fn);
-            <div @chat-message_edited.window="x" @sse:reconnect.window="y">
+            window.addEventListener('sse:files.operation.progressed', fn);
+            this._on(window, "sse:files.lock.released", fn);
+            <div @sse:chat-message-updated.dot.window="x"
+                 @sse:reconnect.window="y"
+                 @sse:chat-call_signal-sent.window="never fires">
         """
         self.assertEqual(
-            LISTENED.findall(source),
-            [
-                "sse:files.operation",
-                "sse:imports.job",
-                "chat-message_edited",
-                "sse:reconnect",
-            ],
+            listened(source),
+            {
+                "files.operation.progressed",
+                "files.lock.released",
+                "chat.message.updated",
+                "reconnect",
+                "chat-call_signal-sent",
+            },
         )
-
-    def test_the_aliases_are_still_the_ones_sse_js_dispatches(self):
-        source = SSE_JS.read_text(encoding="utf-8")
-        for prefix, slug in ALIASES.items():
-            with self.subTest(prefix=prefix):
-                self.assertIn(f"startsWith('{slug}.')) emit('{prefix}'", source)

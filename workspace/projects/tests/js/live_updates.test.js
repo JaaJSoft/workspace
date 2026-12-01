@@ -1,5 +1,6 @@
-// Live updates of the project pages: sse:projects.changed re-renders what is
-// behind, never what already shows the change, and never under someone busy.
+// Live updates of the project pages: sse:projects.project.changed re-renders
+// what is behind, never what already shows the change, and never under
+// someone busy.
 const assert = require('node:assert');
 const { test, mock, beforeEach, afterEach } = require('node:test');
 
@@ -101,7 +102,7 @@ function makeBoard({ content = 10, panel = 10, view = 'board' } = {}) {
 }
 
 function changed(revision, task = null, project = PROJECT) {
-  return { type: 'changed', project, task, revision };
+  return { uuid: project, task, revision };
 }
 
 function settle() {

@@ -60,14 +60,22 @@ _MAX_CURSOR_CHARS = 512
 
 
 def _event_json(event_type, data):
-    """One event as the page reads it, on the stream and in a snapshot alike."""
-    return orjson.dumps({"event": event_type, "data": data})
+    """One event as the page reads it, on the stream and in a snapshot alike.
+
+    ``subject`` is the resource the event speaks of, always ``data.uuid``: an
+    event about no single resource (a count, who is typing) has none.
+    """
+    event = {"type": event_type}
+    if isinstance(data, dict) and "uuid" in data:
+        event["subject"] = data["uuid"]
+    event["data"] = data
+    return orjson.dumps(event)
 
 
 def _format_sse(event_type, data, event_id=None):
     """Format an SSE event string.
 
-    Uses a single SSE event type 'sse' with the real event name inside the JSON payload.
+    Uses a single SSE event name 'sse' with the event's type inside the JSON payload.
     """
     lines = ["event: sse"]
     if event_id:
@@ -187,18 +195,18 @@ def _init_providers(user, cursors, failed=None):
     return providers
 
 
-def _emit(slug, event_name, data, event_id, cursors):
+def _emit(slug, event_type, data, event_id, cursors):
     """Format one provider event, advancing the stream cursor it resumes from."""
-    SSE_EVENTS_EMITTED.labels(provider=slug, event=event_name).inc()
+    SSE_EVENTS_EMITTED.labels(provider=slug, event=event_type).inc()
     stream_id = None
     if event_id:
         cursors[slug] = str(event_id)
         stream_id = encode_stream_cursor(cursors)
-    return _format_sse(f"{slug}.{event_name}", data, stream_id)
+    return _format_sse(event_type, data, stream_id)
 
 
 def _initial_events(providers, user_id, render, failed=None):
-    """Yield ``render(slug, event_name, data, event_id)`` for every initial event.
+    """Yield ``render(slug, event_type, data, event_id)`` for every initial event.
 
     A provider that fails, or an event that does not render, costs that
     provider the rest of its events and the others nothing. ``failed``
@@ -206,8 +214,8 @@ def _initial_events(providers, user_id, render, failed=None):
     """
     for slug, provider in providers.items():
         try:
-            for event_name, data, event_id in provider.get_initial_events():
-                yield render(slug, event_name, data, event_id)
+            for event_type, data, event_id in provider.get_initial_events():
+                yield render(slug, event_type, data, event_id)
         except Exception:
             logger.exception(
                 "Failed to get initial events from SSE provider '%s' for user %s",
@@ -221,14 +229,14 @@ def _initial_events(providers, user_id, render, failed=None):
 def _emit_initial_events(providers, user_id, cursors):
     """Yield initial SSE events from all providers."""
 
-    def render(slug, event_name, data, event_id):
-        return _emit(slug, event_name, data, event_id, cursors)
+    def render(slug, event_type, data, event_id):
+        return _emit(slug, event_type, data, event_id, cursors)
 
     yield from _initial_events(providers, user_id, render)
 
 
-def _snapshot_event(slug, event_name, data, event_id):
-    return orjson.Fragment(_event_json(f"{slug}.{event_name}", data))
+def _snapshot_event(slug, event_type, data, event_id):
+    return orjson.Fragment(_event_json(event_type, data))
 
 
 @require_GET
@@ -274,8 +282,8 @@ def _poll_provider(slug, provider, cache_value, user_id, cursors):
         # the provider returns a generator.
         with SSE_PROVIDER_POLL_DURATION.labels(provider=slug).time():
             events = list(provider.poll(cache_value))
-        for event_name, data, event_id in events:
-            yield _emit(slug, event_name, data, event_id, cursors)
+        for event_type, data, event_id in events:
+            yield _emit(slug, event_type, data, event_id, cursors)
     except Exception:
         logger.exception(
             "SSE provider '%s' poll failed for user %s",

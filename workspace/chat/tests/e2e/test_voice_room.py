@@ -323,9 +323,9 @@ class VoiceRoomNavigationTests(PlaywrightTestCase):
         # Step 3: Precondition - the main tab must show the call banner.
         #
         # In local dev (no Redis), SSE events are stored in a shared cache queue
-        # per user ID. The room tab's SSE connection drains `call_started` before
+        # per user ID. The room tab's SSE connection drains the call's start before
         # the main tab's connection can see it, so we cannot rely on the normal
-        # SSE delivery path here. Instead, dispatch a synthetic `chat-call_started`
+        # SSE delivery path here. Instead, dispatch a synthetic `chat.call.started`
         # event on the main tab window to trigger the same observer code path
         # (onCallStarted -> _refreshCallState). The server will return the real
         # active call state, making this deterministic.
@@ -333,11 +333,11 @@ class VoiceRoomNavigationTests(PlaywrightTestCase):
         self.page.evaluate(
             f"""
             () => {{
-              window.dispatchEvent(new CustomEvent('chat-call_started', {{
+              window.dispatchEvent(new CustomEvent('sse:chat.call.started', {{
                 detail: {{
-                  session_id: 'test-session',
-                  conversation_id: '{conv_uuid}',
-                  started_by: {self.user.id},
+                  uuid: 'test-session',
+                  conversation: '{conv_uuid}',
+                  started_by: {{ id: {self.user.id}, username: '{self.user.username}' }},
                   media_kind: 'audio'
                 }}
               }}));

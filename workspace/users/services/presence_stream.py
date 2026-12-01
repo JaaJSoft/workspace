@@ -2,7 +2,7 @@
 
 A stream carries the status of the users its viewer *watches*: the ids the
 viewer's pages asked about (``POST /api/v1/users/presence``), plus the viewer
-themself. It sends a snapshot on connect, then only the statuses that changed.
+themself. It sends every watched status on connect, then only those that changed.
 
 Statuses come from one table read per process every few seconds
 (:func:`instance_statuses`), shared by every stream and by the API, so the two
@@ -138,12 +138,3 @@ def watched_user_ids(user_id: int) -> set[int]:
 def as_payload(statuses: dict[int, str]) -> dict[str, str]:
     """Wire form of a status map: JSON object keys are strings."""
     return {str(uid): status for uid, status in statuses.items()}
-
-
-def as_snapshot(statuses: dict[int, str]) -> dict[str, list[int]]:
-    """Bucketed form of a status map, the shape of ``presence_snapshot``."""
-    buckets = {"online": [], "away": [], "busy": [], "bot": []}
-    for uid, status in statuses.items():
-        if status in buckets:
-            buckets[status].append(uid)
-    return buckets

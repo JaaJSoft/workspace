@@ -66,11 +66,11 @@ class InteractionSSETests(TestCase):
 
         events = provider.poll(cache_value="dirty")
         event_types = [e[0] for e in events]
-        self.assertIn("message_interaction_updated", event_types)
+        self.assertIn("chat.interaction.updated", event_types)
         # Idempotence: a second poll should not re-emit
         events2 = provider.poll(cache_value="dirty")
         self.assertNotIn(
-            "message_interaction_updated",
+            "chat.interaction.updated",
             [e[0] for e in events2],
         )
 
@@ -78,7 +78,9 @@ class InteractionSSETests(TestCase):
         provider = ChatSSEProvider(self.user, last_event_id=None)
         Message.objects.create(conversation=self.conv, author=self.bot, body="one")
         ((_name, _data, resume_point),) = [
-            event for event in provider.poll("dirty") if event[0] == "message"
+            event
+            for event in provider.poll("dirty")
+            if event[0] == "chat.message.created"
         ]
         # The stream drops here, and the conversation goes on.
         second = Message.objects.create(
@@ -89,7 +91,7 @@ class InteractionSSETests(TestCase):
         sent = [
             data["message"]["uuid"]
             for name, data, _id in reopened.poll("dirty")
-            if name == "message"
+            if name == "chat.message.created"
         ]
 
         self.assertEqual(sent, [str(second.uuid)])
@@ -100,18 +102,18 @@ class InteractionSSETests(TestCase):
         self.conv.save(update_fields=["title"])
 
         events = provider.poll(cache_value="dirty")
-        updated = [e for e in events if e[0] == "conversation_updated"]
+        updated = [e for e in events if e[0] == "chat.conversation.updated"]
         self.assertEqual(len(updated), 1)
-        self.assertEqual(updated[0][1]["conversation_id"], str(self.conv.uuid))
+        self.assertEqual(updated[0][1]["uuid"], str(self.conv.uuid))
         self.assertEqual(updated[0][1]["title"], "Fresh AI title")
         # Idempotence: a second poll should not re-emit
         events2 = provider.poll(cache_value="dirty")
-        self.assertNotIn("conversation_updated", [e[0] for e in events2])
+        self.assertNotIn("chat.conversation.updated", [e[0] for e in events2])
 
     def test_no_conversation_updated_when_title_unchanged(self):
         provider = ChatSSEProvider(self.user, last_event_id=None)
         events = provider.poll(cache_value="dirty")
-        self.assertNotIn("conversation_updated", [e[0] for e in events])
+        self.assertNotIn("chat.conversation.updated", [e[0] for e in events])
 
     def test_does_not_emit_when_self_answered(self):
         interaction = MessageInteraction.objects.create(
@@ -126,7 +128,7 @@ class InteractionSSETests(TestCase):
         interaction.save()
         events = provider.poll(cache_value="dirty")
         self.assertNotIn(
-            "message_interaction_updated",
+            "chat.interaction.updated",
             [e[0] for e in events],
         )
 
@@ -163,7 +165,7 @@ class LongLivedStreamTests(TestCase):
             conversation=self.conv, author=self.other, body="One more"
         )
 
-        delivered = self._poll("message")
+        delivered = self._poll("chat.message.created")
 
         self.assertEqual(
             [data["message"]["uuid"] for data in delivered], [str(message.uuid)]
@@ -173,10 +175,10 @@ class LongLivedStreamTests(TestCase):
         self.provider._seen_reaction_ids |= self._already_delivered()
         Reaction.objects.create(message=self.own_message, user=self.other, emoji="+1")
 
-        delivered = self._poll("reaction")
+        delivered = self._poll("chat.reaction.added")
 
         self.assertEqual(
-            [data["message_id"] for data in delivered], [str(self.own_message.uuid)]
+            [data["message"] for data in delivered], [str(self.own_message.uuid)]
         )
 
     def test_new_pin_after_many_pins(self):
@@ -185,10 +187,10 @@ class LongLivedStreamTests(TestCase):
             conversation=self.conv, message=self.own_message, pinned_by=self.other
         )
 
-        delivered = self._poll("message_pinned")
+        delivered = self._poll("chat.message.pinned")
 
         self.assertEqual(
-            [data["message_id"] for data in delivered], [str(self.own_message.uuid)]
+            [data["uuid"] for data in delivered], [str(self.own_message.uuid)]
         )
 
     def test_new_link_preview_after_many_link_previews(self):
@@ -196,8 +198,8 @@ class LongLivedStreamTests(TestCase):
         preview = LinkPreview.objects.create(url="https://example.com/article")
         MessageLinkPreview.objects.create(message=self.own_message, preview=preview)
 
-        delivered = self._poll("link_preview")
+        delivered = self._poll("chat.link_preview.created")
 
         self.assertEqual(
-            [data["conversation_id"] for data in delivered], [str(self.conv.uuid)]
+            [data["conversation"] for data in delivered], [str(self.conv.uuid)]
         )

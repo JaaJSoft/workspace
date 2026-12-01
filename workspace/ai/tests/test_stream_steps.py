@@ -9,7 +9,12 @@ from django.utils import timezone
 
 from workspace.ai.models import AITask
 from workspace.ai.services import stream_steps
-from workspace.ai.sse_provider import GENERATING_HEARTBEAT_SECONDS, AIStreamSSEProvider
+from workspace.ai.services.stream_steps import TOOL_CALL_FINISHED, TOOL_CALL_STARTED
+from workspace.ai.sse_provider import (
+    GENERATING_HEARTBEAT_SECONDS,
+    GENERATION_CHANGED,
+    AIStreamSSEProvider,
+)
 from workspace.chat.models import Conversation, ConversationMember
 
 from .agents import call
@@ -29,26 +34,27 @@ class MailboxTests(TestCase):
         cache.clear()
 
     def test_enqueue_then_read_returns_envelope(self):
-        stream_steps._enqueue(1, {"label": "Search"})
+        stream_steps._enqueue(1, TOOL_CALL_STARTED, {"label": "Search"})
         out, cursor = stream_steps.read_steps(1, None)
         self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["type"], TOOL_CALL_STARTED)
         self.assertEqual(out[0]["data"], {"label": "Search"})
         self.assertEqual(cursor, out[0]["id"])
 
     def test_reading_does_not_consume_the_mailbox(self):
-        stream_steps._enqueue(1, {})
+        stream_steps._enqueue(1, TOOL_CALL_STARTED, {})
         stream_steps.read_steps(1, None)
         self.assertEqual(len(stream_steps.read_steps(1, None)[0]), 1)
 
     def test_cursor_returns_only_newer_steps(self):
-        stream_steps._enqueue(1, {"label": "a"})
+        stream_steps._enqueue(1, TOOL_CALL_STARTED, {"label": "a"})
         first = stream_steps.latest_step_id(1)
-        stream_steps._enqueue(1, {"label": "b"})
+        stream_steps._enqueue(1, TOOL_CALL_STARTED, {"label": "b"})
         out, _ = stream_steps.read_steps(1, first)
         self.assertEqual([e["data"]["label"] for e in out], ["b"])
 
     def test_reading_twice_with_the_returned_cursor_yields_nothing(self):
-        stream_steps._enqueue(1, {"label": "a"})
+        stream_steps._enqueue(1, TOOL_CALL_STARTED, {"label": "a"})
         _, cursor = stream_steps.read_steps(1, None)
         out, again = stream_steps.read_steps(1, cursor)
         self.assertEqual(out, [])
@@ -57,14 +63,14 @@ class MailboxTests(TestCase):
     def test_evicted_cursor_skips_to_the_tail_instead_of_replaying(self):
         # A cursor the capped window no longer holds must not replay entries
         # the connection already rendered: that shows duplicated step lines.
-        stream_steps._enqueue(1, {"label": "a"})
-        stream_steps._enqueue(1, {"label": "b"})
+        stream_steps._enqueue(1, TOOL_CALL_STARTED, {"label": "a"})
+        stream_steps._enqueue(1, TOOL_CALL_STARTED, {"label": "b"})
 
         out, cursor = stream_steps.read_steps(1, "evicted")
 
         self.assertEqual(out, [])
         self.assertEqual(cursor, stream_steps.latest_step_id(1))
-        stream_steps._enqueue(1, {"label": "c"})
+        stream_steps._enqueue(1, TOOL_CALL_STARTED, {"label": "c"})
         self.assertEqual(
             [e["data"]["label"] for e in stream_steps.read_steps(1, cursor)[0]], ["c"]
         )
@@ -76,8 +82,8 @@ class MailboxTests(TestCase):
         self.assertIsNone(stream_steps.latest_step_id(1))
 
     def test_mailbox_is_isolated_per_user(self):
-        stream_steps._enqueue(1, {"label": "a"})
-        stream_steps._enqueue(2, {"label": "b"})
+        stream_steps._enqueue(1, TOOL_CALL_STARTED, {"label": "a"})
+        stream_steps._enqueue(2, TOOL_CALL_STARTED, {"label": "b"})
         self.assertEqual(
             [e["data"]["label"] for e in stream_steps.read_steps(1, None)[0]], ["a"]
         )
@@ -87,7 +93,7 @@ class MailboxTests(TestCase):
 
     def test_queue_is_capped(self):
         for i in range(stream_steps.MAX_QUEUE + 20):
-            stream_steps._enqueue(1, {"i": i})
+            stream_steps._enqueue(1, TOOL_CALL_STARTED, {"i": i})
         out, _ = stream_steps.read_steps(1, None)
         self.assertEqual(len(out), stream_steps.MAX_QUEUE)
         self.assertEqual(out[-1]["data"]["i"], stream_steps.MAX_QUEUE + 19)
@@ -140,8 +146,9 @@ class NotifyToolStepTests(TestCase):
         for user_id in (1, 2):
             out, _ = stream_steps.read_steps(user_id, None)
             self.assertEqual(len(out), 1)
+            self.assertEqual(out[0]["type"], TOOL_CALL_STARTED)
             step = out[0]["data"]
-            self.assertEqual(step["conversation_id"], "conv-1")
+            self.assertEqual(step["conversation"], "conv-1")
             # Unregistered tool -> default badge, no detail
             self.assertIn("⚡", step["html"])
             self.assertIn("search_web", step["html"])
@@ -244,7 +251,7 @@ class NotifyToolStepTests(TestCase):
 
         step = stream_steps.read_steps(1, None)[0][0]["data"]
 
-        self.assertEqual(step["call_id"], "call_1")
+        self.assertEqual(step["uuid"], "call_1")
 
     def test_no_recipients_is_a_noop(self):
         with patch("workspace.ai.services.stream_steps.notify_sse") as mock_notify:
@@ -273,10 +280,10 @@ class NotifyToolStepDoneTests(TestCase):
         for user_id in (1, 2):
             out, _ = stream_steps.read_steps(user_id, None)
             self.assertEqual(len(out), 1)
+            self.assertEqual(out[0]["type"], TOOL_CALL_FINISHED)
             step = out[0]["data"]
-            self.assertEqual(step["conversation_id"], "conv-1")
-            self.assertEqual(step["call_id"], "call_1")
-            self.assertIs(step["done"], True)
+            self.assertEqual(step["conversation"], "conv-1")
+            self.assertEqual(step["uuid"], "call_1")
             # The row is already on screen with both tenses in it, so ending
             # it names it - there is nothing to render again.
             self.assertNotIn("html", step)
@@ -290,8 +297,10 @@ class NotifyToolStepDoneTests(TestCase):
 
         out, _ = stream_steps.read_steps(1, None)
 
-        self.assertEqual([e["data"]["call_id"] for e in out], ["call_1", "call_1"])
-        self.assertEqual([e["data"].get("done") for e in out], [None, True])
+        self.assertEqual([e["data"]["uuid"] for e in out], ["call_1", "call_1"])
+        self.assertEqual(
+            [e["type"] for e in out], [TOOL_CALL_STARTED, TOOL_CALL_FINISHED]
+        )
 
     def test_no_recipients_is_a_noop(self):
         with patch("workspace.ai.services.stream_steps.notify_sse") as mock_notify:
@@ -325,7 +334,7 @@ class NotifyToolStepDoneTests(TestCase):
 
         out, _ = stream_steps.read_steps(1, None)
         self.assertEqual(
-            sorted(e["data"]["call_id"] for e in out),
+            sorted(e["data"]["uuid"] for e in out),
             sorted(tool_call.tool_call_id for tool_call in calls),
         )
 
@@ -349,7 +358,7 @@ class AIStreamSSEProviderTests(TestCase):
         provider = AIStreamSSEProvider(self.user, None)
         self.assertEqual(
             provider.get_initial_events(),
-            [("bot_generating", {"conversation_ids": []}, None)],
+            [(GENERATION_CHANGED, {"conversations": []}, None)],
         )
 
     def _start_generation(self, conversation, member=True):
@@ -373,8 +382,8 @@ class AIStreamSSEProviderTests(TestCase):
 
         events = AIStreamSSEProvider(self.user, None).get_initial_events()
 
-        self.assertEqual(events[0][0], "bot_generating")
-        self.assertEqual(events[0][1]["conversation_ids"], [str(conversation.pk)])
+        self.assertEqual(events[0][0], GENERATION_CHANGED)
+        self.assertEqual(events[0][1]["conversations"], [str(conversation.pk)])
 
     def test_generations_in_other_peoples_conversations_are_not_announced(self):
         stranger = User.objects.create_user(
@@ -387,7 +396,7 @@ class AIStreamSSEProviderTests(TestCase):
 
         self.assertEqual(
             AIStreamSSEProvider(self.user, None).get_initial_events(),
-            [("bot_generating", {"conversation_ids": []}, None)],
+            [(GENERATION_CHANGED, {"conversations": []}, None)],
         )
 
     def test_a_finished_generation_is_absent_from_the_snapshot(self):
@@ -402,7 +411,7 @@ class AIStreamSSEProviderTests(TestCase):
 
         self.assertEqual(
             AIStreamSSEProvider(self.user, None).get_initial_events(),
-            [("bot_generating", {"conversation_ids": []}, None)],
+            [(GENERATION_CHANGED, {"conversations": []}, None)],
         )
 
     def test_queued_steps_are_replayed_for_a_running_generation(self):
@@ -412,13 +421,16 @@ class AIStreamSSEProviderTests(TestCase):
         self._start_generation(conversation)
         stream_steps._enqueue(
             self.user.id,
-            {"conversation_id": str(conversation.pk), "html": "<b>Web Search</b>"},
+            TOOL_CALL_STARTED,
+            {"conversation": str(conversation.pk), "html": "<b>Web Search</b>"},
         )
 
         provider = AIStreamSSEProvider(self.user, None)
         events = provider.get_initial_events()
 
-        self.assertEqual([e[0] for e in events], ["bot_generating", "bot_step"])
+        self.assertEqual(
+            [e[0] for e in events], [GENERATION_CHANGED, TOOL_CALL_STARTED]
+        )
         self.assertEqual(events[1][1]["html"], "<b>Web Search</b>")
         # The cursor moved past them: the first poll does not send them twice.
         self.assertEqual(provider.poll(None), [])
@@ -435,12 +447,14 @@ class AIStreamSSEProviderTests(TestCase):
         ConversationMember.objects.create(conversation=done, user=self.user)
         self._start_generation(running)
         stream_steps._enqueue(
-            self.user.id, {"conversation_id": str(done.pk), "html": "<b>stale</b>"}
+            self.user.id,
+            TOOL_CALL_STARTED,
+            {"conversation": str(done.pk), "html": "<b>stale</b>"},
         )
 
         events = AIStreamSSEProvider(self.user, None).get_initial_events()
 
-        self.assertEqual([e[0] for e in events], ["bot_generating"])
+        self.assertEqual([e[0] for e in events], [GENERATION_CHANGED])
 
     def test_every_connection_of_a_user_receives_each_step(self):
         """Two tabs open two SSE connections sharing one per-user mailbox.
@@ -451,7 +465,7 @@ class AIStreamSSEProviderTests(TestCase):
         tab_a = AIStreamSSEProvider(self.user, None)
         tab_b = AIStreamSSEProvider(self.user, None)
         stream_steps._enqueue(
-            self.user.id, {"conversation_id": "c", "html": "<b>1</b>"}
+            self.user.id, TOOL_CALL_STARTED, {"conversation": "c", "html": "<b>1</b>"}
         )
 
         events_a = tab_a.poll(None)
@@ -460,25 +474,48 @@ class AIStreamSSEProviderTests(TestCase):
         self.assertEqual([e[1]["html"] for e in events_a], ["<b>1</b>"])
         self.assertEqual([e[1]["html"] for e in events_b], ["<b>1</b>"])
 
+    def test_a_step_queued_in_another_shape_is_dropped(self):
+        """During a deploy the previous version still queues its own shape:
+        the stream must not fail on it, nor lose the steps around it."""
+        provider = AIStreamSSEProvider(self.user, None)
+        cache.set(
+            stream_steps._events_key(self.user.id),
+            [{"id": "old", "data": {"conversation_id": "conv-1", "call_id": "c0"}}],
+            stream_steps.STEP_EVENT_TTL,
+        )
+        stream_steps._enqueue(
+            self.user.id, TOOL_CALL_STARTED, {"uuid": "c1", "conversation": "conv-1"}
+        )
+
+        events = provider.poll(None)
+
+        self.assertEqual(
+            events,
+            [(TOOL_CALL_STARTED, {"uuid": "c1", "conversation": "conv-1"}, None)],
+        )
+
     def test_poll_streams_steps_without_event_ids(self):
         provider = AIStreamSSEProvider(self.user, None)
         stream_steps._enqueue(
             self.user.id,
-            {"conversation_id": "conv-1", "html": "<span>Web Search</span>"},
+            TOOL_CALL_STARTED,
+            {"conversation": "conv-1", "html": "<span>Web Search</span>"},
         )
 
         events = provider.poll(None)
 
         self.assertEqual(len(events), 1)
         name, data, event_id = events[0]
-        self.assertEqual(name, "bot_step")
+        self.assertEqual(name, TOOL_CALL_STARTED)
         self.assertEqual(data["html"], "<span>Web Search</span>")
         self.assertIsNone(event_id)
         # Cursor advanced: the same step is not re-sent.
         self.assertEqual(provider.poll(None), [])
 
     def test_steps_queued_before_the_connection_are_not_replayed(self):
-        stream_steps._enqueue(self.user.id, {"conversation_id": "c", "html": "old"})
+        stream_steps._enqueue(
+            self.user.id, TOOL_CALL_STARTED, {"conversation": "c", "html": "old"}
+        )
 
         provider = AIStreamSSEProvider(self.user, None)
 
@@ -527,9 +564,9 @@ class GeneratingHeartbeatTests(TestCase):
 
     def _snapshots(self, events):
         return [
-            data["conversation_ids"]
+            data["conversations"]
             for name, data, _ in events
-            if name == "bot_generating"
+            if name == GENERATION_CHANGED
         ]
 
     def _connect(self):

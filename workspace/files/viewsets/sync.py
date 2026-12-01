@@ -180,8 +180,8 @@ class SyncMixin:
 
             push_file_event(
                 file_obj,
-                "lock_released",
-                request.user.username,
+                "files.lock.released",
+                request.user,
                 exclude_user_id=request.user.pk,
             )
             return Response(status=status.HTTP_204_NO_CONTENT)

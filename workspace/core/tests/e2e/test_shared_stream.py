@@ -56,16 +56,16 @@ BROUGHT_BACK = "() => window.dispatchEvent(new PageTransitionEvent('pageshow', {
 SHOWN = "() => document.dispatchEvent(new Event('visibilitychange'))"
 
 
-def _event(name, data, event_id=None):
+def _event(event_type, data, event_id=None):
     lines = ["event: sse"]
     if event_id:
         lines.append(f"id: {event_id}")
-    lines.append("data: " + json.dumps({"event": name, "data": data}))
+    lines.append("data: " + json.dumps({"type": event_type, "data": data}))
     return "\n".join(lines) + "\n\n"
 
 
 def _unread(count, event_id=None):
-    return _event("notifications.count", {"unread": count}, event_id)
+    return _event("notifications.unread.changed", {"count": count}, event_id)
 
 
 class HeldRoutes:
@@ -203,7 +203,9 @@ class SharedStreamTests(PlaywrightTestCase):
 
     def test_two_tabs_share_one_stream(self):
         first = self._first_tab()
-        self.snapshot_events = [{"event": "notifications.count", "data": {"unread": 4}}]
+        self.snapshot_events = [
+            {"type": "notifications.unread.changed", "data": {"count": 4}}
+        ]
         second = self._next_tab()
 
         self._wait_unread(second, 4)
@@ -303,7 +305,9 @@ class SharedStreamTests(PlaywrightTestCase):
         second.wait_for_timeout(4 * POLL_MS)
         self.assertEqual(second.evaluate(f"() => {UNREAD}"), 7)
 
-        self.snapshot_events = [{"event": "notifications.count", "data": {"unread": 9}}]
+        self.snapshot_events = [
+            {"type": "notifications.unread.changed", "data": {"count": 9}}
+        ]
         second.evaluate(COUNT_RECONNECTS)
         with second.expect_response(SNAPSHOT) as asked:
             second.evaluate(BROUGHT_BACK)
@@ -373,7 +377,9 @@ class SharedStreamTests(PlaywrightTestCase):
 
     def test_a_snapshot_that_beats_the_page_to_its_listeners_is_not_lost(self):
         self._first_tab()
-        self.snapshot_events = [{"event": "notifications.count", "data": {"unread": 4}}]
+        self.snapshot_events = [
+            {"type": "notifications.unread.changed", "data": {"count": 4}}
+        ]
 
         # The stores that listen are registered when Alpine starts. On a slow
         # machine the snapshot is answered first: Alpine is held back here

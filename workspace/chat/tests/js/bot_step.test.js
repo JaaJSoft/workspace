@@ -28,10 +28,10 @@ function buildApp() {
   return { app, timers };
 }
 
-test('bot_step raises the typing indicator and stores the step as running', () => {
+test('a tool call that starts raises the typing indicator and is stored as running', () => {
   const { app } = buildApp();
 
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'c1', html: '<span>Web Search</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Web Search</span>' });
 
   assert.equal(app.botTyping, true);
   assert.deepStrictEqual(
@@ -45,10 +45,10 @@ test('a completion ends its own row, not the last one', () => {
   // A round dispatches independent tools together: the call that ends
   // first is rarely the one shown last.
   const { app } = buildApp();
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'c1', html: '<span>Read A</span>' });
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'c2', html: '<span>Read B</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Read A</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c2', conversation: 'conv-1', html: '<span>Read B</span>' });
 
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'c1', done: true });
+  app.handleSSEToolCallFinished({ uuid: 'c1', conversation: 'conv-1' });
 
   assert.deepStrictEqual(
     Array.from(app.botSteps, s => [s.id, s.running]),
@@ -60,11 +60,11 @@ test('a completion ends its own row, not the last one', () => {
 test('the rows stay in call order whatever order the calls end in', () => {
   const { app } = buildApp();
   ['c1', 'c2', 'c3'].forEach(id =>
-    app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: id, html: `<span>${id}</span>` }),
+    app.handleSSEToolCallStarted({ uuid: id, conversation: 'conv-1', html: `<span>${id}</span>` }),
   );
 
   ['c3', 'c1', 'c2'].forEach(id =>
-    app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: id, done: true }),
+    app.handleSSEToolCallFinished({ uuid: id, conversation: 'conv-1' }),
   );
 
   assert.deepStrictEqual(Array.from(app.botSteps, s => s.id), ['c1', 'c2', 'c3']);
@@ -75,9 +75,9 @@ test('a completion whose opening step is unknown is ignored', () => {
   // Its step can have fallen out of the capped mailbox, or been queued
   // before this connection opened.
   const { app } = buildApp();
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'c1', html: '<span>Read A</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Read A</span>' });
 
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'gone', done: true });
+  app.handleSSEToolCallFinished({ uuid: 'gone', conversation: 'conv-1' });
 
   assert.deepStrictEqual(
     Array.from(app.botSteps, s => [s.id, s.running]),
@@ -90,20 +90,20 @@ test('a step delivered twice is shown once', () => {
   // server, and a step queued at that very moment reaches it through the
   // stream as well.
   const { app } = buildApp();
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'c1', html: '<span>Read A</span>' });
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'c2', html: '<span>Read B</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Read A</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c2', conversation: 'conv-1', html: '<span>Read B</span>' });
 
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'c2', html: '<span>Read B</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c2', conversation: 'conv-1', html: '<span>Read B</span>' });
 
   assert.deepStrictEqual(Array.from(app.botSteps, s => s.id), ['c1', 'c2']);
 });
 
 test('a step delivered again after it ended stays ended', () => {
   const { app } = buildApp();
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'c1', html: '<span>Read A</span>' });
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'c1', done: true });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Read A</span>' });
+  app.handleSSEToolCallFinished({ uuid: 'c1', conversation: 'conv-1' });
 
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'c1', html: '<span>Read A</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Read A</span>' });
 
   assert.deepStrictEqual(Array.from(app.botSteps, s => [s.id, s.running]), [['c1', false]]);
 });
@@ -114,20 +114,20 @@ test('no step at all counts as nothing running', () => {
   assert.equal(app.botStepsRunning(), false);
 });
 
-test('bot_step for another conversation is ignored', () => {
+test('a tool call of another conversation is ignored', () => {
   const { app } = buildApp();
 
-  app.handleSSEBotStep({ conversation_id: 'conv-2', call_id: 'c1', html: '<span>Web Search</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-2', html: '<span>Web Search</span>' });
 
   assert.equal(app.botTyping, false);
   assert.equal(app.botSteps.length, 0);
 });
 
-test('bot_step with no active conversation is ignored', () => {
+test('a tool call with no active conversation is ignored', () => {
   const { app } = buildApp();
   app.activeConversation = null;
 
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'c1', html: '<span>Web Search</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Web Search</span>' });
 
   assert.equal(app.botTyping, false);
   assert.equal(app.botSteps.length, 0);
@@ -136,8 +136,8 @@ test('bot_step with no active conversation is ignored', () => {
 test('later steps accumulate in order and re-arm the failsafe', () => {
   const { app, timers } = buildApp();
 
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'c1', html: '<span>Web Search</span>' });
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'c2', html: '<span>Calendar</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Web Search</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c2', conversation: 'conv-1', html: '<span>Calendar</span>' });
 
   assert.deepStrictEqual(
     Array.from(app.botSteps, s => s.html),
@@ -151,7 +151,7 @@ test('the step list is capped', () => {
   const { app } = buildApp();
 
   for (let i = 0; i < 40; i++) {
-    app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: `c${i}`, html: `<span>${i}</span>` });
+    app.handleSSEToolCallStarted({ uuid: `c${i}`, conversation: 'conv-1', html: `<span>${i}</span>` });
   }
 
   assert.equal(app.botSteps.length, 30);
@@ -161,7 +161,7 @@ test('the step list is capped', () => {
 test('the failsafe timer hides both the steps and the typing indicator', () => {
   const { app, timers } = buildApp();
 
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'c1', html: '<span>Web Search</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Web Search</span>' });
   timers.fns[timers.fns.length - 1]();
 
   assert.equal(app.botTyping, false);
@@ -171,7 +171,7 @@ test('the failsafe timer hides both the steps and the typing indicator', () => {
 test('clearBotStep cancels the timer and drops the steps', () => {
   const { app, timers } = buildApp();
 
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'c1', html: '<span>Web Search</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Web Search</span>' });
   app.clearBotStep();
 
   assert.equal(app.botSteps.length, 0);
@@ -179,18 +179,18 @@ test('clearBotStep cancels the timer and drops the steps', () => {
   assert.equal(timers.cleared, 1);
 });
 
-test('bot_generating raises the indicator for the conversation on screen', () => {
+test('an announced generation raises the indicator for the conversation on screen', () => {
   const { app } = buildApp();
 
-  app.handleSSEBotGenerating({ conversation_ids: ['conv-1', 'conv-9'] });
+  app.handleSSEBotGenerating({ conversations: ['conv-1', 'conv-9'] });
 
   assert.equal(app.botTyping, true);
 });
 
-test('bot_generating leaves other conversations alone', () => {
+test('an announced generation leaves other conversations alone', () => {
   const { app } = buildApp();
 
-  app.handleSSEBotGenerating({ conversation_ids: ['conv-9'] });
+  app.handleSSEBotGenerating({ conversations: ['conv-9'] });
 
   assert.equal(app.botTyping, false);
 });
@@ -200,10 +200,10 @@ test('a snapshot without the active conversation lowers a stale indicator', () =
   // was away: the reopened connection replays no message event, so the
   // fresh snapshot is the only thing that can end the bubble.
   const { app, timers } = buildApp();
-  app.handleSSEBotStep({ conversation_id: 'conv-1', call_id: 'c1', html: '<span>Web Search</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Web Search</span>' });
   assert.equal(app.botTyping, true);
 
-  app.handleSSEBotGenerating({ conversation_ids: [] });
+  app.handleSSEBotGenerating({ conversations: [] });
 
   assert.equal(app.botTyping, false);
   assert.equal(app.botSteps.length, 0);
@@ -215,18 +215,18 @@ test('a snapshot naming only other conversations also lowers the stale indicator
   const { app } = buildApp();
   app.botTyping = true;
 
-  app.handleSSEBotGenerating({ conversation_ids: ['conv-9'] });
+  app.handleSSEBotGenerating({ conversations: ['conv-9'] });
 
   assert.equal(app.botTyping, false);
 });
 
-test('bot_generating announced before a conversation is picked is not lost', () => {
+test('a generation announced before a conversation is picked is not lost', () => {
   // The stream connects while the page is still booting, so the announcement
   // can land before activeConversation exists.
   const { app } = buildApp();
   app.activeConversation = null;
 
-  app.handleSSEBotGenerating({ conversation_ids: ['conv-1'] });
+  app.handleSSEBotGenerating({ conversations: ['conv-1'] });
 
   assert.equal(app.botTyping, false);
   assert.ok(app.generatingConversations.has('conv-1'));
@@ -275,7 +275,7 @@ function buildAppWithConversations() {
 test('a conversation selected after the announcement still shows the indicator', async () => {
   const { app } = buildAppWithConversations();
 
-  app.handleSSEBotGenerating({ conversation_ids: ['conv-1'] });
+  app.handleSSEBotGenerating({ conversations: ['conv-1'] });
   await app.selectConversation({ uuid: 'conv-1' }, false);
 
   assert.equal(app.botTyping, true);
@@ -284,7 +284,7 @@ test('a conversation selected after the announcement still shows the indicator',
 test('selecting a conversation with no generation leaves the indicator down', async () => {
   const { app } = buildAppWithConversations();
 
-  app.handleSSEBotGenerating({ conversation_ids: ['conv-9'] });
+  app.handleSSEBotGenerating({ conversations: ['conv-9'] });
   await app.selectConversation({ uuid: 'conv-1' }, false);
 
   assert.equal(app.botTyping, false);
@@ -293,7 +293,7 @@ test('selecting a conversation with no generation leaves the indicator down', as
 test('an announced generation arms the failsafe so a cancel cannot strand the bubble', () => {
   const { app, timers } = buildApp();
 
-  app.handleSSEBotGenerating({ conversation_ids: ['conv-1'] });
+  app.handleSSEBotGenerating({ conversations: ['conv-1'] });
   assert.equal(app.botTyping, true);
   timers.fns.forEach(fn => fn());
 
@@ -308,17 +308,19 @@ test('a human message does not clear an announced generation', async () => {
     conversations: [],
     _bumpConversationUnread: () => {},
   });
-  app.handleSSEBotGenerating({ conversation_ids: ['conv-1'] });
+  app.handleSSEBotGenerating({ conversations: ['conv-1'] });
 
   await app.handleSSEMessage({
-    conversation_id: 'conv-1',
+    uuid: 'm1',
+    conversation: 'conv-1',
     message: { uuid: 'm1', author: { id: 1 } },
   });
 
   assert.ok(app.generatingConversations.has('conv-1'));
 
   await app.handleSSEMessage({
-    conversation_id: 'conv-1',
+    uuid: 'm2',
+    conversation: 'conv-1',
     message: { uuid: 'm2', author: { id: 7 } },
   });
 

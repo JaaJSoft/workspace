@@ -17,7 +17,7 @@ dependencies = [
     "django-rest-knox>=6.0.0",
     "whitenoise>=6.11.0",
     "django-redis>=7.0.0",
-    "django-unfold>=0.110.1",
+    "django-unfold>=0.111.0",
     # bulk_update as one UPDATE ... FROM (VALUES ...) instead of a CASE per
     # object; called from workspace/common/bulk_update.py only
     "django-fast-update>=0.3.0",

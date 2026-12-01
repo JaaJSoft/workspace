@@ -4,6 +4,7 @@ Hiding is the caller's own business: it never touches the file, nor what
 anyone else's library shows. A folder hides everything under it.
 """
 
+from django.http import Http404
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework.generics import ListAPIView
 
@@ -12,9 +13,10 @@ from workspace.files.models import File
 
 from ..filters import HiddenFilter
 from ..models import HiddenFile
-from ..queries import hidden_entries, hideable_files
+from ..queries import hidden_entries, hideable_among
 from ..serializers import HiddenSerializer
 from ..services.hidden import hide_files, unhide_files
+from .context import named_rows
 
 
 @extend_schema(tags=["Photos - Hidden"])
@@ -54,8 +56,11 @@ class HiddenView(LinkView):
     queryset = File.objects.none()
     lookup_field = "uuid"
 
-    def get_queryset(self):
-        return hideable_files(self.request.user)
+    def get_object(self):
+        hideable = hideable_among(self.request.user, [self.kwargs["uuid"]])
+        if not hideable:
+            raise Http404
+        return hideable[0]
 
     def perform_link(self, file_obj, data):
         hide_files(self.request.user, [file_obj])
@@ -76,15 +81,14 @@ class HiddenBatchView(BatchView):
     batch_name = "Hidden"
     batch_actions = {"hide": None, "unhide": None}
 
-    def get_queryset(self):
-        return hideable_files(self.request.user)
+    def get_rows(self, uuids):
+        return named_rows(hideable_among(self.request.user, uuids), uuids)
 
     def perform_hide(self, files, data):
-        hide_files(self.request.user, files)
-        found = {
-            entry.file_id: entry
-            for entry in hidden_entries(self.request.user).filter(file__in=files)
-        }
+        user = self.request.user
+        hide_files(user, files)
+        entries = hidden_entries(user, files=[f.pk for f in files])
+        found = {entry.file_id: entry for entry in entries}
         return [found[f.pk] for f in files if f.pk in found]
 
     def perform_unhide(self, files, data):

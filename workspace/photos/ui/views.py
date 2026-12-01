@@ -643,8 +643,7 @@ def _render_page(request, template, context):
         context["photos_prefs"] = display_preferences(request.user)
         context["album_share_roles"] = share_role_choices()
         context["hidden_folders"] = HiddenSerializer(
-            hidden_entries(request.user).filter(file__node_type=File.NodeType.FOLDER),
-            many=True,
+            hidden_entries(request.user, node_type=File.NodeType.FOLDER), many=True
         ).data
         context["scope_choices"] = _scope_choices(request.user)
         context["map_server"] = tile_server()

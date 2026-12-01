@@ -21,8 +21,8 @@ from workspace.files.queries import get_permission, get_permissions_bulk
 from workspace.files.services.tags import viewer_file_tags
 from workspace.users.services.settings import get_user_timezone
 
-from ..filters import MediaFilter
-from ..queries import reachable_media
+from ..filters import MediaFilter, listed_media
+from ..queries import media_among, with_hidden_flag
 from ..serializers import (
     MAP_COLUMNS,
     CaptureEditSerializer,
@@ -32,18 +32,25 @@ from ..serializers import (
 from ..services import capture_details
 from ..services.library_map import map_points
 from ..services.timeline import with_timeline_fields
-from .context import require_map
+from .context import named_rows, require_map
 
 NEWEST_FIRST = (F("media_item__taken_at").desc(nulls_last=True), "-created_at", "-uuid")
 
 
-def _rows(user):
+def _rows(user, media):
     return (
-        with_timeline_fields(reachable_media(user), user)
+        with_timeline_fields(media, user)
         .select_related("owner", "group")
         .prefetch_related(viewer_file_tags(user))
         .order_by(*NEWEST_FIRST)
     )
+
+
+def answered_media(user, pks):
+    """The media *pks* ready for ``MediaSerializer``, for a caller that has
+    checked *user* can open each of them."""
+    media = File.objects.filter(pk__in=pks, media_item__isnull=False)
+    return _rows(user, with_hidden_flag(user, media))
 
 
 def _require_correctable(files, permissions):
@@ -71,7 +78,7 @@ class MediaListView(ListAPIView):
     filterset_class = MediaFilter
 
     def get_queryset(self):
-        return _rows(self.request.user)
+        return _rows(self.request.user, listed_media(self.request))
 
 
 @extend_schema(tags=["Photos - Library"])
@@ -94,7 +101,8 @@ class MediaDetailView(RetrieveUpdateAPIView):
     http_method_names = ["get", "patch", "head", "options"]
 
     def get_queryset(self):
-        return _rows(self.request.user)
+        user = self.request.user
+        return _rows(user, media_among(user, [self.kwargs["uuid"]]))
 
     def perform_update(self, serializer):
         user = self.request.user
@@ -133,8 +141,8 @@ class MediaBatchView(BatchView):
     batch_name = "Media"
     batch_actions = {"edit": CaptureEditSerializer}
 
-    def get_queryset(self):
-        return reachable_media(self.request.user)
+    def get_rows(self, uuids):
+        return named_rows(media_among(self.request.user, uuids), uuids)
 
     def perform_edit(self, files, data):
         user = self.request.user
@@ -160,7 +168,7 @@ class MediaBatchView(BatchView):
                 capture_details.set_location(file_ids, None, None)
             case "restore":
                 capture_details.restore_from_file(file_ids, location=True)
-        found = _rows(user).in_bulk(file_ids)
+        found = answered_media(user, file_ids).in_bulk()
         return [found[pk] for pk in file_ids]
 
 
@@ -177,7 +185,7 @@ class MediaMapView(GenericAPIView):
     pagination_class = None
 
     def get_queryset(self):
-        return reachable_media(self.request.user)
+        return listed_media(self.request)
 
     @extend_schema(
         summary="The located photos and videos of a list, as points",

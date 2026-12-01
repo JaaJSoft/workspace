@@ -47,6 +47,8 @@ from django.db.models.lookups import Exact
 from workspace.files.models import File, FileShare, Tag
 from workspace.files.queries import (
     accessible_file_ids,
+    get_permissions_bulk,
+    reads_full_path,
     user_files_qs,
     user_group_files_qs,
 )
@@ -170,8 +172,44 @@ def library_files(user, scope=MINE, *, hidden=False):
     restore: their MediaItem row is left alone the whole time. So do hidden
     ones, unless *hidden* asks for them alone (True) or along with the rest
     (None).
+
+    ``ALL`` reads everything the user can open before anything narrows it:
+    for a list. A request about files it names asks ``library_among``.
     """
     return _scoped_media(user, scope, hidden).filter(media_item__isnull=False)
+
+
+def _named_media(uuids):
+    """The analyzed photos and videos among *uuids*, trashed ones included."""
+    return _media(File.objects.filter(pk__in=uuids)).filter(media_item__isnull=False)
+
+
+def _opened(user, files, *, own_tree=False):
+    """The rows of *files*, read by the keys a request names, that are out
+    of the trash and *user* can open; with *own_tree*, those of their own
+    tree and of their groups' alone, which leaves out what was shared.
+
+    The trash is tested on the rows read: tested in SQL, a long list of keys
+    has SQLite plan the query from the ``deleted_at`` index and walk every
+    live file of the instance.
+    """
+    nodes = [node for node in files if node.deleted_at is None]
+    permissions = get_permissions_bulk(user, nodes)
+
+    def allowed(permission):
+        return reads_full_path(permission) if own_tree else permission is not None
+
+    return [node for node in nodes if allowed(permissions[node.pk])]
+
+
+def library_among(user, uuids, *, hidden=False):
+    """``library_files(user, ALL, hidden=hidden)`` among *uuids*, in no order.
+
+    The access of the files named is checked one by one, never by listing
+    everything the user can open.
+    """
+    opened = [node.pk for node in _opened(user, _named_media(uuids))]
+    return _visibility(user, File.objects.filter(pk__in=opened), hidden)
 
 
 def unanalyzed_count(user, scope=MINE):
@@ -216,33 +254,39 @@ def has_shared_photos(user):
     return library_files(user, SHARED).exists()
 
 
-def _folders(user):
-    """The live folders of *user*'s own tree and of their groups'."""
-    return (user_files_qs(user) | user_group_files_qs(user)).filter(
-        node_type=File.NodeType.FOLDER
-    )
+def hideable_among(user, uuids):
+    """What *user* may hide among *uuids*, as live ``File`` rows in no order:
+    the photos and videos they can open, and the folders of their own tree
+    and of their groups'.
+
+    Only the files named are checked, so it costs what the request names,
+    never the size of the user's library.
+    """
+    named = File.objects.filter(pk__in=uuids)
+    # A folder that reached them through a share is someone else's to arrange.
+    folders = named.filter(node_type=File.NodeType.FOLDER)
+    return [
+        *_opened(user, library_candidates(named)),
+        *_opened(user, folders, own_tree=True),
+    ]
 
 
-def hideable_files(user):
-    """What *user* may hide: the photos and videos they can open, and their
-    own and their groups' folders. Trashed files excluded."""
-    reachable = File.objects.filter(
-        pk__in=accessible_file_ids(user, include_deleted=False)
-    )
-    return File.objects.filter(
-        Q(pk__in=library_candidates(reachable).values("pk"))
-        | Q(pk__in=_folders(user).values("pk"))
-    )
-
-
-def hidden_entries(user):
+def hidden_entries(user, *, files=None, node_type=None):
     """What *user* hid from their library and can still open: photos, videos
     and folders, as ``HiddenFile`` rows by path. A folder in the trash, or in
-    a group they left, hides nothing from them and is left out."""
+    a group they left, hides nothing from them and is left out.
+
+    Starts from the user's own rows, those of *files* (ids) or of one
+    *node_type* when given, and checks their files alone.
+    """
+    hidden = HiddenFile.objects.filter(owner=user)
+    if files is not None:
+        hidden = hidden.filter(file_id__in=files)
+    if node_type is not None:
+        hidden = hidden.filter(file__node_type=node_type)
+    kept = [node.pk for node in hideable_among(user, hidden.values("file_id"))]
     return (
-        HiddenFile.objects.filter(
-            owner=user, file__in=hideable_files(user).values("pk")
-        )
+        HiddenFile.objects.filter(owner=user, file_id__in=kept)
         .select_related("file__group")
         .order_by(Lower("file__path"), Lower("file__name"), "pk")
     )
@@ -250,8 +294,16 @@ def hidden_entries(user):
 
 def reachable_media(user):
     """Every analyzed photo and video *user* can open, as live ``File`` rows
-    carrying ``is_hidden``: what they hid is among them, flagged."""
+    carrying ``is_hidden``: what they hid is among them, flagged.
+
+    For a list: a request about the files it names asks ``media_among``.
+    """
     return with_hidden_flag(user, library_files(user, ALL, hidden=None))
+
+
+def media_among(user, uuids):
+    """``reachable_media`` among *uuids*, checked one by one."""
+    return with_hidden_flag(user, library_among(user, uuids, hidden=None))
 
 
 def media_type_counts(files):
@@ -424,12 +476,19 @@ def visible_item_ids(user, album, file_ids):
 
     What a write on items works from: an item out of sight must answer like
     a file the album does not hold, or the answer would confirm it is there.
+    ``visible_album_items`` asked of the files named alone: those that are
+    not vouched for are checked one by one, never by listing everything the
+    user can open.
     """
-    return set(
-        visible_album_items(user, [album])
-        .filter(file_id__in=file_ids)
-        .values_list("file_id", flat=True)
-    )
+    media = _visibility(user, _named_media(file_ids), hidden=False)
+    # The trash is tested on the rows, as in ``_opened``.
+    live = {node.pk: node for node in media if node.deleted_at is None}
+    items = AlbumItem.objects.filter(album=album, file_id__in=list(live))
+    vouched = set(items.filter(vouched_items_q()).values_list("file_id", flat=True))
+    others = [
+        live[pk] for pk in items.values_list("file_id", flat=True) if pk not in vouched
+    ]
+    return vouched | {node.pk for node in _opened(user, others)}
 
 
 def album_files(user, album):
@@ -444,12 +503,13 @@ def album_files(user, album):
     )
 
 
-def contributable_files(user):
-    """The photos and videos *user* may add to an album as an invited
-    member: their own and their groups', the files they can vouch for."""
-    files = user_files_qs(user) | user_group_files_qs(user)
-    return _visibility(user, _media(files), hidden=False).filter(
-        media_item__isnull=False
+def contributable_among(user, uuids):
+    """The photos and videos among *uuids* that *user* may add to an album as
+    an invited member: their own and their groups', the files they can vouch
+    for. In no order."""
+    mine = _opened(user, _named_media(uuids), own_tree=True)
+    return _visibility(
+        user, File.objects.filter(pk__in=[node.pk for node in mine]), hidden=False
     )
 
 

@@ -28,6 +28,7 @@ from .queries import (
     library_files,
     user_albums,
     user_face_clusters,
+    with_hidden_flag,
 )
 
 SCOPES = (MINE, SHARED, ALL)
@@ -45,9 +46,10 @@ class MediaFilter(filters.FilterSet):
         method="search",
         help_text="Text of the file's name. The best matches come first.",
     )
+    # The list starts from the scope asked (``listed_media``).
     scope = filters.ChoiceFilter(
         choices=[(scope, scope) for scope in SCOPES],
-        method="in_scope",
+        method="keep",
         help_text=(
             "`mine` for the caller's own files, `shared` for what others "
             "shared with them, `all` (the default) for both and their groups'."
@@ -115,10 +117,6 @@ class MediaFilter(filters.FilterSet):
         if asked.get("hidden") is False or not asked.get("include_hidden"):
             return queryset.filter(is_hidden=False)
         return queryset
-
-    def in_scope(self, queryset, name, scope):
-        files = library_files(self.request.user, scope, hidden=None)
-        return queryset.filter(pk__in=files.values("pk"))
 
     def _groups(self, condition):
         return self.request.user.groups.filter(condition).values("pk")
@@ -207,6 +205,22 @@ class MediaFilter(filters.FilterSet):
         return apply_fulltext(queryset, value, index=FILES_FTS).order_by(
             "-search_rank", "-created_at", "-uuid"
         )
+
+
+def listed_media(request):
+    """The photos and videos a list request reads from, before its filters
+    apply, carrying ``is_hidden``.
+
+    The scope it asks for, ``all`` by default: only that one reads everything
+    the caller can open.
+    """
+    asked = MediaFilter(data=request.query_params, request=request).form
+    # Refused by the filter backend next: nothing will be listed.
+    if not asked.is_valid():
+        return File.objects.none()
+    scope = asked.cleaned_data.get("scope") or ALL
+    user = request.user
+    return with_hidden_flag(user, library_files(user, scope, hidden=None))
 
 
 class ClusterFilter(filters.FilterSet):

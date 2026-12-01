@@ -76,6 +76,11 @@ def pin_message(message, user):
     Idempotent.
     """
     with transaction.atomic():
+        # Before the message, the order of a clear: the pin's row references
+        # the conversation, whose lock a clear holds while it deletes messages.
+        Conversation.objects.select_for_update(no_key=True).filter(
+            pk=message.conversation_id
+        ).exists()
         if not lock_live_message(message):
             return False
         _pin, created = PinnedMessage.objects.get_or_create(

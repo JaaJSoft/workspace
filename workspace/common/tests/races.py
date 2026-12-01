@@ -8,14 +8,28 @@ import time
 from django.db import connection
 
 
-def in_thread(target):
-    def run():
+class _RaisingThread(threading.Thread):
+    """A thread whose ``join`` raises what its target raised, so a write that
+    failed in the race fails the test instead of passing its absence checks."""
+
+    error = None
+
+    def run(self):
         try:
-            target()
+            super().run()
+        except BaseException as error:
+            self.error = error
         finally:
             connection.close()
 
-    thread = threading.Thread(target=run)
+    def join(self, timeout=None):
+        super().join(timeout)
+        if self.error is not None:
+            raise self.error
+
+
+def in_thread(target):
+    thread = _RaisingThread(target=target)
     thread.start()
     return thread
 

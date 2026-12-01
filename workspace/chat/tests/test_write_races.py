@@ -35,24 +35,13 @@ from workspace.chat.services.deletion import clear_conversation, soft_delete_mes
 from workspace.chat.services.pins import pin_message
 from workspace.chat.services.posting import post_message
 from workspace.chat.services.reactions import set_reaction
+from workspace.common.tests.races import in_thread
 
 User = get_user_model()
 
 ON_POSTGRES = skipUnless(
     connection.vendor == "postgresql", "row locks and snapshots of PostgreSQL"
 )
-
-
-def in_thread(target):
-    def run():
-        try:
-            target()
-        finally:
-            connection.close()
-
-    thread = threading.Thread(target=run)
-    thread.start()
-    return thread
 
 
 def _another_connection_waits_on_a_lock():
@@ -307,3 +296,38 @@ class TombstoneRaceTests(TransactionTestCase):
     def test_a_pin_never_lands_on_a_tombstone(self, _sse):
         self._race(lambda message: pin_message(message, self.reader))
         self.assertFalse(PinnedMessage.objects.filter(message=self.message).exists())
+
+
+@ON_POSTGRES
+@mock.patch("workspace.chat.services.notifications.notify_sse")
+class PinDuringClearTests(TransactionTestCase):
+    """A pin holding its message while a clear holds the conversation: the
+    two must queue, not deadlock."""
+
+    def test_a_pin_and_a_clear_of_its_conversation_both_finish(self, _sse):
+        user = User.objects.create_user(username="pinner", password="pw")
+        conv = Conversation.objects.create(
+            kind=Conversation.Kind.GROUP, created_by=user
+        )
+        ConversationMember.objects.create(conversation=conv, user=user)
+        message = Message.objects.create(conversation=conv, author=user, body="hi")
+        clear_done = threading.Event()
+
+        def is_message_lock(sql):
+            return '"chat_message"' in sql and "FOR UPDATE" in sql
+
+        wrapper = pause_after(is_message_lock, clear_done)
+
+        def pin():
+            loaded = Message.objects.get(pk=message.pk)
+            with connection.execute_wrapper(wrapper):
+                pin_message(loaded, user)
+
+        thread = in_thread(pin)
+        self.assertTrue(wrapper.paused.wait(5))
+        clear_conversation(conv.pk)
+        clear_done.set()
+        thread.join(10)
+
+        self.assertFalse(Message.objects.filter(conversation=conv).exists())
+        self.assertFalse(PinnedMessage.objects.filter(conversation=conv).exists())

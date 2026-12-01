@@ -1,6 +1,7 @@
 import logging
 
-from drf_spectacular.utils import extend_schema, extend_schema_view
+from django.utils.translation import gettext as _
+from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.generics import (
@@ -123,10 +124,26 @@ class MailFolderMarkReadView(GenericAPIView):
 
     @extend_schema(
         summary="Mark every message of a folder as read",
-        description="And of the folders merged into it.",
+        description=(
+            "And of the folders merged into it. The messages are read here "
+            "even when a mailbox refuses the flag, which the 502 says: its "
+            "next sync makes them unread again."
+        ),
         request=None,
-        responses={204: None},
+        responses={
+            204: None,
+            502: OpenApiResponse(
+                description="Read here, refused by the server of a mailbox."
+            ),
+        },
     )
     def post(self, request, uuid):
-        mark_folder_read(self.get_object())
+        _updated, synced = mark_folder_read(self.get_object())
+        if not synced:
+            raise BadGateway(
+                _(
+                    "The mail server refused this change. "
+                    "It will be undone at the next sync."
+                )
+            )
         return Response(status=status.HTTP_204_NO_CONTENT)

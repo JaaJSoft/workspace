@@ -312,8 +312,15 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       const res = await this._fetch(`/api/v1/mail/folders/${folder.uuid}/mark-read`, {
         method: 'POST',
       });
-      if (res.ok) {
-        // Update local state
+      // A 502 is a mailbox that refused the flag: the messages are read
+      // here all the same, and its next sync makes them unread again.
+      if (res.status === 502) {
+        const data = await res.json().catch(() => ({}));
+        window.AppAlert.warning(
+          data.detail || gettext('The mail server refused this change. It will be undone at the next sync.'),
+        );
+      }
+      if (res.ok || res.status === 502) {
         folder.unread_count = 0;
         this.messages.forEach(m => { m.is_read = true; });
         if (this.messageDetail) this.messageDetail.is_read = true;

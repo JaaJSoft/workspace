@@ -104,7 +104,10 @@ function tile(uuid, data) {
   return { dataset: { uuid, ...data } };
 }
 
-function app({ tiles = [], requests = [], alerts = [], response = { dated: 2, located: 0 } } = {}) {
+// The media a batch answers: each photo asked, as it is once corrected.
+const media = (uuid, takenAt = '2024-07-14T08:05:00Z') => ({ uuid, taken_at: takenAt });
+
+function app({ tiles = [], requests = [], alerts = [], response = [media('a'), media('b')] } = {}) {
   const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
   const ctx = load({
     document: { getElementById: (id) => (id === 'capture-details-dialog' ? dialog : null) },
@@ -115,8 +118,8 @@ function app({ tiles = [], requests = [], alerts = [], response = { dated: 2, lo
   });
   // What photos.js provides around the mixin.
   ctx.photosCountLabel = (n) => (n === 1 ? '1 photo' : `${n} photos`);
-  ctx.photosJson = (method, url, payload) => {
-    requests.push([method, url, JSON.parse(JSON.stringify(payload))]);
+  ctx.photosBatch = (url, action, uuids, data) => {
+    requests.push([url, action, Array.from(uuids), JSON.parse(JSON.stringify(data))]);
     return Promise.resolve(response);
   };
   const byUuid = Object.fromEntries(tiles.map((t) => [t.dataset.uuid, t]));
@@ -169,7 +172,7 @@ test('a photo the viewer may not correct opens nothing', () => {
   assert.equal(dialog.open, false);
 });
 
-test('saving posts the correction, then refreshes the timeline', async () => {
+test('saving sends the correction as an edit of the photos, then refreshes the timeline', async () => {
   const requests = [];
   const alerts = [];
   const tiles = [tile('a', { canEditDetails: '1' }), tile('b', { canEditDetails: '1' })];
@@ -182,7 +185,7 @@ test('saving posts the correction, then refreshes the timeline', async () => {
   await component.saveCaptureDetails();
 
   assert.deepEqual(requests, [[
-    'POST', '/api/v1/photos/capture-details', { uuids: ['a', 'b'], date_mode: 'shift', shift_minutes: 120 },
+    '/api/v1/photos/media/batch', 'edit', ['a', 'b'], { date_mode: 'shift', shift_minutes: 120 },
   ]]);
   assert.equal(dialog.open, false);
   assert.deepEqual(component.selection, []);
@@ -193,7 +196,8 @@ test('saving posts the correction, then refreshes the timeline', async () => {
 test('a shift that skipped undated photos says so', async () => {
   const alerts = [];
   const tiles = [tile('a', { canEditDetails: '1' }), tile('b', { canEditDetails: '1' })];
-  const { component } = app({ tiles, alerts, response: { dated: 1, located: 0 } });
+  // A shift has nothing to move in a photo without a date: it comes back undated.
+  const { component } = app({ tiles, alerts, response: [media('a'), media('b', null)] });
   component.openCaptureDialog(['a', 'b']);
   component.captureDialog.dateMode = 'shift';
   component.captureDialog.shiftMinutes = 30;
@@ -201,4 +205,38 @@ test('a shift that skipped undated photos says so', async () => {
   await component.saveCaptureDetails();
 
   assert.deepEqual(alerts, [['success', 'Moved 1 photo, 1 without a date left as is']]);
+});
+
+test('a correction refused past the first thousand keeps only what is left to do', async () => {
+  // Shifted again with the rest, the photos already done would move twice.
+  const alerts = [];
+  const tiles = ['a', 'b', 'c'].map((uuid) => tile(uuid, { canEditDetails: '1' }));
+  const partial = Object.assign(new Error('403'), { remaining: ['c'] });
+  const { component, dialog, refreshed } = app({ tiles, alerts, response: Promise.reject(partial) });
+  component.openCaptureDialog(['a', 'b', 'c']);
+  component.captureDialog.dateMode = 'shift';
+  component.captureDialog.shiftHours = 1;
+
+  await component.saveCaptureDetails();
+
+  assert.deepEqual(Array.from(component.captureDialog.uuids), ['c']);
+  assert.deepEqual(alerts, [['error', 'Only some photos were updated: 1 is left, try again']]);
+  assert.equal(dialog.open, true);
+  assert.deepEqual(refreshed.map((targets) => Array.from(targets)), [['photos-nav', 'photos-content']]);
+});
+
+test('a failed correction keeps the dialog open and says so', async () => {
+  const alerts = [];
+  const tiles = [tile('a', { canEditDetails: '1' })];
+  const { component, dialog, refreshed } = app({ tiles, alerts, response: Promise.reject(new Error('400')) });
+  component.openCaptureDialog(['a']);
+  component.captureDialog.dateMode = 'shift';
+  component.captureDialog.shiftHours = 1;
+
+  await component.saveCaptureDetails();
+
+  assert.deepEqual(alerts, [['error', 'Failed to update the photos']]);
+  assert.equal(dialog.open, true);
+  assert.equal(component.captureDialog.saving, false);
+  assert.deepEqual(refreshed, []);
 });

@@ -13,7 +13,7 @@ from workspace.files.models import File, FileScan
 from workspace.files.services.sharing import share_file
 from workspace.photos.activity import PhotosActivityProvider
 from workspace.photos.models import Album, AlbumItem
-from workspace.photos.services.album_sharing import share_album, unshare_album
+from workspace.photos.services.album_sharing import remove_share, share_album
 from workspace.photos.services.albums import add_items, create_album
 
 from .images import make_photo
@@ -35,7 +35,7 @@ class PhotosActivityTests(TestCase):
             "Trip",
             files=[make_photo(self.owner, f"{i}.jpg", _at(14)) for i in range(3)],
         )
-        share_album(
+        self.share = share_album(
             self.album, role="contributor", acting_user=self.owner, user=self.bob
         )
         self.provider = PhotosActivityProvider()
@@ -139,7 +139,7 @@ class PhotosActivityTests(TestCase):
         )
         self.assertEqual(len(self.provider.get_recent_events(self.bob.pk)), 1)
 
-        unshare_album(self.album, acting_user=self.owner, user=self.bob)
+        remove_share(self.share, acting_user=self.owner)
         self.album.title = "Renamed after bob left"
         self.album.save(update_fields=["title"])
 

@@ -300,10 +300,14 @@ class VideoFrameViewTests(RankedViewTestCase):
         self.assertEqual(response.status_code, 404)
 
     @override_settings(PHOTOS_EMBEDDINGS_ENABLED=False)
-    def test_404_where_the_instance_does_not_embed(self):
+    def test_unavailable_where_the_instance_does_not_embed(self):
         response = self.client.get(f"/api/v1/photos/frames/{self.frame.pk}")
 
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.json(),
+            {"detail": "Search by image is not available on this server."},
+        )
 
 
 @embeddings_on

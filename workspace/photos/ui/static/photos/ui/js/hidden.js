@@ -1,9 +1,27 @@
 // Hiding photos, videos and folders from the library: the Hide and Unhide
 // rows of the menus and the selection bar, and the hidden folders of the
-// Preferences panel. POST /api/v1/photos/hidden takes files and folders
-// alike; the Hidden view (?hidden=1) is the only listing showing them.
+// Preferences panel. /api/v1/photos/hidden takes files and folders alike;
+// the Hidden view (?hidden=1) is the only listing showing them.
 
 const PHOTOS_HIDDEN_API = '/api/v1/photos/hidden';
+const PHOTOS_MEDIA_API = '/api/v1/photos/media';
+
+// The photos among `uuids` the library still hides, as a Set: brought back
+// one by one, a photo inside a hidden folder stays hidden.
+async function photosStillHidden(uuids) {
+  const asked = new Set(uuids);
+  const kept = new Set();
+  for (let offset = 0; ; offset += PHOTOS_BATCH_SIZE) {
+    const response = await fetch(
+      `${PHOTOS_MEDIA_API}?hidden=true&limit=${PHOTOS_BATCH_SIZE}&offset=${offset}`,
+    );
+    if (!response.ok) throw new Error(String(response.status));
+    for (const media of await response.json()) {
+      if (asked.has(media.uuid)) kept.add(media.uuid);
+    }
+    if (response.headers.get('X-Has-More') !== 'true') return kept;
+  }
+}
 
 function photosHiddenFoldersData() {
   const el = document.getElementById('photos-hidden-folders-data');
@@ -22,7 +40,7 @@ function photosInHiddenView() {
 }
 
 function photosHiddenFolderLabel(folder) {
-  return folder.group ? `${folder.path} (${folder.group})` : folder.path;
+  return folder.group ? `${folder.path} (${folder.group.name})` : folder.path;
 }
 
 window.photosHiddenMixin = function photosHiddenMixin() {
@@ -51,16 +69,16 @@ window.photosHiddenMixin = function photosHiddenMixin() {
       const fromHiddenView = this.hiddenView;
       this.closeSelectionMenu();
       this.hiddenBusy = true;
-      let result;
+      let kept = new Set();
       try {
-        result = await photosJson('POST', hide ? PHOTOS_HIDDEN_API : `${PHOTOS_HIDDEN_API}/remove`, { files });
+        await photosBatch(`${PHOTOS_HIDDEN_API}/batch`, hide ? 'hide' : 'unhide', files);
+        if (!hide) kept = await photosStillHidden(files);
       } catch (_) {
         window.AppAlert.error(hide ? gettext('Failed to hide') : gettext('Failed to unhide'));
         return;
       } finally {
         this.hiddenBusy = false;
       }
-      const kept = new Set((!hide && result && result.still_hidden) || []);
       const moved = files.filter((uuid) => !kept.has(uuid));
       this.clearSelection();
       if (this.hiddenView !== fromHiddenView) {
@@ -109,7 +127,7 @@ window.photosHiddenMixin = function photosHiddenMixin() {
         return;
       }
       try {
-        await photosJson('POST', PHOTOS_HIDDEN_API, { files: [picked.uuid] });
+        await photosJson('PUT', `${PHOTOS_HIDDEN_API}/${picked.uuid}`);
       } catch (_) {
         window.AppAlert.error(gettext('Could not hide the folder'));
         return;
@@ -120,7 +138,7 @@ window.photosHiddenMixin = function photosHiddenMixin() {
 
     async unhideFolder(folder) {
       try {
-        await photosJson('POST', `${PHOTOS_HIDDEN_API}/remove`, { files: [folder.uuid] });
+        await photosJson('DELETE', `${PHOTOS_HIDDEN_API}/${folder.uuid}`);
       } catch (_) {
         window.AppAlert.error(gettext('Could not show the folder again'));
         return;
@@ -131,7 +149,7 @@ window.photosHiddenMixin = function photosHiddenMixin() {
 
     async _reloadHiddenFolders() {
       try {
-        this.hiddenFolders = await photosJson('GET', `${PHOTOS_HIDDEN_API}/folders`);
+        this.hiddenFolders = await photosJson('GET', `${PHOTOS_HIDDEN_API}?type=folder&limit=${PHOTOS_BATCH_SIZE}`);
       } catch (_) {
         // The list keeps what it showed; the next page load corrects it.
       }

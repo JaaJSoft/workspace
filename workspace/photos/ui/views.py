@@ -18,7 +18,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from workspace.common.booleans import is_truthy
 from workspace.common.prefetch import prefetchable
 from workspace.common.uuids import parse_uuid_or_none
-from workspace.files.models import Tag
+from workspace.files.models import File, Tag
 from workspace.files.sensitivity import (
     DEFAULT_BLUR,
     blur_preference,
@@ -47,7 +47,7 @@ from workspace.photos.queries import (
     face_progress,
     get_album_role,
     has_shared_photos,
-    hidden_folders,
+    hidden_entries,
     library_files,
     library_groups,
     library_tags,
@@ -57,6 +57,7 @@ from workspace.photos.queries import (
     unanalyzed_count,
     user_face_clusters,
 )
+from workspace.photos.serializers import HiddenSerializer, ImportFolderSerializer
 from workspace.photos.services.album_cards import (
     album_cards,
     own_album_cards,
@@ -84,7 +85,6 @@ from workspace.photos.services.face_review import (
     unnamed_count,
     unnamed_queue,
 )
-from workspace.photos.services.hidden import hidden_folder_data
 from workspace.photos.services.import_folder import import_folder, import_folder_data
 from workspace.photos.services.library_map import (
     in_area,
@@ -549,7 +549,7 @@ def _faces_context(user):
 
 
 def _crop_url(face_id):
-    return reverse("photos-face-crop", kwargs={"pk": face_id}) if face_id else None
+    return reverse("photos-face-crop", kwargs={"uuid": face_id}) if face_id else None
 
 
 def _person_ref(person):
@@ -636,15 +636,16 @@ def _render_page(request, template, context):
     if swap:
         context["photos_shell"] = "photos/ui/swap.html"
     else:
-        context["import_folder"] = import_folder_data(
-            request.user, import_folder(request.user)
-        )
+        context["import_folder"] = ImportFolderSerializer(
+            import_folder_data(request.user, import_folder(request.user))
+        ).data
         context["library_extensions"] = library_extensions()
         context["photos_prefs"] = display_preferences(request.user)
         context["album_share_roles"] = share_role_choices()
-        context["hidden_folders"] = [
-            hidden_folder_data(folder) for folder in hidden_folders(request.user)
-        ]
+        context["hidden_folders"] = HiddenSerializer(
+            hidden_entries(request.user).filter(file__node_type=File.NodeType.FOLDER),
+            many=True,
+        ).data
         context["scope_choices"] = _scope_choices(request.user)
         context["map_server"] = tile_server()
     response = render(request, template, context)
@@ -785,7 +786,7 @@ def _ranked(request, query, similar):
             photo.match_at = match.timestamp
             if match.frame_id is not None:
                 photo.match_frame_url = reverse(
-                    "photos-video-frame", kwargs={"pk": match.frame_id}
+                    "photos-video-frame", kwargs={"uuid": match.frame_id}
                 )
             photos.append(photo)
     mark_tile_actions(photos, request.user)
@@ -1039,6 +1040,15 @@ def _map_query(scope, media_type, period=None):
     return query
 
 
+def _points_query(scope, media_type):
+    """What ``_map_query`` names, as the media API takes it: a group is a
+    filter of its own there, and no type is both kinds."""
+    query = {"scope": scope} if isinstance(scope, str) else {"group": scope.pk}
+    if media_type is not None:
+        query["type"] = media_type.value
+    return query
+
+
 @login_required
 @ensure_csrf_cookie
 def library_map(request):
@@ -1076,7 +1086,10 @@ def library_map(request):
             "tileUrlDark": settings.PHOTOS_MAP_TILE_URL_DARK,
             "attribution": settings.PHOTOS_MAP_TILE_ATTRIBUTION,
             "maxZoom": MAP_MAX_ZOOM,
-            "pointsUrl": f"{reverse('photo-library-map')}?{query}",
+            "pointsUrl": (
+                f"{reverse('photos-media-map')}"
+                f"?{urlencode(_points_query(scope, media_type))}"
+            ),
             "photosUrl": f"{reverse('photos_ui:map_photos')}?{query}",
             "view": _map_view(request),
             "period": (
@@ -1267,7 +1280,7 @@ def album_viewer(request, uuid, file_uuid):
     html = _viewer_html(
         request,
         file_obj,
-        reverse("photo-album-file-content", args=[album.uuid, file_obj.uuid]),
+        reverse("photo-album-item-content", args=[album.uuid, file_obj.uuid]),
         blur_preference(request.user),
     )
     if not html:
@@ -1576,7 +1589,7 @@ def _appearance_items(appearance_ids):
     return [
         {
             "uuid": str(pk),
-            "crop_url": reverse("photos-appearance-crop", kwargs={"pk": pk}),
+            "crop_url": reverse("photos-appearance-crop", kwargs={"uuid": pk}),
             "file": str(rows[pk][1]),
             "file_name": rows[pk][2],
             "file_type": rows[pk][3],
@@ -1669,7 +1682,7 @@ def _review_cards(user):
                 "cover_url": guess["cover_url"]
                 if guess
                 else reverse(
-                    "photos-appearance-crop", kwargs={"pk": group.appearance_ids[0]}
+                    "photos-appearance-crop", kwargs={"uuid": group.appearance_ids[0]}
                 ),
                 "url": _url_with({"person": guess["uuid"]}) if guess else None,
                 "photo_count": guess["photo_count"] if guess else None,

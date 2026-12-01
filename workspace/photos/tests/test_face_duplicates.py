@@ -9,9 +9,7 @@ from workspace.photos.services.face_grouping import cluster_owner
 from workspace.photos.services.face_review import unassigned_groups
 
 from .images import CAROL, faces_png, upload
-from .test_face_api import CLUSTERS, FaceApiTestCase, library_photo
-
-FACES = "/api/v1/photos/faces"
+from .test_face_api import CLUSTERS, FACES, FaceApiTestCase, library_photo
 
 # SQLite binds 32766 parameters per statement at most; lowered to this, a
 # few dozen ids are as many as a library's.
@@ -29,19 +27,14 @@ class PhotoDuplicateTests(FaceApiTestCase):
         self.alice_in_pair = self.face("pair.png", self.alice)
         self.bob_in_pair = self.face("pair.png", self.bob)
 
-    def patch(self, url, data):
-        return self.client.patch(url, data, content_type="application/json")
-
-    def assign(self, faces, **extra):
-        return self.client.post(
+    def assign(self, faces):
+        return self.post(
             f"{FACES}/batch",
             {
                 "action": "assign",
-                "faces": [str(f.pk) for f in faces],
-                "person": str(self.ann.pk),
-                **extra,
+                "uuids": [str(f.pk) for f in faces],
+                "data": {"person": str(self.ann.pk)},
             },
-            content_type="application/json",
         )
 
     def assert_folded(self, face):
@@ -65,7 +58,7 @@ class PhotoDuplicateTests(FaceApiTestCase):
 
     def test_saying_who_a_face_is_folds_it_into_the_face_already_them(self):
         response = self.patch(
-            f"{FACES}/{self.bob_in_pair.pk}", {"to_person": str(self.ann.pk)}
+            f"{FACES}/{self.bob_in_pair.pk}", {"person": str(self.ann.pk)}
         )
 
         self.assertEqual(response.status_code, 200)
@@ -91,7 +84,7 @@ class PhotoDuplicateTests(FaceApiTestCase):
         )
 
         response = self.patch(
-            f"{FACES}/{self.bob_in_pair.pk}", {"to_person": str(self.ann.pk)}
+            f"{FACES}/{self.bob_in_pair.pk}", {"person": str(self.ann.pk)}
         )
 
         self.assertEqual(response.status_code, 200)
@@ -109,14 +102,14 @@ class PhotoDuplicateTests(FaceApiTestCase):
         reject_face(self.bob_in_pair)
 
         response = self.patch(
-            f"{FACES}/{self.bob_in_pair.pk}", {"to_person": str(self.ann.pk)}
+            f"{FACES}/{self.bob_in_pair.pk}", {"person": str(self.ann.pk)}
         )
 
         self.assertEqual(response.status_code, 200)
         self.assert_folded(self.bob_in_pair)
 
     def test_a_folded_face_no_longer_waits_for_a_person(self):
-        self.patch(f"{FACES}/{self.bob_in_pair.pk}", {"to_person": str(self.ann.pk)})
+        self.patch(f"{FACES}/{self.bob_in_pair.pk}", {"person": str(self.ann.pk)})
 
         waiting = {
             pk for group in unassigned_groups(self.user) for pk in group.face_ids
@@ -126,9 +119,10 @@ class PhotoDuplicateTests(FaceApiTestCase):
     def test_a_folded_face_can_still_be_named_someone_else(self):
         # Not Ann after all (her twin): the face leaves the fold for its own
         # person.
-        self.patch(f"{FACES}/{self.bob_in_pair.pk}", {"to_person": str(self.ann.pk)})
+        self.patch(f"{FACES}/{self.bob_in_pair.pk}", {"person": str(self.ann.pk)})
+        bea = create_person(owner=self.user, display_name="Bea")
 
-        response = self.patch(f"{FACES}/{self.bob_in_pair.pk}", {"new_person": "Bea"})
+        response = self.patch(f"{FACES}/{self.bob_in_pair.pk}", {"person": str(bea.pk)})
 
         self.assertEqual(response.status_code, 200)
         self.bob_in_pair.refresh_from_db()
@@ -138,7 +132,10 @@ class PhotoDuplicateTests(FaceApiTestCase):
     def test_a_batch_folds_the_face_instead_of_skipping_it(self):
         result = self.assign([self.bob_in_pair]).json()
 
-        self.assertEqual(result["done"], [str(self.bob_in_pair.pk)])
+        self.assertEqual(
+            [face["uuid"] for face in result["changed"]], [str(self.bob_in_pair.pk)]
+        )
+        self.assertEqual(result["changed"][0]["assignment"], "duplicate")
         self.assertEqual(result["skipped"], [])
         self.assert_folded(self.bob_in_pair)
         self.assert_still_ann()
@@ -148,7 +145,7 @@ class PhotoDuplicateTests(FaceApiTestCase):
 
         result = self.assign([self.alice_in_pair, self.bob_in_pair]).json()
 
-        self.assertEqual(len(result["done"]), 2)
+        self.assertEqual(len(result["changed"]), 2)
         self.assertEqual(
             Face.objects.filter(
                 file=self.photos["pair.png"], cluster__person=self.ann
@@ -163,10 +160,12 @@ class PhotoDuplicateTests(FaceApiTestCase):
         )
 
     def test_undo_brings_the_folded_face_back(self):
-        token = self.assign([self.bob_in_pair]).json()["undo"]
+        token = self.assign([self.bob_in_pair]).json()["undo_token"]
 
-        self.client.post(
-            f"{FACES}/undo", {"token": token}, content_type="application/json"
+        response = self.post(f"{FACES}/undo", {"token": token})
+
+        self.assertEqual(
+            [face["uuid"] for face in response.json()], [str(self.bob_in_pair.pk)]
         )
 
         self.bob_in_pair.refresh_from_db()
@@ -174,10 +173,8 @@ class PhotoDuplicateTests(FaceApiTestCase):
         self.assertEqual(self.bob_in_pair.assignment, Face.Assignment.AUTO)
 
     def test_merging_folds_the_second_face_of_the_photo(self):
-        response = self.client.post(
-            f"{CLUSTERS}/{self.alice.pk}/merge",
-            {"clusters": [str(self.bob.pk)]},
-            content_type="application/json",
+        response = self.post(
+            f"{CLUSTERS}/{self.alice.pk}/merge", {"clusters": [str(self.bob.pk)]}
         )
 
         self.assertEqual(response.status_code, 200)

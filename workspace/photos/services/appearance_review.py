@@ -289,7 +289,7 @@ def _plain(value):
 
 def undo(user, token):
     """Put the people of the batch *token* names back as they were; return
-    how many went back."""
+    the uuids of those that went back."""
     state = take_state(_UNDO_KIND, user, token)
     saved = {row["uuid"]: row for row in state}
     # A contact deleted since cannot be pointed at again.
@@ -303,7 +303,7 @@ def undo(user, token):
         str(pk)
         for pk in Person.objects.filter(pk__in=mentioned).values_list("pk", flat=True)
     }
-    restored = 0
+    restored = []
     with transaction.atomic():
         for row in Appearance.objects.filter(owner=user, pk__in=list(saved)):
             for name in _SAVED_FIELDS:
@@ -312,5 +312,5 @@ def undo(user, token):
                     value = None
                 setattr(row, name, value)
             row.save(update_fields=_fields(_SAVED_FIELDS))
-            restored += 1
+            restored.append(row.pk)
     return restored

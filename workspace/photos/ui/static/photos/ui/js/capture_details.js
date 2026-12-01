@@ -1,9 +1,9 @@
 // Correcting when and where photos were taken, for one photo or a whole
 // selection: the Edit date & location dialog (capture_details_dialog.html).
-// POST /api/v1/photos/capture-details does the work; each tile says whether
-// the viewer may correct it (data-can-edit-details).
+// The `edit` action of POST /api/v1/photos/media/batch does the work; each
+// tile says whether the viewer may correct it (data-can-edit-details).
 
-const PHOTOS_CAPTURE_API = '/api/v1/photos/capture-details';
+const PHOTOS_MEDIA_BATCH_API = '/api/v1/photos/media/batch';
 
 // What a field of the dialog starts from: nothing changes until asked.
 const PHOTOS_CAPTURE_KEEP = 'keep';
@@ -189,8 +189,21 @@ window.photosCaptureDetailsMixin = function photosCaptureDetailsMixin() {
       d.saving = true;
       let result;
       try {
-        result = await photosJson('POST', PHOTOS_CAPTURE_API, body);
-      } catch (_) {
+        const { uuids, ...data } = body;
+        result = await photosBatch(PHOTOS_MEDIA_BATCH_API, 'edit', uuids, data);
+      } catch (err) {
+        if (err.remaining) {
+          // The first thousands went through: a second try on the whole
+          // selection would shift them twice.
+          d.uuids = err.remaining;
+          window.AppAlert.error(interpolate(ngettext(
+            'Only some photos were updated: %(count)s is left, try again',
+            'Only some photos were updated: %(count)s are left, try again',
+            err.remaining.length,
+          ), { count: err.remaining.length }, true));
+          this._refresh(['photos-nav', 'photos-content']);
+          return;
+        }
         window.AppAlert.error(gettext('Failed to update the photos'));
         return;
       } finally {
@@ -206,14 +219,15 @@ window.photosCaptureDetailsMixin = function photosCaptureDetailsMixin() {
   };
 };
 
-// What the success toast says once the server answered `result` for `body`
-// on `total` photos.
+// What the success toast says once the server answered the photos `result`
+// for `body` on `total` photos. A shift leaves an undated photo undated.
 function photosCaptureReport(body, result, total) {
-  if (body.date_mode === 'shift' && result.dated < total) {
-    const skipped = total - result.dated;
+  const dated = result.filter((media) => media.taken_at !== null).length;
+  if (body.date_mode === 'shift' && dated < total) {
+    const skipped = total - dated;
     const moved = interpolate(ngettext(
-      'Moved %(count)s photo', 'Moved %(count)s photos', result.dated,
-    ), { count: result.dated }, true);
+      'Moved %(count)s photo', 'Moved %(count)s photos', dated,
+    ), { count: dated }, true);
     return interpolate(ngettext(
       '%(moved)s, %(count)s without a date left as is',
       '%(moved)s, %(count)s without a date left as is',

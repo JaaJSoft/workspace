@@ -268,11 +268,11 @@ def _album_urls(album, photo, download):
     args = [album.uuid, photo.uuid]
     return {
         "thumbnail": versioned_thumbnail_url(
-            reverse("photo-album-file-thumbnail", args=args), photo
+            reverse("photo-album-item-thumbnail", args=args), photo
         ),
         "viewer": reverse("photos_ui:album_viewer", args=args),
-        "content": reverse("photo-album-file-content", args=args),
-        "download": reverse("photo-album-file-download", args=args) if download else "",
+        "content": reverse("photo-album-item-content", args=args),
+        "download": reverse("photo-album-item-download", args=args) if download else "",
     }
 
 

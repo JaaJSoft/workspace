@@ -101,7 +101,7 @@
               @click="rejectFace(face)"
             >
               <i data-lucide="user-x" class="w-3.5 h-3.5"></i>
-              <span x-text="notPersonLabel(clusterOf(face)?.person_name)"></span>
+              <span x-text="notPersonLabel(clusterOf(face)?.person?.name)"></span>
             </button>
             <button
               type="button"

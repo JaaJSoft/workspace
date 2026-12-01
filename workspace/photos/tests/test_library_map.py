@@ -4,11 +4,15 @@ from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
-from workspace.files.models import File
+from workspace.files.models import File, FileFavorite, FileShare
+from workspace.files.services import tree
+from workspace.files.services.search_index import index_file
+from workspace.files.services.sharing import share_file
 from workspace.photos.models import HiddenFile, MediaItem
 from workspace.photos.queries import library_files
 from workspace.photos.services.library_map import (
@@ -41,6 +45,7 @@ UNCONFIGURED = override_settings(
     PHOTOS_MAP_TILE_ATTRIBUTION="",
 )
 PARIS = ZoneInfo("Europe/Paris")
+MAP_URL = "/api/v1/photos/media/map"
 
 
 class AreaTests(SimpleTestCase):
@@ -230,18 +235,57 @@ class LibraryMapApiTests(TestCase):
         cache.clear()
 
     def _uuids(self, **params):
-        response = self.client.get(reverse("photo-library-map"), params)
-        self.assertEqual(response.status_code, 200)
+        response = self.client.get(MAP_URL, params)
+        self.assertEqual(response.status_code, 200, response.content)
         return [point[0] for point in response.json()["points"]]
 
-    def test_404_without_a_tile_server(self):
-        response = self.client.get(reverse("photo-library-map"))
+    def test_unavailable_without_a_tile_server(self):
+        response = self.client.get(MAP_URL)
 
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.json(), {"detail": "The map is not available on this server."}
+        )
 
     @CONFIGURED
     def test_lists_the_located_photos_and_videos_of_the_library(self):
         self.assertEqual(self._uuids(), [str(self.photo.uuid), str(self.video.uuid)])
+
+    @CONFIGURED
+    def test_names_what_each_position_of_a_point_holds(self):
+        set_setting(self.user, "core", "timezone", "Europe/Paris")
+        File.objects.filter(pk=self.photo.pk).update(has_thumbnail=True)
+
+        response = self.client.get(MAP_URL)
+
+        data = response.json()
+        self.assertEqual(set(data), {"columns", "points"})
+        self.assertEqual(
+            data["columns"],
+            [
+                "uuid",
+                "latitude",
+                "longitude",
+                "month",
+                "is_video",
+                "sensitive_level",
+                "thumbnail_version",
+            ],
+        )
+        self.assertEqual(
+            data["points"],
+            [
+                [str(self.photo.uuid), 48.85, 2.29, 2024 * 12 + 6, 0, 0, ""],
+                [str(self.video.uuid), 45.0, 5.0, 2024 * 12 + 5, 1, 0, None],
+            ],
+        )
+
+    @CONFIGURED
+    def test_is_never_paged(self):
+        response = self.client.get(MAP_URL, {"limit": 1})
+
+        self.assertEqual(len(response.json()["points"]), 2)
+        self.assertNotIn("X-Has-More", response)
 
     @CONFIGURED
     def test_narrows_to_a_media_type(self):
@@ -253,6 +297,11 @@ class LibraryMapApiTests(TestCase):
         HiddenFile.objects.create(owner=self.user, file=self.photo)
 
         self.assertEqual(self._uuids(), [str(self.video.uuid)])
+        self.assertEqual(self._uuids(hidden="true"), [str(self.photo.uuid)])
+        self.assertEqual(
+            self._uuids(include_hidden="true"),
+            [str(self.photo.uuid), str(self.video.uuid)],
+        )
 
     @CONFIGURED
     def test_never_lists_another_users_photos(self):
@@ -261,22 +310,87 @@ class LibraryMapApiTests(TestCase):
         )
 
     @CONFIGURED
-    def test_404_on_a_group_the_user_is_not_in(self):
-        response = self.client.get(reverse("photo-library-map"), {"scope": "group:999"})
+    def test_takes_the_filters_of_the_list(self):
+        shared = make_photo(
+            self.other,
+            "shared.jpg",
+            datetime(2024, 7, 3, tzinfo=UTC),
+            latitude=41.9,
+            longitude=12.5,
+        )
+        share_file(
+            shared,
+            target_user=self.user,
+            permission=FileShare.Permission.READ_ONLY,
+            acting_user=self.other,
+        )
+        FileFavorite.objects.create(owner=self.user, file=self.video)
 
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self._uuids(scope="shared"), [str(shared.uuid)])
+        self.assertEqual(
+            self._uuids(scope="mine"), [str(self.photo.uuid), str(self.video.uuid)]
+        )
+        self.assertEqual(self._uuids(favorite="true"), [str(self.video.uuid)])
+        self.assertEqual(
+            self._uuids(taken_after="2024-07-01"),
+            [str(shared.uuid), str(self.photo.uuid)],
+        )
+        self.assertEqual(self._uuids(taken_before="2024-06-30"), [str(self.video.uuid)])
+        # The index is written by a task on commit, which a TestCase never reaches.
+        index_file(self.photo)
+        self.assertEqual(self._uuids(q="paris"), [str(self.photo.uuid)])
+        self.assertEqual(self._uuids(has_location="false"), [])
+
+    @CONFIGURED
+    def test_narrows_to_the_folder_of_a_group(self):
+        family = Group.objects.create(name="Family")
+        self.user.groups.add(family)
+        root = tree.create_folder(owner=self.user, name="Family", group=family)
+        picnic = make_photo(
+            self.user,
+            "picnic.jpg",
+            datetime(2024, 5, 5, tzinfo=UTC),
+            parent=root,
+            latitude=43.3,
+            longitude=5.4,
+        )
+
+        self.assertEqual(self._uuids(group=family.pk), [str(picnic.uuid)])
+        self.assertEqual(self._uuids(group_name="family"), [str(picnic.uuid)])
+
+    @CONFIGURED
+    def test_a_group_the_user_is_not_in_lists_like_an_unknown_one(self):
+        theirs = Group.objects.create(name="Theirs")
+        self.other.groups.add(theirs)
+        root = tree.create_folder(owner=self.other, name="Theirs", group=theirs)
+        make_photo(
+            self.other,
+            "theirs.jpg",
+            datetime(2024, 5, 5, tzinfo=UTC),
+            parent=root,
+            latitude=43.3,
+            longitude=5.4,
+        )
+
+        hidden = self.client.get(MAP_URL, {"group": theirs.pk})
+        absent = self.client.get(MAP_URL, {"group": 999999})
+
+        self.assertEqual(hidden.status_code, 200)
+        self.assertEqual(hidden.json()["points"], [])
+        self.assertEqual(hidden.content, absent.content)
 
     @CONFIGURED
     def test_400_on_an_unknown_media_type(self):
-        response = self.client.get(reverse("photo-library-map"), {"type": "audio"})
+        response = self.client.get(MAP_URL, {"type": "audio"})
 
         self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["type"])
 
     @CONFIGURED
     def test_refuses_an_anonymous_caller(self):
         self.client.logout()
 
-        response = self.client.get(reverse("photo-library-map"))
+        response = self.client.get(MAP_URL)
 
         self.assertIn(response.status_code, (401, 403))
 
@@ -352,8 +466,8 @@ class LibraryMapPageTests(TestCase):
         self.assertIsNone(config["view"])
         self.assertIsNone(config["period"])
         points = urlsplit(config["pointsUrl"])
-        self.assertEqual(points.path, reverse("photo-library-map"))
-        self.assertEqual(parse_qs(points.query), {"scope": ["mine"], "type": ["all"]})
+        self.assertEqual(points.path, MAP_URL)
+        self.assertEqual(parse_qs(points.query), {"scope": ["mine"]})
         self.assertEqual(
             urlsplit(config["photosUrl"]).path, reverse("photos_ui:map_photos")
         )

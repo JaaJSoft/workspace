@@ -19,7 +19,7 @@
       />
       <span
         class="text-sm font-medium"
-        x-text="mergeDialog.target?.person_name || '{{ this_person_label|escapejs }}'"
+        x-text="mergeDialog.target?.person?.name || '{{ this_person_label|escapejs }}'"
       >{{ this_person_label }}</span>
     </div>
 
@@ -72,8 +72,8 @@
           </span>
           <span
             class="max-w-full truncate text-xs font-medium"
-            x-show="cluster.person_name"
-            x-text="cluster.person_name"
+            x-show="cluster.person"
+            x-text="cluster.person?.name"
           ></span>
           <span
             class="text-xs text-base-content/60 tabular-nums"

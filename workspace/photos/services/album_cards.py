@@ -27,7 +27,7 @@ class AlbumCard:
             return ""
         return versioned_thumbnail_url(
             reverse(
-                "photo-album-file-thumbnail", args=[self.album.uuid, self.cover.uuid]
+                "photo-album-item-thumbnail", args=[self.album.uuid, self.cover.uuid]
             ),
             self.cover,
         )

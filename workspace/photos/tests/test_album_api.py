@@ -1,3 +1,5 @@
+"""/api/v1/photos/albums: the album resource and the actions it offers."""
+
 import uuid
 from datetime import UTC, datetime
 
@@ -5,10 +7,8 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.test import TestCase
-from django.utils import timezone
 
-from workspace.files.models import File, FileShare
-from workspace.files.services.sharing import share_file
+from workspace.files.models import File
 from workspace.photos.models import Album, AlbumItem
 from workspace.photos.services.album_sharing import share_album
 from workspace.photos.services.albums import create_album
@@ -19,6 +19,24 @@ User = get_user_model()
 
 API = "/api/v1/photos/albums"
 
+ALBUM_KEYS = {
+    "uuid",
+    "title",
+    "description",
+    "sort_mode",
+    "owner",
+    "group",
+    "role",
+    "allow_download",
+    "item_count",
+    "cover",
+    "cover_url",
+    "cover_sensitive_level",
+    "url",
+    "created_at",
+    "updated_at",
+}
+
 
 def _at(*args):
     return datetime(*args, tzinfo=UTC)
@@ -26,7 +44,9 @@ def _at(*args):
 
 class AlbumApiTestCase(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username="alice", password="p")
+        self.user = User.objects.create_user(
+            username="alice", password="p", first_name="Alice", last_name="Martin"
+        )
         self.bob = User.objects.create_user(username="bob", password="p")
         self.client.force_login(self.user)
         self.a = make_photo(self.user, "a.jpg", _at(2024, 7, 14))
@@ -55,28 +75,70 @@ class AlbumListCreateTests(AlbumApiTestCase):
         create_album(self.user, "Beach")
         create_album(self.bob, "Bob's")
 
-        data = self.client.get(API).json()
+        response = self.client.get(API)
 
+        data = response.json()
         self.assertEqual([a["title"] for a in data], ["Beach", "zoo"])
         zoo = data[1]
-        self.assertEqual(zoo["count"], 1)
-        self.assertEqual(zoo["cover"], str(self.a.uuid))
+        self.assertEqual(zoo["item_count"], 1)
+        self.assertEqual(zoo["cover"], {"uuid": str(self.a.uuid)})
         self.assertEqual(zoo["url"], f"/photos/albums/{zoo['uuid']}")
         self.assertEqual(zoo["sort_mode"], "capture_date")
 
-    def test_create_with_photos(self):
+    def test_the_list_is_not_paged(self):
+        for n in range(3):
+            create_album(self.user, f"Album {n}")
+
+        response = self.client.get(API, {"limit": 1})
+
+        self.assertEqual(len(response.json()), 3)
+        self.assertNotIn("X-Has-More", response)
+
+    def test_an_album_always_carries_the_same_keys(self):
+        create_album(self.user, "Empty")
+        full = create_album(self.user, "Full", description="Sea", files=[self.a])
+        File.objects.filter(pk=self.a.pk).update(has_thumbnail=True)
+
+        empty, filled = self.client.get(API).json()
+
+        self.assertEqual(set(empty), ALBUM_KEYS)
+        self.assertEqual(set(filled), ALBUM_KEYS)
+        self.assertEqual(
+            (empty["cover"], empty["cover_url"], empty["group"], empty["description"]),
+            (None, None, None, ""),
+        )
+        self.assertEqual(empty["item_count"], 0)
+        self.assertEqual(empty["cover_sensitive_level"], 0)
+        self.assertEqual(
+            filled["owner"],
+            {
+                "id": self.user.pk,
+                "username": "alice",
+                "first_name": "Alice",
+                "last_name": "Martin",
+                "avatar_url": f"/api/v1/users/{self.user.pk}/avatar",
+            },
+        )
+        self.assertEqual(filled["role"], "owner")
+        self.assertEqual(
+            filled["cover_url"], f"{API}/{full.uuid}/items/{self.a.uuid}/thumbnail"
+        )
+        self.assertTrue(filled["created_at"].endswith("Z"))
+        self.assertTrue(filled["updated_at"].endswith("Z"))
+
+    def test_create_answers_the_album_as_a_read_does(self):
         response = self.client.post(
             API,
-            {"title": "  Summer 2024 ", "files": [str(self.b.uuid), str(self.a.uuid)]},
+            {"title": "  Summer 2024 ", "description": "Sea"},
             content_type="application/json",
         )
 
         self.assertEqual(response.status_code, 201)
         album = Album.objects.get(uuid=response.json()["uuid"])
-        self.assertEqual(album.title, "Summer 2024")
+        self.assertEqual((album.title, album.description), ("Summer 2024", "Sea"))
         self.assertEqual(album.owner, self.user)
-        self.assertEqual(self._order(album), [self.b.pk, self.a.pk])
-        self.assertEqual(response.json()["count"], 2)
+        self.assertEqual(response.json(), self.client.get(f"{API}/{album.pk}").json())
+        self.assertEqual(response.json()["item_count"], 0)
 
     def test_create_with_the_download_setting(self):
         response = self.client.post(
@@ -89,31 +151,44 @@ class AlbumListCreateTests(AlbumApiTestCase):
         self.assertFalse(response.json()["allow_download"])
         self.assertFalse(Album.objects.get(uuid=response.json()["uuid"]).allow_download)
 
-    def test_create_refuses_a_photo_the_user_cannot_open(self):
-        bobs = make_photo(self.bob, "bob.jpg", _at(2024, 7, 14))
-
+    def test_create_sorted_by_hand(self):
         response = self.client.post(
             API,
-            {"title": "Mine", "files": [str(self.a.uuid), str(bobs.uuid)]},
+            {"title": "Mine", "sort_mode": "manual"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["sort_mode"], "manual")
+
+    def test_create_needs_a_title(self):
+        for body in ({"title": " "}, {}):
+            response = self.client.post(API, body, content_type="application/json")
+
+            self.assertEqual(response.status_code, 400, body)
+            self.assertIn("title", response.json())
+        self.assertFalse(Album.objects.exists())
+
+    def test_create_refuses_a_cover(self):
+        response = self.client.post(
+            API,
+            {"title": "X", "cover": str(self.a.uuid)},
             content_type="application/json",
         )
 
         self.assertEqual(response.status_code, 400)
+        self.assertIn("cover", response.json())
         self.assertFalse(Album.objects.exists())
 
-    def test_create_needs_a_title(self):
+    def test_create_takes_the_null_cover_a_read_album_carries(self):
+        # What a client sends back when it creates from an album it read.
         response = self.client.post(
-            API, {"title": " "}, content_type="application/json"
+            API, {"title": "X", "cover": None}, content_type="application/json"
         )
 
-        self.assertEqual(response.status_code, 400)
-
-    def test_create_refuses_a_malformed_file_list(self):
-        for files in ("nope", [], ["not-a-uuid"]):
-            response = self.client.post(
-                API, {"title": "X", "files": files}, content_type="application/json"
-            )
-            self.assertEqual(response.status_code, 400, files)
+        self.assertEqual(response.status_code, 201)
+        self.assertIsNone(response.json()["cover"])
+        self.assertIsNone(Album.objects.get().cover_id)
 
 
 class AlbumDetailTests(AlbumApiTestCase):
@@ -138,6 +213,27 @@ class AlbumDetailTests(AlbumApiTestCase):
         bobs.refresh_from_db()
         self.assertEqual(bobs.title, "Bob's")
 
+    def test_someone_elses_album_answers_like_an_unknown_one(self):
+        bobs = create_album(self.bob, "Bob's")
+
+        for method, body in (
+            ("get", None),
+            ("patch", {"title": "X"}),
+            ("delete", None),
+        ):
+            with self.subTest(method=method):
+                call = getattr(self.client, method)
+                kwargs = {"content_type": "application/json"} if body else {}
+                hidden = call(self._url(bobs), body, **kwargs)
+                absent = call(f"{API}/{uuid.uuid4()}", body, **kwargs)
+
+                self.assertEqual(
+                    (hidden.status_code, hidden.content),
+                    (absent.status_code, absent.content),
+                )
+                self.assertEqual(hidden.status_code, 404)
+                self.assertIn("detail", hidden.json())
+
     def test_a_group_album_opens_for_the_groups_members(self):
         family = Group.objects.create(name="Family")
         self.user.groups.add(family)
@@ -146,7 +242,8 @@ class AlbumDetailTests(AlbumApiTestCase):
         response = self.client.get(self._url(album))
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["group"], family.pk)
+        self.assertEqual(response.json()["group"], {"id": family.pk, "name": "Family"})
+        self.assertEqual(response.json()["role"], "owner")
 
     def test_rename_describe_and_sort(self):
         response = self._patch(
@@ -159,21 +256,55 @@ class AlbumDetailTests(AlbumApiTestCase):
             (self.album.title, self.album.description, self.album.sort_mode),
             ("Winter", "Snow", "manual"),
         )
+        self.assertEqual(response.json(), self.client.get(self._url()).json())
+
+    def test_an_update_leaves_the_other_fields_alone(self):
+        self.album.description = "Sea"
+        self.album.save(update_fields=["description"])
+
+        self._patch({"title": "Winter"})
+
+        self.album.refresh_from_db()
+        self.assertEqual((self.album.title, self.album.description), ("Winter", "Sea"))
+
+    def test_put_is_not_offered(self):
+        response = self.client.put(
+            self._url(), {"title": "Winter"}, content_type="application/json"
+        )
+
+        self.assertEqual(response.status_code, 405)
 
     def test_an_unknown_sort_mode_is_refused(self):
-        self.assertEqual(self._patch({"sort_mode": "random"}).status_code, 400)
+        response = self._patch({"sort_mode": "random"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("sort_mode", response.json())
 
     def test_cover_must_be_a_photo_of_the_album(self):
         response = self._patch({"cover": str(self.c.uuid)})
 
         self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json(), {"cover": ["The cover must be a photo of the album."]}
+        )
 
         response = self._patch({"cover": str(self.b.uuid)})
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["cover"], str(self.b.uuid))
+        self.assertEqual(response.json()["cover"], {"uuid": str(self.b.uuid)})
         self.album.refresh_from_db()
         self.assertEqual(self.album.cover, self.b)
+
+    def test_a_cover_out_of_sight_is_refused_like_one_the_album_does_not_hold(self):
+        File.objects.filter(pk=self.b.pk).update(deleted_at=_at(2024, 8, 1))
+
+        hidden = self._patch({"cover": str(self.b.uuid)})
+        absent = self._patch({"cover": str(uuid.uuid4())})
+
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
+        self.assertEqual(hidden.status_code, 400)
 
     def test_clearing_the_cover_falls_back(self):
         self.album.cover = self.a
@@ -183,194 +314,50 @@ class AlbumDetailTests(AlbumApiTestCase):
 
         self.assertIsNone(Album.objects.get(pk=self.album.pk).cover)
         # The fallback is the last added item.
-        self.assertEqual(response.json()["cover"], str(self.b.uuid))
+        self.assertEqual(response.json()["cover"], {"uuid": str(self.b.uuid)})
 
     def test_a_malformed_cover_is_refused(self):
-        self.assertEqual(self._patch({"cover": "nope"}).status_code, 400)
+        response = self._patch({"cover": "nope"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("cover", response.json())
+
+    def test_a_field_whose_action_the_caller_lacks_is_refused(self):
+        share_album(
+            self.album, role="contributor", acting_user=self.user, user=self.bob
+        )
+        self.client.force_login(self.bob)
+
+        for body in (
+            {"title": "Mine"},
+            {"description": "Mine"},
+            {"sort_mode": "manual"},
+            {"cover": str(self.a.uuid)},
+            {"allow_download": False},
+        ):
+            response = self._patch(body)
+
+            self.assertEqual(response.status_code, 403, body)
+            self.assertIn("detail", response.json())
+        self.album.refresh_from_db()
+        self.assertEqual(
+            (self.album.title, self.album.sort_mode, self.album.cover_id),
+            ("Summer", "capture_date", None),
+        )
 
     def test_delete_keeps_the_photos(self):
         response = self.client.delete(self._url())
 
         self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.content, b"")
         self.assertFalse(Album.objects.filter(pk=self.album.pk).exists())
         self.assertFalse(AlbumItem.objects.exists())
         self.a.refresh_from_db()
         self.assertIsNone(self.a.deleted_at)
 
 
-class AlbumItemsApiTests(AlbumApiTestCase):
-    def setUp(self):
-        super().setUp()
-        self.album = create_album(self.user, "Summer", files=[self.a])
-
-    def _post(self, path, data):
-        return self.client.post(
-            f"{API}/{self.album.uuid}{path}", data, content_type="application/json"
-        )
-
-    def test_add_appends_and_skips_what_is_there(self):
-        response = self._post(
-            "/items", {"files": [str(self.a.uuid), str(self.c.uuid), str(self.b.uuid)]}
-        )
-
-        self.assertEqual(response.json(), {"added": 2})
-        self.assertEqual(self._order(self.album), [self.a.pk, self.c.pk, self.b.pk])
-        self.assertEqual(
-            AlbumItem.objects.get(album=self.album, file=self.c).added_by, self.user
-        )
-
-    def test_a_photo_shared_with_the_user_can_be_added_and_stays_its_owners(self):
-        bobs = make_photo(self.bob, "bob.jpg", _at(2024, 7, 14))
-        share_file(
-            bobs,
-            target_user=self.user,
-            permission=FileShare.Permission.READ_ONLY,
-            acting_user=self.bob,
-        )
-
-        response = self._post("/items", {"files": [str(bobs.uuid)]})
-
-        self.assertEqual(response.json(), {"added": 1})
-        bobs.refresh_from_db()
-        self.assertEqual(bobs.owner, self.bob)
-
-    def test_add_refuses_what_the_user_cannot_open(self):
-        bobs = make_photo(self.bob, "bob.jpg", _at(2024, 7, 14))
-
-        response = self._post("/items", {"files": [str(self.b.uuid), str(bobs.uuid)]})
-
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(self._order(self.album), [self.a.pk])
-
-    def test_add_to_someone_elses_album_is_not_found(self):
-        bobs = create_album(self.bob, "Bob's")
-
-        response = self.client.post(
-            f"{API}/{bobs.uuid}/items",
-            {"files": [str(self.a.uuid)]},
-            content_type="application/json",
-        )
-
-        self.assertEqual(response.status_code, 404)
-        self.assertFalse(AlbumItem.objects.filter(album=bobs).exists())
-
-    def test_remove(self):
-        self._post("/items", {"files": [str(self.b.uuid)]})
-
-        response = self._post("/items/remove", {"files": [str(self.a.uuid)]})
-
-        self.assertEqual(response.json(), {"removed": 1})
-        self.assertEqual(self._order(self.album), [self.b.pk])
-
-    def test_reorder_needs_manual_order(self):
-        self._post("/items", {"files": [str(self.b.uuid), str(self.c.uuid)]})
-
-        response = self._post("/reorder", {"files": [str(self.c.uuid)]})
-
-        self.assertEqual(response.status_code, 403)
-
-    def test_reorder(self):
-        self._post("/items", {"files": [str(self.b.uuid), str(self.c.uuid)]})
-        self.album.sort_mode = Album.SortMode.MANUAL
-        self.album.save(update_fields=["sort_mode"])
-
-        response = self._post(
-            "/reorder", {"files": [str(self.c.uuid)], "before": str(self.a.uuid)}
-        )
-        self.assertEqual(response.status_code, 204)
-        self.assertEqual(self._order(self.album), [self.c.pk, self.a.pk, self.b.pk])
-
-        response = self._post(
-            "/reorder", {"files": [str(self.c.uuid)], "after": str(self.b.uuid)}
-        )
-        self.assertEqual(response.status_code, 204)
-        self.assertEqual(self._order(self.album), [self.a.pk, self.b.pk, self.c.pk])
-
-    def test_reorder_refuses_nonsense(self):
-        self._post("/items", {"files": [str(self.b.uuid)]})
-        self.album.sort_mode = Album.SortMode.MANUAL
-        self.album.save(update_fields=["sort_mode"])
-        a, b, c = (str(p.uuid) for p in (self.a, self.b, self.c))
-
-        for body in (
-            {"files": [a], "before": b, "after": b},
-            {"files": [a], "before": "nope"},
-            {"files": [a], "after": a},
-            {"files": [c]},
-        ):
-            self.assertEqual(self._post("/reorder", body).status_code, 400, body)
-        self.assertEqual(self._order(self.album), [self.a.pk, self.b.pk])
-
-
-class InvisibleItemsAnswerLikeAbsentOnesTests(AlbumApiTestCase):
-    """An item a member cannot see gets the answer a uuid that names nothing
-    gets, so an album never confirms what it holds out of sight."""
-
-    def setUp(self):
-        super().setUp()
-        self.album = create_album(
-            self.user,
-            "Summer",
-            sort_mode=Album.SortMode.MANUAL,
-            files=[self.a, self.b, self.c],
-        )
-        File.objects.filter(pk=self.c.pk).update(deleted_at=timezone.now())
-        self.client.force_login(self.bob)
-
-    def _as(self, role):
-        share_album(self.album, role=role, acting_user=self.user, user=self.bob)
-
-    def _post(self, path, data):
-        return self.client.post(
-            f"{API}/{self.album.uuid}{path}", data, content_type="application/json"
-        )
-
-    def _answers(self, path, body_for):
-        hidden = self._post(path, body_for(str(self.c.uuid)))
-        absent = self._post(path, body_for(str(uuid.uuid4())))
-        return (hidden.status_code, hidden.content), (
-            absent.status_code,
-            absent.content,
-        )
-
-    def test_a_manager_removing_an_item_out_of_sight(self):
-        self._as("manager")
-
-        hidden, absent = self._answers("/items/remove", lambda f: {"files": [f]})
-
-        self.assertEqual(hidden, absent)
-        self.assertTrue(
-            AlbumItem.objects.filter(album=self.album, file=self.c).exists()
-        )
-
-    def test_a_contributor_removing_an_item_out_of_sight(self):
-        self._as("contributor")
-
-        hidden, absent = self._answers("/items/remove", lambda f: {"files": [f]})
-
-        self.assertEqual(hidden, absent)
-
-    def test_moving_an_item_out_of_sight(self):
-        self._as("manager")
-
-        hidden, absent = self._answers("/reorder", lambda f: {"files": [f]})
-
-        self.assertEqual(hidden, absent)
-        self.assertEqual(self._order(self.album), [self.a.pk, self.b.pk, self.c.pk])
-
-    def test_moving_next_to_an_item_out_of_sight(self):
-        self._as("manager")
-
-        hidden, absent = self._answers(
-            "/reorder", lambda f: {"files": [str(self.a.uuid)], "after": f}
-        )
-
-        self.assertEqual(hidden, absent)
-        self.assertEqual(self._order(self.album), [self.a.pk, self.b.pk, self.c.pk])
-
-
 class AlbumActionsApiTests(AlbumApiTestCase):
-    URL = f"{API}/actions"
+    URL = f"{API}/available-actions"
 
     def _actions(self, uuids):
         return self.client.post(
@@ -382,8 +369,10 @@ class AlbumActionsApiTests(AlbumApiTestCase):
         bobs = create_album(self.bob, "Bob's")
         nothing = "00000000-0000-4000-8000-000000000000"
 
-        data = self._actions([str(mine.uuid), str(bobs.uuid), nothing]).json()
+        response = self._actions([str(mine.uuid), str(bobs.uuid), nothing])
 
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
         self.assertEqual(data[str(bobs.uuid)], [])
         self.assertEqual(data[nothing], [])
         self.assertEqual(
@@ -421,16 +410,16 @@ class AlbumActionsApiTests(AlbumApiTestCase):
         self.assertIn("reorder", actions)
         self.assertEqual(actions["change_sort"]["label"], "Sort by capture date")
 
-    def test_keys_are_spelled_as_sent(self):
-        album = create_album(self.user, "Mine")
-        upper = str(album.uuid).upper()
-
-        data = self._actions([upper]).json()
-
-        self.assertEqual(list(data), [upper])
-        self.assertTrue(data[upper])
-
     def test_malformed_batches(self):
-        for body in ({}, {"uuids": []}, {"uuids": ["nope"]}, {"uuids": ["x"] * 201}):
+        twice = str(uuid.uuid4())
+        for body in (
+            {},
+            {"uuids": []},
+            {"uuids": ["nope"]},
+            {"uuids": [twice, twice]},
+            {"uuids": [str(uuid.uuid4()) for _ in range(1001)]},
+        ):
             response = self.client.post(self.URL, body, content_type="application/json")
-            self.assertEqual(response.status_code, 400, body)
+
+            self.assertEqual(response.status_code, 400, str(body)[:60])
+            self.assertIn("uuids", response.json())

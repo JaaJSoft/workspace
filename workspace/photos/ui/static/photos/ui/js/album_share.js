@@ -26,8 +26,26 @@ function albumShareKey(type, id) {
 function albumShareTarget(type, id) {
   if (type === 'group') return { group: Number(id) };
   if (type === 'project') return { project: id };
-  return { shared_with: Number(id) };
+  return { user: Number(id) };
 }
+
+// A share of the API as the modal lists a member: the user, the group or
+// the project it names, with its role and the uuid it is changed through.
+function albumShareEntry(share) {
+  let target;
+  if (share.user) target = { type: 'user', ...share.user };
+  else if (share.group) target = { type: 'group', ...share.group };
+  else target = { type: 'project', id: share.project.uuid, name: share.project.name };
+  return { ...target, role: share.role, shareUuid: share.uuid };
+}
+
+// A link of the API with the address to hand out: the API gives its path.
+function albumLinkRow(link) {
+  return { ...link, url: new URL(link.url, window.location.origin).href };
+}
+
+const ALBUM_SHARES_API = '/api/v1/photos/albums/shares';
+const ALBUM_LINKS_API = '/api/v1/photos/albums/links';
 
 // The link form comes from publicLinkFormMixin() (files/ui/js/share_modal.js).
 window.albumShareModal = function albumShareModal() {
@@ -90,12 +108,19 @@ window.albumShareModal = function albumShareModal() {
     async loadMembers() {
       this.loading = true;
       try {
-        const response = await fetch(this._api('/shares'));
-        if (!response.ok) throw new Error(String(response.status));
-        const data = await response.json();
-        this.owner = data.owner;
-        this.shares = data.shares;
-        this.savedAllowDownload = data.allow_download;
+        // Who holds the album and whether viewers may download are the
+        // album's own; who it is shared with is a list of its own.
+        const [albumResponse, sharesResponse] = await Promise.all([
+          fetch(this._api()),
+          fetch(this._api('/shares')),
+        ]);
+        if (!albumResponse.ok || !sharesResponse.ok) throw new Error('load');
+        const album = await albumResponse.json();
+        this.owner = album.group
+          ? { type: 'group', ...album.group }
+          : { type: 'user', ...album.owner };
+        this.shares = (await sharesResponse.json()).map(albumShareEntry);
+        this.savedAllowDownload = album.allow_download;
       } catch (_) {
         this.shares = [];
       }
@@ -226,7 +251,7 @@ window.albumShareModal = function albumShareModal() {
       const send = (method, url, body) => fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-        body: JSON.stringify(body),
+        body: body === undefined ? undefined : JSON.stringify(body),
       }).then((response) => response.ok, () => false);
       const requests = [];
       for (const target of this.pendingAdds) {
@@ -234,15 +259,14 @@ window.albumShareModal = function albumShareModal() {
           ...albumShareTarget(target.type, target.id), role: target.role,
         }));
       }
+      const saved = new Map(
+        this.shares.map((share) => [albumShareKey(share.type, share.id), share.shareUuid]),
+      );
       for (const [key, role] of this.pendingRoles) {
-        const sep = key.indexOf(':');
-        requests.push(() => send('POST', this._api('/shares'), {
-          ...albumShareTarget(key.slice(0, sep), key.slice(sep + 1)), role,
-        }));
+        requests.push(() => send('PATCH', `${ALBUM_SHARES_API}/${saved.get(key)}`, { role }));
       }
       for (const key of this.pendingRemovals) {
-        const sep = key.indexOf(':');
-        requests.push(() => send('DELETE', this._api('/shares'), albumShareTarget(key.slice(0, sep), key.slice(sep + 1))));
+        requests.push(() => send('DELETE', `${ALBUM_SHARES_API}/${saved.get(key)}`));
       }
       if (this.pendingAllowDownload !== null) {
         requests.push(() => send('PATCH', this._api(), { allow_download: this.pendingAllowDownload }));
@@ -278,7 +302,7 @@ window.albumShareModal = function albumShareModal() {
       this.linksLoading = true;
       try {
         const response = await fetch(this._api('/links'));
-        this.links = response.ok ? await response.json() : [];
+        this.links = response.ok ? (await response.json()).map(albumLinkRow) : [];
       } catch (_) {
         this.links = [];
       }
@@ -302,7 +326,7 @@ window.albumShareModal = function albumShareModal() {
           body: JSON.stringify(body),
         });
         if (!response.ok) throw new Error(String(response.status));
-        const link = await response.json();
+        const link = albumLinkRow(await response.json());
         this.links = [link, ...this.links];
         this.closeLinkForm();
         this.copyLinkUrl(link.url);
@@ -314,7 +338,7 @@ window.albumShareModal = function albumShareModal() {
 
     async revokeLink(linkUuid) {
       try {
-        const response = await fetch(this._api(`/links/${linkUuid}`), {
+        const response = await fetch(`${ALBUM_LINKS_API}/${linkUuid}`, {
           method: 'DELETE',
           headers: { 'X-CSRFToken': getCSRFToken() },
         });

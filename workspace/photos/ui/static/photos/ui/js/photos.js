@@ -96,6 +96,31 @@ function photosJson(method, url, body) {
   });
 }
 
+// What a batch endpoint takes at once.
+const PHOTOS_BATCH_SIZE = 1000;
+
+// One batch action on any number of rows, a thousand at a time. Answers the
+// rows the server answered, or nothing for an action that answers none. A
+// refusal past the first thousand leaves the earlier ones applied: the error
+// then carries what is left to do as `remaining`, for a caller whose action
+// must not be sent twice for the same row.
+async function photosBatch(url, action, uuids, data) {
+  const answered = [];
+  for (let start = 0; start < uuids.length; start += PHOTOS_BATCH_SIZE) {
+    const body = { action, uuids: uuids.slice(start, start + PHOTOS_BATCH_SIZE) };
+    if (data !== undefined) body.data = data;
+    let rows;
+    try {
+      rows = await photosJson('POST', url, body);
+    } catch (err) {
+      if (start > 0) err.remaining = uuids.slice(start);
+      throw err;
+    }
+    if (rows) answered.push(...rows);
+  }
+  return answered;
+}
+
 // The album the page shows, as the server rendered it, or null on the
 // timeline. Read from the DOM each time: a navigation swaps it.
 function photosCurrentAlbum() {
@@ -1158,7 +1183,7 @@ window.photosApp = function photosApp() {
         const response = await fetch(`${ALBUMS_API}/${this.albumUuid}/download`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-          body: JSON.stringify({ files }),
+          body: JSON.stringify({ uuids: files }),
         });
         if (!response.ok) throw new Error(String(response.status));
         await photosSaveBlob(response, 'photos.zip');
@@ -1274,7 +1299,7 @@ window.photosApp = function photosApp() {
     },
 
     _fetchAlbumActions(uuid) {
-      return photosJson('POST', `${ALBUMS_API}/actions`, { uuids: [uuid] })
+      return photosJson('POST', `${ALBUMS_API}/available-actions`, { uuids: [uuid] })
         .then((data) => (data && data[uuid]) || []);
     },
 
@@ -1333,7 +1358,7 @@ window.photosApp = function photosApp() {
         const albums = await photosJson('GET', ALBUMS_API);
         let allowed = [];
         if (albums.length) {
-          const actions = await photosJson('POST', `${ALBUMS_API}/actions`, {
+          const actions = await photosJson('POST', `${ALBUMS_API}/available-actions`, {
             uuids: albums.map((a) => a.uuid),
           });
           allowed = albums.filter((a) => (actions[a.uuid] || []).some((x) => x.id === 'add_items'));
@@ -1356,10 +1381,11 @@ window.photosApp = function photosApp() {
       const files = this.picker.files;
       this.picker.busy = true;
       try {
-        const result = await photosJson('POST', `${ALBUMS_API}/${album.uuid}/items`, { files });
+        // The answer is the items added: a photo already in the album is not one.
+        const items = await photosBatch(`${ALBUMS_API}/${album.uuid}/items/batch`, 'add', files);
         this._closePicker();
         this.clearSelection();
-        const added = result ? result.added : 0;
+        const added = items.length;
         window.AppAlert.success(
           added
             ? interpolate(ngettext(
@@ -1381,11 +1407,12 @@ window.photosApp = function photosApp() {
       const title = await this._askAlbumTitle();
       if (!title) return;
       try {
-        const album = await photosJson('POST', ALBUMS_API, { title, files });
+        const album = await photosJson('POST', ALBUMS_API, { title });
+        const count = (await photosBatch(`${ALBUMS_API}/${album.uuid}/items/batch`, 'add', files)).length;
         this.clearSelection();
         window.AppAlert.success(interpolate(ngettext(
-          'Created "%(album)s" with %(count)s photo', 'Created "%(album)s" with %(count)s photos', album.count,
-        ), { album: album.title, count: album.count }, true), { duration: 3000 });
+          'Created "%(album)s" with %(count)s photo', 'Created "%(album)s" with %(count)s photos', count,
+        ), { album: album.title, count }, true), { duration: 3000 });
         this._refresh(['photos-nav']);
       } catch (_) {
         window.AppAlert.error(gettext('Failed to create the album'));
@@ -1398,7 +1425,7 @@ window.photosApp = function photosApp() {
       if (!uuids.every((u) => this._removable(u))) return;
       const files = uuids.slice();
       try {
-        await photosJson('POST', `${ALBUMS_API}/${uuid}/items/remove`, { files });
+        await photosBatch(`${ALBUMS_API}/${uuid}/items/batch`, 'remove', files);
       } catch (_) {
         window.AppAlert.error(gettext('Failed to remove from the album'));
         return;
@@ -1585,8 +1612,8 @@ window.photosApp = function photosApp() {
       const side = this._dropSide(event, tile);
       this.endTileDrag();
       try {
-        await photosJson('POST', `${ALBUMS_API}/${this.albumUuid}/reorder`, {
-          files: drag.uuids,
+        await photosJson('POST', `${ALBUMS_API}/${this.albumUuid}/items/move`, {
+          uuids: drag.uuids,
           [side]: target,
         });
       } catch (_) {

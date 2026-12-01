@@ -1,10 +1,10 @@
 """Correcting a selection of faces at once, and undoing it."""
 
+import uuid
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 
-from workspace.people.models import Person
 from workspace.people.services.persons import create_person
 from workspace.photos.actions import FaceActionRegistry
 from workspace.photos.models import Face, FaceCluster
@@ -13,25 +13,36 @@ from workspace.photos.services.face_grouping import cluster_owner
 
 from .faces import opt_in
 from .images import ALICE, BOB, CAROL
-from .test_face_api import FaceApiTestCase, library_photo
+from .test_face_api import CLUSTER_KEYS, FACE_KEYS, FaceApiTestCase, library_photo
 
 User = get_user_model()
 
 BATCH = "/api/v1/photos/faces/batch"
 UNDO = "/api/v1/photos/faces/undo"
-ACTIONS = "/api/v1/photos/faces/actions"
+ACTIONS = "/api/v1/photos/faces/available-actions"
+
+RESULT_KEYS = {"changed", "skipped", "undo_token", "cluster"}
 
 
 class FaceBatchTestCase(FaceApiTestCase):
-    def batch(self, action, faces, **target):
-        return self.client.post(
-            BATCH,
-            {"action": action, "faces": [str(f.pk) for f in faces], **target},
-            content_type="application/json",
-        )
+    def batch(self, action, faces, **data):
+        body = {"action": action, "uuids": [str(f.pk) for f in faces]}
+        if data:
+            body["data"] = data
+        return self.post(BATCH, body)
+
+    def changed(self, response):
+        self.assertEqual(response.status_code, 200, response.content)
+        return [face["uuid"] for face in response.json()["changed"]]
 
     def undo(self, token):
-        return self.client.post(UNDO, {"token": token}, content_type="application/json")
+        return self.post(UNDO, {"token": token})
+
+    def someone_elses_face(self):
+        other = User.objects.create_user(username="eve", password="p")
+        opt_in(other)
+        photo = library_photo(other, "eve.png", (ALICE, (40, 40, 90)))
+        return Face.objects.get(file=photo)
 
 
 class HideTests(FaceBatchTestCase):
@@ -41,7 +52,7 @@ class HideTests(FaceBatchTestCase):
         response = self.batch("hide", [face])
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["done"], [str(face.pk)])
+        self.assertEqual(self.changed(response), [str(face.pk)])
         face.refresh_from_db()
         self.assertIsNone(face.cluster_id)
         self.assertEqual(face.assignment, Face.Assignment.HIDDEN)
@@ -50,13 +61,26 @@ class HideTests(FaceBatchTestCase):
         face.refresh_from_db()
         self.assertIsNone(face.cluster_id)
 
+    def test_the_answer_reads_the_faces_as_they_are_now(self):
+        face = self.face("alice-2.png")
+
+        result = self.batch("hide", [face]).json()
+
+        self.assertEqual(set(result), RESULT_KEYS)
+        (changed,) = result["changed"]
+        self.assertEqual(set(changed), FACE_KEYS)
+        self.assertEqual((changed["cluster"], changed["assignment"]), (None, "hidden"))
+        self.assertEqual(result["skipped"], [])
+        self.assertIsInstance(result["undo_token"], str)
+        self.assertIsNone(result["cluster"])
+
     def test_unhiding_hands_the_face_back_to_grouping(self):
         face = self.face("alice-2.png")
         self.batch("hide", [face])
 
         response = self.batch("unhide", [face])
 
-        self.assertEqual(response.json()["done"], [str(face.pk)])
+        self.assertEqual(self.changed(response), [str(face.pk)])
         face.refresh_from_db()
         self.assertEqual(face.assignment, Face.Assignment.AUTO)
         # Never straight back into the cluster the user took it out of.
@@ -67,12 +91,15 @@ class HideTests(FaceBatchTestCase):
 
         response = self.batch("unhide", [face])
 
-        self.assertEqual(response.json()["done"], [])
         self.assertEqual(
-            response.json()["skipped"],
-            [{"face": str(face.pk), "reason": "unavailable"}],
+            response.json(),
+            {
+                "changed": [],
+                "skipped": [{"uuid": str(face.pk), "reason": "unavailable"}],
+                "undo_token": None,
+                "cluster": None,
+            },
         )
-        self.assertIsNone(response.json()["undo"])
 
 
 class CorrectionsOfAStaleFaceTests(FaceBatchTestCase):
@@ -128,11 +155,12 @@ class CorrectionsOfAStaleFaceTests(FaceBatchTestCase):
         ):
             response = self.batch("reject", [face])
 
-        self.assertEqual(response.json()["done"], [])
+        self.assertEqual(response.json()["changed"], [])
         self.assertEqual(
             response.json()["skipped"],
-            [{"face": str(face.pk), "reason": "unavailable"}],
+            [{"uuid": str(face.pk), "reason": "unavailable"}],
         )
+        self.assertIsNone(response.json()["undo_token"])
         face.refresh_from_db()
         self.assertEqual(face.cluster_id, self.bob.pk)
 
@@ -145,36 +173,15 @@ class CorrectionsOfAStaleFaceTests(FaceBatchTestCase):
             return reject(seen, **kwargs)
 
         with patch.object(face_corrections, "reject_face", moved_then_rejected):
-            response = self.client.patch(
-                f"/api/v1/photos/faces/{face.pk}",
-                {"cluster": None},
-                content_type="application/json",
-            )
+            response = self.post(f"/api/v1/photos/faces/{face.pk}/reject")
 
         self.assertEqual(
             (response.status_code, response.json()),
-            (400, {"cluster": "The face has left that group since."}),
+            (409, {"detail": "The face has left that group since."}),
         )
         face.refresh_from_db()
         self.assertEqual(
             (face.cluster_id, face.assignment), (self.bob.pk, Face.Assignment.AUTO)
-        )
-
-    def test_rejecting_a_face_in_no_cluster_is_refused(self):
-        face = self.face("alice-2.png")
-        Face.objects.filter(pk=face.pk).update(
-            cluster=None, assignment=Face.Assignment.REJECTED
-        )
-
-        response = self.client.patch(
-            f"/api/v1/photos/faces/{face.pk}",
-            {"cluster": None},
-            content_type="application/json",
-        )
-
-        self.assertEqual(
-            (response.status_code, response.json()),
-            (400, {"cluster": "The face is in no group."}),
         )
 
     def test_a_cover_that_left_the_cluster_meanwhile_is_refused(self):
@@ -201,7 +208,11 @@ class AssignTests(FaceBatchTestCase):
 
         response = self.batch("assign", faces, cluster=str(self.alice.pk))
 
-        self.assertEqual(len(response.json()["done"]), 2)
+        self.assertEqual(self.changed(response), [str(f.pk) for f in faces])
+        for changed in response.json()["changed"]:
+            self.assertEqual(changed["cluster"], {"uuid": str(self.alice.pk)})
+            self.assertEqual(changed["assignment"], "confirmed")
+        self.assertIsNone(response.json()["cluster"])
         for face in faces:
             face.refresh_from_db()
             self.assertEqual(face.cluster_id, self.alice.pk)
@@ -215,7 +226,7 @@ class AssignTests(FaceBatchTestCase):
         )
 
         self.assertCountEqual(
-            response.json()["done"], [str(bob_in_pair.pk), str(self.carol.pk)]
+            self.changed(response), [str(bob_in_pair.pk), str(self.carol.pk)]
         )
         self.assertEqual(response.json()["skipped"], [])
         bob_in_pair.refresh_from_db()
@@ -233,44 +244,25 @@ class AssignTests(FaceBatchTestCase):
 
         self.assertEqual(
             response.json()["skipped"],
-            [{"face": str(bob_in_pair.pk), "reason": "already_in_photo"}],
+            [{"uuid": str(bob_in_pair.pk), "reason": "already_in_photo"}],
         )
         bob_in_pair.refresh_from_db()
         self.assertEqual(bob_in_pair.cluster_id, self.bob.pk)
 
-    def test_faces_of_a_new_contact_share_one_new_cluster(self):
+    def test_faces_of_a_contact_with_no_cluster_yet_share_one_new_cluster(self):
         # Two identities the embeddings tell apart: without the shared new
         # cluster, each would start one of its own.
+        dana = create_person(owner=self.user, display_name="Dana")
         faces = [self.face("bob.png"), self.carol]
 
-        response = self.batch("assign", faces, new_person="Dana")
+        response = self.batch("assign", faces, person=str(dana.pk))
 
-        dana = Person.objects.get(display_name="Dana", owner=self.user)
         clusters = FaceCluster.objects.filter(person=dana)
         self.assertEqual(clusters.count(), 1)
         self.assertEqual(clusters.get().face_count, 2)
-        self.assertEqual(len(response.json()["done"]), 2)
-
-    def test_a_new_contact_gets_a_face_of_the_selection_as_photo(self):
-        self.batch("assign", [self.face("bob.png")], new_person="Dana")
-
-        self.assertTrue(Person.objects.get(display_name="Dana").has_avatar)
-
-    @patch(
-        "workspace.photos.services.face_people.save_avatar",
-        side_effect=OSError("broken crop"),
-    )
-    def test_a_failing_photo_still_assigns_the_faces(self, _save):
-        face = self.face("bob.png")
-
-        with self.assertLogs("workspace.photos.services.face_people", "ERROR"):
-            response = self.batch("assign", [face], new_person="Dana")
-
-        self.assertEqual(response.json()["done"], [str(face.pk)])
-        dana = Person.objects.get(display_name="Dana")
-        self.assertFalse(dana.has_avatar)
-        face.refresh_from_db()
-        self.assertEqual(face.cluster.person, dana)
+        self.assertEqual(len(self.changed(response)), 2)
+        for changed in response.json()["changed"]:
+            self.assertEqual(changed["person"], {"uuid": str(dana.pk), "name": "Dana"})
 
     def test_faces_join_the_closest_cluster_of_a_contact(self):
         contact = create_person(owner=self.user, display_name="Alice")
@@ -285,46 +277,118 @@ class AssignTests(FaceBatchTestCase):
         self.assertEqual(face.cluster_id, self.alice.pk)
         self.assertEqual(face.assignment, Face.Assignment.CONFIRMED)
 
-    def test_someone_new_and_unnamed_gets_one_cluster(self):
-        faces = [self.face("bob.png"), self.carol]
-
-        response = self.batch("assign", faces, new_cluster=True)
-
-        cluster = FaceCluster.objects.get(pk=response.json()["cluster"])
-        self.assertIsNone(cluster.person)
-        self.assertEqual(cluster.face_count, 2)
-
     def test_assign_takes_exactly_one_target(self):
-        response = self.batch(
-            "assign", [self.carol], cluster=str(self.alice.pk), new_cluster=True
-        )
+        contact = create_person(owner=self.user, display_name="Alice")
+        cluster = str(self.alice.pk)
 
-        self.assertEqual(response.status_code, 400)
+        for data in ({"cluster": cluster, "person": str(contact.pk)}, None):
+            body = {"action": "assign", "uuids": [str(self.carol.pk)]}
+            if data is not None:
+                body["data"] = data
+            response = self.post(BATCH, body)
 
-    def test_someone_elses_cluster_is_refused(self):
+            self.assertEqual(response.status_code, 400, data)
+            self.assertEqual(list(response.json()), ["data"])
+        self.carol.refresh_from_db()
+        self.assertNotEqual(self.carol.cluster_id, self.alice.pk)
+
+    def test_someone_elses_cluster_answers_like_an_unknown_one(self):
         other = User.objects.create_user(username="eve", password="p")
         opt_in(other)
         theirs = FaceCluster.objects.create(owner=other)
+        nothing = uuid.uuid4()
 
-        response = self.batch("assign", [self.carol], cluster=str(theirs.pk))
+        hidden = self.batch("assign", [self.carol], cluster=str(theirs.pk))
+        absent = self.batch("assign", [self.carol], cluster=str(nothing))
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(hidden.status_code, 400)
+        self.assertEqual(
+            hidden.content.decode().replace(str(theirs.pk), "X"),
+            absent.content.decode().replace(str(nothing), "X"),
+        )
+        # Under the object that held it, where a malformed one is refused too.
+        self.assertEqual(list(absent.json()), ["data"])
+        self.assertEqual(list(absent.json()["data"]), ["cluster"])
+        self.assertEqual(theirs.faces.count(), 0)
+
+    def test_someone_elses_contact_answers_like_an_unknown_one(self):
+        other = User.objects.create_user(username="eve", password="p")
+        theirs = create_person(owner=other, display_name="Mallory")
+        nothing = uuid.uuid4()
+
+        hidden = self.batch("assign", [self.carol], person=str(theirs.pk))
+        absent = self.batch("assign", [self.carol], person=str(nothing))
+
+        self.assertEqual(hidden.status_code, 400)
+        self.assertEqual(
+            hidden.content.decode().replace(str(theirs.pk), "X"),
+            absent.content.decode().replace(str(nothing), "X"),
+        )
+        self.assertEqual(list(absent.json()["data"]), ["person"])
+        self.assertFalse(FaceCluster.objects.filter(person=theirs).exists())
+
+
+class SplitTests(FaceBatchTestCase):
+    def setUp(self):
+        super().setUp()
+        self.carol = Face.objects.get(
+            file=library_photo(self.user, "carol.png", (CAROL, (40, 40, 90)))
+        )
+
+    def test_someone_new_and_unnamed_gets_one_cluster(self):
+        faces = [self.face("bob.png"), self.carol]
+
+        response = self.batch("split", faces)
+
+        result = response.json()
+        self.assertEqual(self.changed(response), [str(f.pk) for f in faces])
+        self.assertEqual(set(result["cluster"]), CLUSTER_KEYS)
+        cluster = FaceCluster.objects.get(pk=result["cluster"]["uuid"])
+        self.assertIsNone(cluster.person)
+        self.assertEqual(cluster.face_count, 2)
+        self.assertEqual(
+            (result["cluster"]["person"], result["cluster"]["face_count"]), (None, 2)
+        )
+        self.assertEqual(result["cluster"]["photo_count"], 2)
+        for changed in result["changed"]:
+            self.assertEqual(changed["cluster"], {"uuid": str(cluster.pk)})
+
+    def test_a_cluster_started_by_the_batch_goes_away_on_undo(self):
+        face = self.face("bob.png")
+        result = self.batch("split", [face]).json()
+
+        self.undo(result["undo_token"])
+
+        self.assertFalse(
+            FaceCluster.objects.filter(pk=result["cluster"]["uuid"]).exists()
+        )
+        face.refresh_from_db()
+        self.assertEqual(face.cluster_id, self.bob.pk)
 
 
 class BatchScopeTests(FaceBatchTestCase):
-    def test_someone_elses_face_is_skipped_as_missing(self):
-        other = User.objects.create_user(username="eve", password="p")
-        opt_in(other)
-        photo = library_photo(other, "eve.png", (ALICE, (40, 40, 90)))
-        theirs = Face.objects.get(file=photo)
+    def test_someone_elses_face_refuses_the_batch_like_an_unknown_one(self):
+        theirs = self.someone_elses_face()
+        mine = self.face("alice-2.png")
+        nothing = uuid.uuid4()
 
-        response = self.batch("hide", [theirs])
-
-        self.assertEqual(
-            response.json()["skipped"], [{"face": str(theirs.pk), "reason": "missing"}]
+        hidden = self.batch("hide", [mine, theirs])
+        absent = self.post(
+            BATCH, {"action": "hide", "uuids": [str(mine.pk), str(nothing)]}
         )
-        theirs.refresh_from_db()
-        self.assertEqual(theirs.assignment, Face.Assignment.AUTO)
+
+        self.assertEqual(hidden.status_code, 400)
+        self.assertEqual(
+            hidden.json(),
+            {"uuids": [f'Invalid pk "{theirs.pk}" - object does not exist.']},
+        )
+        self.assertEqual(
+            hidden.content.decode().replace(str(theirs.pk), "X"),
+            absent.content.decode().replace(str(nothing), "X"),
+        )
+        for face in (mine, theirs):
+            face.refresh_from_db()
+            self.assertEqual(face.assignment, Face.Assignment.AUTO)
 
     def test_confirming_a_face_in_no_cluster_is_unavailable(self):
         face = self.face("alice-2.png")
@@ -334,15 +398,53 @@ class BatchScopeTests(FaceBatchTestCase):
 
         self.assertEqual(response.json()["skipped"][0]["reason"], "unavailable")
 
+    def test_one_face_skipped_does_not_cost_the_others_the_correction(self):
+        grouped = self.face("alice-1.png")
+        loose = self.face("alice-2.png")
+        self.batch("reject", [loose])
+
+        response = self.batch("confirm", [loose, grouped])
+
+        self.assertEqual(self.changed(response), [str(grouped.pk)])
+        self.assertEqual(
+            response.json()["skipped"],
+            [{"uuid": str(loose.pk), "reason": "unavailable"}],
+        )
+        grouped.refresh_from_db()
+        self.assertEqual(grouped.assignment, Face.Assignment.CONFIRMED)
+
+    def test_malformed_batches(self):
+        face = str(self.face("alice-2.png").pk)
+        for body, field in (
+            ({"uuids": [face]}, "action"),
+            ({"action": "delete", "uuids": [face]}, "action"),
+            ({"action": "hide"}, "uuids"),
+            ({"action": "hide", "uuids": []}, "uuids"),
+            ({"action": "hide", "uuids": ["nope"]}, "uuids"),
+            ({"action": "hide", "uuids": [face, face]}, "uuids"),
+            ({"action": "assign", "uuids": [face], "data": {"cluster": "x"}}, "data"),
+        ):
+            response = self.post(BATCH, body)
+
+            self.assertEqual(response.status_code, 400, body)
+            self.assertEqual(list(response.json()), [field], body)
+
 
 class UndoTests(FaceBatchTestCase):
     def test_undo_puts_the_faces_back(self):
         faces = [self.face("alice-1.png"), self.face("alice-2.png")]
-        token = self.batch("reject", faces).json()["undo"]
+        token = self.batch("reject", faces).json()["undo_token"]
 
         response = self.undo(token)
 
-        self.assertEqual(response.json(), {"restored": 2})
+        self.assertEqual(response.status_code, 200)
+        self.assertCountEqual(
+            [face["uuid"] for face in response.json()], [str(f.pk) for f in faces]
+        )
+        for restored in response.json():
+            self.assertEqual(set(restored), FACE_KEYS)
+            self.assertEqual(restored["cluster"], {"uuid": str(self.alice.pk)})
+            self.assertEqual(restored["assignment"], "auto")
         for face in faces:
             face.refresh_from_db()
             self.assertEqual(face.cluster_id, self.alice.pk)
@@ -357,7 +459,7 @@ class UndoTests(FaceBatchTestCase):
         self.bob.hidden = True
         self.bob.save(update_fields=["person", "hidden"])
         faces = list(Face.objects.filter(cluster=self.bob))
-        token = self.batch("hide", faces).json()["undo"]
+        token = self.batch("hide", faces).json()["undo_token"]
         self.assertFalse(FaceCluster.objects.filter(pk=self.bob.pk).exists())
 
         self.undo(token)
@@ -367,24 +469,10 @@ class UndoTests(FaceBatchTestCase):
         self.assertTrue(cluster.hidden)
         self.assertEqual(cluster.face_count, 2)
 
-    def test_a_cluster_started_by_the_batch_goes_away_on_undo(self):
-        face = self.face("bob.png")
-        response = self.batch("assign", [face], new_cluster=True).json()
-
-        self.undo(response["undo"])
-
-        self.assertFalse(FaceCluster.objects.filter(pk=response["cluster"]).exists())
-        face.refresh_from_db()
-        self.assertEqual(face.cluster_id, self.bob.pk)
-
     def test_undo_keeps_the_cover_the_user_picked(self):
         cover = self.face("alice-2.png")
-        self.client.patch(
-            f"/api/v1/photos/clusters/{self.alice.pk}",
-            {"cover": str(cover.pk)},
-            content_type="application/json",
-        )
-        token = self.batch("reject", [cover]).json()["undo"]
+        self.patch(f"/api/v1/photos/clusters/{self.alice.pk}", {"cover": str(cover.pk)})
+        token = self.batch("reject", [cover]).json()["undo_token"]
 
         self.undo(token)
 
@@ -393,25 +481,39 @@ class UndoTests(FaceBatchTestCase):
         self.assertIsNotNone(self.alice.cover_chosen_at)
 
     def test_a_token_works_once(self):
-        token = self.batch("reject", [self.face("alice-2.png")]).json()["undo"]
+        token = self.batch("reject", [self.face("alice-2.png")]).json()["undo_token"]
         self.undo(token)
 
-        self.assertEqual(self.undo(token).status_code, 410)
+        response = self.undo(token)
+
+        self.assertEqual(
+            (response.status_code, response.json()),
+            (410, {"detail": "Too late to undo."}),
+        )
 
     def test_someone_elses_token_is_gone(self):
-        token = self.batch("reject", [self.face("alice-2.png")]).json()["undo"]
-        other = User.objects.create_user(username="eve", password="p")
-        opt_in(other)
-        self.client.force_login(other)
+        token = self.batch("reject", [self.face("alice-2.png")]).json()["undo_token"]
+        self.someone_else()
 
-        self.assertEqual(self.undo(token).status_code, 410)
+        mine = self.undo(token)
+        unknown = self.undo("0" * 32)
+
+        self.assertEqual(mine.status_code, 410)
+        self.assertEqual(
+            (mine.status_code, mine.content), (unknown.status_code, unknown.content)
+        )
+
+    def test_a_token_is_required(self):
+        response = self.post(UNDO, {})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("token", response.json())
 
 
 class FaceActionsTests(FaceBatchTestCase):
     def ids(self, face):
-        response = self.client.post(
-            ACTIONS, {"uuids": [str(face.pk)]}, content_type="application/json"
-        )
+        response = self.post(ACTIONS, {"uuids": [str(face.pk)]})
+        self.assertEqual(response.status_code, 200, response.content)
         return [a["id"] for a in response.json()[str(face.pk)]]
 
     def test_a_grouped_face(self):
@@ -431,11 +533,21 @@ class FaceActionsTests(FaceBatchTestCase):
 
         self.assertEqual(self.ids(face), ["assign", "unhide"])
 
-    def test_someone_elses_face_gets_nothing(self):
+    def test_someone_elses_face_gets_nothing_like_an_unknown_one(self):
         other = User.objects.create_user(username="eve", password="p")
         opt_in(other)
         theirs = Face.objects.get(
             file=library_photo(other, "eve.png", (BOB, (40, 40, 90)))
         )
+        nothing = str(uuid.uuid4())
 
-        self.assertEqual(self.ids(theirs), [])
+        response = self.post(ACTIONS, {"uuids": [str(theirs.pk), nothing]})
+
+        self.assertEqual(response.json(), {str(theirs.pk): [], nothing: []})
+
+    def test_a_malformed_list_is_refused(self):
+        for body in ({}, {"uuids": []}, {"uuids": ["nope"]}):
+            response = self.post(ACTIONS, body)
+
+            self.assertEqual(response.status_code, 400, body)
+            self.assertIn("uuids", response.json())

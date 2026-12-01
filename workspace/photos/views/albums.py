@@ -1,40 +1,47 @@
-"""REST endpoints for albums: the albums themselves, their items and order.
+"""Albums, their items and their order.
 
-Every write is gated by the album action registry (``is_action_available``),
-the same answer ``POST /api/v1/photos/albums/actions`` gives the client, so
-a menu never offers what the endpoint refuses. An album the caller cannot
-open is a 404, never a 403: the two cases must read the same.
+Every write is gated by the album action registry, the same answer
+``POST /api/v1/photos/albums/available-actions`` gives the client, so a menu
+never offers what the endpoint refuses. An album the caller cannot open is a
+404, never a 403: the two cases must read the same. So does an item: a photo
+the caller does not see in the album answers like one it does not hold.
 """
 
+from django.db.models import F
+from django.db.models.functions import Lower
 from django.utils.translation import gettext as _
-from django.utils.translation import gettext_lazy
-from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiResponse, extend_schema
-from rest_framework import status
-from rest_framework.response import Response
-from rest_framework.views import APIView
-
-from workspace.common.uuids import (
-    BatchTooLarge,
-    MalformedUuid,
-    UuidBatchError,
-    parse_uuid_batch,
-    parse_uuid_or_none,
+from drf_spectacular.utils import extend_schema, extend_schema_view
+from rest_framework import serializers, status
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.generics import (
+    GenericAPIView,
+    ListAPIView,
+    ListCreateAPIView,
+    RetrieveUpdateDestroyAPIView,
 )
+from rest_framework.response import Response
 
-from ..actions import album_action_allowed
+from workspace.common.views import AvailableActionsView, BatchView, LinkView
+from workspace.files.models import File
+
+from ..actions import AlbumActionRegistry
+from ..models import Album, AlbumItem
 from ..queries import (
     ALL,
     OWNER,
-    album_files,
+    album_roles,
     contributable_files,
-    get_album_role,
+    direct_share_album_ids,
     library_files,
-    reachable_album,
+    user_albums,
+    visible_album_items,
     visible_item_ids,
 )
-from ..serializers import AlbumSerializer, AlbumWriteSerializer
-from ..services.album_cards import album_cards, user_album_cards
+from ..serializers import (
+    AlbumItemMoveSerializer,
+    AlbumItemSerializer,
+    AlbumSerializer,
+)
 from ..services.albums import (
     add_items,
     create_album,
@@ -42,9 +49,7 @@ from ..services.albums import (
     removable,
     remove_items,
 )
-
-# A selection spanning a few long trips; the limit only bounds one request.
-MAX_FILES = 2000
+from .context import AlbumContextMixin
 
 # The action each writable field of an album answers to.
 FIELD_ACTIONS = {
@@ -55,269 +60,267 @@ FIELD_ACTIONS = {
     "allow_download": "share",
 }
 
-FILES_BODY = {
-    "type": "object",
-    "properties": {
-        "files": {"type": "array", "items": {"type": "string", "format": "uuid"}}
-    },
-    "required": ["files"],
-}
 
-
-def _refused(detail):
-    return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
-
-
-def _not_found():
-    return Response(status=status.HTTP_404_NOT_FOUND)
-
-
-def _parse_files(data, *, required=True):
-    """The ``files`` uuids of *data*, or a 400 Response explaining why not."""
-    if not required and (not isinstance(data, dict) or "files" not in data):
-        return []
-    try:
-        return parse_uuid_batch(data, key="files", max_items=MAX_FILES)
-    except BatchTooLarge:
-        return _refused(_("Too many files (max %(max)s).") % {"max": MAX_FILES})
-    except MalformedUuid:
-        return _refused("Malformed UUID in files.")
-    except UuidBatchError:
-        return _refused("files must be a non-empty list.")
-
-
-def _library_files(user, uuids, *, role=OWNER):
-    """The photos *uuids* names in the caller's library, in that order, or
-    None when one of them is not a photo or video the caller can add.
-
-    An owner may add anything they can open: what others may not open
-    stays theirs alone (see ``queries.visible_album_items``). An invited
-    member adds their own photos and their groups', the ones they can share.
-    """
-    pool = library_files(user, ALL) if role == OWNER else contributable_files(user)
-    found = pool.in_bulk(uuids)
-    unique = list(dict.fromkeys(uuids))
-    if len(found) != len(unique):
-        return None
-    return [found[uuid] for uuid in unique]
-
-
-def _card(user, album):
-    return album_cards(user, [album])[0]
+def _albums(user):
+    return (
+        user_albums(user)
+        .select_related("owner", "group")
+        .order_by(Lower("title"), "uuid")
+    )
 
 
 @extend_schema(tags=["Photos - Albums"])
-class AlbumListView(APIView):
-    @extend_schema(
+@extend_schema_view(
+    get=extend_schema(
         summary="List albums",
         description="The albums the caller can open, by title.",
-        responses=AlbumSerializer(many=True),
-    )
-    def get(self, request):
-        cards = user_album_cards(request.user)
-        return Response(AlbumSerializer(cards, many=True).data)
-
-    @extend_schema(
+    ),
+    post=extend_schema(
         summary="Create an album",
+        description="A personal album of the caller, empty.",
+    ),
+)
+class AlbumListView(ListCreateAPIView):
+    queryset = Album.objects.none()
+    serializer_class = AlbumSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        return _albums(self.request.user)
+
+    def perform_create(self, serializer):
+        # A cover is one of the album's photos: a new album has none to name.
+        values = {k: v for k, v in serializer.validated_data.items() if k != "cover"}
+        serializer.instance = create_album(self.request.user, **values)
+
+
+@extend_schema(tags=["Photos - Albums"])
+@extend_schema_view(
+    get=extend_schema(summary="Get an album"),
+    patch=extend_schema(
+        summary="Update an album",
         description=(
-            "Create a personal album. `files`, optional, fills it with photos "
-            "and videos from the caller's library, in that order."
+            "Rename it, change its description or its sort mode, pick its "
+            "cover, or say whether viewers may download (`allow_download`). "
+            "Each field answers to its own action of the album."
         ),
-        request=AlbumWriteSerializer,
-        responses={201: AlbumSerializer},
+    ),
+    delete=extend_schema(
+        summary="Delete an album",
+        description="The photos stay where they are in Files.",
+    ),
+)
+class AlbumDetailView(AlbumContextMixin, RetrieveUpdateDestroyAPIView):
+    queryset = Album.objects.none()
+    serializer_class = AlbumSerializer
+    album_kwarg = "uuid"
+    album_action = {"DELETE": "delete"}
+    http_method_names = ["get", "patch", "delete", "head", "options"]
+
+    def get_object(self):
+        return self.album
+
+    def perform_update(self, serializer):
+        changes = serializer.validated_data
+        for field, action in FIELD_ACTIONS.items():
+            if field in changes:
+                self.require_action(action)
+        if changes:
+            for field, value in changes.items():
+                setattr(self.album, field, value)
+            self.album.save(update_fields=[*changes, "updated_at"])
+        serializer.instance = _albums(self.request.user).get(pk=self.album.pk)
+
+
+@extend_schema(tags=["Photos - Albums"], summary="Get the actions available on albums")
+class AlbumAvailableActionsView(AvailableActionsView):
+    def get_available_actions(self, uuids):
+        user = self.request.user
+        albums = list(user_albums(user).filter(pk__in=uuids))
+        roles = album_roles(user, albums)
+        direct = direct_share_album_ids(user, albums)
+        return {
+            album.pk: AlbumActionRegistry.get_available_actions(
+                user, album, role=roles.get(album.pk), direct=album.pk in direct
+            )
+            for album in albums
+        }
+
+
+# --- items -------------------------------------------------------------------------
+
+
+def _items(user, album):
+    items = visible_album_items(user, [album]).select_related(
+        "file__media_item", "added_by"
     )
-    def post(self, request):
-        serializer = AlbumWriteSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        uuids = _parse_files(request.data, required=False)
-        if isinstance(uuids, Response):
-            return uuids
-        files = _library_files(request.user, uuids)
-        if files is None:
-            return _refused(_("One or more files are not photos you can open."))
-        album = create_album(request.user, files=files, **serializer.validated_data)
-        return Response(
-            AlbumSerializer(_card(request.user, album)).data,
-            status=status.HTTP_201_CREATED,
+    if album.sort_mode == Album.SortMode.MANUAL:
+        return items.order_by("position", "file_id")
+    return items.order_by(
+        F("file__media_item__taken_at").desc(nulls_last=True), "-added_at", "-uuid"
+    )
+
+
+def _addable(user, role):
+    """The photos and videos the caller may put in an album.
+
+    An owner may add anything they can open: what others may not open stays
+    theirs alone (see ``queries.visible_album_items``). An invited member
+    adds their own photos and their groups', the ones they can share.
+    """
+    return library_files(user, ALL) if role == OWNER else contributable_files(user)
+
+
+@extend_schema(tags=["Photos - Albums"])
+@extend_schema_view(
+    get=extend_schema(
+        summary="List the photos and videos of an album",
+        description=(
+            "Those the caller sees in it, in the album's order: the most "
+            "recently taken first, or its own order when sorted by hand."
+        ),
+    )
+)
+class AlbumItemListView(AlbumContextMixin, ListAPIView):
+    queryset = AlbumItem.objects.none()
+    serializer_class = AlbumItemSerializer
+
+    def get_queryset(self):
+        return _items(self.request.user, self.album)
+
+
+@extend_schema(tags=["Photos - Albums"])
+@extend_schema_view(
+    put=extend_schema(
+        summary="Put a photo in an album",
+        description="A photo or a video of the caller's library, at the end.",
+    ),
+    delete=extend_schema(
+        summary="Take a photo out of an album",
+        description=(
+            "The file stays where it is in Files. A contributor may only take "
+            "out the photos they added."
+        ),
+    ),
+)
+class AlbumItemView(AlbumContextMixin, LinkView):
+    queryset = File.objects.none()
+    lookup_field = "uuid"
+    album_action = {"PUT": "add_items", "DELETE": "remove_items"}
+
+    def get_queryset(self):
+        user = self.request.user
+        if self.request.method == "PUT":
+            return _addable(user, self.role)
+        return File.objects.filter(
+            pk__in=visible_album_items(user, [self.album]).values("file_id")
+        )
+
+    def perform_link(self, file_obj, data):
+        add_items(self.album, [file_obj], added_by=self.request.user)
+
+    def delete(self, request, *args, **kwargs):
+        # Not there, or not for the caller to see: nothing left to take out.
+        present = visible_item_ids(request.user, self.album, [kwargs["uuid"]])
+        if present:
+            _require_removable(self, present)
+            remove_items(self.album, present)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def _require_removable(view, file_ids):
+    allowed = removable(view.album, file_ids, user=view.request.user, role=view.role)
+    if not set(file_ids) <= allowed:
+        raise PermissionDenied(
+            _("A contributor may only take out the photos they added.")
         )
 
 
 @extend_schema(tags=["Photos - Albums"])
-class AlbumDetailView(APIView):
-    @extend_schema(summary="Get an album", responses=AlbumSerializer)
-    def get(self, request, uuid):
-        album = reachable_album(request.user, uuid)
-        if album is None:
-            return _not_found()
-        return Response(AlbumSerializer(_card(request.user, album)).data)
+class AlbumItemBatchView(AlbumContextMixin, BatchView):
+    """Put a selection of photos in an album, or take one out of it.
 
-    @extend_schema(
-        summary="Update an album",
-        description=(
-            "Rename it, change its description or its sort mode, pick its "
-            "cover (`cover`: the uuid of one of its photos, or null to fall "
-            "back to the most recently added one), or say whether viewers may "
-            "download (`allow_download`)."
-        ),
-        request=AlbumWriteSerializer,
-        responses=AlbumSerializer,
-    )
-    def patch(self, request, uuid):
-        album = reachable_album(request.user, uuid)
-        if album is None:
-            return _not_found()
-        data = request.data if isinstance(request.data, dict) else {}
-        role = get_album_role(request.user, album)
-        for field, action_id in FIELD_ACTIONS.items():
-            if field in data and not album_action_allowed(
-                action_id, request.user, album, role=role
-            ):
-                return Response(status=status.HTTP_403_FORBIDDEN)
+    `add` answers the items added: a photo already in the album is skipped.
+    `remove` takes them out; the files stay where they are in Files.
+    """
 
-        serializer = AlbumWriteSerializer(album, data=data, partial=True)
-        serializer.is_valid(raise_exception=True)
-        fields = list(serializer.validated_data)
-        for field, value in serializer.validated_data.items():
-            setattr(album, field, value)
+    queryset = File.objects.none()
+    serializer_class = AlbumItemSerializer
+    batch_name = "AlbumItem"
+    batch_actions = {"add": None, "remove": None}
+    album_action = None
 
-        if "cover" in data:
-            if data["cover"] is None:
-                album.cover = None
-            else:
-                cover_uuid = parse_uuid_or_none(data["cover"])
-                cover = None
-                if cover_uuid is not None:
-                    cover = (
-                        album_files(request.user, album).filter(uuid=cover_uuid).first()
-                    )
-                if cover is None:
-                    return _refused(_("The cover must be a photo of the album."))
-                album.cover = cover
-            fields.append("cover")
+    def get_queryset(self):
+        user = self.request.user
+        if self.request.data.get("action") == "add":
+            return _addable(user, self.role)
+        return File.objects.filter(
+            pk__in=visible_album_items(user, [self.album]).values("file_id")
+        )
 
-        if fields:
-            album.save(update_fields=[*fields, "updated_at"])
-        return Response(AlbumSerializer(_card(request.user, album)).data)
+    def perform_add(self, files, data):
+        self.require_action("add_items")
+        already = set(
+            AlbumItem.objects.filter(album=self.album, file__in=files).values_list(
+                "file_id", flat=True
+            )
+        )
+        add_items(self.album, files, added_by=self.request.user)
+        added = [f.pk for f in files if f.pk not in already]
+        found = {
+            item.file_id: item
+            for item in _items(self.request.user, self.album).filter(file_id__in=added)
+        }
+        return [found[pk] for pk in added if pk in found]
 
-    @extend_schema(
-        summary="Delete an album",
-        description="The photos stay where they are in Files.",
-    )
-    def delete(self, request, uuid):
-        album = reachable_album(request.user, uuid)
-        if album is None:
-            return _not_found()
-        if not album_action_allowed("delete", request.user, album):
-            return Response(status=status.HTTP_403_FORBIDDEN)
-        album.delete()
-        return Response(status=status.HTTP_204_NO_CONTENT)
+    def perform_remove(self, files, data):
+        self.require_action("remove_items")
+        file_ids = [f.pk for f in files]
+        _require_removable(self, file_ids)
+        remove_items(self.album, file_ids)
 
 
 @extend_schema(tags=["Photos - Albums"])
-class AlbumItemsView(APIView):
+class AlbumItemMoveView(AlbumContextMixin, GenericAPIView):
+    serializer_class = AlbumItemMoveSerializer
+    album_action = "reorder"
+
     @extend_schema(
-        summary="Add photos to an album",
+        summary="Move photos within an album sorted by hand",
         description=(
-            "Append photos and videos of the caller's library to the album. "
-            "Those already in it are skipped."
+            "The photos named, in that order, go right `before` or right "
+            "`after` another photo of the album, or to its end when neither "
+            "is given. Relative, so an album of any size is reordered without "
+            "sending its whole order."
         ),
-        request={"application/json": FILES_BODY},
-        responses={200: OpenApiResponse(response=OpenApiTypes.OBJECT)},
-    )
-    def post(self, request, uuid):
-        album = reachable_album(request.user, uuid)
-        if album is None:
-            return _not_found()
-        role = get_album_role(request.user, album)
-        if not album_action_allowed("add_items", request.user, album, role=role):
-            return Response(status=status.HTTP_403_FORBIDDEN)
-        uuids = _parse_files(request.data)
-        if isinstance(uuids, Response):
-            return uuids
-        files = _library_files(request.user, uuids, role=role)
-        if files is None:
-            return _refused(_("One or more files are not photos you can open."))
-        added = add_items(album, files, added_by=request.user)
-        return Response({"added": added})
-
-
-@extend_schema(tags=["Photos - Albums"])
-class AlbumItemsRemoveView(APIView):
-    @extend_schema(
-        summary="Remove photos from an album",
-        description=(
-            "The files themselves stay where they are in Files. A "
-            "contributor may only remove the photos they added: naming any "
-            "other refuses the whole request."
-        ),
-        request={"application/json": FILES_BODY},
-        responses={200: OpenApiResponse(response=OpenApiTypes.OBJECT)},
-    )
-    def post(self, request, uuid):
-        album = reachable_album(request.user, uuid)
-        if album is None:
-            return _not_found()
-        role = get_album_role(request.user, album)
-        if not album_action_allowed("remove_items", request.user, album, role=role):
-            return Response(status=status.HTTP_403_FORBIDDEN)
-        uuids = _parse_files(request.data)
-        if isinstance(uuids, Response):
-            return uuids
-        present = visible_item_ids(request.user, album, uuids)
-        if not present <= removable(album, present, user=request.user, role=role):
-            return Response(status=status.HTTP_403_FORBIDDEN)
-        return Response({"removed": remove_items(album, present)})
-
-
-NOT_MOVABLE = gettext_lazy("Only photos of the album can be moved, next to another.")
-
-
-@extend_schema(tags=["Photos - Albums"])
-class AlbumReorderView(APIView):
-    @extend_schema(
-        summary="Reorder an album",
-        description=(
-            "Move photos of a manually sorted album, in the given order, "
-            "right `before` or right `after` another of its photos, or to the "
-            "end when neither is given."
-        ),
-        request={
-            "application/json": {
-                "type": "object",
-                "properties": {
-                    **FILES_BODY["properties"],
-                    "before": {"type": "string", "format": "uuid"},
-                    "after": {"type": "string", "format": "uuid"},
-                },
-                "required": ["files"],
-            }
-        },
         responses={204: None},
     )
-    def post(self, request, uuid):
-        album = reachable_album(request.user, uuid)
-        if album is None:
-            return _not_found()
-        if not album_action_allowed("reorder", request.user, album):
-            return Response(status=status.HTTP_403_FORBIDDEN)
-        uuids = _parse_files(request.data)
-        if isinstance(uuids, Response):
-            return uuids
-        anchors = {}
-        for key in ("before", "after"):
-            raw = request.data.get(key)
-            if raw is None:
-                continue
-            anchors[key] = parse_uuid_or_none(raw)
-            if anchors[key] is None:
-                return _refused(f"Malformed UUID in {key}.")
-        if len(anchors) > 1:
-            return _refused("Give either before or after, not both.")
-        named = {*uuids, *anchors.values()}
-        if visible_item_ids(request.user, album, named) != named:
-            return _refused(NOT_MOVABLE)
+    def post(self, request, *args, **kwargs):
+        body = self.get_serializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = body.validated_data
+        anchors = {key: data[key] for key in ("before", "after") if key in data}
+        named = {*data["uuids"], *anchors.values()}
+        seen = visible_item_ids(request.user, self.album, named)
+        unknown = serializers.PrimaryKeyRelatedField.default_error_messages[
+            "does_not_exist"
+        ]
+        refused = {}
+        missing = [uuid for uuid in data["uuids"] if uuid not in seen]
+        if missing:
+            refused["uuids"] = [unknown.format(pk_value=uuid) for uuid in missing]
+        for key, anchor in anchors.items():
+            if anchor not in seen:
+                refused[key] = [unknown.format(pk_value=anchor)]
+            elif anchor in data["uuids"]:
+                refused[key] = [_("A photo cannot be moved next to itself.")]
+        if refused:
+            raise ValidationError(refused)
         try:
-            move_items(album, uuids, **anchors)
+            move_items(self.album, data["uuids"], **anchors)
         except ValueError:
-            return _refused(NOT_MOVABLE)
+            # An item taken out of the album since it was checked.
+            raise ValidationError(
+                {"uuids": [_("Only photos of the album can be moved.")]}
+            ) from None
         return Response(status=status.HTTP_204_NO_CONTENT)

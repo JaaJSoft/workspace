@@ -103,6 +103,12 @@ SPECTACULAR_SETTINGS = {
         # The actions the batches of two modules share.
         "BatchDeleteActionEnum": [("delete", "delete")],
         "BatchEditActionEnum": [("edit", "edit")],
+        # And those the batches of one module share.
+        "BatchHideActionEnum": [("hide", "hide")],
+        "BatchUnhideActionEnum": [("unhide", "unhide")],
+        "BatchConfirmActionEnum": [("confirm", "confirm")],
+        "BatchRejectActionEnum": [("reject", "reject")],
+        "BatchAssignActionEnum": [("assign", "assign")],
     },
     "TAGS": [
         {
@@ -198,11 +204,10 @@ SPECTACULAR_SETTINGS = {
         },
         {
             "name": "Photos - Albums",
-            "description": "Albums gathering photos and videos from the library.",
-        },
-        {
-            "name": "Photos - Album files",
-            "description": "An album's photos and videos, served to its members through the album.",
+            "description": (
+                "Albums gathering photos and videos from the library, and their "
+                "items, served to the album's members through the album."
+            ),
         },
         {
             "name": "Photos - Album links",
@@ -210,11 +215,7 @@ SPECTACULAR_SETTINGS = {
         },
         {
             "name": "Photos - Album sharing",
-            "description": "Album members, their roles, leaving an album, and its public links.",
-        },
-        {
-            "name": "Photos - Details",
-            "description": "Corrections by hand of when and where photos and videos were taken.",
+            "description": "Who an album is shared with, their roles, leaving an album, and its public links.",
         },
         {
             "name": "Photos - Faces",
@@ -229,8 +230,11 @@ SPECTACULAR_SETTINGS = {
             "description": "The folder photos imported from the Photos page are saved to.",
         },
         {
-            "name": "Photos - Map",
-            "description": "Where the photos and videos of your library were taken, for the map.",
+            "name": "Photos - Library",
+            "description": (
+                "The photos and videos you can open, with when and where they "
+                "were taken, the corrections of both, and their points on a map."
+            ),
         },
         {
             "name": "Photos - Search",

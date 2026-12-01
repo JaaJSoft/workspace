@@ -26,7 +26,11 @@ from workspace.photos.services.album_renditions import (
     drop_renditions,
     rendition,
 )
-from workspace.photos.services.album_sharing import create_link, share_album
+from workspace.photos.services.album_sharing import (
+    change_share_role,
+    create_link,
+    share_album,
+)
 from workspace.photos.services.albums import add_items, create_album
 
 from .images import jpeg_bytes, make_video, upload
@@ -256,7 +260,7 @@ class ServingTests(RenditionTestCase):
         link = create_link(self.album, acting_user=self.owner)
 
         response, data = self.content(
-            f"/api/v1/photos/shared/{link.token}/files/{self.photo.uuid}/content"
+            f"/api/v1/photos/albums/shared/{link.token}/items/{self.photo.uuid}/content"
         )
 
         self.assertEqual(response["Content-Type"], "image/webp")
@@ -267,7 +271,7 @@ class ServingTests(RenditionTestCase):
         link = create_link(self.album, acting_user=self.owner, allow_download=True)
 
         _, data = self.content(
-            f"/api/v1/photos/shared/{link.token}/files/{self.photo.uuid}/content"
+            f"/api/v1/photos/albums/shared/{link.token}/items/{self.photo.uuid}/content"
         )
 
         with self.photo.content.open("rb") as original:
@@ -278,30 +282,27 @@ class ServingTests(RenditionTestCase):
     ):
         self.album.allow_download = False
         self.album.save(update_fields=["allow_download"])
-        share_album(
+        share = share_album(
             self.album,
             role=AlbumShare.Role.VIEWER,
             acting_user=self.owner,
             user=self.bob,
         )
-        url = f"/api/v1/photos/albums/{self.album.uuid}/files/{self.photo.uuid}/content"
+        url = f"/api/v1/photos/albums/{self.album.uuid}/items/{self.photo.uuid}/content"
         self.client.force_login(self.bob)
 
         response, _ = self.content(url)
         self.assertEqual(response["Content-Type"], "image/webp")
 
-        share_album(
-            self.album,
-            role=AlbumShare.Role.CONTRIBUTOR,
-            acting_user=self.owner,
-            user=self.bob,
-        )
+        change_share_role(share, AlbumShare.Role.CONTRIBUTOR, acting_user=self.owner)
         response, _ = self.content(url)
         self.assertEqual(response["Content-Type"], "image/jpeg")
 
     def test_a_rendition_in_the_making_answers_retry_later(self):
         link = create_link(self.album, acting_user=self.owner)
-        url = f"/api/v1/photos/shared/{link.token}/files/{self.photo.uuid}/content"
+        url = (
+            f"/api/v1/photos/albums/shared/{link.token}/items/{self.photo.uuid}/content"
+        )
 
         with patch(
             "workspace.photos.views.album_files.rendition",
@@ -319,7 +320,7 @@ class ServingTests(RenditionTestCase):
         link = create_link(self.album, acting_user=self.owner)
 
         response = self.client.get(
-            f"/api/v1/photos/shared/{link.token}/files/{broken.uuid}/content"
+            f"/api/v1/photos/albums/shared/{link.token}/items/{broken.uuid}/content"
         )
 
         self.assertEqual(response.status_code, 404)

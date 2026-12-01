@@ -1895,55 +1895,35 @@ msgctxt "faces"
 msgid "Confirmed"
 msgstr "Confirmés"
 
-#: views/album_files.py views/albums.py views/hidden.py
-#, python-format
-msgid "Too many files (max %(max)s)."
-msgstr "Trop de fichiers (%(max)s au maximum)."
-
 #: views/album_links.py
 msgid "This link has expired."
 msgstr "Ce lien a expiré."
 
-#: views/album_sharing.py
+#: serializers.py
 msgid "The expiry must be in the future."
 msgstr "L’expiration doit être dans le futur."
 
-#: views/album_sharing.py
+#: serializers.py
 msgid "The owner already holds the album."
 msgstr "Le propriétaire a déjà accès à l’album."
 
-#: views/albums.py
-msgid "One or more files are not photos you can open."
-msgstr ""
-"Un ou plusieurs fichiers ne sont pas des photos que vous pouvez ouvrir."
-
-#: views/albums.py
+#: serializers.py
 msgid "The cover must be a photo of the album."
 msgstr "La couverture doit être une photo de l’album."
-
-#: views/albums.py
-msgid "Only photos of the album can be moved, next to another."
-msgstr ""
-"Seule une photo de l’album peut être déplacée, et uniquement à côté d’une "
-"autre."
 
 #: views/appearances.py views/faces.py
 msgid "Too late to undo."
 msgstr "Trop tard pour annuler."
 
-#: views/capture_details.py
+#: serializers.py
 msgid "Nothing to change."
 msgstr "Rien à modifier."
 
-#: views/capture_details.py
+#: serializers.py
 msgid "A shift needs a number of minutes other than 0."
 msgstr "Le décalage doit être différent de zéro."
 
-#: views/capture_details.py
-msgid "One or more photos not found."
-msgstr "Une ou plusieurs photos sont introuvables."
-
-#: views/capture_details.py
+#: views/media.py
 msgid "One or more photos cannot be corrected."
 msgstr "Une ou plusieurs photos ne peuvent pas être corrigées."
 
@@ -1964,14 +1944,6 @@ msgid "Name this group after a contact first."
 msgstr "Associez d’abord ce groupe à un contact."
 
 #: views/faces.py
-msgid "No such contact."
-msgstr "Ce contact n’existe pas."
-
-#: views/faces.py
-msgid "No such face."
-msgstr "Ce visage n’existe pas."
-
-#: views/faces.py
 msgid "These are named after different people: pick the name to keep."
 msgstr "Ces groupes portent des noms différents : choisissez celui à garder."
 
@@ -1983,41 +1955,70 @@ msgstr "Le visage n’est dans aucun groupe."
 msgid "The face has left that group since."
 msgstr "Le visage a quitté ce groupe entre-temps."
 
-#: views/faces.py
-msgid "No such cluster."
-msgstr "Ce groupe n’existe pas."
+#: serializers.py
+msgid "Give both coordinates, or null for both."
+msgstr "Indiquez les deux coordonnées, ou null pour les deux."
 
-#: views/faces.py
-msgid "The face is in no cluster."
-msgstr "Le visage n’est dans aucun groupe."
+#: serializers.py
+msgid "Give either before or after, not both."
+msgstr "Indiquez before ou after, pas les deux."
 
-#: views/hidden.py
-msgid "Malformed UUID in files."
-msgstr "UUID mal formé dans « files »."
+#: serializers.py
+msgid "This cannot be changed once set."
+msgstr "Ne peut plus être modifié une fois défini."
 
-#: views/hidden.py
-msgid "files must be a non-empty list."
-msgstr "« files » doit être une liste non vide."
+#: serializers.py
+msgid "Give exactly one of user, group and project."
+msgstr "Indiquez un seul de user, group et project."
 
-#: views/hidden.py
-msgid "One or more files are not photos or folders you can hide."
-msgstr ""
-"Un ou plusieurs fichiers ne sont pas des photos ou des dossiers que vous "
-"pouvez masquer."
+#: serializers.py
+msgid "The album is already shared with them."
+msgstr "L’album est déjà partagé avec ce destinataire."
 
-#: views/import_folder.py
-msgid "Choose a folder you can add files to."
-msgstr "Choisissez un dossier dans lequel vous pouvez ajouter des fichiers."
+#: serializers.py
+msgid "A face cannot be both confirmed and rejected."
+msgstr "Un visage ne peut pas être à la fois confirmé et rejeté."
 
-#: views/import_folder.py
-#, python-format
-msgid "Send a list of 1 to %(max)s file uuids."
-msgstr "Envoyez une liste de 1 à %(max)s UUID de fichiers."
+#: serializers.py
+msgid "To say a face is not this person, reject it."
+msgstr "Pour dire qu’un visage n’est pas cette personne, rejetez-le."
 
-#: views/import_folder.py
-msgid "Every item must be a file uuid."
-msgstr "Chaque élément doit être un UUID de fichier."
+#: serializers.py
+msgid "Give either a cluster or a person, not both."
+msgstr "Indiquez cluster ou person, pas les deux."
 
-#: views/library_map.py
-msgid "Unknown media type."
-msgstr "Type de média inconnu."
+#: serializers.py
+msgid "Give exactly one of cluster and person."
+msgstr "Indiquez un seul de cluster et person."
+
+#: views/album_files.py
+msgid "This is being prepared. Try again in a moment."
+msgstr "En cours de préparation. Réessayez dans un instant."
+
+#: views/album_links.py
+msgid "This link does not allow downloads."
+msgstr "Ce lien n’autorise pas les téléchargements."
+
+#: views/albums.py
+msgid "A contributor may only take out the photos they added."
+msgstr "Un contributeur ne peut retirer que les photos qu’il a ajoutées."
+
+#: views/albums.py
+msgid "A photo cannot be moved next to itself."
+msgstr "Une photo ne peut pas être déplacée à côté d’elle-même."
+
+#: views/albums.py
+msgid "Only photos of the album can be moved."
+msgstr "Seules les photos de l’album peuvent être déplacées."
+
+#: views/context.py
+msgid "Face grouping is not available on this server."
+msgstr "Le regroupement des visages n’est pas disponible sur ce serveur."
+
+#: views/context.py
+msgid "The map is not available on this server."
+msgstr "La carte n’est pas disponible sur ce serveur."
+
+#: views/context.py
+msgid "Search by image is not available on this server."
+msgstr "La recherche par image n’est pas disponible sur ce serveur."

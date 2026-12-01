@@ -3,14 +3,10 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.test import TestCase
 from PIL import ExifTags
 
-from workspace.files.models import FileShare
-from workspace.files.services import trash, tree
-from workspace.files.services.sharing import share_file
 from workspace.photos.models import MediaItem
 from workspace.photos.services.analysis import analyze_media, redate_from_name
 from workspace.photos.services.capture_details import (
@@ -20,13 +16,11 @@ from workspace.photos.services.capture_details import (
     shift_taken_at,
 )
 from workspace.photos.tasks import reread_media
-from workspace.users.services.settings import set_setting
 
 from .images import jpeg_bytes, make_photo, upload
 
 User = get_user_model()
 
-URL = "/api/v1/photos/capture-details"
 PARIS = ZoneInfo("Europe/Paris")
 
 
@@ -243,180 +237,3 @@ class CorrectionsSurviveTests(TestCase):
                 restore_from_file([photo.pk], taken_at=True, location=True), 0
             )
         delay.assert_not_called()
-
-
-class CaptureDetailsApiTests(TestCase):
-    def setUp(self):
-        self.user = User.objects.create_user(username="alice", password="p")
-        self.bob = User.objects.create_user(username="bob", password="p")
-        self.client.force_login(self.user)
-
-    def tearDown(self):
-        cache.clear()
-
-    def _post(self, body):
-        return self.client.post(URL, body, content_type="application/json")
-
-    def test_shifts_the_selection(self):
-        a = make_photo(self.user, "a.jpg", _at(2024, 7, 14, 10))
-        scan = make_photo(self.user, "scan.jpg", None)
-
-        response = self._post(
-            {
-                "uuids": [str(a.uuid), str(scan.uuid)],
-                "date_mode": "shift",
-                "shift_minutes": -120,
-            }
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"dated": 1, "located": 0})
-        self.assertEqual(_item(a).taken_at, _at(2024, 7, 14, 8))
-
-    def test_sets_a_date_in_the_callers_timezone(self):
-        set_setting(self.user, "core", "timezone", "Europe/Paris")
-        scan = make_photo(self.user, "scan.jpg", None)
-
-        response = self._post(
-            {
-                "uuids": [str(scan.uuid)],
-                "date_mode": "set",
-                "date": "1998-07-12",
-                "time": "14:30",
-            }
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(_item(scan).taken_at, _at(1998, 7, 12, 12, 30))
-
-    def test_sets_the_date_and_the_place_at_once(self):
-        a = make_photo(self.user, "a.jpg", None)
-
-        response = self._post(
-            {
-                "uuids": [str(a.uuid)],
-                "date_mode": "set",
-                "date": "1998-07-12",
-                "location_mode": "set",
-                "latitude": 43.2965,
-                "longitude": 5.3698,
-            }
-        )
-
-        self.assertEqual(response.json(), {"dated": 1, "located": 1})
-        self.assertEqual(_item(a).latitude, 43.2965)
-
-    def test_removes_the_place(self):
-        a = make_photo(self.user, "a.jpg", None, latitude=1.0, longitude=2.0)
-
-        response = self._post({"uuids": [str(a.uuid)], "location_mode": "clear"})
-
-        self.assertEqual(response.json(), {"dated": 0, "located": 1})
-        self.assertIsNone(_item(a).latitude)
-
-    def test_refuses_an_empty_correction(self):
-        a = make_photo(self.user, "a.jpg", None)
-
-        response = self._post({"uuids": [str(a.uuid)]})
-
-        self.assertEqual(response.status_code, 400)
-
-    def test_refuses_incomplete_or_out_of_range_values(self):
-        a = make_photo(self.user, "a.jpg", None)
-        uuids = [str(a.uuid)]
-
-        for body in (
-            {"date_mode": "shift"},
-            {"date_mode": "shift", "shift_minutes": 0},
-            {"date_mode": "set"},
-            {"location_mode": "set", "latitude": 10},
-            {"location_mode": "set", "latitude": 91, "longitude": 0},
-            {"location_mode": "set", "latitude": 0, "longitude": 181},
-            {"date_mode": "move"},
-        ):
-            with self.subTest(body=body):
-                self.assertEqual(self._post({"uuids": uuids, **body}).status_code, 400)
-        self.assertFalse(_item(a).taken_at_by_user)
-        self.assertFalse(_item(a).location_by_user)
-
-    def test_refuses_malformed_uuids(self):
-        response = self._post({"uuids": ["nope"], "location_mode": "clear"})
-
-        self.assertEqual(response.status_code, 400)
-
-    def test_a_photo_the_caller_cannot_open_is_not_found(self):
-        bobs = make_photo(self.bob, "bob.jpg", _at(2024, 7, 14))
-
-        response = self._post({"uuids": [str(bobs.uuid)], "location_mode": "clear"})
-
-        self.assertEqual(response.status_code, 404)
-
-    def test_a_file_outside_the_library_is_not_found(self):
-        unanalyzed = upload(self.user, "new.jpg")
-        MediaItem.objects.filter(file=unanalyzed).delete()
-
-        response = self._post(
-            {"uuids": [str(unanalyzed.uuid)], "location_mode": "clear"}
-        )
-
-        self.assertEqual(response.status_code, 404)
-
-    def test_a_photo_shared_read_only_cannot_be_corrected(self):
-        mine = make_photo(self.user, "mine.jpg", _at(2024, 7, 14))
-        bobs = make_photo(self.bob, "bob.jpg", _at(2024, 7, 14))
-        share_file(
-            bobs,
-            target_user=self.user,
-            permission=FileShare.Permission.READ_ONLY,
-            acting_user=self.bob,
-        )
-
-        response = self._post(
-            {
-                "uuids": [str(mine.uuid), str(bobs.uuid)],
-                "date_mode": "shift",
-                "shift_minutes": 60,
-            }
-        )
-
-        self.assertEqual(response.status_code, 403)
-        # Nothing changed: not even the caller's own photo.
-        self.assertEqual(_item(mine).taken_at, _at(2024, 7, 14))
-
-    def test_a_photo_shared_read_write_cannot_be_corrected_either(self):
-        # Read & write lets the recipient replace the content, not what the
-        # owner sees of it.
-        bobs = make_photo(self.bob, "bob.jpg", _at(2024, 7, 14))
-        share_file(
-            bobs,
-            target_user=self.user,
-            permission=FileShare.Permission.READ_WRITE,
-            acting_user=self.bob,
-        )
-
-        response = self._post({"uuids": [str(bobs.uuid)], "location_mode": "clear"})
-
-        self.assertEqual(response.status_code, 403)
-
-    def test_a_group_photo_another_member_added_can_be_corrected(self):
-        family = Group.objects.create(name="Family")
-        self.user.groups.add(family)
-        self.bob.groups.add(family)
-        root = tree.create_folder(owner=self.bob, name="Family", group=family)
-        picnic = make_photo(self.bob, "picnic.jpg", _at(2024, 7, 14), parent=root)
-
-        response = self._post(
-            {"uuids": [str(picnic.uuid)], "date_mode": "shift", "shift_minutes": 60}
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(_item(picnic).taken_at, _at(2024, 7, 14, 1))
-
-    def test_a_trashed_photo_cannot_be_corrected(self):
-        a = make_photo(self.user, "a.jpg", _at(2024, 7, 14))
-        trash.soft_delete(a, acting_user=self.user)
-
-        response = self._post({"uuids": [str(a.uuid)], "location_mode": "clear"})
-
-        self.assertEqual(response.status_code, 403)
-        self.assertFalse(_item(a).location_by_user)

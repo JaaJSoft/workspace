@@ -1,15 +1,15 @@
-"""REST endpoints for the folder photos imported from the Photos page go to."""
+"""The folder the photos imported from the Photos page go to."""
 
 from django.db import transaction
-from django.utils.translation import gettext as _
-from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiResponse, extend_schema
-from rest_framework import status
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers, status
+from rest_framework.exceptions import ValidationError
+from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
-from workspace.common.uuids import parse_uuid_or_none
+from workspace.common.serializers import UuidListSerializer
 
+from ..serializers import ImportFolderChoiceSerializer, ImportFolderSerializer
 from ..services.import_by_date import MAX_FILES, importable_files
 from ..services.import_folder import (
     choose_import_folder,
@@ -22,63 +22,67 @@ from ..services.preferences import import_by_date
 from ..tasks import file_imports_by_date
 
 
-def _body(request):
-    """The request's JSON object, or an empty one when the body is a list,
-    a number or a string: reading a key off those is a 500, not a 400."""
-    return request.data if isinstance(request.data, dict) else {}
+class _ImportFolderView(GenericAPIView):
+    serializer_class = ImportFolderSerializer
+    pagination_class = None
+
+    def answer(self, folder):
+        data = import_folder_data(self.request.user, folder)
+        return Response(self.get_serializer(data).data)
 
 
 @extend_schema(tags=["Photos - Import"])
-class ImportFolderView(APIView):
+class ImportFolderView(_ImportFolderView):
     @extend_schema(
         summary="Get the import folder",
         description=(
-            "The folder the Photos page imports into. `uuid` is null while the "
-            "default folder has not been created yet."
+            "The folder the Photos page imports into. `folder` is null while "
+            "the default one has not been created yet."
         ),
-        responses={200: OpenApiTypes.OBJECT},
     )
     def get(self, request):
-        return Response(import_folder_data(request.user, import_folder(request.user)))
+        return self.answer(import_folder(request.user))
 
     @extend_schema(
-        summary="Resolve the import folder for an upload",
-        description="Same as GET, but creates the default folder when missing.",
-        request=None,
-        responses={200: OpenApiTypes.OBJECT},
-    )
-    def post(self, request):
-        return Response(
-            import_folder_data(request.user, ensure_import_folder(request.user))
-        )
-
-    @extend_schema(
-        summary="Choose the import folder",
-        request={
-            "application/json": {
-                "type": "object",
-                "properties": {"folder": {"type": "string", "format": "uuid"}},
-                "required": ["folder"],
-            }
-        },
-        responses={
-            200: OpenApiTypes.OBJECT,
-            400: OpenApiResponse(description="Not a folder the user can add files to."),
-        },
+        summary="Choose the import folder", request=ImportFolderChoiceSerializer
     )
     def put(self, request):
-        folder = writable_folder(request.user, _body(request).get("folder"))
+        body = ImportFolderChoiceSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        folder = writable_folder(request.user, body.validated_data["folder"])
         if folder is None:
-            return Response(
-                {"folder": _("Choose a folder you can add files to.")},
-                status=status.HTTP_400_BAD_REQUEST,
+            # A folder the caller cannot write into reads like an unknown one.
+            unknown = serializers.PrimaryKeyRelatedField.default_error_messages[
+                "does_not_exist"
+            ]
+            raise ValidationError(
+                {"folder": [unknown.format(pk_value=body.validated_data["folder"])]}
             )
         choose_import_folder(request.user, folder)
-        return Response(import_folder_data(request.user, folder))
+        return self.answer(folder)
 
 
 @extend_schema(tags=["Photos - Import"])
-class ImportByDateView(APIView):
+class ImportFolderEnsureView(_ImportFolderView):
+    @extend_schema(
+        summary="Get the import folder, creating the default one when missing",
+        description="What an upload asks before it starts.",
+        request=None,
+    )
+    def post(self, request):
+        return self.answer(ensure_import_folder(request.user))
+
+
+class _ImportedFilesSerializer(UuidListSerializer):
+    uuids = serializers.ListField(
+        child=serializers.UUIDField(), allow_empty=False, max_length=MAX_FILES
+    )
+
+
+@extend_schema(tags=["Photos - Import"])
+class ImportFolderSortView(GenericAPIView):
+    serializer_class = _ImportedFilesSerializer
+
     @extend_schema(
         summary="Sort imported files by date",
         description=(
@@ -86,54 +90,23 @@ class ImportByDateView(APIView):
             "`import_by_date` preference on, each one moves to a `YYYY/MM` "
             "folder of the import folder after the day it was taken, in the "
             "background. A file no longer at the top of the import folder, "
-            "or that is not the user's, is left alone."
+            "or that is not the caller's, is left alone."
         ),
-        request={
-            "application/json": {
-                "type": "object",
-                "properties": {
-                    "files": {
-                        "type": "array",
-                        "items": {"type": "string", "format": "uuid"},
-                        "maxItems": MAX_FILES,
-                    }
-                },
-                "required": ["files"],
-            }
-        },
-        responses={
-            202: OpenApiTypes.OBJECT,
-            400: OpenApiResponse(description="Not a list of up to 500 file uuids."),
-        },
+        responses={202: None},
     )
     def post(self, request):
-        raw = _body(request).get("files")
-        if not isinstance(raw, list) or not raw or len(raw) > MAX_FILES:
-            return Response(
-                {
-                    "files": _("Send a list of 1 to %(max)s file uuids.")
-                    % {"max": MAX_FILES}
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        uuids = [parse_uuid_or_none(value) for value in raw]
-        if None in uuids:
-            return Response(
-                {"files": _("Every item must be a file uuid.")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        queued = 0
+        body = self.get_serializer(data=request.data)
+        body.is_valid(raise_exception=True)
         if import_by_date(request.user):
             files = [
                 str(pk)
-                for pk in importable_files(request.user, uuids).values_list(
-                    "uuid", flat=True
-                )
+                for pk in importable_files(
+                    request.user, body.validated_data["uuids"]
+                ).values_list("uuid", flat=True)
             ]
             if files:
                 user_id = request.user.pk
                 transaction.on_commit(
                     lambda: file_imports_by_date.delay(user_id, files)
                 )
-            queued = len(files)
-        return Response({"queued": queued}, status=status.HTTP_202_ACCEPTED)
+        return Response(status=status.HTTP_202_ACCEPTED)

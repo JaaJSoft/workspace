@@ -18,7 +18,6 @@ from PIL import Image
 from workspace.common.vectors.encoding import from_bytes
 from workspace.people.queries import reachable_person
 from workspace.people.services.avatar import save_avatar
-from workspace.people.services.persons import create_person
 
 from ..indexes import FACE_EMBEDDINGS
 from ..models import Face, FaceCluster
@@ -83,16 +82,6 @@ def _pin_person_cover(cluster, person):
     shown = person_cards(others)[0].cover_cluster
     if shown.cover_id is not None:
         FaceCluster.objects.filter(pk=shown.pk).update(cover_chosen_at=timezone.now())
-
-
-def link_new_person(cluster, user, name):
-    """Name *cluster* after a new personal contact called *name*, its cover
-    as their photo."""
-    with transaction.atomic():
-        person = create_person(owner=user, display_name=name)
-        link_cluster(cluster, person)
-    give_default_avatar(user, person, cluster.cover_id)
-    return person
 
 
 def person_clusters(user, person):
@@ -205,18 +194,6 @@ def save_face_as_avatar(user, person, face_id):
         handle.seek(0)
         save_avatar(person, handle, 0, 0, width, height)
     return True
-
-
-def give_default_avatar(user, person, face_id):
-    """A new contact's first photo: best effort, a failure never costs the
-    contact its creation (a savepoint keeps the caller's transaction usable)."""
-    try:
-        with transaction.atomic():
-            save_face_as_avatar(user, person, face_id)
-    except Exception:
-        logger.exception(
-            "Could not give contact %s face %s as photo", person.pk, face_id
-        )
 
 
 @dataclass(frozen=True)

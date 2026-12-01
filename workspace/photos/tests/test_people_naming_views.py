@@ -166,11 +166,9 @@ class PersonCoverTests(NamedPeopleTestCase):
             content_type="application/json",
         )
 
-        self.client.patch(
-            f"/api/v1/photos/faces/{face.pk}",
-            {"cluster": None},
-            content_type="application/json",
-        )
+        response = self.client.post(f"/api/v1/photos/faces/{face.pk}/reject")
+
+        self.assertEqual(response.status_code, 200)
 
         self.alice.refresh_from_db()
         self.assertNotEqual(self.alice.cover_id, face.pk)

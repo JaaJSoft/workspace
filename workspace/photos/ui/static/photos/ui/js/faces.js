@@ -8,6 +8,9 @@
 // unnamed cluster ({ uuid, clusters: [uuid], person: null }).
 
 const FACES_API = '/api/v1/photos';
+const PEOPLE_API = '/api/v1/people';
+// The most rows a list of the API gives at once.
+const FACES_PAGE_SIZE = 1000;
 const CLUSTER_MENU_WIDTH = 224;
 const CLUSTER_MENU_HEIGHT = 260;
 const FACES_POLL_MS = 10000;
@@ -22,9 +25,16 @@ function facesJson(id) {
   }
 }
 
+// Every message of an error body: a batch nests those about its `data`.
+function facesErrorMessages(data) {
+  if (typeof data === 'string') return [data];
+  if (data && typeof data === 'object') return Object.values(data).flatMap(facesErrorMessages);
+  return [];
+}
+
 // Rejects with an Error whose `data` is the parsed error body, when there is
 // one: a refused merge names the people to choose between there.
-async function facesRequest(url, { method = 'GET', body } = {}) {
+async function facesFetch(url, { method = 'GET', body } = {}) {
   const response = await fetch(url, {
     method,
     headers: {
@@ -38,7 +48,7 @@ async function facesRequest(url, { method = 'GET', body } = {}) {
     let detail = '';
     try {
       data = await response.json();
-      detail = data.detail || Object.values(data).flat().join(' ');
+      detail = data.detail || facesErrorMessages(data).join(' ');
     } catch (_) {
       // Not JSON: the status says enough.
     }
@@ -49,7 +59,36 @@ async function facesRequest(url, { method = 'GET', body } = {}) {
     error.status = response.status;
     throw error;
   }
+  return response;
+}
+
+async function facesRequest(url, options) {
+  const response = await facesFetch(url, options);
   return response.status === 204 ? null : response.json();
+}
+
+// Every row of a paged list, whatever its length. `url` carries its filters.
+async function facesList(url) {
+  const rows = [];
+  for (let offset = 0; ; offset += FACES_PAGE_SIZE) {
+    const response = await facesFetch(`${url}&limit=${FACES_PAGE_SIZE}&offset=${offset}`);
+    rows.push(...await response.json());
+    if (response.headers.get('X-Has-More') !== 'true') return rows;
+  }
+}
+
+// The clusters the People grid shows, largest first; `unnamed` keeps those
+// named after nobody.
+function visibleClusters({ unnamed = false } = {}) {
+  return facesList(`${FACES_API}/clusters?hidden=false${unnamed ? '&person=none' : ''}`);
+}
+
+function photoFaces(uuid) {
+  return facesList(`${FACES_API}/faces?media=${uuid}`);
+}
+
+function faceClusterUuid(face) {
+  return face.cluster ? face.cluster.uuid : null;
 }
 
 // "0:42", "12:05", "1:02:05": a moment of a video, as its player shows it.
@@ -109,13 +148,54 @@ function openInViewer(uuid, name, type, at) {
 // opened empty lists who can be picked.
 function personsUrl(query) {
   const q = (query || '').trim();
-  return q ? `${FACES_API}/persons?q=${encodeURIComponent(q)}` : `${FACES_API}/persons?contacts=1`;
+  return q ? `${FACES_API}/persons?q=${encodeURIComponent(q)}` : `${FACES_API}/persons?include_contacts=true`;
 }
 
-// Names a cluster (`body` holds person or new_person). Its faces of a photo
-// the person is already in are folded into theirs by the server.
-function nameCluster(uuid, body) {
-  return facesRequest(`${FACES_API}/clusters/${uuid}`, { method: 'PATCH', body });
+// Names a cluster after the contact `person` (a uuid), or clears its name
+// with null. Its faces of a photo the person is already in are folded into
+// theirs by the server: a cluster emptied that way is gone, and the answer is
+// then the person's own cluster, under another uuid.
+function nameCluster(uuid, person) {
+  return facesRequest(`${FACES_API}/clusters/${uuid}`, { method: 'PATCH', body: { person } });
+}
+
+// One after the other: a cluster may fold into the one named just before.
+async function nameClusters(uuids, person) {
+  const named = [];
+  for (const uuid of uuids) named.push(await nameCluster(uuid, person));
+  return named;
+}
+
+// Names faces after someone new. The contact is created in People first, then
+// `assign(person)` says the faces are theirs and answers the uuid of the
+// cluster they went to, whose cover becomes the contact's photo. That photo
+// is best effort: the naming holds without it. Answers the contact, or null
+// when `assign` answered no cluster: no face took the name.
+async function nameAfterNewContact(name, assign) {
+  const person = await facesRequest(PEOPLE_API, { method: 'POST', body: { display_name: name } });
+  let cluster = null;
+  try {
+    cluster = await assign(person);
+  } finally {
+    // Nobody was named after them, refused or skipped: left in People, the
+    // contact would be a stranger there, and a second try would make a
+    // namesake. Deleting it also clears whatever part of a naming went
+    // through before it failed.
+    if (!cluster) {
+      try {
+        await facesRequest(`${PEOPLE_API}/${person.uuid}`, { method: 'DELETE' });
+      } catch (_) {
+        // What `assign` had to say is what there is to show.
+      }
+    }
+  }
+  if (!cluster) return null;
+  try {
+    await facesRequest(`${FACES_API}/clusters/${cluster}/use-cover-as-avatar`, { method: 'POST' });
+  } catch (_) {
+    // No face picture to give: the contact has no photo yet.
+  }
+  return person;
 }
 
 // What a merge may take in: every unnamed cluster, and one entry per named
@@ -127,19 +207,19 @@ function nameCluster(uuid, body) {
 function mergeCandidates(clusters, target) {
   const byPerson = {};
   for (const c of clusters) {
-    if (c.person) (byPerson[c.person] = byPerson[c.person] || []).push(c);
+    if (c.person) (byPerson[c.person.uuid] = byPerson[c.person.uuid] || []).push(c);
   }
-  const seen = new Set(target.person ? [target.person] : []);
+  const seen = new Set(target.person ? [target.person.uuid] : []);
   return clusters
     .filter((c) => {
       if (c.uuid === target.uuid) return false;
       if (!c.person) return true;
-      if (seen.has(c.person)) return false;
-      seen.add(c.person);
+      if (seen.has(c.person.uuid)) return false;
+      seen.add(c.person.uuid);
       return true;
     })
     .map((c) => {
-      const members = c.person ? byPerson[c.person] : [c];
+      const members = c.person ? byPerson[c.person.uuid] : [c];
       return {
         ...c,
         members: members.map((m) => m.uuid),
@@ -169,7 +249,7 @@ function foldName(text) {
 function filterMergeCandidates(clusters, query, selected) {
   const q = foldName(query);
   if (!q) return clusters;
-  return clusters.filter((c) => selected.includes(c.uuid) || foldName(c.person_name).includes(q));
+  return clusters.filter((c) => selected.includes(c.uuid) || foldName(c.person && c.person.name).includes(q));
 }
 
 window.photosFacesMixin = function photosFacesMixin() {
@@ -298,7 +378,7 @@ window.photosFacesMixin = function photosFacesMixin() {
         switch (action) {
           case 'hide':
           case 'show':
-            await this._patchClusters(card, { hidden: action === 'hide' });
+            await this._patchClusters(card, { is_hidden: action === 'hide' });
             await this._reloadView();
             break;
           case 'name':
@@ -307,7 +387,7 @@ window.photosFacesMixin = function photosFacesMixin() {
           case 'avatar':
             // The first cluster of a person is the one whose cover stands
             // for them.
-            await facesRequest(`${FACES_API}/clusters/${card.clusters[0]}/avatar`, { method: 'POST' });
+            await facesRequest(`${FACES_API}/clusters/${card.clusters[0]}/use-cover-as-avatar`, { method: 'POST' });
             window.AppAlert.success(
               interpolate(gettext('Contact photo of %(name)s updated'), { name: card.person.name }, true),
               { duration: 2500 },
@@ -389,9 +469,7 @@ window.photosFacesMixin = function photosFacesMixin() {
 
     async chooseName(person) {
       await this._name(async (target) => {
-        for (const uuid of target.clusters) {
-          await nameCluster(uuid, { person: person.uuid });
-        }
+        await nameClusters(target.clusters, person.uuid);
         return person.uuid;
       });
     },
@@ -400,12 +478,12 @@ window.photosFacesMixin = function photosFacesMixin() {
       const name = this.nameDialog.query.trim();
       if (!name) return;
       await this._name(async (target) => {
-        const [first, ...rest] = target.clusters;
-        const named = await nameCluster(first, { new_person: name });
-        for (const uuid of rest) {
-          await nameCluster(uuid, { person: named.person });
-        }
-        return named.person;
+        const person = await nameAfterNewContact(name, async (created) => {
+          // The first cluster of a card is the one whose cover stands for it.
+          const [first] = await nameClusters(target.clusters, created.uuid);
+          return first.uuid;
+        });
+        return person.uuid;
       });
     },
 
@@ -438,7 +516,7 @@ window.photosFacesMixin = function photosFacesMixin() {
       };
       document.getElementById('merge-clusters-dialog').showModal();
       try {
-        const clusters = await facesRequest(`${FACES_API}/clusters`);
+        const clusters = await visibleClusters();
         const uuid = card.uuid || card.clusters[0];
         const target = clusters.find((c) => c.uuid === uuid) || { ...card, uuid };
         this.mergeDialog.target = target;
@@ -497,7 +575,8 @@ window.photosFacesMixin = function photosFacesMixin() {
           // Named after different people: the user picks the name to keep,
           // the one of the person merged into unless they say otherwise.
           this.mergeDialog.choices = persons;
-          this.mergeDialog.person = (persons.find((p) => p.uuid === target.person) || persons[0]).uuid;
+          const own = target.person ? target.person.uuid : null;
+          this.mergeDialog.person = (persons.find((p) => p.uuid === own) || persons[0]).uuid;
         } else {
           window.AppAlert.error(err.message || gettext('Could not merge'));
         }
@@ -536,7 +615,7 @@ window.photosFacesMixin = function photosFacesMixin() {
         .map((el) => ({
           uuid: el.dataset.cluster || null,
           clusters: el.dataset.clusters.split(',').filter(Boolean),
-          person: el.dataset.person || null,
+          person: el.dataset.person ? { uuid: el.dataset.person, name: el.dataset.personName } : null,
           cover_url: el.querySelector('img') ? el.querySelector('img').getAttribute('src') : null,
         }));
     },
@@ -569,8 +648,8 @@ window.photosFacesMixin = function photosFacesMixin() {
     async _loadFacesDialog() {
       const photo = this.facesDialog.photo;
       const [faces, clusters, persons] = await Promise.all([
-        facesRequest(`${FACES_API}/files/${photo.uuid}/faces`),
-        facesRequest(`${FACES_API}/clusters`),
+        photoFaces(photo.uuid),
+        visibleClusters(),
         facesRequest(personsUrl('')),
       ]);
       this.facesDialog.faces = faces;
@@ -578,8 +657,11 @@ window.photosFacesMixin = function photosFacesMixin() {
       this.facesDialog.persons = persons;
     },
 
+    // The visible cluster a face is in: null for a face in none, or in one
+    // hidden from People.
     clusterOf(face) {
-      return this.facesDialog.clusters.find((c) => c.uuid === face.cluster) || null;
+      const uuid = faceClusterUuid(face);
+      return (uuid && this.facesDialog.clusters.find((c) => c.uuid === uuid)) || null;
     },
 
     facesDialogIsVideo() {
@@ -599,7 +681,7 @@ window.photosFacesMixin = function photosFacesMixin() {
 
     faceLabel(face) {
       const cluster = this.clusterOf(face);
-      if (cluster && cluster.person_name) return cluster.person_name;
+      if (cluster && cluster.person) return cluster.person.name;
       if (cluster) {
         return interpolate(
           ngettext('Unnamed, %(count)s photo', 'Unnamed, %(count)s photos', cluster.photo_count),
@@ -619,29 +701,30 @@ window.photosFacesMixin = function photosFacesMixin() {
     // The other face of this photo that already is `person`, or null: picking
     // the person for `face` folds it into that one, the same person twice.
     facePersonTaken(face, person) {
-      return this.facesDialog.faces.find((f) => {
-        const cluster = f.uuid !== face.uuid ? this.clusterOf(f) : null;
-        return !!cluster && cluster.person === person.uuid;
-      }) || null;
+      return this.facesDialog.faces.find(
+        (f) => f.uuid !== face.uuid && !!f.person && f.person.uuid === person.uuid,
+      ) || null;
     },
 
     // The same, for an unnamed cluster.
     faceClusterTaken(face, cluster) {
-      return this.facesDialog.faces.find((f) => f.uuid !== face.uuid && f.cluster === cluster.uuid) || null;
+      return this.facesDialog.faces.find(
+        (f) => f.uuid !== face.uuid && faceClusterUuid(f) === cluster.uuid,
+      ) || null;
     },
 
     // Everyone but who the face already is; the people other faces of the
     // photo are come too, to say this face is them instead.
     pickablePersons(face) {
-      const own = this.clusterOf(face);
+      const own = face.person ? face.person.uuid : null;
       const source = this.facesDialog.results || this.facesDialog.persons;
-      return source.filter((p) => !(own && own.person === p.uuid));
+      return source.filter((p) => p.uuid !== own);
     },
 
     // Unnamed clusters, while no name is typed: someone who has no name yet.
     pickableClusters(face) {
       if (this.facesDialog.query.trim()) return [];
-      return this.facesDialog.clusters.filter((c) => !c.person && c.uuid !== face.cluster);
+      return this.facesDialog.clusters.filter((c) => !c.person && c.uuid !== faceClusterUuid(face));
     },
 
     async searchFacePersons() {
@@ -672,7 +755,7 @@ window.photosFacesMixin = function photosFacesMixin() {
       this.facesDialog.results = null;
     },
 
-    async _correctFace(face, request) {
+    async _correctFace(request) {
       this.facesDialog.busy = true;
       try {
         await request();
@@ -688,36 +771,40 @@ window.photosFacesMixin = function photosFacesMixin() {
       }
     },
 
-    _patchFace(face, body) {
-      return this._correctFace(face, () => facesRequest(`${FACES_API}/faces/${face.uuid}`, { method: 'PATCH', body }));
+    // Whose face it is: `body` names a cluster or a contact. Answers the face.
+    _moveFace(face, body) {
+      return facesRequest(`${FACES_API}/faces/${face.uuid}`, { method: 'PATCH', body });
     },
 
     confirmFace(face) {
-      return this._patchFace(face, { assignment: 'confirmed' });
+      return this._correctFace(() => facesRequest(`${FACES_API}/faces/${face.uuid}/confirm`, { method: 'POST' }));
     },
 
     rejectFace(face) {
-      return this._patchFace(face, { cluster: null });
+      return this._correctFace(() => facesRequest(`${FACES_API}/faces/${face.uuid}/reject`, { method: 'POST' }));
     },
 
     assignFace(face, cluster) {
-      return this._patchFace(face, { cluster: cluster.uuid });
+      return this._correctFace(() => this._moveFace(face, { cluster: cluster.uuid }));
     },
 
     assignFaceToPerson(face, person) {
-      return this._patchFace(face, { to_person: person.uuid });
+      return this._correctFace(() => this._moveFace(face, { person: person.uuid }));
     },
 
     newPersonForFace(face) {
       const name = this.facesDialog.query.trim();
       if (!name) return null;
-      return this._patchFace(face, { new_person: name });
+      return this._correctFace(() => nameAfterNewContact(
+        name,
+        async (person) => faceClusterUuid(await this._moveFace(face, { person: person.uuid })),
+      ));
     },
 
     // Someone who has no cluster yet, and no name either: the face starts
     // an unnamed cluster, confirmed.
     startCluster(face) {
-      return this._correctFace(face, () => facesRequest(`${FACES_API}/clusters`, {
+      return this._correctFace(() => facesRequest(`${FACES_API}/clusters`, {
         method: 'POST',
         body: { face: face.uuid },
       }));
@@ -739,8 +826,8 @@ window.photosFacesMixin = function photosFacesMixin() {
     async _faceInCurrentCluster(photo) {
       const current = this.currentCluster();
       if (!current) return null;
-      const faces = await facesRequest(`${FACES_API}/files/${photo.uuid}/faces`);
-      return faces.find((f) => current.clusters.includes(f.cluster)) || null;
+      const faces = await photoFaces(photo.uuid);
+      return faces.find((f) => current.clusters.includes(faceClusterUuid(f))) || null;
     },
 
     async useAsCover(photo) {
@@ -748,11 +835,12 @@ window.photosFacesMixin = function photosFacesMixin() {
       try {
         const face = await this._faceInCurrentCluster(photo);
         if (!face) return;
-        await facesRequest(`${FACES_API}/clusters/${face.cluster}`, {
+        const cluster = face.cluster.uuid;
+        await facesRequest(`${FACES_API}/clusters/${cluster}`, {
           method: 'PATCH',
           body: { cover: face.uuid },
         });
-        await this._offerCoverToContact(this.currentCluster().person, face.cluster);
+        await this._offerCoverToContact(this.currentCluster().person, cluster);
         await this._reloadView();
       } catch (err) {
         window.AppAlert.error(err.message || gettext('Could not change the cover'));
@@ -777,7 +865,7 @@ window.photosFacesMixin = function photosFacesMixin() {
         });
         if (!ok) return;
       }
-      await facesRequest(`${FACES_API}/clusters/${clusterUuid}/avatar`, { method: 'POST' });
+      await facesRequest(`${FACES_API}/clusters/${clusterUuid}/use-cover-as-avatar`, { method: 'POST' });
       window.AppAlert.success(
         interpolate(gettext('Also the contact photo of %(name)s in People'), { name: person.name }, true),
         { duration: 2500 },
@@ -787,7 +875,7 @@ window.photosFacesMixin = function photosFacesMixin() {
     async _rejectFace(photo) {
       const face = await this._faceInCurrentCluster(photo);
       if (!face) return;
-      await facesRequest(`${FACES_API}/faces/${face.uuid}`, { method: 'PATCH', body: { cluster: null } });
+      await facesRequest(`${FACES_API}/faces/${face.uuid}/reject`, { method: 'POST' });
     },
 
     async rejectFromCluster(photo) {
@@ -888,6 +976,7 @@ function faceDoneMessage(action, count) {
       text = ngettext('%(count)s face unhidden', '%(count)s faces unhidden', count);
       break;
     case 'assign':
+    case 'split':
       text = ngettext('%(count)s face moved', '%(count)s faces moved', count);
       break;
     default:
@@ -903,14 +992,20 @@ function faceSelectionActions(lists) {
   return lists[0].filter((action) => action.bulk && lists.every((list) => list.some((a) => a.id === action.id)));
 }
 
+// The cluster the faces a batch moved went to, or null when it moved none.
+function batchCluster(result) {
+  const moved = result ? result.changed.find((face) => face.cluster) : null;
+  return moved ? moved.cluster.uuid : null;
+}
+
 // What the toast says once a batch is back. `target` names who the faces
-// went to, for an assign.
+// went to, for an assign or a split.
 function faceBatchMessage(action, result, target) {
-  const done = result.done.length;
+  const done = result.changed.length;
   const skipped = result.skipped.length;
   let message = '';
   if (done) {
-    message = action === 'assign' && target
+    message = (action === 'assign' || action === 'split') && target
       ? interpolate(
         ngettext('%(count)s face moved to %(name)s', '%(count)s faces moved to %(name)s', done),
         { count: done, name: target },
@@ -958,8 +1053,8 @@ async function undoBatches(endpoint, tokens, restoredMessage) {
   try {
     let restored = 0;
     for (const token of tokens.slice().reverse()) {
-      const result = await facesRequest(endpoint, { method: 'POST', body: { token } });
-      restored += result.restored;
+      const rows = await facesRequest(endpoint, { method: 'POST', body: { token } });
+      restored += rows.length;
     }
     window.AppAlert.success(restoredMessage(restored), { duration: 2500 });
   } catch (err) {
@@ -981,7 +1076,7 @@ async function undoClusterAnswer(cluster, answer, tokens) {
   try {
     await facesRequest(`${FACES_API}/clusters/${cluster}`, {
       method: 'PATCH',
-      body: answer.hide ? { hidden: false } : { person: null },
+      body: answer.hide ? { is_hidden: false } : { person: null },
     });
   } catch (err) {
     window.AppAlert.error(err.message || gettext('Could not undo'));
@@ -1073,7 +1168,7 @@ window.faceSelectionMixin = function faceSelectionMixin() {
         this.faceActions = null;
         try {
           for (let i = 0; i < missing.length; i += FACE_ACTIONS_BATCH) {
-            const data = await facesRequest(`${FACES_API}/faces/actions`, {
+            const data = await facesRequest(`${FACES_API}/faces/available-actions`, {
               method: 'POST',
               body: { uuids: missing.slice(i, i + FACE_ACTIONS_BATCH) },
             });
@@ -1098,16 +1193,16 @@ window.faceSelectionMixin = function faceSelectionMixin() {
       return this.applyFaceBatch({ action: id });
     },
 
-    // Applies `body` to `uuids`, the selection by default. Returns the
-    // batch's answer, or null when it failed.
-    async applyFaceBatch(body, uuids = this.selectedFaces.slice(), target = null) {
+    // Applies `batch` ({ action, data }) to `uuids`, the selection by
+    // default. Returns the batch's answer, or null when it failed.
+    async applyFaceBatch(batch, uuids = this.selectedFaces.slice(), target = null) {
       if (!uuids.length || this.faceBusy) return null;
       this.faceBusy = true;
       let result;
       try {
         result = await facesRequest(`${FACES_API}/faces/batch`, {
           method: 'POST',
-          body: { ...body, faces: uuids },
+          body: { ...batch, uuids },
         });
       } catch (err) {
         window.AppAlert.error(err.message || gettext('Could not correct the faces'));
@@ -1115,13 +1210,14 @@ window.faceSelectionMixin = function faceSelectionMixin() {
       } finally {
         this.faceBusy = false;
       }
-      result.done.forEach((uuid) => { delete this._faceActionsCache[uuid]; });
-      const done = new Set(result.done);
+      const changed = result.changed.map((face) => face.uuid);
+      changed.forEach((uuid) => { delete this._faceActionsCache[uuid]; });
+      const done = new Set(changed);
       this.selectedFaces = this.selectedFaces.filter((uuid) => !done.has(uuid));
-      if (result.done.length) this.facesSettled(result.done, body.action);
-      const message = faceBatchMessage(body.action, result, target);
-      const actions = faceBatchActions(result.undo ? [result.undo] : []);
-      if (!result.done.length) {
+      if (changed.length) this.facesSettled(changed, batch.action);
+      const message = faceBatchMessage(batch.action, result, target);
+      const actions = faceBatchActions(result.undo_token ? [result.undo_token] : []);
+      if (!changed.length) {
         window.AppAlert.warning(message, { duration: 8000, actions });
       } else {
         window.AppAlert.success(message, { duration: 8000, actions });
@@ -1137,10 +1233,10 @@ window.faceSelectionMixin = function faceSelectionMixin() {
       try {
         const [results, clusters] = await Promise.all([
           facesRequest(personsUrl('')),
-          facesRequest(`${FACES_API}/clusters`),
+          visibleClusters({ unnamed: true }),
         ]);
         this.assignDialog.results = results;
-        this.assignDialog.clusters = clusters.filter((c) => !c.person);
+        this.assignDialog.clusters = clusters;
       } catch (err) {
         window.AppAlert.error(err.message || gettext('Could not load people'));
       } finally {
@@ -1167,26 +1263,39 @@ window.faceSelectionMixin = function faceSelectionMixin() {
       document.getElementById('face-assign-dialog').close();
     },
 
-    _assign(body, target) {
+    _assign(batch, target) {
       this.closeAssignDialog();
-      return this.applyFaceBatch({ action: 'assign', ...body }, undefined, target);
+      return this.applyFaceBatch(batch, undefined, target);
     },
 
     assignToPerson(person) {
-      return this._assign({ person: person.uuid }, person.name);
+      return this._assign({ action: 'assign', data: { person: person.uuid } }, person.name);
     },
 
-    assignToNewPerson() {
+    // The selection is read before the contact is created: a batch with
+    // nothing to send must not leave a contact behind.
+    async assignToNewPerson() {
       const name = this.assignDialog.query.trim();
-      return name ? this._assign({ new_person: name }, name) : null;
+      const uuids = this.selectedFaces.slice();
+      if (!name || !uuids.length || this.faceBusy) return null;
+      this.closeAssignDialog();
+      try {
+        return await nameAfterNewContact(name, async (person) => batchCluster(
+          await this.applyFaceBatch({ action: 'assign', data: { person: person.uuid } }, uuids, name),
+        ));
+      } catch (err) {
+        window.AppAlert.error(err.message || gettext('Could not correct the faces'));
+        return null;
+      }
     },
 
     assignToCluster(cluster) {
-      return this._assign({ cluster: cluster.uuid }, gettext('an unnamed person'));
+      return this._assign({ action: 'assign', data: { cluster: cluster.uuid } }, gettext('an unnamed person'));
     },
 
+    // Someone with no name yet: the faces start a cluster of their own.
     assignToSomeoneNew() {
-      return this._assign({ new_cluster: true }, gettext('someone new'));
+      return this._assign({ action: 'split' }, gettext('someone new'));
     },
   };
 };
@@ -1273,7 +1382,7 @@ window.silhouetteBoard = function silhouetteBoard(dataId, person) {
     },
 
     rejectSilhouettes() {
-      return this.answerSilhouettes({ action: 'reject', person: this.person.uuid });
+      return this.answerSilhouettes({ action: 'reject', data: { person: this.person.uuid } });
     },
 
     hideSilhouettes() {
@@ -1295,10 +1404,11 @@ window.silhouetteBoard = function silhouetteBoard(dataId, person) {
 
     assignSilhouettes(target) {
       document.getElementById('silhouette-assign-dialog').close();
-      return this.answerSilhouettes({ action: 'assign', person: target.uuid }, target.name);
+      return this.answerSilhouettes({ action: 'assign', data: { person: target.uuid } }, target.name);
     },
 
-    async answerSilhouettes(body, target = null) {
+    // `batch` is { action, data }, applied to the selection.
+    async answerSilhouettes(batch, target = null) {
       const uuids = this.selectedFaces.slice();
       if (!uuids.length || this.faceBusy) return null;
       this.faceBusy = true;
@@ -1306,7 +1416,7 @@ window.silhouetteBoard = function silhouetteBoard(dataId, person) {
       try {
         result = await facesRequest(`${FACES_API}/appearances/batch`, {
           method: 'POST',
-          body: { ...body, appearances: uuids },
+          body: { ...batch, uuids },
         });
       } catch (err) {
         window.AppAlert.error(err.message || gettext('Could not save'));
@@ -1314,14 +1424,16 @@ window.silhouetteBoard = function silhouetteBoard(dataId, person) {
       } finally {
         this.faceBusy = false;
       }
-      const done = new Set(result.done);
+      const changed = result.changed.map((appearance) => appearance.uuid);
+      const done = new Set(changed);
       this.selectedFaces = this.selectedFaces.filter((uuid) => !done.has(uuid));
-      const settled = settleFaces(this.faces, this.total, result.done);
+      const settled = settleFaces(this.faces, this.total, changed);
       this.faces = settled.faces;
       this.total = settled.total;
-      const message = outfitMessage(body.action, result, target);
-      const actions = result.undo ? [{ label: gettext('Undo'), onClick: () => undoOutfitAnswer([result.undo]) }] : [];
-      if (!result.done.length) window.AppAlert.warning(message, { duration: 8000, actions });
+      const message = outfitMessage(batch.action, result, target);
+      const undo = result.undo_token;
+      const actions = undo ? [{ label: gettext('Undo'), onClick: () => undoOutfitAnswer([undo]) }] : [];
+      if (!changed.length) window.AppAlert.warning(message, { duration: 8000, actions });
       else window.AppAlert.success(message, { duration: 8000, actions });
       if (!this.faces.length && this.total > 0) {
         // The next ones were left out of the page.
@@ -1335,35 +1447,34 @@ window.silhouetteBoard = function silhouetteBoard(dataId, person) {
   };
 };
 
-// What answering a review card sends, in order. `kept` and `left` are the
-// uuids of the card's faces kept and left out; `answer` is who the kept ones
-// are ({ person } or { new_person }), or { hide: true } for nobody to name.
-// The faces left out are taken out of whatever group the answer settles, and
-// otherwise left as they were: either way they come back on a later card.
+// What answering a review card sends, in order: `batch` steps go to the faces
+// batch, `appearances` steps to the appearances one, a `cluster` step is a
+// change to the card's cluster. `kept` and `left` are the uuids of the card's
+// faces kept and left out; `answer` is who the kept ones are ({ person }, a
+// contact's uuid), or { hide: true } for nobody to name. The faces left out
+// are taken out of whatever group the answer settles, and otherwise left as
+// they were: either way they come back on a later card.
 function reviewSteps(card, kept, left, answer) {
   const steps = [];
   if (card.kind === 'outfit') return outfitSteps(card, kept, left, answer);
   if (card.kind === 'silhouette') return silhouetteSteps(card, kept, left, answer);
   if (card.kind === 'cluster') {
     // The whole cluster is named, its faces past the card's included.
-    if (left.length) steps.push({ batch: { action: 'reject', faces: left } });
-    if (answer.hide) steps.push({ cluster: { hidden: true } });
-    else if (answer.person) steps.push({ cluster: { person: answer.person } });
-    else steps.push({ cluster: { new_person: answer.new_person } });
+    if (left.length) steps.push({ batch: { action: 'reject', uuids: left } });
+    steps.push({ cluster: answer.hide ? { is_hidden: true } : { person: answer.person } });
     return steps;
   }
   if (answer.hide) {
-    if (kept.length) steps.push({ batch: { action: 'hide', faces: kept } });
+    if (kept.length) steps.push({ batch: { action: 'hide', uuids: kept } });
     return steps;
   }
   if (card.kind === 'check' && answer.person === card.guess.uuid) {
-    if (kept.length) steps.push({ batch: { action: 'confirm', faces: kept } });
-    if (left.length) steps.push({ batch: { action: 'reject', faces: left } });
+    if (kept.length) steps.push({ batch: { action: 'confirm', uuids: kept } });
+    if (left.length) steps.push({ batch: { action: 'reject', uuids: left } });
     return steps;
   }
   if (kept.length) {
-    const target = answer.person ? { person: answer.person } : { new_person: answer.new_person };
-    steps.push({ batch: { action: 'assign', faces: kept, ...target } });
+    steps.push({ batch: { action: 'assign', uuids: kept, data: { person: answer.person } } });
   }
   return steps;
 }
@@ -1373,19 +1484,19 @@ function reviewSteps(card, kept, left, answer) {
 function outfitSteps(card, kept, left, answer) {
   const steps = [];
   if (answer.hide) {
-    if (kept.length) steps.push({ appearances: { action: 'hide', appearances: kept } });
+    if (kept.length) steps.push({ appearances: { action: 'hide', uuids: kept } });
     return steps;
   }
   if (answer.person === card.guess.uuid) {
     // The person the card showed: the server skips anyone suggested someone
     // else since the page loaded.
-    const person = card.guess.uuid;
-    if (kept.length) steps.push({ appearances: { action: 'confirm', appearances: kept, person } });
-    if (left.length) steps.push({ appearances: { action: 'reject', appearances: left, person } });
+    const data = { person: card.guess.uuid };
+    if (kept.length) steps.push({ appearances: { action: 'confirm', uuids: kept, data } });
+    if (left.length) steps.push({ appearances: { action: 'reject', uuids: left, data } });
     return steps;
   }
   if (kept.length) {
-    steps.push({ appearances: { action: 'assign', appearances: kept, person: answer.person } });
+    steps.push({ appearances: { action: 'assign', uuids: kept, data: { person: answer.person } } });
   }
   return steps;
 }
@@ -1397,14 +1508,13 @@ function outfitSteps(card, kept, left, answer) {
 function silhouetteSteps(card, kept, left, answer) {
   const steps = [];
   if (answer.hide) {
-    if (kept.length) steps.push({ appearances: { action: 'hide', appearances: kept } });
+    if (kept.length) steps.push({ appearances: { action: 'hide', uuids: kept } });
     return steps;
   }
-  if (kept.length) {
-    steps.push({ appearances: { action: 'assign', appearances: kept, person: answer.person } });
-  }
+  const data = { person: answer.person };
+  if (kept.length) steps.push({ appearances: { action: 'assign', uuids: kept, data } });
   if (card.guess && answer.person === card.guess.uuid && left.length) {
-    steps.push({ appearances: { action: 'reject', appearances: left, person: answer.person } });
+    steps.push({ appearances: { action: 'reject', uuids: left, data } });
   }
   return steps;
 }
@@ -1430,7 +1540,7 @@ function outfitDoneMessage(action, count) {
 
 // What the toast says once an outfit card's answer is back.
 function outfitMessage(action, result, target) {
-  const done = result.done.length;
+  const done = result.changed.length;
   const skipped = result.skipped.length;
   let message = '';
   if (done) {
@@ -1906,7 +2016,7 @@ window.facesReview = function facesReview() {
     pick(card, option, fromKeyboard = false) {
       if (!this.canPick(card, option)) return null;
       const answer = option.kind === 'create'
-        ? { new_person: option.name, name: option.name }
+        ? { create: true, name: option.name }
         : { person: option.person.uuid, name: option.person.name };
       return this._settle(card, answer, fromKeyboard);
     },
@@ -1920,42 +2030,68 @@ window.facesReview = function facesReview() {
       return this._settle(card, { hide: true }, fromKeyboard);
     },
 
+    // Sends a card's steps in order, noting in `sent` what went through: how
+    // many steps, the undo tokens, the first batch's answer and the cluster
+    // the card's own became. Answers the uuid of the cluster the kept faces
+    // ended up in, or null when no step says.
+    async _send(card, steps, sent) {
+      let cluster = null;
+      for (const step of steps) {
+        if (step.cluster) {
+          const settled = await facesRequest(`${FACES_API}/clusters/${card.cluster}`, {
+            method: 'PATCH',
+            body: step.cluster,
+          });
+          sent.cluster = settled.uuid;
+          cluster = settled.uuid;
+        } else {
+          const [url, body] = step.batch
+            ? [`${FACES_API}/faces/batch`, step.batch]
+            : [`${FACES_API}/appearances/batch`, step.appearances];
+          const result = await facesRequest(url, { method: 'POST', body });
+          if (result.undo_token) sent.undo.push(result.undo_token);
+          if (!sent.main) sent.main = { action: body.action, result };
+          if (step.batch && body.action === 'assign') cluster = batchCluster(result);
+        }
+        sent.steps += 1;
+      }
+      return cluster;
+    },
+
     // Sends the answer; true once the card is settled and left the list. The
-    // card that takes its place gets the keyboard.
+    // card that takes its place gets the keyboard. `answer` is { person, name },
+    // { create: true, name } for someone to add to People first, or
+    // { hide: true }.
     async _settle(card, answer, fromKeyboard = false) {
       if (this.saving !== null) return false;
       const faces = card.faces.map((face) => face.uuid);
       const left = faces.filter((uuid) => this.isExcluded(card, uuid));
       const kept = faces.filter((uuid) => !this.isExcluded(card, uuid));
-      const undo = [];
-      let main = null;
-      let sent = 0;
+      const sent = { steps: 0, undo: [], main: null, cluster: null };
       this.saving = card.key;
       try {
-        for (const step of reviewSteps(card, kept, left, answer)) {
-          if (step.batch || step.appearances) {
-            const [url, body] = step.batch
-              ? [`${FACES_API}/faces/batch`, step.batch]
-              : [`${FACES_API}/appearances/batch`, step.appearances];
-            const result = await facesRequest(url, { method: 'POST', body });
-            if (result.undo) undo.push(result.undo);
-            if (!main) main = { action: body.action, body, result };
-          } else if (step.cluster.hidden) {
-            await facesRequest(`${FACES_API}/clusters/${card.cluster}`, { method: 'PATCH', body: step.cluster });
-          } else {
-            await nameCluster(card.cluster, step.cluster);
+        if (answer.create) {
+          const named = await nameAfterNewContact(answer.name, (person) => this._send(
+            card, reviewSteps(card, kept, left, { person: person.uuid }), sent,
+          ));
+          if (!named) {
+            // No face took the name: the card stays, read again from the server.
+            this._announce(card, answer, sent);
+            this._reloadQueue();
+            return false;
           }
-          sent += 1;
+        } else {
+          await this._send(card, reviewSteps(card, kept, left, answer), sent);
         }
       } catch (err) {
         window.AppAlert.error(err.message || gettext('Could not save'));
         // What went through changed the card: start again from the server.
-        if (sent) this._reloadQueue();
+        if (sent.steps) this._reloadQueue();
         return false;
       } finally {
         this.saving = null;
       }
-      this._announce(card, answer, main, undo);
+      this._announce(card, answer, sent);
       const index = this.cards.indexOf(card);
       this.cards = this.cards.filter((c) => c !== card);
       if (card.kind === 'cluster') this.toName = Math.max(0, this.toName - 1);
@@ -1975,14 +2111,21 @@ window.facesReview = function facesReview() {
       return true;
     },
 
-    _announce(card, answer, main, undo) {
+    // `sent` is what _send() noted of the answer.
+    _announce(card, answer, sent) {
+      const { main, undo } = sent;
       if (card.kind === 'cluster') {
         const named = answer.hide
           ? gettext('Hidden')
           : interpolate(gettext('Named %(name)s'), { name: answer.name }, true);
+        // Folded into the cluster the person already had, the card's own is
+        // gone: there is nothing left to take the name off.
+        const folded = sent.cluster !== card.cluster;
         window.AppAlert.success(named, {
           duration: 8000,
-          actions: [{ label: gettext('Undo'), onClick: () => undoClusterAnswer(card.cluster, answer, undo) }],
+          actions: folded
+            ? []
+            : [{ label: gettext('Undo'), onClick: () => undoClusterAnswer(card.cluster, answer, undo) }],
         });
         return;
       }
@@ -1994,7 +2137,7 @@ window.facesReview = function facesReview() {
       const actions = outfit
         ? (undo.length ? [{ label: gettext('Undo'), onClick: () => undoOutfitAnswer(undo) }] : [])
         : faceBatchActions(undo);
-      if (!main.result.done.length) {
+      if (!main.result.changed.length) {
         window.AppAlert.warning(message, { duration: 8000, actions });
         return;
       }

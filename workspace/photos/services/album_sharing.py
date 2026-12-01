@@ -50,13 +50,11 @@ def _target_filter(*, user=None, group=None, project=None):
 
 
 def share_album(album, *, role, acting_user, user=None, group=None, project=None):
-    """Make the target a member of *album* with *role*, or change its role.
+    """Make the target a member of *album* with *role*; returns the share.
 
-    Returns ``(share, created)``. The people the share reaches are told,
-    on creation as on a role change. Members only hear about photos added
-    after their invitation: the first share starts the album's
-    notification clock. A role change that costs someone the right to share
-    the album revokes what they handed out there (``album_revocation``).
+    The people the share reaches are told. Members only hear about photos
+    added after their invitation: the first share starts the album's
+    notification clock. A target already there keeps the share it has.
     """
     target = _target_filter(user=user, group=group, project=project)
     with transaction.atomic():
@@ -65,43 +63,44 @@ def share_album(album, *, role, acting_user, user=None, group=None, project=None
             **target,
             defaults={"role": role, "shared_by": acting_user},
         )
-        changed = not created and share.role != role
-        if changed:
-            share.role = role
-            share.save(update_fields=["role"])
-            revoke_lapsed_sharing(album_ids={album.pk})
         if album.notified_at is None:
             Album.objects.filter(pk=album.pk, notified_at__isnull=True).update(
                 notified_at=timezone.now()
             )
     if created:
         notify_shared(share, acting_user=acting_user)
-    elif changed:
-        notify_role_changed(share, acting_user=acting_user)
-    return share, created
+    return share
 
 
-def unshare_album(album, *, acting_user, user=None, group=None, project=None):
-    """Take the target out of *album*'s members; returns whether it was one.
+def change_share_role(share, role, *, acting_user):
+    """Give *share* another role, and tell the people it reaches.
+
+    A change that costs someone the right to share the album revokes what
+    they handed out there (``album_revocation``).
+    """
+    if share.role == role:
+        return share
+    with transaction.atomic():
+        share.role = role
+        share.save(update_fields=["role"])
+        revoke_lapsed_sharing(album_ids={share.album_id})
+    notify_role_changed(share, acting_user=acting_user)
+    return share
+
+
+def remove_share(share, *, acting_user):
+    """Take the target of *share* out of its album's members.
 
     What they contributed stays: an item is served while its contributor
     can share the file, member or not (see ``queries.vouched_items_q``).
     The links and shares made by people who could share the album only
     through this share go with it (``album_revocation``).
     """
-    target = _target_filter(user=user, group=group, project=project)
-    share = (
-        AlbumShare.objects.select_related("album", "shared_with_project")
-        .filter(album=album, **target)
-        .first()
-    )
-    if share is None:
-        return False
+    album_id = share.album_id
     with transaction.atomic():
         share.delete()
-        revoke_lapsed_sharing(album_ids={album.pk})
+        revoke_lapsed_sharing(album_ids={album_id})
     notify_removed(share, acting_user=acting_user)
-    return True
 
 
 def leave_album(album, user, *, remove_items=False):
@@ -134,9 +133,3 @@ def create_link(
         expires_at=expires_at,
         allow_download=allow_download,
     )
-
-
-def revoke_link(album, link_uuid):
-    """Delete *album*'s link *link_uuid*; returns whether there was one."""
-    deleted, _ = AlbumLink.objects.filter(album=album, uuid=link_uuid).delete()
-    return bool(deleted)

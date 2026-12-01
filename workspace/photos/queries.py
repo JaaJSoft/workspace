@@ -28,6 +28,8 @@ with ``hidden=True``: the Hidden view is the only way back to it.
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.db.models import (
+    BooleanField,
+    Case,
     Count,
     Exists,
     F,
@@ -36,6 +38,7 @@ from django.db.models import (
     OuterRef,
     Q,
     Value,
+    When,
     Window,
 )
 from django.db.models.functions import Lower, RowNumber, StrIndex
@@ -115,10 +118,28 @@ def _hidden_q(user):
 
 
 def _visibility(user, files, hidden):
-    """*files* the user hid when *hidden*, else those they did not."""
+    """*files* the user hid when *hidden*, those they did not when it is
+    False, and both when it is None."""
+    if hidden is None:
+        return files
     if hidden:
         return files.filter(_hidden_q(user))
     return files.exclude(_hidden_q(user))
+
+
+def with_hidden_flag(user, files):
+    """*files* carrying ``is_hidden``: hidden by *user* on their own, or
+    through a folder they hid around them."""
+    # A Case, not the bare condition: comparing the null group of a personal
+    # file with a hidden group folder is unknown to SQL, and a null flag is
+    # neither hidden nor visible to a filter.
+    return files.annotate(
+        is_hidden=Case(
+            When(_hidden_q(user), then=Value(True)),
+            default=Value(False),
+            output_field=BooleanField(),
+        )
+    )
 
 
 def _scoped_media(user, scope, hidden=False):
@@ -147,7 +168,8 @@ def library_files(user, scope=MINE, *, hidden=False):
 
     Trashed files drop out through the files helpers and come back on
     restore: their MediaItem row is left alone the whole time. So do hidden
-    ones, unless *hidden* asks for them alone.
+    ones, unless *hidden* asks for them alone (True) or along with the rest
+    (None).
     """
     return _scoped_media(user, scope, hidden).filter(media_item__isnull=False)
 
@@ -213,28 +235,23 @@ def hideable_files(user):
     )
 
 
-def hidden_folders(user):
-    """The folders *user* hid from their library that they can still open,
-    by path. A folder in the trash, or in a group they left, hides nothing
-    from them and is left out."""
+def hidden_entries(user):
+    """What *user* hid from their library and can still open: photos, videos
+    and folders, as ``HiddenFile`` rows by path. A folder in the trash, or in
+    a group they left, hides nothing from them and is left out."""
     return (
-        _folders(user)
-        .filter(pk__in=HiddenFile.objects.filter(owner=user).values("file_id"))
-        .select_related("group")
-        .order_by(Lower("path"), "pk")
+        HiddenFile.objects.filter(
+            owner=user, file__in=hideable_files(user).values("pk")
+        )
+        .select_related("file__group")
+        .order_by(Lower("file__path"), Lower("file__name"), "pk")
     )
 
 
-def still_hidden(user, file_uuids):
-    """The uuids among *file_uuids* that *user* still hides: on their own,
-    or through a folder they hid around them. A file out of their reach is
-    never named, so the answer cannot confirm it exists."""
-    return set(
-        hideable_files(user)
-        .filter(pk__in=file_uuids)
-        .filter(_hidden_q(user))
-        .values_list("pk", flat=True)
-    )
+def reachable_media(user):
+    """Every analyzed photo and video *user* can open, as live ``File`` rows
+    carrying ``is_hidden``: what they hid is among them, flagged."""
+    return with_hidden_flag(user, library_files(user, ALL, hidden=None))
 
 
 def media_type_counts(files):
@@ -551,6 +568,16 @@ def user_faces(user):
     if not faces_enabled(user):
         return Face.objects.none()
     return Face.objects.filter(owner=user, file__in=library_files(user).values("pk"))
+
+
+def with_person_flag(user, faces):
+    """*faces* with their cluster, carrying ``person_visible``: whether
+    *user* can still see the contact that cluster is named after."""
+    return faces.select_related("cluster__person").annotate(
+        person_visible=Exists(
+            user_persons(user).filter(pk=OuterRef("cluster__person_id"))
+        )
+    )
 
 
 def user_appearances(user):

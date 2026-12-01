@@ -28,13 +28,3 @@ def unhide_files(user, file_uuids):
     reachable = hideable_files(user).filter(pk__in=file_uuids).values("pk")
     deleted, _ = HiddenFile.objects.filter(owner=user, file_id__in=reachable).delete()
     return deleted
-
-
-def hidden_folder_data(folder):
-    """What the Preferences panel shows of a hidden folder."""
-    return {
-        "uuid": str(folder.uuid),
-        "name": folder.name,
-        "path": folder.path or folder.name,
-        "group": folder.group.name if folder.group_id else None,
-    }

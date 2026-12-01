@@ -39,7 +39,6 @@ from ..serializers import (
     name_taken_error,
 )
 from ..services.names import NameTaken
-from .files import duplicate_entries
 
 _CONTENT_RANGE = re.compile(r"^bytes (\d+)-(\d+)/(\d+|\*)$")
 
@@ -260,7 +259,7 @@ class UploadSessionFinalizeView(APIView):
         description=(
             "Store the received file in its folder, resolving a taken name the "
             "way the session's on_conflict asks. Answers as `POST /api/v1/files` "
-            "does: 201 with the new file and its `duplicates`, or 200 when it "
+            "does: 201 with the new file, or 200 when it "
             "replaced an existing file. Finalizing again answers the same, so a "
             "client whose answer was lost can ask again."
         ),
@@ -377,8 +376,7 @@ class UploadSessionFinalizeView(APIView):
                 {"detail": gettext("The uploaded file no longer exists.")},
                 status=status.HTTP_404_NOT_FOUND,
             )
-        data = FileSerializer(instance, context={"request": request}).data
-        data["duplicates"] = duplicate_entries(instance)
         return Response(
-            data, status=status.HTTP_200_OK if replaced else status.HTTP_201_CREATED
+            FileSerializer(instance, context={"request": request}).data,
+            status=status.HTTP_200_OK if replaced else status.HTTP_201_CREATED,
         )

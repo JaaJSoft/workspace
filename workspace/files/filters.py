@@ -1,41 +1,200 @@
-from rest_framework.filters import BaseFilterBackend
-from rest_framework.settings import api_settings
+"""The filters of the module's lists."""
 
+from django import forms
+from django.db.models import Q
+from django.db.models.functions import Lower
+from django_filters import rest_framework as filters
+
+from workspace.common.filters import (
+    BooleanFilter,
+    KeyFilter,
+    MultiValueFilter,
+    OrderingFilter,
+    without_none,
+)
 from workspace.common.search import apply_fulltext
 
+from .models import File, FileFavorite, FileTag, Tag, name_forms
+from .queries import full_path_q, reachable_files, shared_files_qs
 from .services.search_index import FILES_FTS
 
+MINE = "mine"
+SHARED = "shared"
+GROUPS = "groups"
+ALL = "all"
+SCOPES = (MINE, SHARED, GROUPS, ALL)
 
-class FileSearchFilter(BaseFilterBackend):
-    """Rank files by full-text relevance over their name and text content.
+SORTABLE = {
+    "name": Lower("name"),
+    "created_at": "created_at",
+    "updated_at": "updated_at",
+    "size": "size",
+}
 
-    Replaces DRF's SearchFilter, which could only match the columns of the
-    row: a note's text lives in file storage, so `?search=` had no way to see
-    it. Declare this backend AFTER the ordering filter - it has to get the
-    last word on order_by to sort by relevance, and the ordering filter
-    always applies the view's default ordering otherwise.
-    """
 
-    search_param = "search"
+def _named(values, field="name"):
+    named = Q()
+    for value in values:
+        named |= Q(**{f"{field}__fiexact": value})
+    return named
 
-    def filter_queryset(self, request, queryset, view):
-        term = (request.query_params.get(self.search_param) or "").strip()
-        if not term:
+
+class NodeFilter(filters.FilterSet):
+    """What every list of files and folders can be narrowed by."""
+
+    q = filters.CharFilter(
+        method="search",
+        help_text=(
+            "Text of the name and, for text formats, of the content. The "
+            "best matches come first unless `ordering` says otherwise."
+        ),
+    )
+    name = filters.CharFilter(
+        method="named",
+        strip=False,
+        help_text="The exact name, taken as sent.",
+    )
+    node_type = MultiValueFilter(child=forms.ChoiceField(choices=File.NodeType.choices))
+    type = MultiValueFilter(help_text="A file type: `pdf`, `markdown`, `image`...")
+    owner = MultiValueFilter(
+        field_name="owner_id", child=forms.IntegerField(), allow_me=True
+    )
+    owner_username = KeyFilter(field_name="owner__username")
+    group = MultiValueFilter(
+        child=forms.IntegerField(),
+        allow_none=True,
+        method="in_groups",
+        help_text="The folder of a group the caller is in.",
+    )
+    group_name = KeyFilter(method="in_groups_named")
+
+    class Meta:
+        model = File
+        fields = []
+
+    def search(self, queryset, name, value):
+        value = value.strip()
+        if not value:
             return queryset
-        queryset = apply_fulltext(queryset, term, index=FILES_FTS)
-        if request.query_params.get(api_settings.ORDERING_PARAM):
-            # An explicit ordering is the user's choice; relevance is only the
-            # default sort for a search.
-            return queryset
-        return queryset.order_by("-search_rank", "-updated_at")
+        return apply_fulltext(queryset, value, index=FILES_FTS).order_by(
+            "-search_rank", "-updated_at", "pk"
+        )
 
-    def get_schema_operation_parameters(self, view):
-        return [
-            {
-                "name": self.search_param,
-                "required": False,
-                "in": "query",
-                "description": "Full-text search over file names and text content.",
-                "schema": {"type": "string"},
-            }
-        ]
+    def named(self, queryset, name, value):
+        # Only the composed form is stored, but a node named before names
+        # were composed can still hold the other one.
+        return queryset.filter(name__in=name_forms(value))
+
+    def _groups(self, condition):
+        return self.request.user.groups.filter(condition).values("pk")
+
+    def in_groups(self, queryset, name, values):
+        held, personal = without_none(values)
+        condition = Q(group_id__in=self._groups(Q(pk__in=held)))
+        if personal:
+            condition |= Q(group__isnull=True)
+        return queryset.filter(condition)
+
+    def in_groups_named(self, queryset, name, values):
+        return queryset.filter(group_id__in=self._groups(_named(values)))
+
+
+class FileFilter(NodeFilter):
+    scope = filters.ChoiceFilter(
+        choices=[(scope, scope) for scope in SCOPES],
+        method="in_scope",
+        help_text=(
+            "`mine` for the caller's personal files, `groups` for their "
+            "groups' folders, `shared` for what others shared with them, "
+            "`all` (the default) for everything they can open."
+        ),
+    )
+    parent = MultiValueFilter(
+        child=forms.UUIDField(),
+        allow_none=True,
+        method="children_of",
+        help_text=(
+            "The folder a node sits in. `none` for the roots as the caller "
+            "sees them: a file that only reached them through a share has "
+            "no parent of theirs."
+        ),
+    )
+    ancestor = filters.UUIDFilter(
+        method="below",
+        help_text="A folder: everything below it, at any depth.",
+    )
+    exclude_ancestor = filters.UUIDFilter(
+        method="not_below",
+        help_text="A folder to leave out, with everything below it.",
+    )
+    tag = MultiValueFilter(child=forms.UUIDField(), method="tagged")
+    tag_name = KeyFilter(method="tagged_named")
+    favorite = BooleanFilter(method="favorites")
+    # Last: an explicit order wins over the relevance order of `q`.
+    ordering = OrderingFilter(fields=SORTABLE)
+
+    def in_scope(self, queryset, name, scope):
+        user = self.request.user
+        if scope == MINE:
+            return queryset.filter(owner=user, group__isnull=True)
+        if scope == GROUPS:
+            return queryset.filter(group__in=user.groups.all())
+        if scope == SHARED:
+            return queryset.filter(pk__in=shared_files_qs(user).values("pk"))
+        return queryset
+
+    def children_of(self, queryset, name, values):
+        # The folders above a node reached through a share are its owner's:
+        # it reads as a root, and is in no folder the caller can name.
+        folders, roots = without_none(values)
+        own = full_path_q(self.request.user)
+        condition = Q(parent_id__in=folders) & own
+        if roots:
+            condition |= Q(parent__isnull=True) | ~own
+        return queryset.filter(condition)
+
+    def _folder(self, uuid):
+        return (
+            reachable_files(self.request.user)
+            .filter(pk=uuid)
+            .only("uuid", "path", "node_type", "owner_id", "group_id")
+            .first()
+        )
+
+    def below(self, queryset, name, value):
+        folder = self._folder(value)
+        if folder is None:
+            return queryset.none()
+        return queryset.filter(folder._descendant_filter(include_self=False))
+
+    def not_below(self, queryset, name, value):
+        folder = self._folder(value)
+        if folder is None:
+            return queryset
+        return queryset.exclude(folder._descendant_filter())
+
+    def _tagged(self, queryset, tags):
+        # A subquery rather than a join: a file carrying two of the tags
+        # would otherwise come back twice.
+        held = FileTag.objects.filter(tag__in=tags)
+        return queryset.filter(pk__in=held.values("file_id"))
+
+    def tagged(self, queryset, name, values):
+        own = Tag.objects.filter(owner=self.request.user, pk__in=values)
+        return self._tagged(queryset, own)
+
+    def tagged_named(self, queryset, name, values):
+        own = Tag.objects.filter(_named(values), owner=self.request.user)
+        return self._tagged(queryset, own)
+
+    def favorites(self, queryset, name, value):
+        starred = FileFavorite.objects.filter(owner=self.request.user)
+        condition = Q(pk__in=starred.values("file_id"))
+        return queryset.filter(condition if value else ~condition)
+
+
+class TrashFilter(NodeFilter):
+    parent = MultiValueFilter(
+        field_name="parent_id", child=forms.UUIDField(), allow_none=True
+    )
+    ordering = OrderingFilter(fields={**SORTABLE, "deleted_at": "deleted_at"})

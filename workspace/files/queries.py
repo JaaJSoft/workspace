@@ -9,7 +9,14 @@ sees what.
 import enum
 
 from django.contrib.auth.models import Group
-from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q
+from django.db.models import (
+    BooleanField,
+    Exists,
+    ExpressionWrapper,
+    F,
+    OuterRef,
+    Q,
+)
 
 from .models import (
     File,
@@ -118,6 +125,12 @@ def accessible_file_ids(user, *, include_deleted=True):
         for branch in _access_branches(user)
     ]
     return arms[0].union(*arms[1:]).order_by()
+
+
+def reachable_files(user):
+    """The live nodes *user* can open, whichever way they reach them: what
+    the API lists and reads one from."""
+    return File.objects.filter(pk__in=accessible_file_ids(user, include_deleted=False))
 
 
 def user_files_qs(user):
@@ -246,11 +259,15 @@ def full_path_q(user):
 def annotate_for_serializer(queryset, user):
     """Prepare a File queryset for ``FileSerializer``."""
     # Imported lazily: the services package imports this module.
+    from .sensitivity import with_sensitivity
     from .services.scanning.policy import with_scan
     from .services.tags import viewer_file_tags
 
     return with_scan(
-        queryset.annotate(
+        with_sensitivity(queryset)
+        .select_related("owner", "group")
+        .annotate(
+            parent_name=F("parent__name"),
             is_favorite=Exists(
                 FileFavorite.objects.filter(owner=user, file_id=OuterRef("pk"))
             ),
@@ -268,7 +285,8 @@ def annotate_for_serializer(queryset, user):
             full_path_visible=ExpressionWrapper(
                 full_path_q(user), output_field=BooleanField()
             ),
-        ).prefetch_related(viewer_file_tags(user))
+        )
+        .prefetch_related(viewer_file_tags(user))
     )
 
 

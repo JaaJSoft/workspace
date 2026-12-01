@@ -21,11 +21,12 @@ from rest_framework.response import Response
 from workspace.common.http_ranges import safe_filename, serve_with_ranges
 from workspace.common.serializers import UuidListSerializer
 from workspace.common.views import rows_in_order
+from workspace.files.serializers import ThumbnailQuerySerializer
+from workspace.files.services.downloads import edited_download_response, zip_stream
 from workspace.files.services.image_edits import downloads_edited
 from workspace.files.services.thumbnails.generation import thumbnail_variant_path
 
 from ..queries import album_files
-from ..serializers import ThumbnailQuerySerializer
 from ..services.album_renditions import (
     RenditionBusy,
     RenditionUnavailable,
@@ -57,8 +58,6 @@ def content_response(request, file_obj, *, attachment=False):
     # A download is the photo as everyone sees it; inline, the viewer applies
     # the edit itself.
     if attachment and downloads_edited(file_obj):
-        from workspace.files.viewsets.content import edited_download_response
-
         response = edited_download_response(file_obj)
         if response is not None:
             return response
@@ -126,15 +125,13 @@ def archive_response(files, title):
     Ordered as the album reads by capture date; a file whose blob is gone is
     left out rather than failing the whole archive.
     """
-    from workspace.files.viewsets.content import _build_zip_stream
-
     ordered = (
         files.exclude(content="")
         .exclude(content__isnull=True)
         .order_by(F("media_item__taken_at").asc(nulls_last=True), "created_at", "uuid")
         .only("uuid", "name", "content", "size")
     )
-    stream = _build_zip_stream(_arcnames(ordered.iterator()))
+    stream = zip_stream(_arcnames(ordered.iterator()))
     response = StreamingHttpResponse(stream, content_type="application/zip")
     response["Content-Disposition"] = (
         f'attachment; filename="{safe_filename(title or "album")}.zip"'

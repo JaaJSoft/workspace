@@ -15,8 +15,8 @@ from workspace.common.serializers import (
     UuidListSerializer,
 )
 from workspace.files.models import File
+from workspace.files.serializers import FolderSummarySerializer
 from workspace.files.services.image_edits import versioned_thumbnail_url
-from workspace.files.services.thumbnails.generation import THUMBNAIL_SIZES
 from workspace.people.models import Person
 from workspace.people.queries import user_persons
 from workspace.projects.models import Project
@@ -83,11 +83,6 @@ class TagSummarySerializer(serializers.Serializer):
     name = serializers.CharField()
     color = serializers.CharField()
     icon = serializers.CharField()
-
-
-class FolderSummarySerializer(serializers.Serializer):
-    uuid = serializers.UUIDField()
-    name = serializers.CharField()
 
 
 # --- media -------------------------------------------------------------------------
@@ -976,15 +971,3 @@ class AppearanceBatchResultSerializer(serializers.Serializer):
     changed = AppearanceSerializer(many=True)
     skipped = SkippedSerializer(many=True)
     undo_token = serializers.CharField(allow_null=True)
-
-
-# --- bytes -------------------------------------------------------------------------
-
-
-class ThumbnailQuerySerializer(serializers.Serializer):
-    size = serializers.ChoiceField(
-        choices=THUMBNAIL_SIZES,
-        required=False,
-        default=THUMBNAIL_SIZES[-1],
-        help_text="Longest side in pixels; the largest without it.",
-    )

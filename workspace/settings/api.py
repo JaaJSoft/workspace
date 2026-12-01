@@ -100,6 +100,15 @@ SPECTACULAR_SETTINGS = {
         "ConversationRoleEnum": "workspace.chat.models.ConversationMember.Role",
         "MessageKindEnum": "workspace.chat.models.Message.Kind",
         "MailFolderTypeEnum": "workspace.mail.models.MailFolder.FolderType",
+        "FileNodeTypeEnum": "workspace.files.models.File.NodeType",
+        "LinkNodeTypeEnum": [("file", "file"), ("folder", "folder")],
+        "FilePermissionEnum": [
+            ("view", "view"),
+            ("write", "write"),
+            ("edit", "edit"),
+            ("manage", "manage"),
+        ],
+        "SharePermissionEnum": "workspace.files.models.FileShare.Permission",
         # The actions the batches of two modules share.
         "BatchDeleteActionEnum": [("delete", "delete")],
         "BatchEditActionEnum": [("edit", "edit")],
@@ -156,15 +165,30 @@ SPECTACULAR_SETTINGS = {
         },
         {
             "name": "Files",
-            "description": "Browse and manage files and folders.",
+            "description": (
+                "Files and folders, their content, and what a user marks for "
+                "themselves."
+            ),
         },
         {
-            "name": "Files - Tags",
-            "description": "File tags and their assignment to files.",
+            "name": "Files - Comments",
+            "description": "The comments of a file or a folder.",
+        },
+        {
+            "name": "Files - Sharing",
+            "description": "Who a file is shared with, and its public links.",
         },
         {
             "name": "Files - Shared Links",
-            "description": "Public share links for files.",
+            "description": "What a public link opens, without an account.",
+        },
+        {
+            "name": "Files - Storage",
+            "description": "What takes up space, and syncing with the storage.",
+        },
+        {
+            "name": "Files - Tags",
+            "description": "The caller's tags, and the files that carry them.",
         },
         {
             "name": "Imports",

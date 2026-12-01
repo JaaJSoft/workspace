@@ -102,12 +102,24 @@ class ManyInOneQuery:
         refused as that lookup refuses it."""
         if self.pk_field is not None:
             item = self.pk_field.to_internal_value(item)
-        try:
-            if isinstance(item, bool):
-                raise TypeError
-            return item, key_field.get_prep_value(item)
-        except TypeError, ValueError:
+        key = _prep_key(key_field, item)
+        if key is _INCORRECT_TYPE:
             self.fail("incorrect_type", data_type=type(item).__name__)
+        return item, key
+
+
+_INCORRECT_TYPE = object()
+
+
+def _prep_key(key_field, item):
+    """*item* as the key column holds it, or ``_INCORRECT_TYPE`` when the
+    column cannot hold that type."""
+    if isinstance(item, bool):
+        return _INCORRECT_TYPE
+    try:
+        return key_field.get_prep_value(item)
+    except TypeError, ValueError:
+        return _INCORRECT_TYPE
 
 
 def _storable(keys, key_field, connection):

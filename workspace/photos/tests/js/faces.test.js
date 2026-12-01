@@ -715,7 +715,8 @@ function reviewPage({
       if (url in responses) {
         const answer = responses[url];
         const data = typeof answer === 'function' ? answer(body) : answer;
-        return data instanceof Error ? refusal(400, { detail: data.message }) : reply(data);
+        if (data instanceof Error) return refusal(400, { detail: data.message });
+        return data && data.isReply ? data : reply(data);
       }
       if (url === PEOPLE) return reply({ uuid: 'p-new', display_name: body.display_name });
       if (options.method === 'PATCH') return reply({ uuid: url.split('/').pop() });
@@ -985,6 +986,27 @@ test('a refused answer keeps the card, and reloads once something went through',
   assert.equal(component.reloads, 1);
 });
 
+// What a batch answers when a face it names is gone since the page was drawn.
+const goneFace = (uuid) => refusal(400, { uuids: [`Invalid pk "${uuid}" - object does not exist.`] });
+
+test('a card naming a face gone since reads the list again, though nothing went through', async () => {
+  const { component, alerts } = reviewPage({
+    cards: [clusterCard('c1', 'f1', 'f2')],
+    responses: { [BATCH]: goneFace('f2') },
+  });
+  const card = component.cards[0];
+  component.toggleExcluded(card, 'f2');
+
+  const settled = await component.pick(card, { kind: 'person', person: NOAH });
+
+  // Kept as it was, every answer on the card would be refused again.
+  assert.equal(settled, false);
+  assert.deepEqual(alerts.map((a) => [a.type, a.message]), [
+    ['error', 'This changed in the meantime: the list now shows what is left'],
+  ]);
+  assert.equal(component.reloads, 1);
+});
+
 test('a new name no face of the card took keeps the card and the contact out of People', async () => {
   // Every face was skipped: settled, the card would leave with them still to review.
   const loose = { key: 'k1', kind: 'unassigned', guess: null, faces: faces('f1', 'f2') };
@@ -1153,6 +1175,7 @@ function board({ responses = {}, alerts = [] } = {}) {
   const ctx = loadScript(FACES_JS, {
     document: { getElementById: () => null },
     getCSRFToken: () => 'token',
+    location: { pathname: '/photos/people/p1/faces', search: '' },
     fetch: async (url, options) => {
       const body = options.body ? JSON.parse(options.body) : null;
       requests.push({ url, method: options.method, body });
@@ -1169,6 +1192,7 @@ function board({ responses = {}, alerts = [] } = {}) {
   const component = { ...ctx.faceSelectionMixin(), settled: [] };
   component.facesSettled = (done, action) => component.settled.push([Array.from(done), action]);
   component.closeAssignDialog = () => {};
+  component.$ajax = () => Promise.resolve();
   return { ctx, component, requests, alerts };
 }
 
@@ -1429,6 +1453,27 @@ test('a batch refused for its data says why, wherever the message sits', async (
   ]);
   assert.equal(component.faceBusy, false);
   assert.deepEqual(Array.from(component.selectedFaces), ['a']);
+});
+
+test('a selection naming a face gone since reads the board again, and says so in words', async () => {
+  const alerts = [];
+  const { component } = board({
+    alerts,
+    responses: { [BATCH]: refusal(400, { uuids: ['Invalid pk "b" - object does not exist.'] }) },
+  });
+  const reloads = [];
+  component.$ajax = (url, opts) => { reloads.push([url, Array.from(opts.targets)]); return Promise.resolve(); };
+  component.selectedFaces = ['a', 'b'];
+
+  const result = await component.applyFaceBatch({ action: 'confirm' });
+
+  assert.equal(result, null);
+  assert.deepEqual(alerts.map((a) => [a.type, a.message]), [
+    ['error', 'Some of these faces changed in the meantime: the page now shows them as they are'],
+  ]);
+  assert.deepEqual(reloads, [['/photos/people/p1/faces', ['photos-nav', 'photos-content']]]);
+  assert.deepEqual(Array.from(component.selectedFaces), []);
+  assert.equal(component.faceBusy, false);
 });
 
 test('"Move to..." lists the contacts and the visible people nobody named', async () => {
@@ -1791,7 +1836,7 @@ function silhouettePage({ faces: tiles = [], total = tiles.length, responses = {
       requests.push({ url, body });
       const answer = responses[url];
       const data = typeof answer === 'function' ? answer(body) : answer;
-      return reply(data);
+      return data && data.isReply ? data : reply(data);
     },
     AppAlert: {
       success: (message, options) => alerts.push({ level: 'success', message, options }),
@@ -1805,6 +1850,23 @@ function silhouettePage({ faces: tiles = [], total = tiles.length, responses = {
   component.init();
   return { component, requests, alerts };
 }
+
+test('silhouettes naming one gone since read the board again, and say so in words', async () => {
+  const { component, requests, alerts } = silhouettePage({
+    faces: faces('a1', 'a2'),
+    responses: { [APPEARANCES]: goneFace('a2') },
+  });
+  component.toggleFace('a1');
+  component.toggleFace('a2');
+
+  await component.hideSilhouettes();
+
+  assert.deepEqual(alerts.map((a) => [a.level, a.message]), [
+    ['error', 'Some of these people changed in the meantime: the page now shows them as they are'],
+  ]);
+  assert.deepEqual(requests.filter((r) => r.ajax).map((r) => r.url), ['/photos/people/silhouettes?person=n']);
+  assert.deepEqual(Array.from(component.selectedFaces), []);
+});
 
 test('a person\'s silhouettes taken out of them leave the board', async () => {
   const { component, requests, alerts } = silhouettePage({

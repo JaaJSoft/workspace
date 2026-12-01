@@ -362,6 +362,26 @@ msgid "Could not correct the faces"
 msgstr "Impossible de corriger les visages"
 
 #: ui/static/photos/ui/js/faces.js
+msgid ""
+"Some of these faces changed in the meantime: the page now shows them as "
+"they are"
+msgstr ""
+"Certains de ces visages ont changé entre-temps : la page les montre "
+"maintenant tels qu’ils sont"
+
+#: ui/static/photos/ui/js/faces.js
+msgid ""
+"Some of these people changed in the meantime: the page now shows them as "
+"they are"
+msgstr ""
+"Certaines de ces personnes ont changé entre-temps : la page les montre "
+"maintenant telles qu’elles sont"
+
+#: ui/static/photos/ui/js/faces.js
+msgid "This changed in the meantime: the list now shows what is left"
+msgstr "Cela a changé entre-temps : la liste montre maintenant ce qu’il reste"
+
+#: ui/static/photos/ui/js/faces.js
 msgid "an unnamed person"
 msgstr "une personne sans nom"
 

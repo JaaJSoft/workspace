@@ -25,6 +25,13 @@ function facesJson(id) {
   }
 }
 
+// Whether a batch was refused for naming a row gone since the page was drawn
+// (a photo analyzed again, trashed or hidden): the whole request is refused,
+// the rows named under `uuids`, and only reading the page again drops them.
+function facesStale(err) {
+  return err.status === 400 && !!err.data && Array.isArray(err.data.uuids);
+}
+
 // Every message of an error body: a batch nests those about its `data`.
 function facesErrorMessages(data) {
   if (typeof data === 'string') return [data];
@@ -1153,6 +1160,17 @@ window.faceSelectionMixin = function faceSelectionMixin() {
       this._faceAnchor = null;
     },
 
+    // The board as the server holds it now, for a selection naming faces
+    // that are gone.
+    _reloadFaceBoard() {
+      this.clearFaceSelection();
+      this._faceActionsCache = {};
+      return this.$ajax(window.location.pathname + window.location.search, {
+        targets: ['photos-nav', 'photos-content'],
+        focus: false,
+      });
+    },
+
     // A face of a video opens it at the moment the face was seen.
     openFacePhoto(face) {
       openInViewer(face.file, face.file_name, face.file_type, face.timestamp);
@@ -1205,7 +1223,12 @@ window.faceSelectionMixin = function faceSelectionMixin() {
           body: { ...batch, uuids },
         });
       } catch (err) {
-        window.AppAlert.error(err.message || gettext('Could not correct the faces'));
+        if (facesStale(err)) {
+          window.AppAlert.error(gettext('Some of these faces changed in the meantime: the page now shows them as they are'));
+          this._reloadFaceBoard();
+        } else {
+          window.AppAlert.error(err.message || gettext('Could not correct the faces'));
+        }
         return null;
       } finally {
         this.faceBusy = false;
@@ -1419,7 +1442,12 @@ window.silhouetteBoard = function silhouetteBoard(dataId, person) {
           body: { ...batch, uuids },
         });
       } catch (err) {
-        window.AppAlert.error(err.message || gettext('Could not save'));
+        if (facesStale(err)) {
+          window.AppAlert.error(gettext('Some of these people changed in the meantime: the page now shows them as they are'));
+          this._reloadFaceBoard();
+        } else {
+          window.AppAlert.error(err.message || gettext('Could not save'));
+        }
         return null;
       } finally {
         this.faceBusy = false;
@@ -2084,9 +2112,16 @@ window.facesReview = function facesReview() {
           await this._send(card, reviewSteps(card, kept, left, answer), sent);
         }
       } catch (err) {
-        window.AppAlert.error(err.message || gettext('Could not save'));
-        // What went through changed the card: start again from the server.
-        if (sent.steps) this._reloadQueue();
+        if (facesStale(err)) {
+          // The card names a face gone since: every answer on it would be
+          // refused until the list is read again.
+          window.AppAlert.error(gettext('This changed in the meantime: the list now shows what is left'));
+          this._reloadQueue();
+        } else {
+          window.AppAlert.error(err.message || gettext('Could not save'));
+          // What went through changed the card: start again from the server.
+          if (sent.steps) this._reloadQueue();
+        }
         return false;
       } finally {
         this.saving = null;

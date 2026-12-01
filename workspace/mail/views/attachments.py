@@ -2,8 +2,10 @@ import logging
 
 from django.core.files.base import File as DjangoFile
 from django.http import Http404
+from django.utils.translation import gettext as _
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import status
+from rest_framework.exceptions import NotFound
 from rest_framework.generics import GenericAPIView, RetrieveAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -119,7 +121,7 @@ class MailAttachmentSaveToFilesView(_AttachmentView):
                 "Mail attachment blob missing for %s",
                 scrub(attachment.content.name or attachment.filename),
             )
-            raise Http404 from None
+            raise NotFound(_("Attachment not found.")) from None
         except OSError:
             logger.exception(
                 "Could not open mail attachment %s",

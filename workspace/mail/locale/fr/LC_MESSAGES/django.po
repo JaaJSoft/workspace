@@ -1157,6 +1157,10 @@ msgstr ""
 "Le serveur de messagerie a refusé ce changement. Il sera annulé à la "
 "prochaine synchronisation."
 
+#: views/attachments.py
+msgid "Attachment not found."
+msgstr "Pièce jointe introuvable."
+
 #: views/labels.py
 msgid "A label with this name already exists for this account."
 msgstr "Une étiquette de ce nom existe déjà pour ce compte."

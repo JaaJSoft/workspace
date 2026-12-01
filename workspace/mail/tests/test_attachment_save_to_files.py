@@ -191,6 +191,8 @@ class MailAttachmentSaveToFilesTests(APITestCase):
         ):
             resp = self.client.post(self.url, data={}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+        # What the page shows: DRF's generic "Not found." says nothing of it.
+        self.assertEqual(resp.json(), {"detail": "Attachment not found."})
 
     def test_source_open_failure_other_than_missing_is_not_404(self):
         """A storage error opening the attachment blob (permission denied, a

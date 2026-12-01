@@ -162,9 +162,13 @@ class SyncLogTests(TestCase):
         self.assertEqual(object_revisions(None, self.team.pk), {shared.pk: 1})
 
     def test_a_failed_batch_writes_and_stamps_nothing(self):
-        with self.assertRaises(RuntimeError), batched_changes():
-            create_person(owner=self.user, display_name="Zoe")
-            raise RuntimeError
+        def fail_halfway():
+            with batched_changes():
+                create_person(owner=self.user, display_name="Zoe")
+                raise RuntimeError
+
+        with self.assertRaises(RuntimeError):
+            fail_halfway()
         self.assertFalse(AddressBook.objects.exists())
         self.assertFalse(Person.objects.exists())
         create_person(owner=self.user, display_name="Ann")

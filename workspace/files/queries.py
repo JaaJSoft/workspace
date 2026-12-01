@@ -11,11 +11,14 @@ import enum
 from django.contrib.auth.models import Group
 from django.db.models import (
     BooleanField,
+    Case,
     Exists,
     ExpressionWrapper,
     F,
     OuterRef,
     Q,
+    Value,
+    When,
 )
 
 from .models import (
@@ -126,8 +129,9 @@ def accessible_file_ids(user, *, include_deleted=True):
 def _arm(branch, include_deleted):
     """The ids of one access branch.
 
-    A share branch is read from the shares: asked of the files, with the
-    trash left out, it is planned from the ``deleted_at`` index and walks
+    A share branch is read from the shares, and tests the trash through an
+    expression. Tested on the column itself, SQLite plans the branch from the
+    ``deleted_at`` index whichever table the query names first, and walks
     every live file of the instance to find the few that are shared.
     """
     shared = {
@@ -144,7 +148,12 @@ def _arm(branch, include_deleted):
         )
     shares = FileShare.objects.filter(**shared)
     if not include_deleted:
-        shares = shares.filter(file__deleted_at__isnull=True)
+        shares = shares.annotate(
+            file_is_live=Case(
+                When(file__deleted_at__isnull=True, then=Value(True)),
+                default=Value(False),
+            )
+        ).filter(file_is_live=True)
     return shares.order_by().values_list("file_id", flat=True)
 
 

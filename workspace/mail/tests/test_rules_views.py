@@ -1,9 +1,13 @@
+import threading
 import uuid
+from unittest import skipUnless
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.db import connection, transaction
+from django.test import TestCase, TransactionTestCase
 from rest_framework.test import APIClient
 
+from workspace.common.tests.races import another_connection_waits_on_a_lock, in_thread
 from workspace.mail.models import (
     MailAccount,
     MailFolder,
@@ -651,3 +655,47 @@ class MailRuleApplyTests(_Base):
 
         self.assertEqual(hidden.status_code, 400)
         self.assertSameAnswer(hidden, unknown, elsewhere.uuid, absent)
+
+
+@skipUnless(connection.vendor == "postgresql", "row locks of PostgreSQL")
+class MailRuleCreateRaceTests(TransactionTestCase):
+    def test_a_create_waits_for_the_one_in_flight_and_takes_the_next_position(self):
+        user = User.objects.create_user(username="racer", password="p")
+        account = _account(user, "r@x.com")
+        MailRule.objects.create(account=account, name="first", position=0)
+        inserted, creating = threading.Event(), threading.Event()
+        outcome = {}
+
+        # Another create holds the account and its new rule, uncommitted,
+        # and commits once this one is seen waiting for the account.
+        def create_in_flight():
+            with transaction.atomic():
+                list(MailAccount.objects.select_for_update().filter(pk=account.pk))
+                MailRule.objects.create(account=account, name="other", position=1)
+                inserted.set()
+                creating.wait(5)
+                outcome["create_waited"] = another_connection_waits_on_a_lock()
+
+        thread = in_thread(create_in_flight)
+        self.assertTrue(inserted.wait(5))
+        creating.set()
+        client = APIClient()
+        client.force_authenticate(user)
+        resp = client.post(
+            "/api/v1/mail/rules",
+            {
+                "account": str(account.uuid),
+                "name": "mine",
+                "conditions": FROM_NEWS,
+                "actions": [{"type": "mark_read"}],
+            },
+            format="json",
+        )
+        thread.join()
+
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(outcome, {"create_waited": True})
+        self.assertEqual(
+            dict(MailRule.objects.values_list("name", "position")),
+            {"first": 0, "other": 1, "mine": 2},
+        )

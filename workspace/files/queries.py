@@ -169,7 +169,7 @@ def reachable_files(user):
 
 def reachable_among(user, uuids):
     """The live nodes among *uuids* that *user* can open, in no order."""
-    nodes = list(File.objects.filter(pk__in=uuids, deleted_at__isnull=True))
+    nodes = _live_among(File.objects.filter(pk__in=uuids))
     permissions = get_permissions_bulk(user, nodes)
     return [node for node in nodes if permissions[node.pk] is not None]
 
@@ -181,13 +181,21 @@ def tree_folders(user, uuids):
     Everything below such a folder is in the same tree, so it is theirs to
     list without asking node by node.
     """
-    folders = list(
-        File.objects.filter(
-            pk__in=uuids, node_type=File.NodeType.FOLDER, deleted_at__isnull=True
-        )
+    folders = _live_among(
+        File.objects.filter(pk__in=uuids, node_type=File.NodeType.FOLDER)
     )
     permissions = get_permissions_bulk(user, folders)
     return [folder for folder in folders if reads_full_path(permissions[folder.pk])]
+
+
+def _live_among(nodes):
+    """*nodes*, read by their keys, without the trashed ones.
+
+    The trash is left out in Python: tested in SQL, SQLite plans the query
+    from the ``deleted_at`` index and walks every live file of the instance
+    to find the few named.
+    """
+    return [node for node in nodes if node.deleted_at is None]
 
 
 def user_files_qs(user):

@@ -146,6 +146,7 @@ window.calendarApp = function calendarApp() {
           const obj = {};
           arr.forEach(id => obj[id] = true);
           this.visibleCalendars = obj;
+          this._tickNewExternalCalendars();
         } catch (e) {
           this._showAllCalendars();
         }
@@ -234,9 +235,28 @@ window.calendarApp = function calendarApp() {
       this.visibleCalendars = obj;
     },
 
+    // An external calendar added elsewhere (a phone, the API) starts ticked,
+    // as one added here does; one this browser listed before and the user
+    // unticked stays unticked. Until that list was kept, any external
+    // calendar left out of the ticked ones counted as new.
+    _tickNewExternalCalendars() {
+      let seen = null;
+      try { seen = JSON.parse(localStorage.getItem('calendarExternalSeen')); } catch (e) {}
+      const known = new Set(Array.isArray(seen) ? seen : Object.keys(this.visibleCalendars));
+      const added = this.externalCalendars.filter(c => !known.has(c.uuid));
+      if (!added.length) return;
+      const visible = { ...this.visibleCalendars };
+      added.forEach(c => { visible[c.uuid] = true; });
+      this.visibleCalendars = visible;
+      this._saveVisibility();
+    },
+
     _saveVisibility() {
       const ids = Object.keys(this.visibleCalendars).filter(k => this.visibleCalendars[k]);
       localStorage.setItem('calendarVisible', JSON.stringify(ids));
+      localStorage.setItem(
+        'calendarExternalSeen', JSON.stringify(this.externalCalendars.map(c => c.uuid)),
+      );
     },
 
     toggleCalendarVisibility(uuid) {

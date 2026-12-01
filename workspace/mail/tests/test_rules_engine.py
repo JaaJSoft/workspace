@@ -318,6 +318,19 @@ class ApplyRuleToFolderTests(TestCase):
         self.assertEqual(rule.match_count, 0)
         self.assertIsNone(rule.last_matched_at)
 
+    def test_the_audit_survives_a_settle_that_fails(self):
+        m = self._msg(imap_uid=1)
+        rule = self._rule()
+        with patch(
+            "workspace.mail.services.rules.engine.ActionBatch.finish",
+            side_effect=Exception("db down"),
+        ):
+            result = apply_rule_to_folder(rule, self.folder, dry_run=False)
+        self.assertEqual(result["applied"], 1)
+        self.assertEqual(MailRuleLog.objects.filter(rule=rule, message=m).count(), 1)
+        rule.refresh_from_db()
+        self.assertEqual(rule.match_count, 1)
+
     def test_delete_action_clears_an_existing_unread_notification(self):
         """apply_rule_to_folder runs against existing messages, unlike the
         sync path, so a message it deletes can already carry a notification

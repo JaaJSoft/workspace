@@ -230,7 +230,11 @@ def apply_rule_to_folder(rule, folder, *, dry_run: bool, limit: int = 500) -> di
                     actions_applied=audit,
                 )
             )
-    batch.finish()
+    try:
+        batch.finish()
+    except Exception:
+        # Derived counters heal on the next refresh; the audit must still land.
+        logger.exception("failed to settle rule %s", rule.uuid)
 
     if log_rows:
         try:

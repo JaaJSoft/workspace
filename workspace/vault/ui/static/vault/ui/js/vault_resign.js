@@ -62,8 +62,9 @@ window.vaultResign = (function () {
     },
 
     // One transactional request: the body carries every entry that holds the
-    // tag - trashed ones included - each re-signed without it. The server
-    // compares the set against the tag's real carriers and refuses a mismatch.
+    // tag - trashed ones included - each signed as it will be without it. The
+    // server compares the set against the tag's real carriers and refuses a
+    // mismatch.
     deleteTagSafely: async function (vault, tagUuid, entries, unverified) {
       const affected = carriers(entries, tagUuid);
       assertResignable(affected, carriers(unverified || [], tagUuid));
@@ -76,16 +77,17 @@ window.vaultResign = (function () {
             }),
           }
         );
-        signed.push({ uuid: body.uuid, metadata_sig: body.metadata_sig });
+        signed.push({ uuid: row.uuid, metadata_sig: body.metadata_sig });
       }
-      return window.vaultApi.deleteTag(tagUuid, signed);
+      return window.vaultApi.deleteTags([tagUuid], signed);
     },
 
-    // One transactional request for the whole subtree. The body names every
-    // subfolder and carries every entry they and the folder hold - trashed
+    // One transactional request for the whole subtree. The body names the
+    // folder and every subfolder, and carries every entry they hold - trashed
     // ones included, because deleted_at is a view and folder_id is still a
-    // RESTRICT reference - each re-signed with no folder. The server compares
-    // both sets against the stored subtree and refuses a mismatch.
+    // RESTRICT reference - each signed as it will be with no folder. The
+    // server compares both sets against the stored subtree and refuses a
+    // mismatch.
     deleteFolderSafely: async function (vault, folderUuid, folders, entries, unverified) {
       const levels = subtree(folders, folderUuid);
       const inSubtree = function (entry) { return levels.includes(String(entry.folder)); };
@@ -98,9 +100,9 @@ window.vaultResign = (function () {
         );
         // The endpoint reads everything else from the row it already holds;
         // sending more would be sending a second copy to disagree with.
-        signed.push({ uuid: body.uuid, metadata_sig: body.metadata_sig });
+        signed.push({ uuid: row.uuid, metadata_sig: body.metadata_sig });
       }
-      return window.vaultApi.deleteFolder(folderUuid, levels.slice(1), signed);
+      return window.vaultApi.deleteFolders(levels, signed);
     },
   };
 })();

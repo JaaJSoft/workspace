@@ -81,9 +81,14 @@ function browser(rows, options = {}) {
     // stub honest about what it would have done.
     ctx.vaultResign.assertMayResign(row);
     signed.push(row.uuid);
-    return { uuid: row.uuid, vault: vault.uuid, ...changes };
+    return { ...changes, metadata_sig: 'signed' };
   };
-  ctx.vaultApi.updateEntry = async (uuid, body) => {
+  // A move or a tag change is a partial write: the form's full replacement
+  // would send ciphertexts this path never read.
+  ctx.vaultApi.updateEntry = async () => {
+    throw new Error('filing an entry must not replace it whole');
+  };
+  ctx.vaultApi.patchEntry = async (uuid, body) => {
     if (options.lockOn && options.lockOn === uuid) {
       // What a real lock does: the session goes, the page is wiped, and the
       // request in flight rejects as locked.
@@ -780,7 +785,7 @@ test('a dialog reopened during the write is not closed by the first batch', asyn
   component.entryActions = { 'e-1': [{ id: 'move' }] };
   component.openMoveDialog([{ uuid: 'e-1' }]);
   component.moveDialog.target = SAVINGS;
-  ctx.vaultApi.updateEntry = async (uuid, body) => {
+  ctx.vaultApi.patchEntry = async (uuid, body) => {
     component.closeMoveDialog();
     component.openMoveDialog([{ uuid: 'e-1' }]);
     return body;
@@ -796,7 +801,7 @@ test('a tags dialog reopened during the write is not closed by the first batch',
   component.entryActions = { 'e-1': [{ id: 'set_tags' }] };
   component.openTagsDialog([{ uuid: 'e-1' }]);
   component.cycleTag(TAG_A);
-  ctx.vaultApi.updateEntry = async (uuid, body) => {
+  ctx.vaultApi.patchEntry = async (uuid, body) => {
     component.closeTagsDialog();
     component.openTagsDialog([{ uuid: 'e-1' }]);
     return body;
@@ -947,4 +952,14 @@ test('the notice survives the reload of the batch that set it', async () => {
   };
   await component.moveEntries(['e-1'], SAVINGS);
   assert.equal(component.fileNotice, 'Moved 1 entry to Savings.');
+});
+
+test('a move sends the folder and the signature, and nothing else of the entry', async () => {
+  const { component, updates } = browser([{ uuid: 'e-1', folder: null, tags: [TAG_A] }]);
+
+  await component.moveEntries(['e-1'], SAVINGS);
+
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].uuid, 'e-1');
+  assert.deepStrictEqual({ ...updates[0].body }, { folder: SAVINGS, metadata_sig: 'signed' });
 });

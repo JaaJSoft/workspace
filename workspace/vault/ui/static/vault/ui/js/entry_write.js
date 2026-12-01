@@ -1,10 +1,9 @@
 // Writing an entry: every field sealed, the whole record signed.
 //
-// There is no partial write of a signed record. The signature covers the
-// name, the notes, the folder, the tags and the complete field map, so a
-// change to any one of them re-seals and re-signs all of them - which is why
-// the endpoint is a PUT and not a PATCH, and why the server refuses to help:
-// it would have to forge the account's signature.
+// The signature covers the name, the notes, the folder, the tags and the
+// complete field map, so a change to any one of them re-signs all of them,
+// and the form re-seals what it edits. The server cannot help: it would have
+// to forge the account's signature.
 //
 // A field's key is derived per entry, so an empty value is a *removed*
 // field rather than an empty ciphertext. Sealing "" would leave a row
@@ -104,9 +103,7 @@ window.buildEntryWriteRequest = async function buildEntryWriteRequest(
     fields: fields,
   });
 
-  return {
-    uuid: draft.uuid,
-    vault: vault.uuid,
+  const body = {
     type: draft.type,
     folder: draft.folder || null,
     tags: tagUuids,
@@ -116,6 +113,13 @@ window.buildEntryWriteRequest = async function buildEntryWriteRequest(
     fields: fields,
     metadata_sig: await session.sign(payload),
   };
+  // A new entry names itself and its vault: the browser mints the uuid its
+  // keys are derived from. An edit is addressed by its URL.
+  if (draft.isNew) {
+    body.uuid = draft.uuid;
+    body.vault = vault.uuid;
+  }
+  return body;
 };
 
 // Re-signing a stored row without opening any of it.
@@ -128,6 +132,10 @@ window.buildEntryWriteRequest = async function buildEntryWriteRequest(
 // `changes` may name `folder`, `tags` and `is_favorite` - the three fields of
 // the signed payload that are not ciphertext. Anything else would need the
 // value re-sealed, which is buildEntryWriteRequest's job.
+//
+// Answers those changes and the signature of the whole entry as it will be
+// stored: the server lays them over the row it holds before it verifies, so
+// a row that changed since this one was read is refused.
 window.buildEntryResignRequest = async function buildEntryResignRequest(
   session,
   vault,
@@ -144,11 +152,6 @@ window.buildEntryResignRequest = async function buildEntryResignRequest(
     },
     changes || {},
   );
-  const fields = {};
-  (row.entry_fields || []).forEach(function (field) {
-    fields[field.field_id] = field.encrypted_value;
-  });
-
   const payload = V.entryMetadataPayload({
     entry_uuid: row.uuid,
     vault_uuid: vault.uuid,
@@ -161,19 +164,17 @@ window.buildEntryResignRequest = async function buildEntryResignRequest(
     entry_version: row.entry_version || 1,
     is_favorite: next.is_favorite,
     tag_uuids: next.tags,
-    fields: fields,
+    fields: row.fields || {},
   });
 
-  return {
-    uuid: row.uuid,
-    vault: vault.uuid,
-    type: row.type,
+  const signed = {
     folder: next.folder || null,
     tags: next.tags,
     is_favorite: next.is_favorite,
-    encrypted_name: row.encrypted_name,
-    encrypted_notes: row.encrypted_notes || '',
-    fields: fields,
-    metadata_sig: await session.sign(payload),
   };
+  const body = { metadata_sig: await session.sign(payload) };
+  Object.keys(signed).forEach(function (name) {
+    if (Object.prototype.hasOwnProperty.call(changes || {}, name)) body[name] = signed[name];
+  });
+  return body;
 };

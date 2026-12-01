@@ -4,9 +4,10 @@
 // scope is the page's component, and choosing a vault reloads that page's
 // contents, so the state has to be on that component.
 //
-// Nothing here decides what a vault may do. `POST /api/v1/vault/actions` with
-// `target: "vault"` answers that, and a menu built from anything else is a
-// menu offering a request the server is about to refuse.
+// Nothing here decides what a vault may do.
+// `POST /api/v1/vault/vaults/available-actions` answers that, and a menu
+// built from anything else is a menu offering a request the server is about
+// to refuse.
 //
 // Methods, never getters: object spread copies values, so a `get` here would
 // be evaluated once at composition and frozen.

@@ -15,11 +15,12 @@ function harness(overrides = {}) {
       mayResign: () => true,
     },
     vaultApi: {
-      fetchMigration: async () => ({ vaults: [{ uuid: 'v', metadata: true, wrap: true, folders: [], tags: [], entries: ['e1'] }] }),
+      listMigrations: async () => [{ vault: 'v', has_stale_metadata: true, has_stale_wrap: true, folders: [], tags: [], entries: ['e1'] }],
       listVaults: async () => [{ uuid: 'v', wrapped_key: 'w', hpke_suite: {}, metadata_sig: 'AQ', key_version: 1 }],
       listFolders: async () => [],
       listTags: async () => [],
-      listEntries: async (vault, opts) => (opts && opts.trashed ? [] : [{ uuid: 'e1', vault: 'v', metadata_sig: 'AQ' }, { uuid: 'e2', vault: 'v', metadata_sig: 'AQ' }]),
+      listEntries: async () => [{ uuid: 'e1', vault: 'v', metadata_sig: 'AQ' }, { uuid: 'e2', vault: 'v', metadata_sig: 'AQ' }],
+      listTrash: async () => [],
       migrateVault: async (uuid, items) => { calls.push(['migrate', uuid, Array.from(items, (i) => i.kind + ':' + (i.uuid || ''))]); return null; },
     },
     vaultReader: {
@@ -48,7 +49,7 @@ test('migrates only the listed rows, wrap and metadata first', async () => {
 });
 
 test('an empty listing sends nothing', async () => {
-  const { ctx, calls, session } = harness({ vaultApi: { ...harness().globals.vaultApi, fetchMigration: async () => ({ vaults: [] }) } });
+  const { ctx, calls, session } = harness({ vaultApi: { ...harness().globals.vaultApi, listMigrations: async () => [] } });
   const result = await ctx.vaultMigration.run(session);
   assert.deepStrictEqual(calls, []);
   assert.equal(result.wrote, false);
@@ -87,8 +88,8 @@ test('batches stop at 200 items', async () => {
     vaultApi: {
       ...base.vaultApi,
       migrateVault: async (uuid, items) => { sizes.push(items.length); return null; },
-      fetchMigration: async () => ({ vaults: [{ uuid: 'v', metadata: false, wrap: false, folders: [], tags: [], entries: many }] }),
-      listEntries: async (v, o) => (o && o.trashed ? [] : many.map((uuid) => ({ uuid, vault: 'v', metadata_sig: 'AQ' }))),
+      listMigrations: async () => [{ vault: 'v', has_stale_metadata: false, has_stale_wrap: false, folders: [], tags: [], entries: many }],
+      listEntries: async (v) => many.map((uuid) => ({ uuid, vault: 'v', metadata_sig: 'AQ' })),
     },
   });
   await ctx.vaultMigration.run(session);
@@ -102,7 +103,7 @@ test('a 409 then an empty listing is a clean pass', async () => {
   const { ctx, session, storage } = harness({
     vaultApi: {
       ...base.vaultApi,
-      fetchMigration: async () => (listings++ === 0 ? base.vaultApi.fetchMigration() : { vaults: [] }),
+      listMigrations: async () => (listings++ === 0 ? base.vaultApi.listMigrations() : []),
       migrateVault: async () => { throw conflict; },
     },
   });
@@ -153,8 +154,8 @@ test('a lock after the first batch stops the run: no further send, counter untou
   const { ctx, session, storage } = harness({
     vaultApi: {
       ...base.vaultApi,
-      fetchMigration: async () => ({ vaults: [{ uuid: 'v', metadata: false, wrap: false, folders: [], tags: [], entries: many }] }),
-      listEntries: async (v, o) => (o && o.trashed ? [] : many.map((uuid) => ({ uuid, vault: 'v', metadata_sig: 'AQ' }))),
+      listMigrations: async () => [{ vault: 'v', has_stale_metadata: false, has_stale_wrap: false, folders: [], tags: [], entries: many }],
+      listEntries: async (v) => many.map((uuid) => ({ uuid, vault: 'v', metadata_sig: 'AQ' })),
       migrateVault: async (uuid, items) => { sizes.push(items.length); unlocked = false; return null; },
     },
   });
@@ -172,7 +173,7 @@ test('the builders and the reads receive the opened vault, not the listing row',
   const opened = { uuid: 'v', name: 'Opened', wrapped_key: 'w', hpke_suite: {}, metadata_sig: 'AQ', marker: 'opened' };
   const spy = (kind) => async (s, v) => { seen.push(kind + ':' + v.marker); return { kind, uuid: 'x', encrypted_name: 'x' }; };
   const { ctx, session } = harness({
-    vaultApi: { ...base.vaultApi, fetchMigration: async () => ({ vaults: [{ uuid: 'v', metadata: true, wrap: true, folders: ['f'], tags: ['t'], entries: ['e1'] }] }),
+    vaultApi: { ...base.vaultApi, listMigrations: async () => [{ vault: 'v', has_stale_metadata: true, has_stale_wrap: true, folders: ['f'], tags: ['t'], entries: ['e1'] }],
       listFolders: async () => [{ uuid: 'f', vault: 'v', metadata_sig: 'AQ' }], listTags: async () => [{ uuid: 't', vault: 'v', metadata_sig: 'AQ' }] },
     vaultReader: {
       readVault: async () => opened,
@@ -199,7 +200,7 @@ test('a second run while a pass is in flight does nothing', async () => {
   const gate = new Promise((resolve) => { release = resolve; });
   let fetches = 0;
   const { ctx, session } = harness({
-    vaultApi: { ...base.vaultApi, fetchMigration: async () => { fetches += 1; await gate; return { vaults: [] }; } },
+    vaultApi: { ...base.vaultApi, listMigrations: async () => { fetches += 1; await gate; return []; } },
   });
   const first = ctx.vaultMigration.run(session);
   const second = await ctx.vaultMigration.run(session);
@@ -230,11 +231,11 @@ test('a 5xx stops the run before the next vault', async () => {
   const base = harness().globals;
   const down = Object.assign(new Error('x'), { name: 'VaultApiError', status: 503 });
   let sent = 0;
-  const two = { uuid: 'v', metadata: false, wrap: true, folders: [], tags: [], entries: [] };
+  const two = { vault: 'v', has_stale_metadata: false, has_stale_wrap: true, folders: [], tags: [], entries: [] };
   const { ctx, session } = harness({
     vaultApi: {
       ...base.vaultApi,
-      fetchMigration: async () => ({ vaults: [two, { ...two, uuid: 'w' }] }),
+      listMigrations: async () => [two, { ...two, vault: 'w' }],
       listVaults: async () => [
         { uuid: 'v', wrapped_key: 'w', hpke_suite: {}, metadata_sig: 'AQ' },
         { uuid: 'w', wrapped_key: 'w', hpke_suite: {}, metadata_sig: 'AQ' },
@@ -253,10 +254,10 @@ test('a listed row of another vault is never handed to the readers or builders',
   const { ctx, calls, session } = harness({
     vaultApi: {
       ...base.vaultApi,
-      fetchMigration: async () => ({ vaults: [{ uuid: 'v', metadata: false, wrap: false, folders: ['f'], tags: ['t'], entries: ['e1'] }] }),
+      listMigrations: async () => [{ vault: 'v', has_stale_metadata: false, has_stale_wrap: false, folders: ['f'], tags: ['t'], entries: ['e1'] }],
       listFolders: async () => [{ uuid: 'f', vault: 'other', metadata_sig: 'AQ' }],
       listTags: async () => [{ uuid: 't', vault: 'other', metadata_sig: 'AQ' }],
-      listEntries: async (v, o) => (o && o.trashed ? [] : [{ uuid: 'e1', vault: 'other', metadata_sig: 'AQ' }]),
+      listEntries: async (v) => [{ uuid: 'e1', vault: 'other', metadata_sig: 'AQ' }],
     },
     vaultReader: {
       ...base.vaultReader,
@@ -308,11 +309,11 @@ test('a 400 on one vault abandons it and the pass moves on to the next', async (
   const base = harness().globals;
   const refused = Object.assign(new Error('x'), { name: 'VaultApiError', status: 400 });
   const sent = [];
-  const two = { uuid: 'v', metadata: false, wrap: true, folders: [], tags: [], entries: [] };
+  const two = { vault: 'v', has_stale_metadata: false, has_stale_wrap: true, folders: [], tags: [], entries: [] };
   const { ctx, session, storage } = harness({
     vaultApi: {
       ...base.vaultApi,
-      fetchMigration: async () => ({ vaults: [two, { ...two, uuid: 'w' }] }),
+      listMigrations: async () => [two, { ...two, vault: 'w' }],
       listVaults: async () => [
         { uuid: 'v', wrapped_key: 'w', hpke_suite: {}, metadata_sig: 'AQ' },
         { uuid: 'w', wrapped_key: 'w', hpke_suite: {}, metadata_sig: 'AQ' },
@@ -330,16 +331,16 @@ test('a 400 on one vault abandons it and the pass moves on to the next', async (
 test('a row that fails to build abandons its vault and the pass moves on to the next', async () => {
   const base = harness().globals;
   const sent = [];
-  const listed = (uuid) => ({ uuid, metadata: false, wrap: false, folders: [], tags: [], entries: ['e1'] });
+  const listed = (uuid) => ({ vault: uuid, has_stale_metadata: false, has_stale_wrap: false, folders: [], tags: [], entries: ['e1'] });
   const { ctx, session, storage } = harness({
     vaultApi: {
       ...base.vaultApi,
-      fetchMigration: async () => ({ vaults: [listed('v'), listed('w')] }),
+      listMigrations: async () => [listed('v'), listed('w')],
       listVaults: async () => [
         { uuid: 'v', wrapped_key: 'w', hpke_suite: {}, metadata_sig: 'AQ' },
         { uuid: 'w', wrapped_key: 'w', hpke_suite: {}, metadata_sig: 'AQ' },
       ],
-      listEntries: async (vault, opts) => (opts && opts.trashed ? [] : [{ uuid: 'e1', vault, metadata_sig: 'AQ' }]),
+      listEntries: async (vault) => [{ uuid: 'e1', vault, metadata_sig: 'AQ' }],
       migrateVault: async (uuid) => { sent.push(uuid); return null; },
     },
     buildEntryMigrateItem: async (s, vault, row) => {
@@ -352,4 +353,21 @@ test('a row that fails to build abandons its vault and the pass moves on to the 
   assert.equal(result.outcome, 'failed');
   assert.equal(result.wrote, true);
   assert.equal(storage.get('vault.migration.failures'), '1');
+});
+
+test('an entry in the trash is rewritten with the others', async () => {
+  // The trash is a list of its own: an entry read from the live list alone
+  // would stay under the superseded algorithm until it was restored.
+  const base = harness().globals;
+  const sent = [];
+  const { ctx, session } = harness({
+    vaultApi: {
+      ...base.vaultApi,
+      listMigrations: async () => [{ vault: 'v', has_stale_metadata: false, has_stale_wrap: false, folders: [], tags: [], entries: ['e1', 't1'] }],
+      listTrash: async () => [{ uuid: 't1', vault: 'v', metadata_sig: 'AQ' }],
+      migrateVault: async (uuid, items) => { sent.push(...Array.from(items, (item) => item.uuid)); return null; },
+    },
+  });
+  await ctx.vaultMigration.run(session);
+  assert.deepStrictEqual(sent, ['e1', 't1']);
 });

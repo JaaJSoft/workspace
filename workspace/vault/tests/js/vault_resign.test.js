@@ -27,7 +27,7 @@ function row(uuid, overrides = {}) {
       entry_version: 1,
       metadata_sig: 'sig',
       deleted_at: null,
-      entry_fields: [{ field_id: 'password', encrypted_value: 'ct:password' }],
+      fields: { password: 'ct:password' },
     },
     overrides,
   );
@@ -63,15 +63,13 @@ function resign(overrides = {}) {
         isUnlocked: () => true,
       },
       vaultApi: {
-        updateEntry: async (uuid, body) => { calls.push('put:' + uuid); return body; },
-        deleteTag: async (uuid, entries) => {
-          calls.push('delete-tag:' + uuid + ':' + entries.map((e) => e.uuid).join(','));
+        patchEntry: async (uuid, body) => { calls.push('patch:' + uuid); return body; },
+        deleteTags: async (uuids, entries) => {
+          calls.push('delete-tags:' + uuids.join('|') + ':' + entries.map((e) => e.uuid).join(','));
           return null;
         },
-        deleteFolder: async (uuid, subfolders, entries) => {
-          calls.push(
-            'delete-folder:' + uuid + ':' + subfolders.join('|') + ':' + entries.length,
-          );
+        deleteFolders: async (uuids, entries) => {
+          calls.push('delete-folders:' + uuids.join('|') + ':' + entries.length);
           return null;
         },
         ...overrides.api,
@@ -87,24 +85,25 @@ test('a re-signature keeps every ciphertext and opens none of them', async () =>
   // The signed payload covers the ciphertexts, not the plaintexts, so moving
   // a row between folders needs no key beyond the signing one. Opening a
   // password to change a tag would put a secret on screen for no reason.
-  const { ctx, opened, session } = resign();
+  const { ctx, opened, signed, session } = resign();
   const body = await ctx.buildEntryResignRequest(
     session, VAULT, row('e-1', { tags: ['t-1', 't-2'] }), { tags: ['t-2'] },
   );
   assert.deepStrictEqual(Array.from(opened), []);
-  assert.equal(body.encrypted_name, 'ct:name');
-  assert.deepStrictEqual({ ...body.fields }, { password: 'ct:password' });
+  assert.equal(signed[0].encrypted_name, 'ct:name');
+  assert.deepStrictEqual({ ...signed[0].fields }, { password: 'ct:password' });
   assert.deepStrictEqual(Array.from(body.tags), ['t-2']);
   assert.equal(body.metadata_sig, 'fresh-signature');
 });
 
-test('a re-signature leaves untouched fields exactly as they were', async () => {
-  const { ctx, session } = resign();
+test('a re-signature signs untouched fields exactly as they were, and sends none', async () => {
+  const { ctx, session, signed } = resign();
   const original = row('e-1', { folder: 'f-1', is_favorite: true, tags: ['t-1'] });
   const body = await ctx.buildEntryResignRequest(session, VAULT, original, {});
-  assert.equal(body.folder, 'f-1');
-  assert.equal(body.is_favorite, true);
-  assert.deepStrictEqual(Array.from(body.tags), ['t-1']);
+  assert.equal(signed[0].folder_uuid, 'f-1');
+  assert.equal(signed[0].is_favorite, true);
+  assert.deepStrictEqual(Array.from(signed[0].tag_uuids), ['t-1']);
+  assert.deepStrictEqual(Object.keys(body), ['metadata_sig']);
 });
 
 test('the re-signed payload covers everything the row stores', async () => {
@@ -113,7 +112,7 @@ test('the re-signed payload covers everything the row stores', async () => {
   // the next time somebody swaps a field.
   const { ctx, signed, session } = resign();
   const original = row('e-1', { folder: 'f-1', tags: ['t-1', 't-2'] });
-  const body = await ctx.buildEntryResignRequest(session, VAULT, original, {
+  await ctx.buildEntryResignRequest(session, VAULT, original, {
     folder: null,
   });
   const payload = signed[0];
@@ -128,7 +127,6 @@ test('the re-signed payload covers everything the row stores', async () => {
   assert.equal(payload.is_favorite, false);
   assert.deepStrictEqual(Array.from(payload.tag_uuids), ['t-1', 't-2']);
   assert.deepStrictEqual({ ...payload.fields }, { password: 'ct:password' });
-  assert.deepStrictEqual({ ...payload.fields }, { ...body.fields });
 });
 
 // --- dropping a tag --------------------------------------------------------
@@ -139,13 +137,13 @@ test('a tag is deleted in one request carrying every re-signed carrier', async (
     row('e-1', { tags: ['t-1', 't-2'] }),
     row('e-2', { tags: ['t-1'] }),
   ]);
-  assert.deepStrictEqual(Array.from(calls), ['delete-tag:t-1:e-1,e-2']);
+  assert.deepStrictEqual(Array.from(calls), ['delete-tags:t-1:e-1,e-2']);
 });
 
 test('the carriers are sent with the new signature and nothing else', async () => {
   let sent;
   const { ctx } = resign({
-    api: { deleteTag: async (uuid, entries) => { sent = entries; return null; } },
+    api: { deleteTags: async (uuids, entries) => { sent = entries; return null; } },
   });
   await ctx.vaultResign.deleteTagSafely(VAULT, 't-1', [row('e-1', { tags: ['t-1'] })]);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(sent)), [
@@ -169,13 +167,13 @@ test('an entry that does not carry the tag is not sent', async () => {
     row('e-1', { tags: ['t-2'] }),
     row('e-2', { tags: ['t-1'] }),
   ]);
-  assert.deepStrictEqual(Array.from(calls), ['delete-tag:t-1:e-2']);
+  assert.deepStrictEqual(Array.from(calls), ['delete-tags:t-1:e-2']);
 });
 
 test('a tag nothing carries is deleted with an empty set', async () => {
   const { ctx, calls } = resign();
   await ctx.vaultResign.deleteTagSafely(VAULT, 't-1', [row('e-1', { tags: [] })]);
-  assert.deepStrictEqual(Array.from(calls), ['delete-tag:t-1:']);
+  assert.deepStrictEqual(Array.from(calls), ['delete-tags:t-1:']);
 });
 
 test('a tag on an unverified entry blocks the deletion before any request', async () => {
@@ -192,7 +190,7 @@ test('a tag on an unverified entry blocks the deletion before any request', asyn
 test('an unverified entry that does not carry the tag does not block it', async () => {
   const { ctx, calls } = resign();
   await ctx.vaultResign.deleteTagSafely(VAULT, 't', [], [row('b', { tags: ['u'], metadata_sig: 'AQ' })]);
-  assert.deepStrictEqual(Array.from(calls), ['delete-tag:t:']);
+  assert.deepStrictEqual(Array.from(calls), ['delete-tags:t:']);
 });
 
 test('a carrier whose signature algorithm may not be re-signed blocks the deletion', async () => {
@@ -220,7 +218,7 @@ test('a folder is deleted with every one of its entries, trash included', async 
     row('e-2', { folder: 'f-1', deleted_at: '2026-08-01' }),
     row('e-3', { folder: null }),
   ]);
-  assert.deepStrictEqual(Array.from(calls), ['delete-folder:f-1::2']);
+  assert.deepStrictEqual(Array.from(calls), ['delete-folders:f-1:2']);
 });
 
 test('a folder holding an unverified entry blocks the deletion before any request', async () => {
@@ -252,7 +250,7 @@ test('the entries travel re-signed with no folder', async () => {
   const bodies = [];
   const { ctx } = resign({
     api: {
-      deleteFolder: async (uuid, subfolders, entries) => { bodies.push(entries); return null; },
+      deleteFolders: async (uuids, entries) => { bodies.push(entries); return null; },
     },
   });
   await ctx.vaultResign.deleteFolderSafely(VAULT, 'f-1', [], [
@@ -265,10 +263,11 @@ test('the entries travel re-signed with no folder', async () => {
   assert.deepStrictEqual(Object.keys(bodies[0][0]).sort(), ['metadata_sig', 'uuid']);
 });
 
-test('a folder with children goes in one request naming every subfolder', async () => {
+test('a folder with children goes in one request naming it and every subfolder', async () => {
   // One request, one transaction: a failure part way cannot leave the lower
   // levels deleted and the upper ones standing. VaultFolder.parent is
-  // CASCADE, so the subfolders are named for the server to check.
+  // CASCADE, so the subfolders are named for the server to check, after the
+  // folder itself.
   const { ctx, calls } = resign();
   await ctx.vaultResign.deleteFolderSafely(
     VAULT,
@@ -281,7 +280,7 @@ test('a folder with children goes in one request naming every subfolder', async 
     ],
     [row('e-1', { folder: 'f-3' }), row('e-2', { folder: 'f-1' }), row('e-3', { folder: 'f-4' })],
   );
-  assert.deepStrictEqual(Array.from(calls), ['delete-folder:f-1:f-2|f-3:2']);
+  assert.deepStrictEqual(Array.from(calls), ['delete-folders:f-1|f-2|f-3:2']);
 });
 
 test('a re-signature signs with the session it was handed, not the global one', async () => {

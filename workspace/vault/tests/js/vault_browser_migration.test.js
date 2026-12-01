@@ -51,6 +51,7 @@ function harness(run) {
       TAG_CHIP_COLORS: [{ name: 'None', value: '' }],
       vaultApi: {
         updateEntry: async () => ({}),
+        patchEntry: async () => ({}),
         createEntry: async () => ({}),
         createFolder: async () => ({}),
       },
@@ -223,10 +224,7 @@ function storedEntry(suffix) {
   return {
     uuid: 'e-1',
     encrypted_notes: 'notes-' + suffix,
-    entry_fields: [
-      { field_id: 'password', encrypted_value: 'password-' + suffix },
-      { field_id: 'totp', encrypted_value: 'totp-' + suffix },
-    ],
+    fields: { password: 'password-' + suffix, totp: 'totp-' + suffix },
     key_version: 1,
     entry_version: 1,
     metadata_sig: 'sig-' + suffix,

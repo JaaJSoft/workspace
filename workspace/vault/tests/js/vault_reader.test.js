@@ -22,11 +22,7 @@ const ROW = {
   deleted_at: null,
   updated_at: '2026-08-27',
   created_at: '2026-07-12',
-  entry_fields: [
-    { field_id: 'username', encrypted_value: 'ct:username' },
-    { field_id: 'password', encrypted_value: 'ct:password' },
-    { field_id: 'totp', encrypted_value: 'ct:totp' },
-  ],
+  fields: { username: 'ct:username', password: 'ct:password', totp: 'ct:totp' },
 };
 
 function reader(overrides = {}) {
@@ -342,4 +338,48 @@ test('an entry saved without notes opens nothing for them', async () => {
   const { ctx, session, opened } = reader();
   assert.equal(await ctx.vaultReader.openField(session, VAULT, ROW, 'notes'), '');
   assert.deepStrictEqual(Array.from(opened), []);
+});
+
+// --- the field map and the two entry lists -----------------------------------
+
+test('the fields a row lists are verified as the map the server sent', async () => {
+  // The signature covers every field of the entry: a field left out of the
+  // payload would make a sound row read as tampered.
+  const { ctx, session, verified } = reader();
+  await ctx.vaultReader.readEntries(session, VAULT, [ROW]);
+  assert.deepStrictEqual(
+    { ...verified[0][0].fields },
+    { username: 'ct:username', password: 'ct:password', totp: 'ct:totp' },
+  );
+});
+
+test('a field the row does not list opens to nothing', async () => {
+  const { ctx, session, opened } = reader();
+  assert.equal(await ctx.vaultReader.openField(session, VAULT, ROW, 'uri'), '');
+  assert.deepStrictEqual(Array.from(opened), []);
+});
+
+test('a vault is read from its entries and its trash, the two lists as one', async () => {
+  // The trash is a view over rows the page already holds: restoring an entry
+  // must not have to reconcile two listings.
+  const { ctx, session } = reader();
+  const trashed = Object.assign({}, ROW, { uuid: 'e-2', deleted_at: '2026-09-01T00:00:00Z' });
+  const asked = [];
+  ctx.vaultApi = {
+    listFolders: async (uuid) => { asked.push(['folders', uuid]); return []; },
+    listTags: async (uuid) => { asked.push(['tags', uuid]); return []; },
+    listEntries: async (uuid) => { asked.push(['entries', uuid]); return [ROW]; },
+    listTrash: async (uuid) => { asked.push(['trash', uuid]); return [trashed]; },
+  };
+
+  const contents = await ctx.vaultReader.readContents(session, VAULT);
+
+  assert.deepStrictEqual(asked, [
+    ['folders', VAULT.uuid], ['tags', VAULT.uuid], ['entries', VAULT.uuid], ['trash', VAULT.uuid],
+  ]);
+  assert.deepStrictEqual(contents.rows.map((row) => row.uuid), ['e-1', 'e-2']);
+  assert.deepStrictEqual(
+    Array.from(contents.entries.rows, (entry) => [entry.uuid, entry.trashed]),
+    [['e-1', false], ['e-2', true]],
+  );
 });

@@ -31,12 +31,10 @@ window.buildEntryMigrateItem = async function buildEntryMigrateItem(session, vau
   const keyVersion = row.key_version || 1;
   const key = await session.openEntryKey(vault, row.uuid);
   const fields = {};
-  const stored = (row.entry_fields || []).slice().sort(function (a, b) {
-    return a.field_id < b.field_id ? -1 : 1;
-  });
-  for (const field of stored) {
-    fields[field.field_id] = await reseal(
-      V, key, field.encrypted_value, V.AD.entryFieldAd(row.uuid, field.field_id), keyVersion,
+  const stored = row.fields || {};
+  for (const fieldId of Object.keys(stored).sort()) {
+    fields[fieldId] = await reseal(
+      V, key, stored[fieldId], V.AD.entryFieldAd(row.uuid, fieldId), keyVersion,
     );
   }
   const encryptedName = await reseal(

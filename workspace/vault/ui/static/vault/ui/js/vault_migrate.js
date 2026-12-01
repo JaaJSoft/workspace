@@ -87,7 +87,7 @@ window.vaultMigration = (function () {
     const opened = await reader.readVault(session, vaultRow);
     if (opened.tampered || opened.unsupported || opened.unreadable || opened.unopenable) return [];
     const items = [];
-    if (listed.wrap) {
+    if (listed.has_stale_wrap) {
       const rewrapped = await session.rewrapVaultKey(opened);
       items.push({
         kind: 'wrap',
@@ -96,7 +96,7 @@ window.vaultMigration = (function () {
         wrapped_key_expected: vaultRow.wrapped_key,
       });
     }
-    if (listed.metadata && resignable(vaultRow)) {
+    if (listed.has_stale_metadata && resignable(vaultRow)) {
       items.push(await window.buildVaultMetadataMigrateItem(session, opened));
     }
     if (listed.folders.length) {
@@ -114,7 +114,7 @@ window.vaultMigration = (function () {
     if (listed.entries.length) {
       const [live, trashed] = await Promise.all([
         api.listEntries(vaultRow.uuid),
-        api.listEntries(vaultRow.uuid, { trashed: true }),
+        api.listTrash(vaultRow.uuid),
       ]);
       // The reader verifies each entry, then the builder reseals it: both ask
       // for the same entry key, which the cache derives once.
@@ -131,7 +131,7 @@ window.vaultMigration = (function () {
   // 'done' | 'abandoned' (counts) | 'stop' (counts) | 'locked'.
   async function migrateVault(session, listed, retried) {
     const vaults = await window.vaultApi.listVaults();
-    const vaultRow = vaults.find(function (row) { return String(row.uuid) === String(listed.uuid); });
+    const vaultRow = vaults.find(function (row) { return String(row.uuid) === String(listed.vault); });
     if (!vaultRow) return { status: 'done', wrote: false };
     let items;
     try {
@@ -153,8 +153,8 @@ window.vaultMigration = (function () {
         const status = err && err.status;
         if (status === 409) {
           if (retried) return { status: 'done', wrote: wrote };
-          const fresh = await window.vaultApi.fetchMigration();
-          const again = fresh.vaults.find(function (item) { return String(item.uuid) === String(listed.uuid); });
+          const fresh = await window.vaultApi.listMigrations();
+          const again = fresh.find(function (item) { return String(item.vault) === String(listed.vault); });
           if (!again) return { status: 'done', wrote: wrote };
           const next = await migrateVault(session, again, true);
           return { status: next.status, wrote: wrote || next.wrote };
@@ -170,8 +170,8 @@ window.vaultMigration = (function () {
     let failed = false;
     let wrote = false;
     try {
-      const listing = await window.vaultApi.fetchMigration();
-      for (const listed of listing.vaults) {
+      const listing = await window.vaultApi.listMigrations();
+      for (const listed of listing) {
         const result = await migrateVault(session, listed, false);
         wrote = wrote || result.wrote;
         if (result.status === 'abandoned') failed = true;

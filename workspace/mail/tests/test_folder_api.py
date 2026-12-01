@@ -8,6 +8,8 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from workspace.mail.models import MailAccount, MailFolder, MailMessage
+from workspace.mail.services import folder_changes
+from workspace.mail.services.folder_merge import merge_folder
 from workspace.mail.tests.imap_fake import fake_imap
 
 User = get_user_model()
@@ -834,6 +836,35 @@ class MailFolderNamesOnTheServerTests(MailTestMixin, APITestCase):
                 resp.data, {"parent": ["A folder cannot be moved into itself."]}
             )
         self.assertEqual(self.server.commands, [])
+
+    def test_a_merge_made_impossible_during_the_rename_answers_the_renamed_folder(
+        self,
+    ):
+        target = self._nested("Target", "Target")
+        elsewhere = self._nested("Elsewhere", "Elsewhere")
+        real_rename = folder_changes.rename_folder
+
+        def rename_while_another_request_merges(*args):
+            renamed = real_rename(*args)
+            merge_folder(MailFolder.objects.get(pk=target.pk), elsewhere)
+            return renamed
+
+        with patch.object(
+            folder_changes, "rename_folder", rename_while_another_request_merges
+        ):
+            resp = self.client.patch(
+                self._url(self.custom),
+                {"display_name": "Renamed", "alias_of": str(target.uuid)},
+                format="json",
+            )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        self.assertEqual(resp.data["name"], "Renamed")
+        self.assertIsNone(resp.data["alias_of"])
+        self.custom.refresh_from_db()
+        self.assertEqual(self.custom.name, "Renamed")
+        self.assertIsNone(self.custom.alias_of_id)
+        self.assertIn("Renamed", self.server.mailboxes)
 
     def test_move_refused_by_the_server_answers_502_and_changes_nothing(self):
         parent = self._nested("Work", "Work")

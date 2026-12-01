@@ -110,7 +110,10 @@ def change_folder(folder, changes):
 
     Everything is checked first, then the server is asked, in one command,
     and only then is anything written here. So a request that is refused,
-    by us or by the server, has changed nothing.
+    by us or by the server, has changed nothing. The one exception is a merge
+    another request made impossible while the server renamed or moved the
+    folder: that cannot be taken back, so the folder is answered as it now
+    stands, renamed or moved but not merged.
     """
     special = folder.folder_type != MailFolder.FolderType.OTHER
     account = folder.account
@@ -158,7 +161,13 @@ def change_folder(folder, changes):
                 merge_folder(folder, target)
             # Only a merge that landed on the pair since the check above.
             except MergeError as error:
-                raise _merge_refused(error) from None
+                if not (moving or renaming):
+                    raise _merge_refused(error) from None
+                logger.info(
+                    "Merge of folder %s refused after its rename: %s",
+                    folder.uuid,
+                    error.code,
+                )
         folder.refresh_from_db()
 
     local = _local_values(changes)

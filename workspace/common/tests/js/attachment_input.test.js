@@ -148,3 +148,32 @@ test('promptSaveAttachmentToFiles is inert when the picker is cancelled', async 
   await comp.promptSaveAttachmentToFiles('/x');
   assert.equal(fetchCalls.length, 0);
 });
+
+function refusedWith(body) {
+  return make({
+    pickerResult: { uuid: 'folder-1', name: 'Docs' },
+    fetchImpl: async () => ({ ok: false, json: async () => body }),
+  });
+}
+
+async function errorShownFor(body) {
+  const { comp, dialogCalls } = refusedWith(body);
+  await comp.promptSaveAttachmentToFiles('/x');
+  const errors = dialogCalls.filter((c) => c.kind === 'error');
+  assert.equal(errors.length, 1);
+  return errors[0].opts.message;
+}
+
+test('promptSaveAttachmentToFiles shows the detail of a refusal', async () => {
+  assert.equal(await errorShownFor({ detail: 'Attachment not found.' }), 'Attachment not found.');
+});
+
+test('promptSaveAttachmentToFiles shows the first field error when there is no detail', async () => {
+  // A folder deleted or left between picking it and saving.
+  const message = 'Invalid pk "folder-1" - object does not exist.';
+  assert.equal(await errorShownFor({ folder: [message] }), message);
+});
+
+test('promptSaveAttachmentToFiles falls back when the refusal says nothing', async () => {
+  assert.equal(await errorShownFor({}), 'Failed to save attachment.');
+});

@@ -95,8 +95,18 @@ class _Matches:
     def by_email(self, emails):
         for entry in emails:
             persons = self._by_email.get(entry["value"].strip().lower())
-            if persons:
+            if not persons:
+                continue
+            if len(persons) == 1:
                 return persons[0]
+            # A tie goes to the first in the book's order, by the names the
+            # earlier cards left, and in the database's own collation.
+            first = (
+                Person.objects.filter(pk__in=[p.pk for p in persons])
+                .values_list("pk", flat=True)
+                .first()
+            )
+            return self._persons[first]
         return None
 
     def stored(self, person):

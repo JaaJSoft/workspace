@@ -106,6 +106,22 @@ class ImportTests(TestCase):
         self.assertEqual(existing.source, SOURCE_MANUAL)
         self.assertEqual(existing.display_name, "Dr. Jane Marie Doe PhD")
 
+    def test_a_shared_email_matches_the_first_holder_by_its_current_name(self):
+        shared = [{"value": "shared@example.com", "type": "home"}]
+        alpha = create_person(
+            owner=self.alice, display_name="Alpha", import_uid="a", emails=shared
+        )
+        bravo = create_person(owner=self.alice, display_name="Bravo", emails=shared)
+        import_vcards(
+            card("UID:a", "FN:Zulu", "EMAIL:shared@example.com")
+            + card("UID:x", "FN:Xavier", "EMAIL:shared@example.com"),
+            owner=self.alice,
+        )
+        alpha.refresh_from_db()
+        bravo.refresh_from_db()
+        self.assertEqual((alpha.display_name, alpha.import_uid), ("Zulu", "a"))
+        self.assertEqual((bravo.display_name, bravo.import_uid), ("Xavier", "x"))
+
     def test_match_on_our_own_uuid_keeps_import_uid_empty(self):
         existing = create_person(owner=self.alice, display_name="Jane")
         report = import_vcards(

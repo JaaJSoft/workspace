@@ -331,3 +331,37 @@ class PinDuringClearTests(TransactionTestCase):
 
         self.assertFalse(Message.objects.filter(conversation=conv).exists())
         self.assertFalse(PinnedMessage.objects.filter(conversation=conv).exists())
+
+
+@ON_POSTGRES
+@mock.patch("workspace.chat.services.notifications.notify_sse")
+class PostDuringClearTests(TransactionTestCase):
+    """A post holding the members it counted unread while a clear holds the
+    conversation: the two must queue, not deadlock."""
+
+    def test_a_post_and_a_clear_of_its_conversation_both_finish(self, _sse):
+        author = User.objects.create_user(username="author", password="pw")
+        reader = User.objects.create_user(username="reader", password="pw")
+        conv = Conversation.objects.create(
+            kind=Conversation.Kind.GROUP, created_by=author
+        )
+        for user in (author, reader):
+            ConversationMember.objects.create(conversation=conv, user=user)
+        clear_done = threading.Event()
+
+        def is_unread_count(sql):
+            return sql.startswith('UPDATE "chat_conversationmember"')
+
+        wrapper = pause_after(is_unread_count, clear_done)
+
+        def post():
+            with connection.execute_wrapper(wrapper):
+                post_message(conv, author, "hello")
+
+        thread = in_thread(post)
+        self.assertTrue(wrapper.paused.wait(5))
+        clear_conversation(conv.pk)
+        clear_done.set()
+        thread.join(10)
+
+        self.assertFalse(Message.objects.filter(conversation=conv).exists())

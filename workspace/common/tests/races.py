@@ -17,7 +17,7 @@ class _RaisingThread(threading.Thread):
     def run(self):
         try:
             super().run()
-        except BaseException as error:
+        except Exception as error:
             self.error = error
         finally:
             connection.close()

@@ -47,7 +47,7 @@ function makeApp(server) {
   app._fetch = async (url) => {
     const page = pageOf(url);
     app.requested.push(page);
-    return server(page);
+    return server(page, new URL(url, 'http://x').searchParams.get('count') === 'true');
   };
   return app;
 }
@@ -59,15 +59,14 @@ function pageOf(url) {
   return Number(params.get('offset')) / PAGE_SIZE + 1;
 }
 
-// Answers like GET /api/v1/mail/messages over `rows()`, read at request time.
+// Answers like GET /api/v1/mail/messages over `rows()`, read at request time:
+// the total only to a request that asked for it.
 function listing(rows, { failing = [] } = {}) {
-  return async (page) => {
+  return async (page, counted) => {
     if (failing.includes(page)) return { ok: false, json: async () => ({}) };
     const all = rows();
-    const headers = {
-      'x-total-count': String(all.length),
-      'x-has-more': String(page * PAGE_SIZE < all.length),
-    };
+    const headers = { 'x-has-more': String(page * PAGE_SIZE < all.length) };
+    if (counted) headers['x-total-count'] = String(all.length);
     return {
       ok: true,
       headers: { get: (name) => headers[name.toLowerCase()] ?? null },

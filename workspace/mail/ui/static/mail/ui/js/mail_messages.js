@@ -90,11 +90,14 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       if (this.filters.attachments) params.set('has_attachments', 'true');
       params.set('limit', MAIL_PAGE_SIZE);
       params.set('offset', (p - 1) * MAIL_PAGE_SIZE);
-      params.set('count', 'true');
+      // Counting costs a COUNT over the whole listing: the first page's is
+      // the one the list shows.
+      if (p === 1) params.set('count', 'true');
       return `/api/v1/mail/messages?${params}`;
     },
 
-    // A page of the list: its rows, how many the list holds, whether one follows.
+    // A page of the list: its rows, how many the list holds (first page
+    // only), whether one follows.
     async _readMessagePage(res) {
       return {
         rows: await res.json(),
@@ -118,6 +121,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
         const rows = [];
         const seen = new Set();
         let kept = 0;
+        let total = 0;
         let last = null;
         for (let page = 1; page <= pagesLoaded; page++) {
           let res;
@@ -134,6 +138,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
           const data = await this._readMessagePage(res);
           if (!isCurrent()) return;
           if (page > 1 && !data.rows.length) break;
+          if (page === 1) total = data.total;
           // A message arriving between two pages pushes the last row of one
           // to the top of the next.
           for (const msg of data.rows) {
@@ -149,7 +154,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
         if (!kept || !isCurrent()) return;
         this.messages = rows;
         this.currentPage = kept;
-        this.totalMessages = last.total;
+        this.totalMessages = total;
         this.hasMoreMessages = last.hasMore;
       } finally {
         // Always clear the spinner, even on early return / network throw.

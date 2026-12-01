@@ -10,7 +10,7 @@ from rest_framework.test import APITestCase
 from workspace.mail.models import MailAccount, MailFolder, MailMessage
 from workspace.mail.services import folder_changes
 from workspace.mail.services.folder_merge import merge_folder
-from workspace.mail.tests.imap_fake import fake_imap
+from workspace.mail.tests.imap_fake import FakeImapClient, fake_imap
 
 User = get_user_model()
 
@@ -692,6 +692,35 @@ class MailFolderNamesOnTheServerTests(MailTestMixin, APITestCase):
         self.assertEqual(resp.data["name"], "R&AOk-unions &- co")
         self.assertEqual(resp.data["display_name"], "Réunions & co")
         self.assertIn("R&AOk-unions &- co", self.server.mailboxes)
+
+    def test_create_answers_the_row_a_sync_imported_meanwhile(self):
+        real_create = FakeImapClient.create_folder
+        imported = []
+
+        def create_while_a_sync_imports(client, name):
+            real_create(client, name)
+            imported.append(
+                MailFolder.objects.create(
+                    account=self.account,
+                    name=name,
+                    display_name=name,
+                    folder_type="other",
+                )
+            )
+
+        with patch.object(FakeImapClient, "create_folder", create_while_a_sync_imports):
+            resp = self.client.post(
+                self.list_url,
+                {"account": str(self.account.uuid), "display_name": "Projects"},
+                format="json",
+            )
+
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED, resp.data)
+        self.assertEqual(resp.data["uuid"], str(imported[0].uuid))
+        self.assertEqual(
+            MailFolder.objects.filter(account=self.account, name="Projects").count(),
+            1,
+        )
 
     def test_create_under_a_parent_with_a_non_ascii_name(self):
         parent = self._nested("R&AOk-unions", "Réunions")

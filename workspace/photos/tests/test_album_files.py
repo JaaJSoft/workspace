@@ -293,7 +293,11 @@ class AlbumArchiveTests(AlbumFilesTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(
             response.json(),
-            {"uuids": [f'Invalid pk "{elsewhere.uuid}" - object does not exist.']},
+            {
+                "uuids": [
+                    f"Item {elsewhere.uuid} does not exist or is out of your reach."
+                ]
+            },
         )
 
     def test_a_malformed_selection(self):

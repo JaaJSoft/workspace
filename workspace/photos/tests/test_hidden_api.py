@@ -253,7 +253,7 @@ class HiddenBatchTests(HiddenApiTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(
             response.json(),
-            {"uuids": [f'Invalid pk "{theirs.pk}" - object does not exist.']},
+            {"uuids": [f"Item {theirs.pk} does not exist or is out of your reach."]},
         )
         self.assertEqual(self.hidden(), set())
 

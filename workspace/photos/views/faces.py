@@ -12,7 +12,7 @@ from django.http import FileResponse, Http404
 from django.urls import reverse
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
-from rest_framework import serializers, status
+from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.generics import (
     GenericAPIView,
@@ -26,6 +26,7 @@ from rest_framework.views import APIView
 
 from workspace.common.exceptions import Conflict, Gone
 from workspace.common.mixins import CacheControlMixin
+from workspace.common.serializers import UNREACHABLE, UNREACHABLE_ROW
 from workspace.common.text import fold_text
 from workspace.common.views import AvailableActionsView, BatchView
 from workspace.people.queries import reachable_person, user_persons
@@ -52,7 +53,6 @@ from ..services.face_preferences import faces_enabled
 from ..services.undo_tokens import UndoExpired
 from .context import require_faces
 
-_UNKNOWN = serializers.PrimaryKeyRelatedField.default_error_messages["does_not_exist"]
 _WEBP = {200: OpenApiResponse(description="A WebP image.")}
 
 
@@ -60,7 +60,7 @@ def unknown(field, uuid, *, within=None):
     """The refusal of a request naming a row that is not there, or not the
     caller's to see: the two read the same. *within* names the object of the
     body the field sits in (the ``data`` of a batch)."""
-    refusal = {field: [_UNKNOWN.format(pk_value=uuid)]}
+    refusal = {field: [UNREACHABLE]}
     return ValidationError({within: refusal} if within else refusal)
 
 
@@ -239,7 +239,7 @@ class FaceClusterMergeView(_ClusterActionView):
         missing = [uuid for uuid in asked if uuid not in sources]
         if missing:
             raise ValidationError(
-                {"clusters": [_UNKNOWN.format(pk_value=uuid) for uuid in missing]}
+                {"clusters": [UNREACHABLE_ROW % {"uuid": uuid} for uuid in missing]}
             )
         try:
             face_corrections.merge_clusters(

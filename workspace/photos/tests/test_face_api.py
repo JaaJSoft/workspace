@@ -322,7 +322,7 @@ class ClusterCorrectionTests(FaceApiTestCase):
         self.assertEqual(hidden.status_code, 400)
         self.assertEqual(
             hidden.json(),
-            {"clusters": [f'Invalid pk "{theirs.pk}" - object does not exist.']},
+            {"clusters": [f"Item {theirs.pk} does not exist or is out of your reach."]},
         )
         self.assertEqual(
             hidden.content.decode().replace(str(theirs.pk), "X"),
@@ -448,7 +448,7 @@ class NewClusterTests(FaceApiTestCase):
         self.assertEqual(hidden.status_code, 400)
         self.assertEqual(
             hidden.json(),
-            {"face": [f'Invalid pk "{theirs.pk}" - object does not exist.']},
+            {"face": ["This item does not exist or is out of your reach."]},
         )
         self.assertEqual(
             hidden.content.decode().replace(str(theirs.pk), "X"),

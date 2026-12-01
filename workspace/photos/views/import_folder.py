@@ -7,7 +7,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
 
-from workspace.common.serializers import UuidListSerializer
+from workspace.common.serializers import UNREACHABLE, UuidListSerializer
 
 from ..serializers import ImportFolderChoiceSerializer, ImportFolderSerializer
 from ..services.import_by_date import MAX_FILES, importable_files
@@ -52,12 +52,7 @@ class ImportFolderView(_ImportFolderView):
         folder = writable_folder(request.user, body.validated_data["folder"])
         if folder is None:
             # A folder the caller cannot write into reads like an unknown one.
-            unknown = serializers.PrimaryKeyRelatedField.default_error_messages[
-                "does_not_exist"
-            ]
-            raise ValidationError(
-                {"folder": [unknown.format(pk_value=body.validated_data["folder"])]}
-            )
+            raise ValidationError({"folder": [UNREACHABLE]})
         choose_import_folder(request.user, folder)
         return self.answer(folder)
 

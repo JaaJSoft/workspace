@@ -1258,7 +1258,11 @@ class MediaBatchTests(MediaApiTestCase):
             self.assertEqual(hidden.status_code, 400, file_obj.name)
             self.assertEqual(
                 hidden.json(),
-                {"uuids": [f'Invalid pk "{file_obj.pk}" - object does not exist.']},
+                {
+                    "uuids": [
+                        f"Item {file_obj.pk} does not exist or is out of your reach."
+                    ]
+                },
             )
             self.assertEqual(
                 hidden.content.decode().replace(str(file_obj.pk), "X"),

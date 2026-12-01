@@ -11,7 +11,7 @@ from django.db.models import F
 from django.db.models.functions import Lower
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, extend_schema_view
-from rest_framework import serializers, status
+from rest_framework import status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.generics import (
     GenericAPIView,
@@ -21,6 +21,7 @@ from rest_framework.generics import (
 )
 from rest_framework.response import Response
 
+from workspace.common.serializers import UNREACHABLE, UNREACHABLE_ROW
 from workspace.common.views import (
     AvailableActionsView,
     BatchView,
@@ -312,16 +313,13 @@ class AlbumItemMoveView(AlbumContextMixin, GenericAPIView):
         anchors = {key: data[key] for key in ("before", "after") if key in data}
         named = {*data["uuids"], *anchors.values()}
         seen = visible_item_ids(request.user, self.album, named)
-        unknown = serializers.PrimaryKeyRelatedField.default_error_messages[
-            "does_not_exist"
-        ]
         refused = {}
         missing = [uuid for uuid in data["uuids"] if uuid not in seen]
         if missing:
-            refused["uuids"] = [unknown.format(pk_value=uuid) for uuid in missing]
+            refused["uuids"] = [UNREACHABLE_ROW % {"uuid": uuid} for uuid in missing]
         for key, anchor in anchors.items():
             if anchor not in seen:
-                refused[key] = [unknown.format(pk_value=anchor)]
+                refused[key] = [UNREACHABLE]
             elif anchor in data["uuids"]:
                 refused[key] = [_("A photo cannot be moved next to itself.")]
         if refused:

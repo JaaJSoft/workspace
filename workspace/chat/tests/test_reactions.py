@@ -214,6 +214,23 @@ class ReactionEndpointTests(APITestCase):
         self.assertEqual(resp.status_code, 404)
         self.assertEqual(self._emojis(self.alice), [])
 
+    def test_a_message_deleted_while_the_request_ran_takes_no_reaction(self):
+        from workspace.chat.services.deletion import soft_delete_message
+        from workspace.chat.views import messages as message_views
+
+        validate = message_views.EMOJI.run_validation
+
+        def deleted_meanwhile(value):
+            soft_delete_message(Message.objects.get(pk=self.message.pk))
+            return validate(value)
+
+        with patch.object(
+            message_views.EMOJI, "run_validation", side_effect=deleted_meanwhile
+        ):
+            resp = self.client.put(_reaction_url(self.message, "👍"))
+        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(self._emojis(self.alice), [])
+
 
 class ReactionBadgeEscapingTests(TestCase):
     """A reaction's emoji is free text and lands inside the badge's JS handler."""

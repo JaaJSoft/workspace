@@ -32,6 +32,19 @@ from .threads import recount_thread, retract_thread_reply
 logger = logging.getLogger(__name__)
 
 
+def lock_live_message(message):
+    """Lock *message* until the transaction ends; False once it is deleted.
+
+    A row hung off a message takes it first: a delete then purges that row or
+    has already stamped the message, and the row is refused.
+    """
+    return (
+        Message.objects.select_for_update()
+        .filter(pk=message.pk, deleted_at__isnull=True)
+        .exists()
+    )
+
+
 @transaction.atomic
 def soft_delete_message(message):
     """Soft-delete *message* and retract what it counted for; False if it already was.

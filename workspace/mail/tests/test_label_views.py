@@ -1,4 +1,5 @@
 import uuid
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -11,6 +12,7 @@ from workspace.mail.models import (
     MailMessage,
     MailMessageLabel,
 )
+from workspace.mail.serializers import MailLabelSerializer
 from workspace.mail.signals import DEFAULT_LABELS
 
 User = get_user_model()
@@ -143,6 +145,40 @@ class MailLabelCRUDTests(TestCase):
         resp = self.client.patch(
             f"/api/v1/mail/labels/{label.uuid}", {"name": "Urgent"}, format="json"
         )
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("name", resp.data)
+        label.refresh_from_db()
+        self.assertEqual(label.name, "Mine")
+
+    def _taken_meanwhile(self, name):
+        """Another request creates *name* once this one checked it was free."""
+        real_validate = MailLabelSerializer.validate
+
+        def validate(serializer, attrs):
+            attrs = real_validate(serializer, attrs)
+            MailLabel.objects.create(account=self.account, name=name)
+            return attrs
+
+        return patch.object(MailLabelSerializer, "validate", validate)
+
+    def test_a_name_taken_while_creating_is_refused_on_name(self):
+        with self._taken_meanwhile("Travel"):
+            resp = self.client.post(
+                "/api/v1/mail/labels",
+                {"account": str(self.account.uuid), "name": "Travel"},
+            )
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(
+            resp.data,
+            {"name": ["A label with this name already exists for this account."]},
+        )
+
+    def test_a_name_taken_while_renaming_is_refused_on_name(self):
+        label = MailLabel.objects.create(account=self.account, name="Mine")
+        with self._taken_meanwhile("Travel"):
+            resp = self.client.patch(
+                f"/api/v1/mail/labels/{label.uuid}", {"name": "Travel"}, format="json"
+            )
         self.assertEqual(resp.status_code, 400)
         self.assertIn("name", resp.data)
         label.refresh_from_db()

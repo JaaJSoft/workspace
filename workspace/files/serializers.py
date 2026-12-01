@@ -1566,7 +1566,7 @@ class ImageEditResultSerializer(serializers.Serializer):
     )
     thumbnail_ready = serializers.BooleanField(
         help_text=(
-            "Whether that thumbnail is drawn yet; a `processing_settled` "
+            "Whether that thumbnail is drawn yet; a `files.processing.settled` "
             "event follows otherwise."
         )
     )

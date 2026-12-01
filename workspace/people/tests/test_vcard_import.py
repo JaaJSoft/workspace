@@ -1,13 +1,17 @@
 import datetime
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.files.storage import default_storage
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from PIL import Image
 
+from workspace.common.tests.parameter_limit import sqlite_expression_depth
 from workspace.people.models import SOURCE_IMPORT, SOURCE_MANUAL, Person, PersonList
 from workspace.people.services.avatar import avatar_path, save_avatar
 from workspace.people.services.lists import add_members, create_list
@@ -40,6 +44,18 @@ def bomb_png():
 
 def card(*lines):
     return "BEGIN:VCARD\nVERSION:4.0\n" + "\n".join(lines) + "\nEND:VCARD\n"
+
+
+def person_cards(prefix, count, *lines):
+    return "".join(
+        card(
+            f"UID:{prefix}-{i}",
+            f"FN:{prefix} {i}",
+            f"EMAIL:{prefix}{i}@example.com",
+            *lines,
+        )
+        for i in range(count)
+    )
 
 
 class ImportTests(TestCase):
@@ -89,6 +105,22 @@ class ImportTests(TestCase):
         self.assertEqual(existing.import_uid, "1B7C0F3A-2E5D-4C8B-9F1E-3A2B1C0D9E8F")
         self.assertEqual(existing.source, SOURCE_MANUAL)
         self.assertEqual(existing.display_name, "Dr. Jane Marie Doe PhD")
+
+    def test_a_shared_email_matches_the_first_holder_by_its_current_name(self):
+        shared = [{"value": "shared@example.com", "type": "home"}]
+        alpha = create_person(
+            owner=self.alice, display_name="Alpha", import_uid="a", emails=shared
+        )
+        bravo = create_person(owner=self.alice, display_name="Bravo", emails=shared)
+        import_vcards(
+            card("UID:a", "FN:Zulu", "EMAIL:shared@example.com")
+            + card("UID:x", "FN:Xavier", "EMAIL:shared@example.com"),
+            owner=self.alice,
+        )
+        alpha.refresh_from_db()
+        bravo.refresh_from_db()
+        self.assertEqual((alpha.display_name, alpha.import_uid), ("Zulu", "a"))
+        self.assertEqual((bravo.display_name, bravo.import_uid), ("Xavier", "x"))
 
     def test_match_on_our_own_uuid_keeps_import_uid_empty(self):
         existing = create_person(owner=self.alice, display_name="Jane")
@@ -209,6 +241,116 @@ class ImportTests(TestCase):
 
         again = import_vcards(text, owner=self.alice)
         self.assertEqual([p.pk for p in again.persons], [p.pk for p in report.persons])
+
+    def test_a_card_matches_what_an_earlier_card_of_the_file_left(self):
+        jane = create_person(
+            owner=self.alice,
+            display_name="Jane",
+            import_uid="jane-1",
+            emails=[{"value": "shared@example.com", "type": "home"}],
+        )
+        report = import_vcards(
+            card("UID:jane-1", "FN:Jane", "EMAIL:jane@example.com")
+            + card("UID:joe-1", "FN:Joe", "EMAIL:shared@example.com")
+            + card("UID:ann-1", "FN:Ann", "EMAIL:jane@example.com"),
+            owner=self.alice,
+        )
+        # Jane's card dropped the shared email before Joe's card came, and
+        # Ann's card finds Jane by the email Jane's card gave her.
+        self.assertEqual(report.as_dict(), {"created": 1, "updated": 2, "lists": 0})
+        joe = Person.objects.get(owner=self.alice, display_name="Joe")
+        self.assertEqual([p.pk for p in report.persons], [jane.pk, joe.pk, jane.pk])
+        jane.refresh_from_db()
+        self.assertEqual(jane.import_uid, "jane-1")
+
+    def test_many_emails_stay_under_the_expression_limit(self):
+        for i in range(10):
+            create_person(
+                owner=self.alice,
+                display_name=f"m {i}",
+                emails=[{"value": f"m{i}@example.com", "type": "home"}],
+            )
+        # One OR of ten emails needs a deeper tree than this allows.
+        with (
+            patch("workspace.people.services.vcard_import._EMAILS_PER_QUERY", 4),
+            sqlite_expression_depth(10),
+        ):
+            report = import_vcards(person_cards("m", 10), owner=self.alice)
+        self.assertEqual(report.as_dict(), {"created": 0, "updated": 10, "lists": 0})
+
+    def test_an_empty_member_adds_nobody(self):
+        create_person(owner=self.alice, display_name="Manual")
+        import_vcards(card("KIND:group", "FN:Crew", "MEMBER:"), owner=self.alice)
+        crew = PersonList.objects.get(owner=self.alice, name="Crew")
+        self.assertFalse(crew.members.exists())
+
+
+class ImportQueryCountTests(TestCase):
+    """A fixed number of queries per import, plus the writes each card makes."""
+
+    def setUp(self):
+        self.alice = User.objects.create_user(username="alice", password="x")
+        # The book's sync row exists before either measure.
+        create_person(owner=self.alice, display_name="Already here")
+
+    def queries(self, text):
+        with CaptureQueriesContext(connection) as captured:
+            import_vcards(text, owner=self.alice)
+        return len(captured.captured_queries)
+
+    def test_a_new_card_costs_its_insert(self):
+        few = self.queries(person_cards("few", 3))
+        many = self.queries(person_cards("many", 6))
+        self.assertEqual(many - few, 3)
+
+    def test_a_card_matched_by_email_costs_its_update(self):
+        family = create_list(owner=self.alice, name="Family")
+        for prefix, count in (("few", 3), ("many", 6)):
+            persons = [
+                create_person(
+                    owner=self.alice,
+                    display_name=f"{prefix} {i}",
+                    emails=[{"value": f"{prefix}{i}@example.com", "type": "home"}],
+                )
+                for i in range(count)
+            ]
+            add_members(family, persons)
+        # Each person adopts its card's UID, which its list renders.
+        few = self.queries(person_cards("few", 3))
+        many = self.queries(person_cards("many", 6))
+        self.assertEqual(many - few, 3)
+        self.assertEqual(
+            Person.objects.get(owner=self.alice, display_name="many 5").import_uid,
+            "many-5",
+        )
+
+    def test_a_card_with_a_photo_costs_its_insert_and_its_avatar(self):
+        import base64
+
+        photo = f"PHOTO:data:image/png;base64,{base64.b64encode(tiny_png()).decode()}"
+        few = self.queries(person_cards("few", 3, photo))
+        many = self.queries(person_cards("many", 6, photo))
+        self.assertEqual(many - few, 6)
+
+    def test_members_found_in_the_book_cost_nothing_each(self):
+        known = [
+            create_person(owner=self.alice, display_name=f"K{i}", import_uid=f"k-{i}")
+            for i in range(6)
+        ]
+
+        def group(name, members):
+            uids = [m.import_uid for m in members[::2]]
+            urns = [f"urn:uuid:{m.uuid}" for m in members[1::2]]
+            return card(
+                "KIND:group", f"FN:{name}", *(f"MEMBER:{u}" for u in uids + urns)
+            )
+
+        few = self.queries(group("Few", known[:3]))
+        many = self.queries(group("Many", known))
+        self.assertEqual(few, many)
+        self.assertEqual(
+            PersonList.objects.get(owner=self.alice, name="Many").members.count(), 6
+        )
 
 
 class RoundTripTests(TestCase):

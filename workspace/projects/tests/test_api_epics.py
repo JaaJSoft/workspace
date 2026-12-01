@@ -1,13 +1,15 @@
 from datetime import date
 
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from workspace.projects.models import TaskEvent
+from workspace.projects.models import Epic, TaskEvent
+from workspace.projects.serializers import EpicSerializer
 from workspace.projects.services.projects import create_project
 from workspace.projects.services.tasks import create_task
 
-from .base import ProjectTestMixin
+from .base import ProjectTestMixin, written_meanwhile
 
 
 class EpicApiTests(ProjectTestMixin, APITestCase):
@@ -176,6 +178,34 @@ class EpicApiTests(ProjectTestMixin, APITestCase):
             [e["uuid"] for e in response.data],
             [str(earlier.uuid), str(later.uuid), str(undated.uuid)],
         )
+
+    def test_a_patch_keeps_the_close_another_writer_made_meanwhile(self):
+        epic = self.project.epics.create(name="Launch", color="#3b82f6")
+        self.client.force_authenticate(self.admin)
+        with written_meanwhile(
+            EpicSerializer,
+            lambda: Epic.objects.filter(pk=epic.pk).update(closed_at=timezone.now()),
+        ):
+            response = self.client.patch(
+                f"/api/v1/projects/epics/{epic.uuid}",
+                {"color": "#00ff00"},
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        epic.refresh_from_db()
+        self.assertTrue(epic.is_closed)
+        self.assertEqual(epic.color, "#00ff00")
+
+    def test_closing_and_reopening_an_epic(self):
+        epic = self.project.epics.create(name="Launch", color="#3b82f6")
+        self.client.force_authenticate(self.admin)
+        url = f"/api/v1/projects/epics/{epic.uuid}"
+        self.client.patch(url, {"is_closed": True}, format="json")
+        epic.refresh_from_db()
+        self.assertTrue(epic.is_closed)
+        self.client.patch(url, {"is_closed": False}, format="json")
+        epic.refresh_from_db()
+        self.assertFalse(epic.is_closed)
 
 
 class TaskEpicApiTests(ProjectTestMixin, APITestCase):

@@ -10,7 +10,7 @@ from workspace.common.mixins import CacheControlMixin
 from workspace.common.views import BatchView
 
 from ..models import Appearance
-from ..queries import user_appearances
+from ..queries import user_appearances, with_person_flags
 from ..serializers import (
     AppearanceBatchResultSerializer,
     AppearancePersonSerializer,
@@ -23,10 +23,8 @@ from .faces import FacesMixin, contact, stored_webp_response
 
 
 def _appearances(user):
-    return (
-        user_appearances(user)
-        .select_related("person", "suggested_person")
-        .order_by("file_id", "box_x", "uuid")
+    return with_person_flags(user, user_appearances(user)).order_by(
+        "file_id", "box_x", "uuid"
     )
 
 

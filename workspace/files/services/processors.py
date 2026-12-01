@@ -268,7 +268,7 @@ def run_pipeline(file_uuid):
     )
     if not settled:
         return None
-    _announce(file_obj, "processing_settled")
+    _announce(file_obj, "files.processing.settled")
     return Status.READY
 
 
@@ -281,7 +281,7 @@ def _announce(file_obj, event_type):
     from ..sse_provider import push_file_event
 
     try:
-        push_file_event(file_obj, event_type, None)
+        push_file_event(file_obj, event_type)
     except Exception:
         logger.exception(
             "Could not announce %s for %s", event_type, scrub(file_obj.uuid)

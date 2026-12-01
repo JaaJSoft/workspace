@@ -35,25 +35,25 @@ class PhotosActivityProvider(ActivityProvider):
         viewer for it, or the user themselves."""
         return user_id is not None and viewer_id in (None, user_id)
 
-    def _album_filter(self, user_id, viewer_id, field="album_id"):
+    def _album_filter(self, user_id, viewer_id):
         """Rows about albums the reader can open: the viewer, or the user
         themselves on their own feed, which drops the albums they were
         removed from or left with a group. Unfiltered for the feed of
-        everyone read by nobody in particular."""
-        if self._is_own_view(user_id, viewer_id):
-            reader_id = user_id
-        elif viewer_id is None:
+        everyone read by nobody in particular.
+
+        Built once per call: it reads the reader's projects."""
+        reader_id = user_id if self._is_own_view(user_id, viewer_id) else viewer_id
+        if reader_id is None:
             return Q()
-        else:
-            reader_id = viewer_id
         from django.contrib.auth import get_user_model
 
         from workspace.photos.queries import user_albums
 
-        reader = get_user_model().objects.get(pk=reader_id)
-        return Q(**{f"{field}__in": user_albums(reader).values("pk")})
+        # The access helpers only read the pk: an unsaved stub spares a user fetch.
+        reader = get_user_model()(pk=reader_id)
+        return Q(album_id__in=user_albums(reader).values("pk"))
 
-    def _shares(self, user_id, viewer_id, exclude_actor_id=None):
+    def _shares(self, user_id, readable, exclude_actor_id=None):
         from workspace.photos.models import AlbumShare
 
         shares = AlbumShare.objects.filter(shared_by__isnull=False)
@@ -61,9 +61,9 @@ class PhotosActivityProvider(ActivityProvider):
             shares = shares.filter(shared_by_id=user_id)
         if exclude_actor_id is not None:
             shares = shares.exclude(shared_by_id=exclude_actor_id)
-        return shares.filter(self._album_filter(user_id, viewer_id))
+        return shares.filter(readable)
 
-    def _additions(self, user_id, viewer_id, exclude_actor_id=None):
+    def _additions(self, user_id, readable, exclude_actor_id=None):
         """The album items, grouped by album, contributor and day.
 
         Only the items every member sees (live, out of quarantine, and
@@ -87,7 +87,7 @@ class PhotosActivityProvider(ActivityProvider):
         if exclude_actor_id is not None:
             items = items.exclude(added_by_id=exclude_actor_id)
         return (
-            items.filter(self._album_filter(user_id, viewer_id))
+            items.filter(readable)
             .annotate(day=TruncDate("added_at"))
             .order_by()
             .values("album_id", "added_by_id", "day")
@@ -96,9 +96,10 @@ class PhotosActivityProvider(ActivityProvider):
 
     def get_daily_counts(self, user_id, date_from, date_to, *, viewer_id=None):
         start, end = local_date_range(date_from, date_to)
+        readable = self._album_filter(user_id, viewer_id)
         counts = {}
         shares = (
-            self._shares(user_id, viewer_id)
+            self._shares(user_id, readable)
             .filter(created_at__gte=start, created_at__lt=end)
             .annotate(day=TruncDate("created_at"))
             .order_by()
@@ -107,7 +108,7 @@ class PhotosActivityProvider(ActivityProvider):
         )
         for row in shares:
             counts[row["day"]] = counts.get(row["day"], 0) + row["count"]
-        additions = self._additions(user_id, viewer_id).filter(
+        additions = self._additions(user_id, readable).filter(
             added_at__gte=start, added_at__lt=end
         )
         for row in additions:
@@ -122,13 +123,14 @@ class PhotosActivityProvider(ActivityProvider):
         from workspace.photos.models import Album
 
         wanted = offset + limit
+        readable = self._album_filter(user_id, viewer_id)
         shares = list(
-            self._shares(user_id, viewer_id, exclude_actor_id)
+            self._shares(user_id, readable, exclude_actor_id)
             .select_related("album", "shared_by")
             .order_by("-created_at")[:wanted]
         )
         additions = list(
-            self._additions(user_id, viewer_id, exclude_actor_id).order_by("-at")[
+            self._additions(user_id, readable, exclude_actor_id).order_by("-at")[
                 :wanted
             ]
         )

@@ -4,7 +4,7 @@ from workspace.common.views import AvailableActionsView
 
 from ..actions import ProjectActionRegistry
 from ..models import Project, Task
-from ..queries import get_project_role
+from ..queries import project_roles
 
 
 @extend_schema(
@@ -17,21 +17,13 @@ class ProjectAvailableActionsView(AvailableActionsView):
         user = self.request.user
         projects = list(Project.objects.filter(uuid__in=uuids))
         tasks = list(Task.objects.filter(uuid__in=uuids).select_related("project"))
-
-        # One role resolution per distinct project, then pure in-memory
-        # evaluation (the registry contract forbids DB queries in actions).
-        roles = {}
-
-        def role_for(project):
-            if project.uuid not in roles:
-                roles[project.uuid] = get_project_role(user, project)
-            return roles[project.uuid]
+        rows = [(p, p) for p in projects] + [(t, t.project) for t in tasks]
+        # Roles read up front: the registry contract forbids DB queries in actions.
+        roles = project_roles(user, [project for _, project in rows])
 
         available = {}
-        for row, project in [(p, p) for p in projects] + [
-            (t, t.project) for t in tasks
-        ]:
-            role = role_for(project)
+        for row, project in rows:
+            role = roles[project.pk]
             if role is None:
                 continue
             available[row.uuid] = ProjectActionRegistry.get_available_actions(

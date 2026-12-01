@@ -5,11 +5,11 @@
 // registry holds {slug, name, icon, color} so notification cards can
 // reference it by slug.
 //
-// Re-dispatches each SSE payload as a window CustomEvent named "sse:<event>",
-// plus dash-separated aliases ("chat-<event>", "ai-stream-<event>") for
-// events whose name starts with "chat." or "ai_stream.": Alpine's
-// @event.window syntax parses dots as modifiers, so templates need a
-// dot-free event name to bind to.
+// Re-dispatches each event of the stream as a window CustomEvent named
+// "sse:<type>" ("sse:chat.message.created"), with the event's data as its
+// detail. Alpine reads the dots of an event name as modifiers, so a template
+// writes them as dashes and adds .dot:
+// @sse:chat-message-created.dot.window="..."
 //
 // One stream per browser. This file runs in two places: in every page, and in
 // a shared worker the pages of a user start from it. The worker opens the
@@ -229,9 +229,7 @@
   }
 
   function dispatch(payload) {
-    emit('sse:' + payload.event, payload.data);
-    if (payload.event.startsWith('chat.')) emit('chat-' + payload.event.substring(5), payload.data);
-    if (payload.event.startsWith('ai_stream.')) emit('ai-stream-' + payload.event.substring(10), payload.data);
+    emit('sse:' + payload.type, payload.data);
   }
 
   // The stream was opened again, or this page changed streams: pushes may

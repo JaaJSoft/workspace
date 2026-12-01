@@ -8,7 +8,7 @@ from workspace.notifications.services.notifications import settle_sources
 from ..models import Project, Sprint, Task, TaskEvent, TaskStatus
 from .assignments import notify_assigned
 from .estimates import format_estimate
-from .events import move_event_type, record_task_event
+from .events import move_event_type, record_task_event, task_event
 from .references import allocate_task_number
 from .watchers import auto_watch, notify_status_changed
 
@@ -84,16 +84,40 @@ def _board_sprint_join(project, status):
     return sprint, leavable
 
 
-def _record_sprint_join(task, left, sprint, actor):
-    record_task_event(
-        task,
-        type=TaskEvent.Type.SPRINT,
-        actor=actor,
-        from_value=left.name if left is not None else "",
-        to_value=sprint.name,
-        from_ref=left.pk if left is not None else None,
-        to_ref=sprint.pk,
-    )
+def _sprint_join(left, sprint):
+    """The SPRINT event fields of a task leaving *left* (or no sprint) for *sprint*."""
+    return {
+        "type": TaskEvent.Type.SPRINT,
+        "from_value": left.name if left is not None else "",
+        "to_value": sprint.name,
+        "from_ref": left.pk if left is not None else None,
+        "to_ref": sprint.pk,
+    }
+
+
+def with_old_statuses(project, moved):
+    """``[(task, old status id)]`` of *project* -> ``[(task, old status)]``,
+    in one query."""
+    statuses = project.statuses.in_bulk({status_id for _, status_id in moved})
+    return [(task, statuses[status_id]) for task, status_id in moved]
+
+
+def _move_events(moved, joined_sprint, status, sprint, actor):
+    """One move event per ``(task, old status)`` of *moved*, then one SPRINT
+    event per ``(task, sprint left)`` of *joined_sprint* entering *sprint*."""
+    return [
+        task_event(
+            task,
+            type=move_event_type(status),
+            actor=actor,
+            from_status=old_status,
+            to_status=status,
+        )
+        for task, old_status in moved
+    ] + [
+        task_event(task, actor=actor, **_sprint_join(left, sprint))
+        for task, left in joined_sprint
+    ]
 
 
 def completion_stamp(status, completed_at, now):
@@ -115,6 +139,16 @@ def next_position(project, status):
     return 0 if last is None else last + 1
 
 
+def lock_column(status):
+    """Lock *status*'s row for the rest of the transaction.
+
+    Every writer takes a column's lock before any task row's, keeping the
+    lock order deadlock-free: a transaction that writes a task and then
+    moves it takes this first.
+    """
+    TaskStatus.objects.select_for_update().get(pk=status.pk)
+
+
 def _locked_tail_position(project, status):
     """next_position with the *status* row locked for the transaction.
 
@@ -122,10 +156,9 @@ def _locked_tail_position(project, status):
     appending to the same column would otherwise read the same
     Max(position) and write duplicate positions. Locking the status row
     first serializes every append path on the column. Must be called
-    inside a transaction, before any task-row locks (all writers take
-    the status lock first, keeping the lock order deadlock-free).
+    inside a transaction, before any task-row locks (see ``lock_column``).
     """
-    TaskStatus.objects.select_for_update().get(pk=status.pk)
+    lock_column(status)
     return next_position(project, status)
 
 
@@ -295,7 +328,9 @@ def change_task_status(task, status, *, actor=None, keep_sprint=False):
             to_status=status,
         )
         if joined_sprint is not None:
-            _record_sprint_join(task, left_sprint, joined_sprint, actor)
+            record_task_event(
+                task, actor=actor, **_sprint_join(left_sprint, joined_sprint)
+            )
     if status.category == TaskStatus.Category.DONE:
         settle_task_notifications([task])
     # After the settle: settling would immediately mark the fresh
@@ -343,7 +378,7 @@ def move_tasks(project, status, task_uuids, *, actor=None):
         for task in tasks:
             if task.status_id == status.pk:
                 continue
-            moved.append((task, task.status))
+            moved.append((task, task.status_id))
             task.status = status
             task.position = position
             position += 1
@@ -359,16 +394,10 @@ def move_tasks(project, status, task_uuids, *, actor=None):
                 [task for task, _ in moved],
                 ["status", "position", "completed_at", "sprint", "updated_at"],
             )
-        for task, old_status in moved:
-            record_task_event(
-                task,
-                type=move_event_type(status),
-                actor=actor,
-                from_status=old_status,
-                to_status=status,
+            moved = with_old_statuses(project, moved)
+            TaskEvent.objects.bulk_create(
+                _move_events(moved, joined_sprint, status, default_sprint, actor)
             )
-        for task, left in joined_sprint:
-            _record_sprint_join(task, left, default_sprint, actor)
     if moved and status.category == TaskStatus.Category.DONE:
         settle_task_notifications([task for task, _ in moved])
     notify_status_changed(moved, actor)
@@ -439,7 +468,7 @@ def reorder_tasks(project, status, ordered_uuids, *, actor=None):
         for i, task in enumerate(sequence):
             changed = False
             if task.status_id not in column_ids:
-                moved.append((task, task.status))
+                moved.append((task, task.status_id))
                 task.status = status
                 task.completed_at = completion_stamp(status, task.completed_at, now)
                 if task.sprint_id in leavable:
@@ -459,16 +488,11 @@ def reorder_tasks(project, status, ordered_uuids, *, actor=None):
                 to_update,
                 ["status", "position", "completed_at", "sprint", "updated_at"],
             )
-        for task, old_status in moved:
-            record_task_event(
-                task,
-                type=move_event_type(status),
-                actor=actor,
-                from_status=old_status,
-                to_status=status,
+        if moved:
+            moved = with_old_statuses(project, moved)
+            TaskEvent.objects.bulk_create(
+                _move_events(moved, joined_sprint, status, default_sprint, actor)
             )
-        for task, left in joined_sprint:
-            _record_sprint_join(task, left, default_sprint, actor)
     if moved and status.category == TaskStatus.Category.DONE:
         settle_task_notifications([task for task, _ in moved])
     notify_status_changed(moved, actor)

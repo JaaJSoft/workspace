@@ -6,14 +6,14 @@ from django.db import transaction
 from workspace.core.sse_registry import MailboxSSEProvider, push_user_event
 
 SLUG = "projects"
-# The stream prefixes it with the slug: pages listen to sse:projects.changed.
-CHANGED = "changed"
+CHANGED = "projects.project.changed"
 
 _REVISION_KEY = "projects:revision:{project_uuid}"
 
 
 class ProjectsSSEProvider(MailboxSSEProvider):
     slug = SLUG
+    events = frozenset({CHANGED})
 
 
 def _revision_floor():
@@ -64,11 +64,10 @@ def broadcast_project_change(project, *, task_uuid=None):
 def _push_change(project, task_uuid):
     from workspace.projects.queries import project_users
 
-    event = {
-        "type": CHANGED,
-        "project": str(project.uuid),
+    data = {
+        "uuid": str(project.uuid),
         "task": str(task_uuid) if task_uuid else None,
         "revision": _next_revision(project.uuid),
     }
     for user in project_users(project):
-        push_user_event(SLUG, user.pk, event)
+        push_user_event(SLUG, user.pk, CHANGED, data)

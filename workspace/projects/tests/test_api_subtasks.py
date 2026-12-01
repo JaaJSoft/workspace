@@ -5,11 +5,13 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from workspace.projects.models import Subtask
+from workspace.projects.serializers import SubtaskSerializer
 from workspace.projects.services.projects import create_project
 from workspace.projects.services.subtasks import create_subtask, reorder_subtasks
 from workspace.projects.services.tasks import create_task
 
-from .base import ProjectTestMixin
+from .base import ProjectTestMixin, written_meanwhile
 
 
 class SubtaskApiTests(ProjectTestMixin, APITestCase):
@@ -20,6 +22,21 @@ class SubtaskApiTests(ProjectTestMixin, APITestCase):
 
     def _detail_url(self, subtask):
         return f"/api/v1/projects/subtasks/{subtask.uuid}"
+
+    def test_ticking_an_item_keeps_the_position_a_reorder_gave_meanwhile(self):
+        first = create_subtask(self.task, "first")
+        create_subtask(self.task, "second")
+        self.client.force_authenticate(self.member)
+        with written_meanwhile(
+            SubtaskSerializer,
+            lambda: Subtask.objects.filter(pk=first.pk).update(position=1),
+        ):
+            response = self.client.patch(
+                self._detail_url(first), {"is_done": True}, format="json"
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        first.refresh_from_db()
+        self.assertEqual((first.position, first.done), (1, True))
 
     # ── List ──────────────────────────────────────────────
 

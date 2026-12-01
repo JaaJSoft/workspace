@@ -20,6 +20,23 @@ from .schema import (
 
 logger = logging.getLogger(__name__)
 
+
+class OwnerZones:
+    """The timezone a date typed without an offset is read in: the account
+    owner's, looked up once per owner however many messages are evaluated."""
+
+    def __init__(self):
+        self._zones = {}
+
+    def of(self, message):
+        from workspace.users.services.settings import get_user_timezone
+
+        owner_id = message.account.owner_id
+        if owner_id not in self._zones:
+            self._zones[owner_id] = get_user_timezone(message.account.owner)
+        return self._zones[owner_id]
+
+
 # Bounded timeout so a pathological regex cannot stall the IMAP sync.
 REGEX_TIMEOUT_SECONDS = 1.0
 
@@ -112,7 +129,7 @@ def _eval_text(values: list, op: str, value: Any, case_sensitive: bool) -> bool:
     return False
 
 
-def _eval_leaf(node: LeafCondition, message) -> bool:
+def _eval_leaf(node: LeafCondition, message, zones: OwnerZones) -> bool:
     if node.field in TEXT_FIELDS:
         return _eval_text(
             _text_field_values(message, node.field),
@@ -138,9 +155,7 @@ def _eval_leaf(node: LeafCondition, message) -> bool:
         if target.tzinfo is None:
             # "2026-01-01" typed in the rules dialog is the rule owner's
             # midnight; left naive it cannot even be compared to the date.
-            from workspace.users.services.settings import get_user_timezone
-
-            target = target.replace(tzinfo=get_user_timezone(message.account.owner))
+            target = target.replace(tzinfo=zones.of(message))
         if node.op == "greater_than":
             return actual > target
         if node.op == "less_than":
@@ -148,17 +163,22 @@ def _eval_leaf(node: LeafCondition, message) -> bool:
     return False
 
 
-def evaluate_node(node: LeafCondition | GroupCondition, message) -> bool:
+def evaluate_node(
+    node: LeafCondition | GroupCondition, message, zones: OwnerZones | None = None
+) -> bool:
     """Evaluate a parsed condition node against a ``MailMessage`` row.
 
     Empty groups: ``all`` of nothing is ``True`` (vacuously true), ``any``
     of nothing is ``False`` (no witness). Standard logic identities.
+
+    A caller evaluating many messages passes one `OwnerZones` for them all.
     """
+    zones = zones or OwnerZones()
     if isinstance(node, LeafCondition):
-        return _eval_leaf(node, message)
+        return _eval_leaf(node, message, zones)
     if not node.conditions:
         return node.type == "all"
-    results = (evaluate_node(c, message) for c in node.conditions)
+    results = (evaluate_node(c, message, zones) for c in node.conditions)
     if node.type == "all":
         return all(results)
     return any(results)

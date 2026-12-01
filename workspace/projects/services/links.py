@@ -83,11 +83,13 @@ def create_link(anchor, other, relation, *, actor=None):
 def delete_link(link, *, actor=None):
     """Remove *link*, leaving an UNLINKED event on both ends.
 
-    Atomic: the events and the delete commit or roll back together.
+    Atomic: the events and the delete commit or roll back together. A link
+    another request deleted since it was read records nothing more.
     """
     with transaction.atomic():
-        _record_link_events(link, TaskEvent.Type.UNLINKED, actor)
-        link.delete()
+        deleted, _ = TaskLink.objects.filter(pk=link.pk).delete()
+        if deleted:
+            _record_link_events(link, TaskEvent.Type.UNLINKED, actor)
 
 
 def _reaches_through_blocks(start, wanted):

@@ -535,16 +535,16 @@ class GroupFileEventTests(TestCase):
         the others intact and the order of the assertions carries no meaning.
         """
         entries, _cursor = read_user_events("files", user.pk, 0)
-        return [payload["type"] for _seq, payload in entries]
+        return [event_type for _seq, event_type, _data in entries]
 
     def test_group_members_receive_the_event(self):
         push_file_event(
             self.file,
-            "lock_released",
-            self.owner.username,
+            "files.lock.released",
+            self.owner,
             exclude_user_id=self.owner.pk,
         )
-        self.assertEqual(self._event_types(self.member), ["lock_released"])
+        self.assertEqual(self._event_types(self.member), ["files.lock.released"])
         self.assertEqual(self._event_types(self.stranger), [])
         self.assertEqual(self._event_types(self.owner), [])
 
@@ -555,7 +555,7 @@ class GroupFileEventTests(TestCase):
         client.put(f"/api/v1/files/{self.file.uuid}/lock")
         resp = client.delete(f"/api/v1/files/{self.file.uuid}/lock")
         self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
-        self.assertEqual(self._event_types(self.member), ["lock_released"])
+        self.assertEqual(self._event_types(self.member), ["files.lock.released"])
 
 
 class WriteGuardScopeTests(APITestCase):

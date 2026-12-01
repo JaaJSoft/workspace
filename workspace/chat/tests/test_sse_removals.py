@@ -18,6 +18,7 @@ from workspace.chat.models import (
     Reaction,
 )
 from workspace.chat.sse_provider import ChatSSEProvider
+from workspace.users.serializers import UserSummarySerializer
 
 User = get_user_model()
 
@@ -72,15 +73,13 @@ class RemovalEventsTests(TestCase):
         self._remove_reaction()
 
         self.assertEqual(
-            self._events(stream, "reaction"),
+            self._events(stream, "chat.reaction.removed"),
             [
                 {
-                    "type": "reaction",
-                    "conversation_id": str(self.conv.uuid),
-                    "message_id": str(self.message.uuid),
+                    "message": str(self.message.uuid),
+                    "conversation": str(self.conv.uuid),
                     "emoji": "👍",
-                    "user": {"id": self.alice.id, "username": "alice"},
-                    "action": "removed",
+                    "user": dict(UserSummarySerializer(self.alice).data),
                 }
             ],
         )
@@ -91,13 +90,12 @@ class RemovalEventsTests(TestCase):
         self._unpin()
 
         self.assertEqual(
-            self._events(stream, "message_unpinned"),
+            self._events(stream, "chat.message.unpinned"),
             [
                 {
-                    "type": "message_unpinned",
-                    "conversation_id": str(self.conv.uuid),
-                    "message_id": str(self.message.uuid),
-                    "unpinned_by": {"id": self.alice.id, "username": "alice"},
+                    "uuid": str(self.message.uuid),
+                    "conversation": str(self.conv.uuid),
+                    "unpinned_by": dict(UserSummarySerializer(self.alice).data),
                 }
             ],
         )
@@ -106,9 +104,9 @@ class RemovalEventsTests(TestCase):
         stream = ChatSSEProvider(self.bob, last_event_id=None)
         self._unpin()
 
-        self._events(stream, "message_unpinned")
+        self._events(stream, "chat.message.unpinned")
 
-        self.assertEqual(self._events(stream, "message_unpinned"), [])
+        self.assertEqual(self._events(stream, "chat.message.unpinned"), [])
 
     def test_every_stream_of_the_member_receives_it(self):
         first = ChatSSEProvider(self.bob, last_event_id=None)
@@ -116,8 +114,8 @@ class RemovalEventsTests(TestCase):
 
         self._remove_reaction()
 
-        self.assertEqual(len(self._events(first, "reaction")), 1)
-        self.assertEqual(len(self._events(second, "reaction")), 1)
+        self.assertEqual(len(self._events(first, "chat.reaction.removed")), 1)
+        self.assertEqual(len(self._events(second, "chat.reaction.removed")), 1)
 
     def test_the_author_and_outsiders_receive_nothing(self):
         own = ChatSSEProvider(self.alice, last_event_id=None)
@@ -128,8 +126,8 @@ class RemovalEventsTests(TestCase):
 
         for stream in (own, outsider):
             events = [event for event, _, _ in stream.poll("dirty")]
-            self.assertNotIn("reaction", events)
-            self.assertNotIn("message_unpinned", events)
+            self.assertNotIn("chat.reaction.removed", events)
+            self.assertNotIn("chat.message.unpinned", events)
 
     def test_a_member_who_left_receives_nothing(self):
         stream = ChatSSEProvider(self.bob, last_event_id=None)
@@ -139,7 +137,7 @@ class RemovalEventsTests(TestCase):
 
         self._unpin()
 
-        self.assertEqual(self._events(stream, "message_unpinned"), [])
+        self.assertEqual(self._events(stream, "chat.message.unpinned"), [])
 
     def test_a_stream_opened_after_the_removal_does_not_replay_it(self):
         # The page it belongs to was rendered from the database after the row
@@ -148,4 +146,4 @@ class RemovalEventsTests(TestCase):
 
         stream = ChatSSEProvider(self.bob, last_event_id=None)
 
-        self.assertEqual(self._events(stream, "message_unpinned"), [])
+        self.assertEqual(self._events(stream, "chat.message.unpinned"), [])

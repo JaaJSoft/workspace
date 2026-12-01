@@ -241,10 +241,11 @@ function chatRoomApp(currentUserId, conversationId) {
 
     onCallParticipantLeft(detail) {
       if (this.inCall && !window.chatCallEventForCurrentSession(detail, this.callSession)) return;
-      if (detail.user_id !== this.currentUserId) this._playCallCue('peer-leave');
-      this.callParticipants = this.callParticipants.filter((p) => p.user_id !== detail.user_id);
-      this._closePeer(detail.user_id);
-      if (this.pinnedUserId === detail.user_id) {
+      const leftId = detail.user.id;
+      if (leftId !== this.currentUserId) this._playCallCue('peer-leave');
+      this.callParticipants = this.callParticipants.filter((p) => p.user_id !== leftId);
+      this._closePeer(leftId);
+      if (this.pinnedUserId === leftId) {
         this.pinnedUserId = null;
         this.pinnedManually = false;  // pin gone; allow auto-pin again
       }

@@ -8,6 +8,7 @@ collapse, and the three ways it used to drop events (a second tab draining it
 first, a reconnect with no way to resume, a lock that gave up).
 """
 
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -75,21 +76,21 @@ class UserEventMailboxTests(TestCase):
         from workspace.core.sse_registry import read_user_events
 
         entries, cursor = read_user_events(slug, user_id, cursor)
-        return [payload for _seq, payload in entries], cursor
+        return [(event_type, data) for _seq, event_type, data in entries], cursor
 
     def test_push_then_read_round_trips_and_advances_the_cursor(self):
         from workspace.core.sse_registry import push_user_event
 
-        push_user_event("x", 7, {"type": "a", "n": 1})
-        push_user_event("x", 7, {"type": "a", "n": 2})
-        payloads, cursor = self._read("x", 7)
-        self.assertEqual(payloads, [{"type": "a", "n": 1}, {"type": "a", "n": 2}])
+        push_user_event("x", 7, "a", {"n": 1})
+        push_user_event("x", 7, "a", {"n": 2})
+        events, cursor = self._read("x", 7)
+        self.assertEqual(events, [("a", {"n": 1}), ("a", {"n": 2})])
         self.assertEqual(self._read("x", 7, cursor), ([], cursor))
 
     def test_mailboxes_are_per_slug_and_per_user(self):
         from workspace.core.sse_registry import push_user_event
 
-        push_user_event("x", 7, {"type": "a"})
+        push_user_event("x", 7, "a", {})
         self.assertEqual(self._read("y", 7)[0], [])
         self.assertEqual(self._read("x", 8)[0], [])
         self.assertEqual(len(self._read("x", 7)[0]), 1)
@@ -97,76 +98,77 @@ class UserEventMailboxTests(TestCase):
     def test_supersedes_keeps_only_the_newest_payload_for_a_key(self):
         from workspace.core.sse_registry import push_user_event
 
-        push_user_event("x", 7, {"job": "1", "p": 10}, supersedes=("job", "1"))
-        push_user_event("x", 7, {"job": "2", "p": 0}, supersedes=("job", "2"))
-        push_user_event("x", 7, {"job": "1", "p": 90}, supersedes=("job", "1"))
+        push_user_event("x", 7, "a", {"job": "1", "p": 10}, supersedes=("job", "1"))
+        push_user_event("x", 7, "a", {"job": "2", "p": 0}, supersedes=("job", "2"))
+        push_user_event("x", 7, "a", {"job": "1", "p": 90}, supersedes=("job", "1"))
         self.assertEqual(
-            self._read("x", 7)[0], [{"job": "2", "p": 0}, {"job": "1", "p": 90}]
+            self._read("x", 7)[0],
+            [("a", {"job": "2", "p": 0}), ("a", {"job": "1", "p": 90})],
         )
 
     def test_supersedes_applies_to_every_reader_independently(self):
         """The collapse is a read-time view, not a destructive edit of the log."""
         from workspace.core.sse_registry import push_user_event
 
-        push_user_event("x", 7, {"job": "1", "p": 10}, supersedes=("job", "1"))
-        push_user_event("x", 7, {"job": "1", "p": 90}, supersedes=("job", "1"))
-        self.assertEqual(self._read("x", 7)[0], [{"job": "1", "p": 90}])
-        self.assertEqual(self._read("x", 7)[0], [{"job": "1", "p": 90}])
+        push_user_event("x", 7, "a", {"job": "1", "p": 10}, supersedes=("job", "1"))
+        push_user_event("x", 7, "a", {"job": "1", "p": 90}, supersedes=("job", "1"))
+        self.assertEqual(self._read("x", 7)[0], [("a", {"job": "1", "p": 90})])
+        self.assertEqual(self._read("x", 7)[0], [("a", {"job": "1", "p": 90})])
 
     def test_push_wakes_the_stream(self):
         from workspace.core.sse_registry import push_user_event
 
         with patch("workspace.core.sse_registry.notify_sse") as notify:
-            push_user_event("x", 7, {"type": "a"})
-        notify.assert_called_once_with("x", 7)
+            push_user_event("x", 7, "a", {})
+        notify.assert_called_once_with("x", 7, dirty=True)
 
     def test_two_readers_of_the_same_user_both_receive_every_event(self):
         """Regression: one tab's read used to empty the mailbox for the other."""
         from workspace.core.sse_registry import push_user_event
 
         tab_a = tab_b = 0
-        push_user_event("x", 7, {"type": "a"})
+        push_user_event("x", 7, "a", {})
 
-        payloads_a, tab_a = self._read("x", 7, tab_a)
-        payloads_b, tab_b = self._read("x", 7, tab_b)
+        events_a, tab_a = self._read("x", 7, tab_a)
+        events_b, tab_b = self._read("x", 7, tab_b)
 
-        self.assertEqual(payloads_a, [{"type": "a"}])
-        self.assertEqual(payloads_b, [{"type": "a"}])
+        self.assertEqual(events_a, [("a", {})])
+        self.assertEqual(events_b, [("a", {})])
 
-        push_user_event("x", 7, {"type": "b"})
-        self.assertEqual(self._read("x", 7, tab_a)[0], [{"type": "b"}])
-        self.assertEqual(self._read("x", 7, tab_b)[0], [{"type": "b"}])
+        push_user_event("x", 7, "b", {})
+        self.assertEqual(self._read("x", 7, tab_a)[0], [("b", {})])
+        self.assertEqual(self._read("x", 7, tab_b)[0], [("b", {})])
 
     def test_a_reader_resuming_from_a_cursor_gets_what_it_missed(self):
         """Regression: events queued while no stream listened were never sent."""
         from workspace.core.sse_registry import push_user_event
 
-        push_user_event("x", 7, {"type": "a"})
-        _payloads, cursor = self._read("x", 7)
+        push_user_event("x", 7, "a", {})
+        _events, cursor = self._read("x", 7)
 
         # Stream is down here - forced reconnect, network drop, page navigation.
-        push_user_event("x", 7, {"type": "b"})
-        push_user_event("x", 7, {"type": "c"})
+        push_user_event("x", 7, "b", {})
+        push_user_event("x", 7, "c", {})
 
-        self.assertEqual(self._read("x", 7, cursor)[0], [{"type": "b"}, {"type": "c"}])
+        self.assertEqual(self._read("x", 7, cursor)[0], [("b", {}), ("c", {})])
 
     def test_a_push_landing_mid_read_is_delivered_by_the_next_read(self):
         """Regression: a drain used to clear whatever a concurrent push added."""
         from workspace.core.sse_registry import push_user_event
 
-        push_user_event("x", 7, {"type": "a"})
+        push_user_event("x", 7, "a", {})
         real_get_many = cache.get_many
 
         def racing_get_many(keys, *args, **kwargs):
             found = real_get_many(keys, *args, **kwargs)
-            push_user_event("x", 7, {"type": "b"})
+            push_user_event("x", 7, "b", {})
             return found
 
         with patch.object(cache, "get_many", side_effect=racing_get_many):
-            payloads, cursor = self._read("x", 7)
+            events, cursor = self._read("x", 7)
 
-        self.assertEqual(payloads, [{"type": "a"}])
-        self.assertEqual(self._read("x", 7, cursor)[0], [{"type": "b"}])
+        self.assertEqual(events, [("a", {})])
+        self.assertEqual(self._read("x", 7, cursor)[0], [("b", {})])
 
     def test_a_reserved_sequence_number_is_not_skipped_before_its_entry_lands(self):
         """Regression: taking the number and writing the entry are two
@@ -174,7 +176,7 @@ class UserEventMailboxTests(TestCase):
         past an event whose entry was still in flight."""
         from workspace.core.sse_registry import push_user_event, read_user_events
 
-        push_user_event("x", 7, {"type": "a"})
+        push_user_event("x", 7, "a", {})
         real_set = cache.set
         mid_push = {}
 
@@ -184,23 +186,46 @@ class UserEventMailboxTests(TestCase):
             return real_set(key, value, *args, **kwargs)
 
         with patch.object(cache, "set", side_effect=read_between_the_two_writes):
-            push_user_event("x", 7, {"type": "b"})
+            push_user_event("x", 7, "b", {})
 
         entries, cursor = mid_push["read"]
-        self.assertEqual([payload for _seq, payload in entries], [{"type": "a"}])
-        self.assertEqual(self._read("x", 7, cursor)[0], [{"type": "b"}])
+        self.assertEqual([event_type for _seq, event_type, _data in entries], ["a"])
+        self.assertEqual(self._read("x", 7, cursor)[0], [("b", {})])
 
-    def test_an_expired_entry_does_not_stall_the_cursor_behind_it(self):
-        """The held-back cursor is for entries in flight, not for missing ones:
-        a later entry that did arrive still carries the cursor forward."""
+    def test_a_number_taken_below_an_entry_is_not_skipped_before_its_entry_lands(
+        self,
+    ):
+        """Regression: of two pushes at the same moment, the one that took the
+        lower number can write last. A read in between used to carry its
+        cursor past that number, and the stream never got its event."""
+        from workspace.core.sse_registry import _entry_key, _next_seq, push_user_event
+
+        slow = _next_seq("x", 7)
+        push_user_event("x", 7, "fast", {})
+
+        events, cursor = self._read("x", 7)
+        self.assertEqual((events, cursor), ([], 0))
+
+        entry = {"seq": slow, "at": time.time(), "type": "slow", "data": {}}
+        cache.set(_entry_key("x", 7, slow), entry)
+
+        events, cursor = self._read("x", 7, cursor)
+        self.assertEqual(events, [("slow", {}), ("fast", {})])
+        self.assertEqual(cursor, 2)
+
+    def test_a_number_whose_entry_never_comes_does_not_stall_the_cursor(self):
+        """Its entry expired, or its push died: once a push has had the time
+        to write, the entries queued after it carry the cursor forward."""
         from workspace.core.sse_registry import _entry_key, push_user_event
 
-        push_user_event("x", 7, {"type": "a"})
-        push_user_event("x", 7, {"type": "b"})
+        push_user_event("x", 7, "a", {})
+        push_user_event("x", 7, "b", {})
         cache.delete(_entry_key("x", 7, 1))  # aged out of the retention window
 
-        payloads, cursor = self._read("x", 7)
-        self.assertEqual(payloads, [{"type": "b"}])
+        with patch.object(sse_registry, "_MAILBOX_WRITE_GRACE", 0):
+            events, cursor = self._read("x", 7)
+
+        self.assertEqual(events, [("b", {})])
         self.assertEqual(cursor, 2)
 
     def test_concurrent_pushes_all_get_a_sequence_number_of_their_own(self):
@@ -214,7 +239,7 @@ class UserEventMailboxTests(TestCase):
         def push(worker):
             start.wait()
             for n in range(10):
-                push_user_event("x", 7, {"type": "a", "who": worker, "n": n})
+                push_user_event("x", 7, "a", {"who": worker, "n": n})
 
         threads = [threading.Thread(target=push, args=(w,)) for w in range(8)]
         for thread in threads:
@@ -222,28 +247,28 @@ class UserEventMailboxTests(TestCase):
         for thread in threads:
             thread.join()
 
-        payloads, _cursor = self._read("x", 7)
-        self.assertEqual(len(payloads), 80)
-        self.assertEqual(len({(p["who"], p["n"]) for p in payloads}), 80)
+        events, _cursor = self._read("x", 7)
+        self.assertEqual(len(events), 80)
+        self.assertEqual(len({(data["who"], data["n"]) for _type, data in events}), 80)
 
     def test_a_cursor_from_an_expired_mailbox_rewinds_instead_of_swallowing(self):
         from workspace.core.sse_registry import push_user_event
 
-        push_user_event("x", 7, {"type": "a"})
+        push_user_event("x", 7, "a", {})
         cache.clear()  # the whole mailbox, counter included, ages out
-        push_user_event("x", 7, {"type": "b"})
+        push_user_event("x", 7, "b", {})
 
-        self.assertEqual(self._read("x", 7, 50)[0], [{"type": "b"}])
+        self.assertEqual(self._read("x", 7, 50)[0], [("b", {})])
 
     def test_replay_is_bounded_by_the_window(self):
         from workspace.core import sse_registry as registry
 
         with patch.object(registry, "_MAILBOX_MAX_REPLAY", 3):
             for n in range(6):
-                registry.push_user_event("x", 7, {"type": "a", "n": n})
-            payloads, cursor = self._read("x", 7)
+                registry.push_user_event("x", 7, "a", {"n": n})
+            events, cursor = self._read("x", 7)
 
-        self.assertEqual([p["n"] for p in payloads], [3, 4, 5])
+        self.assertEqual([data["n"] for _type, data in events], [3, 4, 5])
         self.assertEqual(cursor, 6)
 
 
@@ -266,26 +291,26 @@ class MailboxProviderTests(TestCase):
         """The page just rendered from the database; don't replay its own past."""
         from workspace.core.sse_registry import push_user_event
 
-        push_user_event("x", 7, {"type": "old"})
+        push_user_event("x", 7, "old", {})
         provider = self._provider()
         self.assertEqual(provider.get_initial_events(), [])
 
-        push_user_event("x", 7, {"type": "new"})
-        self.assertEqual(provider.poll(None), [("new", {"type": "new"}, "2")])
+        push_user_event("x", 7, "new", {})
+        self.assertEqual(provider.poll(None), [("new", {}, "2")])
 
     def test_a_resumed_connection_replays_from_its_last_event_id(self):
         from workspace.core.sse_registry import push_user_event
 
-        push_user_event("x", 7, {"type": "a"})
-        push_user_event("x", 7, {"type": "b"})
+        push_user_event("x", 7, "a", {})
+        push_user_event("x", 7, "b", {})
 
         provider = self._provider("1")
-        self.assertEqual(provider.get_initial_events(), [("b", {"type": "b"}, "2")])
+        self.assertEqual(provider.get_initial_events(), [("b", {}, "2")])
 
     def test_an_unusable_last_event_id_falls_back_to_the_head(self):
         from workspace.core.sse_registry import push_user_event
 
-        push_user_event("x", 7, {"type": "a"})
+        push_user_event("x", 7, "a", {})
         self.assertEqual(self._provider("not-a-number").get_initial_events(), [])
 
     def test_an_idle_poll_still_drains_the_mailbox(self):
@@ -293,5 +318,31 @@ class MailboxProviderTests(TestCase):
         from workspace.core.sse_registry import push_user_event
 
         provider = self._provider()
-        push_user_event("x", 7, {"type": "a"})
-        self.assertEqual(provider.poll(None), [("a", {"type": "a"}, "1")])
+        push_user_event("x", 7, "a", {})
+        self.assertEqual(provider.poll(None), [("a", {}, "1")])
+
+
+class DeclaredEventNamesTests(TestCase):
+    """A push goes out under its type, which has to be one pages can listen
+    to: one the provider of the slug declares."""
+
+    def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_a_push_under_a_declared_name_is_queued(self):
+        sse_registry.push_user_event("files", 7, "files.operation.progressed", {})
+        self.assertEqual(sse_registry.mailbox_head("files", 7), 1)
+
+    def test_a_push_under_an_undeclared_name_is_refused(self):
+        for event_type in ("operation", "files.operation", "exploded", ""):
+            with self.subTest(event_type=event_type), self.assertRaises(ValueError):
+                sse_registry.push_user_event("files", 7, event_type, {})
+        self.assertEqual(sse_registry.mailbox_head("files", 7), 0)
+
+    def test_a_clean_push_wakes_the_stream_clean(self):
+        with patch.object(sse_registry, "notify_sse") as notify:
+            sse_registry.push_user_event("x", 7, "a", {}, dirty=False)
+        notify.assert_called_once_with("x", 7, dirty=False)

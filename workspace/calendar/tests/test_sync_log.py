@@ -1,8 +1,10 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 
 from workspace.calendar.models import Calendar, CalendarObjectChange, Event
 from workspace.calendar.services.sync_log import (
@@ -96,6 +98,51 @@ class SyncLogTests(TestCase):
             [change.event_uuid for change in changes_since(self.calendar.pk, token)],
             [master.pk],
         )
+
+    def _exceptions(self, master, count):
+        for day in range(1, count + 1):
+            self._event(
+                recurrence_parent=master, original_start=START + timedelta(days=day)
+            )
+
+    def test_deleting_exceptions_stamps_their_master_once(self):
+        master = self._event(recurrence_rule="RRULE:FREQ=DAILY")
+        self._exceptions(master, 3)
+        token = self._revision()
+
+        Event.objects.filter(recurrence_parent=master).delete()
+
+        self.assertEqual(self._revision(), token + 1)
+        self.assertEqual(
+            [change.event_uuid for change in changes_since(self.calendar.pk, token)],
+            [master.pk],
+        )
+
+    def test_each_deletion_from_one_queryset_stamps_the_master(self):
+        master = self._event(recurrence_rule="RRULE:FREQ=DAILY")
+        self._exceptions(master, 2)
+        exceptions = Event.objects.filter(recurrence_parent=master)
+        exceptions.delete()
+        self._exceptions(master, 1)
+        token = self._revision()
+
+        exceptions.delete()
+
+        self.assertEqual(
+            [change.event_uuid for change in changes_since(self.calendar.pk, token)],
+            [master.pk],
+        )
+
+    def test_exceptions_deleted_with_their_master_look_nothing_up(self):
+        def queries(count):
+            master = self._event(recurrence_rule="RRULE:FREQ=DAILY")
+            self._exceptions(master, count)
+            master = Event.objects.get(pk=master.pk)
+            with CaptureQueriesContext(connection) as captured:
+                master.delete()
+            return len(captured)
+
+        self.assertEqual(queries(4), queries(2))
 
     def test_move_reports_the_object_gone_from_the_old_calendar(self):
         home = Calendar.objects.create(name="Home", owner=self.user)

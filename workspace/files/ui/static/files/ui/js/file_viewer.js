@@ -446,13 +446,16 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
         this.openFile(detail.uuid, detail.name, detail.type, true, detail.at, !!detail.edit);
       });
 
+      // The file is the event's own resource (files.file.updated) or the
+      // one its lock belongs to (files.lock.released).
       const reloadCurrent = (e) => {
-        if (this.open && this.fileUuid && e.detail && e.detail.file_uuid === this.fileUuid) {
+        const uuid = e.detail && (e.detail.uuid || e.detail.file);
+        if (this.open && this.fileUuid && uuid === this.fileUuid) {
           this.openFile(this.fileUuid, this.fileName, this.fileType, false);
         }
       };
-      this._on(window, 'sse:files.file_updated', reloadCurrent);
-      this._on(window, 'sse:files.lock_released', reloadCurrent);
+      this._on(window, 'sse:files.file.updated', reloadCurrent);
+      this._on(window, 'sse:files.lock.released', reloadCurrent);
 
       this._listeners.push(window.attachSwipeNavigation(swipeEl, {
         onPrev: () => this.navigatePrev(),

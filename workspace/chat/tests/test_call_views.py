@@ -6,8 +6,8 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from workspace.chat.models import Conversation, ConversationMember
-from workspace.chat.services import call_signaling as sig
 from workspace.chat.services import calls
+from workspace.chat.tests.call_events import call_events, queue_position
 
 
 class CallViewTests(TestCase):
@@ -110,7 +110,7 @@ class CallViewTests(TestCase):
         self.client.post(self._url("/join"))
         self.client.force_authenticate(self.b)
         self.client.post(self._url("/join"))
-        sig.drain_events(self.b.id)  # clear lifecycle noise
+        before = queue_position(self.b.id)
         self.client.force_authenticate(self.a)
         resp = self.client.post(
             self._url("/signal"),
@@ -119,15 +119,13 @@ class CallViewTests(TestCase):
         )
         self.assertEqual(resp.status_code, 204)
         self.assertEqual(resp.content, b"")
-        delivered = [
-            e for e in sig.drain_events(self.b.id) if e["event"] == "call_signal"
-        ]
-        self.assertEqual(len(delivered), 1)
-        self.assertEqual(delivered[0]["data"]["from_user_id"], self.a.id)
+        ((event_type, data),) = call_events(self.b.id, after=before)
+        self.assertEqual(event_type, "chat.call_signal.sent")
+        self.assertEqual(data["sender"]["id"], self.a.id)
         # The envelope must carry the active call SESSION id (not the
         # conversation id), so clients can scope signals to the right call.
         session = calls.get_active_call(self.conv.uuid)
-        self.assertEqual(delivered[0]["data"]["session_id"], str(session.uuid))
+        self.assertEqual(data["call"], str(session.uuid))
 
     def test_a_signal_to_a_non_member_answers_like_one_to_nobody(self):
         self.client.force_authenticate(self.a)
@@ -143,7 +141,7 @@ class CallViewTests(TestCase):
 
         self.assertEqual(answer(self.outsider.id), answer(99999))
         self.assertEqual(answer(self.outsider.id)[0], 400)
-        self.assertEqual(sig.drain_events(self.outsider.id), [])
+        self.assertEqual(call_events(self.outsider.id), [])
 
     def test_a_signal_without_a_call_is_a_conflict(self):
         self.client.force_authenticate(self.a)

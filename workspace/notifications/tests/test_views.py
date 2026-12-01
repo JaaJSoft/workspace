@@ -241,6 +241,43 @@ class NotificationDetailTests(NotifViewMixin, APITestCase):
         notif.refresh_from_db()
         self.assertIsNone(notif.read_at)
 
+    def test_a_notification_deleted_meanwhile_answers_like_an_absent_one(self):
+        """Another tab deletes it after this request found it: marking it read
+        or unread answers the 404 a request sent now gets."""
+        from workspace.notifications.serializers import NotificationSerializer
+
+        real_is_valid = NotificationSerializer.is_valid
+        for read_at, is_read in ((None, True), (timezone.now(), False)):
+            with self.subTest(is_read=is_read):
+                notif = self._make_notif(read_at=read_at)
+
+                def is_valid(serializer, *args, notif=notif, **kwargs):
+                    Notification.objects.filter(pk=notif.pk).delete()
+                    return real_is_valid(serializer, *args, **kwargs)
+
+                with patch.object(NotificationSerializer, "is_valid", is_valid):
+                    deleted = self._mark_read(notif, is_read)
+                absent = self._mark_read(notif, is_read)
+                self.assertEqual(deleted.status_code, status.HTTP_404_NOT_FOUND)
+                self.assertEqual(deleted.content, absent.content)
+
+    def test_a_state_another_tab_set_meanwhile_is_the_one_answered(self):
+        """Another tab marked it read after this request loaded it unread:
+        the answer shows it read, as stored."""
+        from workspace.notifications.serializers import NotificationSerializer
+
+        notif = self._make_notif()
+        real_is_valid = NotificationSerializer.is_valid
+
+        def is_valid(serializer, *args, **kwargs):
+            Notification.objects.filter(pk=notif.pk).update(read_at=timezone.now())
+            return real_is_valid(serializer, *args, **kwargs)
+
+        with patch.object(NotificationSerializer, "is_valid", is_valid):
+            resp = self._mark_read(notif)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertIs(resp.data["is_read"], True)
+
     def test_an_empty_patch_changes_nothing(self):
         notif = self._make_notif()
         resp = self.client.patch(self._url(notif.pk), {}, format="json")

@@ -3,6 +3,8 @@ conversation."""
 
 from django.db.models import Max
 
+from workspace.users.serializers import UserSummarySerializer
+
 from ..models import Conversation, PinnedConversation, PinnedMessage
 from .conversations import user_conversation_ids
 from .notifications import notify_conversation_members, push_conversation_event
@@ -47,14 +49,20 @@ def pinned_conversations(user):
 
 
 def reorder_pinned_conversations(user, conversations):
-    """Give *user*'s pins the order of *conversations*, the whole list of them."""
+    """Give *user*'s pins the order of *conversations*, the whole list of them.
+
+    A conversation unpinned since the list was read is skipped: the caller
+    refuses the order once this returns.
+    """
     pins = {
         pin.conversation_id: pin
         for pin in PinnedConversation.objects.filter(owner=user)
     }
     moved = []
     for position, conversation in enumerate(conversations):
-        pin = pins[conversation.pk]
+        pin = pins.get(conversation.pk)
+        if pin is None:
+            continue
         pin.position = position
         moved.append(pin)
     PinnedConversation.objects.bulk_update(moved, ["position"])
@@ -79,11 +87,11 @@ def unpin_message(message, user):
         return
     push_conversation_event(
         message.conversation,
+        "chat.message.unpinned",
         {
-            "type": "message_unpinned",
-            "conversation_id": str(message.conversation_id),
-            "message_id": str(message.uuid),
-            "unpinned_by": {"id": user.id, "username": user.username},
+            "uuid": str(message.uuid),
+            "conversation": str(message.conversation_id),
+            "unpinned_by": dict(UserSummarySerializer(user).data),
         },
         exclude_user=user,
     )

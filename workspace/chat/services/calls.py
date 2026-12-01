@@ -2,7 +2,7 @@
 
 Durable state (CallSession, CallParticipant, the system message) is in the DB.
 Live presence is a cache heartbeat (auto-expiring) so a crashed/closed tab is
-reaped without a clean "leave". Lifecycle mutations fan out cache events via
+reaped without a clean "leave". Lifecycle mutations fan out events via
 ``call_signaling`` so the SSE poll delivers them in near real time.
 """
 
@@ -12,9 +12,9 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone, translation
 from django.utils.translation import gettext
 
-from workspace.core.sse_registry import notify_sse
+from workspace.users.serializers import UserSummarySerializer
 
-from .call_signaling import enqueue_event
+from .call_signaling import push_call_event
 
 DEFAULT_MEDIA_STATE = {"audio": True}
 
@@ -143,13 +143,21 @@ def _active_member_ids(conversation_id):
     )
 
 
-def _broadcast(conversation_id, event, data, exclude_user_id=None):
+def user_summary(user):
+    """*user* as a call event shows them."""
+    return dict(UserSummarySerializer(user).data)
+
+
+def _broadcast(
+    conversation_id, event_type, data, exclude_user_id=None, member_ids=None
+):
     """Fan a call event out to every active conversation member, then wake them."""
-    for uid in _active_member_ids(conversation_id):
+    if member_ids is None:
+        member_ids = _active_member_ids(conversation_id)
+    for uid in member_ids:
         if exclude_user_id is not None and uid == exclude_user_id:
             continue
-        enqueue_event(uid, event, data)
-        notify_sse("chat", uid)
+        push_call_event(uid, event_type, data)
 
 
 def system_call_label(tool_data):
@@ -198,7 +206,7 @@ def _start_or_join_once(user, conversation_id):
         session = CallSession.objects.create(
             conversation_id=conversation_id, started_by=user
         )
-        # The call_started broadcast below is the message's live delivery;
+        # The chat.call.started broadcast below is the message's live delivery;
         # a call moves no unread counter and rings no bell.
         msg = post_message(
             Conversation.objects.get(pk=conversation_id),
@@ -232,26 +240,24 @@ def _start_or_join_once(user, conversation_id):
 
     touch_presence(session.uuid, user.id, DEFAULT_MEDIA_STATE)
 
-    display_name = user.get_full_name() or user.username
     if created_session:
         _broadcast(
             conversation_id,
-            "call_started",
+            "chat.call.started",
             {
-                "session_id": str(session.uuid),
-                "conversation_id": str(conversation_id),
-                "started_by": user.id,
+                "uuid": str(session.uuid),
+                "conversation": str(conversation_id),
+                "started_by": user_summary(user),
                 "media_kind": session.media_kind,
             },
         )
     else:
         _broadcast(
             conversation_id,
-            "call_participant_joined",
+            "chat.call_participant.joined",
             {
-                "session_id": str(session.uuid),
-                "user_id": user.id,
-                "display_name": display_name,
+                "call": str(session.uuid),
+                "user": user_summary(user),
                 "media_state": DEFAULT_MEDIA_STATE,
             },
         )
@@ -308,8 +314,8 @@ def leave_call(user, conversation_id):
     if CallParticipant.objects.filter(session=session, left_at__isnull=True).exists():
         _broadcast(
             conversation_id,
-            "call_participant_left",
-            {"session_id": str(session.uuid), "user_id": user.id},
+            "chat.call_participant.left",
+            {"call": str(session.uuid), "user": user_summary(user)},
         )
         return session
 
@@ -317,7 +323,7 @@ def leave_call(user, conversation_id):
 
 
 def _end_call(session):
-    """Mark a session ended, finalize its system message, broadcast call_ended."""
+    """Mark a session ended, finalize its system message, broadcast chat.call.ended."""
     from ..models import CallSession
 
     session.state = CallSession.State.ENDED
@@ -340,9 +346,9 @@ def _end_call(session):
 
     _broadcast(
         session.conversation_id,
-        "call_ended",
+        "chat.call.ended",
         {
-            "session_id": str(session.uuid),
+            "uuid": str(session.uuid),
             "duration": duration,
             "duration_label": label,
         },
@@ -357,7 +363,7 @@ def cleanup_stale_participants(session):
 
     # Lock the session row and re-read its state: concurrent sweeps (or a racing
     # leave_call) must not both run the end-call path on the same session, which
-    # would fire call_ended twice and finalize the system message twice.
+    # would fire chat.call.ended twice and finalize the system message twice.
     session = (
         CallSession.objects.select_for_update()
         .filter(pk=session.pk, state=CallSession.State.ACTIVE)
@@ -370,14 +376,16 @@ def cleanup_stale_participants(session):
     stale = CallParticipant.objects.filter(
         session=session, left_at__isnull=True
     ).exclude(user_id__in=[int(uid) for uid in fresh])
-    left_ids = list(stale.values_list("user_id", flat=True))
-    if left_ids:
+    left = [participant.user for participant in stale.select_related("user")]
+    if left:
         stale.update(left_at=timezone.now())
-        for uid in left_ids:
+        member_ids = _active_member_ids(session.conversation_id)
+        for user in left:
             _broadcast(
                 session.conversation_id,
-                "call_participant_left",
-                {"session_id": str(session.uuid), "user_id": uid},
+                "chat.call_participant.left",
+                {"call": str(session.uuid), "user": user_summary(user)},
+                member_ids=member_ids,
             )
 
     if not CallParticipant.objects.filter(

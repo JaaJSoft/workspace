@@ -4,7 +4,9 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.settings import api_settings
@@ -23,6 +25,7 @@ from workspace.calendar.models_external import ExternalCalendar
 from workspace.calendar.serializers_polls import (
     GuestVoteSubmitSerializer,
     PollFinalizeSerializer,
+    PollWriteSerializer,
     VoteSubmitSerializer,
 )
 from workspace.mail.models import MailAccount
@@ -503,6 +506,22 @@ class PollVoteTests(PollTestMixin, APITestCase):
         )
         vote = PollVote.objects.get(slot=self.slot1, user=self.voter)
         self.assertEqual(vote.choice, "yes")
+
+    def test_a_slot_named_twice_keeps_the_last_choice(self):
+        self.client.force_authenticate(user=self.voter)
+        resp = self.client.post(
+            f"/api/v1/calendar/polls/{self.poll.uuid}/vote",
+            {
+                "votes": [
+                    {"slot": str(self.slot1.uuid), "choice": "no"},
+                    {"slot": str(self.slot1.uuid), "choice": "maybe"},
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        vote = PollVote.objects.get(user=self.voter)
+        self.assertEqual(vote.choice, "maybe")
 
     def test_vote_ignores_invalid_slot(self):
         self.client.force_authenticate(user=self.voter)
@@ -1116,9 +1135,6 @@ class PollFinalizeTests(PollTestMixin, APITestCase):
                 {"slot": str(self.slot.uuid)},
                 format="json",
             )
-        # The 404 rolled back the request's transaction, the stand-in for the
-        # other finalize's close included.
-        Poll.objects.filter(pk=self.poll.pk).update(status=Poll.Status.CLOSED)
         already_closed = self.client.post(
             f"/api/v1/calendar/polls/{self.poll.uuid}/finalize",
             {"slot": str(self.slot.uuid)},
@@ -1132,6 +1148,50 @@ class PollFinalizeTests(PollTestMixin, APITestCase):
         self.assertFalse(Notification.objects.filter(recipient=self.voter).exists())
         self.poll.refresh_from_db()
         self.assertIsNone(self.poll.chosen_slot)
+
+    def test_a_slot_removed_while_validating_is_refused_like_an_unknown_one(self):
+        """The owner's edit removes the slot after this request read the poll:
+        the finalize answers like a slot that never was, and closes nothing."""
+        self.client.force_authenticate(user=self.owner)
+        real_is_valid = PollFinalizeSerializer.is_valid
+
+        def is_valid(serializer, *args, **kwargs):
+            PollSlot.objects.filter(pk=self.slot.pk).delete()
+            return real_is_valid(serializer, *args, **kwargs)
+
+        with patch.object(PollFinalizeSerializer, "is_valid", is_valid):
+            resp = self.client.post(
+                f"/api/v1/calendar/polls/{self.poll.uuid}/finalize",
+                {"slot": str(self.slot.uuid)},
+                format="json",
+            )
+        unknown = self.client.post(
+            f"/api/v1/calendar/polls/{self.poll.uuid}/finalize",
+            {"slot": str(self.slot.uuid)},
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(resp.content, unknown.content)
+        self.poll.refresh_from_db()
+        self.assertEqual(self.poll.status, Poll.Status.OPEN)
+        self.assertFalse(Event.objects.filter(title="Lunch").exists())
+
+    def test_a_slot_removed_as_the_finalize_takes_the_lock_is_refused(self):
+        """The owner's edit commits just before the finalize locks the poll:
+        the slot is looked up under the lock, so it is found gone."""
+        self.client.force_authenticate(self.owner)
+        with _slot_removed_before_lock(self.slot):
+            resp = self.client.post(
+                f"/api/v1/calendar/polls/{self.poll.uuid}/finalize",
+                {"slot": str(self.slot.uuid)},
+                format="json",
+            )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("slot", resp.data)
+        self.poll.refresh_from_db()
+        self.assertEqual(self.poll.status, Poll.Status.OPEN)
+        self.assertFalse(Event.objects.filter(title="Lunch").exists())
 
 
 # ── Invitations ──────────────────────────────────────────────────
@@ -1228,6 +1288,15 @@ class PollInviteTests(PollTestMixin, APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
         self.assertEqual(self._invited(), set())
 
+    def test_invitees_sent_while_the_poll_closes_are_refused(self):
+        """A finalize commits after the view read the poll as open: nobody is
+        invited to vote on a poll that no longer takes votes."""
+        with _closed_while_validating(PollWriteSerializer, self.poll):
+            resp = self._invite(self.voter)
+        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(self._invited(), set())
+        self.assertFalse(Notification.objects.filter(recipient=self.voter).exists())
+
     def test_a_closed_poll_can_still_be_renamed(self):
         self.poll.status = Poll.Status.CLOSED
         self.poll.save()
@@ -1273,3 +1342,136 @@ class PollInviteTests(PollTestMixin, APITestCase):
         self.assertFalse(
             PollVote.objects.filter(slot=self.slot1, user=self.voter).exists()
         )
+
+
+# ── Query counts ─────────────────────────────────────────────────
+
+
+class PollWriteQueryCountTests(PollTestMixin, APITestCase):
+    """Writing slots or votes costs the same whatever their number."""
+
+    def tearDown(self):
+        cache.clear()
+
+    def _starts(self, count, first_day=1):
+        now = timezone.now()
+        return [now + timedelta(days=first_day + day) for day in range(count)]
+
+    def _poll_with_slots(self, count):
+        poll = Poll.objects.create(title="Lunch", created_by=self.owner)
+        slots = [
+            PollSlot.objects.create(poll=poll, start=start, position=position)
+            for position, start in enumerate(self._starts(count))
+        ]
+        return poll, slots
+
+    def _compare(self, queries):
+        # The first request of a run also records the caller's presence and
+        # caches the creator's settings.
+        queries(2)
+        self.assertEqual(queries(6), queries(3))
+
+    def _queries(self, method, url, body, user=None):
+        if user is not None:
+            self.client.force_authenticate(user=user)
+        with CaptureQueriesContext(connection) as captured:
+            resp = getattr(self.client, method)(url, body, format="json")
+        self.assertIn(resp.status_code, (200, 201), resp.content)
+        return len(captured)
+
+    def test_creating_a_poll_costs_the_same_whatever_its_slots(self):
+        def queries(count):
+            slots = [{"start": start.isoformat()} for start in self._starts(count)]
+            return self._queries(
+                "post",
+                "/api/v1/calendar/polls",
+                {"title": f"{count} times", "slots": slots},
+                self.owner,
+            )
+
+        self._compare(queries)
+        poll = Poll.objects.get(title="6 times")
+        self.assertEqual(
+            list(poll.slots.order_by("start").values_list("position", flat=True)),
+            list(range(6)),
+        )
+
+    def test_editing_slots_costs_the_same_whatever_their_number(self):
+        def queries(count):
+            poll, kept = self._poll_with_slots(count)
+            for slot in kept:
+                PollVote.objects.create(slot=slot, user=self.voter, choice="yes")
+            moved = {slot.uuid: slot.start + timedelta(hours=1) for slot in kept}
+            proposed = [
+                {"uuid": str(slot_uuid), "start": start.isoformat()}
+                for slot_uuid, start in moved.items()
+            ] + [
+                {"start": start.isoformat()}
+                for start in self._starts(count, first_day=30)
+            ]
+            spent = self._queries(
+                "patch",
+                f"/api/v1/calendar/polls/{poll.uuid}",
+                {"slots": proposed},
+                self.owner,
+            )
+            slots = list(poll.slots.order_by("position"))
+            self.assertEqual([slot.position for slot in slots], list(range(2 * count)))
+            self.assertEqual({slot.uuid: slot.start for slot in slots[:count]}, moved)
+            self.assertEqual(PollVote.objects.filter(slot__poll=poll).count(), count)
+            return spent
+
+        self._compare(queries)
+
+    def test_a_vote_costs_the_same_whatever_its_slots(self):
+        def queries(count):
+            poll, slots = self._poll_with_slots(2 * count)
+            for slot in slots[:count]:
+                PollVote.objects.create(slot=slot, user=self.voter, choice="no")
+            spent = self._queries(
+                "post",
+                f"/api/v1/calendar/polls/{poll.uuid}/vote",
+                {"votes": [{"slot": str(s.uuid), "choice": "yes"} for s in slots]},
+                self.voter,
+            )
+            self.assertEqual(
+                list(
+                    PollVote.objects.filter(slot__poll=poll).values_list(
+                        "user", "choice"
+                    )
+                ),
+                [(self.voter.id, "yes")] * 2 * count,
+            )
+            return spent
+
+        self._compare(queries)
+
+    def test_a_guest_vote_costs_the_same_whatever_its_slots(self):
+        def queries(count):
+            poll, slots = self._poll_with_slots(2 * count)
+            token = str(uuid.uuid4())
+            for slot in slots[:count]:
+                PollVote.objects.create(
+                    slot=slot, voter_token=token, guest_name="Old", choice="no"
+                )
+            self.client.cookies[f"poll_voter_{poll.share_token}"] = token
+            spent = self._queries(
+                "post",
+                f"/api/v1/calendar/polls/shared/{poll.share_token}/vote",
+                {
+                    "guest_name": "Grace",
+                    "guest_email": "grace@example.com",
+                    "votes": [{"slot": str(s.uuid), "choice": "yes"} for s in slots],
+                },
+            )
+            self.assertEqual(
+                list(
+                    PollVote.objects.filter(slot__poll=poll).values_list(
+                        "voter_token", "guest_name", "guest_email", "choice"
+                    )
+                ),
+                [(token, "Grace", "grace@example.com", "yes")] * 2 * count,
+            )
+            return spent
+
+        self._compare(queries)

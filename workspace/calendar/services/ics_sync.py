@@ -34,7 +34,6 @@ MAX_FEED_BYTES = 20 * 1024 * 1024
 MAX_FEED_REDIRECTS = 5
 
 
-@transaction.atomic
 def sync_external_calendar(external_calendar):
     """Fetch an ICS feed and sync its objects into the linked Calendar.
 
@@ -42,6 +41,10 @@ def sync_external_calendar(external_calendar):
     - Writes each object - a series and its exceptions, or a single event -
       keyed by UID, and leaves an object the feed did not change untouched.
     - Deletes the objects whose UID is no longer in the feed.
+
+    The feed is fetched before the transaction opens: on SQLite a transaction
+    holds the write lock of the whole database from its first statement, and
+    a slow feed would keep every other writer waiting.
     """
     ics_text = _fetch_feed(external_calendar)
 
@@ -51,6 +54,11 @@ def sync_external_calendar(external_calendar):
         external_calendar.save(update_fields=["last_synced_at"])
         return
 
+    _store_feed(external_calendar, ics_text)
+
+
+@transaction.atomic
+def _store_feed(external_calendar, ics_text):
     # Scheduled polls are serialized by their claim, manual syncs are not: two
     # runs reading the same exceptions would each add the same new one.
     list(

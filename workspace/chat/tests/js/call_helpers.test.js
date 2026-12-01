@@ -24,20 +24,20 @@ test('otherParticipantIds excludes self', () => {
   assert.deepStrictEqual(Array.from(ids), [1, 3]);
 });
 
-test('chatCallEventForCurrentSession returns true for matching session_id', () => {
+test('chatCallEventForCurrentSession returns true for an event of the tracked call', () => {
   const session = { session_id: 'abc-123' };
-  const detail = { session_id: 'abc-123' };
+  const detail = { call: 'abc-123' };
   assert.equal(ctx.chatCallEventForCurrentSession(detail, session), true);
 });
 
-test('chatCallEventForCurrentSession returns false for different session_id', () => {
+test('chatCallEventForCurrentSession returns false for an event of another call', () => {
   const session = { session_id: 'abc-123' };
-  const detail = { session_id: 'xyz-999' };
+  const detail = { call: 'xyz-999' };
   assert.equal(ctx.chatCallEventForCurrentSession(detail, session), false);
 });
 
 test('chatCallEventForCurrentSession returns false when callSession is null', () => {
-  const detail = { session_id: 'abc-123' };
+  const detail = { call: 'abc-123' };
   assert.equal(ctx.chatCallEventForCurrentSession(detail, null), false);
 });
 

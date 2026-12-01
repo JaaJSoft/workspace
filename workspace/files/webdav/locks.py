@@ -77,7 +77,7 @@ class AppLockManager(LockManager):
         """
         # Read the row before the UPDATE clears the token it is found by, so
         # the editors watching this file can be told it is writable again -
-        # the same ``lock_released`` the in-app endpoint pushes on DELETE.
+        # the same ``files.lock.released`` the in-app endpoint pushes on DELETE.
         file_obj = (
             File.objects.filter(lock_token=token, deleted_at__isnull=True)
             .select_related("locked_by")
@@ -93,8 +93,7 @@ class AppLockManager(LockManager):
         if cleared and file_obj is not None:
             from workspace.files.sse_provider import push_file_event
 
-            holder = getattr(file_obj.locked_by, "username", "")
-            push_file_event(file_obj, "lock_released", scrub(holder))
+            push_file_event(file_obj, "files.lock.released", file_obj.locked_by)
 
 
 def _dav_file(url, principal):

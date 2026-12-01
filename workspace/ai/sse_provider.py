@@ -1,7 +1,10 @@
 import time
 
 from workspace.ai.models import AITask
+from workspace.ai.services.stream_steps import TOOL_CALL_FINISHED, TOOL_CALL_STARTED
 from workspace.core.sse_registry import SSEProvider
+
+GENERATION_CHANGED = "ai.generation.changed"
 
 # How often a connection re-announces the generations still under way. The
 # chat page drops its typing bubble when nothing has kept it alive for a few
@@ -9,6 +12,19 @@ from workspace.core.sse_registry import SSEProvider
 # to be well under that failsafe, or a reply that takes long to compose loses
 # its bubble while the model is still working.
 GENERATING_HEARTBEAT_SECONDS = 60
+
+
+def _step_events(envelopes):
+    """Queued steps as stream events.
+
+    One queued by another version of the app, in its own shape, is dropped:
+    both run side by side during a deploy.
+    """
+    return [
+        (envelope["type"], envelope["data"], None)
+        for envelope in envelopes
+        if "type" in envelope
+    ]
 
 
 class AIStreamSSEProvider(SSEProvider):
@@ -24,6 +40,8 @@ class AIStreamSSEProvider(SSEProvider):
     providers on the stream and the chat provider resolves it as a message
     UUID for replay; steps are fire-and-forget and need no replay.
     """
+
+    events = frozenset({GENERATION_CHANGED, TOOL_CALL_STARTED, TOOL_CALL_FINISHED})
 
     def __init__(self, user, last_event_id):
         super().__init__(user, last_event_id)
@@ -79,16 +97,16 @@ class AIStreamSSEProvider(SSEProvider):
         if running:
             envelopes, self._cursor = read_steps(self.user.id, None)
             events.extend(
-                ("bot_step", envelope["data"], None)
-                for envelope in envelopes
-                if envelope["data"].get("conversation_id") in running
+                event
+                for event in _step_events(envelopes)
+                if event[1].get("conversation") in running
             )
         return events
 
     def _generating_event(self, running):
         self._announced_generating = running
         self._last_generating_check = time.monotonic()
-        return ("bot_generating", {"conversation_ids": sorted(running)}, None)
+        return (GENERATION_CHANGED, {"conversations": sorted(running)}, None)
 
     def _generating_heartbeat(self):
         """The snapshot again, while a generation runs or right after it ends.
@@ -115,12 +133,16 @@ class AIStreamSSEProvider(SSEProvider):
 
         events = self._generating_heartbeat()
         envelopes, self._cursor = read_steps(self.user.id, self._cursor)
-        events.extend(("bot_step", envelope["data"], None) for envelope in envelopes)
+        events.extend(_step_events(envelopes))
         return events
 
 
 class AISSEProvider(SSEProvider):
     """SSE provider for AI task completion notifications."""
+
+    events = frozenset(
+        {"ai.active_tasks.changed", "ai.task.completed", "ai.task.failed"}
+    )
 
     def get_initial_events(self):
         tasks = AITask.objects.filter(
@@ -133,7 +155,7 @@ class AISSEProvider(SSEProvider):
 
         return [
             (
-                "ai_tasks",
+                "ai.active_tasks.changed",
                 {
                     "tasks": [
                         {
@@ -166,9 +188,10 @@ class AISSEProvider(SSEProvider):
 
         events = []
         for t in tasks:
+            verb = "failed" if t["status"] == AITask.Status.FAILED else "completed"
             events.append(
                 (
-                    "ai_task_complete",
+                    f"ai.task.{verb}",
                     {
                         "uuid": str(t["uuid"]),
                         "task_type": t["task_type"],

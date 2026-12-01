@@ -43,6 +43,7 @@ from ..services.conversation_rows import (
 )
 from ..services.conversations import (
     active_members_queryset,
+    bots_out_of_reach,
     can_add_users,
     can_join_group,
     end_membership,
@@ -85,9 +86,9 @@ def _people(request, ids, field):
             "bot_profile"
         )
     }
+    refused = bots_out_of_reach(request.user, users.values())
     for user_id in ids:
-        user = users.get(user_id)
-        if user is None or not can_add_users(request.user, [user]):
+        if user_id not in users or user_id in refused:
             raise unknown(user_id, field)
     return [users[user_id] for user_id in dict.fromkeys(ids)]
 
@@ -368,9 +369,7 @@ class TypingIndicatorView(ConversationMixin, APIView):
         summary="Tell the others one is typing", request=None, responses={204: None}
     )
     def post(self, request, uuid):
-        set_typing(
-            uuid, request.user.id, request.user.get_full_name() or request.user.username
-        )
+        set_typing(uuid, request.user)
         notify_conversation_members(
             Conversation(pk=uuid), exclude_user=request.user, dirty=False
         )

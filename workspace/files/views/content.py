@@ -225,9 +225,7 @@ class FileContentView(NodeMixin, APIView):
                 expected_hash=expected,
                 edit=True,
             )
-        push_file_event(
-            file_obj, "file_updated", user.username, exclude_user_id=user.pk
-        )
+        push_file_event(file_obj, "files.file.updated", user, exclude_user_id=user.pk)
         if self.permission == FilePermission.WRITE:
             self._tell_owner(file_obj, user)
         saved = answered_node(user, file_obj.pk)

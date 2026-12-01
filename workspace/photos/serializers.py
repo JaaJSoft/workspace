@@ -956,6 +956,15 @@ class AppearanceSerializer(ApiModelSerializer):
     def get_crop_url(self, appearance) -> str:
         return reverse("photos-appearance-crop", kwargs={"uuid": appearance.pk})
 
+    def to_representation(self, appearance):
+        # The two flags come from `queries.with_person_flags`.
+        data = super().to_representation(appearance)
+        if not appearance.person_visible:
+            data["person"] = None
+        if not appearance.suggested_person_visible:
+            data["suggested_person"] = None
+        return data
+
 
 class AppearancePersonSerializer(serializers.Serializer):
     person = serializers.UUIDField(

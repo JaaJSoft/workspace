@@ -275,8 +275,8 @@ class SettledAnnouncementTests(PipelineTestCase):
         run_pipeline(f.uuid)
 
         push.assert_called_once()
-        file_obj, event_type, _ = push.call_args.args
-        self.assertEqual((file_obj.pk, event_type), (f.pk, "processing_settled"))
+        file_obj, event_type = push.call_args.args
+        self.assertEqual((file_obj.pk, event_type), (f.pk, "files.processing.settled"))
 
     def test_a_run_overtaken_by_a_replacement_announces_nothing(self, push):
         """The replacement's own pipeline settles the new bytes and announces them."""
@@ -324,11 +324,11 @@ class StepAnnouncementTests(PipelineTestCase):
             pending=File.objects.none,
             process=process,
             order=order,
-            announce="preview_ready",
+            announce="files.preview.generated",
         )
 
     def test_the_event_goes_out_before_the_later_steps_run(self, push):
-        push.side_effect = lambda file_obj, event_type, actor: self.journal.append(
+        push.side_effect = lambda file_obj, event_type: self.journal.append(
             ("push", event_type, file_obj.pk)
         )
         self._announcing("thumbs", order=10)
@@ -341,9 +341,9 @@ class StepAnnouncementTests(PipelineTestCase):
             self.journal,
             [
                 ("thumbs", "process", f.pk),
-                ("push", "preview_ready", f.pk),
+                ("push", "files.preview.generated", f.pk),
                 ("slow", "process", f.pk),
-                ("push", "processing_settled", f.pk),
+                ("push", "files.processing.settled", f.pk),
             ],
         )
 
@@ -354,7 +354,8 @@ class StepAnnouncementTests(PipelineTestCase):
         run_pipeline(f.uuid)
 
         self.assertEqual(
-            [call.args[1] for call in push.call_args_list], ["processing_settled"]
+            [call.args[1] for call in push.call_args_list],
+            ["files.processing.settled"],
         )
 
     def test_a_failed_announcement_does_not_stop_the_pipeline(self, push):

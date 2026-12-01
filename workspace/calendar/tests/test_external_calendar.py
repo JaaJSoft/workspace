@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase
 from rest_framework import status as http_status
 from rest_framework.test import APITestCase
@@ -252,6 +253,27 @@ class SyncExternalCalendarTests(TestCase):
         self.assertIsNotNone(self.ext.last_synced_at)
         self.assertEqual(self.ext.last_etag, '"v1"')
         self.assertEqual(self.ext.last_error, "")
+
+    @patch("workspace.calendar.services.ics_sync.httpx2")
+    def test_the_feed_is_fetched_outside_any_transaction(self, mock_httpx):
+        """A slow feed must not hold the database's write lock: on SQLite a
+        transaction takes it from its first statement, for every writer."""
+        from workspace.calendar.services import ics_sync
+
+        _mock_httpx(mock_httpx, _mock_response(ICS_FEED))
+        baseline = len(connection.atomic_blocks)
+        depths = []
+        real_fetch = ics_sync._fetch_feed
+
+        def fetch(external_calendar):
+            depths.append(len(connection.atomic_blocks))
+            return real_fetch(external_calendar)
+
+        with patch.object(ics_sync, "_fetch_feed", fetch):
+            sync_external_calendar(self.ext)
+
+        self.assertEqual(depths, [baseline])
+        self.assertEqual(Event.objects.filter(calendar=self.calendar).count(), 2)
 
     @patch("workspace.calendar.services.ics_sync.httpx2")
     def test_sync_updates_existing_events(self, mock_httpx):

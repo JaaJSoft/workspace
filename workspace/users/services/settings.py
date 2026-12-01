@@ -202,15 +202,17 @@ def write_settings(user, module: str, values) -> dict[str, Any]:
     UnknownModule, or a ValidationError keyed by setting.
     """
     cleaned = user_settings_registry.clean(module, values)
-    with transaction.atomic():
-        for key, value in cleaned.items():
-            if value is None:
-                delete_setting(user, module, key)
-            else:
-                set_setting(user, module, key, value)
-    # Again once committed: a read between a write and the commit caches the
-    # previous value.
-    invalidate_tags(_module_tag(user.pk, module))
+    try:
+        with transaction.atomic():
+            for key, value in cleaned.items():
+                if value is None:
+                    delete_setting(user, module, key)
+                else:
+                    set_setting(user, module, key, value)
+    finally:
+        # Again once the transaction ended: a read between two writes caches
+        # a value the commit may publish late, or the rollback take back.
+        invalidate_tags(_module_tag(user.pk, module))
     return cleaned
 
 

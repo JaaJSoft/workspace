@@ -92,7 +92,9 @@ class ThumbnailPipelineTests(TestCase):
         run_pipeline(f.uuid)
 
         events = [call.args[1] for call in push.call_args_list]
-        self.assertEqual(events, ["preview_ready", "processing_settled"])
+        self.assertEqual(
+            events, ["files.preview.generated", "files.processing.settled"]
+        )
 
     def test_non_image_is_skipped(self):
         f = tree.create_file(

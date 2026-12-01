@@ -152,6 +152,10 @@ msgid "Could not add these invitees. Please try again."
 msgstr "Impossible d’ajouter ces invités. Veuillez réessayer."
 
 #: ui/static/calendar/ui/js/calendar_events.js
+msgid "Could not send your answer. Please try again."
+msgstr "Impossible d’envoyer votre réponse. Veuillez réessayer."
+
+#: ui/static/calendar/ui/js/calendar_events.js
 msgid "%(name)s has no email address and was not invited."
 msgstr "Aucune invitation pour %(name)s, qui n’a pas d’adresse e-mail."
 

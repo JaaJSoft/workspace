@@ -76,21 +76,22 @@ class ChatWakeUpTests(TestCase):
     def test_a_typing_ping_reaches_the_other_member_without_the_chat_queries(self):
         client = APIClient()
         client.force_authenticate(self.alice)
-        client.post(reverse("chat-typing", args=[self.conv.pk]))
+        with self.captureOnCommitCallbacks(execute=True):
+            client.post(reverse("chat-typing", args=[self.conv.pk]))
 
         with self.assertNumQueries(0):
             stream = self._bobs_stream()
 
-        self.assertIn('"event":"chat.typing"', stream)
-        self.assertIn('"display_name":"alice"', stream)
+        self.assertIn('"type":"chat.typing.changed"', stream)
+        self.assertIn('"username":"alice"', stream)
 
     def test_a_call_signal_reaches_its_peer_without_the_chat_queries(self):
-        send_signal(uuid4(), self.bob.id, self.alice.id, {"type": "candidate"})
+        send_signal(uuid4(), self.bob.id, self.alice, {"type": "candidate"})
 
         with self.assertNumQueries(0):
             stream = self._bobs_stream()
 
-        self.assertIn('"event":"chat.call_signal"', stream)
+        self.assertIn('"type":"chat.call_signal.sent"', stream)
 
     def test_a_message_still_reaches_the_other_member(self):
         with self.captureOnCommitCallbacks(execute=True):
@@ -98,7 +99,7 @@ class ChatWakeUpTests(TestCase):
 
         stream = self._bobs_stream()
 
-        self.assertIn('"event":"chat.message"', stream)
+        self.assertIn('"type":"chat.message.created"', stream)
         self.assertIn(str(message.uuid), stream)
 
     def test_a_message_sent_while_someone_types_is_not_held_back(self):
@@ -112,4 +113,4 @@ class ChatWakeUpTests(TestCase):
         stream = self._bobs_stream()
 
         self.assertIn(str(message.uuid), stream)
-        self.assertIn('"event":"chat.typing"', stream)
+        self.assertIn('"type":"chat.typing.changed"', stream)

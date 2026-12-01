@@ -11,6 +11,7 @@ from rest_framework import serializers
 
 from workspace.common.serializers import (
     ApiModelSerializer,
+    ManyInOneQuery,
     SummaryField,
     UuidListSerializer,
 )
@@ -244,6 +245,9 @@ class LabelSerializer(ApiModelSerializer):
     def validate_color(self, value):
         return _validate_hex_color(value)
 
+    def update(self, instance, validated_data):
+        return save_written_columns(instance, validated_data)
+
 
 class EpicSerializer(ApiModelSerializer):
     is_closed = serializers.BooleanField(required=False)
@@ -278,6 +282,14 @@ class EpicSerializer(ApiModelSerializer):
 
     def validate_color(self, value):
         return _validate_hex_color(value)
+
+    def update(self, instance, validated_data):
+        # A property over closed_at: the column it writes is that one.
+        also = []
+        if "is_closed" in validated_data:
+            instance.is_closed = validated_data.pop("is_closed")
+            also.append("closed_at")
+        return save_written_columns(instance, validated_data, also=also)
 
 
 class SprintSerializer(ApiModelSerializer):
@@ -352,6 +364,9 @@ class TaskStatusSerializer(ApiModelSerializer):
 
     def validate_color(self, value):
         return _validate_hex_color(value)
+
+    def update(self, instance, validated_data):
+        return save_written_columns(instance, validated_data)
 
 
 class ProjectSummarySerializer(serializers.Serializer):
@@ -490,14 +505,14 @@ class TaskSerializer(ApiModelSerializer):
         return instance
 
 
-class _InProject(serializers.PrimaryKeyRelatedField):
+class _InProject(ManyInOneQuery, serializers.PrimaryKeyRelatedField):
     """A row of the project at hand, named by its identifier."""
 
     def get_queryset(self):
         return _of_the_project(super().get_queryset(), self.context)
 
 
-class _Assignable(serializers.PrimaryKeyRelatedField):
+class _Assignable(ManyInOneQuery, serializers.PrimaryKeyRelatedField):
     """A user the project at hand reaches; anyone else answers like an
     unknown id."""
 
@@ -505,7 +520,7 @@ class _Assignable(serializers.PrimaryKeyRelatedField):
         return _assignable(super().get_queryset(), self.context)
 
 
-class _Unassignable(serializers.PrimaryKeyRelatedField):
+class _Unassignable(ManyInOneQuery, serializers.PrimaryKeyRelatedField):
     """A user who can hold a task of the project at hand: someone it reaches,
     or someone who left it and is still assigned. Anyone else answers like an
     unknown id."""
@@ -624,6 +639,9 @@ class SubtaskSerializer(ApiModelSerializer):
         if not value:
             raise serializers.ValidationError(_("Title cannot be blank."))
         return value
+
+    def update(self, instance, validated_data):
+        return save_written_columns(instance, validated_data)
 
 
 class TaskSummarySerializer(serializers.Serializer):

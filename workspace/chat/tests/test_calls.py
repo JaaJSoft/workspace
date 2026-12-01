@@ -3,7 +3,9 @@ from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import connection
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 
 from workspace.chat.models import (
     CallParticipant,
@@ -12,8 +14,8 @@ from workspace.chat.models import (
     ConversationMember,
     Message,
 )
-from workspace.chat.services import call_signaling as sig
 from workspace.chat.services import calls
+from workspace.chat.tests.call_events import call_events, queue_position
 
 
 class DurationFormatTests(SimpleTestCase):
@@ -89,10 +91,10 @@ class LifecycleTests(TestCase):
 
     def test_join_broadcasts_participant_joined_to_members(self):
         calls.start_or_join_call(self.a, self.conv.uuid)
-        sig.drain_events(self.a.id)  # clear call_started
+        before = queue_position(self.a.id)
         calls.start_or_join_call(self.b, self.conv.uuid)
-        events = [e["event"] for e in sig.drain_events(self.a.id)]
-        self.assertIn("call_participant_joined", events)
+        events = [name for name, _data in call_events(self.a.id, after=before)]
+        self.assertEqual(events, ["chat.call_participant.joined"])
 
     def test_rejoin_reactivates_left_participant(self):
         session, _, _ = calls.start_or_join_call(self.a, self.conv.uuid)
@@ -247,6 +249,25 @@ class CleanupTests(TestCase):
         self.assertFalse(ended)
         session.refresh_from_db()
         self.assertEqual(session.state, CallSession.State.ACTIVE)
+
+    def test_reaping_stale_participants_costs_the_same_for_more_of_them(self):
+        def reap_cost(size):
+            users = [
+                get_user_model().objects.create_user(username=f"p{size}-{i}")
+                for i in range(size)
+            ]
+            conv = Conversation.objects.create(
+                kind=Conversation.Kind.GROUP, created_by=users[0]
+            )
+            for user in users:
+                ConversationMember.objects.create(conversation=conv, user=user)
+                session, _, _ = calls.start_or_join_call(user, conv.uuid)
+            cache.clear()  # every heartbeat expired
+            with CaptureQueriesContext(connection) as ctx:
+                calls.cleanup_stale_participants(session)
+            return len(ctx.captured_queries)
+
+        self.assertEqual(reap_cost(2), reap_cost(4))
 
     def test_end_stale_calls_counts_ended(self):
         calls.start_or_join_call(self.a, self.conv.uuid)

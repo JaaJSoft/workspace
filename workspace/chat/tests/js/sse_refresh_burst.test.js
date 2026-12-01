@@ -32,16 +32,19 @@ function buildApp({ pendingReceipt = false } = {}) {
   return { app, calls, flush, page };
 }
 
-const inConv = (extra = {}) => ({ conversation_id: 'conv-1', message_id: 'm-1', ...extra });
+const inConv = (extra = {}) => ({ uuid: 'm-1', conversation: 'conv-1', ...extra });
+const reaction = (extra = {}) => ({ message: 'm-1', conversation: 'conv-1', emoji: '👍', ...extra });
+const preview = { conversation: 'conv-1' };
+const read = (conversation) => ({ uuid: conversation });
 
 test('a burst of reactions, pins, previews and deletions refetches the messages once', async () => {
   const { app, calls, flush } = buildApp();
 
-  for (let i = 0; i < 5; i++) app.handleSSEReaction(inConv({ emoji: '👍' }));
+  for (let i = 0; i < 5; i++) app.handleSSEReaction(reaction());
   app.handleSSEMessagePinned(inConv());
-  app.handleSSELinkPreview(inConv());
+  app.handleSSELinkPreview(preview);
   app.handleSSEMessageDeleted(inConv());
-  app.handleSSEMessageDeleted(inConv({ message_id: 'm-2' }));
+  app.handleSSEMessageDeleted(inConv({ uuid: 'm-2' }));
   await flush();
 
   assert.equal(calls.messages, 1);
@@ -51,8 +54,8 @@ test('a burst of reactions, pins, previews and deletions refetches the messages 
 test('events of another conversation refetch nothing', async () => {
   const { app, calls, flush } = buildApp({ pendingReceipt: true });
 
-  app.handleSSEReaction({ conversation_id: 'conv-2', message_id: 'm-1' });
-  app.handleSSERead({ conversation_id: 'conv-2' });
+  app.handleSSEReaction(reaction({ conversation: 'conv-2' }));
+  app.handleSSERead(read('conv-2'));
   await flush();
 
   assert.equal(calls.messages, 0);
@@ -61,7 +64,7 @@ test('events of another conversation refetch nothing', async () => {
 test('a read receipt refetches nothing when no receipt on screen is waiting on readers', async () => {
   const { app, calls, flush } = buildApp({ pendingReceipt: false });
 
-  app.handleSSERead({ conversation_id: 'conv-1' });
+  app.handleSSERead(read('conv-1'));
   await flush();
 
   assert.equal(calls.messages, 0);
@@ -73,7 +76,7 @@ test('a read arriving during a reload is judged on what that reload brings, by a
   app._messagesRefreshing = 1;
   app._messagesIdle = () => new Promise((resolve) => { landed = resolve; });
 
-  const reading = app.handleSSERead(inConv());
+  const reading = app.handleSSERead(read('conv-1'));
   await flush();
   assert.equal(calls.messages, 0);
 
@@ -92,7 +95,7 @@ test('a read arriving during a reload that brings no waiting receipt refetches n
   app._messagesRefreshing = 1;
   app._messagesIdle = () => Promise.resolve();
 
-  await app.handleSSERead(inConv());
+  await app.handleSSERead(read('conv-1'));
   await flush();
 
   assert.equal(calls.messages, 0);
@@ -101,8 +104,8 @@ test('a read arriving during a reload that brings no waiting receipt refetches n
 test('a read receipt refreshes a receipt still waiting on readers', async () => {
   const { app, calls, flush } = buildApp({ pendingReceipt: true });
 
-  app.handleSSERead({ conversation_id: 'conv-1' });
-  app.handleSSERead({ conversation_id: 'conv-1' });
+  app.handleSSERead(read('conv-1'));
+  app.handleSSERead(read('conv-1'));
   await flush();
 
   assert.equal(calls.messages, 1);
@@ -111,7 +114,7 @@ test('a read receipt refreshes a receipt still waiting on readers', async () => 
 test('a refresh scheduled for a conversation the user has since left is dropped', async () => {
   const { app, calls, flush } = buildApp();
 
-  app.handleSSEReaction(inConv());
+  app.handleSSEReaction(reaction());
   app.activeConversation = { uuid: 'conv-2' };
   await flush();
 

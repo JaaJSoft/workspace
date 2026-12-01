@@ -22,6 +22,7 @@ from django.utils import timezone
 from workspace.common.logging import scrub
 
 from ..models import MailFolder
+from ..queries import canonical_folder_id, special_folder
 from .counts import (
     refresh_folder_counts,
     refresh_folders_counts_bulk,
@@ -45,6 +46,23 @@ SPAM_REFUSED_FROM = (
     MailFolder.FolderType.DRAFTS,
     MailFolder.FolderType.SENT,
 )
+
+
+class SpecialFolders:
+    """`special_folder` for a batch: each account's folder of a type is
+    looked up once, however many of its messages are filed."""
+
+    def __init__(self):
+        self._found = {}
+
+    def get(self, account, folder_type):
+        key = (account.pk, folder_type)
+        if key not in self._found:
+            self._found[key] = special_folder(account, folder_type)
+        return self._found[key]
+
+    def remember(self, account, folder_type, folder):
+        self._found[account.pk, folder_type] = folder
 
 
 def flag_operations():
@@ -74,13 +92,16 @@ def flag_operations():
     }
 
 
-def set_flag(message, flag):
+def set_flag(message, flag, refresh=True):
     """Apply one flag to `message` locally and mirror it to IMAP.
 
     Returns True when the server took it, False when only the local row
     moved. The local write happens either way, on purpose: the mail UI is
     optimistic here and the next sync reconciles. A caller that wants to
     tell the user about the drift reads the return value.
+
+    `refresh=False` leaves the folder counters, and the label counters of a
+    read flag, to a caller batching several messages.
     """
     from .imap_sync import forget_remote_state
 
@@ -96,8 +117,9 @@ def set_flag(message, flag):
         message.save(update_fields=[field, "updated_at"])
         if not synced:
             forget_remote_state([message.folder_id])
-        refresh_folder_counts(message.folder)
-        if field == "is_read":
+        if refresh:
+            refresh_folder_counts(message.folder)
+        if refresh and field == "is_read":
             refresh_labels_for_messages([message.pk])
     return synced
 
@@ -183,9 +205,9 @@ def move_to_folder(message, target, refresh=True):
     holds that number there, and a later flag or delete with it.
 
     Returns the folder the message came from. `refresh=False` leaves the
-    folder counters to a caller batching several moves into one aggregate;
-    the label counters of a retired row are refreshed here either way, since
-    only this function knows the row was retired.
+    folder counters, and the label counters and the notification of a
+    retired row, to a caller batching several moves into one aggregate: it
+    tells a retired row by its `deleted_at`.
     """
     from ..models import MailMessage
     from .imap_messages import move_message
@@ -231,14 +253,15 @@ def move_to_folder(message, target, refresh=True):
         if not repointed and still_in_source.update(deleted_at=now, updated_at=now):
             message.deleted_at = now
             message.updated_at = now
-            settle_message_notifications(message.account.owner, [message.pk])
-            refresh_labels_for_messages([message.pk])
+            if refresh:
+                settle_message_notifications(message.account.owner, [message.pk])
+                refresh_labels_for_messages([message.pk])
         if refresh:
             refresh_folders_counts_bulk({source_id, target.pk})
     return source_id
 
 
-def archive_message(message, refresh=True):
+def archive_message(message, refresh=True, folders=None):
     """File `message` into the account's Archive. True when it went.
 
     An account without an Archive folder gets one on the server, except
@@ -249,9 +272,8 @@ def archive_message(message, refresh=True):
     nowhere to go - already archived, in Trash, Spam or Drafts.
 
     Raises whatever the IMAP layer raises, having written nothing locally
-    (the `move_to_folder` invariant).
+    (the `move_to_folder` invariant). A batch passes its `SpecialFolders`.
     """
-    from ..queries import canonical_folder_id, special_folder
     from .imap_folders import create_archive_folder
 
     types = MailFolder.FolderType
@@ -259,7 +281,8 @@ def archive_message(message, refresh=True):
     if source_type in ARCHIVE_REFUSED_FROM:
         return False
     account = message.account
-    archive = special_folder(account, types.ARCHIVE)
+    folders = folders or SpecialFolders()
+    archive = folders.get(account, types.ARCHIVE)
     if archive is None and account.archives_in_all_mail:
         if source_type != types.INBOX:
             return False
@@ -267,13 +290,14 @@ def archive_message(message, refresh=True):
         return True
     if archive is None:
         archive = create_archive_folder(account)
+        folders.remember(account, types.ARCHIVE, archive)
     if canonical_folder_id(message.folder) == archive.pk:
         return False
     move_to_folder(message, archive, refresh=refresh)
     return True
 
 
-def report_spam(message, refresh=True):
+def report_spam(message, refresh=True, folders=None):
     """Move `message` into the account's Spam folder. True when it went.
 
     False, with nothing touched, on an account without one and for a
@@ -282,22 +306,22 @@ def report_spam(message, refresh=True):
 
     if message.folder.folder_type in SPAM_REFUSED_FROM:
         return False
-    return _move_to_special_folder(message, MailFolder.FolderType.SPAM, refresh)
+    return _move_to_special_folder(
+        message, MailFolder.FolderType.SPAM, refresh, folders
+    )
 
 
-def mark_not_spam(message, refresh=True):
+def mark_not_spam(message, refresh=True, folders=None):
     """Move `message` out of Spam, back into the Inbox. True when it went."""
 
     types = MailFolder.FolderType
     if message.folder.folder_type != types.SPAM:
         return False
-    return _move_to_special_folder(message, types.INBOX, refresh)
+    return _move_to_special_folder(message, types.INBOX, refresh, folders)
 
 
-def _move_to_special_folder(message, folder_type, refresh):
-    from ..queries import canonical_folder_id, special_folder
-
-    target = special_folder(message.account, folder_type)
+def _move_to_special_folder(message, folder_type, refresh, folders):
+    target = (folders or SpecialFolders()).get(message.account, folder_type)
     if target is None or canonical_folder_id(message.folder) == target.pk:
         return False
     move_to_folder(message, target, refresh=refresh)
@@ -309,6 +333,8 @@ def _take_out_of_folder(message, refresh):
 
     Server first, as in `move_to_folder`: a refused expunge raises with the
     row untouched. Only for a server that keeps the message elsewhere.
+    `refresh=False` leaves the counters and the notification to the caller,
+    as `move_to_folder` does.
     """
     from ..models import MailMessage
     from .imap_messages import delete_message
@@ -327,6 +353,7 @@ def _take_out_of_folder(message, refresh):
         if retired:
             message.deleted_at = now
             message.updated_at = now
+        if retired and refresh:
             settle_message_notifications(message.account.owner, [message.pk])
             refresh_labels_for_messages([message.pk])
         if refresh:
@@ -337,7 +364,7 @@ TRASHED = "trashed"
 EXPUNGED = "expunged"
 
 
-def trash_message(message, refresh=True, expunge=True):
+def trash_message(message, refresh=True, expunge=True, folders=None):
     """Delete `message` the way a mail client does: into the account's Trash.
 
     Outside Trash the message is moved there with `move_to_folder`, so it
@@ -354,18 +381,20 @@ def trash_message(message, refresh=True, expunge=True):
 
     The message's notification is settled either way: the user is done with
     it, and a trashed message no longer shows up on the page that would
-    mark it read. `refresh=False` leaves the folder and label counters to a
-    caller batching several deletes.
+    mark it read. `refresh=False` leaves the folder and label counters and
+    the notification to a caller batching several deletes, which passes its
+    `SpecialFolders`.
     """
-    from ..queries import canonical_folder_id, special_folder
     from .imap_messages import delete_message
     from .notifications import settle_message_notifications
 
-    owner = message.account.owner
-    trash = special_folder(message.account, MailFolder.FolderType.TRASH)
+    trash = (folders or SpecialFolders()).get(
+        message.account, MailFolder.FolderType.TRASH
+    )
     if trash is not None and canonical_folder_id(message.folder) != trash.pk:
         move_to_folder(message, trash, refresh=refresh)
-        settle_message_notifications(owner, [message.pk])
+        if refresh:
+            settle_message_notifications(message.account.owner, [message.pk])
         return TRASHED
     if not expunge:
         return None
@@ -376,7 +405,8 @@ def trash_message(message, refresh=True, expunge=True):
         if refresh:
             refresh_folder_counts(message.folder)
             refresh_labels_for_messages([message.pk])
-    settle_message_notifications(owner, [message.pk])
+    if refresh:
+        settle_message_notifications(message.account.owner, [message.pk])
     try:
         delete_message(message.account, message)
     except Exception as e:
@@ -384,11 +414,12 @@ def trash_message(message, refresh=True, expunge=True):
     return EXPUNGED
 
 
-def set_label(message, label, attached):
+def set_label(message, label, attached, refresh=True):
     """Attach `label` to `message` or take it off. True when it changed.
 
     Labels are ours, not the server's, so there is no remote half here -
-    only the counter that has to follow.
+    only the counter that has to follow, which `refresh=False` leaves to a
+    caller batching several messages.
     """
     from ..models import MailMessageLabel
 
@@ -402,5 +433,6 @@ def set_label(message, label, attached):
                 message=message, label=label
             ).delete()
             changed = bool(removed)
-        refresh_label_counts(label)
+        if refresh:
+            refresh_label_counts(label)
     return changed

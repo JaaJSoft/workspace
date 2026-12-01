@@ -419,6 +419,39 @@ An invalid value answers 400 naming the parameter: a bad integer, UUID, date, en
 
 `core/tests/test_api_standard.py` holds the mechanical half: path and parameter names, nesting, a schema that generates without a complaint, no query parameter read by hand, no error without a body, no paginator but `ListPagination`. Endpoints older than the standard are listed in `core/tests/api_standard_gaps.py`, one entry per debt. The test fails on a gap outside that list and on an entry that is no longer a gap, so a module brought in line deletes its own and nothing is ever added to get an endpoint through.
 
+### Stream events
+
+`GET /api/v1/stream` tells every open page what changed, as server-sent events. One contract for all of them, so a page that learned one module can guess the next. A new or modified event follows it; `core/tests/test_sse_event_names.py` holds the mechanical half.
+
+**Envelope**
+
+```json
+{"type": "chat.message.updated", "subject": "8a41...", "data": {"uuid": "8a41...", "conversation": "7f3c...", "body": "..."}}
+```
+
+- The attribute names are those of CloudEvents (`type`, `subject`, `data`). `id`, `source` and `time` are not sent yet: several events are rebuilt on every poll, and an id minted there would differ from one tab to the next. They come once an event is created a single time.
+- `subject` is the resource the event speaks of, always `data.uuid`: the stream sets it. An event about no single resource (a count, who is typing) has none.
+
+**Types**
+
+- `<module>.<resource>.<verb>`, lowercase, the verb in the past: `chat.message.created`, `files.lock.released`, `imports.job.progressed`. A compound word takes an underscore (`chat.call_participant.joined`), never a dash.
+- The first segment is the module that owns the resource, not the slug of the provider that sends it: the `presence` provider sends `users.presence.changed`.
+- One type per verb, never one type with an `action` field: `chat.reaction.added` and `chat.reaction.removed`.
+- A state rather than a fact (an unread count, who is typing, who is online) is `<module>.<thing>.changed` and carries the state itself: a page replaces what it had, or merges a map keyed by identifier.
+- An event nobody listens to is fine: a provider does not know its readers.
+
+**Data**
+
+- The words of the API standard: the event's own resource is `uuid`, a relation is its bare name holding the identifier (`conversation`, `file`, `call`), a user is the `users` summary object under the name of their role (`user`, `actor`, `sender`, `pinned_by`), an instant is UTC. Never a `type` key: the envelope has it.
+- An event about something with no identifier of its own names what it belongs to: `files.lock.released` carries `file`, not `uuid`.
+- Thin by default: identifiers, and the page reads the rest through the API. A new event carries no HTML and no translated text: the stream builds its events in the instance's language, not the reader's. `ai.tool_call.started` and `chat.message.updated` still carry HTML from before the standard.
+
+**In the code**
+
+- A provider (`<module>/sse_provider.py`) lists the types it sends in `events`. `push_user_event(slug, user_id, event_type, data)` refuses any other, and a type has one provider.
+- A page listens to the window event `sse:<type>`, whose `detail` is `data`. Alpine reads the dots of an event name as modifiers, so a template writes them as dashes and adds `.dot`: `@sse:chat-message-updated.dot.window="..."`. Never a second name for the same event.
+- `sse:reconnect` is the one event `sse.js` makes itself: the stream opened again, and the page re-syncs what it may have missed.
+
 ### Models
 
 Every model must use a UUID primary key with the `uuid_v7_or_v4` helper as default. Never use Django's auto-incremented `id` or `uuid.uuid4` directly.

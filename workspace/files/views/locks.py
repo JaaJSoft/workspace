@@ -100,8 +100,8 @@ class FileLockView(NodeMixin, APIView):
             raise FileLocked(locked_payload(self._current().locked_by))
         push_file_event(
             self.node,
-            "lock_released",
-            request.user.username,
+            "files.lock.released",
+            request.user,
             exclude_user_id=request.user.pk,
         )
         return Response(status=status.HTTP_204_NO_CONTENT)

@@ -1,6 +1,6 @@
 """E2E: a processed file re-renders its own item, not the whole listing.
 
-A ``files.preview_ready`` or ``files.processing_settled`` push names one
+A ``files.preview.generated`` or ``files.processing.settled`` push names one
 file. The page asks the listing for that node alone and alpine-ajax swaps
 its row or card in place, so the other items are the same elements as
 before and what the table painted on them (selection, hidden columns) is
@@ -76,7 +76,7 @@ class ListingItemRefreshTests(PlaywrightTestCase):
     def _push(self, event_type, *nodes):
         self.page.evaluate(
             "([type, uuids]) => uuids.forEach((uuid) => window.dispatchEvent("
-            "new CustomEvent('sse:files.' + type, { detail: { file_uuid: uuid } })))",
+            "new CustomEvent('sse:' + type, { detail: { file: uuid, actor: null } })))",
             [event_type, [str(node.uuid) for node in nodes]],
         )
 
@@ -84,7 +84,7 @@ class ListingItemRefreshTests(PlaywrightTestCase):
         File.objects.filter(pk__in=[node.pk for node in nodes]).update(
             processing_status=File.ProcessingStatus.READY
         )
-        self._push("processing_settled", *nodes)
+        self._push("files.processing.settled", *nodes)
 
     def _select(self, node):
         self._item(node).locator("input[data-select-item]").click(force=True)
@@ -95,7 +95,7 @@ class ListingItemRefreshTests(PlaywrightTestCase):
         self._select(self.beta)
 
         File.objects.filter(pk=self.gamma.pk).update(has_thumbnail=True)
-        self._push("preview_ready", self.gamma)
+        self._push("files.preview.generated", self.gamma)
 
         expect(self._item(self.gamma).locator("img[src*='/thumbnail']")).to_have_count(
             1
@@ -203,7 +203,7 @@ class ListingItemRefreshTests(PlaywrightTestCase):
         )
         self._open(items=4)
 
-        self._push("processing_settled", inside)
+        self._push("files.processing.settled", inside)
         # Past the grouping delay of the pushes.
         self.page.wait_for_timeout(700)
 

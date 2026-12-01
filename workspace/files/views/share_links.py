@@ -556,5 +556,5 @@ class SharedFolderUploadView(APIView):
             FileEvent.Action.LINK_UPLOAD,
             {"link_uuid": str(link.uuid)},
         )
-        push_file_event(node, "file_created", None)
+        push_file_event(node, "files.file.created")
         return node

@@ -37,11 +37,11 @@ window.chatSseMixin = function chatSseMixin() {
     },
 
     async handleSSEMessage(detail) {
-      const isViewing = this.activeConversation && detail.conversation_id === this.activeConversation.uuid;
+      const isViewing = this.activeConversation && detail.conversation === this.activeConversation.uuid;
       // Only the bot's own message ends a generation; a human writing while
       // the bot works must not clear the announcement.
       if (this.isBotMessage(detail.message)) {
-        this.generatingConversations.delete(detail.conversation_id);
+        this.generatingConversations.delete(detail.conversation);
       }
 
       // Where this message belongs. A thread reply skips the main flow unless
@@ -89,28 +89,28 @@ window.chatSseMixin = function chatSseMixin() {
             if (wasAtBottom) this.scrollToBottom();
           }
           if (this._pageIsWatched()) {
-            await this.markAsRead(detail.conversation_id);
+            await this.markAsRead(detail.conversation);
           } else {
-            this.unreadWhileAway = detail.conversation_id;
-            const conv = this.conversations.find(c => c.uuid === detail.conversation_id);
+            this.unreadWhileAway = detail.conversation;
+            const conv = this.conversations.find(c => c.uuid === detail.conversation);
             if (conv) conv.unread_count = (conv.unread_count || 0) + 1;
           }
         }
       }
 
-      await this._listConversation(detail.conversation_id);
+      await this._listConversation(detail.conversation);
       // Only bump unread if the user is NOT currently viewing this conversation
       if (!isViewing) {
-        this._bumpConversationUnread(detail.conversation_id);
+        this._bumpConversationUnread(detail.conversation);
       }
-      this.refreshConversationItems([detail.conversation_id]);
+      this.refreshConversationItems([detail.conversation]);
     },
 
     handleSSEMessageEdited(detail) {
-      if (this.activeConversation && detail.conversation_id === this.activeConversation.uuid) {
+      if (this.activeConversation && detail.conversation === this.activeConversation.uuid) {
         // Every copy: the message can be rendered in the main flow and in the
         // thread panel at the same time.
-        this._messageEls(detail.message_id).forEach((el) => {
+        this._messageEls(detail.uuid).forEach((el) => {
           const bodyEl = el.querySelector('.msg-body');
           if (bodyEl) bodyEl.innerHTML = detail.body_html;
           if (!el.querySelector('.edited-indicator')) {
@@ -135,7 +135,7 @@ window.chatSseMixin = function chatSseMixin() {
     },
 
     _isOpenConversation(detail) {
-      return !!this.activeConversation && detail.conversation_id === this.activeConversation.uuid;
+      return !!this.activeConversation && detail.conversation === this.activeConversation.uuid;
     },
 
     // One SSE poll can carry a burst of reactions, pins, deletions and reads:
@@ -202,10 +202,11 @@ window.chatSseMixin = function chatSseMixin() {
     // was answered before this read, so the receipts are judged once it has
     // landed, and the refresh they call for is a request of its own.
     async handleSSERead(detail) {
-      if (!this._isOpenConversation(detail)) return;
+      const isOpen = () => this.activeConversation?.uuid === detail.uuid;
+      if (!isOpen()) return;
       if (this._messagesRefreshing) {
         await this._messagesIdle();
-        if (!this._isOpenConversation(detail)) return;
+        if (!isOpen()) return;
       }
       if (!document.querySelector('[data-read-pending]')) return;
       this._scheduleSseRefresh();
@@ -216,16 +217,16 @@ window.chatSseMixin = function chatSseMixin() {
     // and re-render the sidebar row in place (no bump to the top - the
     // conversation didn't receive a new message).
     handleSSEConversationUpdated(detail) {
-      const conv = this.conversations.find(c => c.uuid === detail.conversation_id);
+      const conv = this.conversations.find(c => c.uuid === detail.uuid);
       if (conv) conv.title = detail.title;
-      if (this.activeConversation && this.activeConversation.uuid === detail.conversation_id) {
+      if (this.activeConversation && this.activeConversation.uuid === detail.uuid) {
         this.activeConversation.title = detail.title;
       }
-      if (this.titleRegeneratingUuid === detail.conversation_id) {
+      if (this.titleRegeneratingUuid === detail.uuid) {
         clearTimeout(this._titleRegenTimer);
         this.titleRegeneratingUuid = null;
       }
-      this.refreshConversationItems([detail.conversation_id], { bump: false });
+      this.refreshConversationItems([detail.uuid], { bump: false });
     },
 
     // Snapshot of the conversations with a generation under way, sent every
@@ -239,7 +240,7 @@ window.chatSseMixin = function chatSseMixin() {
     // dropped is lowered here when its conversation left the snapshot - the
     // reply itself lands through the reconnect catch-up refresh.
     handleSSEBotGenerating(detail) {
-      this.generatingConversations = new Set(detail?.conversation_ids || []);
+      this.generatingConversations = new Set(detail?.conversations || []);
       if (!this.activeConversation) return;
       if (this.generatingConversations.has(this.activeConversation.uuid)) {
         this.botTyping = true;
@@ -264,26 +265,30 @@ window.chatSseMixin = function chatSseMixin() {
     // failsafe timer hides everything again if the generation is cancelled
     // server-side and no completion message ever lands.
     //
-    // Two kinds arrive: a call starting, carrying its server-rendered
-    // summary line (same partial as the final timeline row), and a call
-    // ending, carrying its id alone. A round runs independent tools
-    // together, so the one that ends is not necessarily the last one shown.
-    handleSSEBotStep(detail) {
-      if (!this.activeConversation || detail.conversation_id !== this.activeConversation.uuid) return;
+    // Two events arrive per call: its start, carrying its server-rendered
+    // summary line (same partial as the final timeline row), and its end,
+    // carrying its id alone. A round runs independent tools together, so
+    // the one that ends is not necessarily the last one shown.
+    handleSSEToolCallStarted(detail) {
+      if (!this._isOpenConversation(detail)) return;
       this.botTyping = true;
-      if (detail.done) {
-        // Its opening step may have fallen out of the capped mailbox, or
-        // been queued before this connection opened: there is then no row
-        // to end, and nothing to do.
-        const step = this.botSteps.find(s => s.id === detail.call_id);
-        if (step) step.running = false;
-      } else if (!this.botSteps.some(s => s.id === detail.call_id)) {
-        // A step can arrive twice: a tab joining a stream already open is
-        // handed the queued steps, and gets the stream's copy of one queued
-        // at that moment.
-        this.botSteps.push({ id: detail.call_id, html: detail.html, running: true });
+      // A step can arrive twice: a tab joining a stream already open is
+      // handed the queued steps, and gets the stream's copy of one queued
+      // at that moment.
+      if (!this.botSteps.some(s => s.id === detail.uuid)) {
+        this.botSteps.push({ id: detail.uuid, html: detail.html, running: true });
         if (this.botSteps.length > 30) this.botSteps.shift();
       }
+      this._armBotStepFailsafe();
+    },
+
+    handleSSEToolCallFinished(detail) {
+      if (!this._isOpenConversation(detail)) return;
+      this.botTyping = true;
+      // Its start may have fallen out of the capped mailbox, or been queued
+      // before this connection opened: there is then no row to end.
+      const step = this.botSteps.find(s => s.id === detail.uuid);
+      if (step) step.running = false;
       this._armBotStepFailsafe();
     },
 

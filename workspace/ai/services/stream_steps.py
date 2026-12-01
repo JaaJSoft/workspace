@@ -7,10 +7,9 @@ active member of the conversation, then wakes their SSE stream via
 same call ending: a round runs independent tools together, so which ones
 are still in flight cannot be read off the order the steps arrived in.
 
-Mirrors the call-signaling mailbox pattern: nothing here is durable - a
-lost step only means the progress label lags until the next one (or the
-final message) arrives, so failures must never abort the generation they
-report on.
+Nothing here is durable - a lost step only means the progress label lags
+until the next one (or the final message) arrives, so failures must never
+abort the generation they report on.
 """
 
 import json
@@ -35,6 +34,10 @@ _enqueue_lock = threading.Lock()
 # queries per dirty poll) for every tool execution would be wasteful.
 PROVIDER_SLUG = "ai_stream"
 
+# ``uuid`` is the id the model gave the call, the one thing naming it.
+TOOL_CALL_STARTED = "ai.tool_call.started"
+TOOL_CALL_FINISHED = "ai.tool_call.finished"
+
 # Detail strings come from LLM-generated tool arguments; keep them short.
 MAX_DETAIL_LEN = 200
 
@@ -57,22 +60,22 @@ def step_recipients(conversation_id, bot_user):
     )
 
 
-def _enqueue(user_id, step):
+def _enqueue(user_id, event_type, data):
     from django.core.cache import cache
 
     key = _events_key(user_id)
     with _enqueue_lock:
         queue = cache.get(key) or []
-        queue.append({"id": str(uuid_v7_or_v4()), "data": step})
+        queue.append({"id": str(uuid_v7_or_v4()), "type": event_type, "data": data})
         if len(queue) > MAX_QUEUE:
             queue = queue[-MAX_QUEUE:]
         cache.set(key, queue, STEP_EVENT_TTL)
 
 
-def _push(recipient_ids, step):
-    """Queue *step* for every recipient, then wake their streams."""
+def _push(recipient_ids, event_type, data):
+    """Queue a step for every recipient, then wake their streams."""
     for user_id in recipient_ids:
-        _enqueue(user_id, step)
+        _enqueue(user_id, event_type, data)
     for user_id in recipient_ids:
         notify_sse(PROVIDER_SLUG, user_id)
 
@@ -160,9 +163,10 @@ def notify_tool_step(recipient_ids, conversation_id, tool_call):
         )
         _push(
             recipient_ids,
+            TOOL_CALL_STARTED,
             {
-                "conversation_id": str(conversation_id),
-                "call_id": tool_call.tool_call_id,
+                "uuid": tool_call.tool_call_id,
+                "conversation": str(conversation_id),
                 "html": html,
             },
         )
@@ -187,10 +191,10 @@ def notify_tool_step_done(recipient_ids, conversation_id, tool_call):
     try:
         _push(
             recipient_ids,
+            TOOL_CALL_FINISHED,
             {
-                "conversation_id": str(conversation_id),
-                "call_id": tool_call.tool_call_id,
-                "done": True,
+                "uuid": tool_call.tool_call_id,
+                "conversation": str(conversation_id),
             },
         )
     except Exception:

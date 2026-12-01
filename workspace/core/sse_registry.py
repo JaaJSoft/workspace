@@ -1,5 +1,6 @@
 import logging
 import threading
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -25,6 +26,10 @@ class SSEProvider(ABC):
     for every page the user has open, never for the one that caused it.
     """
 
+    # Types of the events the provider sends, ``<module>.<resource>.<verb>``.
+    # A page listens to ``sse:<type>``, and may only listen to these.
+    events: frozenset[str] = frozenset()
+
     def __init__(self, user, last_event_id: str | None):
         self.user = user
         self.last_event_id = last_event_id
@@ -37,7 +42,7 @@ class SSEProvider(ABC):
         (``stream_snapshot``), from a provider discarded right after: describe
         the current state, and consume nothing.
 
-        Returns list of (event_name, data_dict, event_id_or_None).
+        Returns list of (event_type, data_dict, event_id_or_None).
         """
 
     @abstractmethod
@@ -46,7 +51,7 @@ class SSEProvider(ABC):
 
         cache_value is non-None after a dirty notification (``notify_sse`` with
         ``dirty=True``), None on a timer tick or a clean wake-up.
-        Returns list of (event_name, data_dict, event_id_or_None).
+        Returns list of (event_type, data_dict, event_id_or_None).
         """
 
     def resume_point(self) -> str | None:
@@ -73,6 +78,9 @@ class SSERegistry:
                     f"SSE provider with slug '{provider_info.slug}' is already registered"
                 )
             self._providers[provider_info.slug] = provider_info
+
+    def get(self, slug: str) -> SSEProviderInfo | None:
+        return self._providers.get(slug)
 
     def get_all(self) -> dict[str, SSEProviderInfo]:
         return dict(self._providers)
@@ -150,6 +158,10 @@ _MAILBOX_TTL = 300
 _MAILBOX_SEQ_TTL = _MAILBOX_TTL * 12
 # Ceiling on how far back a resuming stream replays, so one read stays bounded.
 _MAILBOX_MAX_REPLAY = 500
+# How long a push is given to write its entry once it has taken its number.
+# Read against the clock of the process that pushed: a skew between hosts
+# lengthens or shortens it by as much.
+_MAILBOX_WRITE_GRACE = 2
 
 
 def _entry_key(slug, user_id, seq):
@@ -175,21 +187,38 @@ def mailbox_head(slug, user_id):
     return cache.get(_MAILBOX_SEQ_KEY.format(slug=slug, user_id=user_id)) or 0
 
 
-def push_user_event(slug, user_id, payload, *, supersedes=None):
-    """Queue *payload* for *user_id* on provider *slug* and wake the stream.
+def _refuse_undeclared(slug, event_type):
+    """Pages listen to the types a provider declares: an event of any other
+    type would reach nobody, silently.
 
-    ``supersedes=(field, value)`` drops earlier queued payloads carrying the
-    same value - for progress-style events where only the newest matters. The
-    collapse happens when a stream reads, so it costs the push nothing and
-    applies to every reader independently.
+    A slug nobody registered has no provider to hold it to its types.
     """
+    info = sse_registry.get(slug)
+    if info is not None and event_type not in info.provider_cls.events:
+        raise ValueError(
+            f"SSE provider '{slug}' declares no event of type {event_type!r}"
+        )
+
+
+def push_user_event(slug, user_id, event_type, data, *, supersedes=None, dirty=True):
+    """Queue an event for *user_id* on provider *slug* and wake the stream.
+
+    ``supersedes=(field, value)`` drops earlier queued events whose data
+    carries the same value - for progress-style events where only the newest
+    matters. The collapse happens when a stream reads, so it costs the push
+    nothing and applies to every reader independently.
+
+    ``dirty`` as in ``notify_sse``: False when the event is all there is to
+    tell, and nothing changed in the database.
+    """
+    _refuse_undeclared(slug, event_type)
     seq = _next_seq(slug, user_id)
-    entry = {"seq": seq, "payload": payload}
+    entry = {"seq": seq, "at": time.time(), "type": event_type, "data": data}
     if supersedes is not None:
         field, value = supersedes
         entry["supersedes"] = [field, value]
     cache.set(_entry_key(slug, user_id, seq), entry, _MAILBOX_TTL)
-    notify_sse(slug, user_id)
+    notify_sse(slug, user_id, dirty=dirty)
 
 
 def _collapse_superseded(entries):
@@ -199,15 +228,15 @@ def _collapse_superseded(entries):
         supersedes = entry.get("supersedes")
         if supersedes:
             field, value = supersedes
-            kept = [e for e in kept if e["payload"].get(field) != value]
+            kept = [e for e in kept if e["data"].get(field) != value]
         kept.append(entry)
-    return [(entry["seq"], entry["payload"]) for entry in kept]
+    return [(entry["seq"], entry["type"], entry["data"]) for entry in kept]
 
 
 def read_user_events(slug, user_id, cursor):
     """Return ``(entries, new_cursor)`` for what was queued after *cursor*.
 
-    ``entries`` is a list of ``(seq, payload)`` in queue order. The read leaves
+    ``entries`` is a list of ``(seq, event_type, data)`` in queue order. The read leaves
     the mailbox untouched: the caller advances its own cursor and every other
     stream of the same user still sees the same entries.
     """
@@ -222,19 +251,25 @@ def read_user_events(slug, user_id, cursor):
     keys = [_entry_key(slug, user_id, seq) for seq in range(low + 1, head + 1)]
     found = cache.get_many(keys)
     entries = sorted(
-        (e for e in found.values() if isinstance(e, dict) and "payload" in e),
+        (e for e in found.values() if isinstance(e, dict) and "data" in e),
         key=lambda e: e["seq"],
     )
-    # A push takes the sequence number first and writes the entry second, so
-    # the newest numbers can be reserved while their entries are still in
-    # flight. Stopping below the highest one that is missing leaves them for
-    # the next read instead of stepping over them; `low` floors the walk so an
-    # entry that genuinely expired cannot stall the cursor for good.
-    found_seqs = {entry["seq"] for entry in entries}
-    new_cursor = head
-    while new_cursor > low and new_cursor not in found_seqs:
-        new_cursor -= 1
-    return _collapse_superseded(entries), new_cursor
+    # A push takes its sequence number first and writes its entry second, so a
+    # number can be taken while its entry is still in flight, below entries
+    # that are already there as well as above them. The cursor stops under
+    # such a number and leaves it, with what follows, for the next read. A
+    # number whose entry expired, or whose push died, has nothing coming: it
+    # is stepped over once an entry queued after it has been there longer
+    # than a push takes to write, and `low` floors the walk.
+    now = time.time()
+    new_cursor = low
+    for entry in entries:
+        numbers_missing_below = entry["seq"] > new_cursor + 1
+        if numbers_missing_below and now - entry.get("at", 0) < _MAILBOX_WRITE_GRACE:
+            break
+        new_cursor = entry["seq"]
+    readable = [entry for entry in entries if entry["seq"] <= new_cursor]
+    return _collapse_superseded(readable), new_cursor
 
 
 class MailboxSSEProvider(SSEProvider):
@@ -269,4 +304,4 @@ class MailboxSSEProvider(SSEProvider):
 
     def _read(self):
         entries, self._cursor = read_user_events(self.slug, self.user.id, self._cursor)
-        return [(payload["type"], payload, str(seq)) for seq, payload in entries]
+        return [(event_type, data, str(seq)) for seq, event_type, data in entries]

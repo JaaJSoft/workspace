@@ -6,7 +6,9 @@ from xml.etree import ElementTree as ET
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import connection
 from django.test import Client, TestCase
+from django.test.utils import CaptureQueriesContext
 from knox.models import AuthToken
 
 from workspace.calendar.models import Calendar, CalendarSubscription, Event
@@ -589,3 +591,83 @@ class ProppatchTests(CalDavTestCase):
         )
         shared.refresh_from_db()
         self.assertEqual(shared.name, "Bob's")
+
+
+def _daily(uid, overrides):
+    """A daily series *uid* with its first *overrides* occurrences moved."""
+    series = [
+        f"UID:{uid}",
+        "DTSTAMP:20261001T080000Z",
+        "DTSTART:20261005T090000Z",
+        "DTEND:20261005T100000Z",
+        "SUMMARY:Daily",
+        "RRULE:FREQ=DAILY;COUNT=30",
+    ]
+    moved = [
+        [
+            f"UID:{uid}",
+            "DTSTAMP:20261001T080000Z",
+            f"RECURRENCE-ID:202610{day:02d}T090000Z",
+            f"DTSTART:202610{day:02d}T110000Z",
+            f"DTEND:202610{day:02d}T120000Z",
+            "SUMMARY:Moved",
+        ]
+        for day in range(6, 6 + overrides)
+    ]
+    return _ics(series, *moved)
+
+
+class QueryCountTests(CalDavTestCase):
+    def test_multiget_costs_the_same_whatever_it_names(self):
+        names = []
+        for index in range(6):
+            self.put(f"object-{index}.ics", _daily(f"uid-{index}", 2))
+            native = Event.objects.create(
+                calendar=self.calendar,
+                owner=self.user,
+                title=f"Native {index}",
+                start=datetime(2026, 11, 2 + index, 9, tzinfo=UTC),
+            )
+            names += [f"object-{index}.ics", f"{native.uuid}.ics"]
+        missing = f"{self.calendar_path}missing.ics"
+
+        def queries(count):
+            hrefs = [f"{self.calendar_path}{name}" for name in names[: 2 * count]]
+            body = (
+                '<c:calendar-multiget xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
+                "<d:prop><d:getetag/><c:calendar-data/></d:prop>"
+                f"{''.join(f'<d:href>{href}</d:href>' for href in [*hrefs, missing])}"
+                "</c:calendar-multiget>"
+            )
+            with CaptureQueriesContext(connection) as captured:
+                response = self.dav(
+                    "REPORT", self.calendar_path, body.encode(), Depth="1"
+                )
+            entries = self.responses(response)
+            self.assertEqual(set(entries), {*hrefs, missing})
+            self.assertEqual(
+                entries[missing].findtext(f"{D}status"), "HTTP/1.1 404 Not Found"
+            )
+            for href in hrefs:
+                self.assertIn(
+                    "BEGIN:VEVENT", entries[href].findtext(f".//{C}calendar-data")
+                )
+            return len(captured)
+
+        queries(1)
+        self.assertEqual(queries(6), queries(3))
+
+    def test_a_put_dropping_overrides_costs_the_same_whatever_their_number(self):
+        def queries(count):
+            name = f"series-{count}.ics"
+            self.put(name, _daily(f"series-{count}", count))
+            master = Event.objects.get(calendar=self.calendar, dav_name=name)
+            self.assertEqual(master.exceptions.count(), count)
+            with CaptureQueriesContext(connection) as captured:
+                response = self.put(name, _daily(f"series-{count}", 0))
+            self.assertEqual(response.status_code, 204, response.content)
+            self.assertFalse(master.exceptions.exists())
+            return len(captured)
+
+        queries(1)
+        self.assertEqual(queries(6), queries(3))

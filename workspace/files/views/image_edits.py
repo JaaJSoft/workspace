@@ -61,7 +61,7 @@ class _ImageEditView(NodeMixin, APIView):
             raise FileContentStale() from None
         # The redraw may already be done: it runs in-process where Celery is
         # eager, and a worker can be quick. Otherwise the client waits for
-        # the processing_settled event.
+        # the files.processing.settled event.
         drawn = (
             File.objects.filter(pk=file_obj.pk)
             .values_list("has_thumbnail", flat=True)

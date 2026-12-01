@@ -465,7 +465,7 @@ class GroupShareFanOutTests(GroupShareFixtures, TestCase):
         self._share_with_team()
         member_stream = FilesSSEProvider(self.member, None)
         outsider_stream = FilesSSEProvider(self.outsider, None)
-        push_file_event(self.file, "file.updated", "owner")
+        push_file_event(self.file, "files.file.updated", self.owner)
         self.assertEqual(len(member_stream.poll("dirty")), 1)
         self.assertEqual(outsider_stream.poll("dirty"), [])
 

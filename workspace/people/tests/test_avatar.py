@@ -1,4 +1,5 @@
 from io import BytesIO
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.storage import default_storage
@@ -6,12 +7,14 @@ from django.test import TestCase
 from PIL import Image
 
 from workspace.people.services.avatar import (
+    avatar_bytes,
     avatar_etag,
     avatar_path,
     delete_avatar,
     save_avatar,
 )
 from workspace.people.services.persons import create_person, delete_person
+from workspace.people.services.vcard_export import export_vcards
 
 User = get_user_model()
 
@@ -63,3 +66,26 @@ class AvatarServiceTests(TestCase):
         path = avatar_path(self.person)
         delete_person(self.person)
         self.assertFalse(default_storage.exists(path))
+
+
+class AvatarExportTests(TestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username="alice", password="x")
+
+    def test_each_avatar_costs_one_storage_call(self):
+        persons = [
+            create_person(owner=self.alice, display_name=f"P{i}") for i in range(3)
+        ]
+        for person in persons:
+            save_avatar(person, png_file(), 0, 0, 64, 64)
+        with patch(
+            "workspace.people.services.avatar.default_storage", wraps=default_storage
+        ) as storage:
+            text = export_vcards(persons)
+        self.assertEqual(text.count("PHOTO:data:image/webp;base64,"), 3)
+        self.assertEqual(len(storage.method_calls), 3)
+
+    def test_a_missing_avatar_blob_exports_without_a_photo(self):
+        person = create_person(owner=self.alice, display_name="Ghost", has_avatar=True)
+        self.assertIsNone(avatar_bytes(person))
+        self.assertNotIn("PHOTO", export_vcards([person]))

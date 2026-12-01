@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
-from django.utils.translation import gettext_lazy
+from django.utils import timezone
+from django.utils.translation import gettext, gettext_lazy
 from drf_spectacular.utils import (
     PolymorphicProxySerializer,
     extend_schema,
@@ -17,6 +18,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from workspace.common.exceptions import Unavailable
+from workspace.common.views import taken_value_refused
 
 from .filters import MemoryFilter, TaskFilter
 from .models import AITask, UserMemory
@@ -152,7 +154,15 @@ class MemoryDetailView(MemoryRowsMixin, RetrieveUpdateDestroyAPIView):
 
     def perform_update(self, serializer):
         memory = serializer.instance
-        changed = serializer.validated_data
+        changed = {**serializer.validated_data, "updated_at": timezone.now()}
+        # A conditional update: the assistant may have saved this key, or
+        # forgotten this memory, since the request read it.
+        with taken_value_refused(
+            "key", gettext("Another memory of this assistant already has this key.")
+        ):
+            written = UserMemory.objects.filter(pk=memory.pk).update(**changed)
+        if not written:
+            # Forgotten meanwhile: the 404 a request sent now gets.
+            self.get_object()
         for name, value in changed.items():
             setattr(memory, name, value)
-        memory.save(update_fields=[*changed, "updated_at"])

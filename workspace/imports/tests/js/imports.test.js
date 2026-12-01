@@ -86,9 +86,9 @@ test('refreshJob inserts an unknown job and updates a known one in place', async
   };
   const { component } = app(fetchStub);
   component.jobs = [{ uuid: 'a', status: 'running' }, { uuid: 'b', status: 'running' }];
-  await component.onJobEvent({ job: 'b' });
+  await component.onJobEvent({ uuid: 'b' });
   assert.deepStrictEqual(component.jobs.map((j) => `${j.uuid}:${j.status}`), ['a:running', 'b:completed']);
-  await component.onJobEvent({ job: 'c' });
+  await component.onJobEvent({ uuid: 'c' });
   assert.deepStrictEqual(component.jobs.map((j) => j.uuid), ['c', 'a', 'b']);
   assert.deepStrictEqual(calls, ['/api/v1/imports/jobs/b', '/api/v1/imports/jobs/c']);
 });
@@ -160,7 +160,7 @@ test('a retry response does not duplicate a card an SSE refetch already inserted
   ctx.AppAlert = { success() {}, error() {} };
   component.jobs = [{ uuid: 'old', status: 'failed' }];
   // The SSE event beat the retry response: the new job is already listed.
-  await component.onJobEvent({ job: 'new' });
+  await component.onJobEvent({ uuid: 'new' });
   await component.retryJob({ uuid: 'old' });
   assert.deepStrictEqual(component.jobs.map((j) => j.uuid), ['new', 'old']);
   assert.equal(component.jobs[0].status, 'completed');

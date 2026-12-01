@@ -17,8 +17,8 @@ from django.utils import timezone
 
 from ...models import MailMessage, MailRule, MailRuleLog
 from ..imap_connection import shared_connections
-from .actions import apply_action
-from .conditions import evaluate_node
+from .actions import ActionBatch, apply_action
+from .conditions import OwnerZones, evaluate_node
 from .schema import (
     DeleteAction,
     SchemaError,
@@ -57,9 +57,9 @@ def _parse_rule(rule) -> tuple:
     return node, actions
 
 
-def _matches(rule, node, message) -> bool:
+def _matches(rule, node, message, zones) -> bool:
     try:
-        return evaluate_node(node, message)
+        return evaluate_node(node, message, zones)
     except Exception:
         logger.exception(
             "eval failed for rule %s on message %s", rule.uuid, message.uuid
@@ -67,7 +67,7 @@ def _matches(rule, node, message) -> bool:
         return False
 
 
-def _apply(actions, message) -> tuple[list, bool]:
+def _apply(actions, message, batch=None) -> tuple[list, bool]:
     """Apply pre-parsed ``actions`` to ``message``.
 
     Returns ``(audit_list, short_circuit)``; ``short_circuit=True`` when an
@@ -78,7 +78,7 @@ def _apply(actions, message) -> tuple[list, bool]:
     audit = []
     short_circuit = False
     for action in actions:
-        result = apply_action(action, message)
+        result = apply_action(action, message, batch)
         audit.append(result)
         if isinstance(action, DeleteAction) and result.get("ok"):
             short_circuit = True
@@ -110,11 +110,12 @@ def run_rules_for_messages(account, message_uuids: Iterable[str]) -> dict:
     log_rows: list[MailRuleLog] = []
     match_counts: dict = {}
     now = timezone.now()
+    zones = OwnerZones()
     with shared_connections():
         for message in messages:
             matched_rules: list[MailRule] = []
             for rule, node, actions in parsed_rules:
-                if node is None or not _matches(rule, node, message):
+                if node is None or not _matches(rule, node, message, zones):
                     continue
                 if actions is None:
                     # Conditions matched but actions could not be parsed -
@@ -206,16 +207,18 @@ def apply_rule_to_folder(rule, folder, *, dry_run: bool, limit: int = 500) -> di
     imap_failed = 0
     matched_pks: list = []
     log_rows: list[MailRuleLog] = []
+    zones = OwnerZones()
+    batch = ActionBatch()
     with shared_connections():
         for message in messages:
-            if node is None or not _matches(rule, node, message):
+            if node is None or not _matches(rule, node, message, zones):
                 continue
             matched += 1
             if dry_run:
                 continue
             if actions is None:
                 continue
-            audit, _short_circuit = _apply(actions, message)
+            audit, _short_circuit = _apply(actions, message, batch)
             applied += 1
             imap_failed += _count_imap_failures(audit)
             matched_pks.append(message.pk)
@@ -227,6 +230,11 @@ def apply_rule_to_folder(rule, folder, *, dry_run: bool, limit: int = 500) -> di
                     actions_applied=audit,
                 )
             )
+    try:
+        batch.finish()
+    except Exception:
+        # Derived counters heal on the next refresh; the audit must still land.
+        logger.exception("failed to settle rule %s", rule.uuid)
 
     if log_rows:
         try:

@@ -710,7 +710,8 @@ class CalendarWriteToolsTests(TestCase):
         event.source_message = message
         event.save(update_fields=["external_organizer", "source_message"])
 
-        self._respond(event_id=event.uuid, response="accepted", confirm=True)
+        with self.captureOnCommitCallbacks(execute=True):
+            self._respond(event_id=event.uuid, response="accepted", confirm=True)
 
         mock_delay.assert_called_once_with(str(event.uuid), self.user.id, "accepted")
 

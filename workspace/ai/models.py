@@ -154,16 +154,27 @@ class BotProfile(models.Model):
 
     def is_accessible_by(self, user) -> bool:
         """Check if a user can access this bot."""
-        if self.is_public or user.is_superuser:
-            return True
-        if self.created_by_id == user.id:
-            return True
-        # Single round-trip combining the two M2M checks.
-        return (
-            BotProfile.objects.filter(pk=self.pk)
-            .filter(Q(allowed_users=user) | Q(allowed_groups__user=user))
-            .exists()
-        )
+        return self.pk in BotProfile.accessible_among(user, [self])
+
+    @classmethod
+    def accessible_among(cls, user, profiles):
+        """The pks of *profiles* that *user* can access, in one query at most."""
+        accessible = {
+            profile.pk
+            for profile in profiles
+            if profile.is_public
+            or user.is_superuser
+            or profile.created_by_id == user.id
+        }
+        granted = [profile.pk for profile in profiles if profile.pk not in accessible]
+        if granted:
+            # Single round-trip combining the two M2M checks.
+            accessible.update(
+                cls.objects.filter(pk__in=granted)
+                .filter(Q(allowed_users=user) | Q(allowed_groups__user=user))
+                .values_list("pk", flat=True)
+            )
+        return accessible
 
     @classmethod
     def accessible_by(cls, user):

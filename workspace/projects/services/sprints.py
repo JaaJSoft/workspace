@@ -4,9 +4,9 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from ..models import Sprint, Task, TaskEvent, TaskStatus
-from .events import record_task_event
+from .events import task_event
 from .members import ProjectRuleError
-from .tasks import move_tasks
+from .tasks import move_tasks, with_old_statuses
 
 
 class SprintStateError(ProjectRuleError):
@@ -133,29 +133,35 @@ def complete_sprint(sprint, *, move_to=None, actor=None):
                 )["last"]
                 next_position = 0 if last is None else last + 1
                 for i, task in enumerate(to_backlog):
-                    moved.append((task, task.status))
+                    moved.append((task, task.status_id))
                     task.status = backlog_status
                     task.position = next_position + i
                 fields += ["status", "position"]
             Task.objects.bulk_update(unfinished, fields)
-            for task, old_status in moved:
-                record_task_event(
-                    task,
-                    type=TaskEvent.Type.MOVED,
-                    actor=actor,
-                    from_status=old_status,
-                    to_status=backlog_status,
-                )
-            for task in unfinished:
-                record_task_event(
-                    task,
-                    type=TaskEvent.Type.SPRINT,
-                    actor=actor,
-                    from_value=current.name,
-                    to_value=move_to.name if move_to is not None else "",
-                    from_ref=current.pk,
-                    to_ref=move_to.pk if move_to is not None else None,
-                )
+            TaskEvent.objects.bulk_create(
+                [
+                    task_event(
+                        task,
+                        type=TaskEvent.Type.MOVED,
+                        actor=actor,
+                        from_status=old_status,
+                        to_status=backlog_status,
+                    )
+                    for task, old_status in with_old_statuses(project, moved)
+                ]
+                + [
+                    task_event(
+                        task,
+                        type=TaskEvent.Type.SPRINT,
+                        actor=actor,
+                        from_value=current.name,
+                        to_value=move_to.name if move_to is not None else "",
+                        from_ref=current.pk,
+                        to_ref=move_to.pk if move_to is not None else None,
+                    )
+                    for task in unfinished
+                ]
+            )
         current.state = Sprint.State.CLOSED
         current.closed_at = timezone.now()
         if current.end_date is None:
@@ -218,8 +224,8 @@ def assign_tasks_to_sprint(project, sprint, task_uuids, *, actor=None):
             Task.objects.bulk_update(
                 [task for task, _ in changed], ["sprint", "updated_at"]
             )
-        for task, old_sprint in changed:
-            record_task_event(
+        TaskEvent.objects.bulk_create(
+            task_event(
                 task,
                 type=TaskEvent.Type.SPRINT,
                 actor=actor,
@@ -228,6 +234,8 @@ def assign_tasks_to_sprint(project, sprint, task_uuids, *, actor=None):
                 from_ref=old_sprint.pk if old_sprint is not None else None,
                 to_ref=sprint.pk if sprint is not None else None,
             )
+            for task, old_sprint in changed
+        )
         if board_status is not None:
             # Every listed task is on the running sprint by now (changed or
             # already there); pull the ones still in a backlog column onto

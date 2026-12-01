@@ -57,9 +57,9 @@ class BotStepRowTests(PlaywrightTestCase):
         envelopes, self._cursor = read_steps(self.user.id, self._cursor)
         for envelope in envelopes:
             self.page.evaluate(
-                "data => window.dispatchEvent("
-                "new CustomEvent('ai-stream-bot_step', { detail: data }))",
-                envelope["data"],
+                "([type, data]) => window.dispatchEvent("
+                "new CustomEvent('sse:' + type, { detail: data }))",
+                [envelope["type"], envelope["data"]],
             )
 
     def _open_conversation(self):

@@ -51,9 +51,15 @@
       saving = true;
       window.saveUserSetting('core', 'timezone', detected).then(function() {
         window.location.reload();
-      }).catch(function() {
-        saving = false;
-        text.textContent = gettext('Could not save your timezone. Try again?');
+      }).catch(function(err) {
+        const failed = gettext('Could not save your timezone. Try again?');
+        // A zone the server's database lacks is refused, and says so; a
+        // request that got no answer has no response to read.
+        const said = err.response ? window.apiErrorFrom(err.response, failed) : Promise.resolve(failed);
+        return said.then(function(message) {
+          saving = false;
+          text.textContent = message;
+        });
       });
     });
     const ignore = document.createElement('button');

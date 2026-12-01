@@ -45,7 +45,12 @@ function boot({ stored = 'UTC', detected = 'Europe/Paris', dismissed = null,
   const state = { fetches: [], warnings: [], stored: dismissed, reloaded: false };
   let resolveFetch;
 
-  const ctx = loadScripts(['workspace/core/static/core/js/user_settings.js', 'workspace/core/static/core/js/timezone_suggest.js'], {
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/core/static/core/js/user_settings.js',
+    'workspace/core/static/core/js/timezone_suggest.js',
+  ], {
     ...(gettext ? { gettext } : {}),
     getCSRFToken: () => 'token',
     fetch: (url, options) => {
@@ -80,6 +85,8 @@ function boot({ stored = 'UTC', detected = 'Europe/Paris', dismissed = null,
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
+// What a server error answers: its HTML page, which says nothing to read.
+const SERVER_ERROR = { ok: false, status: 500, json: async () => { throw new SyntaxError('Unexpected token <'); } };
 
 test('a first sign-in stores the zone the browser reports', async () => {
   const { state } = boot({ stored: '' });
@@ -91,7 +98,7 @@ test('a first sign-in stores the zone the browser reports', async () => {
 test('a first sign-in the server refuses says so', async () => {
   // No recovery path is needed - the setting is still unset, so the next page
   // load tries again - but a silent failure is undiagnosable.
-  const { state } = boot({ stored: '', reply: { ok: false, status: 500 } });
+  const { state } = boot({ stored: '', reply: SERVER_ERROR });
   await tick();
   assert.equal(state.warnings.length, 1);
   assert.match(state.warnings[0], /Timezone save failed/);
@@ -135,19 +142,41 @@ test('Ignore does nothing while a save is in flight', async () => {
   assert.equal(banner.classes.has('hidden'), false);
 
   // And once that save fails, the prompt is still there to be answered.
-  settle({ ok: false, status: 500 });
+  settle(SERVER_ERROR);
   await tick();
   assert.equal(banner.classes.has('hidden'), false);
   assert.equal(state.stored, null);
 });
 
 test('a failed update leaves the banner up and the message visible', async () => {
-  const { banner, state } = boot({ reply: { ok: false, status: 500 } });
+  const { banner, state } = boot({ reply: SERVER_ERROR });
   state.ready();
   banner.find('Update').click();
   await tick();
   assert.equal(banner.classes.has('hidden'), false);
   assert.equal(state.reloaded, false);
+  assert.ok(banner.find('Could not save your timezone. Try again?'));
+});
+
+test('a zone the server refuses is said in its words', async () => {
+  // The browser's zone database can name a zone the server's lacks.
+  const refusal = { timezone: ['"Europe/Atlantis" is not a valid choice.'] };
+  const { banner, state } = boot({
+    detected: 'Europe/Atlantis',
+    reply: { ok: false, status: 400, json: async () => refusal },
+  });
+  state.ready();
+  banner.find('Update').click();
+  await tick();
+  assert.equal(state.reloaded, false);
+  assert.ok(banner.find('"Europe/Atlantis" is not a valid choice.'));
+});
+
+test('an update that got no answer says it could not save', async () => {
+  const { banner, state } = boot({ reply: () => Promise.reject(new TypeError('Failed to fetch')) });
+  state.ready();
+  banner.find('Update').click();
+  await tick();
   assert.ok(banner.find('Could not save your timezone. Try again?'));
 });
 

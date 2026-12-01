@@ -474,6 +474,26 @@ class AIStreamSSEProviderTests(TestCase):
         self.assertEqual([e[1]["html"] for e in events_a], ["<b>1</b>"])
         self.assertEqual([e[1]["html"] for e in events_b], ["<b>1</b>"])
 
+    def test_a_step_queued_in_another_shape_is_dropped(self):
+        """During a deploy the previous version still queues its own shape:
+        the stream must not fail on it, nor lose the steps around it."""
+        provider = AIStreamSSEProvider(self.user, None)
+        cache.set(
+            stream_steps._events_key(self.user.id),
+            [{"id": "old", "data": {"conversation_id": "conv-1", "call_id": "c0"}}],
+            stream_steps.STEP_EVENT_TTL,
+        )
+        stream_steps._enqueue(
+            self.user.id, TOOL_CALL_STARTED, {"uuid": "c1", "conversation": "conv-1"}
+        )
+
+        events = provider.poll(None)
+
+        self.assertEqual(
+            events,
+            [(TOOL_CALL_STARTED, {"uuid": "c1", "conversation": "conv-1"}, None)],
+        )
+
     def test_poll_streams_steps_without_event_ids(self):
         provider = AIStreamSSEProvider(self.user, None)
         stream_steps._enqueue(

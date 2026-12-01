@@ -14,6 +14,19 @@ GENERATION_CHANGED = "ai.generation.changed"
 GENERATING_HEARTBEAT_SECONDS = 60
 
 
+def _step_events(envelopes):
+    """Queued steps as stream events.
+
+    One queued by another version of the app, in its own shape, is dropped:
+    both run side by side during a deploy.
+    """
+    return [
+        (envelope["type"], envelope["data"], None)
+        for envelope in envelopes
+        if "type" in envelope
+    ]
+
+
 class AIStreamSSEProvider(SSEProvider):
     """Streams ephemeral bot progress steps.
 
@@ -84,9 +97,9 @@ class AIStreamSSEProvider(SSEProvider):
         if running:
             envelopes, self._cursor = read_steps(self.user.id, None)
             events.extend(
-                (envelope["type"], envelope["data"], None)
-                for envelope in envelopes
-                if envelope["data"].get("conversation") in running
+                event
+                for event in _step_events(envelopes)
+                if event[1].get("conversation") in running
             )
         return events
 
@@ -120,9 +133,7 @@ class AIStreamSSEProvider(SSEProvider):
 
         events = self._generating_heartbeat()
         envelopes, self._cursor = read_steps(self.user.id, self._cursor)
-        events.extend(
-            (envelope["type"], envelope["data"], None) for envelope in envelopes
-        )
+        events.extend(_step_events(envelopes))
         return events
 
 

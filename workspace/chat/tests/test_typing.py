@@ -114,6 +114,19 @@ class TypingServiceTests(SimpleTestCase):
 
         self.assertEqual(result, {})
 
+    def test_an_entry_in_another_shape_is_dropped(self):
+        """During a deploy the previous version still writes its own shape:
+        the poll of every member must not fail on it."""
+        cid = uuid4()
+        set_typing(cid, ALICE)
+        entries = cache.get(_cache_key(cid))
+        entries["2"] = {"display_name": "Bob", "ts": entries["1"]["ts"]}
+        cache.set(_cache_key(cid), entries, TYPING_TTL)
+
+        typing = get_typing_users([cid])
+
+        self.assertEqual([user["id"] for user in typing[str(cid)]], [1])
+
     def test_excludes_given_user(self):
         with mock.patch.object(typing_service, "time", _fake_time(1000.0)):
             set_typing(self.conv1, ALICE)

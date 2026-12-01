@@ -42,7 +42,10 @@ def get_typing_users(conversation_ids, exclude_user_id=None):
                 continue
             if now - info["ts"] > TYPING_STALE:
                 continue
-            users.append(info["user"])
+            # Dropped when another version of the app wrote it in its own
+            # shape: both run side by side during a deploy.
+            if "user" in info:
+                users.append(info["user"])
         if users:
             result[str(cid)] = users
 

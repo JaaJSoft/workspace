@@ -35,6 +35,17 @@ class FilesSseMailboxTests(TestCase):
         self.assertEqual(event_id, "1")
         self.assertEqual(provider.poll("dirty"), [])
 
+    def test_an_event_about_what_belongs_to_a_file_names_the_file(self):
+        """A lock has no identifier of its own: the event carries ``file``,
+        where one about the file itself carries ``uuid``."""
+        provider = FilesSSEProvider(self.owner, None)
+        push_file_event(self.file, "files.lock.released", self.owner)
+
+        ((_name, data, _id),) = provider.poll("dirty")
+
+        self.assertEqual(data["file"], str(self.file.uuid))
+        self.assertNotIn("uuid", data)
+
     def test_every_open_stream_of_the_owner_receives_the_event(self):
         """Two tabs used to race for it; the first drain emptied the mailbox."""
         first_tab = FilesSSEProvider(self.owner, None)

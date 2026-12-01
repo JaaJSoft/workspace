@@ -170,3 +170,11 @@ msgstr "Impossible d’évaluer la robustesse sur cet appareil"
 #: static/ui/js/tag_chip.js
 msgid "None"
 msgstr "Aucune"
+
+#: static/ui/js/api_errors.js
+#, python-format
+msgid "%(count)s item no longer exists or is out of your reach."
+msgid_plural "%(count)s items no longer exist or are out of your reach."
+msgstr[0] "%(count)s élément n'existe plus ou ne vous est plus accessible."
+msgstr[1] "%(count)s d'éléments n'existent plus ou ne vous sont plus accessibles."
+msgstr[2] "%(count)s éléments n'existent plus ou ne vous sont plus accessibles."

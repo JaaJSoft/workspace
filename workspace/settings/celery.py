@@ -152,6 +152,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "ai.purge_ai_tasks",
         "schedule": crontab(hour=3, minute=30),  # Every day at 3:30 AM
     },
+    # Tasks a killed worker left RUNNING, failed so the purge above takes them.
+    "close-stale-ai-tasks": {
+        "task": "ai.close_stale_tasks",
+        "schedule": crontab(minute=25),  # Every hour at :25
+    },
     "purge-import-jobs": {
         "task": "imports.purge_old_jobs",
         "schedule": crontab(hour=3, minute=45),  # Every day at 3:45 AM

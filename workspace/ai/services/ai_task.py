@@ -16,7 +16,9 @@ through post_bot_message.
 
 import logging
 from contextlib import contextmanager
+from datetime import timedelta
 
+from django.conf import settings
 from django.utils import timezone, translation
 
 from workspace.ai.models import AITask
@@ -147,6 +149,33 @@ def ai_task_lifecycle(task_id, *, log_label):
         outcome = {field: getattr(ai_task, field) for field in OUTCOME_FIELDS}
         if close_task(ai_task, status, **outcome):
             notify_sse("ai", ai_task.owner_id)
+
+
+def stale_running_cutoff():
+    """Tasks RUNNING since before this instant have lost their worker.
+
+    No run outlives ``CELERY_TASK_TIME_LIMIT``; counted from ``created_at``,
+    the margin also covers the time the job waited in the queue.
+    """
+    return timezone.now() - 4 * timedelta(seconds=settings.CELERY_TASK_TIME_LIMIT)
+
+
+def close_stale_tasks():
+    """Fail the RUNNING tasks whose worker died (OOM, kill -9) without closing
+    them. Returns how many were closed."""
+    from workspace.core.sse_registry import notify_sse
+
+    stale = AITask.objects.filter(
+        status=AITask.Status.RUNNING, created_at__lt=stale_running_cutoff()
+    ).only("pk", "owner_id", "status")
+    closed = 0
+    for ai_task in stale:
+        if close_task(
+            ai_task, AITask.Status.FAILED, error="Stopped: the worker never finished."
+        ):
+            notify_sse("ai", ai_task.owner_id)
+            closed += 1
+    return closed
 
 
 def record_prompt_run(ai_task, result):

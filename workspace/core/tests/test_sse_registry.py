@@ -291,6 +291,45 @@ class UserEventMailboxTests(TestCase):
         self.assertEqual(events, [("b", {})])
         self.assertEqual(cursor, 2)
 
+    def test_a_signal_read_past_its_lifetime_is_left_out(self):
+        """Someone typing, replayed to a phone that slept through it: the
+        cursor goes past it, and what follows is still told."""
+        from workspace.core.sse_registry import push_user_event
+
+        push_user_event("x", 7, _event("typing"), lifetime=10)
+        push_user_event("x", 7, _event("message"))
+        self.assertEqual(self._read("x", 7)[0], [("typing", {}), ("message", {})])
+
+        later = time.time() + 11
+        with patch.object(sse_registry.time, "time", return_value=later):
+            events, cursor = self._read("x", 7)
+
+        self.assertEqual(events, [("message", {})])
+        self.assertEqual(cursor, 2)
+
+    def test_one_push_reaches_several_users(self):
+        from workspace.core.sse_registry import push_event
+
+        with patch.object(sse_registry, "notify_sse") as notify:
+            push_event("x", {7, 8}, _event("a", {"n": 1}), dirty=False)
+
+        for user_id in (7, 8):
+            self.assertEqual(self._read("x", user_id), ([("a", {"n": 1})], 1))
+        self.assertEqual(self._read("x", 9), ([], 0))
+        self.assertCountEqual(
+            [call.args + (call.kwargs["dirty"],) for call in notify.call_args_list],
+            [("x", 7, False), ("x", 8, False)],
+        )
+
+    def test_a_counter_that_expired_starts_again(self):
+        from workspace.core.sse_registry import _MAILBOX_SEQ_KEY, _next_seq
+
+        self.assertEqual(_next_seq("x", 7), 1)
+        self.assertEqual(_next_seq("x", 7), 2)
+        cache.delete(_MAILBOX_SEQ_KEY.format(slug="x", user_id=7))
+
+        self.assertEqual(_next_seq("x", 7), 1)
+
     def test_replay_is_bounded_by_the_window(self):
         from workspace.core import sse_registry as registry
 

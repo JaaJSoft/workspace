@@ -85,6 +85,20 @@ test('a completion whose opening step is unknown is ignored', () => {
   );
 });
 
+test('a tool that returns after its reply was cancelled raises nothing', () => {
+  // The cancel says the reply is over while the tool still runs; its end
+  // comes after, and nothing would lower the indicator a second time.
+  const { app } = buildApp();
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Read A</span>' });
+  app.handleSSEGenerationFinished({ conversation: 'conv-1' });
+  assert.equal(app.botTyping, false);
+
+  app.handleSSEToolCallFinished({ uuid: 'c1', conversation: 'conv-1' });
+
+  assert.equal(app.botTyping, false);
+});
+
 test('a step delivered twice is shown once', () => {
   // A tab that joins a stream already open is given the queued steps by the
   // server, and a step queued at that very moment reaches it through the

@@ -258,10 +258,37 @@ document.addEventListener('alpine:init', function () {
   });
 
   // A new notification, or what the stream missed while it was closed
-  // (mobile resume, bfcache, 600 s cut): an open list is read again.
+  // (mobile resume, bfcache, 600 s cut): an open list is read again. The
+  // first one reads it at once; a burst (a mail sync creating fifty) then
+  // shares one request a second, and the last of them is always followed by
+  // one.
+  const NOTIFICATIONS_REFRESH_MS = 1000;
+  // A reading of the list is waiting for its turn or in flight.
+  let notificationsRefreshBusy = false;
+  let notificationsRefreshOwed = false;
+  let notificationsRefreshedAt = 0;
+  async function readLoadedNotifications() {
+    notificationsRefreshOwed = false;
+    notificationsRefreshedAt = Date.now();
+    try {
+      await Alpine.store('notifications').refresh();
+    } catch (e) {
+      // The next notification reads the list again.
+    }
+    notificationsRefreshBusy = false;
+    // One arrived while the list was being read: it may not be in it.
+    if (notificationsRefreshOwed) refreshLoadedNotifications();
+  }
   function refreshLoadedNotifications() {
-    const store = Alpine.store('notifications');
-    if (store.loaded) store.refresh();
+    if (!Alpine.store('notifications').loaded) return;
+    if (notificationsRefreshBusy) {
+      notificationsRefreshOwed = true;
+      return;
+    }
+    notificationsRefreshBusy = true;
+    const wait = notificationsRefreshedAt + NOTIFICATIONS_REFRESH_MS - Date.now();
+    if (wait > 0) setTimeout(readLoadedNotifications, wait);
+    else readLoadedNotifications();
   }
   window.addEventListener('sse:notifications.notification.created', refreshLoadedNotifications);
   window.addEventListener('sse:reconnect', refreshLoadedNotifications);

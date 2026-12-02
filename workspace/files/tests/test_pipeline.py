@@ -313,7 +313,7 @@ class SettledAnnouncementTests(AnnouncementTestCase):
 
         emit.assert_not_called()
 
-    @patch.object(events, "push_user_event", side_effect=ConnectionError("cache down"))
+    @patch.object(events, "push_event", side_effect=ConnectionError("cache down"))
     def test_a_failed_announcement_does_not_unsettle_the_file(self, push):
         self._processor("any")
         f = self._upload()
@@ -394,7 +394,7 @@ class StepAnnouncementTests(AnnouncementTestCase):
             ["files.processing.settled"],
         )
 
-    @patch.object(events, "push_user_event", side_effect=ConnectionError("cache down"))
+    @patch.object(events, "push_event", side_effect=ConnectionError("cache down"))
     def test_a_failed_announcement_does_not_stop_the_pipeline(self, push):
         self._announcing("thumbs", order=10)
         self._processor("slow")

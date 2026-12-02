@@ -128,10 +128,10 @@ class PostMessageTests(MessagePostingMixin, TestCase):
         self.assertEqual(self._notified(), {self.alice.id, self.bob.id})
         self.assertEqual(mock_push.call_count, 2)
 
-    def test_opting_out_creates_the_row_and_nothing_else(self, mock_push):
+    def test_opting_out_shows_the_message_and_nothing_else(self, mock_push):
         before = self._updated_at()
 
-        with self.captureOnCommitCallbacks(execute=True) as callbacks:
+        with self.captureOnCommitCallbacks(execute=True):
             message = post_message(
                 self.conv,
                 self.author,
@@ -141,12 +141,16 @@ class PostMessageTests(MessagePostingMixin, TestCase):
             )
 
         self.assertEqual(message.kind, Message.Kind.SYSTEM)
-        self.assertEqual(callbacks, [])
         for user in (self.author, self.alice, self.bob, self.bot):
             self.assertEqual(self._unread(user), 0)
         self.assertEqual(self._updated_at(), before)
-        for user in (self.author, self.alice, self.bob, self.bot):
-            self.assertEqual(told(user.pk), [])
+        # The pages open on the conversation still have to show it.
+        for user in (self.author, self.alice, self.bob):
+            self.assertEqual(
+                [(name, data["uuid"]) for name, data in told(user.pk)],
+                [("chat.message.created", str(message.uuid))],
+            )
+        self.assertEqual(told(self.bot.pk), [])
         self.assertEqual(self._notified(), set())
         mock_push.assert_not_called()
 
@@ -232,7 +236,7 @@ class FanOutIsolationTests(MessagePostingMixin, APITestCase):
                 return self.client.post(self.url, {"body": "hello"}, format="json")
 
     @patch(
-        "workspace.core.events.push_user_event",
+        "workspace.core.events.push_event",
         side_effect=RuntimeError("redis down"),
     )
     def test_a_failing_sse_fan_out_still_notifies(self, mock_push_event, _push):
@@ -449,5 +453,15 @@ class CallSystemMessageTests(MessagePostingMixin, TestCase):
             self.assertEqual(events, ["chat.call.started"], user.username)
         # A bot reads no stream.
         self.assertEqual(call_events(self.bot.id), [])
-        # The system message itself is told to nobody: the call event shows it.
-        self.assertEqual(self._created(self.alice), [])
+
+    def test_shows_its_message_to_every_human_member(self, _push):
+        """The call event raises the banner; the message is what the flow and
+        the conversation list show."""
+        session = self._start()
+
+        for user in (self.author, self.alice, self.bob):
+            self.assertEqual(
+                [message["uuid"] for message in self._created(user)],
+                [str(session.system_message_id)],
+                user.username,
+            )

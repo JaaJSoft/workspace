@@ -1,3 +1,4 @@
+import logging
 import time
 
 from workspace.core.events import envelope
@@ -5,6 +6,8 @@ from workspace.core.sse_registry import MailboxSSEProvider
 
 from .events import UnreadChanged
 from .services.conversations import get_unread_counts
+
+logger = logging.getLogger(__name__)
 
 SLUG = "chat"
 
@@ -24,9 +27,10 @@ class ChatSSEProvider(MailboxSSEProvider):
         self._unread_owed = False
 
     def _unread(self):
+        counts = get_unread_counts(self.user)
         self._last_unread = time.monotonic()
         self._unread_owed = False
-        return (envelope(UnreadChanged, get_unread_counts(self.user)), None)
+        return (envelope(UnreadChanged, counts), None)
 
     def get_initial_events(self):
         # A failure is the caller's to log: it also has to say that its answer
@@ -42,5 +46,11 @@ class ChatSSEProvider(MailboxSSEProvider):
             self._unread_owed
             and time.monotonic() - self._last_unread >= _UNREAD_INTERVAL
         ):
-            events.append(self._unread())
+            # The cursor has moved past the events above: a recount that
+            # fails must not take them down with it. It stays owed.
+            try:
+                events.append(self._unread())
+            except Exception:
+                logger.exception("Could not recount the unread messages")
+                self._last_unread = time.monotonic()
         return events

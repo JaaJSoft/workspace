@@ -45,7 +45,7 @@ from rest_framework import serializers
 from workspace.common.uuids import uuid_v7_or_v4
 from workspace.users.serializers import UserSummarySerializer
 
-from .sse_registry import push_user_event
+from .sse_registry import push_event
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +66,10 @@ class Event(serializers.Serializer):
     # A signal nobody keeps (typing, WebRTC): it wakes the stream without
     # marking it dirty, and no server subscriber or webhook ever gets it.
     ephemeral = False
+    # Seconds the event stays worth telling: a stream that resumes later (a
+    # phone waking up) is not told someone was typing. None for as long as
+    # the stream keeps events.
+    lifetime: int | None = None
     # The actor is told like everyone else, so their other pages follow. True
     # where the echo would undo what their page just did.
     skip_actor = False
@@ -211,11 +215,11 @@ def _deliver(event_cls, instance, actor, to, context):
     supersedes = None
     if event_cls.supersedes:
         supersedes = (event_cls.supersedes, event["data"][event_cls.supersedes])
-    for user_id in recipients:
-        push_user_event(
-            event_cls.stream_slug(),
-            user_id,
-            event,
-            supersedes=supersedes,
-            dirty=not event_cls.ephemeral,
-        )
+    push_event(
+        event_cls.stream_slug(),
+        recipients,
+        event,
+        supersedes=supersedes,
+        dirty=not event_cls.ephemeral,
+        lifetime=event_cls.lifetime,
+    )

@@ -337,3 +337,25 @@ class UnreadCountsTests(StreamTestCase):
         self.clock += 1
         self.assertEqual(self._totals(provider.poll(None)), [2])
         self.assertEqual(self._totals(provider.poll(None)), [])
+
+    def test_a_recount_that_fails_keeps_the_events_read_with_it(self):
+        """The cursor has moved past them: lost here, they are lost for the
+        connection. The counts follow once the database answers again."""
+        provider = ChatSSEProvider(self.user, None)
+        provider.get_initial_events()
+        self._post()
+        self.clock += sse_provider._UNREAD_INTERVAL
+
+        with (
+            patch.object(
+                sse_provider, "get_unread_counts", side_effect=RuntimeError("down")
+            ),
+            self.assertLogs(sse_provider.logger, level="ERROR"),
+        ):
+            events = provider.poll("dirty")
+
+        self.assertEqual(
+            [name for name, _data in sent(events)], ["chat.message.created"]
+        )
+        self.clock += sse_provider._UNREAD_INTERVAL
+        self.assertEqual(self._totals(provider.poll(None)), [1])

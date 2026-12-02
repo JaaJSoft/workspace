@@ -76,11 +76,11 @@ def post_message(
     caller afterwards, inside the same transaction: the fan-out only runs at
     commit, so nothing observes the message before they exist.
 
-    ``deliver=False`` is for a message that carries its own live channel and
-    owes the conversation nothing else - today only the call system message,
-    announced by the call's SSE event with no unread bump and no notification.
-    Every other message is delivered; the flag is not a shortcut for a caller
-    that would rather wire the side effects itself.
+    ``deliver=False`` is for a message that shows in the conversation and
+    owes it nothing else - today only the call system message: announced like
+    any other, with no unread bump and no notification. Every other message
+    is delivered; the flag is not a shortcut for a caller that would rather
+    wire the side effects itself.
     """
     with transaction.atomic():
         message = Message.objects.create(
@@ -89,6 +89,7 @@ def post_message(
             body=body,
             **fields,
         )
+        emit(MessageCreated, message, actor=author)
         if deliver:
             _deliver_message(
                 conversation,
@@ -106,17 +107,17 @@ def _deliver_message(
     mentioned_user_ids=None,
     mention_everyone=False,
 ):
-    """Apply every side effect of *message* landing in *conversation*.
+    """Apply what *message* landing in *conversation* owes its members.
 
     Runs inside the transaction that created the message. The counters then
-    land with the row, and the fan-out is deferred to commit so no client is
-    ever told about a message it cannot read yet.
+    land with the row, and the notifications are deferred to commit so no
+    client is ever told about a message it cannot read yet.
 
-    Both callbacks are robust, and both halves need it: a non-robust callback
-    that raises propagates out of Django's commit loop, which drops every
-    callback still queued behind it - robust ones included. The transaction is
-    already committed at that point, so the message would exist while one of
-    its two fan-outs never ran.
+    The callback is robust, like the announcement queued before it, and both
+    need it: a non-robust callback that raises propagates out of Django's
+    commit loop, which drops every callback still queued behind it - robust
+    ones included. The transaction is already committed at that point, so the
+    message would exist while one of its two fan-outs never ran.
     """
     author = message.author
 
@@ -138,7 +139,6 @@ def _deliver_message(
             unread_count=F("unread_count") + 1,
         )
 
-    emit(MessageCreated, message, actor=author)
     transaction.on_commit(
         lambda: notify_new_message(
             conversation,

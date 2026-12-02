@@ -7,6 +7,10 @@ from workspace.core.events import ActorField, Event, user_summary
 
 from .services.conversations import member_user_ids
 
+# How long a WebRTC signal is worth handing over: past it, the negotiation it
+# belongs to has been given up or started again.
+_SIGNAL_LIFETIME = 30
+
 
 class _AboutAMessage(Event):
     """Told to the people of the message's conversation."""
@@ -139,6 +143,8 @@ class TypingStarted(Event):
     type = "chat.typing.started"
     ephemeral = True
     skip_actor = True
+    # A page shows a typist for 5 seconds; a stream without Redis reads every 5.
+    lifetime = 10
 
     conversation = serializers.UUIDField(source="pk")
     user = ActorField()
@@ -224,6 +230,7 @@ class CallSignalSent(Event):
 
     type = "chat.call_signal.sent"
     ephemeral = True
+    lifetime = _SIGNAL_LIFETIME
 
     call = serializers.UUIDField()
     sender = ActorField()
@@ -235,6 +242,7 @@ class CallDiagnosticSignalSent(Event):
 
     type = "chat.call_diagnostic_signal.sent"
     ephemeral = True
+    lifetime = _SIGNAL_LIFETIME
 
     lane = serializers.CharField()
     signal = serializers.JSONField()

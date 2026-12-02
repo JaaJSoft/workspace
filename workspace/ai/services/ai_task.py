@@ -179,7 +179,9 @@ def close_stale_tasks():
         .filter(
             Q(started_at__lt=cutoff) | Q(started_at__isnull=True, created_at__lt=cutoff)
         )
-        .only("pk", "owner_id", "status")
+        # What closing a task and announcing it read, and nothing heavier.
+        .select_related("owner")
+        .defer("raw_messages")
     )
     closed = 0
     for ai_task in stale:

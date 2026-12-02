@@ -105,11 +105,6 @@ def instance_statuses() -> dict[int, str]:
         return _instance_cache["value"]
 
 
-def forget_instance_statuses() -> None:
-    """Have the next reader of this process re-read the presence table."""
-    _instance_cache["ts"] = 0
-
-
 def statuses_of(user_ids) -> dict[int, str]:
     """Status of each of *user_ids*, ``"offline"`` included."""
     statuses = instance_statuses()
@@ -138,6 +133,20 @@ def keep_watching(user_id: int) -> None:
 def watched_user_ids(user_id: int) -> set[int]:
     """Ids *user_id*'s streams follow, the viewer included."""
     return {*(cache.get(_watch_key(user_id)) or ()), user_id}
+
+
+def watchers_of(user_ids) -> set[int]:
+    """The people around whose streams follow one of *user_ids*.
+
+    One read of the watch lists of everyone present: a bot has no stream, and
+    someone offline will be answered from the table when they come back.
+    """
+    wanted = set(user_ids)
+    present = [uid for uid, status in instance_statuses().items() if status != "bot"]
+    lists = cache.get_many([_watch_key(uid) for uid in present])
+    return {
+        uid for uid in present if wanted.intersection(lists.get(_watch_key(uid), ()))
+    }
 
 
 def as_payload(statuses: dict[int, str]) -> dict[str, str]:

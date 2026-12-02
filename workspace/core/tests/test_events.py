@@ -1,5 +1,6 @@
 """``emit()``: what an event carries, who is told, and when."""
 
+import time
 from datetime import datetime
 from unittest.mock import patch
 
@@ -45,6 +46,7 @@ class NoteSavedQuietly(NoteSaved):
 class CursorMoved(NoteSaved):
     type = "notes.cursor.moved"
     ephemeral = True
+    lifetime = 10
 
 
 class NoteProgressed(Event):
@@ -196,7 +198,7 @@ class EmitTests(TestCase):
 
     def test_a_failed_announcement_leaves_the_write_alone(self):
         with (
-            patch.object(events, "push_user_event", side_effect=RuntimeError("down")),
+            patch.object(events, "push_event", side_effect=RuntimeError("down")),
             # The test runner logs what the database wrapper would.
             self.assertLogs("django.test", level="ERROR"),
             self.captureOnCommitCallbacks(execute=True),
@@ -211,6 +213,16 @@ class EmitTests(TestCase):
         self.assertEqual(
             [call.kwargs["dirty"] for call in notify.call_args_list], [True, False]
         )
+
+    def test_a_type_says_how_long_it_is_worth_telling(self):
+        self._emit(NoteSaved, self.note, to=self.bob)
+        self._emit(CursorMoved, self.note, to=self.bob)
+
+        later = time.time() + 11
+        with patch("workspace.core.sse_registry.time.time", return_value=later):
+            told = [event["type"] for event in queued(self.bob)]
+
+        self.assertEqual(told, [NoteSaved.type])
 
     def test_the_latest_news_of_a_thing_replaces_the_earlier_ones(self):
         for progress in (0.1, 0.5):

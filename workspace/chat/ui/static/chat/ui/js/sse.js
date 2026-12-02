@@ -345,15 +345,16 @@ window.chatSseMixin = function chatSseMixin() {
       this._armBotStepFailsafe();
     },
 
+    // It ends its row, and raises nothing: a tool still running when the
+    // reply is cancelled returns after the reply was said over, and nothing
+    // would lower the indicator again.
     handleSSEToolCallFinished(detail) {
       this._generationHeardAt[detail.conversation] = Date.now();
       if (!this._isOpenConversation(detail)) return;
-      this.botTyping = true;
       // Its start may have fallen out of the capped mailbox, or been queued
       // before this connection opened: there is then no row to end.
       const step = this.botSteps.find(s => s.id === detail.uuid);
       if (step) step.running = false;
-      this._armBotStepFailsafe();
     },
 
     // Someone is typing. Nobody says when they stop: they read as typing

@@ -185,8 +185,7 @@ def _start_or_join_once(user, conversation_id):
         session = CallSession.objects.create(
             conversation_id=conversation_id, started_by=user
         )
-        # The chat.call.started broadcast below is the message's live delivery;
-        # a call moves no unread counter and rings no bell.
+        # A call moves no unread counter and rings no bell.
         msg = post_message(
             Conversation.objects.get(pk=conversation_id),
             user,

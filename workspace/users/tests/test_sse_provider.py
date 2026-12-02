@@ -2,7 +2,7 @@
 
 What a presence stream carries (the viewer's watched users only) and how much
 it sends once connected (nothing until a status it follows changes, or until
-someone present chooses one).
+someone it follows chooses one).
 """
 
 from unittest import mock
@@ -13,6 +13,7 @@ from rest_framework.test import APITestCase
 
 from workspace.core.events import emit
 from workspace.core.sse_registry import read_user_events
+from workspace.users import sse_provider
 from workspace.users.events import PresenceChanged
 from workspace.users.serializers import UserSummarySerializer
 from workspace.users.services import presence_stream
@@ -189,23 +190,79 @@ class PresenceSSEProviderTests(PresenceStreamResetMixin, TestCase):
         self._elapse(provider)
         self.assertEqual(provider.poll(cache_value=None), [])
 
-    def test_a_relayed_status_has_the_statuses_read_again(self):
-        """What this process last read is older than what was just chosen:
-        answering from it would send the old status back."""
-        self.instance = {self.user.id: "online"}
+    def _clock(self):
+        """A clock the test moves, in place of the provider's."""
+        clock = [1000.0]
+        patcher = mock.patch.object(
+            sse_provider.time, "monotonic", side_effect=lambda: clock[0]
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return clock
+
+    def test_a_chosen_status_holds_over_a_reading_older_than_it(self):
+        """What this process last read is a few seconds old: answering from
+        it would send the previous status back."""
+        clock = self._clock()
+        presence_stream.watch(self.user.id, [101])
+        self.instance = {101: "online", self.user.id: "online"}
         provider, _ = self._connect()
-        self._choose(self.user.id, "busy")
+        clock[0] += POLL_INTERVAL - 1
+        self._choose(101, "busy")
+        provider.poll(cache_value=None)
 
-        with mock.patch.object(presence_stream, "forget_instance_statuses") as forget:
-            provider.poll(cache_value=None)
-            forget.assert_called_once_with()
-            provider.poll(cache_value=None)
-            forget.assert_called_once_with()
+        # The table as this process read it before the choice.
+        clock[0] += 2
+        with mock.patch.object(
+            presence_stream, "statuses_of", wraps=presence_stream.statuses_of
+        ) as read:
+            self.assertEqual(provider.poll(cache_value=None), [])
+        read.assert_called_once()
 
-    def test_a_chosen_status_is_told_to_everyone_present_and_to_its_user(self):
-        present = User.objects.create_user(username="present", password="pass")
-        absent = User.objects.create_user(username="absent", password="pass")
-        self.instance = {present.id: "online"}
+    def test_a_chosen_status_gives_way_once_the_table_was_read_since(self):
+        clock = self._clock()
+        presence_stream.watch(self.user.id, [101])
+        self.instance = {101: "online", self.user.id: "online"}
+        provider, _ = self._connect()
+        self._choose(101, "busy")
+        provider.poll(cache_value=None)
+
+        self.instance = {101: "away", self.user.id: "online"}
+        clock[0] += POLL_INTERVAL + 1
+        self.assertEqual(
+            _sent(provider.poll(cache_value=None)),
+            [(PRESENCE_CHANGED, {"101": "away"}, None)],
+        )
+
+    def test_a_stream_opened_again_answers_with_the_statuses_of_now(self):
+        """A status chosen while it was closed is in what it reads: replayed
+        on top, it would bring back one the clock has changed since."""
+        presence_stream.watch(self.user.id, [101])
+        self.instance = {101: "online", self.user.id: "online"}
+        provider, _ = self._connect()
+        resume_point = provider.resume_point()
+        self._choose(101, "online")
+        self.instance = {101: "away", self.user.id: "online"}
+
+        reopened = PresenceSSEProvider(user=self.user, last_event_id=resume_point)
+
+        self.assertEqual(
+            _sent(reopened.get_initial_events()),
+            [(PRESENCE_CHANGED, {"101": "away", str(self.user.id): "online"}, None)],
+        )
+        self.assertEqual(reopened.poll(cache_value=None), [])
+
+    def test_a_chosen_status_is_told_to_who_has_its_user_on_screen(self):
+        """And to its user, whose other pages follow. Not to everyone around:
+        one click would cost a write per person online."""
+        watching = User.objects.create_user(username="watching", password="pass")
+        elsewhere = User.objects.create_user(username="elsewhere", password="pass")
+        gone = User.objects.create_user(username="gone", password="pass")
+        bot = User.objects.create_user(username="bot", password="pass")
+        for watcher in (watching, gone, bot):
+            presence_stream.watch(watcher.id, [self.user.id])
+        presence_stream.watch(elsewhere.id, [watching.id])
+        self.instance = {watching.id: "online", elsewhere.id: "busy", bot.id: "bot"}
 
         self._choose(self.user.id, "offline")
 
@@ -214,9 +271,10 @@ class PresenceSSEProviderTests(PresenceStreamResetMixin, TestCase):
             return [(event["type"], event["data"]) for _seq, event in entries]
 
         news = [(PRESENCE_CHANGED, {str(self.user.id): "offline"})]
-        self.assertEqual(told(present), news)
+        self.assertEqual(told(watching), news)
         self.assertEqual(told(self.user), news)
-        self.assertEqual(told(absent), [])
+        for user in (elsewhere, gone, bot):
+            self.assertEqual(told(user), [], user.username)
 
 
 class ChosenStatusApiTests(PresenceStreamResetMixin, APITestCase):
@@ -238,6 +296,7 @@ class ChosenStatusApiTests(PresenceStreamResetMixin, APITestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+        presence_stream.watch(self.present.id, [self.user.id])
         self.client.force_authenticate(self.user)
 
     def _told(self, user):

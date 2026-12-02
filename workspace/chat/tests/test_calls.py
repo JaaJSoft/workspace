@@ -116,6 +116,27 @@ class LifecycleTests(TestCase):
         for user in (self.a, self.b):
             self.assertEqual(call_events(user.id), [started])
 
+    def test_start_shows_its_message_in_the_conversation(self):
+        """Told like any message, so the pages open on the conversation show
+        it, and unread for nobody."""
+        session, _, _ = self._committed(
+            calls.start_or_join_call, self.a, self.conv.uuid
+        )
+
+        for user in (self.a, self.b):
+            shown = [
+                data["uuid"]
+                for name, data in told(user.id)
+                if name == "chat.message.created"
+            ]
+            self.assertEqual(shown, [str(session.system_message_id)])
+        self.assertEqual(
+            ConversationMember.objects.get(
+                conversation=self.conv, user=self.b
+            ).unread_count,
+            0,
+        )
+
     def test_join_broadcasts_participant_joined_to_members(self):
         session, _, _ = self._committed(
             calls.start_or_join_call, self.a, self.conv.uuid

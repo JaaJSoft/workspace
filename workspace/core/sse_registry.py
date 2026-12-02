@@ -168,11 +168,11 @@ def _entry_key(slug, user_id, seq):
 def _next_seq(slug, user_id):
     """Hand out the next sequence number for a mailbox, atomically."""
     key = _MAILBOX_SEQ_KEY.format(slug=slug, user_id=user_id)
-    cache.add(key, 0, _MAILBOX_SEQ_TTL)
     try:
         seq = cache.incr(key)
     except ValueError:
-        # The counter expired between the add and the incr.
+        # No counter yet, or it expired. Whoever loses the add counts on the
+        # winner's.
         cache.add(key, 0, _MAILBOX_SEQ_TTL)
         seq = cache.incr(key)
     cache.touch(key, _MAILBOX_SEQ_TTL)
@@ -194,14 +194,16 @@ def _refuse_undeclared(slug, event_type):
 
     if sse_registry.get(slug) is None:
         return
-    if event_type not in event_registry.types_of(slug):
+    declared = event_registry.get(event_type)
+    if declared is None or declared.stream_slug() != slug:
         raise ValueError(
             f"No event of type {event_type!r} is declared for the '{slug}' stream"
         )
 
 
-def push_user_event(slug, user_id, event, *, supersedes=None, dirty=True):
-    """Queue *event* for *user_id* on provider *slug* and wake the stream.
+def push_event(slug, user_ids, event, *, supersedes=None, dirty=True, lifetime=None):
+    """Queue *event* for each of *user_ids* on provider *slug* and wake their
+    streams.
 
     The storage under ``core.events.emit``, which is what application code
     calls: *event* is an envelope it built.
@@ -213,15 +215,31 @@ def push_user_event(slug, user_id, event, *, supersedes=None, dirty=True):
 
     ``dirty`` as in ``notify_sse``: False when the event is all there is to
     tell, and nothing changed in the database.
+
+    ``lifetime`` is how many seconds the event stays worth telling: a stream
+    that reads it later is not told. None for as long as the mailbox keeps it.
     """
     _refuse_undeclared(slug, event["type"])
-    seq = _next_seq(slug, user_id)
-    entry = {"seq": seq, "at": time.time(), "event": event}
+    entry = {"at": time.time(), "event": event}
     if supersedes is not None:
         field, value = supersedes
         entry["supersedes"] = [field, value]
-    cache.set(_entry_key(slug, user_id, seq), entry, _MAILBOX_TTL)
-    notify_sse(slug, user_id, dirty=dirty)
+    if lifetime is not None:
+        entry["lifetime"] = lifetime
+    user_ids = list(user_ids)
+    entries = {}
+    for user_id in user_ids:
+        seq = _next_seq(slug, user_id)
+        entries[_entry_key(slug, user_id, seq)] = {"seq": seq, **entry}
+    # One write for every recipient, where the cache can batch them.
+    cache.set_many(entries, _MAILBOX_TTL)
+    for user_id in user_ids:
+        notify_sse(slug, user_id, dirty=dirty)
+
+
+def push_user_event(slug, user_id, event, **options):
+    """:func:`push_event` for one user."""
+    push_event(slug, [user_id], event, **options)
 
 
 def _collapse_superseded(entries):
@@ -234,6 +252,12 @@ def _collapse_superseded(entries):
             kept = [e for e in kept if e["event"]["data"].get(field) != value]
         kept.append(entry)
     return [(entry["seq"], entry["event"]) for entry in kept]
+
+
+def _outlived(entry, now):
+    """Whether *entry* was queued longer ago than its event is worth telling."""
+    lifetime = entry.get("lifetime")
+    return lifetime is not None and now - entry.get("at", now) > lifetime
 
 
 def read_user_events(slug, user_id, cursor):
@@ -273,8 +297,12 @@ def read_user_events(slug, user_id, cursor):
         new_cursor = entry["seq"]
     # An entry without an event was queued by another version of the app,
     # while two of them run: its number is taken, and it says nothing here.
+    # Neither does a signal read long after it was true (someone typing,
+    # replayed to a phone that slept through it).
     readable = [
-        entry for entry in entries if entry["seq"] <= new_cursor and "event" in entry
+        entry
+        for entry in entries
+        if entry["seq"] <= new_cursor and "event" in entry and not _outlived(entry, now)
     ]
     return _collapse_superseded(readable), new_cursor
 

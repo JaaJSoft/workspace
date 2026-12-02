@@ -214,7 +214,7 @@ class PublishTests(SimpleTestCase):
 
     def test_over_redis_the_streams_are_woken_by_the_listener_alone(self):
         """Woken here as well, a stream of this process would look twice."""
-        hub = SSEHub(lambda: MagicMock())
+        hub = SSEHub(MagicMock)
         with patch.object(threading.Thread, "start"):
             subscription = hub.subscribe(7)
 

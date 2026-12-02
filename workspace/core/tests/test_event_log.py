@@ -10,6 +10,7 @@ locally::
 """
 
 import os
+import time
 import uuid
 from unittest import skipUnless
 from unittest.mock import patch
@@ -192,6 +193,10 @@ class RedisEventLogTests(EventLogContract, SimpleTestCase):
 
     def empty(self, log, user_id):
         self.redis.delete(log._key(user_id))
+        # A log empties by expiring, minutes after its last record. Deleted
+        # and written to again within the millisecond of that record, it
+        # would give the same position twice: let the server's clock move on.
+        time.sleep(0.005)
 
     def test_a_log_nobody_adds_to_expires(self):
         self.log.append([ALICE], {"n": 0})

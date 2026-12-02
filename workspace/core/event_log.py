@@ -5,8 +5,11 @@ one position in it. Reading takes nothing out: every stream of the user, and
 later any other reader, follows the same log from where it stands.
 
 A position is ``"<milliseconds>-<sequence>"``, the id Redis gives a stream
-entry. It only grows, across an emptied log too, so a position kept from before
-never swallows what is queued after.
+entry: the time it was added, by the server's clock. It only grows while a log
+holds something, and a log only empties by expiring, minutes after its last
+record, so a position kept from before never swallows what is queued after.
+That holds as long as the clock of the server is not set back by more than a
+log is kept.
 
 Two stores answer the same three verbs, and ``core/tests/test_event_log.py``
 holds both to the same contract:

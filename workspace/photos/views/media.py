@@ -15,7 +15,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.generics import GenericAPIView, ListAPIView, RetrieveUpdateAPIView
 from rest_framework.response import Response
 
-from workspace.common.views import BatchView
+from workspace.common.views import BatchView, named_rows
 from workspace.files.models import File
 from workspace.files.queries import get_permission, get_permissions_bulk
 from workspace.files.services.scanning.policy import exclude_blocked
@@ -33,7 +33,7 @@ from ..serializers import (
 from ..services import capture_details
 from ..services.library_map import map_points
 from ..services.timeline import with_timeline_fields
-from .context import named_rows, require_map
+from .context import require_map
 
 NEWEST_FIRST = (F("media_item__taken_at").desc(nulls_last=True), "-created_at", "-uuid")
 

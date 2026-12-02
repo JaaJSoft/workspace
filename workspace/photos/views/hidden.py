@@ -12,7 +12,7 @@ from drf_spectacular.utils import (
 )
 from rest_framework.generics import ListAPIView
 
-from workspace.common.views import BatchView, LinkView
+from workspace.common.views import BatchView, LinkView, named_rows
 from workspace.files.models import File
 
 from ..filters import HiddenFilter
@@ -20,7 +20,6 @@ from ..models import HiddenFile
 from ..queries import hidden_entries, hideable_among
 from ..serializers import HiddenSerializer, MediaSerializer
 from ..services.hidden import hide_files, unhide_files
-from .context import named_rows
 from .media import answered_media
 
 

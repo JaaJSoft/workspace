@@ -103,6 +103,8 @@ window.vaultReader = (function () {
       position: row.position,
       // Kept so a rename can ask whether this signature may be re-signed.
       metadata_sig: row.metadata_sig,
+      // Kept so a rename can tell a folder edited since its dialog opened.
+      updated_at: row.updated_at,
       name: await openText(V, key, row.encrypted_name, V.AD.folderFieldAd(row.uuid, NAME_FIELD)),
     };
   }

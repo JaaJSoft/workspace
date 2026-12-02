@@ -1478,6 +1478,7 @@ window.vaultBrowser = (function () {
           totpInput: null,
           totpRemoved: false,
           isNew: false,
+          openedAt: row.updated_at,
         }, this.storedEntryParts(row, entry.type));
       },
 
@@ -1539,7 +1540,12 @@ window.vaultBrowser = (function () {
         let stored = {};
         if (!draft.isNew) {
           const row = this.rowFor(draft.uuid);
-          if (!row) {
+          // The save signs the row as it is listed now, which a reload may
+          // have refreshed behind the dialog. A signature a migration pass
+          // left is expected there; an edit from elsewhere is not, and the
+          // form would write over it. The pass never moves updated_at, an
+          // edit always does.
+          if (!row || row.updated_at !== draft.openedAt) {
             this.error = gettext('This entry changed since it was opened. Close it and open it again.');
             return;
           }
@@ -1696,6 +1702,7 @@ window.vaultBrowser = (function () {
           name: folder.name,
           position: folder.position || 0,
           storedSig: folder.metadata_sig,
+          openedAt: folder.updated_at,
           existing: true,
         };
       },
@@ -1768,7 +1775,9 @@ window.vaultBrowser = (function () {
         let stored = {};
         if (draft.existing) {
           const folder = this.folders.find(function (row) { return row.uuid === draft.uuid; });
-          if (!folder) {
+          // Renamed or moved from elsewhere since the dialog opened: the name
+          // typed here would write over it. See saveEntry.
+          if (!folder || folder.updated_at !== draft.openedAt) {
             this.error = gettext('This folder changed since it was opened. Close it and open it again.');
             return;
           }

@@ -59,14 +59,18 @@ class _EntryView(VaultApiMixin, GenericAPIView):
     serializer_class = VaultEntrySerializer
     lookup_field = "uuid"
 
-    def get_queryset(self):
+    def _reachable(self):
         """Every entry the caller can reach, in the trash or out of it."""
         return entry_queryset().filter(accessible_entries_q(self.request.user))
 
+    def get_queryset(self):
+        return self._reachable()
+
     def _answer(self, entry, **kwargs):
-        # Read again with its tags and fields. Destroyed since the write, it
-        # answers like any entry that is not there.
-        stored = get_object_or_404(self.get_queryset(), pk=entry.pk)
+        # Read again with its tags and fields, wherever it is by now: trashed
+        # since the write, it is still the entry that was written. Destroyed,
+        # it answers like any entry that is not there.
+        stored = get_object_or_404(self._reachable(), pk=entry.pk)
         return Response(self.get_serializer(stored).data, **kwargs)
 
 
@@ -85,7 +89,7 @@ class EntryListView(_EntryView, ListAPIView):
     filterset_class = EntryFilter
 
     def get_queryset(self):
-        live = super().get_queryset().filter(deleted_at__isnull=True)
+        live = self._reachable().filter(deleted_at__isnull=True)
         return live.order_by("-created_at", "uuid")
 
     @extend_schema(
@@ -201,15 +205,15 @@ class EntryTrashView(_EntryView, ListAPIView):
     filterset_class = TrashFilter
 
     def get_queryset(self):
-        trashed = super().get_queryset().filter(deleted_at__isnull=False)
+        trashed = self._reachable().filter(deleted_at__isnull=False)
         return trashed.order_by("-deleted_at", "uuid")
 
     @extend_schema(
         summary="Empty the trash of a vault",
         description=(
-            "Destroys every entry in the trash of the vault `vault` names, "
-            "however many. Its owner only. A vault the caller cannot open "
-            "has no trash to empty."
+            "Destroys every entry in the trash of the vault `vault` names "
+            "when the request arrives, however many. Its owner only. A vault "
+            "the caller cannot open has no trash to empty."
         ),
         parameters=[TrashQuerySerializer],
         responses={204: None},
@@ -223,15 +227,20 @@ class EntryTrashView(_EntryView, ListAPIView):
             # a success because there was nothing to destroy.
             if get_vault_role(request.user, vault) != VaultRole.OWNER:
                 raise owner_only()
-            # A filter rather than the uuids of the rows: a trash has no cap,
-            # and naming its rows would bind a parameter per entry.
             trashed = VaultEntry.objects.filter(vault=vault, deleted_at__isnull=False)
             with transaction.atomic():
+                # The rows in the trash now, held: a restore waits for them.
                 # Locked without the joined vault, which would stay locked
                 # for as long as its trash takes to empty.
-                held = len(trashed.select_for_update().values_list("pk", flat=True))
+                held = list(trashed.select_for_update().values_list("pk", flat=True))
+                # Those rows and no other. Deleting by the filter would also
+                # take an entry trashed since, which nothing holds: restored
+                # before the delete ran, it would be destroyed all the same.
+                doomed = VaultEntry.objects.filter(
+                    pk__in=held, deleted_at__isnull=False
+                )
                 try:
-                    trash.destroy(trashed, held)
+                    trash.destroy(doomed, len(held))
                 except trash.TrashChanged:
                     raise Conflict(
                         _("An entry left the trash while it was being emptied.")

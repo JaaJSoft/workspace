@@ -164,9 +164,12 @@ def require_action(action_id, user, entry, role):
 
 
 @contextmanager
-def removal_refusals(entries_differ):
+def removal_refusals(entries_differ, read_again=None):
     """Answer what the deletion of folders or tags refused. *entries_differ*
-    words the case of entries that are not the ones the deletion changes."""
+    words the case of entries that are not the ones the deletion changes.
+
+    *read_again* is the view's own lookup of the one row a plain DELETE
+    names: gone since that lookup, it is answered like one never there."""
     try:
         yield
     except SignatureRefused:
@@ -180,6 +183,8 @@ def removal_refusals(entries_differ):
             raise Conflict(
                 _("Name every subfolder of the folders to delete.")
             ) from None
+        if read_again is not None:
+            read_again()
         raise Conflict(_("An entry changed while the deletion was running.")) from None
 
 

@@ -38,8 +38,7 @@ def destroy(trashed, at_least):
 
     Called inside the caller's transaction. A queryset delete on a model with
     cascades names primary keys and cannot carry ``deleted_at`` itself, so the
-    count is what catches an entry restored since it was checked. More than
-    asked is fine: an entry trashed while a whole trash is emptied goes too.
+    count is what catches an entry restored since it was checked.
     """
     _, per_model = trashed.delete()
     if per_model.get(VaultEntry._meta.label, 0) < at_least:

@@ -83,16 +83,21 @@ def delete_folders(identity, folders, resigned):
     vanish with it. *resigned* maps each entry of those folders, trashed ones
     included, to its signature without a folder.
     """
-    named = {folder.pk for folder in folders}
-    lock_tree({folder.vault_id for folder in folders})
+    vaults = {folder.pk: folder.vault_id for folder in folders}
+    lock_tree(set(vaults.values()))
     # Held before the entries are read: on PostgreSQL, filing an entry takes a
     # key-share lock on its folder's row, so none can land in these folders
     # between the read below and the delete.
-    list(
+    held = (
         VaultFolder.objects.select_for_update()
-        .filter(pk__in=named)
-        .values_list("pk", flat=True)
+        .filter(pk__in=vaults)
+        .values_list("pk", "vault_id")
     )
+    # A uuid is its client's, and unique across vaults: one deleted and minted
+    # again elsewhere since the caller named it is another vault's folder now.
+    named = {pk for pk, vault_id in held if vaults[pk] == vault_id}
+    if len(named) != len(vaults):
+        raise ContentsChanged(MOVED_MEANWHILE)
     if not descendant_ids(named) <= named:
         raise ContentsChanged(SUBFOLDER_LEFT_OUT)
     # deleted_at is a view: a trashed entry still holds its folder.
@@ -127,9 +132,10 @@ def delete_unused_folder(folder):
     a folder moved elsewhere since, and delete it where it now sits.
     """
     lock_tree([folder.vault_id])
-    subtree = VaultFolder.objects.filter(
-        pk__in={folder.pk} | descendant_ids({folder.pk})
-    )
+    in_its_vault = VaultFolder.objects.filter(vault_id=folder.vault_id)
+    if not in_its_vault.filter(pk=folder.pk).exists():
+        raise ContentsChanged(MOVED_MEANWHILE)
+    subtree = in_its_vault.filter(pk__in={folder.pk} | descendant_ids({folder.pk}))
     delete_folders(None, list(subtree), {})
 
 

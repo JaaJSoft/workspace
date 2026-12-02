@@ -287,6 +287,13 @@ window.vaultSwitcherMixin = function vaultSwitcherMixin() {
       this.busy = true;
       try {
         const vault = await this.reloadedVault(dialog.vault);
+        // Reloaded for the signature a migration pass may have left. Edited
+        // from elsewhere since the dialog opened, its date moved, and what
+        // this dialog shows would write over that edit.
+        if (vault.updated_at !== dialog.vault.updated_at) {
+          this.error = gettext('This vault changed since it was opened. Close it and open it again.');
+          return;
+        }
         const changes = {
           name: name,
           icon: this.selectedIcon,

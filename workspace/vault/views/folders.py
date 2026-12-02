@@ -122,7 +122,7 @@ class FolderDetailView(_FolderView):
     def delete(self, request, uuid):
         folder = self.get_object()
         require_identity(request.user)
-        with removal_refusals(_("The folder still holds entries.")):
+        with removal_refusals(_("The folder still holds entries."), self.get_object):
             delete_unused_folder(folder)
         return Response(status=status.HTTP_204_NO_CONTENT)
 

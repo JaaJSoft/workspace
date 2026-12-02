@@ -599,3 +599,7 @@ msgstr "Oublier la clé sur cet appareil"
 #: ui/static/vault/ui/js/vault_unlock.js
 msgid "Forget it"
 msgstr "L’oublier"
+
+#: ui/static/vault/ui/js/vault_switcher.js
+msgid "This vault changed since it was opened. Close it and open it again."
+msgstr "Ce coffre-fort a changé depuis son ouverture. Fermez-le et rouvrez-le."

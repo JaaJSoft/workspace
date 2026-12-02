@@ -10,6 +10,7 @@ from playwright.sync_api import expect
 
 from workspace.common.tests.e2e.base import PlaywrightTestCase
 from workspace.photos.tests.images import make_photo, make_video
+from workspace.users.services.settings import set_setting
 
 TILES = "#timeline-grid [data-uuid]"
 
@@ -36,6 +37,24 @@ class PhotosVideoTests(PlaywrightTestCase):
 
     def _tile(self, file_obj):
         return self.page.locator(f'{TILES}[data-uuid="{file_obj.uuid}"]')
+
+    def test_the_hover_preview_plays_over_a_video_tile_until_the_pointer_leaves(self):
+        set_setting(self.user, "photos", "video_hover_preview", True)
+        self._open()
+        previews = self.page.locator("video[data-hover-preview]")
+
+        self._tile(self.photo).hover()
+        # Past the rest the preview waits for: a photo starts none.
+        self.page.wait_for_timeout(600)
+        expect(previews).to_have_count(0)
+
+        self._tile(self.video).hover()
+        expect(
+            self._tile(self.video).locator("video[data-hover-preview]")
+        ).to_have_count(1)
+
+        self._tile(self.photo).hover()
+        expect(previews).to_have_count(0)
 
     def test_a_video_tile_plays_in_the_viewer_among_the_photos(self):
         self._open()

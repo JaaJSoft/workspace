@@ -90,8 +90,12 @@ def update_vault(identity, vault, changes, signature, expected):
 
 @transaction.atomic
 def delete_vault(vault):
-    """Delete *vault* with everything it holds."""
+    """Delete *vault* with everything it holds, and answer whether it was
+    still there."""
     # A cascade deletes what a vault holds before the vault itself, the
     # other way round from every other write to it.
     lock_contents([vault.pk])
-    vault.delete()
+    # Under the owner it was read with: its uuid deleted and minted again by
+    # someone else since is a vault nobody allowed this request to delete.
+    deleted, _ = Vault.objects.filter(pk=vault.pk, owner_id=vault.owner_id).delete()
+    return bool(deleted)

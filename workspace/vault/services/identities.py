@@ -24,8 +24,9 @@ def delete_identity(identity):
     """Delete *identity* together with what only it could open."""
     with transaction.atomic():
         wraps, vaults = sealed_to(identity)
-        # See delete_vault.
-        lock_contents(vaults.values("pk"))
+        # See delete_vault. Every vault that could go, not the ones that do
+        # right now: that set is read again by the delete, and may have grown.
+        lock_contents(Vault.objects.filter(owner=identity.user).values("pk"))
         vaults.delete()
         wraps.delete()
         identity.delete()

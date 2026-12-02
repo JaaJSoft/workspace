@@ -87,6 +87,14 @@ def expect_signature(row, expected):
         raise RecordChanged
 
 
+def expect_stored_signature(row, expected):
+    """The same, asked of the database: for a write that waited for a lock
+    since its row was read."""
+    stored = type(row).objects.filter(pk=row.pk).values_list("metadata_sig", flat=True)
+    if stored.first() != expected:
+        raise RecordChanged
+
+
 def store_signed(row, columns, *, read_signature, touch=True):
     """Write *columns* of *row*, provided it still carries *read_signature*.
 

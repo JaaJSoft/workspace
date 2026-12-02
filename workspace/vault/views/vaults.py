@@ -9,6 +9,7 @@ from django.db.models import Count, Prefetch, Q
 from django.views.decorators.debug import sensitive_variables
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import status
+from rest_framework.exceptions import NotFound
 from rest_framework.generics import GenericAPIView, ListAPIView, get_object_or_404
 from rest_framework.response import Response
 
@@ -147,7 +148,10 @@ class VaultDetailView(_VaultView):
     def delete(self, request, uuid):
         vault = self.get_object()
         self._require(vault, ["delete"])
-        delete_vault(vault)
+        if not delete_vault(vault):
+            # Gone since the lookup: answered like any vault that is not there.
+            self.get_object()
+            raise NotFound
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

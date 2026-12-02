@@ -46,6 +46,24 @@ def descendant_ids(folder_ids):
     return found
 
 
+def _held(model, rows):
+    """Hold the vaults of *rows*, and answer their primary keys.
+
+    A uuid is its client's, and unique across vaults: one deleted and minted
+    again elsewhere since the caller named it is another vault's row now, and
+    refuses the deletion.
+    """
+    vaults = {row.pk: row.vault_id for row in rows}
+    # Before anything is read: nothing these vaults hold moves until this
+    # is over.
+    lock_contents(set(vaults.values()))
+    stored = model.objects.filter(pk__in=vaults).values_list("pk", "vault_id")
+    named = {pk for pk, vault_id in stored if vaults[pk] == vault_id}
+    if len(named) != len(vaults):
+        raise ContentsChanged(MOVED_MEANWHILE)
+    return named
+
+
 def _resign(identity, entry, signature, *, tag_uuids, columns=()):
     """Store *columns* of *entry* as they stand in memory, under *signature*.
 
@@ -82,16 +100,7 @@ def delete_folders(identity, folders, resigned):
     vanish with it. *resigned* maps each entry of those folders, trashed ones
     included, to its signature without a folder.
     """
-    vaults = {folder.pk: folder.vault_id for folder in folders}
-    # Before anything is read: no entry is filed in these folders, and none
-    # of them moves or gains a child, until this is over.
-    lock_contents(set(vaults.values()))
-    held = VaultFolder.objects.filter(pk__in=vaults).values_list("pk", "vault_id")
-    # A uuid is its client's, and unique across vaults: one deleted and minted
-    # again elsewhere since the caller named it is another vault's folder now.
-    named = {pk for pk, vault_id in held if vaults[pk] == vault_id}
-    if len(named) != len(vaults):
-        raise ContentsChanged(MOVED_MEANWHILE)
+    named = _held(VaultFolder, folders)
     if not descendant_ids(named) <= named:
         raise ContentsChanged(SUBFOLDER_LEFT_OUT)
     # deleted_at is a view: a trashed entry still holds its folder.
@@ -140,10 +149,7 @@ def delete_tags(identity, tags, resigned):
     *resigned* maps each carrier, trashed ones included, to its signature
     without the tags that go.
     """
-    doomed = {tag.pk for tag in tags}
-    # Before the carriers are read: no entry takes one of these tags until
-    # this is over.
-    lock_contents({tag.vault_id for tag in tags})
+    doomed = _held(VaultTag, tags)
     carriers = list(
         VaultEntry.objects.filter(pk__in=_carrier_ids(doomed)).prefetch_related(
             "tags", "fields"

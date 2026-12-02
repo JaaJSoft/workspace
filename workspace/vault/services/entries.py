@@ -15,6 +15,7 @@ from .metadata import entry_metadata_payload
 from .records import (
     RecordChanged,
     expect_signature,
+    expect_stored_signature,
     lock_contents,
     minting,
     store_signed,
@@ -209,6 +210,10 @@ def update_entry(user, identity, entry, data):
         with transaction.atomic():
             # Before the entry's row is touched: see create_entry.
             lock_contents([entry.vault_id])
+            # A deletion that finished while this waited took the folder or
+            # a tag away and re-signed the entry: it changed, which is not
+            # the same answer as naming a folder that does not exist.
+            expect_stored_signature(entry, expected)
             tags = _filled(entry, user, identity, data)
             write_entry(
                 entry, tags=tags, fields=data["fields"], read_signature=expected

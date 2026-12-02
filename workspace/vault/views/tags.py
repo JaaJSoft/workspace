@@ -112,7 +112,7 @@ class TagDetailView(_TagView):
     def delete(self, request, uuid):
         tag = self.get_object()
         identity = require_identity(request.user)
-        with removal_refusals(_("Entries still carry this tag.")):
+        with removal_refusals(_("Entries still carry this tag."), self.get_object):
             delete_tags(identity, [tag], {})
         return Response(status=status.HTTP_204_NO_CONTENT)
 

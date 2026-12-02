@@ -2224,7 +2224,7 @@ test('goneTasks reads the tasks a refused lot names, in any language', () => {
 const GONE_U2 = {
   ok: false,
   status: 400,
-  json: async () => ({ uuids: ['Invalid pk "u2" - object does not exist.'] }),
+  json: async () => ({ uuids: ['Item u2 does not exist or is out of your reach.'] }),
 };
 
 function alerts() {
@@ -2302,8 +2302,8 @@ test('a sprint change refused for tasks deleted meanwhile unselects them', async
     status: 400,
     json: async () => ({
       uuids: [
-        'Invalid pk "u1" - object does not exist.',
-        'Invalid pk "u2" - object does not exist.',
+        'Item u1 does not exist or is out of your reach.',
+        'Item u2 does not exist or is out of your reach.',
       ],
     }),
   });

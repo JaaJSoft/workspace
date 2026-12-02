@@ -148,7 +148,7 @@ test('an order the server refuses is said, not dropped in silence', async () => 
   const { app, alerts } = conversations((url) =>
     url === PINNED
       ? { ok: true, json: async () => [{ uuid: 'a' }, { uuid: b }] }
-      : refused(400, { uuids: [`Invalid pk "${b}" - object does not exist.`] }),
+      : refused(400, { uuids: [`Item ${b} does not exist or is out of your reach.`] }),
   );
 
   await dropPinned(app, b, 'a');
@@ -209,7 +209,7 @@ test('people are added one request each, and whoever is refused stays selected',
   const { app, requests, alerts } = conversations((url, options) => {
     const { user } = JSON.parse(options.body);
     return user === 4
-      ? refused(400, { user: ['Invalid pk "4" - object does not exist.'] })
+      ? refused(400, { user: ['This item does not exist or is out of your reach.'] })
       : { ok: true, json: async () => ({ role: 'member', notification_level: null, user: { id: user } }) };
   });
   app.addMemberSelected = [{ id: 3 }, { id: 4 }];
@@ -223,12 +223,12 @@ test('people are added one request each, and whoever is refused stays selected',
   assert.deepStrictEqual(Array.from(app.activeConversation.members, (m) => m.user.id), [1, 2, 3]);
   assert.deepStrictEqual(Array.from(app.addMemberSelected, (u) => u.id), [4]);
   assert.equal(app.closed, undefined);
-  assert.deepStrictEqual(alerts, ['Invalid pk "4" - object does not exist.']);
+  assert.deepStrictEqual(alerts, ['This item does not exist or is out of your reach.']);
 });
 
 test('a voice message the server refuses says why', async () => {
   // The message it answers was deleted while the reply was being recorded.
-  const { requests, fetch } = recorder(() => refused(400, { reply_to: ['Invalid pk "m1" - object does not exist.'] }));
+  const { requests, fetch } = recorder(() => refused(400, { reply_to: ['This item does not exist or is out of your reach.'] }));
   const ctx = loadScripts([...API_ERRORS, `${JS}messages.js`], {
     getCSRFToken: () => 'token',
     fetch,
@@ -250,7 +250,7 @@ test('a voice message the server refuses says why', async () => {
   // The recorder keeps the recording when the send is refused.
   assert.equal(sent, false);
   assert.equal(requests[0].url, '/api/v1/chat/conversations/c1/messages');
-  assert.deepStrictEqual(alerts, ['Invalid pk "m1" - object does not exist.']);
+  assert.deepStrictEqual(alerts, ['This item does not exist or is out of your reach.']);
 });
 
 test('leaving is taking oneself off the members', async () => {

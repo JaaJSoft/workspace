@@ -41,7 +41,7 @@ test('rows a batch names as gone are counted, never shown by uuid', () => {
     '1 item no longer exists or is out of your reach.',
   );
   assert.equal(
-    apiErrorMessage({ uuids: [`Invalid pk "${GONE}" - object does not exist.`, `Invalid pk "${ALSO_GONE}" - object does not exist.`] }, 'x'),
+    apiErrorMessage({ uuids: [`Item ${GONE} does not exist or is out of your reach.`, `Item ${ALSO_GONE} does not exist or is out of your reach.`] }, 'x'),
     '2 items no longer exist or are out of your reach.',
   );
 });

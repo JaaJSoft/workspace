@@ -182,9 +182,9 @@ test('a refused rename or folder creation rejects with the field message', async
 });
 
 test('a group folder refused for its group says why', async () => {
-  const { actions } = load(async () => reply(400, { group: ['Invalid pk "9" - object does not exist.'] }));
+  const { actions } = load(async () => reply(400, { group: ['This item does not exist or is out of your reach.'] }));
 
-  await assert.rejects(actions.createGroupFolder(9, 'Team'), /object does not exist/);
+  await assert.rejects(actions.createGroupFolder(9, 'Team'), /out of your reach/);
 });
 
 test('a refusal without a body falls back to the action wording', async () => {

@@ -18,7 +18,12 @@ from ..actions import VaultTargetActionRegistry
 from ..models import Vault, VaultKeyWrap
 from ..queries import get_vault_role, user_vault_ids, vault_roles
 from ..serializers import VaultCreateSerializer, VaultSerializer, VaultUpdateSerializer
-from ..services.vaults import create_vault, update_vault, vault_update_actions
+from ..services.vaults import (
+    create_vault,
+    delete_vault,
+    update_vault,
+    vault_update_actions,
+)
 from .context import VaultApiMixin, owner_only, refusals, require_identity
 
 
@@ -142,7 +147,7 @@ class VaultDetailView(_VaultView):
     def delete(self, request, uuid):
         vault = self.get_object()
         self._require(vault, ["delete"])
-        vault.delete()
+        delete_vault(vault)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

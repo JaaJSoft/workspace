@@ -35,6 +35,7 @@ from .metadata import (
     vault_metadata_payload,
     verify_record,
 )
+from .records import lock_contents
 
 
 class RowOutOfReach(Exception):
@@ -267,6 +268,9 @@ def _write(user, vault, row, item):
 
 @transaction.atomic
 def apply_batch(user, identity, vault, items):
+    # A batch writes rows in the order it names them, the vault's own among
+    # them.
+    lock_contents([vault.pk])
     rows = _resolve_all(user, vault, items)
     for row, item in zip(rows, items, strict=True):
         if not _expected(row, item):

@@ -1,8 +1,16 @@
-"""Creating a vault and changing what its signature covers."""
+"""Creating a vault, changing what its signature covers, and deleting it."""
+
+from django.db import transaction
 
 from ..models import Vault, VaultKeyWrap
 from .metadata import vault_metadata_payload
-from .records import expect_signature, minting, store_signed, verify_signature
+from .records import (
+    expect_signature,
+    lock_contents,
+    minting,
+    store_signed,
+    verify_signature,
+)
 
 
 def _payload(vault, identity):
@@ -78,3 +86,12 @@ def update_vault(identity, vault, changes, signature, expected):
     # vault key rotation, which this does not perform.
     verify_signature(_payload(vault, identity), identity, signature)
     store_signed(vault, (*changes, "metadata_sig"), read_signature=expected)
+
+
+@transaction.atomic
+def delete_vault(vault):
+    """Delete *vault* with everything it holds."""
+    # A cascade deletes what a vault holds before the vault itself, the
+    # other way round from every other write to it.
+    lock_contents([vault.pk])
+    vault.delete()

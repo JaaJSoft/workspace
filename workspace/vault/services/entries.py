@@ -15,6 +15,7 @@ from .metadata import entry_metadata_payload
 from .records import (
     RecordChanged,
     expect_signature,
+    lock_contents,
     minting,
     store_signed,
     verify_signature,
@@ -190,8 +191,11 @@ def create_entry(user, identity, vault, data):
     # an entry created after a rotation would otherwise sign a key generation
     # it was not encrypted under.
     entry = VaultEntry(uuid=data["uuid"], vault=vault, key_version=vault.key_version)
-    tags = _filled(entry, user, identity, data)
     with minting():
+        # Before the folder and the tags are looked up: a deletion of either
+        # then waits for this write, or this write finds them gone.
+        lock_contents([vault.pk])
+        tags = _filled(entry, user, identity, data)
         write_entry(entry, tags=tags, fields=data["fields"])
     return entry
 
@@ -201,12 +205,17 @@ def update_entry(user, identity, entry, data):
     entry still carries the signature *data* expects."""
     expected = data["expected_sig"]
     expect_signature(entry, expected)
-    tags = _filled(entry, user, identity, data)
     try:
-        write_entry(entry, tags=tags, fields=data["fields"], read_signature=expected)
+        with transaction.atomic():
+            # Before the entry's row is touched: see create_entry.
+            lock_contents([entry.vault_id])
+            tags = _filled(entry, user, identity, data)
+            write_entry(
+                entry, tags=tags, fields=data["fields"], read_signature=expected
+            )
     except IntegrityError:
-        # The folder or a tag it names was deleted while it was written: a
-        # foreign key checked when the transaction ends.
+        # A row it names went away all the same: a foreign key is checked
+        # when the transaction ends.
         raise RecordChanged from None
 
 

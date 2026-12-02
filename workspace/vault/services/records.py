@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from ..models import Vault
 from .attestation import AttestationError
 from .metadata import verify_record
 
@@ -45,6 +46,30 @@ def minting():
             yield
     except IntegrityError:
         raise UuidTaken from None
+
+
+def lock_contents(vault_ids):
+    """Hold what *vault_ids* contain until the transaction ends.
+
+    A folder tree and the entries filed in it are checked as a whole - no
+    cycle, no subfolder left behind, every entry of a deleted folder re-signed
+    - and written one row at a time. Two writes checked side by side can each
+    be right alone and wrong together: A moved under B while B moves under A.
+
+    So every write to what a vault holds takes this first, then reads. One
+    lock taken first is also what keeps them from waiting on each other: a
+    move that locks its entry and then needs its folder, against a deletion
+    that locks the folder and then needs the entry, is a deadlock.
+
+    The vault row is not changed, so a foreign key checked against it does
+    not wait.
+    """
+    list(
+        Vault.objects.select_for_update(no_key=True)
+        .filter(pk__in=vault_ids)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
 
 
 def verify_signature(payload, identity, signature):

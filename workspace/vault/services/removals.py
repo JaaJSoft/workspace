@@ -11,8 +11,7 @@ from django.db import IntegrityError, transaction
 
 from ..models import VaultEntry, VaultFolder, VaultTag
 from .entries import entry_signature_payload
-from .folders import lock_tree
-from .records import RecordChanged, store_signed, verify_signature
+from .records import RecordChanged, lock_contents, store_signed, verify_signature
 
 # The folders named leave one of their subfolders out.
 SUBFOLDER_LEFT_OUT = "subfolder_left_out"
@@ -84,15 +83,10 @@ def delete_folders(identity, folders, resigned):
     included, to its signature without a folder.
     """
     vaults = {folder.pk: folder.vault_id for folder in folders}
-    lock_tree(set(vaults.values()))
-    # Held before the entries are read: on PostgreSQL, filing an entry takes a
-    # key-share lock on its folder's row, so none can land in these folders
-    # between the read below and the delete.
-    held = (
-        VaultFolder.objects.select_for_update()
-        .filter(pk__in=vaults)
-        .values_list("pk", "vault_id")
-    )
+    # Before anything is read: no entry is filed in these folders, and none
+    # of them moves or gains a child, until this is over.
+    lock_contents(set(vaults.values()))
+    held = VaultFolder.objects.filter(pk__in=vaults).values_list("pk", "vault_id")
     # A uuid is its client's, and unique across vaults: one deleted and minted
     # again elsewhere since the caller named it is another vault's folder now.
     named = {pk for pk, vault_id in held if vaults[pk] == vault_id}
@@ -131,7 +125,7 @@ def delete_unused_folder(folder):
     The subtree is read once the tree is held: one read before would describe
     a folder moved elsewhere since, and delete it where it now sits.
     """
-    lock_tree([folder.vault_id])
+    lock_contents([folder.vault_id])
     in_its_vault = VaultFolder.objects.filter(vault_id=folder.vault_id)
     if not in_its_vault.filter(pk=folder.pk).exists():
         raise ContentsChanged(MOVED_MEANWHILE)
@@ -147,10 +141,9 @@ def delete_tags(identity, tags, resigned):
     without the tags that go.
     """
     doomed = {tag.pk for tag in tags}
-    # Locked first: on PostgreSQL, linking an entry to a tag takes a key-share
-    # lock on the tag's row, so no carrier can appear between the read below
-    # and the delete.
-    list(VaultTag.objects.select_for_update().filter(pk__in=doomed))
+    # Before the carriers are read: no entry takes one of these tags until
+    # this is over.
+    lock_contents({tag.vault_id for tag in tags})
     carriers = list(
         VaultEntry.objects.filter(pk__in=_carrier_ids(doomed)).prefetch_related(
             "tags", "fields"

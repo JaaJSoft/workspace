@@ -1,7 +1,6 @@
 """The server-rendered message lists: a conversation's flow and a thread.
 
-Both page with the shared ``OptInLimitOffsetPagination``, oldest message
-first. Counting from the oldest end keeps every offset still while the
+Both page with the shared ``ListPagination``, oldest message first. Counting from the oldest end keeps every offset still while the
 conversation lives: a new message lands past the end, and a deleted one stays
 in the flow as its placeholder. Offsets counted from the newest end would move
 by one on every arrival, and the next older page would repeat a message.
@@ -10,10 +9,12 @@ A request without an ``offset`` opens the list on its last page, or on the
 page holding ``?message=`` when that message is in the list.
 """
 
+from django.core.exceptions import BadRequest
 from django.db.models import Q
+from rest_framework.exceptions import ValidationError
 from rest_framework.request import Request
 
-from workspace.common.pagination import OptInLimitOffsetPagination
+from workspace.common.pagination import ListPagination
 from workspace.common.uuids import parse_uuid_or_none
 
 PAGE_SIZE = 50
@@ -55,10 +56,14 @@ def page_messages(request, qs, anchor=None):
     page from the top; without one it opens on the last page.
     """
     qs = qs.order_by("created_at", "uuid")
-    paginator = OptInLimitOffsetPagination()
-    # The partial renders a page, never a whole conversation.
+    paginator = ListPagination()
     paginator.default_limit = PAGE_SIZE
-    page = paginator.paginate_queryset(
-        qs, Request(request), default_offset=_opening_offset(qs, anchor)
-    )
+    try:
+        page = paginator.paginate_queryset(
+            qs, Request(request), default_offset=_opening_offset(qs, anchor)
+        )
+    except ValidationError:
+        # These lists are pages, not API views: nothing would turn the
+        # paginator's refusal of a limit or an offset into its 400.
+        raise BadRequest("Invalid limit or offset.") from None
     return page, paginator

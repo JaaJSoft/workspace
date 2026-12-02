@@ -1,7 +1,7 @@
 """Finds where the API departs from its standard (CLAUDE.md, *API standard*).
 
-``find_gaps()`` answers, per rule, the paths, files or views that break it.
-``test_api_standard`` compares that with the gaps already known.
+``find_gaps()`` answers, per rule, the paths, files or views that break it,
+and ``test_api_standard`` fails on any of them.
 """
 
 import ast
@@ -82,7 +82,7 @@ HAND_READ_QUERY = re.compile(r"query_params\s*(?:\.get(?:list)?\(|\[)")
 BODILESS_ERROR = re.compile(r"Response\(\s*status=status\.HTTP_4\d\d")
 ERROR_KEY = re.compile(r"""\{\s*["']error["']\s*:""")
 OTHER_PAGINATOR = re.compile(
-    r"\b(?:OptInLimitOffsetPagination|PageNumberPagination|LimitOffsetPagination"
+    r"\b(?:PageNumberPagination|LimitOffsetPagination"
     r"|CursorPagination)\b"
 )
 

@@ -316,7 +316,7 @@ All API endpoints must be prefixed with `/api/` and have no trailing slashes.
 
 #### API standard - the shape every endpoint takes
 
-One contract for the whole API, so a client that learned one module can guess the next. It is the target: endpoints written before it are brought in line one module per PR (breaking, no alias kept), and a new or modified endpoint follows it now. Never copy the shape of a neighbouring endpoint without checking it against this section.
+One contract for the whole API, so a client that learned one module can guess the next. Every module follows it, and a new or modified endpoint does from its first commit.
 
 **Paths**
 
@@ -418,7 +418,7 @@ An invalid value answers 400 naming the parameter: a bad integer, UUID, date, en
 - **The serializer validates, the service acts.** A serializer checks the shape and that each identifier it is handed is one the caller can reach (rule 1 of *Authorization rules*); the view hands the validated data to the service. No business logic in `create()` or `update()`: the same service serves the API, an AI tool and a Celery task.
 - **Every list filter is a `FilterSet`**, in the module's `filters.py`, wired with `filterset_class`. A view never reads `request.query_params` for a filter; a page view sharing the same filters reuses the `FilterSet` (`projects.filters.filter_tasks`). What only the API takes - `ordering`, a filter whose name a page already reads for something else - goes in a subclass the pages do not use. A view whose list is no queryset (a feed merged from every module, a search across them) has nothing for a `FilterSet` to narrow: it declares a query serializer in the module's `serializers.py`, hands it to `extend_schema(parameters=[...])` and reads the query string through it whole (`Serializer(data=request.query_params)`), so the names, the several values and the 400s stay the standard's. `core/views/activity.py` is the worked example.
 
-`core/tests/test_api_standard.py` holds the mechanical half: path and parameter names, nesting, a schema that generates without a complaint, no query parameter read by hand, no error without a body, no paginator but `ListPagination`. Endpoints older than the standard are listed in `core/tests/api_standard_gaps.py`, one entry per debt. The test fails on a gap outside that list and on an entry that is no longer a gap, so a module brought in line deletes its own and nothing is ever added to get an endpoint through.
+`core/tests/test_api_standard.py` holds the mechanical half: path and parameter names, nesting, a schema that generates without a complaint, no query parameter read by hand, no error without a body, no paginator but `ListPagination`. It fails on anything that departs from one of them: there is no list of exceptions to add an endpoint to.
 
 ### Stream events
 

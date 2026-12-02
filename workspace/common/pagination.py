@@ -1,14 +1,12 @@
-"""The paginators lists of the API answer through.
+"""The paginator lists answer through.
 
 A collection answers a bare array: where a page stops is said by headers, and
-an empty array is always the end. ``ListPagination`` is the paginator of the
-API standard. ``OptInLimitOffsetPagination`` is the form lists had before it,
-for the ones that have not moved over.
+an empty array is always the end.
 """
 
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
-from rest_framework.pagination import BasePagination, LimitOffsetPagination
+from rest_framework.pagination import BasePagination
 from rest_framework.response import Response
 
 HAS_MORE_HEADER = "X-Has-More"
@@ -36,24 +34,30 @@ class ListPagination(BasePagination):
 
     The queryset must have a total order - end it on a unique column - or two
     rows tied on the sort key can swap between two pages and one be skipped.
+
+    A list that does not open on its first row - on its last page, or on the
+    page holding one row - passes ``default_offset``, a function of the limit
+    called only when the request names no ``offset``.
     """
 
     default_limit = 50
     max_limit = 1000
 
-    def paginate_queryset(self, queryset, request, view=None):
+    def paginate_queryset(self, queryset, request, view=None, *, default_offset=None):
         self.limit = _query_value(
             request,
             "limit",
             serializers.IntegerField(min_value=1, max_value=self.max_limit),
             self.default_limit,
         )
-        offset = _query_value(
-            request, "offset", serializers.IntegerField(min_value=0), 0
+        self.offset = _query_value(
+            request, "offset", serializers.IntegerField(min_value=0), None
         )
+        if self.offset is None:
+            self.offset = default_offset(self.limit) if default_offset else 0
         wants_total = _query_value(request, "count", serializers.BooleanField(), False)
         self.total = queryset.count() if wants_total else None
-        rows = list(queryset[offset : offset + self.limit + 1])
+        rows = list(queryset[self.offset : self.offset + self.limit + 1])
         self.has_more = len(rows) > self.limit
         return rows[: self.limit]
 
@@ -102,47 +106,3 @@ class ListPagination(BasePagination):
                 "schema": {"type": "boolean", "default": False},
             },
         ]
-
-
-class OptInLimitOffsetPagination(LimitOffsetPagination):
-    """Limit/offset slicing that only engages when the client asks for it.
-
-    Without a ``limit`` query parameter the endpoint behaves exactly as if it
-    were unpaginated and returns the full array. With one, the body is still a
-    bare array (no ``{count, next, results}`` envelope), and the
-    ``X-Has-More`` response header says whether another page exists past
-    ``offset + limit``. Existence of a next page is detected by fetching one
-    extra row, so no COUNT query is issued.
-
-    A list that does not open on its first row - on its last page, or on the
-    page holding one row - passes ``default_offset``, a function of the limit
-    called only when the request names no ``offset``.
-    """
-
-    default_limit = None
-    max_limit = 1000
-    template = None
-
-    def paginate_queryset(self, queryset, request, view=None, *, default_offset=None):
-        self.request = request
-        self.limit = self.get_limit(request)
-        if self.limit is None:
-            return None
-        if default_offset is None or self.offset_query_param in request.query_params:
-            self.offset = self.get_offset(request)
-        else:
-            self.offset = default_offset(self.limit)
-        rows = list(queryset[self.offset : self.offset + self.limit + 1])
-        self.has_more = len(rows) > self.limit
-        return rows[: self.limit]
-
-    def get_paginated_response(self, data):
-        return Response(
-            data, headers={"X-Has-More": "true" if self.has_more else "false"}
-        )
-
-    def get_paginated_response_schema(self, schema):
-        return schema
-
-    def get_results(self, data):
-        return data

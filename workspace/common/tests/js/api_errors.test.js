@@ -46,6 +46,14 @@ test('rows a batch names as gone are counted, never shown by uuid', () => {
   );
 });
 
+test('rows gone from another list than uuids are counted too', () => {
+  // A merge names the clusters it takes in under `clusters`.
+  assert.equal(
+    apiErrorMessage({ clusters: [`Item ${GONE} does not exist or is out of your reach.`] }, 'x'),
+    '1 item no longer exists or is out of your reach.',
+  );
+});
+
 test('a refusal of the uuid list itself is shown as it is', () => {
   assert.equal(
     apiErrorMessage({ uuids: ['Ensure this field has no more than 1000 elements.'] }, 'x'),

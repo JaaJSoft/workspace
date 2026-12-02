@@ -2566,7 +2566,10 @@ test('renaming a folder updates it, and keeps where it sits in the tree', async 
   assert.equal(created.length, 0, 'a rename must not create a second folder');
   assert.equal(written.length, 1);
   assert.equal(written[0][0], 'f-1');
-  assert.deepStrictEqual(Object.keys(written[0][1]).sort(), ['encrypted_name', 'metadata_sig']);
+  assert.deepStrictEqual(
+    Object.keys(written[0][1]).sort(), ['encrypted_name', 'expected_sig', 'metadata_sig'],
+  );
+  assert.equal(written[0][1].expected_sig, 'sig');
   assert.equal(signed.length, 1);
   assert.equal(signed[0].parent_uuid, 'f-parent');
   assert.equal(signed[0].position, 3);
@@ -2662,7 +2665,14 @@ test('favouriting an entry re-signs the record instead of asking for a flag', as
   await component.runAction({ id: 'favorite' }, component.entries[0]);
   assert.equal(written.length, 1);
   assert.equal(written[0][0], 'e-1');
-  assert.deepStrictEqual({ ...written[0][1] }, { is_favorite: true, metadata_sig: 'signature' });
+  assert.deepStrictEqual(
+    { ...written[0][1] },
+    {
+      is_favorite: true,
+      expected_sig: component.rowFor('e-1').metadata_sig,
+      metadata_sig: 'signature',
+    },
+  );
   assert.equal(signed[0].is_favorite, true);
   assert.equal(signed[0].encrypted_name, 'ct:name');
   assert.deepStrictEqual(

@@ -33,9 +33,11 @@ from workspace.vault.tests.factories import (
     make_vault,
     sealed,
     sign,
+    signed_update,
     vault_signature,
 )
 from workspace.vault.tests.reference.encoding import to_base64url
+from workspace.vault.views import vaults as vault_views
 
 User = get_user_model()
 
@@ -148,7 +150,7 @@ class VaultCreateTests(TestCase):
         self.assertFalse(Vault.objects.exists())
 
     def test_a_signature_by_another_account_is_refused(self):
-        _stranger, signer, identity = make_account("stranger")
+        signer, identity = make_account("stranger")[1:]
         response = self.client.post(
             self.url, self._body(signer=signer, identity=identity), JSON
         )
@@ -401,11 +403,11 @@ class VaultUpdateTests(TestCase):
         self.url = reverse("vault-detail", args=[VAULT_UUID])
 
     def _signed(self, vault=None, **changes):
-        """*changes* and the signature of the vault once they land."""
-        signature = vault_signature(
-            self.signer, self.identity, vault or self.vault, **changes
-        )
-        return {**changes, "metadata_sig": signature}
+        """*changes*, the signature the vault was read with and its
+        signature once they land."""
+        vault = vault or self.vault
+        signature = vault_signature(self.signer, self.identity, vault, **changes)
+        return signed_update(vault, signature, **changes)
 
     def _patch(self, body, url=None):
         return self.client.patch(url or self.url, body, JSON)
@@ -471,9 +473,37 @@ class VaultUpdateTests(TestCase):
 
     def test_a_patch_without_a_signature_is_refused(self):
         before = stored(self.vault)
-        response = self._patch({"icon": "key"})
+        body = self._signed(icon="key")
+        del body["metadata_sig"]
+        response = self._patch(body)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(list(response.json()), ["metadata_sig"])
+        self.assertEqual(stored(self.vault), before)
+
+    def test_a_patch_without_the_signature_it_read_is_refused(self):
+        before = stored(self.vault)
+        body = self._signed(icon="key")
+        del body["expected_sig"]
+        response = self._patch(body)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"expected_sig": ["This field is required."]})
+        self.assertEqual(stored(self.vault), before)
+
+    def test_a_patch_with_neither_signature_names_both(self):
+        before = stored(self.vault)
+        response = self._patch({"icon": "key"})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(set(response.json()), {"expected_sig", "metadata_sig"})
+        self.assertEqual(stored(self.vault), before)
+
+    def test_a_malformed_expected_signature_is_refused_under_its_name(self):
+        before = stored(self.vault)
+        for value in ("", "not base64url!", None):
+            with self.subTest(value=value):
+                body = self._signed(icon="key") | {"expected_sig": value}
+                response = self._patch(body)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(list(response.json()), ["expected_sig"])
         self.assertEqual(stored(self.vault), before)
 
     def test_an_unsigned_rename_leaves_the_vault_alone(self):
@@ -489,8 +519,9 @@ class VaultUpdateTests(TestCase):
         """The signature is over the vault as it will be stored: one made
         over what is stored now cannot carry another icon in."""
         before = stored(self.vault)
-        body = {"icon": "key", "metadata_sig": self._signed()["metadata_sig"]}
-        self.assertEqual(self._patch(body).status_code, 400)
+        response = self._patch(self._signed() | {"icon": "key"})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["metadata_sig"])
         self.assertEqual(stored(self.vault), before)
 
     def test_a_signature_by_another_account_is_refused(self):
@@ -498,7 +529,7 @@ class VaultUpdateTests(TestCase):
         signature = vault_signature(
             self.other_signer, self.other_identity, self.vault, icon="key"
         )
-        response = self._patch({"icon": "key", "metadata_sig": signature})
+        response = self._patch(signed_update(self.vault, signature, icon="key"))
         self.assertEqual(response.status_code, 400)
         self.assertEqual(list(response.json()), ["metadata_sig"])
         self.assertEqual(stored(self.vault), before)
@@ -531,8 +562,7 @@ class VaultUpdateTests(TestCase):
             ("encrypted_name", "not base64url!"),
         ):
             with self.subTest(name=name, value=value):
-                body = {name: value, "metadata_sig": self._signed()["metadata_sig"]}
-                response = self._patch(body)
+                response = self._patch(self._signed() | {name: value})
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(list(response.json()), [name])
         self.assertEqual(stored(self.vault), before)
@@ -549,10 +579,9 @@ class VaultUpdateTests(TestCase):
 
     # --- a stale tab and a race ---------------------------------------------
 
-    def test_a_patch_signed_before_another_write_is_refused(self):
-        """A stale tab signs the vault it read with its one change laid on:
-        the server lays the body over the vault as it is now, and the two no
-        longer agree."""
+    def test_a_patch_made_before_another_write_is_409(self):
+        """A stale tab sends the signature it read: the vault no longer
+        carries it, whatever the other write changed."""
         stale = Vault.objects.get(pk=self.vault.pk)
         first = self._signed(is_favorite=True)
         self.assertEqual(self._patch(first).status_code, 200)
@@ -560,8 +589,48 @@ class VaultUpdateTests(TestCase):
 
         response = self._patch(self._signed(stale, icon="key"))
 
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertEqual(stored(self.vault), landed)
+
+    def test_two_tabs_changing_the_same_field_keep_the_first_write(self):
+        """The second body, laid over the vault as it is now, gives the very
+        record its tab signed: the signature verifies, and only the one it
+        read says the vault moved."""
+        stale = Vault.objects.get(pk=self.vault.pk)
+        self.assertEqual(self._patch(self._signed(icon="key")).status_code, 200)
+        landed = stored(self.vault)
+
+        response = self._patch(self._signed(stale, icon="star"))
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertEqual(stored(self.vault), landed)
+        self.assertEqual(landed["icon"], "key")
+
+    def test_the_current_signature_does_not_carry_a_stale_one_in(self):
+        """Naming the signature the vault carries now is half of it: the new
+        one still has to cover the vault as it will be stored."""
+        stale = Vault.objects.get(pk=self.vault.pk)
+        first = self._signed(is_favorite=True)
+        self.assertEqual(self._patch(first).status_code, 200)
+        landed = stored(self.vault)
+
+        body = self._signed(stale, icon="key")
+        body["expected_sig"] = landed["metadata_sig"]
+        response = self._patch(body)
+
         self.assertEqual(response.status_code, 400)
         self.assertEqual(list(response.json()), ["metadata_sig"])
+        self.assertEqual(stored(self.vault), landed)
+
+    def test_a_vault_that_moved_is_409_before_the_signature_is_judged(self):
+        Vault.objects.filter(pk=self.vault.pk).update(metadata_sig="TU9WRUQ")
+        landed = stored(self.vault)
+        body = self._signed(icon="key") | {"metadata_sig": "AXNpZ25hdHVyZQ"}
+        response = self._patch(body)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
         self.assertEqual(stored(self.vault), landed)
 
     def test_a_write_landing_while_this_one_is_checked_is_409(self):
@@ -585,6 +654,47 @@ class VaultUpdateTests(TestCase):
         self.assertEqual(self.vault.metadata_sig, "UkFDRUQ")
         self.assertEqual(self.vault.color, "accent")
         self.assertEqual(self.vault.icon, "lock")
+
+    def _absent(self, body):
+        return self._patch(body, reverse("vault-detail", args=[uuid.uuid4()]))
+
+    def test_a_vault_deleted_while_it_is_checked_answers_like_one_never_there(self):
+        body = self._signed(icon="key")
+        verify = vault_service.verify_signature
+
+        def verify_then_delete(*args, **kwargs):
+            verify(*args, **kwargs)
+            Vault.objects.filter(pk=self.vault.pk).delete()
+
+        with mock.patch.object(vault_service, "verify_signature", verify_then_delete):
+            response = self._patch(body)
+        absent = self._absent(body)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            (response.status_code, response.content),
+            (absent.status_code, absent.content),
+        )
+
+    def test_a_vault_deleted_once_it_was_written_answers_404(self):
+        """The answer reads the vault again: gone by then, it is a vault that
+        is not there."""
+        body = self._signed(icon="key")
+        update = vault_views.update_vault
+
+        def update_then_delete(*args, **kwargs):
+            update(*args, **kwargs)
+            Vault.objects.filter(pk=self.vault.pk).delete()
+
+        with mock.patch.object(vault_views, "update_vault", update_then_delete):
+            response = self._patch(body)
+        absent = self._absent(body)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            (response.status_code, response.content),
+            (absent.status_code, absent.content),
+        )
 
     # --- who may ----------------------------------------------------------
 
@@ -627,12 +737,38 @@ class VaultUpdateTests(TestCase):
         """A signature that does not verify must not answer a member 400
         where a good one answers 403: the role decides, not the bytes."""
         theirs = self._shared_with_me()
+        before = stored(theirs)
         url = reverse("vault-detail", args=[theirs.uuid])
         good = self._patch(self._signed(theirs, icon="key"), url)
-        bad = self._patch({"icon": "key", "metadata_sig": "AXNpZ25hdHVyZQ"}, url)
-        self.assertEqual(
-            (bad.status_code, bad.content), (good.status_code, good.content)
-        )
+        self.assertEqual(good.status_code, 403)
+        for label, body in (
+            ("a signature that does not verify", {"metadata_sig": "AXNpZ25hdHVyZQ"}),
+            ("a signature it did not read", {"expected_sig": "TU9WRUQ"}),
+            ("a field of the wrong shape", {"icon": "lock'; DROP"}),
+        ):
+            with self.subTest(body=label):
+                bad = self._patch(self._signed(theirs, icon="key") | body, url)
+                self.assertEqual(
+                    (bad.status_code, bad.content), (good.status_code, good.content)
+                )
+        for label, body in (
+            ("no signature", {"icon": "key", "expected_sig": theirs.metadata_sig}),
+            ("neither signature", {"icon": "key"}),
+            ("nothing", {}),
+        ):
+            with self.subTest(body=label):
+                bad = self._patch(body, url)
+                self.assertEqual(
+                    (bad.status_code, bad.content), (good.status_code, good.content)
+                )
+        self.assertEqual(stored(theirs), before)
+
+    def test_an_owner_is_told_which_field_of_the_body_is_missing(self):
+        """The other side of the refusal above: the role lets the owner in,
+        so the body is what answers."""
+        response = self._patch({"icon": "key", "expected_sig": "AQ"})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"metadata_sig": ["This field is required."]})
 
     def _withdrawn(self, action_id):
         action = VaultTargetActionRegistry.get(action_id)
@@ -802,7 +938,7 @@ class VaultEntryCountTests(TestCase):
         )
         response = self.client.patch(
             f"{LIST_URL}/{self.vault.uuid}",
-            {"is_favorite": True, "metadata_sig": signature},
+            signed_update(self.vault, signature, is_favorite=True),
             JSON,
         )
         self.assertEqual(response.status_code, 200)

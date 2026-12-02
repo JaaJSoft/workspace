@@ -25,6 +25,7 @@ from workspace.vault.tests.factories import (
     make_vault,
     sealed,
     sign,
+    signed_update,
     tag_signature,
 )
 
@@ -95,9 +96,10 @@ class TagApiCase(TestCase):
         return self.client.post(LIST_URL, body, JSON)
 
     def signed_change(self, tag, **changes):
-        """*changes* and the signature of the tag once they land."""
+        """*changes*, the signature the tag was read with and its signature
+        once they land."""
         signature = tag_signature(self.signer, self.identity, tag, **changes)
-        return {**changes, "metadata_sig": signature}
+        return signed_update(tag, signature, **changes)
 
     def _patch(self, tag_uuid, body):
         return self.client.patch(f"{LIST_URL}/{tag_uuid}", body, JSON)
@@ -240,20 +242,20 @@ class TagCreateTests(TagApiCase):
 
     def test_a_vault_out_of_reach_is_refused_like_one_that_does_not_exist(self):
         absent_vault = make_vault(self.other_user)
-        absent_uuid = absent_vault.uuid
         hidden_body = self.signed_tag(vault=self.other_vault)
         absent_body = self.signed_tag(vault=absent_vault)
         absent_vault.delete()
+        tags = VaultTag.objects.count()
 
         hidden = self._create(hidden_body)
         absent = self._create(absent_body)
 
         self.assertEqual(hidden.status_code, 400)
-        self.assertEqual(list(hidden.json()), ["vault"])
+        self.assertEqual(hidden.json(), {"vault": ["This vault does not exist."]})
         self.assertEqual(
-            answer(hidden, self.other_vault.uuid), answer(absent, absent_uuid)
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
         )
-        self.assertFalse(VaultTag.objects.filter(uuid=hidden_body["uuid"]).exists())
+        self.assertEqual(VaultTag.objects.count(), tags)
         self.assertEqual(VaultTag.objects.filter(vault=self.other_vault).count(), 1)
 
     def test_a_client_supplied_uuid_never_takes_over_an_existing_row(self):
@@ -323,9 +325,38 @@ class TagUpdateTests(TagApiCase):
 
     def test_a_patch_without_a_signature_is_refused(self):
         before = stored(self.tag)
-        response = self._patch(self.tag.uuid, {"color": "error"})
+        body = self.signed_change(self.tag, color="error")
+        del body["metadata_sig"]
+        response = self._patch(self.tag.uuid, body)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(list(response.json()), ["metadata_sig"])
+        self.assertEqual(stored(self.tag), before)
+
+    def test_a_patch_without_the_signature_it_read_is_refused(self):
+        before = stored(self.tag)
+        body = self.signed_change(self.tag, color="error")
+        del body["expected_sig"]
+        response = self._patch(self.tag.uuid, body)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"expected_sig": ["This field is required."]})
+        self.assertEqual(stored(self.tag), before)
+
+    def test_a_patch_with_neither_signature_names_both(self):
+        before = stored(self.tag)
+        response = self._patch(self.tag.uuid, {"color": "error"})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(set(response.json()), {"expected_sig", "metadata_sig"})
+        self.assertEqual(stored(self.tag), before)
+
+    def test_a_malformed_expected_signature_is_refused_under_its_name(self):
+        before = stored(self.tag)
+        for value in ("", "not base64url!", None):
+            with self.subTest(value=value):
+                body = self.signed_change(self.tag, color="error")
+                body["expected_sig"] = value
+                response = self._patch(self.tag.uuid, body)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(list(response.json()), ["expected_sig"])
         self.assertEqual(stored(self.tag), before)
 
     def test_recolouring_with_a_signature_over_another_colour_is_refused(self):
@@ -343,13 +374,15 @@ class TagUpdateTests(TagApiCase):
             self.other_signer, self.other_identity, self.tag, color="error"
         )
         response = self._patch(
-            self.tag.uuid, {"color": "error", "metadata_sig": signature}
+            self.tag.uuid, signed_update(self.tag, signature, color="error")
         )
         self.assertEqual(response.status_code, 400)
         self.assertEqual(list(response.json()), ["metadata_sig"])
         self.assertEqual(stored(self.tag), before)
 
-    def test_a_patch_signed_before_another_write_is_refused(self):
+    def test_a_patch_made_before_another_write_is_409(self):
+        """A stale tab sends the signature it read: the tag no longer
+        carries it, whatever the other write changed."""
         stale = VaultTag.objects.get(pk=self.tag.pk)
         first = self.signed_change(self.tag, encrypted_name=sealed("renamed"))
         self.assertEqual(self._patch(self.tag.uuid, first).status_code, 200)
@@ -357,8 +390,50 @@ class TagUpdateTests(TagApiCase):
 
         response = self._patch(self.tag.uuid, self.signed_change(stale, color="error"))
 
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertEqual(stored(self.tag), landed)
+
+    def test_two_tabs_changing_the_same_field_keep_the_first_write(self):
+        """The second body, laid over the tag as it is now, gives the very
+        record its tab signed: only the signature it read says the tag
+        moved."""
+        stale = VaultTag.objects.get(pk=self.tag.pk)
+        first = self.signed_change(self.tag, color="error")
+        self.assertEqual(self._patch(self.tag.uuid, first).status_code, 200)
+        landed = stored(self.tag)
+
+        response = self._patch(self.tag.uuid, self.signed_change(stale, color="accent"))
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertEqual(stored(self.tag), landed)
+        self.assertEqual(landed["color"], "error")
+
+    def test_the_current_signature_does_not_carry_a_stale_one_in(self):
+        """Naming the signature the tag carries now is half of it: the new
+        one still has to cover the tag as it will be stored."""
+        stale = VaultTag.objects.get(pk=self.tag.pk)
+        first = self.signed_change(self.tag, encrypted_name=sealed("renamed"))
+        self.assertEqual(self._patch(self.tag.uuid, first).status_code, 200)
+        landed = stored(self.tag)
+
+        body = self.signed_change(stale, color="error")
+        body["expected_sig"] = landed["metadata_sig"]
+        response = self._patch(self.tag.uuid, body)
+
         self.assertEqual(response.status_code, 400)
         self.assertEqual(list(response.json()), ["metadata_sig"])
+        self.assertEqual(stored(self.tag), landed)
+
+    def test_a_tag_that_moved_is_409_before_the_signature_is_judged(self):
+        VaultTag.objects.filter(pk=self.tag.pk).update(metadata_sig="TU9WRUQ")
+        landed = stored(self.tag)
+        body = self.signed_change(self.tag, color="error")
+        body["metadata_sig"] = "AXNpZ25hdHVyZQ"
+        response = self._patch(self.tag.uuid, body)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
         self.assertEqual(stored(self.tag), landed)
 
     def test_a_write_landing_while_this_one_is_checked_is_409(self):
@@ -380,6 +455,24 @@ class TagUpdateTests(TagApiCase):
         self.assertEqual(self.tag.metadata_sig, "UkFDRUQ")
         self.assertEqual(self.tag.encrypted_name, sealed("raced"))
         self.assertEqual(self.tag.color, "neutral")
+
+    def test_a_tag_deleted_while_it_is_checked_answers_like_one_never_there(self):
+        body = self.signed_change(self.tag, color="error")
+        verify = tag_service.verify_signature
+
+        def verify_then_delete(*args, **kwargs):
+            verify(*args, **kwargs)
+            VaultTag.objects.filter(pk=self.tag.pk).delete()
+
+        with mock.patch.object(tag_service, "verify_signature", verify_then_delete):
+            response = self._patch(self.tag.uuid, body)
+        absent = self._patch(uuid.uuid4(), body)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            (response.status_code, response.content),
+            (absent.status_code, absent.content),
+        )
 
     def test_a_tag_out_of_reach_answers_like_one_that_does_not_exist(self):
         before = stored(self.other_vault_tag)
@@ -538,6 +631,40 @@ class TagDeleteTests(TagRemovalCase):
         )
         self.assertNothingRemoved()
 
+    def test_an_account_without_an_active_identity_cannot_delete(self):
+        AccountIdentity.objects.filter(pk=self.identity.pk).update(
+            state=AccountIdentity.State.PENDING
+        )
+        response = self._delete(self.loose.uuid)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertTrue(VaultTag.objects.filter(pk=self.loose.pk).exists())
+
+    def test_no_account_is_one_refusal_whatever_the_tag_carries(self):
+        AccountIdentity.objects.filter(pk=self.identity.pk).update(
+            state=AccountIdentity.State.PENDING
+        )
+        loose = self._delete(self.loose.uuid)
+        carried = self._delete(self.tag.uuid)
+        self.assertEqual(
+            (carried.status_code, carried.content), (loose.status_code, loose.content)
+        )
+        self.assertNothingRemoved()
+
+    def test_without_an_account_a_tag_out_of_reach_still_answers_404(self):
+        stranger = make_account("stranger")[0]
+        theirs = self._tag("x", make_vault(stranger))
+        AccountIdentity.objects.filter(pk=self.identity.pk).update(
+            state=AccountIdentity.State.PENDING
+        )
+        hidden = self._delete(theirs.uuid)
+        absent = self._delete(uuid.uuid4())
+        self.assertEqual(hidden.status_code, 404)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
+        self.assertTrue(VaultTag.objects.filter(pk=theirs.pk).exists())
+
     def test_an_anonymous_caller_is_refused(self):
         self.client.logout()
         response = self._delete(self.loose.uuid)
@@ -576,7 +703,8 @@ class TagBatchDeleteTests(TagRemovalCase):
 
     def test_a_trashed_carrier_stays_in_the_trash(self):
         stamp = VaultEntry.objects.get(pk=self.carriers[1].pk).deleted_at
-        self._batch([self.tag], [self.resigned(e) for e in self.carriers])
+        response = self._batch([self.tag], [self.resigned(e) for e in self.carriers])
+        self.assertEqual(response.status_code, 204)
         self.assertEqual(
             VaultEntry.objects.get(pk=self.carriers[1].pk).deleted_at, stamp
         )
@@ -665,7 +793,7 @@ class TagBatchDeleteTests(TagRemovalCase):
                 self.assertNothingRemoved()
 
     def test_entries_signed_by_another_account_are_refused(self):
-        _stranger, signer, identity = make_account("stranger")
+        signer, identity = make_account("stranger")[1:]
         entries = [
             self.resigned(e, signer=signer, identity=identity) for e in self.carriers
         ]

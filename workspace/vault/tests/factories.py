@@ -85,6 +85,12 @@ def make_key_wrap(vault, recipient, **overrides):
     return VaultKeyWrap.objects.create(vault=vault, recipient=recipient, **fields)
 
 
+def signed_update(row, signature, **changes):
+    """The body of an update of *row*: *changes*, the signature *row* was
+    read with and *signature*, the one it will be stored under."""
+    return {**changes, "expected_sig": row.metadata_sig, "metadata_sig": signature}
+
+
 def vault_signature(signer, identity, vault, **changes):
     """*signer*'s signature of *vault* as it will be stored once *changes*
     land: what a browser sends with a partial update."""

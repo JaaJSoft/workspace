@@ -407,11 +407,14 @@ class UnverifiedCarrierBrowserTests(VaultBrowserCase):
         VaultEntry.objects.filter(pk=entry.pk).update(metadata_sig=forged)
         tag = VaultTag.objects.get()
         deletions = []
+        # Both ways a tag can be deleted: the signed batch, and the plain
+        # DELETE of one no entry carries.
+        tag_routes = ("/tags/batch", f"/tags/{tag.uuid}")
         self.page.on(
             "request",
             lambda request: (
-                deletions.append(request.url)
-                if request.url.endswith("/tags/batch")
+                deletions.append(f"{request.method} {request.url}")
+                if request.method != "GET" and request.url.endswith(tag_routes)
                 else None
             ),
         )

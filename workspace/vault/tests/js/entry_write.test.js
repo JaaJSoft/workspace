@@ -481,6 +481,7 @@ test('an edit is addressed by its URL and carries every signed attribute', async
   assert.deepStrictEqual(Object.keys(body).sort(), [
     'encrypted_name',
     'encrypted_notes',
+    'expected_sig',
     'fields',
     'folder',
     'is_favorite',
@@ -488,6 +489,14 @@ test('an edit is addressed by its URL and carries every signed attribute', async
     'tags',
     'type',
   ]);
+  // The row the edit was made from: the server refuses it once that changed.
+  assert.equal(body.expected_sig, 'AQ');
+});
+
+test('a new entry names no row it was made from', async () => {
+  const { ctx, session } = builder();
+  const body = await ctx.buildEntryWriteRequest(session, VAULT, DRAFT);
+  assert.equal('expected_sig' in body, false);
 });
 
 const SIGNED_ROW = Object.assign({}, STORED_ROW, {
@@ -497,19 +506,21 @@ const SIGNED_ROW = Object.assign({}, STORED_ROW, {
   fields: { password: 'ct:password', username: 'ct:username' },
 });
 
-test('a re-signature sends what it changes and the signature, nothing else', async () => {
+test('a re-signature sends what it changes and the two signatures, nothing else', async () => {
   // The server lays the body over the row it holds: sending the rest would
-  // be sending a second copy to disagree with.
+  // be sending a second copy to disagree with. `expected_sig` is the
+  // signature the row was read with, which the server writes against.
   const { ctx, session } = builder();
   const favorite = await ctx.buildEntryResignRequest(session, VAULT, SIGNED_ROW, { is_favorite: true });
   const moved = await ctx.buildEntryResignRequest(session, VAULT, SIGNED_ROW, { folder: null });
   const tagged = await ctx.buildEntryResignRequest(session, VAULT, SIGNED_ROW, { tags: ['t-1', 't-2'] });
 
-  assert.deepStrictEqual({ ...favorite }, { is_favorite: true, metadata_sig: 'signature' });
-  assert.deepStrictEqual({ ...moved }, { folder: null, metadata_sig: 'signature' });
+  const signatures = { expected_sig: 'AQ', metadata_sig: 'signature' };
+  assert.deepStrictEqual({ ...favorite }, { is_favorite: true, ...signatures });
+  assert.deepStrictEqual({ ...moved }, { folder: null, ...signatures });
   assert.deepStrictEqual(
     { ...tagged, tags: Array.from(tagged.tags) },
-    { tags: ['t-1', 't-2'], metadata_sig: 'signature' },
+    { tags: ['t-1', 't-2'], ...signatures },
   );
 });
 

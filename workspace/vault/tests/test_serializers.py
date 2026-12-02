@@ -25,6 +25,9 @@ from workspace.vault.tests.reference.encoding import to_base64url
 
 VALID_PARAMS = {"v": "1.3", "m": 65536, "t": 3, "p": 2}
 OPAQUE = "AAAABBBBCCCCDDDD"
+# What an update carries next to its changes: the signature the record was
+# read with, and the one it will be stored under.
+SIGNATURES = {"expected_sig": "EEEEFFFFGGGGHHHH", "metadata_sig": OPAQUE}
 
 
 def ciphertext(format_version=2, aead_id=1, iv_len=12):
@@ -193,7 +196,7 @@ class VaultUpdateSerializerTests(SimpleTestCase):
             "icon": "lock",
             "color": "primary",
             "is_favorite": False,
-            "metadata_sig": OPAQUE,
+            **SIGNATURES,
         }
         payload.update(overrides)
         return payload
@@ -299,7 +302,7 @@ class CiphertextHeaderTests(SimpleTestCase):
             "icon": "lock",
             "color": "primary",
             "is_favorite": False,
-            "metadata_sig": OPAQUE,
+            **SIGNATURES,
             **overrides,
         }
 
@@ -397,8 +400,9 @@ class CiphertextHeaderTests(SimpleTestCase):
 
 
 class SignedWriteTests(SimpleTestCase):
-    """A write of a signed record, whole or partial, carries the signature
-    of the record as it will be stored."""
+    """A change to a signed record, whole or partial, carries two
+    signatures: the one the record was read with, and the one of the record as
+    it will be stored."""
 
     PARTIAL = (
         (VaultUpdateSerializer, {"icon": "key"}),
@@ -407,44 +411,54 @@ class SignedWriteTests(SimpleTestCase):
         (VaultEntryUpdateSerializer, {"is_favorite": True}),
     )
 
-    def test_a_partial_write_takes_one_field_and_the_signature(self):
+    def test_a_partial_write_takes_one_field_and_the_two_signatures(self):
         for serializer_class, change in self.PARTIAL:
             with self.subTest(serializer=serializer_class.__name__):
                 serializer = serializer_class(
-                    data={**change, "metadata_sig": OPAQUE}, partial=True
+                    data={**change, **SIGNATURES}, partial=True
                 )
                 self.assertTrue(serializer.is_valid(), serializer.errors)
                 self.assertEqual(
-                    dict(serializer.validated_data), {**change, "metadata_sig": OPAQUE}
+                    dict(serializer.validated_data), {**change, **SIGNATURES}
                 )
 
     def test_a_partial_write_without_a_signature_is_refused_under_its_name(self):
         for serializer_class, change in self.PARTIAL:
+            for missing in SIGNATURES:
+                with self.subTest(
+                    serializer=serializer_class.__name__, missing=missing
+                ):
+                    data = {**change, **SIGNATURES}
+                    del data[missing]
+                    serializer = serializer_class(data=data, partial=True)
+                    self.assertFalse(serializer.is_valid())
+                    self.assertEqual(list(serializer.errors), [missing])
+
+    def test_a_partial_write_with_neither_signature_names_both(self):
+        for serializer_class, change in self.PARTIAL:
             with self.subTest(serializer=serializer_class.__name__):
                 serializer = serializer_class(data=change, partial=True)
                 self.assertFalse(serializer.is_valid())
-                self.assertEqual(list(serializer.errors), ["metadata_sig"])
+                self.assertEqual(set(serializer.errors), set(SIGNATURES))
 
-    def test_a_partial_write_of_the_signature_alone_is_accepted(self):
-        for serializer_class, _change in self.PARTIAL:
+    def test_a_partial_write_of_the_signatures_alone_is_accepted(self):
+        for serializer_class, _ in self.PARTIAL:
             with self.subTest(serializer=serializer_class.__name__):
-                serializer = serializer_class(
-                    data={"metadata_sig": OPAQUE}, partial=True
-                )
+                serializer = serializer_class(data=SIGNATURES, partial=True)
                 self.assertTrue(serializer.is_valid(), serializer.errors)
-                self.assertEqual(list(serializer.validated_data), ["metadata_sig"])
+                self.assertEqual(dict(serializer.validated_data), SIGNATURES)
 
     def test_a_partial_write_fills_nothing_in(self):
         """A parent, a folder or a tag set left out of a partial body is
         left alone: a default laid over the stored value would move the
         record to the root, or strip its tags, on every unrelated change."""
         folder = VaultFolderUpdateSerializer(
-            data={"position": 3, "metadata_sig": OPAQUE}, partial=True
+            data={"position": 3, **SIGNATURES}, partial=True
         )
         self.assertTrue(folder.is_valid(), folder.errors)
         self.assertNotIn("parent", folder.validated_data)
         entry = VaultEntryUpdateSerializer(
-            data={"is_favorite": True, "metadata_sig": OPAQUE}, partial=True
+            data={"is_favorite": True, **SIGNATURES}, partial=True
         )
         self.assertTrue(entry.is_valid(), entry.errors)
         self.assertNotIn("folder", entry.validated_data)
@@ -452,12 +466,12 @@ class SignedWriteTests(SimpleTestCase):
 
     def test_a_partial_write_can_name_no_parent_and_no_folder(self):
         folder = VaultFolderUpdateSerializer(
-            data={"parent": None, "metadata_sig": OPAQUE}, partial=True
+            data={"parent": None, **SIGNATURES}, partial=True
         )
         self.assertTrue(folder.is_valid(), folder.errors)
         self.assertIsNone(folder.validated_data["parent"])
         entry = VaultEntryUpdateSerializer(
-            data={"folder": None, "tags": [], "metadata_sig": OPAQUE}, partial=True
+            data={"folder": None, "tags": [], **SIGNATURES}, partial=True
         )
         self.assertTrue(entry.is_valid(), entry.errors)
         self.assertIsNone(entry.validated_data["folder"])
@@ -465,17 +479,36 @@ class SignedWriteTests(SimpleTestCase):
 
     def test_an_empty_or_malformed_signature_is_refused(self):
         for serializer_class, change in self.PARTIAL:
-            for signature in ("", "not base64url!", None):
-                with self.subTest(
-                    serializer=serializer_class.__name__, signature=signature
-                ):
-                    serializer = serializer_class(
-                        data={**change, "metadata_sig": signature}, partial=True
-                    )
-                    self.assertFalse(serializer.is_valid())
-                    self.assertEqual(list(serializer.errors), ["metadata_sig"])
+            for name in SIGNATURES:
+                for signature in ("", "not base64url!", None):
+                    with self.subTest(
+                        serializer=serializer_class.__name__,
+                        name=name,
+                        signature=signature,
+                    ):
+                        serializer = serializer_class(
+                            data={**change, **SIGNATURES, name: signature},
+                            partial=True,
+                        )
+                        self.assertFalse(serializer.is_valid())
+                        self.assertEqual(list(serializer.errors), [name])
 
     def test_a_whole_entry_may_leave_its_folder_and_its_tags_out(self):
+        serializer = VaultEntryUpdateSerializer(
+            data={
+                "type": "login",
+                "is_favorite": False,
+                "encrypted_name": CIPHERTEXT,
+                "encrypted_notes": "",
+                "fields": {},
+                **SIGNATURES,
+            }
+        )
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertIsNone(serializer.validated_data["folder"])
+        self.assertEqual(serializer.validated_data["tags"], [])
+
+    def test_a_whole_entry_without_the_signature_it_was_read_with_is_refused(self):
         serializer = VaultEntryUpdateSerializer(
             data={
                 "type": "login",
@@ -486,14 +519,27 @@ class SignedWriteTests(SimpleTestCase):
                 "metadata_sig": OPAQUE,
             }
         )
-        self.assertTrue(serializer.is_valid(), serializer.errors)
-        self.assertIsNone(serializer.validated_data["folder"])
-        self.assertEqual(serializer.validated_data["tags"], [])
+        self.assertFalse(serializer.is_valid())
+        self.assertEqual(list(serializer.errors), ["expected_sig"])
+
+    def test_a_creation_is_made_against_no_earlier_record(self):
+        """Nothing was read before a record exists: its body carries the
+        one signature it will be stored under."""
+        for serializer_class in (
+            VaultCreateSerializer,
+            VaultFolderCreateSerializer,
+            VaultTagCreateSerializer,
+            VaultEntryCreateSerializer,
+        ):
+            with self.subTest(serializer=serializer_class.__name__):
+                declared = set(serializer_class().fields)
+                self.assertIn("metadata_sig", declared)
+                self.assertNotIn("expected_sig", declared)
 
     def test_an_update_declares_neither_a_uuid_nor_a_vault(self):
         """A change cannot re-point a record: the row is the one its path
         names, in the vault it already sits in."""
-        for serializer_class, _change in self.PARTIAL:
+        for serializer_class, _ in self.PARTIAL:
             with self.subTest(serializer=serializer_class.__name__):
                 declared = set(serializer_class().fields)
                 self.assertFalse(declared & {"uuid", "vault", "key_version"})

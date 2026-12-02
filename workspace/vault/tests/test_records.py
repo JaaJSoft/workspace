@@ -10,6 +10,7 @@ from workspace.vault.services.records import (
     RecordChanged,
     SignatureRefused,
     UuidTaken,
+    expect_signature,
     minting,
     store_signed,
     verify_signature,
@@ -40,6 +41,29 @@ class VerifySignatureTests(TestCase):
             with self.subTest(signature=signature):
                 with self.assertRaises(SignatureRefused):
                     verify_signature(self.payload, self.identity, signature)
+
+
+class ExpectSignatureTests(TestCase):
+    def setUp(self):
+        self.user = make_account("owner")[0]
+        self.vault = make_vault(self.user, metadata_sig="READ")
+
+    def test_a_row_carrying_the_signature_it_was_read_with_passes(self):
+        expect_signature(self.vault, "READ")
+
+    def test_a_row_that_carries_another_signature_has_changed(self):
+        for expected in ("MOVED", "read", "READ ", ""):
+            with self.subTest(expected=expected):
+                with self.assertRaises(RecordChanged):
+                    expect_signature(self.vault, expected)
+
+    def test_it_judges_the_row_it_is_handed_and_writes_nothing(self):
+        """The comparison that counts is the one the write makes in the
+        database: this one only spares a signature check on a row already
+        known to have moved."""
+        Vault.objects.filter(pk=self.vault.pk).update(metadata_sig="MOVED")
+        expect_signature(self.vault, "READ")
+        self.assertEqual(Vault.objects.get(pk=self.vault.pk).metadata_sig, "MOVED")
 
 
 class StoreSignedTests(TestCase):

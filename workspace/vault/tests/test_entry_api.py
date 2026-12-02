@@ -10,7 +10,7 @@ import uuid
 from datetime import timedelta
 from unittest import mock
 
-from django.db import connection
+from django.db import IntegrityError, connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -30,7 +30,7 @@ from workspace.vault.services.entries import (
     required_entry_actions,
 )
 from workspace.vault.services.metadata import verify_record
-from workspace.vault.tests.api import JSON, answer
+from workspace.vault.tests.api import JSON
 from workspace.vault.tests.factories import (
     entry_signature,
     make_account,
@@ -38,8 +38,10 @@ from workspace.vault.tests.factories import (
     make_vault,
     sealed,
     sign,
+    signed_update,
 )
 from workspace.vault.views import context as view_context
+from workspace.vault.views import entries as entry_views
 
 LIST_URL = "/api/v1/vault/entries"
 NAME = sealed("AQID")
@@ -165,8 +167,8 @@ class EntryApiCase(TestCase):
         return body
 
     def signed_change(self, entry, *, signer=None, identity=None, **changes):
-        """*changes* and the signature of the entry once they land: the body
-        of a partial update."""
+        """*changes*, the signature the entry was read with and its
+        signature once they land: the body of a partial update."""
         signature = entry_signature(
             signer or self.signer, identity or self.identity, entry, **changes
         )
@@ -175,7 +177,7 @@ class EntryApiCase(TestCase):
             body["folder"] = str(body["folder"])
         if "tags" in body:
             body["tags"] = [str(tag) for tag in body["tags"]]
-        return {**body, "metadata_sig": signature}
+        return signed_update(entry, signature, **body)
 
     def _create(self, body):
         return self.client.post(LIST_URL, body, JSON)
@@ -230,17 +232,21 @@ class EntryCreateTests(EntryApiCase):
 
     def test_a_vault_out_of_reach_is_refused_like_one_that_does_not_exist(self):
         absent_vault = make_vault(self.other_user)
-        absent_uuid = absent_vault.uuid
         hidden_body = self.signed_entry(vault=self.other_vault)
         absent_body = self.signed_entry(vault=absent_vault)
         absent_vault.delete()
+        entries = VaultEntry.objects.count()
 
         hidden = self._create(hidden_body)
         absent = self._create(absent_body)
 
+        self.assertEqual(hidden.status_code, 400)
+        self.assertEqual(hidden.json(), {"vault": ["This vault does not exist."]})
         self.assertEqual(
-            answer(hidden, self.other_vault.uuid), answer(absent, absent_uuid)
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
         )
+        self.assertEqual(VaultEntry.objects.count(), entries)
+        self.assertFalse(EntryField.objects.exists())
 
     def test_a_folder_from_another_vault_is_refused(self):
         """Hole 2 - a folder belonging to a different vault."""
@@ -517,9 +523,11 @@ class EntryReplaceTests(EntryApiCase):
     """``PUT``: every signed attribute, whatever the entry held."""
 
     def _body(self, entry, **kwargs):
+        """Every signed attribute, and the signature *entry* was read with."""
         body = self.signed_entry(entry_uuid=entry.uuid, **kwargs)
         del body["uuid"]
         del body["vault"]
+        body["expected_sig"] = entry.metadata_sig
         return body
 
     def test_a_put_replaces_the_field_set(self):
@@ -563,6 +571,7 @@ class EntryReplaceTests(EntryApiCase):
             "encrypted_notes",
             "fields",
             "metadata_sig",
+            "expected_sig",
         ):
             with self.subTest(name=name):
                 body = self._body(entry, encrypted_name=sealed("BAUG"))
@@ -574,7 +583,7 @@ class EntryReplaceTests(EntryApiCase):
 
     def test_the_uuid_and_the_vault_of_a_body_are_not_read(self):
         entry = self._created()
-        body = self.signed_entry(entry_uuid=entry.uuid, is_favorite=True)
+        body = self._body(entry, is_favorite=True)
         body["uuid"] = str(self.other_entry.uuid)
         body["vault"] = str(self.other_vault.uuid)
         response = self._put(entry.uuid, body)
@@ -586,7 +595,7 @@ class EntryReplaceTests(EntryApiCase):
 
     def test_a_put_signed_for_another_entry_is_refused(self):
         before = snapshot(self.entry.uuid)
-        body = self.signed_entry()
+        body = self.signed_entry() | {"expected_sig": self.entry.metadata_sig}
         response = self._put(self.entry.uuid, body)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(list(response.json()), ["metadata_sig"])
@@ -596,9 +605,10 @@ class EntryReplaceTests(EntryApiCase):
         entry = self._created()
         before = snapshot(entry.uuid)
         mine = make_vault(self.user)
-        body = self.signed_entry(entry_uuid=entry.uuid, vault=mine, is_favorite=True)
+        body = self._body(entry, vault=mine, is_favorite=True)
         response = self._put(entry.uuid, body)
         self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["metadata_sig"])
         self.assertEqual(snapshot(entry.uuid), before)
 
     def test_updating_an_entry_the_caller_cannot_reach_answers_404(self):
@@ -648,9 +658,7 @@ class EntryReplaceTests(EntryApiCase):
 
     def test_a_member_replaces_an_entry_of_a_shared_vault(self):
         make_key_wrap(self.other_vault, self.user)
-        body = self.signed_entry(
-            entry_uuid=self.other_entry.uuid, vault=self.other_vault, is_favorite=True
-        )
+        body = self._body(self.other_entry, vault=self.other_vault, is_favorite=True)
         self.assertEqual(self._put(self.other_entry.uuid, body).status_code, 200)
         self.other_entry.refresh_from_db()
         self.assertTrue(self.other_entry.is_favorite)
@@ -691,6 +699,46 @@ class EntryReplaceTests(EntryApiCase):
         response = self._put(entry.uuid, self._body(entry))
         self.assertEqual(response.status_code, 200)
         self.assertIsNotNone(VaultEntry.objects.get(pk=entry.pk).deleted_at)
+
+    # --- the entry the client read -----------------------------------------
+
+    def test_a_put_made_before_another_write_is_409(self):
+        """A replacement names every attribute, so its signature verifies
+        over whatever the entry holds: only the signature it read says the
+        entry moved since."""
+        entry = self._created(tags=[self.tag], fields={"password": sealed("Ag")})
+        stale = self._body(entry, encrypted_name=sealed("BAUG"), fields={})
+        first = self._body(entry, encrypted_name=sealed("first"), tags=[self.tag])
+        self.assertEqual(self._put(entry.uuid, first).status_code, 200)
+        landed = snapshot(entry.uuid)
+
+        response = self._put(entry.uuid, stale)
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertEqual(snapshot(entry.uuid), landed)
+        self.assertEqual(landed["columns"]["encrypted_name"], sealed("first"))
+
+    def test_a_put_without_the_signature_it_read_is_refused(self):
+        entry = self._created()
+        before = snapshot(entry.uuid)
+        body = self._body(entry, encrypted_name=sealed("BAUG"))
+        del body["expected_sig"]
+        response = self._put(entry.uuid, body)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"expected_sig": ["This field is required."]})
+        self.assertEqual(snapshot(entry.uuid), before)
+
+    def test_an_entry_that_moved_is_409_before_the_signature_is_judged(self):
+        entry = self._created()
+        body = self._body(entry, encrypted_name=sealed("BAUG"))
+        body["metadata_sig"] = "AXNpZ25hdHVyZQ"
+        VaultEntry.objects.filter(pk=entry.pk).update(metadata_sig="TU9WRUQ")
+        landed = snapshot(entry.uuid)
+        response = self._put(entry.uuid, body)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertEqual(snapshot(entry.uuid), landed)
 
     # --- races ------------------------------------------------------------
 
@@ -765,6 +813,42 @@ class EntryReplaceTests(EntryApiCase):
             {"password": sealed("Ag")},
         )
 
+    def test_a_folder_or_a_tag_deleted_while_it_is_written_is_409(self):
+        """A foreign key checked when the transaction ends: the write is
+        refused there, and answered like any entry that changed meanwhile."""
+        entry = self._created()
+        before = snapshot(entry.uuid)
+        body = self._body(entry, folder=self.folder, tags=[self.tag])
+        with mock.patch.object(
+            entry_service, "write_entry", side_effect=IntegrityError
+        ) as write:
+            response = self._put(entry.uuid, body)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        write.assert_called_once()
+        self.assertEqual(snapshot(entry.uuid), before)
+
+    def test_an_entry_destroyed_once_it_was_written_answers_404(self):
+        """The answer reads the entry again: gone by then, it is an entry
+        that is not there."""
+        entry = self._created()
+        body = self._body(entry, encrypted_name=sealed("BAUG"))
+        update = entry_views.update_entry
+
+        def update_then_destroy(*args, **kwargs):
+            update(*args, **kwargs)
+            VaultEntry.objects.filter(pk=entry.pk).delete()
+
+        with mock.patch.object(entry_views, "update_entry", update_then_destroy):
+            response = self._put(entry.uuid, body)
+        missing = self._put(uuid.uuid4(), body)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            (response.status_code, response.content),
+            (missing.status_code, missing.content),
+        )
+
     def test_required_actions_compare_tags_as_a_set(self):
         second = VaultTag.objects.create(
             vault=self.vault, encrypted_name=sealed("AQID"), metadata_sig="AQ"
@@ -786,6 +870,7 @@ class EntryReplaceTests(EntryApiCase):
         entry = self._created()
         body = self._body(entry, folder=self.folder)
         self._put(entry.uuid, body)  # warm whatever the first request caches
+        entry.refresh_from_db()
         body = self._body(entry, folder=None)
         with CaptureQueriesContext(connection) as captured:
             response = self._put(entry.uuid, body)
@@ -910,9 +995,38 @@ class EntryChangeTests(EntryApiCase):
 
     def test_a_patch_without_a_signature_is_refused(self):
         before = snapshot(self.full.uuid)
-        response = self._patch(self.full.uuid, {"is_favorite": True})
+        body = self.signed_change(self.full, is_favorite=True)
+        del body["metadata_sig"]
+        response = self._patch(self.full.uuid, body)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(list(response.json()), ["metadata_sig"])
+        self.assertEqual(snapshot(self.full.uuid), before)
+
+    def test_a_patch_without_the_signature_it_read_is_refused(self):
+        before = snapshot(self.full.uuid)
+        body = self.signed_change(self.full, is_favorite=True)
+        del body["expected_sig"]
+        response = self._patch(self.full.uuid, body)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"expected_sig": ["This field is required."]})
+        self.assertEqual(snapshot(self.full.uuid), before)
+
+    def test_a_patch_with_neither_signature_names_both(self):
+        before = snapshot(self.full.uuid)
+        response = self._patch(self.full.uuid, {"is_favorite": True})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(set(response.json()), {"expected_sig", "metadata_sig"})
+        self.assertEqual(snapshot(self.full.uuid), before)
+
+    def test_a_malformed_expected_signature_is_refused_under_its_name(self):
+        before = snapshot(self.full.uuid)
+        for value in ("", "not base64url!", None):
+            with self.subTest(value=value):
+                body = self.signed_change(self.full, is_favorite=True)
+                body["expected_sig"] = value
+                response = self._patch(self.full.uuid, body)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(list(response.json()), ["expected_sig"])
         self.assertEqual(snapshot(self.full.uuid), before)
 
     def test_a_signature_over_another_value_is_refused(self):
@@ -944,33 +1058,78 @@ class EntryChangeTests(EntryApiCase):
         self.assertEqual(list(response.json()), ["metadata_sig"])
         self.assertEqual(snapshot(self.full.uuid), before)
 
-    def test_a_patch_signed_before_another_write_is_refused(self):
-        """A stale tab signs the entry it read with its one change laid on:
-        the server lays the body over the entry as it is now, and the two no
-        longer agree."""
-        stale_tags = list(self.full.tags.values_list("uuid", flat=True))
-        stale_fields = dict(self.full.fields.values_list("field_id", "encrypted_value"))
-        stale = VaultEntry.objects.get(pk=self.full.pk)
+    def test_a_patch_made_before_another_write_is_409(self):
+        """A stale tab sends the signature it read: the entry no longer
+        carries it, whatever the other write changed."""
+        stale = self.signed_change(self.full, is_favorite=True)
         first = self.signed_change(
             self.full, tags=[self.second_tag.uuid], encrypted_name=sealed("BAUG")
         )
         self.assertEqual(self._patch(self.full.uuid, first).status_code, 200)
         landed = snapshot(self.full.uuid)
 
-        signature = entry_signature(
-            self.signer,
-            self.identity,
-            stale,
-            tags=stale_tags,
-            fields=stale_fields,
-            is_favorite=True,
+        response = self._patch(self.full.uuid, stale)
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertEqual(snapshot(self.full.uuid), landed)
+
+    def test_two_tabs_changing_the_same_attribute_keep_the_first_write(self):
+        """The second body, laid over the entry as it is now, gives the very
+        record its tab signed: only the signature it read says the entry
+        moved. Each attribute in turn, the two sets included."""
+        elsewhere = VaultFolder.objects.create(
+            vault=self.vault, encrypted_name=NAME, metadata_sig="AQ"
         )
-        response = self._patch(
-            self.full.uuid, {"is_favorite": True, "metadata_sig": signature}
+        for first, second in (
+            ({"encrypted_name": sealed("BAUG")}, {"encrypted_name": sealed("BAUH")}),
+            ({"encrypted_notes": sealed("one")}, {"encrypted_notes": ""}),
+            ({"folder": elsewhere.uuid}, {"folder": None}),
+            ({"tags": [self.second_tag.uuid]}, {"tags": []}),
+            (
+                {"fields": {"password": sealed("Bg")}},
+                {"fields": {"password": sealed("Cg")}},
+            ),
+        ):
+            with self.subTest(attribute=list(first)):
+                read = VaultEntry.objects.get(pk=self.full.pk)
+                stale = self.signed_change(read, **second)
+                landing = self.signed_change(read, **first)
+                self.assertEqual(self._patch(read.uuid, landing).status_code, 200)
+                landed = snapshot(read.uuid)
+
+                response = self._patch(read.uuid, stale)
+
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(list(response.json()), ["detail"])
+                self.assertEqual(snapshot(read.uuid), landed)
+                self.assertVerifies(read.uuid)
+
+    def test_the_current_signature_does_not_carry_a_stale_one_in(self):
+        """Naming the signature the entry carries now is half of it: the new
+        one still has to cover the entry as it will be stored."""
+        stale = self.signed_change(self.full, is_favorite=True)
+        first = self.signed_change(
+            self.full, tags=[self.second_tag.uuid], encrypted_name=sealed("BAUG")
         )
+        self.assertEqual(self._patch(self.full.uuid, first).status_code, 200)
+        landed = snapshot(self.full.uuid)
+
+        stale["expected_sig"] = landed["columns"]["metadata_sig"]
+        response = self._patch(self.full.uuid, stale)
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(list(response.json()), ["metadata_sig"])
+        self.assertEqual(snapshot(self.full.uuid), landed)
+
+    def test_an_entry_that_moved_is_409_before_the_signature_is_judged(self):
+        body = self.signed_change(self.full, is_favorite=True)
+        body["metadata_sig"] = "AXNpZ25hdHVyZQ"
+        VaultEntry.objects.filter(pk=self.full.pk).update(metadata_sig="TU9WRUQ")
+        landed = snapshot(self.full.uuid)
+        response = self._patch(self.full.uuid, body)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
         self.assertEqual(snapshot(self.full.uuid), landed)
 
     def test_a_write_landing_while_this_one_is_checked_is_409(self):

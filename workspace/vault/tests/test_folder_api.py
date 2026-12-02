@@ -13,7 +13,8 @@ from django.test import TestCase
 from workspace.vault.models import AccountIdentity, VaultFolder
 from workspace.vault.services import folders as folder_service
 from workspace.vault.services.metadata import folder_metadata_payload
-from workspace.vault.tests.api import JSON, answer
+from workspace.vault.services.records import RecordChanged
+from workspace.vault.tests.api import JSON
 from workspace.vault.tests.factories import (
     folder_signature,
     make_account,
@@ -21,7 +22,9 @@ from workspace.vault.tests.factories import (
     make_vault,
     sealed,
     sign,
+    signed_update,
 )
+from workspace.vault.views import folders as folder_views
 
 LIST_URL = "/api/v1/vault/folders"
 NAME = sealed("AQID")
@@ -103,12 +106,13 @@ class FolderApiCase(TestCase):
         return self.client.post(LIST_URL, body, JSON)
 
     def signed_change(self, folder, **changes):
-        """*changes* and the signature of the folder once they land."""
+        """*changes*, the signature the folder was read with and its
+        signature once they land."""
         signature = folder_signature(self.signer, self.identity, folder, **changes)
         body = dict(changes)
         if body.get("parent") is not None:
             body["parent"] = str(body["parent"])
-        return {**body, "metadata_sig": signature}
+        return signed_update(folder, signature, **body)
 
     def _patch(self, folder_uuid, body):
         return self.client.patch(f"{LIST_URL}/{folder_uuid}", body, JSON)
@@ -321,20 +325,20 @@ class FolderCreateTests(FolderApiCase):
 
     def test_a_vault_out_of_reach_is_refused_like_one_that_does_not_exist(self):
         absent_vault = make_vault(self.other_user)
-        absent_uuid = absent_vault.uuid
         hidden_body = self.signed_folder(vault=self.other_vault)
         absent_body = self.signed_folder(vault=absent_vault)
         absent_vault.delete()
+        folders = VaultFolder.objects.count()
 
         hidden = self._create(hidden_body)
         absent = self._create(absent_body)
 
         self.assertEqual(hidden.status_code, 400)
-        self.assertEqual(list(hidden.json()), ["vault"])
+        self.assertEqual(hidden.json(), {"vault": ["This vault does not exist."]})
         self.assertEqual(
-            answer(hidden, self.other_vault.uuid), answer(absent, absent_uuid)
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
         )
-        self.assertFalse(VaultFolder.objects.filter(uuid=hidden_body["uuid"]).exists())
+        self.assertEqual(VaultFolder.objects.count(), folders)
         self.assertEqual(VaultFolder.objects.filter(vault=self.other_vault).count(), 1)
 
     def test_a_parent_from_another_vault_is_refused_like_an_unknown_one(self):
@@ -443,9 +447,38 @@ class FolderUpdateTests(FolderApiCase):
 
     def test_a_patch_without_a_signature_is_refused(self):
         before = stored(self.folder)
-        response = self._patch(self.folder.uuid, {"position": 9})
+        body = self.signed_change(self.folder, position=9)
+        del body["metadata_sig"]
+        response = self._patch(self.folder.uuid, body)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(list(response.json()), ["metadata_sig"])
+        self.assertEqual(stored(self.folder), before)
+
+    def test_a_patch_without_the_signature_it_read_is_refused(self):
+        before = stored(self.folder)
+        body = self.signed_change(self.folder, position=9)
+        del body["expected_sig"]
+        response = self._patch(self.folder.uuid, body)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"expected_sig": ["This field is required."]})
+        self.assertEqual(stored(self.folder), before)
+
+    def test_a_patch_with_neither_signature_names_both(self):
+        before = stored(self.folder)
+        response = self._patch(self.folder.uuid, {"position": 9})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(set(response.json()), {"expected_sig", "metadata_sig"})
+        self.assertEqual(stored(self.folder), before)
+
+    def test_a_malformed_expected_signature_is_refused_under_its_name(self):
+        before = stored(self.folder)
+        for value in ("", "not base64url!", None):
+            with self.subTest(value=value):
+                body = self.signed_change(self.folder, position=9)
+                body["expected_sig"] = value
+                response = self._patch(self.folder.uuid, body)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(list(response.json()), ["expected_sig"])
         self.assertEqual(stored(self.folder), before)
 
     def test_renaming_with_a_signature_over_another_name_is_refused(self):
@@ -471,13 +504,15 @@ class FolderUpdateTests(FolderApiCase):
             self.other_signer, self.other_identity, self.folder, position=9
         )
         response = self._patch(
-            self.folder.uuid, {"position": 9, "metadata_sig": signature}
+            self.folder.uuid, signed_update(self.folder, signature, position=9)
         )
         self.assertEqual(response.status_code, 400)
         self.assertEqual(list(response.json()), ["metadata_sig"])
         self.assertEqual(stored(self.folder), before)
 
-    def test_a_patch_signed_before_another_write_is_refused(self):
+    def test_a_patch_made_before_another_write_is_409(self):
+        """A stale tab sends the signature it read: the folder no longer
+        carries it, whatever the other write changed."""
         stale = VaultFolder.objects.get(pk=self.folder.pk)
         first = self.signed_change(self.folder, encrypted_name=sealed("AQIE"))
         self.assertEqual(self._patch(self.folder.uuid, first).status_code, 200)
@@ -485,18 +520,77 @@ class FolderUpdateTests(FolderApiCase):
 
         response = self._patch(self.folder.uuid, self.signed_change(stale, position=9))
 
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertEqual(stored(self.folder), landed)
+
+    def test_two_tabs_changing_the_same_field_keep_the_first_write(self):
+        """The second body, laid over the folder as it is now, gives the
+        very record its tab signed: only the signature it read says the
+        folder moved."""
+        stale = VaultFolder.objects.get(pk=self.folder.pk)
+        first = self.signed_change(self.folder, position=5)
+        self.assertEqual(self._patch(self.folder.uuid, first).status_code, 200)
+        landed = stored(self.folder)
+
+        response = self._patch(self.folder.uuid, self.signed_change(stale, position=9))
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertEqual(stored(self.folder), landed)
+        self.assertEqual(landed["position"], 5)
+
+    def test_two_tabs_moving_the_same_folder_keep_the_first_move(self):
+        elsewhere = self._folder()
+        stale = VaultFolder.objects.get(pk=self.folder.pk)
+        first = self.signed_change(self.folder, parent=elsewhere.uuid)
+        self.assertEqual(self._patch(self.folder.uuid, first).status_code, 200)
+        landed = stored(self.folder)
+
+        response = self._patch(self.folder.uuid, self.signed_change(stale, parent=None))
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(stored(self.folder), landed)
+        self.assertEqual(landed["parent_id"], elsewhere.pk)
+
+    def test_the_current_signature_does_not_carry_a_stale_one_in(self):
+        """Naming the signature the folder carries now is half of it: the
+        new one still has to cover the folder as it will be stored."""
+        stale = VaultFolder.objects.get(pk=self.folder.pk)
+        first = self.signed_change(self.folder, encrypted_name=sealed("AQIE"))
+        self.assertEqual(self._patch(self.folder.uuid, first).status_code, 200)
+        landed = stored(self.folder)
+
+        body = self.signed_change(stale, position=9)
+        body["expected_sig"] = landed["metadata_sig"]
+        response = self._patch(self.folder.uuid, body)
+
         self.assertEqual(response.status_code, 400)
         self.assertEqual(list(response.json()), ["metadata_sig"])
         self.assertEqual(stored(self.folder), landed)
 
+    def test_a_folder_that_moved_is_409_before_the_signature_is_judged(self):
+        VaultFolder.objects.filter(pk=self.folder.pk).update(metadata_sig="TU9WRUQ")
+        landed = stored(self.folder)
+        body = self.signed_change(self.folder, position=9)
+        body["metadata_sig"] = "AXNpZ25hdHVyZQ"
+        response = self._patch(self.folder.uuid, body)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertEqual(stored(self.folder), landed)
+
     def test_a_write_landing_while_this_one_is_checked_is_409(self):
+        before = stored(self.folder)
         body = self.signed_change(self.folder, position=9)
         verify = folder_service.verify_signature
+        raced = []
 
         def verify_then_race(*args, **kwargs):
             verify(*args, **kwargs)
-            VaultFolder.objects.filter(pk=self.folder.pk).update(
-                metadata_sig="UkFDRUQ", encrypted_name=sealed("raced")
+            raced.append(
+                VaultFolder.objects.filter(pk=self.folder.pk).update(
+                    metadata_sig="UkFDRUQ", encrypted_name=sealed("raced")
+                )
             )
 
         with mock.patch.object(folder_service, "verify_signature", verify_then_race):
@@ -504,10 +598,29 @@ class FolderUpdateTests(FolderApiCase):
 
         self.assertEqual(response.status_code, 409)
         self.assertEqual(list(response.json()), ["detail"])
-        self.folder.refresh_from_db()
-        self.assertEqual(self.folder.metadata_sig, "UkFDRUQ")
-        self.assertEqual(self.folder.encrypted_name, sealed("raced"))
-        self.assertEqual(self.folder.position, 2)
+        self.assertEqual(raced, [1])
+        # The racing write went through this connection, inside the
+        # transaction the refusal rolls back: nothing of either is left.
+        self.assertEqual(stored(self.folder), before)
+
+    def test_a_folder_deleted_while_it_is_written_answers_like_one_never_there(self):
+        """The service finds no row left to write and says the folder
+        changed; the view reads it again before answering 409."""
+        body = self.signed_change(self.folder, position=9)
+
+        def deleted_meanwhile(*args, **kwargs):
+            VaultFolder.objects.filter(pk=self.folder.pk).delete()
+            raise RecordChanged
+
+        with mock.patch.object(folder_views, "update_folder", deleted_meanwhile):
+            response = self._patch(self.folder.uuid, body)
+        absent = self._patch(uuid.uuid4(), body)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            (response.status_code, response.content),
+            (absent.status_code, absent.content),
+        )
 
     def test_a_folder_out_of_reach_answers_like_one_that_does_not_exist(self):
         before = stored(self.other_vault_folder)
@@ -611,3 +724,70 @@ class FolderUpdateTests(FolderApiCase):
             self.folder.uuid, self.signed_change(self.folder, position=9)
         )
         self.assertIn("no-store", response["Cache-Control"])
+
+
+class FolderTreeLockTests(FolderApiCase):
+    """A change to the shape of a tree holds the tree before it reads it.
+
+    SQLite locks nothing on `select_for_update`, so what is pinned here is
+    that the lock is asked for, and for which vault.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.top = self._folder(position=1)
+        self.folder = self._folder(parent=self.top, position=2)
+
+    def _watched(self):
+        return mock.patch.object(folder_service, "lock_tree")
+
+    def assertHeld(self, lock, vault):
+        held = [set(call.args[0]) for call in lock.call_args_list]
+        self.assertEqual(held, [{vault.pk}])
+
+    def test_a_move_holds_the_tree_of_its_vault(self):
+        elsewhere = self._folder()
+        body = self.signed_change(self.folder, parent=elsewhere.uuid)
+        with self._watched() as lock:
+            self.assertEqual(self._patch(self.folder.uuid, body).status_code, 200)
+        self.assertHeld(lock, self.vault)
+
+    def test_a_move_to_the_root_holds_it_too(self):
+        body = self.signed_change(self.folder, parent=None)
+        with self._watched() as lock:
+            self.assertEqual(self._patch(self.folder.uuid, body).status_code, 200)
+        self.assertHeld(lock, self.vault)
+
+    def test_a_folder_created_under_a_parent_holds_the_tree(self):
+        body = self.signed_folder(parent=self.top)
+        with self._watched() as lock:
+            self.assertEqual(self._create(body).status_code, 201)
+        self.assertHeld(lock, self.vault)
+
+    def test_a_folder_of_a_shared_vault_holds_that_vault(self):
+        make_key_wrap(self.other_vault, self.user)
+        body = self.signed_folder(
+            vault=self.other_vault, parent=self.other_vault_folder
+        )
+        with self._watched() as lock:
+            self.assertEqual(self._create(body).status_code, 201)
+        self.assertHeld(lock, self.other_vault)
+
+    def test_a_rename_and_a_new_position_hold_nothing(self):
+        """Neither changes which folder sits under which."""
+        with self._watched() as lock:
+            for changes in ({"encrypted_name": sealed("AQIE")}, {"position": 9}):
+                with self.subTest(changes=list(changes)):
+                    folder = VaultFolder.objects.get(pk=self.folder.pk)
+                    body = self.signed_change(folder, **changes)
+                    self.assertEqual(self._patch(folder.uuid, body).status_code, 200)
+        lock.assert_not_called()
+
+    def test_a_move_refused_for_a_stale_signature_holds_nothing(self):
+        """The signature the client read is compared first: a request
+        answered 409 has no tree to check."""
+        VaultFolder.objects.filter(pk=self.folder.pk).update(metadata_sig="TU9WRUQ")
+        body = self.signed_change(self.folder, parent=None)
+        with self._watched() as lock:
+            self.assertEqual(self._patch(self.folder.uuid, body).status_code, 409)
+        lock.assert_not_called()

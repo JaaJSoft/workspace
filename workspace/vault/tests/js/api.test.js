@@ -58,13 +58,13 @@ test('the trash is a list of its own, ordered like the entries out of it', async
   );
 });
 
-test('a paged list is read to its end', async () => {
+test('a paged list is read to its end, each page starting on the last row read', async () => {
   // A vault past a thousand entries would otherwise open on its first page
   // and sign removals over a set the server knows to be incomplete.
   const pages = [
     answer([{ uuid: 'a' }, { uuid: 'b' }], { hasMore: 'true' }),
-    answer([{ uuid: 'c' }], { hasMore: 'true' }),
-    answer([{ uuid: 'd' }], { hasMore: 'false' }),
+    answer([{ uuid: 'b' }, { uuid: 'c' }], { hasMore: 'true' }),
+    answer([{ uuid: 'c' }, { uuid: 'd' }], { hasMore: 'false' }),
   ];
   const { api, calls } = withFetch((url, options, index) => pages[index]);
 
@@ -73,7 +73,7 @@ test('a paged list is read to its end', async () => {
   assert.deepEqual(rows.map((row) => row.uuid), ['a', 'b', 'c', 'd']);
   assert.deepEqual(
     calls.map((call) => new URL(call.url, 'http://x').searchParams.get('offset')),
-    ['0', '1000', '2000'],
+    ['0', '1', '2'],
   );
 });
 
@@ -93,31 +93,69 @@ test('reading stops when the header does not say there is more', async () => {
   assert.equal(calls.length, 1);
 });
 
-test('an empty page ends the reading whatever the header says', async () => {
+test('a list that moved under the read is read again from its start', async () => {
+  // Pages are cut by offset. `b` left the list after the first page, so `c`
+  // slid into its place and the second page starts on `d`: without the
+  // check on the row both pages share, `c` would never be read.
   const pages = [
-    answer([{ uuid: 'a' }], { hasMore: 'true' }),
-    answer([], { hasMore: 'true' }),
+    answer([{ uuid: 'a' }, { uuid: 'b' }], { hasMore: 'true' }),
+    answer([{ uuid: 'd' }], { hasMore: 'false' }),
+    answer([{ uuid: 'a' }, { uuid: 'c' }], { hasMore: 'true' }),
+    answer([{ uuid: 'c' }, { uuid: 'd' }], { hasMore: 'false' }),
   ];
   const { api, calls } = withFetch((url, options, index) => pages[index]);
 
-  const rows = await api.listTrash(VAULT);
+  const rows = await api.listEntries(VAULT);
 
-  assert.equal(rows.length, 1);
-  assert.equal(calls.length, 2);
+  assert.deepEqual(rows.map((row) => row.uuid), ['a', 'c', 'd']);
+  assert.deepEqual(
+    calls.map((call) => new URL(call.url, 'http://x').searchParams.get('offset')),
+    ['0', '1', '0', '1'],
+  );
 });
 
-test('a row pushed onto the next page while the list is read is kept once', async () => {
-  // Pages are cut by offset: an entry created between two of them moves every
-  // row down one, and the last row of a page comes back first on the next.
+test('a row added ahead of the read voids it too', async () => {
+  // `n` was created between the two pages: every row slid back one, and the
+  // second page starts on `a` where `b` was expected.
   const pages = [
     answer([{ uuid: 'a' }, { uuid: 'b' }], { hasMore: 'true' }),
-    answer([{ uuid: 'b' }, { uuid: 'c' }], { hasMore: 'false' }),
+    answer([{ uuid: 'a' }, { uuid: 'b' }], { hasMore: 'false' }),
+    answer([{ uuid: 'n' }, { uuid: 'a' }], { hasMore: 'true' }),
+    answer([{ uuid: 'a' }, { uuid: 'b' }], { hasMore: 'false' }),
   ];
   const { api } = withFetch((url, options, index) => pages[index]);
 
   const rows = await api.listEntries(VAULT);
 
-  assert.deepEqual(rows.map((row) => row.uuid), ['a', 'b', 'c']);
+  assert.deepEqual(rows.map((row) => row.uuid), ['n', 'a', 'b']);
+});
+
+test('a page that promises more and brings nothing new voids the read', async () => {
+  const pages = [
+    answer([{ uuid: 'a' }], { hasMore: 'true' }),
+    answer([{ uuid: 'a' }], { hasMore: 'true' }),
+    answer([{ uuid: 'a' }], { hasMore: 'false' }),
+  ];
+  const { api, calls } = withFetch((url, options, index) => pages[index]);
+
+  const rows = await api.listTrash(VAULT);
+
+  assert.deepEqual(rows.map((row) => row.uuid), ['a']);
+  assert.equal(calls.length, 3);
+});
+
+test('a list that keeps moving is refused rather than returned with a hole', async () => {
+  // An export or a deletion would be built on whatever came back.
+  const { api, calls } = withFetch((url) => (
+    new URL(url, 'http://x').searchParams.get('offset') === '0'
+      ? answer([{ uuid: 'a' }, { uuid: 'b' }], { hasMore: 'true' })
+      : answer([{ uuid: 'z' }], { hasMore: 'false' })
+  ));
+
+  await assert.rejects(api.listEntries(VAULT), (err) => (
+    err.name === 'VaultApiError' && err.status === 0
+  ));
+  assert.equal(calls.length, 6);
 });
 
 test('a page the server refuses rejects the whole reading', async () => {

@@ -136,17 +136,36 @@ class BatchShapeTests(EntryBatchCase):
         self.assertEqual(response.status_code, 400)
         self.assertTrue(VaultEntry.objects.filter(pk=entry.pk).exists())
 
+    def _entries(self, count, *, trashed):
+        return VaultEntry.objects.bulk_create(
+            VaultEntry(
+                vault=self.vault,
+                type=EntryType.LOGIN,
+                encrypted_name="AQID",
+                metadata_sig="AQ",
+                deleted_at=timezone.now() if trashed else None,
+            )
+            for _ in range(count)
+        )
+
     def test_a_batch_over_the_cap_is_refused(self):
+        """Entries the caller owns, each one the action could take: the
+        size of the list is all there is to refuse."""
         self.assertEqual(UUID_CAP, 1000)
-        for action in ("trash", "restore", "delete"):
+        for action, trashed in (("trash", False), ("restore", True), ("delete", True)):
             with self.subTest(action=action):
-                body = {
-                    "action": action,
-                    "uuids": [str(uuid.uuid4()) for _ in range(UUID_CAP + 1)],
-                }
-                response = self.client.post(BATCH_URL, body, JSON)
+                entries = self._entries(UUID_CAP + 1, trashed=trashed)
+                before = self.stamps()
+                response = self._batch(action, entries)
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(list(response.json()), ["uuids"])
+                self.assertEqual(self.stamps(), before)
+
+    def test_a_batch_at_the_cap_goes_through(self):
+        entries = self._entries(UUID_CAP, trashed=True)
+        response = self._batch("delete", entries)
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(VaultEntry.objects.exists())
 
     def test_an_unknown_and_an_unreachable_uuid_are_refused_alike(self):
         """Whatever the action and whatever state the hidden entry is in:
@@ -614,10 +633,14 @@ class EmptyTrashTests(EntryBatchCase):
             and 'FROM "vault_vaultentry"' in query["sql"]
         ]
         self.assertTrue(reads)
+        # SQLite spells a uuid as 32 hex digits, PostgreSQL with its hyphens.
         for sql in reads:
             for entry in trashed:
                 self.assertNotIn(entry.uuid.hex, sql)
-            self.assertIn(self.vault.uuid.hex, sql)
+                self.assertNotIn(str(entry.uuid), sql)
+            self.assertTrue(
+                self.vault.uuid.hex in sql or str(self.vault.uuid) in sql, sql
+            )
 
     def test_emptying_a_trash_never_reads_a_ciphertext(self):
         """A whole trash is uncapped: fetching its fields would pull every

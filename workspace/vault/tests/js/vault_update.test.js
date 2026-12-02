@@ -124,11 +124,20 @@ test('the name is sealed under the vault it belongs to', async () => {
   assert.equal(ad, 'v-1|name');
 });
 
-test('changing nothing sends the name sealed again and its signature, nothing else', async () => {
+test('changing nothing sends the name sealed again and the two signatures, nothing else', async () => {
   // The name is sealed again on every write, so its ciphertext always
   // changes and the signature with it.
   const { body } = await build();
-  assert.deepStrictEqual(Object.keys(body).sort(), ['encrypted_name', 'metadata_sig']);
+  assert.deepStrictEqual(
+    Object.keys(body).sort(), ['encrypted_name', 'expected_sig', 'metadata_sig'],
+  );
+});
+
+test('an update names the signature the vault was read with', async () => {
+  // What the server writes against: a vault another tab changed since is
+  // refused instead of written over.
+  const { body } = await build({ is_favorite: true });
+  assert.equal(body.expected_sig, VAULT.metadata_sig);
 });
 
 

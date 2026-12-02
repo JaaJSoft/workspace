@@ -103,7 +103,7 @@ test('a re-signature signs untouched fields exactly as they were, and sends none
   assert.equal(signed[0].folder_uuid, 'f-1');
   assert.equal(signed[0].is_favorite, true);
   assert.deepStrictEqual(Array.from(signed[0].tag_uuids), ['t-1']);
-  assert.deepStrictEqual(Object.keys(body), ['metadata_sig']);
+  assert.deepStrictEqual({ ...body }, { expected_sig: 'sig', metadata_sig: 'fresh-signature' });
 });
 
 test('the re-signed payload covers everything the row stores', async () => {

@@ -19,6 +19,7 @@ from workspace.vault.models import (
     VaultEntry,
     VaultFolder,
 )
+from workspace.vault.services import folders as folder_service
 from workspace.vault.services import removals
 from workspace.vault.services.entries import entry_signature_payload
 from workspace.vault.services.metadata import verify_record
@@ -185,6 +186,83 @@ class FolderDeleteTests(FolderRemovalCase):
         absent = self._delete(uuid.uuid4())
         self.assertEqual(
             (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
+
+    def _without_an_account(self):
+        AccountIdentity.objects.filter(pk=self.identity.pk).update(
+            state=AccountIdentity.State.PENDING
+        )
+
+    def test_an_account_without_an_active_identity_cannot_delete(self):
+        self._without_an_account()
+        response = self._delete(self.empty_folder.uuid)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertNothingMoved()
+
+    def test_no_account_is_one_refusal_whatever_the_folder_holds(self):
+        self._without_an_account()
+        empty = self._delete(self.empty_folder.uuid)
+        held = self._delete(self.folder.uuid)
+        self.assertEqual(
+            (held.status_code, held.content), (empty.status_code, empty.content)
+        )
+        self.assertNothingMoved()
+
+    def test_without_an_account_a_folder_out_of_reach_still_answers_404(self):
+        self._without_an_account()
+        hidden = self._delete(self.other_folder.uuid)
+        absent = self._delete(uuid.uuid4())
+        self.assertEqual(hidden.status_code, 404)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
+        self.assertTrue(
+            VaultFolder.objects.filter(uuid=self.other_folder.uuid).exists()
+        )
+
+    def test_a_member_deletes_an_empty_folder_of_a_shared_vault(self):
+        make_key_wrap(self.other_vault, self.user)
+        response = self._delete(self.other_folder.uuid)
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(
+            VaultFolder.objects.filter(uuid=self.other_folder.uuid).exists()
+        )
+
+    def test_the_subtree_is_read_once_the_tree_is_held(self):
+        """A subfolder that arrived while the request waited for the tree
+        goes with its parent: a subtree read before the wait would leave it
+        out, and refuse a deletion nothing stands in the way of."""
+        late = []
+
+        def hold(vault_ids):
+            if not late:
+                late.append(self._child(self.empty_folder))
+
+        with mock.patch.object(removals, "lock_tree", hold):
+            response = self._delete(self.empty_folder.uuid)
+
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(
+            VaultFolder.objects.filter(
+                uuid__in=[self.empty_folder.uuid, late[0].uuid]
+            ).exists()
+        )
+
+    def test_an_entry_filed_while_the_request_waited_holds_the_folder(self):
+        late = []
+
+        def hold(vault_ids):
+            if not late:
+                late.append(self._entry(self._child(self.empty_folder), 7))
+
+        with mock.patch.object(removals, "lock_tree", hold):
+            response = self._delete(self.empty_folder.uuid)
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertTrue(
+            VaultFolder.objects.filter(uuid=self.empty_folder.uuid).exists()
         )
 
     def test_an_anonymous_caller_is_refused(self):
@@ -614,3 +692,50 @@ class FolderBatchDeleteTests(FolderRemovalCase):
             entry.refresh_from_db()
             self.assertEqual(entry.folder_id, self.folder.pk)
             self.assertNotIn(entry.metadata_sig, submitted)
+
+
+class FolderRemovalLockTests(FolderRemovalCase):
+    """A deletion holds the tree of every vault it takes folders from.
+
+    SQLite locks nothing on `select_for_update`, so what is pinned here is
+    that the lock is asked for, and for which vaults.
+    """
+
+    def _watched(self):
+        return mock.patch.object(removals, "lock_tree")
+
+    def assertHeld(self, lock, *vaults):
+        held = [set(call.args[0]) for call in lock.call_args_list]
+        self.assertTrue(held)
+        for vault_ids in held:
+            self.assertEqual(vault_ids, {vault.pk for vault in vaults})
+
+    def test_the_tree_removals_hold_is_the_one_folder_writes_hold(self):
+        self.assertIs(removals.lock_tree, folder_service.lock_tree)
+
+    def test_deleting_one_folder_holds_the_tree_of_its_vault(self):
+        with self._watched() as lock:
+            response = self.client.delete(f"{FOLDERS_URL}/{self.empty_folder.uuid}")
+        self.assertEqual(response.status_code, 204)
+        self.assertHeld(lock, self.vault)
+
+    def test_a_batch_holds_the_tree_of_its_vault(self):
+        entries = [self.resigned(entry) for entry in self.entries]
+        with self._watched() as lock:
+            response = self._batch([self.folder], entries)
+        self.assertEqual(response.status_code, 204)
+        self.assertHeld(lock, self.vault)
+
+    def test_a_batch_over_two_vaults_holds_both_trees_at_once(self):
+        make_key_wrap(self.other_vault, self.user)
+        with self._watched() as lock:
+            response = self._batch([self.empty_folder, self.other_folder], [])
+        self.assertEqual(response.status_code, 204)
+        self.assertHeld(lock, self.vault, self.other_vault)
+
+    def test_a_refused_deletion_held_the_tree_before_it_read_it(self):
+        with self._watched() as lock:
+            response = self._batch([self.folder], [])
+        self.assertEqual(response.status_code, 409)
+        self.assertHeld(lock, self.vault)
+        self.assertNothingMoved()

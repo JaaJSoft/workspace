@@ -9,7 +9,7 @@ from django.db.models import Count, Prefetch, Q
 from django.views.decorators.debug import sensitive_variables
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import status
-from rest_framework.generics import GenericAPIView, ListAPIView
+from rest_framework.generics import GenericAPIView, ListAPIView, get_object_or_404
 from rest_framework.response import Response
 
 from workspace.common.views import AvailableActionsView
@@ -54,9 +54,10 @@ class _VaultView(VaultApiMixin, GenericAPIView):
         return _vaults(self.request.user)
 
     def _answer(self, vault, **kwargs):
-        return Response(
-            self.get_serializer(self.get_queryset().get(pk=vault.pk)).data, **kwargs
-        )
+        # Read again for what the listing annotates. Deleted since the write,
+        # it answers like any vault that is not there.
+        stored = get_object_or_404(self.get_queryset(), pk=vault.pk)
+        return Response(self.get_serializer(stored).data, **kwargs)
 
 
 @extend_schema(tags=["Vault"])
@@ -104,9 +105,9 @@ class VaultDetailView(_VaultView):
     @extend_schema(
         summary="Rename, restyle or mark a vault",
         description=(
-            "The fields that change, and `metadata_sig`: the signature of the "
-            "vault as it will be stored. It no longer verifies when the vault "
-            "changed since it was read."
+            "The fields that change, `expected_sig` (the signature the vault "
+            "was read with) and `metadata_sig` (its signature as it will be "
+            "stored). 409 when the vault changed since it was read."
         ),
         request=VaultUpdateSerializer,
         responses={200: VaultSerializer},
@@ -114,14 +115,23 @@ class VaultDetailView(_VaultView):
     @sensitive_variables()
     def patch(self, request, uuid):
         vault = self.get_object()
+        # Before the body is read: someone offered no change at all on this
+        # vault is refused the same way for a body that is malformed and for
+        # one that is not. Which change it asks for is judged once it is read.
+        role = get_vault_role(request.user, vault)
+        if not VaultTargetActionRegistry.get_available_actions(
+            request.user, vault, role=role
+        ):
+            raise owner_only()
         body = VaultUpdateSerializer(data=request.data, partial=True)
         body.is_valid(raise_exception=True)
         changes = dict(body.validated_data)
         signature = changes.pop("metadata_sig")
+        expected = changes.pop("expected_sig")
         self._require(vault, vault_update_actions(vault, changes))
         identity = require_identity(request.user)
         with refusals(self.get_object):
-            update_vault(identity, vault, changes, signature)
+            update_vault(identity, vault, changes, signature, expected)
         return self._answer(vault)
 
     @extend_schema(

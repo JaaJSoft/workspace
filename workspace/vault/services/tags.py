@@ -5,7 +5,7 @@ A tag's colour is plaintext, so the signature is the only thing covering it.
 
 from ..models import VaultTag
 from .metadata import tag_metadata_payload
-from .records import minting, store_signed, verify_signature
+from .records import expect_signature, minting, store_signed, verify_signature
 
 
 def _verify(tag, identity):
@@ -33,11 +33,12 @@ def create_tag(identity, vault, data):
     return tag
 
 
-def update_tag(identity, tag, changes, signature):
-    """Lay *changes* over *tag* and store them under *signature*."""
-    read_signature = tag.metadata_sig
+def update_tag(identity, tag, changes, signature, expected):
+    """Lay *changes* over *tag* and store them under *signature*, while the
+    tag still carries *expected*."""
+    expect_signature(tag, expected)
     for name, value in changes.items():
         setattr(tag, name, value)
     tag.metadata_sig = signature
     _verify(tag, identity)
-    store_signed(tag, (*changes, "metadata_sig"), read_signature=read_signature)
+    store_signed(tag, (*changes, "metadata_sig"), read_signature=expected)

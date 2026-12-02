@@ -16,6 +16,8 @@ window.vaultApi = (function () {
   const ROOT = '/api/v1/vault';
   // The most rows the server hands out in one page.
   const PAGE_SIZE = 1000;
+  // How many times a list is read again after it moved under the read.
+  const READ_ATTEMPTS = 3;
 
   async function send(url, options) {
     const settings = options || {};
@@ -47,26 +49,43 @@ window.vaultApi = (function () {
     return response.status === 204 ? null : response.json();
   }
 
-  // A paged list of rows that carry a uuid, read to its end. The pages are
-  // cut by offset over a list that can change between two of them, so a row
-  // pushed onto the next page comes back a second time: it is kept once.
-  async function listAll(url) {
-    const rows = [];
-    const seen = new Set();
+  // One pass over a paged list of rows that carry a uuid, or null when the
+  // list moved under it.
+  //
+  // The pages are cut by offset over a list that can change between two of
+  // them: a row leaving ahead of the next page pulls every later row one
+  // place forward, and the row that crossed the cut would never be read. So
+  // each page after the first starts on the last row of the one before, and
+  // that row has to be there again. When it is not, the list shifted and the
+  // pass is void.
+  async function readOnce(url) {
     const separator = url.includes('?') ? '&' : '?';
-    for (let offset = 0; ; offset += PAGE_SIZE) {
+    const rows = [];
+    for (let offset = 0; ; offset = rows.length - 1) {
       const response = await send(
         url + separator + 'limit=' + PAGE_SIZE + '&offset=' + offset
       );
       const page = await response.json();
-      for (const row of page) {
-        if (seen.has(row.uuid)) continue;
-        seen.add(row.uuid);
-        rows.push(row);
+      if (rows.length) {
+        const overlap = page.shift();
+        if (!overlap || overlap.uuid !== rows[rows.length - 1].uuid) return null;
       }
-      // An empty page is the end whatever the header says.
-      if (!page.length || response.headers.get('X-Has-More') !== 'true') return rows;
+      rows.push(...page);
+      if (response.headers.get('X-Has-More') !== 'true') return rows;
+      // More is promised and nothing new came: the list is moving.
+      if (!page.length) return null;
     }
+  }
+
+  // A paged list read to its end: every row that stayed in it for the whole
+  // read. A list that keeps moving is refused rather than returned with a
+  // hole in it, because an export or a deletion would be built on the hole.
+  async function listAll(url) {
+    for (let attempt = 0; attempt < READ_ATTEMPTS; attempt += 1) {
+      const rows = await readOnce(url);
+      if (rows) return rows;
+    }
+    throw VaultApiError('the list kept changing while it was read', 0, null);
   }
 
   // A uuid listed twice is refused, whatever its spelling.

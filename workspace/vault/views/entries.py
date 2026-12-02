@@ -14,7 +14,7 @@ from django.utils.translation import gettext as _
 from django.views.decorators.debug import sensitive_variables
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import status
-from rest_framework.generics import GenericAPIView, ListAPIView
+from rest_framework.generics import GenericAPIView, ListAPIView, get_object_or_404
 from rest_framework.response import Response
 
 from workspace.common.exceptions import Conflict
@@ -63,10 +63,11 @@ class _EntryView(VaultApiMixin, GenericAPIView):
         """Every entry the caller can reach, in the trash or out of it."""
         return entry_queryset().filter(accessible_entries_q(self.request.user))
 
-    def _answer(self, uuids):
-        return self.get_serializer(
-            rows_in_order(self.get_queryset(), uuids), many=True
-        ).data
+    def _answer(self, entry, **kwargs):
+        # Read again with its tags and fields. Destroyed since the write, it
+        # answers like any entry that is not there.
+        stored = get_object_or_404(self.get_queryset(), pk=entry.pk)
+        return Response(self.get_serializer(stored).data, **kwargs)
 
 
 @extend_schema(tags=["Vault"])
@@ -101,7 +102,7 @@ class EntryListView(_EntryView, ListAPIView):
         vault = named_vault(request.user, data["vault"])
         with refusals():
             entry = create_entry(request.user, identity, vault, data)
-        return Response(self._answer([entry.pk])[0], status=status.HTTP_201_CREATED)
+        return self._answer(entry, status=status.HTTP_201_CREATED)
 
 
 @extend_schema(tags=["Vault"])
@@ -124,7 +125,7 @@ class EntryDetailView(_EntryView):
         identity = require_identity(request.user)
         with refusals(self.get_object):
             update_entry(request.user, identity, entry, data)
-        return Response(self._answer([entry.pk])[0])
+        return self._answer(entry)
 
     @extend_schema(
         summary="Replace an entry, its fields and its tags",
@@ -138,10 +139,10 @@ class EntryDetailView(_EntryView):
     @extend_schema(
         summary="Change an entry",
         description=(
-            "The attributes that change, and `metadata_sig`: the signature of "
-            "the entry as it will be stored. `tags` and `fields`, when sent, "
-            "replace the whole set. The signature no longer verifies when the "
-            "entry changed since it was read."
+            "The attributes that change, `expected_sig` (the signature the "
+            "entry was read with) and `metadata_sig` (its signature as it will "
+            "be stored). `tags` and `fields`, when sent, replace the whole set. "
+            "409 when the entry changed since it was read."
         ),
         request=VaultEntryUpdateSerializer,
         responses={200: VaultEntrySerializer},

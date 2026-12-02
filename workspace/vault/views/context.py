@@ -6,7 +6,6 @@ from contextlib import contextmanager
 from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
 from django.views.decorators.debug import sensitive_post_parameters
-from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from workspace.common.exceptions import Conflict
@@ -75,7 +74,7 @@ def refusals(read_again=None):
     inside an error.
 
     *read_again* is the view's own lookup of the row being changed. A row
-    that left while it was written is then answered by that lookup, like one
+    that left since it was read is then answered by that lookup, like one
     that was never there, and only one that is still there earns the 409.
     """
     try:
@@ -87,9 +86,7 @@ def refusals(read_again=None):
     except RecordChanged:
         if read_again is not None:
             read_again()
-        raise Conflict(
-            _("This changed while it was being saved. Read it again.")
-        ) from None
+        raise Conflict(_("This changed since it was read. Read it again.")) from None
     except UuidTaken:
         raise Conflict(_("A row with this uuid already exists.")) from None
     except UnknownFolder:
@@ -148,10 +145,7 @@ def named_vault(user, uuid):
     caller cannot open it."""
     vault = reachable_vault(user, uuid)
     if vault is None:
-        unknown = serializers.PrimaryKeyRelatedField.default_error_messages[
-            "does_not_exist"
-        ]
-        raise ValidationError({"vault": [unknown.format(pk_value=uuid)]})
+        raise ValidationError({"vault": [_("This vault does not exist.")]})
     return vault
 
 

@@ -1786,6 +1786,7 @@ window.vaultBrowser = (function () {
           if (draft.existing) {
             await window.vaultApi.updateFolder(draft.uuid, {
               encrypted_name: body.encrypted_name,
+              expected_sig: storedSig,
               metadata_sig: body.metadata_sig,
             });
           } else {

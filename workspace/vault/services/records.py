@@ -23,7 +23,8 @@ class SignatureRefused(Exception):
 
 
 class RecordChanged(Exception):
-    """The record was written by someone else while this write was checked."""
+    """The record no longer carries the signature this write was made against:
+    someone else wrote it since."""
 
 
 class UuidTaken(Exception):
@@ -52,6 +53,13 @@ def verify_signature(payload, identity, signature):
         verify_record(payload, identity.sig_public, signature)
     except AttestationError:
         raise SignatureRefused from None
+
+
+def expect_signature(row, expected):
+    """Raise ``RecordChanged`` unless *row* still carries the signature its
+    client read it with."""
+    if row.metadata_sig != expected:
+        raise RecordChanged
 
 
 def store_signed(row, columns, *, read_signature, touch=True):

@@ -7,12 +7,18 @@ tampering.
 """
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 
 from ..models import EntryField, VaultEntry
 from ..queries import visible_folders, visible_tags
 from .metadata import entry_metadata_payload
-from .records import minting, store_signed, verify_signature
+from .records import (
+    RecordChanged,
+    expect_signature,
+    minting,
+    store_signed,
+    verify_signature,
+)
 
 
 class EntryWriteError(Exception):
@@ -191,10 +197,17 @@ def create_entry(user, identity, vault, data):
 
 
 def update_entry(user, identity, entry, data):
-    """Store *data*, every signed attribute of *entry*, over it."""
-    read_signature = entry.metadata_sig
+    """Store *data*, every signed attribute of *entry*, over it, while the
+    entry still carries the signature *data* expects."""
+    expected = data["expected_sig"]
+    expect_signature(entry, expected)
     tags = _filled(entry, user, identity, data)
-    write_entry(entry, tags=tags, fields=data["fields"], read_signature=read_signature)
+    try:
+        write_entry(entry, tags=tags, fields=data["fields"], read_signature=expected)
+    except IntegrityError:
+        # The folder or a tag it names was deleted while it was written: a
+        # foreign key checked when the transaction ends.
+        raise RecordChanged from None
 
 
 def entry_queryset():

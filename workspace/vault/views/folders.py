@@ -25,7 +25,7 @@ from ..serializers import (
     VaultFolderUpdateSerializer,
 )
 from ..services.folders import create_folder, update_folder
-from ..services.removals import delete_folders, descendant_ids
+from ..services.removals import delete_folders, delete_unused_folder
 from .context import (
     VaultApiMixin,
     named_vault,
@@ -90,8 +90,9 @@ class FolderDetailView(_FolderView):
     @extend_schema(
         summary="Rename, move or reposition a folder",
         description=(
-            "The fields that change, and `metadata_sig`: the signature of the "
-            "folder as it will be stored."
+            "The fields that change, `expected_sig` (the signature the folder "
+            "was read with) and `metadata_sig` (its signature as it will be "
+            "stored). 409 when the folder changed since it was read."
         ),
         request=VaultFolderUpdateSerializer,
         responses={200: VaultFolderSerializer},
@@ -103,9 +104,10 @@ class FolderDetailView(_FolderView):
         body.is_valid(raise_exception=True)
         changes = dict(body.validated_data)
         signature = changes.pop("metadata_sig")
+        expected = changes.pop("expected_sig")
         identity = require_identity(request.user)
         with refusals(self.get_object):
-            update_folder(request.user, identity, folder, changes, signature)
+            update_folder(request.user, identity, folder, changes, signature, expected)
         return Response(self.get_serializer(folder).data)
 
     @extend_schema(
@@ -119,11 +121,9 @@ class FolderDetailView(_FolderView):
     )
     def delete(self, request, uuid):
         folder = self.get_object()
-        subtree = VaultFolder.objects.filter(
-            pk__in={folder.pk} | descendant_ids({folder.pk})
-        )
+        require_identity(request.user)
         with removal_refusals(_("The folder still holds entries.")):
-            delete_folders(None, list(subtree), {})
+            delete_unused_folder(folder)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

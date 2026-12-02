@@ -2,7 +2,7 @@
 
 from ..models import Vault, VaultKeyWrap
 from .metadata import vault_metadata_payload
-from .records import minting, store_signed, verify_signature
+from .records import expect_signature, minting, store_signed, verify_signature
 
 
 def _payload(vault, identity):
@@ -67,13 +67,14 @@ def vault_update_actions(vault, changes):
     return actions or ["rename"]
 
 
-def update_vault(identity, vault, changes, signature):
-    """Lay *changes* over *vault* and store them under *signature*."""
-    read_signature = vault.metadata_sig
+def update_vault(identity, vault, changes, signature, expected):
+    """Lay *changes* over *vault* and store them under *signature*, while the
+    vault still carries *expected*."""
+    expect_signature(vault, expected)
     for name, value in changes.items():
         setattr(vault, name, value)
     vault.metadata_sig = signature
     # key_version comes from the row, never from the request: it moves on a
     # vault key rotation, which this does not perform.
     verify_signature(_payload(vault, identity), identity, signature)
-    store_signed(vault, (*changes, "metadata_sig"), read_signature=read_signature)
+    store_signed(vault, (*changes, "metadata_sig"), read_signature=expected)

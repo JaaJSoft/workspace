@@ -119,21 +119,36 @@ class _CiphertextField(_OpaqueField):
 
 class _SignedWrite(serializers.Serializer):
     """A write of a signed record: whatever it changes, it carries the
-    signature of the record as it will be stored.
-
-    A partial update leaves every other field out, never this one. The server
-    lays the body over the stored columns, rebuilds the payload and checks the
-    signature against it, so a body signed over a record that changed since it
-    was read is refused instead of overwriting the change.
-    """
+    signature of the record as it will be stored. The server rebuilds the
+    payload from the columns it is about to write and checks it."""
 
     metadata_sig = _OpaqueField()
+    # Never left out, in a partial update either.
+    always_required = ("metadata_sig",)
 
     def validate(self, attrs):
-        if "metadata_sig" not in attrs:
-            required = self.fields["metadata_sig"].error_messages["required"]
-            raise serializers.ValidationError({"metadata_sig": [required]})
+        missing = {
+            name: [self.fields[name].error_messages["required"]]
+            for name in self.always_required
+            if name not in attrs
+        }
+        if missing:
+            raise serializers.ValidationError(missing)
         return attrs
+
+
+class _SignedUpdate(_SignedWrite):
+    """A change to a signed record, against the record its client read.
+
+    ``expected_sig`` is the signature that record carried. The change lands
+    only while the stored row still carries it, so two clients that read the
+    same record cannot write over each other, whichever fields they change.
+    The body is laid over the stored columns before ``metadata_sig`` is
+    checked, so a partial update signs the whole record all the same.
+    """
+
+    expected_sig = _OpaqueField()
+    always_required = ("expected_sig", "metadata_sig")
 
 
 class AccountSerializer(ApiModelSerializer):
@@ -315,7 +330,7 @@ class VaultSerializer(ApiModelSerializer):
         return wrap.hpke_suite if wrap else None
 
 
-class VaultUpdateSerializer(_SignedWrite):
+class VaultUpdateSerializer(_SignedUpdate):
     encrypted_name = _CiphertextField()
     encrypted_description = _CiphertextField(allow_blank=True)
     icon = serializers.RegexField(_ICON)
@@ -353,7 +368,7 @@ class VaultFolderSerializer(ApiModelSerializer):
         read_only_fields = fields
 
 
-class VaultFolderUpdateSerializer(_SignedWrite):
+class _FolderAttributes(serializers.Serializer):
     parent = serializers.UUIDField(allow_null=True, required=False, default=None)
     encrypted_name = _CiphertextField()
     # Capped rather than unbounded: it enters a PositiveIntegerField, and a
@@ -361,7 +376,11 @@ class VaultFolderUpdateSerializer(_SignedWrite):
     position = serializers.IntegerField(min_value=0, max_value=100_000)
 
 
-class VaultFolderCreateSerializer(VaultFolderUpdateSerializer):
+class VaultFolderUpdateSerializer(_FolderAttributes, _SignedUpdate):
+    pass
+
+
+class VaultFolderCreateSerializer(_FolderAttributes, _SignedWrite):
     uuid = serializers.UUIDField()
     vault = serializers.UUIDField()
 
@@ -380,12 +399,16 @@ class VaultTagSerializer(ApiModelSerializer):
         read_only_fields = fields
 
 
-class VaultTagUpdateSerializer(_SignedWrite):
+class _TagAttributes(serializers.Serializer):
     encrypted_name = _CiphertextField()
     color = serializers.RegexField(_TAG_COLOR)
 
 
-class VaultTagCreateSerializer(VaultTagUpdateSerializer):
+class VaultTagUpdateSerializer(_TagAttributes, _SignedUpdate):
+    pass
+
+
+class VaultTagCreateSerializer(_TagAttributes, _SignedWrite):
     uuid = serializers.UUIDField()
     vault = serializers.UUIDField()
 
@@ -468,7 +491,7 @@ class VaultEntrySerializer(ApiModelSerializer):
         return sorted(str(tag.uuid) for tag in entry.tags.all())
 
 
-class VaultEntryUpdateSerializer(_SignedWrite):
+class _EntryAttributes(serializers.Serializer):
     """The signed attributes of an entry.
 
     key_version and entry_version are absent: both are the server's at
@@ -488,7 +511,11 @@ class VaultEntryUpdateSerializer(_SignedWrite):
     fields = _FieldMapField()
 
 
-class VaultEntryCreateSerializer(VaultEntryUpdateSerializer):
+class VaultEntryUpdateSerializer(_EntryAttributes, _SignedUpdate):
+    pass
+
+
+class VaultEntryCreateSerializer(_EntryAttributes, _SignedWrite):
     uuid = serializers.UUIDField()
     vault = serializers.UUIDField()
 

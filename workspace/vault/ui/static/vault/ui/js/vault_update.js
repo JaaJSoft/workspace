@@ -2,10 +2,11 @@
 // it is a favourite.
 //
 // Every one of those fields sits inside the signed payload, so changing one
-// re-signs the whole record: the request carries what changes and the
-// signature of the vault as it will be stored, which the server checks
-// against the row it holds with the body laid over it. That is also why the
-// server refuses to help: it would have to forge the account's signature.
+// re-signs the whole record: the request carries what changes, the
+// signature the vault was read with, and its signature as it will be stored.
+// The server writes only while its row still carries the first, and checks
+// the second against that row with the body laid over it. That is also why
+// the server refuses to help: it would have to forge the account's signature.
 //
 // The metadata key is opened per call and never held: openVaultKey derives it
 // from the wrapped key each time, and it is non-extractable, so there is no
@@ -78,6 +79,7 @@ window.buildVaultUpdateRequest = async function buildVaultUpdateRequest(
   // The name is always among them: it was sealed again above.
   const body = {
     encrypted_name: encryptedName,
+    expected_sig: vault.metadata_sig,
     metadata_sig: await session.sign(payload),
   };
   if (encryptedDescription !== (vault.encrypted_description || '')) {

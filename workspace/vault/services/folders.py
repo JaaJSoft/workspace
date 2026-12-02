@@ -6,11 +6,12 @@ written, and anything else is refused.
 """
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
 
-from ..models import VaultFolder
+from ..models import Vault, VaultFolder
 from ..queries import visible_folders
 from .metadata import folder_metadata_payload
-from .records import minting, store_signed, verify_signature
+from .records import expect_signature, minting, store_signed, verify_signature
 
 
 class UnknownParent(Exception):
@@ -20,6 +21,22 @@ class UnknownParent(Exception):
 
 class FolderInsideItself(Exception):
     """The parent named sits below the folder it would hold."""
+
+
+def lock_tree(vault_ids):
+    """Hold the folder trees of *vault_ids* until the transaction ends.
+
+    A tree is checked as a whole - no cycle, no subfolder left behind - and
+    written one row at a time, so two changes checked side by side can each be
+    right alone and wrong together: A moved under B while B moves under A.
+    Every change to the shape of a tree takes this first, then reads.
+    """
+    list(
+        Vault.objects.select_for_update()
+        .filter(pk__in=vault_ids)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
 
 
 def _parent(user, vault, parent_uuid):
@@ -48,7 +65,10 @@ def _checked(folder, identity):
         raise FolderInsideItself from None
 
 
+@transaction.atomic
 def create_folder(user, identity, vault, data):
+    if data["parent"] is not None:
+        lock_tree([vault.pk])
     folder = VaultFolder(
         uuid=data["uuid"],
         vault=vault,
@@ -63,15 +83,18 @@ def create_folder(user, identity, vault, data):
     return folder
 
 
-def update_folder(user, identity, folder, changes, signature):
-    """Lay *changes* over *folder* and store them under *signature*: a
-    rename, a move and a new position are one write."""
-    read_signature = folder.metadata_sig
+@transaction.atomic
+def update_folder(user, identity, folder, changes, signature, expected):
+    """Lay *changes* over *folder* and store them under *signature*, while
+    the folder still carries *expected*: a rename, a move and a new position
+    are one write."""
+    expect_signature(folder, expected)
     if "parent" in changes:
+        lock_tree([folder.vault_id])
         folder.parent = _parent(user, folder.vault, changes["parent"])
     for name in ("encrypted_name", "position"):
         if name in changes:
             setattr(folder, name, changes[name])
     folder.metadata_sig = signature
     _checked(folder, identity)
-    store_signed(folder, (*changes, "metadata_sig"), read_signature=read_signature)
+    store_signed(folder, (*changes, "metadata_sig"), read_signature=expected)

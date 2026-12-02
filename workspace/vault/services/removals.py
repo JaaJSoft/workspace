@@ -11,6 +11,7 @@ from django.db import IntegrityError, transaction
 
 from ..models import VaultEntry, VaultFolder, VaultTag
 from .entries import entry_signature_payload
+from .folders import lock_tree
 from .records import RecordChanged, store_signed, verify_signature
 
 # The folders named leave one of their subfolders out.
@@ -83,9 +84,15 @@ def delete_folders(identity, folders, resigned):
     included, to its signature without a folder.
     """
     named = {folder.pk for folder in folders}
-    # Read inside the transaction: outside it the checks describe folders that
-    # may have changed already, and the delete below then meets the RESTRICT on
-    # VaultEntry.folder as an IntegrityError.
+    lock_tree({folder.vault_id for folder in folders})
+    # Held before the entries are read: on PostgreSQL, filing an entry takes a
+    # key-share lock on its folder's row, so none can land in these folders
+    # between the read below and the delete.
+    list(
+        VaultFolder.objects.select_for_update()
+        .filter(pk__in=named)
+        .values_list("pk", flat=True)
+    )
     if not descendant_ids(named) <= named:
         raise ContentsChanged(SUBFOLDER_LEFT_OUT)
     # deleted_at is a view: a trashed entry still holds its folder.
@@ -110,6 +117,20 @@ def delete_folders(identity, folders, resigned):
     except IntegrityError:
         # An entry was filed in one of them after the read above.
         raise ContentsChanged(MOVED_MEANWHILE) from None
+
+
+@transaction.atomic
+def delete_unused_folder(folder):
+    """Delete *folder* and its subfolders, none of which holds an entry.
+
+    The subtree is read once the tree is held: one read before would describe
+    a folder moved elsewhere since, and delete it where it now sits.
+    """
+    lock_tree([folder.vault_id])
+    subtree = VaultFolder.objects.filter(
+        pk__in={folder.pk} | descendant_ids({folder.pk})
+    )
+    delete_folders(None, list(subtree), {})
 
 
 @transaction.atomic

@@ -80,8 +80,9 @@ class TagDetailView(_TagView):
     @extend_schema(
         summary="Rename or recolour a tag",
         description=(
-            "The fields that change, and `metadata_sig`: the signature of the "
-            "tag as it will be stored."
+            "The fields that change, `expected_sig` (the signature the tag "
+            "was read with) and `metadata_sig` (its signature as it will be "
+            "stored). 409 when the tag changed since it was read."
         ),
         request=VaultTagUpdateSerializer,
         responses={200: VaultTagSerializer},
@@ -93,9 +94,10 @@ class TagDetailView(_TagView):
         body.is_valid(raise_exception=True)
         changes = dict(body.validated_data)
         signature = changes.pop("metadata_sig")
+        expected = changes.pop("expected_sig")
         identity = require_identity(request.user)
         with refusals(self.get_object):
-            update_tag(identity, tag, changes, signature)
+            update_tag(identity, tag, changes, signature, expected)
         return Response(self.get_serializer(tag).data)
 
     @extend_schema(
@@ -108,8 +110,10 @@ class TagDetailView(_TagView):
         responses={204: None},
     )
     def delete(self, request, uuid):
+        tag = self.get_object()
+        identity = require_identity(request.user)
         with removal_refusals(_("Entries still carry this tag.")):
-            delete_tags(None, [self.get_object()], {})
+            delete_tags(identity, [tag], {})
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

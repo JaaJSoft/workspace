@@ -114,10 +114,14 @@ window.buildEntryWriteRequest = async function buildEntryWriteRequest(
     metadata_sig: await session.sign(payload),
   };
   // A new entry names itself and its vault: the browser mints the uuid its
-  // keys are derived from. An edit is addressed by its URL.
+  // keys are derived from. An edit is addressed by its URL, and names the
+  // signature of the row it was made from: the server refuses it once that
+  // row has changed, rather than writing over the change.
   if (draft.isNew) {
     body.uuid = draft.uuid;
     body.vault = vault.uuid;
+  } else {
+    body.expected_sig = draft.storedSig;
   }
   return body;
 };
@@ -133,9 +137,10 @@ window.buildEntryWriteRequest = async function buildEntryWriteRequest(
 // the signed payload that are not ciphertext. Anything else would need the
 // value re-sealed, which is buildEntryWriteRequest's job.
 //
-// Answers those changes and the signature of the whole entry as it will be
-// stored: the server lays them over the row it holds before it verifies, so
-// a row that changed since this one was read is refused.
+// Answers those changes, the signature the row was read with and the
+// signature of the whole entry as it will be stored. The server writes only
+// while its row still carries the first, and lays the changes over that row
+// before it verifies the second.
 window.buildEntryResignRequest = async function buildEntryResignRequest(
   session,
   vault,
@@ -172,7 +177,10 @@ window.buildEntryResignRequest = async function buildEntryResignRequest(
     tags: next.tags,
     is_favorite: next.is_favorite,
   };
-  const body = { metadata_sig: await session.sign(payload) };
+  const body = {
+    expected_sig: row.metadata_sig,
+    metadata_sig: await session.sign(payload),
+  };
   Object.keys(signed).forEach(function (name) {
     if (Object.prototype.hasOwnProperty.call(changes || {}, name)) body[name] = signed[name];
   });

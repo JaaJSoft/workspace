@@ -45,11 +45,28 @@
     return parsed.pathname + parsed.search;
   }
 
+  // True from a history write until the microtask queued behind it.
+  let justWrote = false;
+
   function write(raw, state, nav, url) {
     current = nav;
     raw({ ...(state && typeof state === 'object' ? state : {}), __nav: nav }, '', url);
+    justWrote = true;
+    queueMicrotask(() => { justWrote = false; });
     window.dispatchEvent(new CustomEvent('nav:change'));
   }
+
+  // alpine-ajax writes the entry of a swap and merges the response in one
+  // microtask, and a URL change has the browser match the speculation rules
+  // again in the next one, after a forced style update: a full pass over the
+  // content just merged, thrown away. Merging one microtask later leaves that
+  // update the page as it was. Only after a write: a caller of $ajax reads
+  // from its answer whether the merge happened, and none writes history.
+  document.addEventListener('ajax:merge', (event) => {
+    if (!justWrote || event.defaultPrevented) return;
+    event.preventDefault();
+    queueMicrotask(() => event.detail.merge());
+  });
 
   function freshGen(state) {
     if (state && state.__ajax) shownGen = ++generations;

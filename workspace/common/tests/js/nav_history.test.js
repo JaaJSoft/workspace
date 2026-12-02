@@ -71,6 +71,7 @@ class Tab {
       document,
       URL,
       CustomEvent,
+      queueMicrotask,
       addEventListener: window.addEventListener.bind(window),
       dispatchEvent: window.dispatchEvent.bind(window),
     });
@@ -108,6 +109,19 @@ class Tab {
   // What alpine-ajax does when it records a swap.
   ajaxPush(url) {
     this.history.pushState({ __ajax: true }, '', url);
+  }
+
+  // What alpine-ajax does before it merges a response: the merge is the
+  // listener's to run when it prevents the default.
+  merge({ prevented = false } = {}) {
+    const merges = [];
+    const event = new CustomEvent('ajax:merge', {
+      cancelable: true,
+      detail: { merge: () => merges.push('merged') },
+    });
+    if (prevented) event.preventDefault();
+    this.document.dispatchEvent(event);
+    return { event, merges };
   }
 
   click(link) {
@@ -274,4 +288,40 @@ test('a click outside a back link is left alone', () => {
 
   assert.equal(tab.click(null), false);
   assert.equal(tab.path, '/photos?album=1');
+});
+
+test('a merge that follows a history write is run one microtask later', async () => {
+  const tab = new Tab('/files');
+  tab.ajaxPush('/files/1');
+
+  const { event, merges } = tab.merge();
+
+  // Taken over, and not run yet: the browser's own answer to the URL change
+  // is queued ahead of it.
+  assert.equal(event.defaultPrevented, true);
+  assert.deepEqual(merges, []);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(merges, ['merged']);
+});
+
+test('a merge with no history write before it is left to alpine-ajax', async () => {
+  const tab = new Tab('/files');
+  tab.ajaxPush('/files/1');
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const { event, merges } = tab.merge();
+
+  assert.equal(event.defaultPrevented, false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(merges, []);
+});
+
+test('a merge a listener refused stays refused after a history write', async () => {
+  const tab = new Tab('/files');
+  tab.ajaxPush('/files/1');
+
+  const { merges } = tab.merge({ prevented: true });
+
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(merges, []);
 });

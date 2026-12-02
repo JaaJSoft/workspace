@@ -843,6 +843,14 @@ class VaultUpdateTests(TestCase):
         self.assertFalse(Vault.objects.filter(uuid=VAULT_UUID).exists())
         self.assertEqual(self.client.get(self.url).status_code, 404)
 
+    def test_a_deletion_holds_what_the_vault_contains(self):
+        """A cascade deletes the entries before the vault, where every other
+        write takes the vault first."""
+        with mock.patch.object(vault_service, "lock_contents") as lock:
+            self.assertEqual(self.client.delete(self.url).status_code, 204)
+        held = [set(call.args[0]) for call in lock.call_args_list]
+        self.assertEqual(held, [{uuid.UUID(VAULT_UUID)}])
+
     def test_deleting_a_vault_takes_its_key_wraps_with_it(self):
         VaultKeyWrap.objects.create(
             vault=self.vault,

@@ -46,7 +46,7 @@ from workspace.vault.views import entries as entry_views
 LIST_URL = "/api/v1/vault/entries"
 NAME = sealed("AQID")
 # One more than this when the registry gate fetches entry.vault on its own.
-QUERIES_FOR_A_MOVE = 21
+QUERIES_FOR_A_MOVE = 24
 
 ENTRY_KEYS = {
     "uuid",
@@ -247,6 +247,13 @@ class EntryCreateTests(EntryApiCase):
         )
         self.assertEqual(VaultEntry.objects.count(), entries)
         self.assertFalse(EntryField.objects.exists())
+
+    def test_a_creation_holds_what_its_vault_contains(self):
+        with mock.patch.object(entry_service, "lock_contents") as lock:
+            response = self._create(self.signed_entry(folder=self.folder))
+        self.assertEqual(response.status_code, 201)
+        held = [set(call.args[0]) for call in lock.call_args_list]
+        self.assertEqual(held, [{self.vault.pk}])
 
     def test_a_folder_from_another_vault_is_refused(self):
         """Hole 2 - a folder belonging to a different vault."""
@@ -761,13 +768,16 @@ class EntryReplaceTests(EntryApiCase):
     # --- races ------------------------------------------------------------
 
     def _while_the_signature_is_checked(self, concurrent_write):
-        verify = entry_service.verify_signature
+        """Someone else writes once the entry was compared with what the
+        caller read, before the transaction that stores it opens: a write
+        made inside it would be undone with it."""
+        expect = entry_service.expect_signature
 
-        def verify_then_write(*args, **kwargs):
+        def expect_then_write(*args, **kwargs):
+            expect(*args, **kwargs)
             concurrent_write()
-            return verify(*args, **kwargs)
 
-        return mock.patch.object(entry_service, "verify_signature", verify_then_write)
+        return mock.patch.object(entry_service, "expect_signature", expect_then_write)
 
     def test_an_edit_keeps_a_trash_landed_while_it_ran(self):
         """The trash stamp is outside the signature, so an edit has no business
@@ -830,6 +840,30 @@ class EntryReplaceTests(EntryApiCase):
             dict(entry.fields.values_list("field_id", "encrypted_value")),
             {"password": sealed("Ag")},
         )
+
+    def test_a_replacement_holds_what_its_vault_contains(self):
+        entry = self._created()
+        body = self._body(entry, folder=self.folder)
+        with mock.patch.object(entry_service, "lock_contents") as lock:
+            self.assertEqual(self._put(entry.uuid, body).status_code, 200)
+        held = [set(call.args[0]) for call in lock.call_args_list]
+        self.assertEqual(held, [{self.vault.pk}])
+
+    def test_a_folder_deleted_while_the_write_waited_for_its_vault_is_refused(self):
+        """The folder is looked up once the vault is held: one found before
+        the wait may be gone by the time the entry is filed in it."""
+        entry = self._created()
+        before = snapshot(entry.uuid)
+        body = self._body(entry, folder=self.folder)
+
+        def hold(vault_ids):
+            VaultFolder.objects.filter(pk=self.folder.pk).delete()
+
+        with mock.patch.object(entry_service, "lock_contents", hold):
+            response = self._put(entry.uuid, body)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["folder"])
+        self.assertEqual(snapshot(entry.uuid), before)
 
     def test_a_folder_or_a_tag_deleted_while_it_is_written_is_409(self):
         """A foreign key checked when the transaction ends: the write is
@@ -1173,13 +1207,13 @@ class EntryChangeTests(EntryApiCase):
     def test_a_write_landing_while_this_one_is_checked_is_409(self):
         before = snapshot(self.full.uuid)
         body = self.signed_change(self.full, tags=[], fields={}, is_favorite=True)
-        verify = entry_service.verify_signature
+        expect = entry_service.expect_signature
 
-        def verify_then_race(*args, **kwargs):
-            verify(*args, **kwargs)
+        def expect_then_race(*args, **kwargs):
+            expect(*args, **kwargs)
             VaultEntry.objects.filter(pk=self.full.pk).update(metadata_sig="UkFDRUQ")
 
-        with mock.patch.object(entry_service, "verify_signature", verify_then_race):
+        with mock.patch.object(entry_service, "expect_signature", expect_then_race):
             response = self._patch(self.full.uuid, body)
 
         self.assertEqual(response.status_code, 409)

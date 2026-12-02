@@ -595,6 +595,23 @@ class TagDeleteTests(TagRemovalCase):
         self.assertFalse(VaultTag.objects.filter(pk=self.loose.pk).exists())
         self.assertNothingRemoved()
 
+    def test_an_entry_tagged_while_the_request_waited_for_the_vault_holds_the_tag(
+        self,
+    ):
+        """The carriers are read once the vault is held, and for which vault
+        is what SQLite can pin: it locks nothing on `select_for_update`."""
+        held = []
+
+        def hold(vault_ids):
+            held.append(set(vault_ids))
+            self._entry(7, [self.loose])
+
+        with mock.patch.object(removals, "lock_contents", hold):
+            response = self._delete(self.loose.uuid)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(held, [{self.vault.pk}])
+        self.assertTrue(VaultTag.objects.filter(pk=self.loose.pk).exists())
+
     def test_a_tag_an_entry_carries_is_refused(self):
         response = self._delete(self.tag.uuid)
         self.assertEqual(response.status_code, 409)

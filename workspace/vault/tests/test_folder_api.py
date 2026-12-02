@@ -739,7 +739,7 @@ class FolderTreeLockTests(FolderApiCase):
         self.folder = self._folder(parent=self.top, position=2)
 
     def _watched(self):
-        return mock.patch.object(folder_service, "lock_tree")
+        return mock.patch.object(folder_service, "lock_contents")
 
     def assertHeld(self, lock, vault):
         held = [set(call.args[0]) for call in lock.call_args_list]

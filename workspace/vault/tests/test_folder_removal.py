@@ -271,7 +271,7 @@ class FolderDeleteTests(FolderRemovalCase):
             if not late:
                 late.append(self._child(self.empty_folder))
 
-        with mock.patch.object(removals, "lock_tree", hold):
+        with mock.patch.object(removals, "lock_contents", hold):
             response = self._delete(self.empty_folder.uuid)
 
         self.assertEqual(response.status_code, 204)
@@ -288,7 +288,7 @@ class FolderDeleteTests(FolderRemovalCase):
             if not late:
                 late.append(self._entry(self._child(self.empty_folder), 7))
 
-        with mock.patch.object(removals, "lock_tree", hold):
+        with mock.patch.object(removals, "lock_contents", hold):
             response = self._delete(self.empty_folder.uuid)
 
         self.assertEqual(response.status_code, 409)
@@ -734,7 +734,7 @@ class FolderRemovalLockTests(FolderRemovalCase):
     """
 
     def _watched(self):
-        return mock.patch.object(removals, "lock_tree")
+        return mock.patch.object(removals, "lock_contents")
 
     def assertHeld(self, lock, *vaults):
         held = [set(call.args[0]) for call in lock.call_args_list]
@@ -743,7 +743,7 @@ class FolderRemovalLockTests(FolderRemovalCase):
             self.assertEqual(vault_ids, {vault.pk for vault in vaults})
 
     def test_the_tree_removals_hold_is_the_one_folder_writes_hold(self):
-        self.assertIs(removals.lock_tree, folder_service.lock_tree)
+        self.assertIs(removals.lock_contents, folder_service.lock_contents)
 
     def test_deleting_one_folder_holds_the_tree_of_its_vault(self):
         with self._watched() as lock:

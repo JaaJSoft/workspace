@@ -220,6 +220,15 @@ class MigrateBatchTests(TestCase):
 
     # --- acceptance ---------------------------------------------------------
 
+    def test_a_batch_holds_what_its_vault_contains(self):
+        """It writes rows in the order it names them, the vault's own among
+        them, where every other write takes the vault first."""
+        items = [self._entry_item(self._entry()), self._metadata_item()]
+        with mock.patch.object(migration, "lock_contents") as lock:
+            self.assertEqual(self._post(items).status_code, 204)
+        held = [set(call.args[0]) for call in lock.call_args_list]
+        self.assertEqual(held, [{self.vault.pk}])
+
     def test_metadata_and_wrap_migrate(self):
         before = Vault.objects.get(pk=self.vault.pk).updated_at
         response = self._post(

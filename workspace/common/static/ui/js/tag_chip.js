@@ -171,9 +171,7 @@ window.tagChipColor = function tagChipColor(value) {
         this.title = name;
         this.setAttribute('aria-label', name);
         this.replaceChildren(iconEl);
-        if (typeof lucide !== 'undefined' && lucide.createIcons) {
-          lucide.createIcons({ root: this });
-        }
+        this._drawIcons();
         return;
       }
 
@@ -197,9 +195,14 @@ window.tagChipColor = function tagChipColor(value) {
       if (removable) children.push(this._removeButton(name));
       this.replaceChildren(...children);
 
-      if ((icon || trailingIcon) && typeof lucide !== 'undefined' && lucide.createIcons) {
-        lucide.createIcons({ root: this });
-      }
+      if (icon || trailingIcon) this._drawIcons();
+    }
+
+    // Through LucideUtils, which clones one svg per icon name:
+    // lucide.createIcons() goes over its whole icon set on every call, and a
+    // listing renders a chip per tagged row.
+    _drawIcons() {
+      if (typeof lucide !== 'undefined' && window.LucideUtils) window.LucideUtils.draw(this);
     }
 
     _trailingMark(icon, label) {

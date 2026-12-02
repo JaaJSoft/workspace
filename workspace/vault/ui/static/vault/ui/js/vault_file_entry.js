@@ -358,7 +358,7 @@ window.vaultFileEntryMixin = function vaultFileEntryMixin() {
             const body = await window.buildEntryResignRequest(
               window.vaultSession, vault, item.row, item.change
             );
-            await window.vaultApi.updateEntry(item.row.uuid, body);
+            await window.vaultApi.patchEntry(item.row.uuid, body);
             written += 1;
           }
         } catch (err) {

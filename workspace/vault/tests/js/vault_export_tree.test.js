@@ -17,17 +17,14 @@ function fixtures() {
       encrypted_name: 'N', encrypted_notes: 'O',
       created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-02T00:00:00Z',
       last_used_at: null,
-      entry_fields: [
-        { field_id: 'username', encrypted_value: 'U' },
-        { field_id: 'password', encrypted_value: 'P' },
-      ],
+      fields: { username: 'U', password: 'P' },
     }],
     trashed: [{
       uuid: 'e2', vault: 'v1', type: 'login', folder: null, tags: [],
       is_favorite: false, deleted_at: '2026-02-01T00:00:00Z',
       encrypted_name: 'N2', encrypted_notes: '',
       created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-02T00:00:00Z',
-      last_used_at: null, entry_fields: [],
+      last_used_at: null, fields: {},
     }],
   };
 }
@@ -46,7 +43,8 @@ function load(overrides = {}) {
       listVaults: async () => f.vaults,
       listFolders: async () => f.folders,
       listTags: async () => f.tags,
-      listEntries: async (uuid, options) => (options && options.trashed ? f.trashed : f.live),
+      listEntries: async () => f.live,
+      listTrash: async () => f.trashed,
     },
     vaultCrypto: {
       fromBase64Url: (s) => s,
@@ -88,8 +86,7 @@ function load(overrides = {}) {
         throw error;
       }
       const column = { name: row.encrypted_name, notes: row.encrypted_notes };
-      const field = (row.entry_fields || []).find((candidate) => candidate.field_id === fieldId);
-      const ciphertext = fieldId in column ? column[fieldId] : field && field.encrypted_value;
+      const ciphertext = fieldId in column ? column[fieldId] : (row.fields || {})[fieldId];
       if (!ciphertext) return '';
       if (overrides.unsupportedField === fieldId) {
         const err = new Error('field suite 9');

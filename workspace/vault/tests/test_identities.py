@@ -6,9 +6,12 @@ ciphertext for good: leaving either behind lists its owner a vault that can
 never open.
 """
 
+from unittest import mock
+
 from django.test import TestCase
 
 from workspace.vault.models import AccountIdentity, Vault, VaultEntry
+from workspace.vault.services import identities
 from workspace.vault.services.identities import delete_identity
 from workspace.vault.tests.factories import (
     make_account,
@@ -45,6 +48,24 @@ class DeleteIdentityTests(TestCase):
         self.assertFalse(AccountIdentity.objects.filter(pk=self.identity.pk).exists())
         self.assertFalse(Vault.objects.filter(pk=vault.pk).exists())
         self.assertFalse(VaultEntry.objects.filter(vault_id=vault.pk).exists())
+
+    def test_every_vault_that_could_go_is_held_before_any_is_deleted(self):
+        """Not only the ones that go when the lock is asked for: a vault the
+        other holder leaves meanwhile joins them, and would go unheld."""
+        gone = self._vault(self.user)
+        shared = self._vault(self.user, self.other)
+        self._vault(self.other, self.user)
+        held = []
+
+        def hold(vault_ids):
+            held.append(set(Vault.objects.filter(pk__in=vault_ids)))
+            shared.key_wraps.filter(recipient=self.other).delete()
+
+        with mock.patch.object(identities, "lock_contents", hold):
+            delete_identity(self.identity)
+
+        self.assertEqual(held, [{gone, shared}])
+        self.assertFalse(Vault.objects.filter(pk__in=[gone.pk, shared.pk]).exists())
 
     def test_a_vault_another_member_can_open_stays(self):
         shared = self._vault(self.user, self.other)

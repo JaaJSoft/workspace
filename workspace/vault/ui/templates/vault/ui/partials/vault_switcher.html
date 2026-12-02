@@ -10,8 +10,8 @@
   state is CSS-only (:focus-within), so nothing could close it after a choice,
   and the popover would sit over the vault it had just opened.
 
-  Every row's menu comes from POST /api/v1/vault/actions with target "vault" -
-  the row itself concludes no permission. A vault whose signature the account
+  Every row's menu comes from POST /api/v1/vault/vaults/available-actions - the
+  row itself concludes no permission. A vault whose signature the account
   refuses shows struck through with its badge and carries no menu: it has no
   name to show and no contents to read.
 {% endcomment %}

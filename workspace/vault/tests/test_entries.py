@@ -5,15 +5,26 @@ verifies has to be what the server stores, never what the request said it was
 storing.
 """
 
+from django.db import IntegrityError, transaction
 from django.test import TestCase
+from django.utils import timezone
 
-from workspace.vault.models import EntryField, EntryType, VaultEntry, VaultTag
+from workspace.vault.models import (
+    EntryField,
+    EntryType,
+    VaultEntry,
+    VaultFolder,
+    VaultTag,
+)
 from workspace.vault.services.entries import (
     EntryWriteError,
+    entry_queryset,
     entry_signature_payload,
     resolve_tags,
+    stored_entry_data,
     write_entry,
 )
+from workspace.vault.services.records import RecordChanged
 from workspace.vault.tests.factories import make_account, make_vault
 
 
@@ -126,8 +137,82 @@ class WriteEntryTests(TestCase):
         entry = write_entry(
             self._entry(), tags=[], fields={"password": "Ag", "totp": "Aw"}
         )
-        write_entry(entry, tags=[], fields={"password": "Bg"})
+        write_entry(entry, tags=[], fields={"password": "Bg"}, read_signature="AQ")
         self.assertEqual(
             {field.field_id: field.encrypted_value for field in entry.fields.all()},
             {"password": "Bg"},
+        )
+
+    def test_an_existing_entry_is_written_only_where_its_signature_stands(self):
+        """The signature sent was checked against the row as it was read: a
+        write that landed since changed both, and nothing is stored over it."""
+        entry = write_entry(self._entry(), tags=[], fields={"password": "Ag"})
+        VaultEntry.objects.filter(pk=entry.pk).update(metadata_sig="Zz")
+        entry.encrypted_name = "Bg"
+        with self.assertRaises(RecordChanged):
+            write_entry(entry, tags=[], fields={}, read_signature="AQ")
+        stored = VaultEntry.objects.get(pk=entry.pk)
+        self.assertEqual(stored.encrypted_name, "AQ")
+        self.assertEqual(stored.metadata_sig, "Zz")
+        self.assertEqual(
+            dict(stored.fields.values_list("field_id", "encrypted_value")),
+            {"password": "Ag"},
+        )
+
+    def test_a_new_entry_never_overwrites_the_row_holding_its_uuid(self):
+        first = write_entry(self._entry(), tags=[], fields={"password": "Ag"})
+        twin = self._entry()
+        twin.uuid = first.uuid
+        twin.encrypted_name = "Bg"
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            write_entry(twin, tags=[], fields={})
+        stored = VaultEntry.objects.get(pk=first.pk)
+        self.assertEqual(stored.encrypted_name, "AQ")
+        self.assertEqual(stored.fields.count(), 1)
+
+    def test_a_write_leaves_the_trash_stamp_to_its_own_writers(self):
+        entry = write_entry(self._entry(), tags=[], fields={})
+        stamp = timezone.now()
+        VaultEntry.objects.filter(pk=entry.pk).update(deleted_at=stamp)
+        entry.encrypted_name = "Bg"
+        write_entry(entry, tags=[], fields={}, read_signature="AQ")
+        stored = VaultEntry.objects.get(pk=entry.pk)
+        self.assertEqual(stored.encrypted_name, "Bg")
+        self.assertEqual(stored.deleted_at, stamp)
+
+
+class StoredEntryDataTests(TestCase):
+    def test_reads_every_signed_attribute_in_the_words_of_a_write(self):
+        user, _, _ = make_account("owner")
+        vault = make_vault(user)
+        folder = VaultFolder.objects.create(
+            vault=vault, encrypted_name="AQ", metadata_sig="AQ"
+        )
+        tag = VaultTag.objects.create(
+            vault=vault, encrypted_name="AQ", metadata_sig="AQ"
+        )
+        entry = VaultEntry.objects.create(
+            vault=vault,
+            type=EntryType.LOGIN,
+            folder=folder,
+            is_favorite=True,
+            encrypted_name="AQ",
+            encrypted_notes="Ag",
+            metadata_sig="AQ",
+        )
+        entry.tags.add(tag)
+        EntryField.objects.create(
+            entry=entry, field_id="password", encrypted_value="Aw"
+        )
+        self.assertEqual(
+            stored_entry_data(entry_queryset().get(pk=entry.pk)),
+            {
+                "type": "login",
+                "folder": folder.uuid,
+                "tags": [tag.uuid],
+                "is_favorite": True,
+                "encrypted_name": "AQ",
+                "encrypted_notes": "Ag",
+                "fields": {"password": "Aw"},
+            },
         )

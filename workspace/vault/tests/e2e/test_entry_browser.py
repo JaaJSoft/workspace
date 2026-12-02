@@ -112,8 +112,7 @@ async (entryUuid) => {
   try {
     const vault = (await A.listVaults())[0];
     const entry = await A.getEntry(entryUuid);
-    const fields = {};
-    for (const row of entry.entry_fields) fields[row.field_id] = row.encrypted_value;
+    const fields = entry.fields;
     const payload = V.entryMetadataPayload({
       entry_uuid: entry.uuid,
       vault_uuid: entry.vault,

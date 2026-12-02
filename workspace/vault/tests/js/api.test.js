@@ -6,11 +6,24 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { loadScript } = require('../../../common/tests/js/loader');
 
-function withFetch() {
+function answer(body, options = {}) {
+  const status = options.status === undefined ? 200 : options.status;
+  return {
+    ok: status < 400,
+    status,
+    headers: { get: (name) => (name === 'X-Has-More' ? options.hasMore || 'false' : null) },
+    json: () => (options.unreadable
+      ? Promise.reject(new SyntaxError('Unexpected end of JSON input'))
+      : Promise.resolve(body)),
+  };
+}
+
+// `reply(url, options, index)` answers each request; a bare array by default.
+function withFetch(reply) {
   const calls = [];
   const fetchStub = (url, options) => {
     calls.push({ url, options });
-    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve([]) });
+    return Promise.resolve(reply ? reply(url, options, calls.length - 1) : answer([]));
   };
   const ctx = loadScript('workspace/vault/ui/static/vault/ui/js/api.js', {
     fetch: fetchStub,
@@ -19,25 +32,143 @@ function withFetch() {
   return { ctx, calls, api: ctx.vaultApi };
 }
 
+const sent = (call) => JSON.parse(call.options.body);
+
 const VAULT = '018f3f6e-0000-7000-8000-00000000000b';
 const ENTRY = '018f3f6e-0000-7000-8000-00000000000a';
+const OTHER = '018f3f6e-0000-7000-8000-00000000000c';
 const FOLDER = '018f3f6e-0000-7000-8000-000000000001';
 
-test('listEntries encodes its vault filter', async () => {
+// ---- paged lists ----------------------------------------------------------
+
+test('listEntries asks for the entries of one vault, a thousand at a time', async () => {
   const { api, calls } = withFetch();
   await api.listEntries(VAULT);
-  assert.equal(calls[0].url, `/api/v1/vault/entries?vault=${VAULT}`);
+  assert.equal(
+    calls[0].url, `/api/v1/vault/entries?vault=${VAULT}&limit=1000&offset=0`,
+  );
 });
 
-test('listEntries asks for the trash only when told to', async () => {
+test('the trash is a list of its own, ordered like the entries out of it', async () => {
   const { api, calls } = withFetch();
-  await api.listEntries(VAULT);
-  assert.ok(!calls[0].url.includes('trashed'));
-  await api.listEntries(VAULT, { trashed: true });
-  assert.ok(calls[1].url.endsWith('&trashed=true'));
+  await api.listTrash(VAULT);
+  assert.equal(
+    calls[0].url,
+    `/api/v1/vault/entries/trash?vault=${VAULT}&ordering=-created_at&limit=1000&offset=0`,
+  );
 });
 
-test('listFolders and listTags scope themselves to one vault', async () => {
+test('a paged list is read to its end, each page starting on the last row read', async () => {
+  // A vault past a thousand entries would otherwise open on its first page
+  // and sign removals over a set the server knows to be incomplete.
+  const pages = [
+    answer([{ uuid: 'a' }, { uuid: 'b' }], { hasMore: 'true' }),
+    answer([{ uuid: 'b' }, { uuid: 'c' }], { hasMore: 'true' }),
+    answer([{ uuid: 'c' }, { uuid: 'd' }], { hasMore: 'false' }),
+  ];
+  const { api, calls } = withFetch((url, options, index) => pages[index]);
+
+  const rows = await api.listEntries(VAULT);
+
+  assert.deepEqual(rows.map((row) => row.uuid), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(
+    calls.map((call) => new URL(call.url, 'http://x').searchParams.get('offset')),
+    ['0', '1', '2'],
+  );
+});
+
+test('reading stops when the header does not say there is more', async () => {
+  // Anything but the literal `true`: a missing header must not be read as an
+  // invitation to ask forever.
+  const { api, calls } = withFetch(() => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    json: () => Promise.resolve([{ uuid: 'a' }]),
+  }));
+
+  const rows = await api.listEntries(VAULT);
+
+  assert.equal(rows.length, 1);
+  assert.equal(calls.length, 1);
+});
+
+test('a list that moved under the read is read again from its start', async () => {
+  // Pages are cut by offset. `b` left the list after the first page, so `c`
+  // slid into its place and the second page starts on `d`: without the
+  // check on the row both pages share, `c` would never be read.
+  const pages = [
+    answer([{ uuid: 'a' }, { uuid: 'b' }], { hasMore: 'true' }),
+    answer([{ uuid: 'd' }], { hasMore: 'false' }),
+    answer([{ uuid: 'a' }, { uuid: 'c' }], { hasMore: 'true' }),
+    answer([{ uuid: 'c' }, { uuid: 'd' }], { hasMore: 'false' }),
+  ];
+  const { api, calls } = withFetch((url, options, index) => pages[index]);
+
+  const rows = await api.listEntries(VAULT);
+
+  assert.deepEqual(rows.map((row) => row.uuid), ['a', 'c', 'd']);
+  assert.deepEqual(
+    calls.map((call) => new URL(call.url, 'http://x').searchParams.get('offset')),
+    ['0', '1', '0', '1'],
+  );
+});
+
+test('a row added ahead of the read voids it too', async () => {
+  // `n` was created between the two pages: every row slid back one, and the
+  // second page starts on `a` where `b` was expected.
+  const pages = [
+    answer([{ uuid: 'a' }, { uuid: 'b' }], { hasMore: 'true' }),
+    answer([{ uuid: 'a' }, { uuid: 'b' }], { hasMore: 'false' }),
+    answer([{ uuid: 'n' }, { uuid: 'a' }], { hasMore: 'true' }),
+    answer([{ uuid: 'a' }, { uuid: 'b' }], { hasMore: 'false' }),
+  ];
+  const { api } = withFetch((url, options, index) => pages[index]);
+
+  const rows = await api.listEntries(VAULT);
+
+  assert.deepEqual(rows.map((row) => row.uuid), ['n', 'a', 'b']);
+});
+
+test('a page that promises more and brings nothing new voids the read', async () => {
+  const pages = [
+    answer([{ uuid: 'a' }], { hasMore: 'true' }),
+    answer([{ uuid: 'a' }], { hasMore: 'true' }),
+    answer([{ uuid: 'a' }], { hasMore: 'false' }),
+  ];
+  const { api, calls } = withFetch((url, options, index) => pages[index]);
+
+  const rows = await api.listTrash(VAULT);
+
+  assert.deepEqual(rows.map((row) => row.uuid), ['a']);
+  assert.equal(calls.length, 3);
+});
+
+test('a list that keeps moving is refused rather than returned with a hole', async () => {
+  // An export or a deletion would be built on whatever came back.
+  const { api, calls } = withFetch((url) => (
+    new URL(url, 'http://x').searchParams.get('offset') === '0'
+      ? answer([{ uuid: 'a' }, { uuid: 'b' }], { hasMore: 'true' })
+      : answer([{ uuid: 'z' }], { hasMore: 'false' })
+  ));
+
+  await assert.rejects(api.listEntries(VAULT), (err) => (
+    err.name === 'VaultApiError' && err.status === 0
+  ));
+  assert.equal(calls.length, 6);
+});
+
+test('a page the server refuses rejects the whole reading', async () => {
+  const pages = [
+    answer([{ uuid: 'a' }], { hasMore: 'true' }),
+    answer({ detail: 'no' }, { status: 500 }),
+  ];
+  const { api } = withFetch((url, options, index) => pages[index]);
+
+  await assert.rejects(api.listEntries(VAULT), (err) => err.status === 500);
+});
+
+test('folders and tags are scoped to one vault and read in one request', async () => {
   const { api, calls } = withFetch();
   await api.listFolders(VAULT);
   await api.listTags(VAULT);
@@ -45,140 +176,156 @@ test('listFolders and listTags scope themselves to one vault', async () => {
   assert.equal(calls[1].url, `/api/v1/vault/tags?vault=${VAULT}`);
 });
 
-test('deleteFolder posts its subfolders and entries rather than issuing a DELETE', () => {
-  const { api, calls } = withFetch();
-  api.deleteFolder(FOLDER, ['f-2'], []);
-  assert.equal(calls[0].options.method, 'POST');
-  assert.ok(calls[0].url.endsWith('/delete'));
-  assert.deepStrictEqual(
-    JSON.parse(calls[0].options.body), { subfolders: ['f-2'], entries: [] },
-  );
-});
+// ---- entries --------------------------------------------------------------
 
-test('updateEntry replaces rather than patches', () => {
+test('updateEntry replaces the entry and patchEntry changes part of it', () => {
   const { api, calls } = withFetch();
-  api.updateEntry(ENTRY, { uuid: ENTRY });
-  // PUT, because the signature covers every field: a partial write would
-  // store a signature over values the row no longer holds.
+  api.updateEntry(ENTRY, { type: 'login' });
+  api.patchEntry(ENTRY, { is_favorite: true, metadata_sig: 'sig' });
   assert.equal(calls[0].options.method, 'PUT');
+  assert.equal(calls[1].options.method, 'PATCH');
+  for (const call of calls) assert.equal(call.url, `/api/v1/vault/entries/${ENTRY}`);
+  assert.deepStrictEqual(sent(calls[1]), { is_favorite: true, metadata_sig: 'sig' });
 });
 
-test('trashEntry deletes the member, which the server takes as a soft delete', () => {
+test('trashing, restoring and destroying are one batch route, told apart by the action', () => {
   const { api, calls } = withFetch();
-  api.trashEntry(ENTRY);
+  api.batchEntries('trash', [ENTRY]);
+  api.batchEntries('restore', [ENTRY]);
+  api.batchEntries('delete', [ENTRY, OTHER]);
+  for (const call of calls) {
+    assert.equal(call.options.method, 'POST');
+    assert.equal(call.url, '/api/v1/vault/entries/batch');
+  }
+  assert.deepStrictEqual(sent(calls[0]), { action: 'trash', uuids: [ENTRY] });
+  assert.deepStrictEqual(sent(calls[1]), { action: 'restore', uuids: [ENTRY] });
+  assert.deepStrictEqual(sent(calls[2]), { action: 'delete', uuids: [ENTRY, OTHER] });
+});
+
+test('a batch never names an entry twice', () => {
+  // The server refuses the whole list on a repeated uuid.
+  const { api, calls } = withFetch();
+  api.batchEntries('trash', [ENTRY, OTHER, ENTRY.toUpperCase()]);
+  assert.deepStrictEqual(sent(calls[0]).uuids, [ENTRY, OTHER]);
+});
+
+test('emptying a trash names the vault and never a list of rows', () => {
+  // Sending uuids here would put the cap of a uuid list back in front of a
+  // trash that has none.
+  const { api, calls } = withFetch();
+  api.emptyTrash(VAULT);
   assert.equal(calls[0].options.method, 'DELETE');
-  assert.equal(calls[0].url, `/api/v1/vault/entries/${ENTRY}`);
+  assert.equal(calls[0].url, `/api/v1/vault/entries/trash?vault=${VAULT}`);
+  assert.equal(calls[0].options.body, undefined);
+});
+
+// ---- folders and tags -----------------------------------------------------
+
+test('deleting folders posts them with the re-signed entries rather than issuing a DELETE', () => {
+  const { api, calls } = withFetch();
+  api.deleteFolders([FOLDER, 'f-2'], [{ uuid: ENTRY, metadata_sig: 'sig' }]);
+  assert.equal(calls[0].options.method, 'POST');
+  assert.equal(calls[0].url, '/api/v1/vault/folders/batch');
+  assert.deepStrictEqual(sent(calls[0]), {
+    action: 'delete',
+    uuids: [FOLDER, 'f-2'],
+    data: { entries: [{ uuid: ENTRY, metadata_sig: 'sig' }] },
+  });
+});
+
+test('deleting tags posts them with the re-signed carriers', () => {
+  const { api, calls } = withFetch();
+  api.deleteTags([FOLDER], [{ uuid: ENTRY, metadata_sig: 'sig' }]);
+  assert.equal(calls[0].options.method, 'POST');
+  assert.equal(calls[0].url, '/api/v1/vault/tags/batch');
+  assert.deepStrictEqual(sent(calls[0]), {
+    action: 'delete',
+    uuids: [FOLDER],
+    data: { entries: [{ uuid: ENTRY, metadata_sig: 'sig' }] },
+  });
 });
 
 test('every unsafe call carries the CSRF token, and no read does', () => {
   const { api, calls } = withFetch();
   api.createEntry({});
   api.updateEntry(ENTRY, {});
-  api.trashEntry(ENTRY);
+  api.patchEntry(ENTRY, {});
+  api.batchEntries('trash', [ENTRY]);
+  api.emptyTrash(VAULT);
   api.createFolder({});
   api.updateFolder(FOLDER, {});
-  api.deleteFolder(FOLDER, []);
+  api.deleteFolders([FOLDER], []);
   api.createTag({});
   api.updateTag(FOLDER, {});
-  api.deleteTag(FOLDER, []);
-  assert.equal(calls.length, 9);
+  api.deleteTags([FOLDER], []);
+  api.createVault({});
+  api.updateVault(VAULT, {});
+  api.deleteVault(VAULT);
+  api.fetchEntryActions([ENTRY]);
+  api.fetchVaultActions([VAULT]);
+  assert.equal(calls.length, 16);
   for (const call of calls) {
     assert.notEqual(call.options.method, 'GET');
     assert.equal(call.options.headers['X-CSRFToken'], 'token');
   }
   api.getEntry(ENTRY);
-  assert.equal(calls[9].options.headers['X-CSRFToken'], undefined);
+  assert.equal(calls[16].options.headers['X-CSRFToken'], undefined);
 });
 
-test('deleteTag posts the re-signed carriers to the delete route', () => {
+// ---- available actions ----------------------------------------------------
+
+test('the action lookup posts its uuids as a body, and nothing else', () => {
   const { api, calls } = withFetch();
-  api.deleteTag(FOLDER, [{ uuid: ENTRY, metadata_sig: 'sig' }]);
+  api.fetchEntryActions([ENTRY, OTHER]);
   assert.equal(calls[0].options.method, 'POST');
-  assert.equal(calls[0].url, `/api/v1/vault/tags/${FOLDER}/delete`);
-  assert.deepStrictEqual(JSON.parse(calls[0].options.body), {
-    entries: [{ uuid: ENTRY, metadata_sig: 'sig' }],
-  });
+  assert.equal(calls[0].url, '/api/v1/vault/entries/available-actions');
+  assert.deepStrictEqual(sent(calls[0]), { uuids: [ENTRY, OTHER] });
 });
 
-test('restore and purge both post, and carry the token', () => {
+test('vaults have a lookup of their own', () => {
   const { api, calls } = withFetch();
-  api.restoreEntry(ENTRY);
-  api.purgeEntries([ENTRY]);
-  assert.equal(calls[0].options.method, 'POST');
-  assert.ok(calls[0].url.endsWith('/restore'));
-  assert.equal(calls[1].options.method, 'POST');
-  assert.ok(calls[1].url.endsWith('/entries/purge'));
-  for (const call of calls) {
-    assert.equal(call.options.headers['X-CSRFToken'], 'token');
-  }
+  api.fetchVaultActions([VAULT]);
+  assert.equal(calls[0].url, '/api/v1/vault/vaults/available-actions');
+  assert.deepStrictEqual(sent(calls[0]), { uuids: [VAULT] });
 });
 
-test('the batch purge posts its uuids to the collection, not to a member', () => {
+test('an action lookup never asks about a uuid twice', () => {
+  // A uuid listed twice is a 400 for the whole list, and the answer is keyed
+  // by the lowercase spelling whichever one was sent.
   const { api, calls } = withFetch();
-  api.purgeEntries([ENTRY, ENTRY]);
-  assert.equal(calls[0].options.method, 'POST');
-  assert.equal(calls[0].url, '/api/v1/vault/entries/purge');
-  assert.deepStrictEqual(JSON.parse(calls[0].options.body), {
-    uuids: [ENTRY, ENTRY],
-  });
-  assert.equal(calls[0].options.headers['X-CSRFToken'], 'token');
+  api.fetchEntryActions([ENTRY, ENTRY, OTHER.toUpperCase(), OTHER]);
+  api.fetchVaultActions([VAULT, VAULT]);
+  assert.deepStrictEqual(sent(calls[0]).uuids, [ENTRY, OTHER]);
+  assert.deepStrictEqual(sent(calls[1]).uuids, [VAULT]);
 });
 
-test('emptying a trash names the vault and never a list of rows', () => {
-  // The two bodies are exclusive on the server, so sending both keys would
-  // be a 400 - and sending uuids here would put the 200-row cap back in
-  // front of a trash that has no cap.
-  const { api, calls } = withFetch();
-  api.purgeVaultTrash(VAULT);
-  assert.equal(calls[0].url, '/api/v1/vault/entries/purge');
-  assert.deepStrictEqual(JSON.parse(calls[0].options.body), { vault: VAULT });
-});
+// ---- migration ------------------------------------------------------------
 
-test('the action lookup posts the batch as a body, and carries the token', () => {
+test('listMigrations reads what is left to migrate', async () => {
   const { api, calls } = withFetch();
-  api.fetchEntryActions([ENTRY, ENTRY]);
-  assert.equal(calls[0].options.method, 'POST');
-  assert.ok(calls[0].url.endsWith('/api/v1/vault/actions'));
-  assert.deepStrictEqual(JSON.parse(calls[0].options.body), {
-    uuids: [ENTRY, ENTRY],
-    target: 'entry',
-  });
-  assert.equal(calls[0].options.headers['X-CSRFToken'], 'token');
-});
-
-test('the same endpoint answers about vaults when asked for that target', () => {
-  const { api, calls } = withFetch();
-  api.fetchVaultActions([ENTRY]);
-  assert.ok(calls[0].url.endsWith('/api/v1/vault/actions'));
-  assert.deepStrictEqual(JSON.parse(calls[0].options.body), {
-    uuids: [ENTRY],
-    target: 'vault',
-  });
-});
-
-test('the target is always sent, never left to the server default', () => {
-  const { api, calls } = withFetch();
-  api.fetchEntryActions([ENTRY]);
-  api.fetchVaultActions([ENTRY]);
-  const targets = calls.map((call) => JSON.parse(call.options.body).target);
-  assert.deepStrictEqual(Array.from(targets), ['entry', 'vault']);
-});
-
-test('fetchMigration reads the migration listing', async () => {
-  const { api, calls } = withFetch();
-  await api.fetchMigration();
-  assert.equal(calls[0].url, '/api/v1/vault/migration');
+  await api.listMigrations();
+  assert.equal(calls[0].url, '/api/v1/vault/migrations');
   assert.equal(calls[0].options.method, 'GET');
 });
 
 test('migrateVault posts its items to the vault', async () => {
-  const { api, calls } = withFetch();
+  const { api, calls } = withFetch(() => answer(null, { status: 204 }));
   const items = [{ kind: 'wrap' }];
   await api.migrateVault(VAULT, items);
   assert.equal(calls[0].url, `/api/v1/vault/vaults/${VAULT}/migrate`);
   assert.equal(calls[0].options.method, 'POST');
   assert.equal(calls[0].options.headers['X-CSRFToken'], 'token');
-  assert.deepStrictEqual(JSON.parse(calls[0].options.body), { items });
+  assert.deepStrictEqual(sent(calls[0]), { items });
+});
+
+// ---- the account ----------------------------------------------------------
+
+test('the envelope is read from the account itself', async () => {
+  const { api, calls } = withFetch(() => answer({ state: 'active' }));
+  const envelope = await api.fetchEnvelope();
+  assert.equal(calls[0].url, '/api/v1/vault/account');
+  assert.equal(calls[0].options.method, 'GET');
+  assert.equal(envelope.state, 'active');
 });
 
 test('rotateEnvelope posts its body as JSON with the CSRF token', () => {
@@ -188,23 +335,17 @@ test('rotateEnvelope posts its body as JSON with the CSRF token', () => {
   assert.equal(calls[0].options.method, 'POST');
   assert.equal(calls[0].options.headers['X-CSRFToken'], 'token');
   assert.equal(calls[0].options.headers['Content-Type'], 'application/json');
-  assert.deepStrictEqual(JSON.parse(calls[0].options.body), {
+  assert.deepStrictEqual(sent(calls[0]), {
     kdf_algo: 'argon2id', expected_wrapped_kex_priv: 'old',
   });
 });
 
-test('rotateEnvelope resolves on the bodiless 200 a rotation answers', async () => {
-  // A body read on an empty 200 rejects, and the caller would report a
+test('a write answered with no content resolves without reading a body', async () => {
+  // A body read on an empty answer rejects, and the caller would report a
   // failure for an envelope the server has already replaced.
-  const ctx = loadScript('workspace/vault/ui/static/vault/ui/js/api.js', {
-    fetch: () => Promise.resolve({
-      ok: true,
-      status: 200,
-      json: () => Promise.reject(new SyntaxError('Unexpected end of JSON input')),
-    }),
-    getCSRFToken: () => 'token',
-  });
-  assert.equal(await ctx.vaultApi.rotateEnvelope({ kdf_algo: 'argon2id' }), null);
+  const { api } = withFetch(() => answer(null, { status: 204, unreadable: true }));
+  assert.equal(await api.rotateEnvelope({ kdf_algo: 'argon2id' }), null);
+  assert.equal(await api.confirmEnvelope('x'), null);
 });
 
 test('confirmEnvelope posts the envelope it opened', () => {
@@ -213,5 +354,30 @@ test('confirmEnvelope posts the envelope it opened', () => {
   assert.equal(calls[0].url, '/api/v1/vault/account/confirm');
   assert.equal(calls[0].options.method, 'POST');
   assert.equal(calls[0].options.headers['X-CSRFToken'], 'token');
-  assert.deepStrictEqual(JSON.parse(calls[0].options.body), { wrapped_kex_priv: 'x' });
+  assert.deepStrictEqual(sent(calls[0]), { wrapped_kex_priv: 'x' });
+});
+
+// ---- refusals -------------------------------------------------------------
+
+test('a refusal carries its status and the body the server answered with', async () => {
+  const refusal = { metadata_sig: ['The signature does not verify.'] };
+  const { api } = withFetch(() => answer(refusal, { status: 400 }));
+
+  await assert.rejects(api.patchEntry(ENTRY, {}), (err) => {
+    assert.equal(err.name, 'VaultApiError');
+    assert.equal(err.status, 400);
+    assert.deepStrictEqual({ ...err.body }, refusal);
+    return true;
+  });
+});
+
+test('a refusal with no readable body still carries its status', async () => {
+  // A proxy answers an HTML page, not JSON: the status is all there is.
+  const { api } = withFetch(() => answer(null, { status: 502, unreadable: true }));
+
+  await assert.rejects(api.listVaults(), (err) => {
+    assert.equal(err.status, 502);
+    assert.equal(err.body, null);
+    return true;
+  });
 });

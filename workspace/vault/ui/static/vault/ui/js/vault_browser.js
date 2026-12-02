@@ -5,8 +5,8 @@
 // vault_store.js decides what belongs on screen over data already in the
 // clear; this file is the controller between them and the network. Nothing
 // here decrypts, and nothing here re-implements a rule the server owns - a
-// menu is what POST /api/v1/vault/actions answers, never what a condition in
-// this file concludes.
+// menu is what POST /api/v1/vault/entries/available-actions answers, never
+// what a condition in this file concludes.
 //
 // The vault is in the URL and the folder is not: the server assigns a vault's
 // UUID and it leaks nothing, whereas a folder is named by a ciphertext the
@@ -38,19 +38,19 @@ window.VAULT_HANDLED_ENTRY_ACTIONS = [
   'set_tags',
 ];
 
-// POST /api/v1/vault/actions refuses more than this many UUIDs in one call
-// (MAX_BATCH in vault/views/actions.py). The cap is deliberate - the answer
-// costs linear Python and linear payload per UUID - so a large vault asks in
+// POST /api/v1/vault/entries/available-actions refuses more than this many
+// uuids in one call (UuidListSerializer). The cap is deliberate - the answer
+// costs linear Python and linear payload per uuid - so a large vault asks in
 // slices rather than asking the server to lift it.
-window.VAULT_ACTIONS_BATCH_SIZE = 200;
+window.VAULT_ACTIONS_BATCH_SIZE = 1000;
 
-// POST /api/v1/vault/entries/purge refuses more than this many UUIDs in one
-// call (MAX_PURGE_BATCH in vault/views/entries.py). Nothing caps a selection -
-// Select all ticks every listed row - so a trash past this size has to be
-// destroyed in slices. Each slice is all-or-nothing on its own; the whole
-// trash in one transaction is what the Empty trash button is for, and it
-// names the vault rather than its rows.
-window.VAULT_PURGE_BATCH_SIZE = 200;
+// POST /api/v1/vault/entries/batch refuses more than this many uuids in one
+// call (UuidListSerializer). Nothing caps a selection - Select all ticks
+// every listed row - so one past this size is trashed, restored or destroyed
+// in slices. Each slice is all-or-nothing on its own; the whole trash in one
+// transaction is what the Empty trash button is for, and it names the vault
+// rather than its rows.
+window.VAULT_PURGE_BATCH_SIZE = 1000;
 
 // The swatches the vault offers. Not ICON_PICKER_COLORS: that list is written
 // in full CSS classes, two of which the vault's colour column refuses, and the
@@ -213,7 +213,7 @@ window.vaultBrowser = (function () {
       // The context menu: which row it belongs to and where it was raised.
       menu: { open: false, entry: null, x: 0, y: 0 },
       // The folder menu is its own, and its rows are written rather than
-      // fetched: the action endpoint answers for entries and vaults, which
+      // fetched: the action endpoints answer for entries and vaults, which
       // carry per-row rules - a trashed entry, a field a type does not have,
       // a role floor. A folder carries none: whoever can open the vault can
       // write any folder in it, so there is nothing to ask.
@@ -1194,7 +1194,7 @@ window.vaultBrowser = (function () {
         this.busy = true;
         let failure = null;
         try {
-          await window.vaultApi.purgeVaultTrash(this.openVault.uuid);
+          await window.vaultApi.emptyTrash(this.openVault.uuid);
         } catch (err) {
           if (err && err.reason === 'locked') return;
           failure = err;
@@ -1207,39 +1207,54 @@ window.vaultBrowser = (function () {
         }
       },
 
+      // One trash action over a selection of any size, a slice at a time. A
+      // slice lands whole or not at all; a refusal past the first leaves the
+      // earlier ones applied, and the rejection names them as `applied`.
+      batchInSlices: async function (action, uuids) {
+        const cap = window.VAULT_PURGE_BATCH_SIZE;
+        const applied = [];
+        for (let i = 0; i < uuids.length; i += cap) {
+          const slice = uuids.slice(i, i + cap);
+          try {
+            await window.vaultApi.batchEntries(action, slice);
+          } catch (err) {
+            if (err && typeof err === 'object') err.applied = applied;
+            throw err;
+          }
+          applied.push(...slice);
+        }
+      },
+
       // One row or many, the same path. It stops at the first refusal rather
       // than pressing on: a batch that half-happened and said nothing is
       // worse than one that stopped and said where.
       //
-      // Destroying goes through the batch endpoint whatever the count, so
-      // there is one way to destroy an entry rather than two that could
-      // answer differently. Everything else is a per-row write.
+      // The trash sits outside the signature, so trashing, restoring and
+      // destroying go through the batch endpoint whatever the count: one way
+      // to do each rather than two that could answer differently. A
+      // favourite is a re-signature, written row by row.
       applyTo: async function (actionId, rows) {
         const self = this;
         const call = {
-          trash: function (uuid) { return window.vaultApi.trashEntry(uuid); },
-          restore: function (uuid) { return window.vaultApi.restoreEntry(uuid); },
           // Not a flag the server flips: is_favorite is inside the signed
           // payload, so changing it is a re-signature of the whole record.
           favorite: function (uuid) { return self.setFavorite(uuid, true); },
           unfavorite: function (uuid) { return self.setFavorite(uuid, false); },
         }[actionId];
-        // The set the server destroys whole or not at all.
+        // The sets the server changes whole or not at all.
         const batched = {
-          delete_forever: function (uuids) {
-            return window.vaultApi.purgeEntries(uuids);
-          },
+          trash: 'trash',
+          restore: 'restore',
+          delete_forever: 'delete',
         }[actionId];
         if (!call && !batched) return;
-        const cap = window.VAULT_PURGE_BATCH_SIZE;
         this.busy = true;
         let failure = null;
         try {
           if (batched) {
-            const uuids = rows.map(function (row) { return row.uuid; });
-            for (let i = 0; i < uuids.length; i += cap) {
-              await batched(uuids.slice(i, i + cap));
-            }
+            await this.batchInSlices(
+              batched, rows.map(function (row) { return row.uuid; })
+            );
           } else {
             for (const row of rows) {
               await call(row.uuid);
@@ -1277,7 +1292,7 @@ window.vaultBrowser = (function () {
           row,
           { is_favorite: value },
         );
-        await window.vaultApi.updateEntry(uuid, body);
+        await window.vaultApi.patchEntry(uuid, body);
       },
 
       // The bare global, not window.AppDialog: dialogs.js declares it with a
@@ -1463,6 +1478,7 @@ window.vaultBrowser = (function () {
           totpInput: null,
           totpRemoved: false,
           isNew: false,
+          openedAt: row.updated_at,
         }, this.storedEntryParts(row, entry.type));
       },
 
@@ -1481,10 +1497,8 @@ window.vaultBrowser = (function () {
         // field a future type declares - travels as its ciphertext. Rebuilding
         // the record from the form alone would delete it.
         const carriedFields = {};
-        (row.entry_fields || []).forEach(function (field) {
-          if (!editable.has(field.field_id)) {
-            carriedFields[field.field_id] = field.encrypted_value;
-          }
+        Object.keys(row.fields || {}).forEach(function (fieldId) {
+          if (!editable.has(fieldId)) carriedFields[fieldId] = row.fields[fieldId];
         });
         return {
           // The row's own ciphertext, carried rather than opened: the write is
@@ -1526,7 +1540,12 @@ window.vaultBrowser = (function () {
         let stored = {};
         if (!draft.isNew) {
           const row = this.rowFor(draft.uuid);
-          if (!row) {
+          // The save signs the row as it is listed now, which a reload may
+          // have refreshed behind the dialog. A signature a migration pass
+          // left is expected there; an edit from elsewhere is not, and the
+          // form would write over it. The pass never moves updated_at, an
+          // edit always does.
+          if (!row || row.updated_at !== draft.openedAt) {
             this.error = gettext('This entry changed since it was opened. Close it and open it again.');
             return;
           }
@@ -1683,6 +1702,7 @@ window.vaultBrowser = (function () {
           name: folder.name,
           position: folder.position || 0,
           storedSig: folder.metadata_sig,
+          openedAt: folder.updated_at,
           existing: true,
         };
       },
@@ -1748,15 +1768,21 @@ window.vaultBrowser = (function () {
         if (!name) return;
         await this.flushDeferredReload();
         // The signature a migration pass left on the row, not the one the
-        // dialog opened with: the pass re-signs every row it rewrites.
+        // dialog opened with: the pass re-signs every row it rewrites. Its
+        // place in the tree is read again too: a rename sends the name alone,
+        // and the signature has to cover the parent and the position stored.
         let storedSig = draft.storedSig;
+        let stored = {};
         if (draft.existing) {
           const folder = this.folders.find(function (row) { return row.uuid === draft.uuid; });
-          if (!folder) {
+          // Renamed or moved from elsewhere since the dialog opened: the name
+          // typed here would write over it. See saveEntry.
+          if (!folder || folder.updated_at !== draft.openedAt) {
             this.error = gettext('This folder changed since it was opened. Close it and open it again.');
             return;
           }
           storedSig = folder.metadata_sig;
+          stored = { parent: folder.parent || null, position: folder.position || 0 };
         }
         this.busy = true;
         try {
@@ -1764,10 +1790,14 @@ window.vaultBrowser = (function () {
           const body = await window.buildFolderWriteRequest(
             window.vaultSession,
             this.openVault,
-            Object.assign({}, draft, { name: name }),
+            Object.assign({}, draft, stored, { name: name }),
           );
           if (draft.existing) {
-            await window.vaultApi.updateFolder(draft.uuid, body);
+            await window.vaultApi.updateFolder(draft.uuid, {
+              encrypted_name: body.encrypted_name,
+              expected_sig: storedSig,
+              metadata_sig: body.metadata_sig,
+            });
           } else {
             await window.vaultApi.createFolder(body);
           }

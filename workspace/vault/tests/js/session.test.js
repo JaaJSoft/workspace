@@ -120,8 +120,10 @@ function harness(overrides = {}) {
       fetch: overrides.fetch || (async (url, init = {}) => {
         const method = init.method || 'GET';
         requests.push([method, url, init.body === undefined ? undefined : JSON.parse(init.body)]);
-        const status = overrides.answer ? overrides.answer(method, url) : 200;
-        const isEnvelope = method === 'GET' && url.endsWith('/envelope');
+        // The envelope writes answer 204, as the server does.
+        const fallback = method === 'GET' ? 200 : 204;
+        const status = overrides.answer ? overrides.answer(method, url) : fallback;
+        const isEnvelope = method === 'GET' && url === '/api/v1/vault/account';
         return { ok: status < 400, status, json: async () => (isEnvelope ? envelope : null) };
       }),
       ...overrides.globals,

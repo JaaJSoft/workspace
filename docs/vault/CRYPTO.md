@@ -146,7 +146,7 @@ id, so the rework needs no data migration.
 
 ### Retiring an algorithm
 
-1. Mark the id `superseded` and ship. Every client rewrites what it can open and verify the next time its owner unlocks; the server lists what is left (`GET /api/v1/vault/migration`) and counts it (`manage.py vault_suite_census`).
+1. Mark the id `superseded` and ship. Every client rewrites what it can open and verify the next time its owner unlocks; the server lists what is left (`GET /api/v1/vault/migrations`) and counts it (`manage.py vault_suite_census`).
 2. Wait until the census shows zero rows for that id. There is no fixed delay: an account that never comes back keeps the count above zero. The census counts the previous account envelope (see below) exactly like the current one, so an id can be dropped only once nothing is left for it there either: an unconfirmed previous envelope still sealed under the retired id holds the retirement back.
 3. Only then remove the id from the manifest. `manage.py migrate` runs the `vault.E001` check first and refuses while any stored row still carries an id the manifest no longer declares.
 
@@ -247,16 +247,18 @@ client read.
 - When the previous is empty, the same `UPDATE` moves the current envelope into
   the previous columns. When it is set, only the current is replaced and the
   previous is left alone. One statement decides both, so no read in between can
-  act on a stale state. No active identity: 404. The response has no body.
+  act on a stale state. The answer is 204, with no body: only the read below
+  serves the sealed keys. An account that does not exist answers 404, one still
+  being set up 409.
 
 `POST /api/v1/vault/account/confirm` takes `wrapped_kex_priv`, the current
 envelope the client just opened, and clears the four previous columns where the
 current envelope still equals it. If it moved (another tab re-wrapped), nothing
 is cleared, since the new current envelope is not the one that was proved. The
 answer is 204 whether or not a row changed, because the operation is idempotent.
-No active identity: 404.
+An account that does not exist answers 404, one still being set up 409.
 
-`GET /api/v1/vault/account/envelope` also serves the four `previous_*` values,
+`GET /api/v1/vault/account` also serves the four `previous_*` values,
 null when empty. The field names `previous_wrapped_*` and `expected_wrapped_*`
 are redacted from logs and error reports like the `wrapped_*` ones.
 

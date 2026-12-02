@@ -395,9 +395,7 @@ test('a carried format 1 field and a freshly sealed one both open through the re
   const row = {
     uuid: entryUuid,
     encrypted_name: body.encrypted_name,
-    entry_fields: Object.entries(body.fields).map(([fieldId, value]) => ({
-      field_id: fieldId, encrypted_value: value,
-    })),
+    fields: body.fields,
   };
   assert.equal(await ctx.vaultReader.openField(session, vault, row, 'password'), frozen.plaintext);
   assert.equal(await ctx.vaultReader.openField(session, vault, row, 'username'), 'ada');
@@ -417,7 +415,7 @@ const STORED_ROW = {
   key_version: 3,
   entry_version: 1,
   metadata_sig: 'CQ',
-  entry_fields: [],
+  fields: {},
 };
 
 test('a re-signature refuses a row signed under an algorithm marked broken', async () => {
@@ -462,4 +460,90 @@ test('a draft that does not say it is new is checked as an edit', async () => {
     (err) => err.name === 'VaultResignBlocked',
   );
   assert.equal(signed.length, 0);
+});
+
+// --- what travels ------------------------------------------------------------
+
+test('a new entry names itself and its vault', async () => {
+  // The browser mints the uuid: the entry key is derived from it before the
+  // request exists, so the server cannot be the one to choose it.
+  const { ctx, session } = builder();
+  const body = await ctx.buildEntryWriteRequest(session, VAULT, DRAFT);
+  assert.equal(body.uuid, 'e-1');
+  assert.equal(body.vault, 'v-1');
+});
+
+test('an edit is addressed by its URL and carries every signed attribute', async () => {
+  const { ctx, session } = builder();
+  const body = await ctx.buildEntryWriteRequest(
+    session, VAULT, Object.assign({}, DRAFT, { isNew: false, storedSig: 'AQ' }),
+  );
+  assert.deepStrictEqual(Object.keys(body).sort(), [
+    'encrypted_name',
+    'encrypted_notes',
+    'expected_sig',
+    'fields',
+    'folder',
+    'is_favorite',
+    'metadata_sig',
+    'tags',
+    'type',
+  ]);
+  // The row the edit was made from: the server refuses it once that changed.
+  assert.equal(body.expected_sig, 'AQ');
+});
+
+test('a new entry names no row it was made from', async () => {
+  const { ctx, session } = builder();
+  const body = await ctx.buildEntryWriteRequest(session, VAULT, DRAFT);
+  assert.equal('expected_sig' in body, false);
+});
+
+const SIGNED_ROW = Object.assign({}, STORED_ROW, {
+  metadata_sig: 'AQ',
+  folder: 'f-1',
+  tags: ['t-1'],
+  fields: { password: 'ct:password', username: 'ct:username' },
+});
+
+test('a re-signature sends what it changes and the two signatures, nothing else', async () => {
+  // The server lays the body over the row it holds: sending the rest would
+  // be sending a second copy to disagree with. `expected_sig` is the
+  // signature the row was read with, which the server writes against.
+  const { ctx, session } = builder();
+  const favorite = await ctx.buildEntryResignRequest(session, VAULT, SIGNED_ROW, { is_favorite: true });
+  const moved = await ctx.buildEntryResignRequest(session, VAULT, SIGNED_ROW, { folder: null });
+  const tagged = await ctx.buildEntryResignRequest(session, VAULT, SIGNED_ROW, { tags: ['t-1', 't-2'] });
+
+  const signatures = { expected_sig: 'AQ', metadata_sig: 'signature' };
+  assert.deepStrictEqual({ ...favorite }, { is_favorite: true, ...signatures });
+  assert.deepStrictEqual({ ...moved }, { folder: null, ...signatures });
+  assert.deepStrictEqual(
+    { ...tagged, tags: Array.from(tagged.tags) },
+    { tags: ['t-1', 't-2'], ...signatures },
+  );
+});
+
+test('a re-signature still covers the whole entry as it will be stored', async () => {
+  const { ctx, session, signed } = builder();
+  await ctx.buildEntryResignRequest(session, VAULT, SIGNED_ROW, { is_favorite: true });
+
+  const payload = signed[0];
+  assert.equal(payload.entry_uuid, 'e-1');
+  assert.equal(payload.vault_uuid, 'v-1');
+  assert.equal(payload.is_favorite, true);
+  assert.equal(payload.folder_uuid, 'f-1');
+  assert.deepStrictEqual(Array.from(payload.tag_uuids), ['t-1']);
+  assert.equal(payload.encrypted_name, 'ct:name');
+  assert.deepStrictEqual(
+    { ...payload.fields }, { password: 'ct:password', username: 'ct:username' },
+  );
+});
+
+test('a re-signature reads the fields as the map the server lists them in', async () => {
+  // The row is used as it was listed: a field the signature left out would
+  // be refused, since the server verifies against every field it stores.
+  const { ctx, session, signed } = builder();
+  await ctx.buildEntryResignRequest(session, VAULT, SIGNED_ROW, { folder: null });
+  assert.deepStrictEqual(Object.keys(signed[0].fields).sort(), ['password', 'username']);
 });

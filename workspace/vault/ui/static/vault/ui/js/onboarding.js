@@ -154,13 +154,13 @@ window.vaultOnboarding = function vaultOnboarding() {
       kexPrivate.fill(0);
     },
 
-    // The whole sealing flow, in the order the norm sets out: init for the
-    // salt and the account identifier, derive, wrap, attest, finalize.
+    // The whole sealing flow, in the order the norm sets out: the account for
+    // its salt and its identifier, derive, wrap, attest, finalize.
     async generateAndSeal() {
       const V = window.vaultCrypto;
       this.busy = true;
       this.error = '';
-      // init answers 409 only when the identity is already active. On a first
+      // The account answers 409 only when it is already active. On a first
       // attempt that means somewhere else sealed it; on a retry it means our
       // own finalize landed after all, and the reply was what went missing.
       let conflict = false;
@@ -172,17 +172,17 @@ window.vaultOnboarding = function vaultOnboarding() {
       let kexPrivate;
       let kexPublic;
       try {
-        const started = await this.post('/api/v1/vault/account/init');
+        const started = await this.post('/api/v1/vault/account');
         if (!started.ok) {
           conflict = started.status === 409;
           throw new Error('the server refused to start an account');
         }
         const account = await started.json();
-        this.accountUuid = account.account_uuid;
+        this.accountUuid = account.uuid;
 
         this.guardAgainstLeaving();
-        // Minted once, kept across retries. init is idempotent while the
-        // identity is pending, so a second attempt derives the same keys - but
+        // Minted once, kept across retries. A pending account is answered
+        // again as it is, so a second attempt derives the same keys - but
         // only from the same secret. Drawing a fresh one would put a secret on
         // screen that does not open the vault the first attempt may have
         // already sealed.
@@ -276,7 +276,7 @@ window.vaultOnboarding = function vaultOnboarding() {
           '/api/v1/vault/account/finalize',
           body
         );
-        if (finalized.status !== 201) {
+        if (finalized.status !== 204) {
           throw new Error('the server refused the account envelope');
         }
         // The first vault is sealed on this same page, right after the kit -
@@ -332,7 +332,7 @@ window.vaultOnboarding = function vaultOnboarding() {
     async sealedByThisPage() {
       if (!this.sentKexPublic) return 'no';
       try {
-        const response = await fetch('/api/v1/vault/account/envelope', {
+        const response = await fetch('/api/v1/vault/account', {
           headers: { Accept: 'application/json' },
         });
         if (!response.ok) return 'no';

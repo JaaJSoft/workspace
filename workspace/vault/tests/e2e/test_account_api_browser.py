@@ -34,8 +34,8 @@ async () => {
     body: JSON.stringify(body || {}),
   });
 
-  const started = await post('/api/v1/vault/account/init');
-  const { account_uuid: accountUuid, kdf_salt: kdfSalt } = await started.json();
+  const started = await post('/api/v1/vault/account');
+  const { uuid: accountUuid, kdf_salt: kdfSalt } = await started.json();
 
   const kexPair = await crypto.subtle.generateKey('X25519', true, ['deriveBits']);
   const sigPair = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
@@ -80,7 +80,7 @@ async () => {
   };
 
   const finalized = await post('/api/v1/vault/account/finalize', body);
-  const envelope = await fetch('/api/v1/vault/account/envelope');
+  const envelope = await fetch('/api/v1/vault/account');
 
   // The current signature id, then 64 bytes nobody signed: a forgery under
   // an algorithm the server knows, never an id it has not heard of.
@@ -107,7 +107,7 @@ async () => {
 # project can tell whether these endpoints are protected at all.
 POST_WITHOUT_CSRF = """
 async () => {
-  const response = await fetch('/api/v1/vault/account/init', {
+  const response = await fetch('/api/v1/vault/account', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: '{}',
@@ -136,7 +136,7 @@ class AccountEnvelopeInteropTests(PlaywrightTestCase):
         self.assertEqual(self.result["initStatus"], 201)
         self.assertEqual(
             self.result["finalizeStatus"],
-            201,
+            204,
             f"finalize refused the browser's attestation: {self.result}",
         )
 

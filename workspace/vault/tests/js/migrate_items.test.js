@@ -95,9 +95,9 @@ async function entryRow(ctx, { notes = '', fields = {}, favorite = false, folder
     key_version: 3, entry_version: 2,
     encrypted_name: await sealed('name', 'GitHub'),
     encrypted_notes: notes ? await sealed('notes', notes) : '',
-    entry_fields: await Promise.all(
-      Object.entries(fields).map(async ([id, text]) => ({ field_id: id, encrypted_value: await sealed(id, text) })),
-    ),
+    fields: Object.fromEntries(await Promise.all(
+      Object.entries(fields).map(async ([id, text]) => [id, await sealed(id, text)]),
+    )),
     metadata_sig: SIG,
   };
 }

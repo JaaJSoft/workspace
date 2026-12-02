@@ -175,6 +175,8 @@ jobs:
               - 'workspace/mail/views/rules.py'
               - 'workspace/mail/tests/test_rules_views.py'
               - 'workspace/common/tests/races.py'
+              - 'workspace/vault/services/**'
+              - 'workspace/vault/tests/test_write_races.py'
               - 'workspace/settings/**'
               - 'pyproject.toml'
               - 'uv.lock'
@@ -768,6 +770,10 @@ jobs:
       #   a pin during a clear).
       # - mail rule create race: two rules created at once take their own
       #   positions.
+      # - vault test_write_races: two connections write what one vault holds (an
+      #   entry moved between folders being deleted, two folders moved under
+      #   each other, a tag given while it is deleted). The lock they take
+      #   first is a row lock, which SQLite does not have.
       - name: Run the PostgreSQL-only tests
         env:
           DATABASE_URL: postgres://workspace:workspace@localhost:5432/workspace
@@ -788,3 +794,4 @@ jobs:
           workspace.files.tests.test_cleanup_races
           workspace.chat.tests.test_write_races
           workspace.mail.tests.test_rules_views.MailRuleCreateRaceTests
+          workspace.vault.tests.test_write_races

@@ -1,5 +1,5 @@
-// Destroying entries permanently is one request, not one per row. The loop
-// replaces could half-happen - half the rows gone, half in place, and nothing
+// Trashing, restoring and destroying entries is one request, not one per row.
+// A loop could half-happen - half the rows gone, half in place, and nothing
 // true left to tell the user - so the number of requests is asserted here
 // rather than described.
 const test = require('node:test');
@@ -24,8 +24,8 @@ function trashedRow(index) {
 
 function browser(options = {}) {
   const api = {
-    purgeEntries: () => Promise.resolve({ destroyed: [] }),
-    purgeVaultTrash: () => Promise.resolve({ destroyed: [] }),
+    batchEntries: () => Promise.resolve(null),
+    emptyTrash: () => Promise.resolve(null),
     fetchEntryActions: async () => ({}),
   };
   const ctx = loadScripts(
@@ -108,25 +108,26 @@ function browser(options = {}) {
 test('destroying a selection sends one request, not one per row', async () => {
   const { component, api } = browser();
   const calls = [];
-  api.purgeEntries = (uuids) => {
-    calls.push(uuids.slice());
-    return Promise.resolve({ destroyed: uuids });
+  api.batchEntries = (action, uuids) => {
+    calls.push([action, uuids.slice()]);
+    return Promise.resolve(null);
   };
 
   await component.applyTo('delete_forever', component.selectedEntries());
 
   assert.equal(calls.length, 1);
-  assert.deepEqual(Array.from(calls[0]), ['e-0', 'e-1', 'e-2']);
+  assert.equal(calls[0][0], 'delete');
+  assert.deepEqual(Array.from(calls[0][1]), ['e-0', 'e-1', 'e-2']);
 });
 
 test('destroying one row goes through the same endpoint as a hundred', async () => {
   // One way to destroy an entry rather than two that could answer
-  // differently: there is no per-row purge endpoint behind this any more.
+  // differently.
   const { component, api } = browser();
   const calls = [];
-  api.purgeEntries = (uuids) => {
+  api.batchEntries = (action, uuids) => {
     calls.push(uuids.slice());
-    return Promise.resolve({ destroyed: uuids });
+    return Promise.resolve(null);
   };
 
   await component.applyTo('delete_forever', [component.selectedEntries()[0]]);
@@ -138,7 +139,7 @@ test('a refused batch reloads the listing and says so', async () => {
   // The reload comes first and the message after it: reloading is what makes
   // the listing describe what actually happened.
   const { component, api, reloads } = browser();
-  api.purgeEntries = () => Promise.reject(new Error('409'));
+  api.batchEntries = () => Promise.reject(new Error('409'));
 
   await component.applyTo('delete_forever', component.selectedEntries());
 
@@ -146,20 +147,38 @@ test('a refused batch reloads the listing and says so', async () => {
   assert.match(component.error, /Some entries could not be changed/);
 });
 
-test('the other bulk verbs still go row by row', async () => {
-  // Only delete_forever has a batch endpoint behind it. A change that routed
-  // every verb through one would be posting favourite re-signatures to a URL
-  // that destroys things.
+test('trashing and restoring a selection are one batch each, named by its action', async () => {
+  // The trash sits outside the signature, so neither needs a request per
+  // row - and the action is what keeps a restore from destroying anything.
   const { component, api } = browser();
-  const trashed = [];
-  api.trashEntry = (uuid) => {
-    trashed.push(uuid);
-    return Promise.resolve(null);
+  const calls = [];
+  api.batchEntries = (action, uuids) => {
+    calls.push([action, Array.from(uuids)]);
+    return Promise.resolve([]);
   };
 
   await component.applyTo('trash', component.selectedEntries());
+  await component.applyTo('restore', component.selectedEntries());
 
-  assert.deepEqual(Array.from(trashed), ['e-0', 'e-1', 'e-2']);
+  assert.deepEqual(calls, [
+    ['trash', ['e-0', 'e-1', 'e-2']],
+    ['restore', ['e-0', 'e-1', 'e-2']],
+  ]);
+});
+
+test('a favourite is a re-signature per row, never a batch', async () => {
+  // is_favorite is inside the signed payload: posting it to the batch route
+  // would be asking the server to change a row it cannot sign.
+  const { component, api } = browser();
+  const written = [];
+  api.batchEntries = () => {
+    throw new Error('a favourite must not go through the trash batch');
+  };
+  component.setFavorite = async (uuid, value) => { written.push([uuid, value]); };
+
+  await component.applyTo('favorite', component.selectedEntries());
+
+  assert.deepEqual(written, [['e-0', true], ['e-1', true], ['e-2', true]]);
 });
 
 test('the empty-trash button is offered only when every row offers delete_forever', () => {
@@ -226,11 +245,11 @@ test('a search narrowing the listing does not narrow what is destroyed', () => {
 test('emptying the trash names the vault, never its rows', async () => {
   const { component, api, reloads } = browser();
   const calls = [];
-  api.purgeVaultTrash = (vaultUuid) => {
+  api.emptyTrash = (vaultUuid) => {
     calls.push(vaultUuid);
-    return Promise.resolve({ destroyed: [] });
+    return Promise.resolve(null);
   };
-  api.purgeEntries = () => {
+  api.batchEntries = () => {
     throw new Error('emptying must not slice the trash into batches');
   };
 
@@ -242,7 +261,7 @@ test('emptying the trash names the vault, never its rows', async () => {
 
 test('a refused empty reloads the listing and says so', async () => {
   const { component, api, reloads } = browser();
-  api.purgeVaultTrash = () => Promise.reject(new Error('409'));
+  api.emptyTrash = () => Promise.reject(new Error('409'));
 
   await component.emptyTrash();
 
@@ -253,7 +272,7 @@ test('a refused empty reloads the listing and says so', async () => {
 test('emptying does nothing when the registry did not offer it', async () => {
   const { component, api } = browser();
   component.entryActions = {};
-  api.purgeVaultTrash = () => {
+  api.emptyTrash = () => {
     throw new Error('the request must not leave without the registry saying yes');
   };
 
@@ -262,19 +281,73 @@ test('emptying does nothing when the registry did not offer it', async () => {
 
 test('a selection larger than the cap is destroyed in slices of it', () => {
   // Nothing caps a selection - Select all ticks every listed row - while the
-  // endpoint refuses more than VAULT_PURGE_BATCH_SIZE. Before this slicing a
-  // trash of 250 answered 400 and destroyed nothing, under a message that
-  // implied a partial success.
-  const { component, api, ctx } = browser({ count: 250 });
+  // endpoint refuses more than VAULT_PURGE_BATCH_SIZE. Unsliced, a trash
+  // past the cap answers 400 and destroys nothing, under a message that
+  // implies a partial success.
+  const { component, api, ctx } = browser({ count: 0 });
+  const cap = ctx.VAULT_PURGE_BATCH_SIZE;
+  const rows = Array.from({ length: cap + 50 }, (_, i) => ({ uuid: `e-${i}` }));
   const sizes = [];
-  api.purgeEntries = (uuids) => {
+  api.batchEntries = (action, uuids) => {
     sizes.push(uuids.length);
-    return Promise.resolve({ destroyed: uuids });
+    return Promise.resolve(null);
   };
 
-  return component.applyTo('delete_forever', component.selectedEntries()).then(() => {
-    assert.deepEqual(Array.from(sizes), [ctx.VAULT_PURGE_BATCH_SIZE, 50]);
+  return component.applyTo('delete_forever', rows).then(() => {
+    assert.deepEqual(Array.from(sizes), [cap, 50]);
   });
+});
+
+test('a refused slice rejects, naming what the earlier slices already did', async () => {
+  // Each slice is all or nothing on its own, so a refusal past the first
+  // leaves the earlier ones applied: swallowing it would report a selection
+  // as changed when part of it was not.
+  const { component, api, ctx } = browser({ count: 0 });
+  const cap = ctx.VAULT_PURGE_BATCH_SIZE;
+  const uuids = Array.from({ length: 2 * cap + 10 }, (_, i) => `e-${i}`);
+  const refusal = Object.assign(new Error('refused'), { status: 409 });
+  let sent = 0;
+  api.batchEntries = () => {
+    sent += 1;
+    return sent === 2 ? Promise.reject(refusal) : Promise.resolve(null);
+  };
+
+  await assert.rejects(component.batchInSlices('trash', uuids), (err) => {
+    assert.equal(err, refusal);
+    assert.equal(err.status, 409);
+    assert.deepEqual(Array.from(err.applied), uuids.slice(0, cap));
+    return true;
+  });
+  // The slice after the refused one is never sent.
+  assert.equal(sent, 2);
+});
+
+test('a refusal of the first slice says nothing went through', async () => {
+  const { component, api } = browser({ count: 0 });
+  api.batchEntries = () => Promise.reject(new Error('400'));
+
+  await assert.rejects(component.batchInSlices('delete', ['e-0', 'e-1']), (err) => {
+    assert.deepEqual(Array.from(err.applied), []);
+    return true;
+  });
+});
+
+test('a selection refused part way reloads the listing and says so', async () => {
+  const { component, api, ctx, reloads } = browser({ count: 0 });
+  const rows = Array.from(
+    { length: ctx.VAULT_PURGE_BATCH_SIZE + 1 }, (_, i) => ({ uuid: `e-${i}` }),
+  );
+  let sent = 0;
+  api.batchEntries = () => {
+    sent += 1;
+    return sent === 2 ? Promise.reject(new Error('409')) : Promise.resolve(null);
+  };
+
+  await component.applyTo('trash', rows);
+
+  assert.equal(reloads(), 1);
+  assert.match(component.error, /Some entries could not be changed/);
+  assert.equal(component.busy, false);
 });
 
 test('the question counts the stored rows, not the ones that opened', async () => {
@@ -325,7 +398,7 @@ test('the question is grammatical when the single entry did not open', async () 
 test('declining the question destroys nothing', async () => {
   const { component, api } = browser();
   component.confirm = () => Promise.resolve(false);
-  api.purgeVaultTrash = () => {
+  api.emptyTrash = () => {
     throw new Error('a declined confirmation must send no request');
   };
 

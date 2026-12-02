@@ -10,7 +10,13 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from django.contrib.auth import get_user_model
 
 from workspace.vault.models import AccountIdentity, Vault, VaultKeyWrap
-from workspace.vault.services.metadata import canonical_cbor
+from workspace.vault.services.metadata import (
+    canonical_cbor,
+    entry_metadata_payload,
+    folder_metadata_payload,
+    tag_metadata_payload,
+    vault_metadata_payload,
+)
 from workspace.vault.tests.reference.encoding import to_base64url
 
 User = get_user_model()
@@ -77,3 +83,91 @@ def make_key_wrap(vault, recipient, **overrides):
     fields = {"wrapped_key": "ZW5jfHdyYXA", "hpke_suite": HPKE_SUITE}
     fields.update(overrides)
     return VaultKeyWrap.objects.create(vault=vault, recipient=recipient, **fields)
+
+
+def signed_update(row, signature, **changes):
+    """The body of an update of *row*: *changes*, the signature *row* was
+    read with and *signature*, the one it will be stored under."""
+    return {**changes, "expected_sig": row.metadata_sig, "metadata_sig": signature}
+
+
+def vault_signature(signer, identity, vault, **changes):
+    """*signer*'s signature of *vault* as it will be stored once *changes*
+    land: what a browser sends with a partial update."""
+    values = {
+        name: getattr(vault, name)
+        for name in (
+            "encrypted_name",
+            "encrypted_description",
+            "icon",
+            "color",
+            "key_version",
+            "is_favorite",
+        )
+    } | changes
+    payload = vault_metadata_payload(
+        vault_uuid=vault.uuid, owner_account_uuid=identity.uuid, **values
+    )
+    return sign(signer, payload)
+
+
+def folder_signature(signer, identity, folder, **changes):
+    """The same for a folder. ``parent`` is a uuid or None."""
+    values = {
+        "parent": folder.parent_id,
+        "position": folder.position,
+        "encrypted_name": folder.encrypted_name,
+    } | changes
+    payload = folder_metadata_payload(
+        folder_uuid=folder.uuid,
+        vault_uuid=folder.vault_id,
+        signer_account_uuid=identity.uuid,
+        parent_uuid=values["parent"],
+        position=values["position"],
+        encrypted_name=values["encrypted_name"],
+    )
+    return sign(signer, payload)
+
+
+def tag_signature(signer, identity, tag, **changes):
+    values = {"encrypted_name": tag.encrypted_name, "color": tag.color} | changes
+    payload = tag_metadata_payload(
+        tag_uuid=tag.uuid,
+        vault_uuid=tag.vault_id,
+        signer_account_uuid=identity.uuid,
+        **values,
+    )
+    return sign(signer, payload)
+
+
+def entry_signature(signer, identity, entry, **changes):
+    """The same for an entry. ``folder`` is a uuid or None, ``tags`` a list of
+    uuids and ``fields`` a map; the two sets default to what *entry* stores."""
+    values = {
+        "type": entry.type,
+        "folder": entry.folder_id,
+        "is_favorite": entry.is_favorite,
+        "encrypted_name": entry.encrypted_name,
+        "encrypted_notes": entry.encrypted_notes,
+    } | changes
+    tags = values.pop("tags", None)
+    if tags is None:
+        tags = list(entry.tags.values_list("uuid", flat=True))
+    fields = values.pop("fields", None)
+    if fields is None:
+        fields = dict(entry.fields.values_list("field_id", "encrypted_value"))
+    payload = entry_metadata_payload(
+        entry_uuid=entry.uuid,
+        vault_uuid=entry.vault_id,
+        signer_account_uuid=identity.uuid,
+        entry_type=values["type"],
+        folder_uuid=values["folder"],
+        encrypted_name=values["encrypted_name"],
+        encrypted_notes=values["encrypted_notes"],
+        key_version=entry.key_version,
+        entry_version=entry.entry_version,
+        is_favorite=values["is_favorite"],
+        tag_uuids=tags,
+        fields=fields,
+    )
+    return sign(signer, payload)

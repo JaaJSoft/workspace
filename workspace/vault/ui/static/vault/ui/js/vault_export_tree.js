@@ -37,8 +37,8 @@ window.vaultExportTree = (function () {
       }
     };
     const fields = {};
-    for (const field of row.entry_fields || []) {
-      fields[field.field_id] = await open(field.field_id);
+    for (const fieldId of Object.keys(row.fields || {})) {
+      fields[fieldId] = await open(fieldId);
     }
     return {
       type: row.type,

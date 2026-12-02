@@ -296,20 +296,44 @@ test('an untouched description is carried rather than re-sealed', async () => {
   assert.equal('description' in bodies[0], false);
 });
 
-test('a description changed elsewhere while the dialog was open is not reverted', async () => {
-  const opened = { ...VAULT, description: 'Bank' };
-  const elsewhere = { ...VAULT, description: 'Bank and cards' };
+test('a vault edited from elsewhere while the dialog was open is not written over', async () => {
+  // The dialog signs the vault as it is listed now, so the server would
+  // accept it, and the name it still shows would replace the one set elsewhere.
+  const opened = { ...VAULT, updated_at: '2026-08-28T10:00:00Z' };
+  const elsewhere = { ...opened, name: 'Renamed elsewhere', updated_at: '2026-08-28T10:05:00Z' };
   const { component, bodies } = switcher({
     component: {
       vaults: [opened, OTHER],
       flushDeferredReload: async function () { this.vaults = [elsewhere, OTHER]; },
     },
   });
+  component.openVaultDialog('set_appearance', opened);
+  await component.saveVaultDialog();
+  assert.equal(bodies.length, 0);
+  assert.match(component.error, /changed since it was opened/);
+  assert.equal(component.busy, false);
+});
+
+test('a vault a migration pass re-signed while the dialog was open is saved from the reloaded row', async () => {
+  // The pass moves the signature, never the date.
+  const opened = { ...VAULT, metadata_sig: 'sig', updated_at: '2026-08-28T10:00:00Z' };
+  const resigned = { ...opened, metadata_sig: 'sig-after-the-pass' };
+  const built = [];
+  const { component, ctx } = switcher({
+    component: {
+      vaults: [opened, OTHER],
+      flushDeferredReload: async function () { this.vaults = [resigned, OTHER]; },
+    },
+  });
+  ctx.buildVaultUpdateRequest = async (session, vault, changes) => {
+    built.push(vault);
+    return Object.assign({ uuid: vault.uuid }, changes);
+  };
   component.openVaultDialog('rename', opened);
   component.vaultDialog.name = 'Money';
   await component.saveVaultDialog();
-  assert.equal(bodies[0].name, 'Money');
-  assert.equal('description' in bodies[0], false);
+  assert.equal(built.length, 1);
+  assert.equal(built[0].metadata_sig, 'sig-after-the-pass');
 });
 
 test('a description left as it was is not re-sealed for its surrounding spaces', async () => {

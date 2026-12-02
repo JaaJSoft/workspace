@@ -46,10 +46,7 @@ function entryRow(uuid) {
     deleted_at: null,
     updated_at: '2026-08-28',
     created_at: '2026-08-01',
-    entry_fields: [
-      { field_id: 'username', encrypted_value: 'ct:username' },
-      { field_id: 'password', encrypted_value: 'ct:password' },
-    ],
+    fields: { username: 'ct:username', password: 'ct:password' },
   };
 }
 
@@ -223,6 +220,7 @@ function browser(options = {}) {
         listFolders: async () => [],
         listTags: async () => [],
         listEntries: async () => [],
+        listTrash: async () => [],
         fetchVaultActions: async () => ({}),
         fetchEntryActions: async () => ({}),
         ...options.api,
@@ -267,10 +265,8 @@ test('opening a vault loads its folders, its tags and its entries', async () => 
     api: {
       listFolders: async (uuid) => { asked.push('folders:' + uuid); return []; },
       listTags: async (uuid) => { asked.push('tags:' + uuid); return []; },
-      listEntries: async (uuid, opts) => {
-        asked.push('entries:' + uuid + (opts && opts.trashed ? ':trashed' : ''));
-        return [];
-      },
+      listEntries: async (uuid) => { asked.push('entries:' + uuid); return []; },
+      listTrash: async (uuid) => { asked.push('trash:' + uuid); return []; },
     },
   });
   component.init();
@@ -279,16 +275,16 @@ test('opening a vault loads its folders, its tags and its entries', async () => 
   // rest: switching to it must not cost a round trip.
   assert.deepStrictEqual(Array.from(asked).sort(), [
     'entries:' + VAULT_UUID,
-    'entries:' + VAULT_UUID + ':trashed',
     'folders:' + VAULT_UUID,
     'tags:' + VAULT_UUID,
+    'trash:' + VAULT_UUID,
   ]);
 });
 
 test('a listing opens a name and a login, and never a password', async () => {
   const rows = [entryRow('e-1'), entryRow('e-2'), entryRow('e-3')];
   const { component, opened, entryKeys } = browser({
-    api: { listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : rows) },
+    api: { listEntries: async () => rows },
   });
   component.init();
   await component.load();
@@ -305,7 +301,7 @@ test('a listing opens a name and a login, and never a password', async () => {
 
 test('an entry whose signature does not verify is counted, never listed', async () => {
   const { component } = browser({
-    api: { listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryRow('e-1')]) },
+    api: { listEntries: async () => [entryRow('e-1')] },
     session: { verifyRecord: async () => { throw new Error('forged'); } },
   });
   component.init();
@@ -317,8 +313,7 @@ test('an entry whose signature does not verify is counted, never listed', async 
 test('load keeps only verified rows in entryRows', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [entryRow('good'), entryRow('bad')],
+      listEntries: async () => [entryRow('good'), entryRow('bad')],
     },
     session: {
       verifyRecord: async (payload) => {
@@ -334,7 +329,7 @@ test('load keeps only verified rows in entryRows', async () => {
 
 test('a lock forgets the rows the reader rejected too', async () => {
   const { component } = browser({
-    api: { listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryRow('bad')]) },
+    api: { listEntries: async () => [entryRow('bad')] },
     session: { verifyRecord: async () => { throw new Error('forged'); } },
   });
   component.init();
@@ -455,7 +450,7 @@ test('the entry types come from the server, never from the client', () => {
 test('a lock empties everything the browser had opened', async () => {
   const listeners = [];
   const { component } = browser({
-    api: { listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryRow('e-1')]) },
+    api: { listEntries: async () => [entryRow('e-1')] },
     session: { onLock: (callback) => listeners.push(callback) },
   });
   component.init();
@@ -564,8 +559,7 @@ async function settle(turns = 4) {
 test('the bulk bar offers only what every selected row offers', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [entryWith('e-1'), entryWith('e-2')],
+      listEntries: async () => [entryWith('e-1'), entryWith('e-2')],
       fetchEntryActions: async () => ({
         'e-1': [ACTION.edit, ACTION.favorite, ACTION.trash, ACTION.copy_password],
         // No trash on this one: a member whose wrap was revoked mid-listing
@@ -585,7 +579,7 @@ test('the bulk bar offers only what every selected row offers', async () => {
 test('a bulk action the registry marks single-row is never offered in bulk', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
       fetchEntryActions: async () => ({
         'e-1': [ACTION.edit, ACTION.copy_password, ACTION.favorite],
       }),
@@ -601,10 +595,7 @@ test('favorite goes when every selected row is already one', async () => {
   const both = [ACTION.favorite, ACTION.unfavorite];
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed
-          ? []
-          : [
+      listEntries: async () => [
               entryWith('e-1', { is_favorite: true }),
               entryWith('e-2', { is_favorite: true }),
             ],
@@ -625,10 +616,7 @@ test('a mixed selection is offered both favourite verbs', async () => {
   const both = [ACTION.favorite, ACTION.unfavorite];
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed
-          ? []
-          : [entryWith('e-1', { is_favorite: true }), entryWith('e-2')],
+      listEntries: async () => [entryWith('e-1', { is_favorite: true }), entryWith('e-2')],
       fetchEntryActions: async () => ({ 'e-1': both, 'e-2': both }),
     },
   });
@@ -643,8 +631,7 @@ test('a single row is offered one favourite verb, decided by the row', async () 
   const both = [ACTION.favorite, ACTION.unfavorite];
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [entryWith('e-1', { is_favorite: true })],
+      listEntries: async () => [entryWith('e-1', { is_favorite: true })],
       fetchEntryActions: async () => ({ 'e-1': both }),
     },
   });
@@ -656,7 +643,7 @@ test('a single row is offered one favourite verb, decided by the row', async () 
 test('nothing selected raises no bar', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.move] }),
     },
   });
@@ -672,7 +659,7 @@ test('an action list that lands after the vault reloaded is dropped', async () =
   let call = 0;
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
       fetchEntryActions: () => {
         call += 1;
         if (call === 1) return new Promise((resolve) => { resolveFirst = resolve; });
@@ -695,7 +682,7 @@ test('clicking a folder enters it and clicking an entry opens the panel', async 
         { uuid: 'f-1', vault: VAULT_UUID, parent: null, position: 0,
           encrypted_name: 'ct', metadata_sig: 'sig' },
       ],
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
     },
   });
   component.init();
@@ -714,7 +701,7 @@ test('clicking a folder enters it and clicking an entry opens the panel', async 
 test('leaving a folder closes the panel it was opened from', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
     },
   });
   component.init();
@@ -753,7 +740,7 @@ test('an unreadable timestamp shows a dash rather than "Invalid Date"', () => {
 test('the menu renders the ids the server returned, in the order it returned them', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
       fetchEntryActions: async () => ({
         'e-1': [ACTION.copy_password, ACTION.edit, ACTION.trash],
       }),
@@ -772,7 +759,7 @@ test('an empty answer renders an empty menu rather than a default one', async ()
   // front of a row the server is about to refuse every request for.
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [] }),
     },
   });
@@ -787,8 +774,7 @@ test('an answer that lands after the menu moved on is thrown away', async () => 
   let call = 0;
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [entryWith('e-1'), entryWith('e-2')],
+      listEntries: async () => [entryWith('e-1'), entryWith('e-2')],
       fetchEntryActions: (uuids) => {
         call += 1;
         // The listing's own batch, then one refresh per menu opening.
@@ -811,7 +797,7 @@ test('an answer that lands after the menu moved on is thrown away', async () => 
 test('the menu shuts when the listing under it changes', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.edit] }),
     },
   });
@@ -831,7 +817,7 @@ test('a lock shuts the menu on whatever it was describing', async () => {
   const listeners = [];
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.edit] }),
     },
     session: { onLock: (callback) => listeners.push(callback) },
@@ -847,8 +833,7 @@ test('a lock shuts the menu on whatever it was describing', async () => {
 test('the panel answers what the registry allows for the row it shows', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [entryWith('e-1'), entryWith('e-2')],
+      listEntries: async () => [entryWith('e-1'), entryWith('e-2')],
       fetchEntryActions: async () => ({
         'e-1': [ACTION.edit, ACTION.copy_password],
         'e-2': [],
@@ -867,7 +852,7 @@ test('the panel answers what the registry allows for the row it shows', async ()
 test('the panel says which fields a row carries without opening one', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
     },
   });
   component.init();
@@ -882,7 +867,7 @@ test('the panel says which fields a row carries without opening one', async () =
 test('revealing a field opens exactly that ciphertext', async () => {
   const { component, opened } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryRow('e-1')]),
+      listEntries: async () => [entryRow('e-1')],
       fetchEntryActions: offering(ACTION.copy_password),
     },
   });
@@ -899,7 +884,7 @@ test('revealing a field opens exactly that ciphertext', async () => {
 test('revealing twice hides again without a second decryption', async () => {
   const { component, opened } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryRow('e-1')]),
+      listEntries: async () => [entryRow('e-1')],
       fetchEntryActions: offering(ACTION.copy_password),
     },
   });
@@ -926,7 +911,7 @@ test('taking a reveal back while it is still decrypting leaves nothing on screen
   let holding = false;
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryRow('e-1')]),
+      listEntries: async () => [entryRow('e-1')],
       fetchEntryActions: offering(ACTION.copy_password),
     },
     crypto: {
@@ -963,7 +948,7 @@ test('a vault falling out of reach takes the revealed value and the key handle w
   // vault the page no longer holds open.
   const { component, options } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [totpRow('e-1')]),
+      listEntries: async () => [totpRow('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.copy_totp, ACTION.copy_password] }),
     },
     crypto: TOTP_CRYPTO,
@@ -987,7 +972,7 @@ test('a vault falling out of reach takes the revealed value and the key handle w
 test('closing the panel takes the revealed value with it', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryRow('e-1')]),
+      listEntries: async () => [entryRow('e-1')],
       fetchEntryActions: offering(ACTION.copy_password),
     },
   });
@@ -1002,7 +987,7 @@ test('closing the panel takes the revealed value with it', async () => {
 test('locking the vault takes the revealed value with it', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryRow('e-1')]),
+      listEntries: async () => [entryRow('e-1')],
       fetchEntryActions: offering(ACTION.copy_password),
     },
   });
@@ -1018,7 +1003,7 @@ test('locking the vault takes the revealed value with it', async () => {
 test('navigating away takes the revealed value with it', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryRow('e-1')]),
+      listEntries: async () => [entryRow('e-1')],
       fetchEntryActions: offering(ACTION.copy_password),
     },
   });
@@ -1033,8 +1018,7 @@ test('navigating away takes the revealed value with it', async () => {
 test('opening another entry drops the value revealed for the last one', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [entryRow('e-1'), entryRow('e-2')],
+      listEntries: async () => [entryRow('e-1'), entryRow('e-2')],
       fetchEntryActions: offering(ACTION.copy_password),
     },
   });
@@ -1057,9 +1041,9 @@ test('a reload triggered by a row action takes the revealed value with it', asyn
   // derived afresh from the row this pass verified, never from the old handle.
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [totpRow('e-1')]),
+      listEntries: async () => [totpRow('e-1')],
       fetchEntryActions: offering(ACTION.favorite, ACTION.copy_totp, ACTION.copy_password),
-      updateEntry: async (uuid, body) => body,
+      patchEntry: async (uuid, body) => body,
     },
     crypto: TOTP_CRYPTO,
   });
@@ -1090,7 +1074,7 @@ test('a decryption that lands after the vault locked is dropped, not shown', asy
   let resolveOpen;
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryRow('e-1')]),
+      listEntries: async () => [entryRow('e-1')],
       fetchEntryActions: offering(ACTION.copy_password),
     },
     crypto: {
@@ -1122,7 +1106,7 @@ test('a decryption that lands after the vault locked is dropped, not shown', asy
 test('the reveal button is gated on the same action id as the copy button', async () => {
   const { component, opened } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryRow('e-1')]),
+      listEntries: async () => [entryRow('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [] }),
     },
   });
@@ -1142,9 +1126,7 @@ test('the reveal button is gated on the same action id as the copy button', asyn
 
 function totpRow(uuid) {
   const row = entryRow(uuid);
-  row.entry_fields = row.entry_fields.concat([
-    { field_id: 'totp', encrypted_value: 'ct:totp' },
-  ]);
+  row.fields = Object.assign({}, row.fields, { totp: 'ct:totp' });
   return row;
 }
 
@@ -1162,7 +1144,7 @@ test('the key row reveals the key, never the uri it is stored as', async () => {
   const encoded = [];
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [totpRow('e-1')]),
+      listEntries: async () => [totpRow('e-1')],
       fetchEntryActions: offering(ACTION.copy_totp),
     },
     crypto: {
@@ -1192,7 +1174,7 @@ test('the key row reveals the key, never the uri it is stored as', async () => {
 test('a key that cannot be parsed says so rather than showing the uri', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [totpRow('e-1')]),
+      listEntries: async () => [totpRow('e-1')],
       fetchEntryActions: offering(ACTION.copy_totp),
     },
     crypto: {
@@ -1211,7 +1193,7 @@ test('a key that cannot be parsed says so rather than showing the uri', async ()
 test('opening an entry with a key shows its code and its validity', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [totpRow('e-1')]),
+      listEntries: async () => [totpRow('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.copy_totp] }),
     },
     crypto: TOTP_CRYPTO,
@@ -1234,8 +1216,7 @@ test('a reload does not close a panel opened while it was in flight', async () =
   let live = 0;
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => {
-        if (opts && opts.trashed) return [];
+      listEntries: async () => {
         live += 1;
         if (live === 2) await held;
         return [totpRow('e-1')];
@@ -1273,7 +1254,7 @@ test('a row opened while its action list is still in flight still derives a code
   const held = new Promise((resolve) => { release = resolve; });
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [totpRow('e-1')]),
+      listEntries: async () => [totpRow('e-1')],
       fetchEntryActions: async () => {
         reached();
         await held;
@@ -1299,7 +1280,7 @@ test('a row opened while its action list is still in flight still derives a code
 test('the panel holds a key handle, never the secret', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [totpRow('e-1')]),
+      listEntries: async () => [totpRow('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.copy_totp] }),
     },
     crypto: {
@@ -1324,7 +1305,7 @@ test('the panel holds a key handle, never the secret', async () => {
 test('a key that does not parse is reported without taking the entry down', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [totpRow('e-1')]),
+      listEntries: async () => [totpRow('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.copy_totp] }),
     },
     crypto: {
@@ -1341,7 +1322,7 @@ test('a key that does not parse is reported without taking the entry down', asyn
 
 test('an entry without a key has no totp state at all', async () => {
   const { component } = browser({
-    api: { listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryRow('e-1')]) },
+    api: { listEntries: async () => [entryRow('e-1')] },
     crypto: TOTP_CRYPTO,
   });
   component.init();
@@ -1357,10 +1338,8 @@ test('a trashed row does not decrypt its authenticator key when its panel opens'
   // the field.
   const { component, opened } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed
-          ? [Object.assign(totpRow('e-1'), { deleted_at: '2026-08-28T09:00:00Z' })]
-          : [],
+      listEntries: async () => [],
+      listTrash: async () => [Object.assign(totpRow('e-1'), { deleted_at: '2026-08-28T09:00:00Z' })],
       fetchEntryActions: async () => ({ 'e-1': [] }),
     },
     crypto: TOTP_CRYPTO,
@@ -1377,7 +1356,7 @@ test('a trashed row does not decrypt its authenticator key when its panel opens'
 test('locking the vault drops the key handle', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [totpRow('e-1')]),
+      listEntries: async () => [totpRow('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.copy_totp] }),
     },
     crypto: TOTP_CRYPTO,
@@ -1393,7 +1372,7 @@ test('locking the vault drops the key handle', async () => {
 test('copying the code never puts the key on the clipboard', async () => {
   const { component, copied } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [totpRow('e-1')]),
+      listEntries: async () => [totpRow('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.copy_totp] }),
     },
     crypto: TOTP_CRYPTO,
@@ -1414,7 +1393,7 @@ test('the countdown rides the session tick and never resets the lock deadline', 
   let noted = 0;
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [totpRow('e-1')]),
+      listEntries: async () => [totpRow('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.copy_totp] }),
     },
     crypto: TOTP_CRYPTO,
@@ -1442,8 +1421,7 @@ test('closing the panel while a key is still decrypting leaves no code behind', 
   let resolveOpen;
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [totpRow('e-1')],
+      listEntries: async () => [totpRow('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.copy_totp] }),
     },
     crypto: {
@@ -1475,8 +1453,7 @@ test('a key that fails to parse after the panel moved on reports nothing for the
   let resolveOpen;
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [totpRow('e-1'), entryRow('e-2')],
+      listEntries: async () => [totpRow('e-1'), entryRow('e-2')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.copy_totp] }),
     },
     crypto: {
@@ -1513,7 +1490,7 @@ function notedRow(uuid) {
 
 test("opening the panel opens the entry's notes", async () => {
   const { component } = browser({
-    api: { listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [notedRow('e-1')]) },
+    api: { listEntries: async () => [notedRow('e-1')] },
   });
   component.init();
   await component.load();
@@ -1525,8 +1502,7 @@ test('notes opened for one entry never land under another', async () => {
   let resolveOpen;
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [notedRow('e-1'), entryRow('e-2')],
+      listEntries: async () => [notedRow('e-1'), entryRow('e-2')],
     },
     crypto: {
       open: (key, ciphertext, ad) => {
@@ -1551,7 +1527,7 @@ test('notes opened for one entry never land under another', async () => {
 
 test('closing the panel or locking drops the notes', async () => {
   const { component } = browser({
-    api: { listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [notedRow('e-1')]) },
+    api: { listEntries: async () => [notedRow('e-1')] },
   });
   component.init();
   await component.load();
@@ -1569,7 +1545,7 @@ test('a notes load pending across a close and reopen of the same entry is droppe
   // the first, stale answer from the second.
   const rejects = [];
   const { component } = browser({
-    api: { listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [notedRow('e-1')]) },
+    api: { listEntries: async () => [notedRow('e-1')] },
     crypto: {
       open: (key, ciphertext, ad) => {
         if (String(ad).endsWith('|notes') && !rejects.length) {
@@ -1593,7 +1569,7 @@ test('a notes load pending across a close and reopen of the same entry is droppe
 
 test('an entry without notes opens nothing', async () => {
   const { component, opened } = browser({
-    api: { listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryRow('e-1')]) },
+    api: { listEntries: async () => [entryRow('e-1')] },
   });
   component.init();
   await component.load();
@@ -1604,7 +1580,7 @@ test('an entry without notes opens nothing', async () => {
 
 test("notes that cannot be opened say so in their own words", async () => {
   const { component } = browser({
-    api: { listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [notedRow('e-1')]) },
+    api: { listEntries: async () => [notedRow('e-1')] },
     crypto: {
       open: async (key, ciphertext, ad) => {
         if (String(ad).endsWith('|notes')) throw new Error('bad tag');
@@ -1620,7 +1596,7 @@ test("notes that cannot be opened say so in their own words", async () => {
 
 test('a reload keeps the notes of the entry whose panel survives it', async () => {
   const { component } = browser({
-    api: { listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [notedRow('e-1')]) },
+    api: { listEntries: async () => [notedRow('e-1')] },
   });
   component.init();
   await component.load();
@@ -1676,7 +1652,7 @@ test('a new entry starts empty, with a fresh uuid and the current folder', async
 test('editing loads the row and opens only the fields the form shows', async () => {
   const { component } = typed({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.edit] }),
     },
     session: {
@@ -1699,8 +1675,7 @@ test('editing loads the row and opens only the fields the form shows', async () 
 test('editing an entry opens its notes into the draft', async () => {
   const { component } = typed({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [entryWith('e-1', { encrypted_notes: 'ct:notes' })],
+      listEntries: async () => [entryWith('e-1', { encrypted_notes: 'ct:notes' })],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.edit] }),
     },
     session: { openEntryKey: async () => new Uint8Array(32) },
@@ -1715,8 +1690,7 @@ test('editing an entry opens its notes into the draft', async () => {
 test('notes that will not open leave the rest of the entry editable', async () => {
   const { component } = typed({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [entryWith('e-1', { encrypted_notes: 'ct:notes' })],
+      listEntries: async () => [entryWith('e-1', { encrypted_notes: 'ct:notes' })],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.edit] }),
     },
     session: { openEntryKey: async () => new Uint8Array(32) },
@@ -1746,13 +1720,10 @@ test('a new entry starts with opened, empty notes', () => {
 
 test('editing an entry carries the fields the dialog does not edit', async () => {
   const row = entryWith('e-1', {
-    entry_fields: [
-      { field_id: 'username', encrypted_value: 'ct:username' },
-      { field_id: 'totp', encrypted_value: 'ct:totp' },
-    ],
+    fields: { username: 'ct:username', totp: 'ct:totp' },
   });
   const { component } = typed({
-    api: { listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [row]) },
+    api: { listEntries: async () => [row] },
   });
   component.init();
   await component.load();
@@ -1764,10 +1735,10 @@ test('editing an entry carries the fields the dialog does not edit', async () =>
 // A save reads what an edit carries from the stored row, so a hand-built
 // edit draft needs its row in the listing.
 function listingOf(row) {
-  return async (uuid, opts) => (opts && opts.trashed ? [] : [row]);
+  return async () => [row];
 }
 
-const TOTP_FIELD = { field_id: 'totp', encrypted_value: 'ct:totp' };
+const TOTP_FIELD = { totp: 'ct:totp' };
 
 test('a pasted authenticator key is normalized before it is sealed', async () => {
   const written = [];
@@ -1794,7 +1765,7 @@ test('a pasted authenticator key is normalized before it is sealed', async () =>
     uuid: 'e-1', type: 'login', folder: null, tags: [], favorite: false,
     name: 'Bank', notes: '', values: {}, carriedFields: {}, keyVersion: 1,
     hasTotp: false, totpInput: 'JBSWY3DPEHPK3PXP', totpRemoved: false,
-    entryVersion: 1, isNew: false, storedSig: 'sig',
+    entryVersion: 1, isNew: false, storedSig: 'sig', openedAt: '2026-08-28',
   };
   await component.saveEntry();
   assert.equal(written.length, 1);
@@ -1809,7 +1780,7 @@ test('removing the key drops it from the write instead of carrying it', async ()
   const written = [];
   const { component } = browser({
     api: {
-      listEntries: listingOf(entryWith('e-1', { entry_fields: [TOTP_FIELD] })),
+      listEntries: listingOf(entryWith('e-1', { fields: TOTP_FIELD })),
       updateEntry: async (uuid, body) => { written.push(body); return {}; },
     },
   });
@@ -1820,7 +1791,7 @@ test('removing the key drops it from the write instead of carrying it', async ()
     name: 'Bank', notes: '', values: {},
     carriedFields: { totp: 'ct:totp' }, keyVersion: 1,
     hasTotp: true, totpInput: null, totpRemoved: true,
-    entryVersion: 1, isNew: false, storedSig: 'sig',
+    entryVersion: 1, isNew: false, storedSig: 'sig', openedAt: '2026-08-28',
   };
   await component.saveEntry();
   assert.ok(!('totp' in written[0].fields), 'a removed key must not be carried');
@@ -1830,7 +1801,7 @@ test('an untouched key is carried through an edit', async () => {
   const written = [];
   const { component } = browser({
     api: {
-      listEntries: listingOf(entryWith('e-1', { entry_fields: [TOTP_FIELD] })),
+      listEntries: listingOf(entryWith('e-1', { fields: TOTP_FIELD })),
       updateEntry: async (uuid, body) => { written.push(body); return {}; },
     },
   });
@@ -1841,7 +1812,7 @@ test('an untouched key is carried through an edit', async () => {
     name: 'Renamed', notes: '', values: {},
     carriedFields: { totp: 'ct:totp' }, keyVersion: 1,
     hasTotp: true, totpInput: null, totpRemoved: false,
-    entryVersion: 1, isNew: false, storedSig: 'sig',
+    entryVersion: 1, isNew: false, storedSig: 'sig', openedAt: '2026-08-28',
   };
   await component.saveEntry();
   assert.equal(written[0].fields.totp, 'ct:totp');
@@ -1879,7 +1850,7 @@ test('cancelling an add after a remove does not bring the key back', async () =>
   const written = [];
   const { component } = typed({
     api: {
-      listEntries: listingOf(entryWith('e-1', { entry_fields: [TOTP_FIELD] })),
+      listEntries: listingOf(entryWith('e-1', { fields: TOTP_FIELD })),
       updateEntry: async (uuid, body) => { written.push(body); return {}; },
     },
   });
@@ -1890,7 +1861,7 @@ test('cancelling an add after a remove does not bring the key back', async () =>
     name: 'Bank', notes: '', values: {},
     carriedFields: { totp: 'ct:totp' }, keyVersion: 1,
     hasTotp: true, totpInput: null, totpRemoved: false,
-    entryVersion: 1, isNew: false, storedSig: 'sig',
+    entryVersion: 1, isNew: false, storedSig: 'sig', openedAt: '2026-08-28',
   };
   assert.equal(component.totpFieldState(), 'set');
   component.removeTotp();
@@ -1907,7 +1878,7 @@ test('typing a key after a remove seals the new one', async () => {
   const written = [];
   const { component } = typed({
     api: {
-      listEntries: listingOf(entryWith('e-1', { entry_fields: [TOTP_FIELD] })),
+      listEntries: listingOf(entryWith('e-1', { fields: TOTP_FIELD })),
       updateEntry: async (uuid, body) => { written.push(body); return {}; },
     },
     crypto: {
@@ -1924,7 +1895,7 @@ test('typing a key after a remove seals the new one', async () => {
     name: 'Bank', notes: '', values: {},
     carriedFields: { totp: 'ct:totp' }, keyVersion: 1,
     hasTotp: true, totpInput: null, totpRemoved: false,
-    entryVersion: 1, isNew: false, storedSig: 'sig',
+    entryVersion: 1, isNew: false, storedSig: 'sig', openedAt: '2026-08-28',
   };
   component.removeTotp();
   component.startTotpEntry();
@@ -1953,7 +1924,7 @@ test('a malformed key is refused with a message rather than saved', async () => 
     uuid: 'e-1', type: 'login', folder: null, tags: [], favorite: false,
     name: 'Bank', notes: '', values: {}, carriedFields: {}, keyVersion: 1,
     hasTotp: false, totpInput: 'nope!', totpRemoved: false,
-    entryVersion: 1, isNew: false, storedSig: 'sig',
+    entryVersion: 1, isNew: false, storedSig: 'sig', openedAt: '2026-08-28',
   };
   await component.saveEntry();
   assert.equal(written.length, 0, 'nothing is written');
@@ -1965,7 +1936,7 @@ test('saving a new entry posts, saving an edit puts', async () => {
   const calls = [];
   const { component } = typed({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
       createEntry: async (body) => { calls.push(['post', body]); return {}; },
       updateEntry: async (uuid, body) => { calls.push(['put:' + uuid, body]); return {}; },
     },
@@ -1977,10 +1948,15 @@ test('saving a new entry posts, saving an edit puts', async () => {
   component.draft.name = 'Fresh';
   await component.saveEntry();
   assert.equal(calls[0][0], 'post');
+  // A new entry names itself and its vault; an edit is addressed by its URL.
+  assert.equal(calls[0][1].uuid, 'entry-uuid');
+  assert.equal(calls[0][1].vault, VAULT_UUID);
 
   await component.editEntry(component.entries[0]);
   await component.saveEntry();
   assert.equal(calls[1][0], 'put:e-1');
+  assert.equal('uuid' in calls[1][1], false);
+  assert.equal('vault' in calls[1][1], false);
 });
 
 test('the saved body carries every signed field', async () => {
@@ -2038,7 +2014,7 @@ test('a lock closes the form and writes nothing', async () => {
 test('copying a password opens that field and nothing else', async () => {
   const { component, opened, copied } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.copy_password] }),
     },
   });
@@ -2055,7 +2031,7 @@ test('copying a password opens that field and nothing else', async () => {
 test('an action the registry did not offer is refused even from a stale menu', async () => {
   const { component, copied } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.edit] }),
     },
   });
@@ -2070,12 +2046,9 @@ test('a stored address that is not a web address is never opened', async () => {
   // saved there would be a saved address that runs as code on this page.
   const { component, visited } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed
-          ? []
-          : [
+      listEntries: async () => [
               Object.assign(entryWith('e-1'), {
-                entry_fields: [{ field_id: 'uri', encrypted_value: 'ct' }],
+                fields: { uri: 'ct' },
               }),
             ],
       fetchEntryActions: async () => ({ 'e-1': [{ id: 'open_uri', bulk: false }] }),
@@ -2095,7 +2068,7 @@ test('a lock takes the secret back off the clipboard', async () => {
   const listeners = [];
   const { component, copied } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.copy_password] }),
     },
     session: { onLock: (callback) => listeners.push(callback) },
@@ -2126,8 +2099,8 @@ function trashed(uuid) {
 test('the trash lists only the rows the server marked deleted', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [trashed('e-2')] : [entryWith('e-1')],
+      listEntries: async () => [entryWith('e-1')],
+      listTrash: async () => [trashed('e-2')],
     },
   });
   component.init();
@@ -2147,25 +2120,27 @@ test('restoring sends no signature and asks for nothing', async () => {
   const calls = [];
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [trashed('e-1')] : []),
+      listEntries: async () => [],
+      listTrash: async () => [trashed('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [TRASH_ACTIONS.restore] }),
-      restoreEntry: async (uuid) => { calls.push(uuid); return {}; },
+      batchEntries: async (action, uuids) => { calls.push([action, ...uuids]); return []; },
     },
   });
   component.init();
   await component.load();
   component.setView('trash');
   await component.runAction(TRASH_ACTIONS.restore, component.entries[0]);
-  assert.deepStrictEqual(Array.from(calls), ['e-1']);
+  assert.deepStrictEqual(calls, [['restore', 'e-1']]);
 });
 
 test('destroying an entry asks first, and a refusal writes nothing', async () => {
   const calls = [];
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [trashed('e-1')] : []),
+      listEntries: async () => [],
+      listTrash: async () => [trashed('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [TRASH_ACTIONS.delete_forever] }),
-      purgeEntries: async (uuids) => { calls.push(...uuids); return { destroyed: uuids }; },
+      batchEntries: async (action, uuids) => { calls.push([action, ...uuids]); return null; },
     },
   });
   component.init();
@@ -2174,27 +2149,29 @@ test('destroying an entry asks first, and a refusal writes nothing', async () =>
 
   component.confirm = async () => false;
   await component.runAction(TRASH_ACTIONS.delete_forever, component.entries[0]);
-  assert.deepStrictEqual(Array.from(calls), []);
+  assert.deepStrictEqual(calls, []);
 
   component.confirm = async () => true;
   await component.runAction(TRASH_ACTIONS.delete_forever, component.entries[0]);
-  assert.deepStrictEqual(Array.from(calls), ['e-1']);
+  assert.deepStrictEqual(calls, [['delete', 'e-1']]);
 });
 
-test('trashing an entry is a delete, not a rewrite', async () => {
+test('trashing an entry is a trash action, not a rewrite', async () => {
   const calls = [];
+  const resigned = () => { throw new Error('the trash must not re-sign'); };
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.trash] }),
-      trashEntry: async (uuid) => { calls.push(uuid); return null; },
-      updateEntry: async () => { throw new Error('the trash must not re-sign'); },
+      batchEntries: async (action, uuids) => { calls.push([action, ...uuids]); return []; },
+      updateEntry: resigned,
+      patchEntry: resigned,
     },
   });
   component.init();
   await component.load();
   await component.runAction(ACTION.trash, component.entries[0]);
-  assert.deepStrictEqual(Array.from(calls), ['e-1']);
+  assert.deepStrictEqual(calls, [['trash', 'e-1']]);
 });
 
 test('a bulk action runs over every selected row', async () => {
@@ -2202,13 +2179,12 @@ test('a bulk action runs over every selected row', async () => {
   let asked = 0;
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [entryWith('e-1'), entryWith('e-2')],
+      listEntries: async () => [entryWith('e-1'), entryWith('e-2')],
       fetchEntryActions: async () => ({
         'e-1': [ACTION.trash],
         'e-2': [ACTION.trash],
       }),
-      trashEntry: async (uuid) => { calls.push(uuid); return null; },
+      batchEntries: async (action, uuids) => { calls.push(...uuids); return []; },
     },
   });
   component.init();
@@ -2234,19 +2210,16 @@ test('destroying a batch asks once, and sends one request', async () => {
   let asked = 0;
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [trashed('e-1'), trashed('e-2')] : [],
+      listEntries: async () => [],
+      listTrash: async () => [trashed('e-1'), trashed('e-2')],
       fetchEntryActions: async () => ({
         'e-1': [TRASH_ACTIONS.delete_forever],
         'e-2': [TRASH_ACTIONS.delete_forever],
       }),
-      purgeEntry: async () => {
-        throw new Error('there is no per-row purge endpoint any more');
-      },
-      purgeEntries: async (uuids) => {
+      batchEntries: async (action, uuids) => {
         requests += 1;
         calls.push(...uuids);
-        return { destroyed: uuids };
+        return null;
       },
     },
   });
@@ -2263,19 +2236,19 @@ test('destroying a batch asks once, and sends one request', async () => {
 });
 
 test('a bulk action stops at the first refusal rather than half-finishing quietly', async () => {
+  // A favourite is written row by row, so this is where a batch can stop
+  // half-way: the rows after the refused one are left as they were.
   const calls = [];
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [entryWith('e-1'), entryWith('e-2')],
+      listEntries: async () => [entryWith('e-1'), entryWith('e-2')],
       fetchEntryActions: async () => ({
-        'e-1': [ACTION.trash],
-        'e-2': [ACTION.trash],
+        'e-1': [ACTION.favorite],
+        'e-2': [ACTION.favorite],
       }),
-      trashEntry: async (uuid) => {
+      patchEntry: async (uuid) => {
         calls.push(uuid);
-        if (uuid === 'e-1') throw new Error('refused');
-        return null;
+        throw new Error('refused');
       },
     },
   });
@@ -2283,8 +2256,30 @@ test('a bulk action stops at the first refusal rather than half-finishing quietl
   await component.load();
   component.toggleSelection('e-1');
   component.toggleSelection('e-2');
-  await component.runBulkAction(ACTION.trash);
+  await component.runBulkAction(ACTION.favorite);
   assert.deepStrictEqual(Array.from(calls), ['e-1']);
+  assert.match(component.error, /could not/i);
+});
+
+test('a refused trash of a selection says so, and is sent once', async () => {
+  // The batch lands whole or not at all, so there is no row to carry on with.
+  let requests = 0;
+  const { component } = browser({
+    api: {
+      listEntries: async () => [entryWith('e-1'), entryWith('e-2')],
+      fetchEntryActions: async () => ({
+        'e-1': [ACTION.trash],
+        'e-2': [ACTION.trash],
+      }),
+      batchEntries: async () => { requests += 1; throw new Error('refused'); },
+    },
+  });
+  component.init();
+  await component.load();
+  component.toggleSelection('e-1');
+  component.toggleSelection('e-2');
+  await component.runBulkAction(ACTION.trash);
+  assert.equal(requests, 1);
   assert.match(component.error, /could not/i);
 });
 
@@ -2297,11 +2292,10 @@ test('deleting a tag sends the re-signed carriers in the one removal request', a
       listTags: async () => [
         { uuid: 't-1', vault: VAULT_UUID, encrypted_name: 'ct', color: '#3b82f6', metadata_sig: 'sig' },
       ],
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [entryWith('e-1', { tags: ['t-1'] })],
-      updateEntry: async (uuid) => { calls.push('put:' + uuid); return {}; },
-      deleteTag: async (uuid, entries) => {
-        calls.push('delete:' + uuid + ':' + entries.map((e) => e.uuid).join(','));
+      listEntries: async () => [entryWith('e-1', { tags: ['t-1'] })],
+      patchEntry: async (uuid) => { calls.push('patch:' + uuid); return {}; },
+      deleteTags: async (uuids, entries) => {
+        calls.push('delete:' + uuids.join('|') + ':' + entries.map((e) => e.uuid).join(','));
         return null;
       },
     },
@@ -2320,10 +2314,9 @@ test('a refused confirmation deletes nothing and re-signs nothing', async () => 
       listTags: async () => [
         { uuid: 't-1', vault: VAULT_UUID, encrypted_name: 'ct', color: '#3b82f6', metadata_sig: 'sig' },
       ],
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [entryWith('e-1', { tags: ['t-1'] })],
-      updateEntry: async (uuid) => { calls.push('put:' + uuid); return {}; },
-      deleteTag: async (uuid) => { calls.push('delete:' + uuid); return null; },
+      listEntries: async () => [entryWith('e-1', { tags: ['t-1'] })],
+      patchEntry: async (uuid) => { calls.push('patch:' + uuid); return {}; },
+      deleteTags: async (uuids) => { calls.push('delete:' + uuids.join('|')); return null; },
     },
   });
   component.init();
@@ -2341,12 +2334,10 @@ test('a folder deletion carries its entries, trashed ones included', async () =>
         { uuid: 'f-1', vault: VAULT_UUID, parent: null, position: 0,
           encrypted_name: 'ct', metadata_sig: 'sig' },
       ],
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed
-          ? [entryWith('e-2', { folder: 'f-1', deleted_at: '2026-08-01' })]
-          : [entryWith('e-1', { folder: 'f-1' })],
-      deleteFolder: async (uuid, subfolders, entries) => {
-        bodies.push([uuid, entries]);
+      listEntries: async () => [entryWith('e-1', { folder: 'f-1' })],
+      listTrash: async () => [entryWith('e-2', { folder: 'f-1', deleted_at: '2026-08-01' })],
+      deleteFolders: async (uuids, entries) => {
+        bodies.push([Array.from(uuids), entries]);
         return null;
       },
     },
@@ -2355,7 +2346,7 @@ test('a folder deletion carries its entries, trashed ones included', async () =>
   await component.load();
   component.confirm = async () => true;
   await component.deleteFolder(component.folders[0]);
-  assert.equal(bodies[0][0], 'f-1');
+  assert.deepStrictEqual(bodies[0][0], ['f-1']);
   assert.deepStrictEqual(Array.from(bodies[0][1], (item) => item.uuid).sort(), [
     'e-1',
     'e-2',
@@ -2369,9 +2360,10 @@ test('a confirmation carries its own question rather than the default one', asyn
   const asked = [];
   const { component, ctx } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [trashed('e-1')] : []),
+      listEntries: async () => [],
+      listTrash: async () => [trashed('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [TRASH_ACTIONS.delete_forever] }),
-      purgeEntries: async (uuids) => ({ destroyed: uuids }),
+      batchEntries: async () => null,
     },
   });
   ctx.AppDialog = {
@@ -2390,9 +2382,10 @@ test('a dialog that says no stops the action', async () => {
   const purged = [];
   const { component, ctx } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [trashed('e-1')] : []),
+      listEntries: async () => [],
+      listTrash: async () => [trashed('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [TRASH_ACTIONS.delete_forever] }),
-      purgeEntries: async (uuids) => { purged.push(...uuids); return { destroyed: uuids }; },
+      batchEntries: async (action, uuids) => { purged.push(...uuids); return null; },
     },
   });
   ctx.AppDialog = { confirm: async () => false };
@@ -2409,8 +2402,7 @@ test('an entry whose signature fails is counted and never rendered', async () =>
   const opens = [];
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [entryWith('e-1'), entryWith('e-2')],
+      listEntries: async () => [entryWith('e-1'), entryWith('e-2')],
     },
     session: {
       verifyRecord: async (payload, sig) => {
@@ -2441,10 +2433,8 @@ test('an entry whose signature fails is counted and never rendered', async () =>
 test('a failed row is invisible to every listing, not just the current one', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed
-          ? [Object.assign(entryWith('e-2'), { deleted_at: '2026-08-01' })]
-          : [entryWith('e-1')],
+      listEntries: async () => [entryWith('e-1')],
+      listTrash: async () => [Object.assign(entryWith('e-2'), { deleted_at: '2026-08-01' })],
     },
     session: { verifyRecord: async () => { throw new Error('forged'); } },
   });
@@ -2462,7 +2452,7 @@ test('a lock in the middle of a listing is not reported as tampering', async () 
   // told to act on rather than retry. An idle timeout must never wear it.
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
     },
     session: {
       verifyRecord: async () => {
@@ -2504,7 +2494,7 @@ test('a new folder is positioned among its siblings, not among all folders', asy
 test('a refresh shuts a menu that was still open', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.edit] }),
     },
   });
@@ -2524,7 +2514,7 @@ test('a field that will not open leaves the form shut and says so', async () => 
   let listed = false;
   const { component } = typed({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
     },
     crypto: {
       open: async (key, ciphertext, ad) => {
@@ -2544,11 +2534,14 @@ test('a field that will not open leaves the form shut and says so', async () => 
 });
 
 test('renaming a folder updates it, and keeps where it sits in the tree', async () => {
-  // The signature covers the parent and the position too, so a rename that
-  // dropped them would move the folder to the root as a side effect.
+  // The signature covers the parent and the position too: a rename sends the
+  // name alone, and signs the place the folder is stored at. Signing any
+  // other would be refused, and sending one would move the folder.
   const written = [];
   const created = [];
+  const signed = [];
   const { component } = browser({
+    session: { sign: async (payload) => { signed.push(payload); return 'signature'; } },
     api: {
       listFolders: async () => [
         {
@@ -2573,8 +2566,108 @@ test('renaming a folder updates it, and keeps where it sits in the tree', async 
   assert.equal(created.length, 0, 'a rename must not create a second folder');
   assert.equal(written.length, 1);
   assert.equal(written[0][0], 'f-1');
-  assert.equal(written[0][1].parent, 'f-parent');
-  assert.equal(written[0][1].position, 3);
+  assert.deepStrictEqual(
+    Object.keys(written[0][1]).sort(), ['encrypted_name', 'expected_sig', 'metadata_sig'],
+  );
+  assert.equal(written[0][1].expected_sig, 'sig');
+  assert.equal(signed.length, 1);
+  assert.equal(signed[0].parent_uuid, 'f-parent');
+  assert.equal(signed[0].position, 3);
+  assert.equal(signed[0].encrypted_name, written[0][1].encrypted_name);
+});
+
+// A folder as the listing answers it, and a browser renaming it while the
+// listing changes behind the open dialog.
+function renamingUnderAReload(reloaded) {
+  const written = [];
+  let folder = {
+    uuid: 'f-1', vault: VAULT_UUID, parent: null, position: 0,
+    encrypted_name: 'ct', metadata_sig: 'sig', updated_at: '2026-08-28T10:00:00Z',
+  };
+  const { component } = browser({
+    api: {
+      listFolders: async () => [folder],
+      updateFolder: async (uuid, body) => { written.push(body); return body; },
+    },
+  });
+  return {
+    component,
+    written,
+    async run() {
+      component.init();
+      await component.load();
+      component.renameFolder(component.folders[0]);
+      component.folderDraft.name = 'Bills';
+      folder = Object.assign({}, folder, reloaded);
+      await component.load();
+      // The reload closes nothing: the draft is the same one the dialog opened.
+      await component.saveFolder();
+    },
+  };
+}
+
+test('a folder a migration pass re-signed behind the dialog is renamed against its new signature', async () => {
+  // The pass rewrites the ciphertext and the signature and never moves the
+  // date: nothing the user sees changed, and the save must not be refused.
+  const { run, written, component } = renamingUnderAReload({ metadata_sig: 'sig-after-the-pass' });
+  await run();
+  assert.equal(written.length, 1);
+  assert.equal(written[0].expected_sig, 'sig-after-the-pass');
+  assert.equal(component.error, '');
+});
+
+test('a folder edited from elsewhere behind the dialog is not written over', async () => {
+  // The save names the signature the listing holds now, so the server would
+  // accept it: the name typed here would replace the one set elsewhere.
+  const { run, written, component } = renamingUnderAReload({
+    encrypted_name: 'ct:renamed-elsewhere',
+    metadata_sig: 'sig-elsewhere',
+    updated_at: '2026-08-28T10:05:00Z',
+  });
+  await run();
+  assert.equal(written.length, 0);
+  assert.match(component.error, /changed since it was opened/);
+});
+
+test('an entry edited from elsewhere behind the dialog is not written over', async () => {
+  const written = [];
+  let row = entryWith('e-1');
+  const { component } = browser({
+    api: {
+      listEntries: async () => [row],
+      updateEntry: async (uuid, body) => { written.push(body); return {}; },
+    },
+  });
+  component.init();
+  await component.load();
+  await component.editEntry(component.entries[0]);
+  component.draft.name = 'Typed here';
+  row = Object.assign({}, row, { metadata_sig: 'sig-elsewhere', updated_at: '2026-08-29' });
+  await component.load();
+  await component.saveEntry();
+  assert.equal(written.length, 0);
+  assert.match(component.error, /changed since it was opened/);
+});
+
+test('an entry a migration pass re-signed behind the dialog is saved against its new signature', async () => {
+  const built = [];
+  let row = entryWith('e-1');
+  const { component, ctx } = browser({
+    api: {
+      listEntries: async () => [row],
+      updateEntry: async () => ({}),
+    },
+  });
+  ctx.buildEntryWriteRequest = async (session, vault, draft) => { built.push(draft); return {}; };
+  component.init();
+  await component.load();
+  await component.editEntry(component.entries[0]);
+  component.draft.name = 'Typed here';
+  row = Object.assign({}, row, { metadata_sig: 'sig-after-the-pass' });
+  await component.load();
+  await component.saveEntry();
+  assert.equal(built.length, 1);
+  assert.equal(built[0].storedSig, 'sig-after-the-pass');
 });
 
 test('a new folder is still created rather than updated', async () => {
@@ -2600,7 +2693,7 @@ test('an action the client cannot carry out is never put in the menu', async () 
   // that does nothing when clicked is worse than one that is not there.
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
       fetchEntryActions: async () => ({
         'e-1': [
           { id: 'edit', label: 'Edit', icon: 'pen', category: 'edit' },
@@ -2622,15 +2715,19 @@ test('an action the client cannot carry out is never put in the menu', async () 
 
 test('favouriting an entry re-signs the record instead of asking for a flag', async () => {
   // is_favorite is inside the signed payload, so there is no endpoint that
-  // flips it: the whole record is signed again and put back.
+  // flips it: the whole record is signed again, and the flag travels with
+  // that signature and nothing else of the entry.
   const written = [];
+  const signed = [];
   const { component } = browser({
+    session: { sign: async (payload) => { signed.push(payload); return 'signature'; } },
     api: {
-      listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryWith('e-1')]),
+      listEntries: async () => [entryWith('e-1')],
       fetchEntryActions: async () => ({
         'e-1': [{ id: 'favorite', label: 'Add to favourites', icon: 'star', category: 'organize', bulk: true }],
       }),
-      updateEntry: async (uuid, body) => { written.push([uuid, body]); return body; },
+      patchEntry: async (uuid, body) => { written.push([uuid, body]); return body; },
+      updateEntry: async () => { throw new Error('a favourite must not replace the whole entry'); },
     },
   });
   component.init();
@@ -2638,18 +2735,26 @@ test('favouriting an entry re-signs the record instead of asking for a flag', as
   await component.runAction({ id: 'favorite' }, component.entries[0]);
   assert.equal(written.length, 1);
   assert.equal(written[0][0], 'e-1');
-  assert.equal(written[0][1].is_favorite, true);
-  assert.equal(written[0][1].metadata_sig, 'signature');
+  assert.deepStrictEqual(
+    { ...written[0][1] },
+    {
+      is_favorite: true,
+      expected_sig: component.rowFor('e-1').metadata_sig,
+      metadata_sig: 'signature',
+    },
+  );
+  assert.equal(signed[0].is_favorite, true);
+  assert.equal(signed[0].encrypted_name, 'ct:name');
+  assert.deepStrictEqual(
+    { ...signed[0].fields }, { username: 'ct:username', password: 'ct:password' },
+  );
 });
 
 test('the bulk bar unfavourites every selected row', async () => {
   const written = [];
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed
-          ? []
-          : [
+      listEntries: async () => [
               { ...entryWith('e-1'), is_favorite: true },
               { ...entryWith('e-2'), is_favorite: true },
             ],
@@ -2657,7 +2762,7 @@ test('the bulk bar unfavourites every selected row', async () => {
         'e-1': [{ id: 'unfavorite', label: 'Remove', icon: 'star-off', category: 'organize', bulk: true }],
         'e-2': [{ id: 'unfavorite', label: 'Remove', icon: 'star-off', category: 'organize', bulk: true }],
       }),
-      updateEntry: async (uuid, body) => { written.push([uuid, body.is_favorite]); return body; },
+      patchEntry: async (uuid, body) => { written.push([uuid, body.is_favorite]); return body; },
     },
   });
   component.init();
@@ -2972,8 +3077,7 @@ test('switching vault leaves behind the folder the last one was walked into', as
   const { component } = browser({
     vaults: [vaultRow(VAULT_UUID, 'Personal'), vaultRow(OTHER_UUID, 'Work')],
     api: {
-      listEntries: async (uuid, options) => {
-        if (options && options.trashed) return [];
+      listEntries: async (uuid) => {
         return uuid === OTHER_UUID
           ? [Object.assign(entryRow('entry-in-second'), { vault: OTHER_UUID })]
           : [];
@@ -3168,8 +3272,7 @@ test('a slower listing of the vault left never lands under the next one', async 
   const { component } = await openedBrowser({
     vaults: [vaultRow(VAULT_UUID, 'Personal'), vaultRow(OTHER_UUID, 'Work')],
     api: {
-      listEntries: async (uuid, options) => {
-        if (options && options.trashed) return [];
+      listEntries: async (uuid) => {
         if (uuid === VAULT_UUID) {
           if (gated) await gate;
           return [entryRow('entry-in-first')];
@@ -3280,10 +3383,8 @@ test('the trash counts, offers and asks about rows the reader rejected', async (
   const requested = [];
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed
-          ? [entryWith('ok', { deleted_at: '2026-09-01' }), entryWith('bad', { deleted_at: '2026-09-01' })]
-          : [],
+      listEntries: async () => [],
+      listTrash: async () => [entryWith('ok', { deleted_at: '2026-09-01' }), entryWith('bad', { deleted_at: '2026-09-01' })],
       fetchEntryActions: async (uuids) => { requested.push(...uuids); return ALL_ACTIONS(uuids); },
     },
     session: {
@@ -3307,8 +3408,8 @@ test('the trash counts, offers and asks about rows the reader rejected', async (
 test('a trash holding only rejected rows can still be emptied', async () => {
   const { component } = browser({
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [entryWith('bad', { deleted_at: '2026-09-01' })] : [],
+      listEntries: async () => [],
+      listTrash: async () => [entryWith('bad', { deleted_at: '2026-09-01' })],
       fetchEntryActions: async (uuids) => ALL_ACTIONS(uuids),
     },
     session: { verifyRecord: async () => { throw new Error('forged'); } },
@@ -3331,13 +3432,10 @@ function removalBrowser(extraApi = {}) {
       listFolders: async () => [
         { uuid: 'f-1', vault: VAULT_UUID, parent: null, position: 0, encrypted_name: 'ct', metadata_sig: 'sig' },
       ],
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed
-          ? []
-          : [entryWith('good', { tags: ['t-1'], folder: 'f-1' }), entryWith('bad', { tags: ['t-1'], folder: 'f-1' })],
-      updateEntry: async (uuid) => { calls.push('put:' + uuid); return {}; },
-      deleteTag: async (uuid) => { calls.push('delete-tag:' + uuid); return null; },
-      deleteFolder: async (uuid) => { calls.push('delete-folder:' + uuid); return null; },
+      listEntries: async () => [entryWith('good', { tags: ['t-1'], folder: 'f-1' }), entryWith('bad', { tags: ['t-1'], folder: 'f-1' })],
+      patchEntry: async (uuid) => { calls.push('patch:' + uuid); return {}; },
+      deleteTags: async (uuids) => { calls.push('delete-tags:' + uuids.join('|')); return null; },
+      deleteFolders: async (uuids) => { calls.push('delete-folders:' + uuids.join('|')); return null; },
       ...extraApi,
     },
     session: {
@@ -3374,7 +3472,7 @@ test('a folder holding a rejected entry is not deleted, and nothing is re-signed
 
 test('losing the last vault forgets the rows the reader rejected too', async () => {
   const { component, options } = browser({
-    api: { listEntries: async (uuid, opts) => (opts && opts.trashed ? [] : [entryRow('bad')]) },
+    api: { listEntries: async () => [entryRow('bad')] },
     session: { verifyRecord: async () => { throw new Error('forged'); } },
   });
   component.init();
@@ -3420,8 +3518,7 @@ test('editing an entry signed under a broken algorithm writes nothing and says w
   const { component } = typed({
     crypto: BROKEN_SUITE,
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [entryWith('e-1', { metadata_sig: 'CQ' })],
+      listEntries: async () => [entryWith('e-1', { metadata_sig: 'CQ' })],
       fetchEntryActions: async () => ({ 'e-1': [ACTION.edit] }),
       updateEntry: async (uuid, body) => { written.push(body); return body; },
     },
@@ -3439,9 +3536,8 @@ test('favouriting an entry signed under a broken algorithm writes nothing and sa
   const { component } = browser({
     crypto: BROKEN_SUITE,
     api: {
-      listEntries: async (uuid, opts) =>
-        opts && opts.trashed ? [] : [entryWith('e-1', { metadata_sig: 'CQ' })],
-      updateEntry: async (uuid, body) => { written.push(body); return body; },
+      listEntries: async () => [entryWith('e-1', { metadata_sig: 'CQ' })],
+      patchEntry: async (uuid, body) => { written.push(body); return body; },
     },
   });
   component.init();

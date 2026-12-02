@@ -127,7 +127,7 @@ class ApiGuardTests(_GuardTestCase):
         client = Client(enforce_csrf_checks=True)
         client.force_login(self.regular)
         self.assertAnswersLikeAnAbsentPath(
-            "/api/v1/vault/account/init",
+            "/api/v1/vault/account",
             "/api/v1/vault/does-not-exist",
             method="post",
             client=client,
@@ -136,7 +136,7 @@ class ApiGuardTests(_GuardTestCase):
     def test_a_write_is_refused_before_it_is_read(self):
         self.client.force_login(self.regular)
         init = self.client.post(
-            "/api/v1/vault/account/init", {}, content_type="application/json"
+            "/api/v1/vault/account", {}, content_type="application/json"
         )
         self.assertEqual(init.status_code, 404)
 

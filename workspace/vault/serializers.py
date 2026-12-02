@@ -1,4 +1,4 @@
-"""Serializers for the account envelope and the vault collection.
+"""Serializers for the vault account, the vaults and what they hold.
 
 Every opaque field is validated on shape alone. The server cannot tell a
 wrapped private key from any other base64url text, and it must not pretend
@@ -6,15 +6,22 @@ otherwise: what it can enforce is presence, non-emptiness, and that the KDF
 algorithm and parameters are ones the suite manifest declares. It also refuses
 a ciphertext whose header names a format or AEAD it does not know, or a nonce
 length that AEAD does not declare.
+
+A relation reads as a bare uuid, never as a small object: the server can
+display nothing of a vault, a folder or a tag, whose names are ciphertext, and
+the value goes as it is into the payload the browser signs.
 """
 
 import re
 
+from django.utils.translation import gettext_lazy as _
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+
+from workspace.common.serializers import ApiModelSerializer
 
 from .models import (
     AccountIdentity,
-    EntryField,
     EntryType,
     Vault,
     VaultEntry,
@@ -40,13 +47,17 @@ class _AccountKdfMixin:
             suites.check_kdf_algo(attrs["kdf_algo"])
         except ValueError as exc:
             raise serializers.ValidationError(
-                {"kdf_algo": ["unsupported kdf_algo"]}
+                {"kdf_algo": [_("This key derivation algorithm is not supported.")]}
             ) from exc
         try:
             suites.check_account_kdf(attrs["kdf_algo"], attrs["kdf_params"])
         except ValueError as exc:
             raise serializers.ValidationError(
-                {"kdf_params": ["unsupported kdf_params"]}
+                {
+                    "kdf_params": [
+                        _("These key derivation parameters are not supported.")
+                    ]
+                }
             ) from exc
         return attrs
 
@@ -65,7 +76,7 @@ def validate_base64url(value):
     try:
         decode_base64url(value)
     except AttestationError as exc:
-        raise serializers.ValidationError("must be base64url text") from exc
+        raise serializers.ValidationError(_("This must be base64url text.")) from exc
     return value
 
 
@@ -77,7 +88,9 @@ def validate_ciphertext(value):
     try:
         suites.check_ciphertext(decode_base64url(value))
     except suites.UnsupportedCiphertext as exc:
-        raise serializers.ValidationError("unsupported ciphertext header") from exc
+        raise serializers.ValidationError(
+            _("This ciphertext header is not supported.")
+        ) from exc
     return value
 
 
@@ -104,7 +117,41 @@ class _CiphertextField(_OpaqueField):
         super().__init__(**kwargs)
 
 
-class AccountEnvelopeSerializer(serializers.ModelSerializer):
+class _SignedWrite(serializers.Serializer):
+    """A write of a signed record: whatever it changes, it carries the
+    signature of the record as it will be stored. The server rebuilds the
+    payload from the columns it is about to write and checks it."""
+
+    metadata_sig = _OpaqueField()
+    # Never left out, in a partial update either.
+    always_required = ("metadata_sig",)
+
+    def validate(self, attrs):
+        missing = {
+            name: [self.fields[name].error_messages["required"]]
+            for name in self.always_required
+            if name not in attrs
+        }
+        if missing:
+            raise serializers.ValidationError(missing)
+        return attrs
+
+
+class _SignedUpdate(_SignedWrite):
+    """A change to a signed record, against the record its client read.
+
+    ``expected_sig`` is the signature that record carried. The change lands
+    only while the stored row still carries it, so two clients that read the
+    same record cannot write over each other, whichever fields they change.
+    The body is laid over the stored columns before ``metadata_sig`` is
+    checked, so a partial update signs the whole record all the same.
+    """
+
+    expected_sig = _OpaqueField()
+    always_required = ("expected_sig", "metadata_sig")
+
+
+class AccountSerializer(ApiModelSerializer):
     class Meta:
         model = AccountIdentity
         fields = [
@@ -125,18 +172,6 @@ class AccountEnvelopeSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = fields
-
-
-class AccountInitResponseSerializer(serializers.Serializer):
-    """What the browser needs before it can derive anything.
-
-    ``account_uuid`` is the identity row's UUID and the value every
-    account-scoped associated data string is bound to; ``kdf_salt`` is the
-    only random material the server produces, and it is public.
-    """
-
-    account_uuid = serializers.UUIDField()
-    kdf_salt = serializers.CharField()
 
 
 class AccountFinalizeSerializer(_AccountKdfMixin, serializers.Serializer):
@@ -192,17 +227,23 @@ class AccountRotateSerializer(serializers.Serializer):
     def validate(self, attrs):
         algo, params = suites.current_kdf()
         if attrs["kdf_algo"] != algo:
-            raise serializers.ValidationError({"kdf_algo": ["not the current kdf"]})
+            raise serializers.ValidationError(
+                {"kdf_algo": [_("This is not the current key derivation algorithm.")]}
+            )
         if not _same_json_values(attrs["kdf_params"], params):
             raise serializers.ValidationError(
-                {"kdf_params": ["not the current kdf_params"]}
+                {
+                    "kdf_params": [
+                        _("These are not the current key derivation parameters.")
+                    ]
+                }
             )
         for name in ("wrapped_kex_priv", "wrapped_sig_priv"):
             try:
                 suites.check_envelope_ciphertext(decode_base64url(attrs[name]))
             except (suites.UnsupportedCiphertext, AttestationError) as exc:
                 raise serializers.ValidationError(
-                    {name: ["not under the current suite"]}
+                    {name: [_("This is not sealed under the current suite.")]}
                 ) from exc
         return attrs
 
@@ -228,11 +269,13 @@ def validate_hpke_suite(value):
     try:
         suites.check_hpke_suite(value)
     except ValueError as exc:
-        raise serializers.ValidationError("unsupported HPKE suite") from exc
+        raise serializers.ValidationError(
+            _("This HPKE suite is not supported.")
+        ) from exc
     return value
 
 
-class VaultSerializer(serializers.ModelSerializer):
+class VaultSerializer(ApiModelSerializer):
     """What the browser needs to open and verify a vault.
 
     ``owner_account_uuid`` is the owner's AccountIdentity UUID, not a user id:
@@ -243,10 +286,9 @@ class VaultSerializer(serializers.ModelSerializer):
     owner_account_uuid = serializers.SerializerMethodField()
     wrapped_key = serializers.SerializerMethodField()
     hpke_suite = serializers.SerializerMethodField()
-    # Annotated by the listing. The default keeps a serializer used from a
-    # shell or a single-vault read from raising on a queryset that did not
-    # annotate.
-    entry_count = serializers.IntegerField(read_only=True, default=0)
+    # Live entries, annotated by the view: a count per row would put a listing
+    # back on one query per vault.
+    entry_count = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = Vault
@@ -268,31 +310,35 @@ class VaultSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    @extend_schema_field({"type": "string", "format": "uuid", "nullable": True})
     def get_owner_account_uuid(self, vault):
         identity = getattr(vault.owner, "vault_identity", None)
         return str(identity.uuid) if identity else None
 
     def _own_wrap(self, vault):
-        # Populated by the view's Prefetch; the fallback keeps the serializer
-        # usable from a test or a shell without silently issuing a query per
-        # vault in the listing.
-        wraps = getattr(vault, "own_wraps", None)
-        if wraps is None:
-            return vault.key_wraps.filter(
-                recipient=self.context["request"].user
-            ).first()
-        return wraps[0] if wraps else None
+        # The caller's wrap, prefetched by the view.
+        return vault.own_wraps[0] if vault.own_wraps else None
 
+    @extend_schema_field({"type": "string", "nullable": True})
     def get_wrapped_key(self, vault):
         wrap = self._own_wrap(vault)
         return wrap.wrapped_key if wrap else None
 
+    @extend_schema_field({"type": "object", "nullable": True})
     def get_hpke_suite(self, vault):
         wrap = self._own_wrap(vault)
         return wrap.hpke_suite if wrap else None
 
 
-class VaultCreateSerializer(serializers.Serializer):
+class VaultUpdateSerializer(_SignedUpdate):
+    encrypted_name = _CiphertextField()
+    encrypted_description = _CiphertextField(allow_blank=True)
+    icon = serializers.RegexField(_ICON)
+    color = serializers.RegexField(_COLOR)
+    is_favorite = serializers.BooleanField()
+
+
+class VaultCreateSerializer(_SignedWrite):
     """The client mints the vault UUID: the HPKE info string binds it before
     the request is built, so the server cannot be the one to choose it."""
 
@@ -301,26 +347,12 @@ class VaultCreateSerializer(serializers.Serializer):
     encrypted_description = _CiphertextField(allow_blank=True)
     icon = serializers.RegexField(_ICON)
     color = serializers.RegexField(_COLOR)
-    metadata_sig = _OpaqueField()
     # HPKE output, headerless: its agility lives in hpke_suite.
     wrapped_key = _OpaqueField()
     hpke_suite = serializers.JSONField(validators=[validate_hpke_suite])
 
 
-class VaultUpdateSerializer(serializers.Serializer):
-    """Every signed field, always. A rename re-signs the whole payload, so a
-    partial write would leave the row carrying a signature over values it no
-    longer holds."""
-
-    encrypted_name = _CiphertextField()
-    encrypted_description = _CiphertextField(allow_blank=True)
-    icon = serializers.RegexField(_ICON)
-    color = serializers.RegexField(_COLOR)
-    is_favorite = serializers.BooleanField()
-    metadata_sig = _OpaqueField()
-
-
-class VaultFolderSerializer(serializers.ModelSerializer):
+class VaultFolderSerializer(ApiModelSerializer):
     class Meta:
         model = VaultFolder
         fields = [
@@ -336,21 +368,24 @@ class VaultFolderSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class VaultFolderWriteSerializer(serializers.Serializer):
-    """Every signed field, always - a partial write would leave the row
-    carrying a signature over values it no longer holds."""
-
-    uuid = serializers.UUIDField()
-    vault = serializers.UUIDField()
+class _FolderAttributes(serializers.Serializer):
     parent = serializers.UUIDField(allow_null=True, required=False, default=None)
     encrypted_name = _CiphertextField()
     # Capped rather than unbounded: it enters a PositiveIntegerField, and a
     # value above its range is a 500 from the database rather than a 400 here.
     position = serializers.IntegerField(min_value=0, max_value=100_000)
-    metadata_sig = _OpaqueField()
 
 
-class VaultTagSerializer(serializers.ModelSerializer):
+class VaultFolderUpdateSerializer(_FolderAttributes, _SignedUpdate):
+    pass
+
+
+class VaultFolderCreateSerializer(_FolderAttributes, _SignedWrite):
+    uuid = serializers.UUIDField()
+    vault = serializers.UUIDField()
+
+
+class VaultTagSerializer(ApiModelSerializer):
     class Meta:
         model = VaultTag
         fields = [
@@ -364,28 +399,67 @@ class VaultTagSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class VaultTagWriteSerializer(serializers.Serializer):
-    """Every signed field, always - a partial write would leave the row
-    carrying a signature over values it no longer holds."""
-
-    uuid = serializers.UUIDField()
-    vault = serializers.UUIDField()
+class _TagAttributes(serializers.Serializer):
     encrypted_name = _CiphertextField()
     color = serializers.RegexField(_TAG_COLOR)
-    metadata_sig = _OpaqueField()
 
 
-class EntryFieldSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = EntryField
-        fields = ["field_id", "encrypted_value"]
-        read_only_fields = fields
+class VaultTagUpdateSerializer(_TagAttributes, _SignedUpdate):
+    pass
 
 
-class VaultEntrySerializer(serializers.ModelSerializer):
-    # Named entry_fields on the wire: `fields` is Meta's own attribute name on
-    # a ModelSerializer, so the declared field cannot carry it.
-    entry_fields = EntryFieldSerializer(source="fields", many=True, read_only=True)
+class VaultTagCreateSerializer(_TagAttributes, _SignedWrite):
+    uuid = serializers.UUIDField()
+    vault = serializers.UUIDField()
+
+
+def validate_field_map(value):
+    """A mapping of stored field id to ciphertext, catalogue-checked."""
+    if not isinstance(value, dict):
+        raise serializers.ValidationError(_("This must be an object."))
+    if len(value) > 64:
+        raise serializers.ValidationError(_("An entry carries at most 64 fields."))
+    for field_id, ciphertext in value.items():
+        try:
+            qualify_field_id(field_id)
+        except ValueError as exc:
+            # Fixed wording rather than the exception's: a field id is a value
+            # the caller chose, and it must not travel back out inside an error.
+            raise serializers.ValidationError(
+                _(
+                    "A field id must be a reserved identifier or a well-formed "
+                    "custom: label."
+                )
+            ) from exc
+        if not isinstance(ciphertext, str) or not ciphertext:
+            raise serializers.ValidationError(
+                _("A field value must be base64url text.")
+            )
+        # The same cap _OpaqueField applies: these values ride inside a JSON
+        # object rather than as serializer fields, and must not escape it by
+        # doing so.
+        if len(ciphertext) > _OPAQUE_MAX_LENGTH:
+            raise serializers.ValidationError(_("A field value is too long."))
+        validate_ciphertext(ciphertext)
+    return value
+
+
+@extend_schema_field({"type": "object", "additionalProperties": {"type": "string"}})
+class _FieldMapField(serializers.JSONField):
+    """An entry's fields, each ciphertext under its field id."""
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("validators", [validate_field_map])
+        super().__init__(**kwargs)
+
+    def to_representation(self, value):
+        if isinstance(value, dict):
+            return value
+        return {field.field_id: field.encrypted_value for field in value.all()}
+
+
+class VaultEntrySerializer(ApiModelSerializer):
+    fields = _FieldMapField(read_only=True)
     tags = serializers.SerializerMethodField()
 
     class Meta:
@@ -399,6 +473,7 @@ class VaultEntrySerializer(serializers.ModelSerializer):
             "is_favorite",
             "encrypted_name",
             "encrypted_notes",
+            "fields",
             "key_version",
             "entry_version",
             "metadata_sig",
@@ -406,45 +481,18 @@ class VaultEntrySerializer(serializers.ModelSerializer):
             "last_used_at",
             "created_at",
             "updated_at",
-            "entry_fields",
         ]
         read_only_fields = fields
 
+    @extend_schema_field(serializers.ListField(child=serializers.UUIDField()))
     def get_tags(self, entry):
         # Sorted so the client can rebuild the signed payload from the response
         # without re-sorting - and so two reads of one entry are byte-identical.
         return sorted(str(tag.uuid) for tag in entry.tags.all())
 
 
-def validate_field_map(value):
-    """A mapping of stored field id to ciphertext, catalogue-checked."""
-    if not isinstance(value, dict):
-        raise serializers.ValidationError("fields must be an object")
-    if len(value) > 64:
-        raise serializers.ValidationError("an entry carries at most 64 fields")
-    for field_id, ciphertext in value.items():
-        try:
-            qualify_field_id(field_id)
-        except ValueError as exc:
-            # Fixed wording rather than the exception's: a field id is a value
-            # the caller chose, and it must not travel back out inside an error.
-            raise serializers.ValidationError(
-                "a field id must be a reserved identifier or a well-formed "
-                "custom: label"
-            ) from exc
-        if not isinstance(ciphertext, str) or not ciphertext:
-            raise serializers.ValidationError("a field value must be base64url text")
-        # The same cap _OpaqueField applies: these values ride inside a JSON
-        # object rather than as serializer fields, and must not escape it by
-        # doing so.
-        if len(ciphertext) > _OPAQUE_MAX_LENGTH:
-            raise serializers.ValidationError("a field value is too long")
-        validate_ciphertext(ciphertext)
-    return value
-
-
-class VaultEntryWriteSerializer(serializers.Serializer):
-    """Every signed field, always.
+class _EntryAttributes(serializers.Serializer):
+    """The signed attributes of an entry.
 
     key_version and entry_version are absent: both are the server's at
     creation and the row's on update. They are still inside the signature, so
@@ -452,8 +500,6 @@ class VaultEntryWriteSerializer(serializers.Serializer):
     a row it cannot re-verify.
     """
 
-    uuid = serializers.UUIDField()
-    vault = serializers.UUIDField()
     type = serializers.ChoiceField(choices=EntryType.choices)
     folder = serializers.UUIDField(allow_null=True, required=False, default=None)
     tags = serializers.ListField(
@@ -462,35 +508,55 @@ class VaultEntryWriteSerializer(serializers.Serializer):
     is_favorite = serializers.BooleanField()
     encrypted_name = _CiphertextField()
     encrypted_notes = _CiphertextField(allow_blank=True)
-    fields = serializers.JSONField(validators=[validate_field_map])
-    metadata_sig = _OpaqueField()
+    fields = _FieldMapField()
 
 
-class FolderDeleteEntrySerializer(serializers.Serializer):
+class VaultEntryUpdateSerializer(_EntryAttributes, _SignedUpdate):
+    pass
+
+
+class VaultEntryCreateSerializer(_EntryAttributes, _SignedWrite):
+    uuid = serializers.UUIDField()
+    vault = serializers.UUIDField()
+
+
+class TrashQuerySerializer(serializers.Serializer):
+    """The trash a ``DELETE`` on the collection empties."""
+
+    vault = serializers.UUIDField()
+
+
+class ResignedEntrySerializer(serializers.Serializer):
     uuid = serializers.UUIDField()
     metadata_sig = _OpaqueField()
 
 
-class FolderDeleteSerializer(serializers.Serializer):
-    """Every subfolder deleted with the folder, and every entry of all of them re-signed with no folder.
+class ResignedEntriesSerializer(serializers.Serializer):
+    """The entries a deletion changes, each signed as it will be stored:
+    without its folder, or without the tags that go.
 
     Capped rather than paginated: a folder with 500 entries is a UI problem,
     and a silent truncation here would delete a folder while leaving entries
     in it.
     """
 
-    subfolders = serializers.ListField(
-        child=serializers.UUIDField(), allow_empty=True, max_length=500
-    )
-    entries = serializers.ListField(
-        child=FolderDeleteEntrySerializer(), allow_empty=True, max_length=500
-    )
+    entries = ResignedEntrySerializer(many=True, allow_empty=True, max_length=500)
+
+    def validate_entries(self, entries):
+        if len({entry["uuid"] for entry in entries}) != len(entries):
+            raise serializers.ValidationError(_("The same entry is listed twice."))
+        return entries
 
 
-class TagDeleteSerializer(serializers.Serializer):
-    """The tag's carriers, re-signed without it. Capped like a folder deletion."""
+class StaleRowsSerializer(serializers.Serializer):
+    """What one vault still holds under a superseded algorithm."""
 
-    entries = FolderDeleteEntrySerializer(many=True, allow_empty=True, max_length=500)
+    vault = serializers.UUIDField(source="uuid")
+    has_stale_metadata = serializers.BooleanField(source="metadata")
+    has_stale_wrap = serializers.BooleanField(source="wrap")
+    folders = serializers.ListField(child=serializers.UUIDField())
+    tags = serializers.ListField(child=serializers.UUIDField())
+    entries = serializers.ListField(child=serializers.UUIDField())
 
 
 MAX_ITEMS = 200
@@ -529,7 +595,7 @@ class MigrateItemSerializer(serializers.Serializer):
     encrypted_name = _CiphertextField(required=False)
     encrypted_description = _CiphertextField(required=False, allow_blank=True)
     encrypted_notes = _CiphertextField(required=False, allow_blank=True)
-    fields = serializers.JSONField(required=False, validators=[validate_field_map])
+    fields = _FieldMapField(required=False)
     metadata_sig = _OpaqueField(required=False)
     expected_sig = _OpaqueField(required=False)
     wrapped_key = _OpaqueField(required=False)
@@ -542,9 +608,11 @@ class MigrateItemSerializer(serializers.Serializer):
             or not isinstance(data.get("kind"), str)
             or data["kind"] not in ITEM_KEYS
         ):
-            raise serializers.ValidationError("unknown kind")
+            raise serializers.ValidationError(_("This kind of item is unknown."))
         if set(data) != ITEM_KEYS[data["kind"]]:
-            raise serializers.ValidationError("wrong key set for this kind")
+            raise serializers.ValidationError(
+                _("These are not the keys an item of this kind takes.")
+            )
         return super().to_internal_value(data)
 
 
@@ -559,7 +627,7 @@ class MigrateBatchSerializer(serializers.Serializer):
         for item in items:
             key = (item["kind"], item.get("uuid"))
             if key in seen:
-                raise serializers.ValidationError("an item appears twice")
+                raise serializers.ValidationError(_("The same item is listed twice."))
             seen.add(key)
             ciphertexts += sum(
                 1
@@ -572,5 +640,7 @@ class MigrateBatchSerializer(serializers.Serializer):
             )
             ciphertexts += len(item.get("fields", {}))
         if ciphertexts > MAX_CIPHERTEXTS:
-            raise serializers.ValidationError("too many ciphertexts in one batch")
+            raise serializers.ValidationError(
+                _("This batch holds too many ciphertexts.")
+            )
         return items

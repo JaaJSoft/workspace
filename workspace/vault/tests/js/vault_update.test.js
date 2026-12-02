@@ -1,7 +1,8 @@
-// Rewriting a vault's metadata. Every field the request carries is inside the
-// signed payload, so what is pinned here is that the request and the
-// signature describe the same vault - a mismatch is a row the account can no
-// longer verify, and only the client can repair it.
+// Rewriting a vault's metadata. The request carries what changes and the
+// signature covers the whole vault, so what is pinned here is that the two
+// describe the same vault once the server has laid the request over the row
+// it holds - a mismatch is a write refused, or a row the account can no
+// longer verify.
 const test = require('node:test');
 const assert = require('node:assert');
 const { loadScripts } = require('../../../common/tests/js/loader');
@@ -66,19 +67,35 @@ test('the signed payload describes the values the request carries', async () => 
   // The one failure this file exists to prevent: a body saying one thing and
   // a signature covering another leaves a row nothing can verify.
   const { body, signed } = await build({ icon: 'briefcase', color: 'info' });
+  assert.equal(body.icon, 'briefcase');
+  assert.equal(body.color, 'info');
   assert.equal(body.icon, signed[0].icon);
   assert.equal(body.color, signed[0].color);
-  assert.equal(body.is_favorite, signed[0].is_favorite);
   assert.equal(body.encrypted_name, signed[0].encrypted_name);
 });
 
-test('an unchanged field is carried, not dropped', async () => {
-  // There is no partial write of a signed record: omitting a field would
-  // sign a payload the stored row does not match.
-  const { body } = await build({ is_favorite: true });
-  assert.equal(body.icon, 'lock');
-  assert.equal(body.color, 'primary');
+test('an unchanged field is signed as the vault stores it and left out of the request', async () => {
+  // The server lays the request over its row before it verifies: a field
+  // left out is read from there, so the signature has to cover that value.
+  const { body, signed } = await build({ is_favorite: true });
   assert.equal(body.is_favorite, true);
+  assert.equal('icon' in body, false);
+  assert.equal('color' in body, false);
+  assert.equal('encrypted_description' in body, false);
+  assert.equal(signed[0].icon, 'lock');
+  assert.equal(signed[0].color, 'primary');
+  assert.equal(signed[0].is_favorite, true);
+});
+
+test('a value the signature defaults is sent, so the row comes to match it', async () => {
+  // A row with no icon is signed under the default one: left out of the
+  // request, the server would verify the signature against the empty value.
+  const { body, signed } = await build(
+    { is_favorite: true },
+    { vault: Object.assign({}, VAULT, { icon: '' }) },
+  );
+  assert.equal(signed[0].icon, 'lock');
+  assert.equal(body.icon, 'lock');
 });
 
 test('the payload names the vault owner, never the signer of the moment', async () => {
@@ -107,28 +124,33 @@ test('the name is sealed under the vault it belongs to', async () => {
   assert.equal(ad, 'v-1|name');
 });
 
-test('changing nothing still produces a complete, signed request', async () => {
+test('changing nothing sends the name sealed again and the two signatures, nothing else', async () => {
+  // The name is sealed again on every write, so its ciphertext always
+  // changes and the signature with it.
   const { body } = await build();
-  assert.deepStrictEqual(Object.keys(body).sort(), [
-    'color',
-    'encrypted_description',
-    'encrypted_name',
-    'icon',
-    'is_favorite',
-    'metadata_sig',
-  ]);
+  assert.deepStrictEqual(
+    Object.keys(body).sort(), ['encrypted_name', 'expected_sig', 'metadata_sig'],
+  );
+});
+
+test('an update names the signature the vault was read with', async () => {
+  // What the server writes against: a vault another tab changed since is
+  // refused instead of written over.
+  const { body } = await build({ is_favorite: true });
+  assert.equal(body.expected_sig, VAULT.metadata_sig);
 });
 
 
-test('a description left alone travels through as the ciphertext it already was', async () => {
+test('a description left alone is signed as the ciphertext it already was, and not sent', async () => {
   // Re-sealing an unchanged description would spend a key operation to store
   // the same plaintext under a new nonce, and the signature covers the
   // ciphertext either way.
-  const { body, sealed } = await build(
+  const { body, sealed, signed } = await build(
     { name: 'Perso' },
     { vault: Object.assign({}, VAULT, { encrypted_description: 'ct:kept' }) },
   );
-  assert.equal(body.encrypted_description, 'ct:kept');
+  assert.equal('encrypted_description' in body, false);
+  assert.equal(signed[0].encrypted_description, 'ct:kept');
   assert.deepStrictEqual(Array.from(sealed), ['Perso']);
 });
 

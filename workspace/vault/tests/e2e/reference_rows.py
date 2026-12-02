@@ -203,10 +203,10 @@ class ReferenceRowsMixin:
         while True:
             remaining = self.page.evaluate(
                 """async () => {
-                    const response = await fetch('/api/v1/vault/migration', {
+                    const response = await fetch('/api/v1/vault/migrations', {
                         headers: { Accept: 'application/json' },
                     });
-                    return response.ok ? (await response.json()).vaults.length : -1;
+                    return response.ok ? (await response.json()).length : -1;
                 }"""
             )
             if remaining == 0:

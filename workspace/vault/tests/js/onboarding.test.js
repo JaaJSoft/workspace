@@ -143,9 +143,12 @@ function sealing({ responses, ...extra } = {}) {
     vaultCrypto: CRYPTO_STUB,
     crypto: { subtle: SUBTLE_STUB, getRandomValues: (a) => a },
     fetch: async (url, init) => {
-      calls.push(url);
-      if (init && init.body) SENT_BODIES[url] = JSON.parse(init.body);
-      const reply = responses[url];
+      // Creating the account and reading it share a path: the method tells
+      // them apart.
+      const call = `${(init && init.method) || 'GET'} ${url}`;
+      calls.push(call);
+      if (init && init.body) SENT_BODIES[call] = JSON.parse(init.body);
+      const reply = responses[call];
       if (typeof reply === 'function') return reply(calls);
       return reply;
     },
@@ -158,14 +161,14 @@ function sealing({ responses, ...extra } = {}) {
 const INIT_OK = {
   ok: true,
   status: 201,
-  json: async () => ({ account_uuid: 'uuid', kdf_salt: 'salt' }),
+  json: async () => ({ uuid: 'uuid', kdf_salt: 'salt', state: 'pending' }),
 };
 
 test('a sealed account reaches the kit step', async () => {
   const { app } = sealing({
     responses: {
-      '/api/v1/vault/account/init': INIT_OK,
-      '/api/v1/vault/account/finalize': { ok: true, status: 201 },
+      'POST /api/v1/vault/account': INIT_OK,
+      'POST /api/v1/vault/account/finalize': { ok: true, status: 204 },
     },
   });
   await app.generateAndSeal();
@@ -185,8 +188,8 @@ test('the account wraps declare the derivation that actually produced them', asy
   // bytes at runtime, which is exactly why only a test keeps them honest.
   const { app } = sealing({
     responses: {
-      '/api/v1/vault/account/init': INIT_OK,
-      '/api/v1/vault/account/finalize': { ok: true, status: 201 },
+      'POST /api/v1/vault/account': INIT_OK,
+      'POST /api/v1/vault/account/finalize': { ok: true, status: 204 },
     },
   });
 
@@ -203,13 +206,13 @@ test('the account wraps declare the derivation that actually produced them', asy
 test('every algorithm the envelope names comes from the current suite', async () => {
   const { app } = sealing({
     responses: {
-      '/api/v1/vault/account/init': INIT_OK,
-      '/api/v1/vault/account/finalize': { ok: true, status: 201 },
+      'POST /api/v1/vault/account': INIT_OK,
+      'POST /api/v1/vault/account/finalize': { ok: true, status: 204 },
     },
   });
   const suite = CRYPTO_STUB.CURRENT_SUITE;
   await app.generateAndSeal();
-  const finalized = SENT_BODIES['/api/v1/vault/account/finalize'];
+  const finalized = SENT_BODIES['POST /api/v1/vault/account/finalize'];
   assert.equal(finalized.kdf_algo, suite.kdf.algo);
   assert.deepStrictEqual({ ...finalized.kdf_params }, suite.kdf.params);
   assert.deepStrictEqual(
@@ -224,12 +227,12 @@ test('every algorithm the envelope names comes from the current suite', async ()
   );
 });
 
-test('an init the server refuses does not reach the kit step', async () => {
+test('an account the server refuses to start does not reach the kit step', async () => {
   // Without the status check the body of a 409 parses as an empty object and
   // the flow carries on, deriving keys against an undefined salt.
   const { app, calls } = sealing({
     responses: {
-      '/api/v1/vault/account/init': { ok: false, status: 500, json: async () => ({}) },
+      'POST /api/v1/vault/account': { ok: false, status: 500, json: async () => ({}) },
     },
   });
   await app.generateAndSeal();
@@ -237,27 +240,27 @@ test('an init the server refuses does not reach the kit step', async () => {
   assert.match(app.error, /could not be created/);
   // The point of the check: nothing derived from an undefined salt is offered
   // to the server.
-  assert.deepEqual(calls, ['/api/v1/vault/account/init']);
+  assert.deepEqual(calls, ['POST /api/v1/vault/account']);
 });
 
 test('a retry after a lost finalize shows the key rather than stranding it', async () => {
   // The worst failure this flow has. finalize commits, its reply is lost, and
-  // the probe cannot reach the server either - so the user clicks again. init
-  // now answers 409, because the identity it would create is already active:
+  // the probe cannot reach the server either - so the user clicks again. The
+  // account now answers 409, because the identity is already active:
   // sealed by this very page, with the secret only this page still holds.
   // Reading that as a refusal leaves an account nobody can ever open.
   let attempt = 0;
   let online = false;
   const { app } = sealing({
     responses: {
-      '/api/v1/vault/account/init': () => {
+      'POST /api/v1/vault/account': () => {
         attempt += 1;
         return attempt === 1 ? INIT_OK : { ok: false, status: 409 };
       },
-      '/api/v1/vault/account/finalize': () => {
+      'POST /api/v1/vault/account/finalize': () => {
         throw new TypeError('network error');
       },
-      '/api/v1/vault/account/envelope': () => {
+      'GET /api/v1/vault/account': () => {
         if (!online) throw new TypeError('network error');
         return { ok: true, json: async () => ({ state: 'active', kex_public: 'b64' }) };
       },
@@ -274,7 +277,7 @@ test('a retry after a lost finalize shows the key rather than stranding it', asy
   assert.equal(app.step, 3);
   assert.equal(app.secretText, secret, 'the key on screen must be the sealed one');
   assert.equal(app.error, '');
-  // The second attempt never generated new keys - it got a 409 from init
+  // The second attempt never generated new keys - the account answered 409
   // before reaching that point - so there is nothing here to build a signer
   // from, even though the envelope this call confirms is the first
   // attempt's. finish() is the one that must cope with that gap.
@@ -288,9 +291,9 @@ test('an envelope sealed by another tab never shows this page key', async () => 
   // key that opens nothing.
   const { app } = sealing({
     responses: {
-      '/api/v1/vault/account/init': INIT_OK,
-      '/api/v1/vault/account/finalize': { ok: false, status: 409 },
-      '/api/v1/vault/account/envelope': {
+      'POST /api/v1/vault/account': INIT_OK,
+      'POST /api/v1/vault/account/finalize': { ok: false, status: 409 },
+      'GET /api/v1/vault/account': {
         ok: true,
         json: async () => ({ state: 'active', kex_public: 'a-key-from-another-tab' }),
       },
@@ -303,7 +306,7 @@ test('an envelope sealed by another tab never shows this page key', async () => 
 
 test('an account already set up before this page started says so', async () => {
   const { app } = sealing({
-    responses: { '/api/v1/vault/account/init': { ok: false, status: 409 } },
+    responses: { 'POST /api/v1/vault/account': { ok: false, status: 409 } },
   });
   await app.generateAndSeal();
   assert.equal(app.step, 1);
@@ -318,11 +321,11 @@ test('a lost finalize response still shows the key when the account is active', 
   // to run twice, so there is no second chance.
   const { app } = sealing({
     responses: {
-      '/api/v1/vault/account/init': INIT_OK,
-      '/api/v1/vault/account/finalize': () => {
+      'POST /api/v1/vault/account': INIT_OK,
+      'POST /api/v1/vault/account/finalize': () => {
         throw new TypeError('network error');
       },
-      '/api/v1/vault/account/envelope': {
+      'GET /api/v1/vault/account': {
         ok: true,
         json: async () => ({ state: 'active', kex_public: 'b64' }),
       },
@@ -340,11 +343,11 @@ test('a lost finalize response still shows the key when the account is active', 
 test('a lost finalize response with nothing committed says so', async () => {
   const { app } = sealing({
     responses: {
-      '/api/v1/vault/account/init': INIT_OK,
-      '/api/v1/vault/account/finalize': () => {
+      'POST /api/v1/vault/account': INIT_OK,
+      'POST /api/v1/vault/account/finalize': () => {
         throw new TypeError('network error');
       },
-      '/api/v1/vault/account/envelope': {
+      'GET /api/v1/vault/account': {
         ok: true,
         json: async () => ({ state: 'pending', kex_public: '' }),
       },
@@ -356,23 +359,23 @@ test('a lost finalize response with nothing committed says so', async () => {
 });
 
 test('a retry that finds the account active never claims nothing was saved', async () => {
-  // A 409 from init proves an ACTIVE identity exists; a non-empty
+  // A 409 on creating the account proves an ACTIVE identity exists; a non-empty
   // sentKexPublic proves this page is the one that sent an envelope. When the
   // probe that would tell those two apart cannot answer - a throttled or
-  // unreachable /envelope - the one thing certainly false is "nothing was
+  // unreachable account read - the one thing certainly false is "nothing was
   // saved", and it is the sentence that sends the user away from the only
   // screen that can still show them the recovery key.
   var started = 0;
   const { app } = sealing({
     responses: {
-      '/api/v1/vault/account/init': () => {
+      'POST /api/v1/vault/account': () => {
         started += 1;
         return started === 1 ? INIT_OK : { ok: false, status: 409 };
       },
-      '/api/v1/vault/account/finalize': () => {
+      'POST /api/v1/vault/account/finalize': () => {
         throw new TypeError('network error');
       },
-      '/api/v1/vault/account/envelope': () => {
+      'GET /api/v1/vault/account': () => {
         throw new TypeError('network error');
       },
     },
@@ -387,19 +390,19 @@ test('a retry that finds the account active never claims nothing was saved', asy
 });
 
 test('a retry keeps the secret the first attempt may already have sealed', async () => {
-  // init is idempotent while the identity is pending, so the retry derives the
+  // A pending account is answered again as it is, so the retry derives the
   // same keys - from the same secret. A fresh draw would put a key on screen
   // that does not open the vault.
   let attempts = 0;
   const { app } = sealing({
     responses: {
-      '/api/v1/vault/account/init': INIT_OK,
-      '/api/v1/vault/account/finalize': () => {
+      'POST /api/v1/vault/account': INIT_OK,
+      'POST /api/v1/vault/account/finalize': () => {
         attempts += 1;
         if (attempts === 1) throw new TypeError('network error');
-        return { ok: true, status: 201 };
+        return { ok: true, status: 204 };
       },
-      '/api/v1/vault/account/envelope': { ok: true, json: async () => ({ state: 'pending', kex_public: '' }) },
+      'GET /api/v1/vault/account': { ok: true, json: async () => ({ state: 'pending', kex_public: '' }) },
     },
   });
   await app.generateAndSeal();
@@ -448,7 +451,7 @@ test('the csrf token comes from the shared helper', () => {
     getCSRFToken: () => 'the-real-token',
     document: { cookie: 'mycsrftoken=decoy; csrftoken=the-real-token' },
   });
-  app.post('/api/v1/vault/account/init');
+  app.post('/api/v1/vault/account');
   assert.equal(sent, 'the-real-token');
 });
 
@@ -459,8 +462,8 @@ test('leaving the page is guarded until the key is acknowledged', async () => {
   const listeners = {};
   const { app } = sealing({
     responses: {
-      '/api/v1/vault/account/init': INIT_OK,
-      '/api/v1/vault/account/finalize': { ok: true, status: 201 },
+      'POST /api/v1/vault/account': INIT_OK,
+      'POST /api/v1/vault/account/finalize': { ok: true, status: 204 },
     },
     addEventListener: (type, fn) => {
       listeners[type] = fn;
@@ -562,7 +565,7 @@ test('retrying the first vault never touches the account endpoints again', async
   app.acknowledged = true;
   await app.finish();
   await app.finish();
-  // The identity is already active: a retry that re-ran init or finalize
+  // The identity is already active: a retry that started or finalized it again
   // would be refused by the server and would read as a lost account.
   assert.deepEqual(posted, []);
   assert.equal(app.step, 3);

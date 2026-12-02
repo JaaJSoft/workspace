@@ -971,3 +971,188 @@ msgstr "Création"
 msgctxt "vault sort"
 msgid "Modified"
 msgstr "Modification"
+
+#: serializers.py
+msgid "This key derivation algorithm is not supported."
+msgstr "Cet algorithme de dérivation de clé n’est pas pris en charge."
+
+#: serializers.py
+msgid "These key derivation parameters are not supported."
+msgstr "Ces paramètres de dérivation de clé ne sont pas pris en charge."
+
+#: serializers.py
+msgid "This must be base64url text."
+msgstr "Ce texte doit être encodé en base64url."
+
+#: serializers.py
+msgid "This ciphertext header is not supported."
+msgstr "L’en-tête de ce texte chiffré n’est pas pris en charge."
+
+#: serializers.py
+msgid "This is not the current key derivation algorithm."
+msgstr "Ce n’est pas l’algorithme de dérivation de clé en vigueur."
+
+#: serializers.py
+msgid "These are not the current key derivation parameters."
+msgstr "Ce ne sont pas les paramètres de dérivation de clé en vigueur."
+
+#: serializers.py
+msgid "This is not sealed under the current suite."
+msgstr "Ce n’est pas scellé avec la suite en vigueur."
+
+#: serializers.py
+msgid "This HPKE suite is not supported."
+msgstr "Cette suite HPKE n’est pas prise en charge."
+
+#: serializers.py
+msgid "This must be an object."
+msgstr "Ce doit être un objet."
+
+#: serializers.py
+msgid "An entry carries at most 64 fields."
+msgstr "Une entrée porte 64 champs au plus."
+
+#: serializers.py
+msgid "A field id must be a reserved identifier or a well-formed custom: label."
+msgstr "L’identifiant d’un champ doit être un identifiant réservé ou un libellé custom: bien formé."
+
+#: serializers.py
+msgid "A field value must be base64url text."
+msgstr "La valeur d’un champ doit être un texte encodé en base64url."
+
+#: serializers.py
+msgid "A field value is too long."
+msgstr "La valeur d’un champ est trop longue."
+
+#: serializers.py
+msgid "The same entry is listed twice."
+msgstr "La même entrée est citée deux fois."
+
+#: serializers.py
+msgid "This kind of item is unknown."
+msgstr "Ce type d’élément est inconnu."
+
+#: serializers.py
+msgid "These are not the keys an item of this kind takes."
+msgstr "Ce ne sont pas les clés qu’attend un élément de ce type."
+
+#: serializers.py
+msgid "The same item is listed twice."
+msgstr "Le même élément est cité deux fois."
+
+#: serializers.py
+msgid "This batch holds too many ciphertexts."
+msgstr "Ce lot contient trop de textes chiffrés."
+
+#: services/migration.py
+msgid "A ciphertext was emptied or filled."
+msgstr "Un texte chiffré a été vidé ou rempli."
+
+#: services/migration.py
+msgid "A ciphertext is not under the current suite."
+msgstr "Un texte chiffré n’est pas sous la suite en vigueur."
+
+#: services/migration.py
+msgid "A signature does not verify."
+msgstr "Une signature n’est pas valide."
+
+#: services/migration.py
+msgid "The key wrap is not under the current suite."
+msgstr "La clé scellée n’est pas sous la suite en vigueur."
+
+#: services/migration.py
+msgid "A migration cannot add or remove a field."
+msgstr "Une migration ne peut ni ajouter ni retirer un champ."
+
+#: views/account.py
+msgid "You have no vault account."
+msgstr "Vous n’avez pas de compte de coffre-fort."
+
+#: views/account.py
+msgid "Set up your vault account first."
+msgstr "Configurez d’abord votre compte de coffre-fort."
+
+#: views/account.py
+msgid "Your vault account is already set up."
+msgstr "Votre compte de coffre-fort est déjà configuré."
+
+#: views/account.py
+msgid "The account attestation does not verify."
+msgstr "L’attestation du compte n’est pas valide."
+
+#: views/account.py
+msgid "The account envelope changed since it was read."
+msgstr "L’enveloppe du compte a changé depuis sa lecture."
+
+#: views/context.py
+msgid "Only the owner of the vault can do this."
+msgstr "Seul le propriétaire du coffre-fort peut faire cela."
+
+#: views/context.py
+msgid "The signature does not verify."
+msgstr "La signature n’est pas valide."
+
+#: views/context.py
+msgid "This changed since it was read. Read it again."
+msgstr "Cet élément a changé depuis sa lecture. Relisez-le."
+
+#: views/context.py
+msgid "A row with this uuid already exists."
+msgstr "Une ligne porte déjà cet uuid."
+
+#: views/context.py
+msgid "A folder cannot sit inside itself."
+msgstr "Un dossier ne peut pas se contenir lui-même."
+
+#: views/context.py
+msgid "The entry could not be validated."
+msgstr "L’entrée n’a pas pu être validée."
+
+#: views/context.py
+msgid "This entry is not in the trash."
+msgstr "Cette entrée n’est pas dans la corbeille."
+
+#: views/context.py
+msgid "This entry is in the trash."
+msgstr "Cette entrée est dans la corbeille."
+
+#: views/context.py
+msgid "An entry signature does not verify."
+msgstr "La signature d’une entrée n’est pas valide."
+
+#: views/context.py
+msgid "Name every subfolder of the folders to delete."
+msgstr "Citez chaque sous-dossier des dossiers à supprimer."
+
+#: views/context.py
+msgid "An entry changed while the deletion was running."
+msgstr "Une entrée a changé pendant la suppression."
+
+#: views/entries.py
+msgid "An entry left the trash while it was being emptied."
+msgstr "Une entrée a quitté la corbeille pendant qu’elle se vidait."
+
+#: views/folders.py
+msgid "The folder still holds entries."
+msgstr "Le dossier contient encore des entrées."
+
+#: views/folders.py
+msgid "The entries sent are not those of these folders."
+msgstr "Les entrées envoyées ne sont pas celles de ces dossiers."
+
+#: views/migration.py
+msgid "A row changed since it was read."
+msgstr "Une ligne a changé depuis sa lecture."
+
+#: views/migration.py
+msgid "An item names a row that is not in this vault."
+msgstr "Un élément désigne une ligne absente de ce coffre-fort."
+
+#: views/tags.py
+msgid "Entries still carry this tag."
+msgstr "Des entrées portent encore cette étiquette."
+
+#: views/tags.py
+msgid "The entries sent are not those that carry these tags."
+msgstr "Les entrées envoyées ne sont pas celles qui portent ces étiquettes."
+

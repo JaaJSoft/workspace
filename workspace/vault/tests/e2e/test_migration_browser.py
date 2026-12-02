@@ -136,7 +136,7 @@ class FormatMigrationBrowserTests(ReferenceRowsMixin, VaultBrowserCase):
             "request",
             lambda request: (
                 listings.append(request.url)
-                if "/api/v1/vault/migration" in request.url
+                if "/api/v1/vault/migrations" in request.url
                 or request.url.endswith("/migrate")
                 else None
             ),
@@ -197,8 +197,8 @@ class FormatMigrationBrowserTests(ReferenceRowsMixin, VaultBrowserCase):
         format it is under, opens and verifies. The migration listing is
         answered empty so that this unlock reads the vault as the cut left it."""
         self.page.route(
-            "**/api/v1/vault/migration",
-            lambda route: route.fulfill(json={"vaults": []}),
+            "**/api/v1/vault/migrations",
+            lambda route: route.fulfill(json=[]),
         )
         self._reload_and_unlock()
         self.page.wait_for_selector("tbody tr", timeout=30000)
@@ -208,7 +208,7 @@ class FormatMigrationBrowserTests(ReferenceRowsMixin, VaultBrowserCase):
               const vault = (await A.listVaults()).find((row) => row.uuid === vaultUuid);
               const rows = [
                 ...(await A.listEntries(vaultUuid)),
-                ...(await A.listEntries(vaultUuid, { trashed: true })),
+                ...(await A.listTrash(vaultUuid)),
               ];
               const opened = await window.vaultReader.readVault(S, vault);
               const read = await window.vaultReader.readEntries(S, opened, rows);
@@ -221,7 +221,7 @@ class FormatMigrationBrowserTests(ReferenceRowsMixin, VaultBrowserCase):
             }""",
             self.vault_uuid,
         )
-        self.page.unroute("**/api/v1/vault/migration")
+        self.page.unroute("**/api/v1/vault/migrations")
         self.assertEqual(read["listed"], MORE_THAN_A_BATCH)
         self.assertEqual(read["names"], sorted(names))
         self.assertEqual((read["tampered"], read["unsupported"]), (0, 0))
@@ -407,11 +407,14 @@ class UnverifiedCarrierBrowserTests(VaultBrowserCase):
         VaultEntry.objects.filter(pk=entry.pk).update(metadata_sig=forged)
         tag = VaultTag.objects.get()
         deletions = []
+        # Both ways a tag can be deleted: the signed batch, and the plain
+        # DELETE of one no entry carries.
+        tag_routes = ("/tags/batch", f"/tags/{tag.uuid}")
         self.page.on(
             "request",
             lambda request: (
-                deletions.append(request.url)
-                if request.url.endswith("/delete")
+                deletions.append(f"{request.method} {request.url}")
+                if request.method != "GET" and request.url.endswith(tag_routes)
                 else None
             ),
         )

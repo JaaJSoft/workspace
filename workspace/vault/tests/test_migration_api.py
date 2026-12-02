@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from workspace.vault import serializers
 from workspace.vault.models import (
+    AccountIdentity,
     EntryField,
     EntryType,
     Vault,
@@ -35,7 +36,7 @@ from workspace.vault.tests.factories import (
 )
 
 CURRENT_HPKE = {**HPKE_SUITE, "format": 2}
-LIST_URL = "/api/v1/vault/migration"
+LIST_URL = "/api/v1/vault/migrations"
 
 
 class MigrationListTests(TestCase):
@@ -48,7 +49,7 @@ class MigrationListTests(TestCase):
     def test_a_clean_account_answers_an_empty_list(self):
         response = self.client.get(LIST_URL)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"vaults": []})
+        self.assertEqual(response.json(), [])
 
     def test_lists_a_trashed_stale_entry(self):
         entry = VaultEntry.objects.create(
@@ -58,12 +59,80 @@ class MigrationListTests(TestCase):
             metadata_sig="AQ",
         )
         VaultEntry.objects.filter(pk=entry.pk).update(deleted_at=timezone.now())
-        [listed] = self.client.get(LIST_URL).json()["vaults"]
+        [listed] = self.client.get(LIST_URL).json()
         self.assertEqual(listed["entries"], [str(entry.uuid)])
 
-    def test_no_identity_is_404(self):
-        self.identity.delete()
-        self.assertEqual(self.client.get(LIST_URL).status_code, 404)
+    def test_a_vault_is_one_row_naming_what_it_still_holds(self):
+        Vault.objects.filter(pk=self.vault.pk).update(encrypted_name=sealed("v", 1))
+        VaultKeyWrap.objects.filter(vault=self.vault).update(hpke_suite=HPKE_SUITE)
+        folder = VaultFolder.objects.create(
+            vault=self.vault, encrypted_name=sealed("f", 1), metadata_sig="AQ"
+        )
+        VaultFolder.objects.create(
+            vault=self.vault, encrypted_name=sealed("f"), metadata_sig="AQ"
+        )
+        tag = VaultTag.objects.create(
+            vault=self.vault, encrypted_name=sealed("t", 1), metadata_sig="AQ"
+        )
+        entry = VaultEntry.objects.create(
+            vault=self.vault,
+            type=EntryType.LOGIN,
+            encrypted_name=sealed("n", 1),
+            metadata_sig="AQ",
+        )
+        response = self.client.get(LIST_URL)
+        self.assertEqual(
+            response.json(),
+            [
+                {
+                    "vault": str(self.vault.uuid),
+                    "has_stale_metadata": True,
+                    "has_stale_wrap": True,
+                    "folders": [str(folder.uuid)],
+                    "tags": [str(tag.uuid)],
+                    "entries": [str(entry.uuid)],
+                }
+            ],
+        )
+
+    def test_a_vault_with_one_stale_row_says_false_for_the_rest(self):
+        tag = VaultTag.objects.create(
+            vault=self.vault, encrypted_name=sealed("t", 1), metadata_sig="AQ"
+        )
+        [listed] = self.client.get(LIST_URL).json()
+        self.assertEqual(
+            listed,
+            {
+                "vault": str(self.vault.uuid),
+                "has_stale_metadata": False,
+                "has_stale_wrap": False,
+                "folders": [],
+                "tags": [str(tag.uuid)],
+                "entries": [],
+            },
+        )
+
+    def test_the_list_is_not_paged(self):
+        for _ in range(55):
+            vault = make_vault(self.user, encrypted_name=sealed("v", 1))
+            make_key_wrap(vault, self.user, hpke_suite=CURRENT_HPKE)
+        response = self.client.get(f"{LIST_URL}?limit=2")
+        self.assertEqual(len(response.json()), 55)
+        self.assertNotIn("X-Has-More", response)
+
+    def test_a_vault_out_of_reach_is_never_listed(self):
+        stranger, _, _ = make_account("stranger")
+        make_vault(stranger, encrypted_name=sealed("v", 1))
+        self.assertEqual(self.client.get(LIST_URL).json(), [])
+
+    def test_a_caller_with_no_account_reads_an_empty_list(self):
+        """Only the read of the account answers 404 for "no account"."""
+        nobody, _, identity = make_account("nobody")
+        identity.delete()
+        self.client.force_login(nobody)
+        response = self.client.get(LIST_URL)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [])
 
     def test_anonymous_is_refused(self):
         self.client.logout()
@@ -151,6 +220,15 @@ class MigrateBatchTests(TestCase):
 
     # --- acceptance ---------------------------------------------------------
 
+    def test_a_batch_holds_what_its_vault_contains(self):
+        """It writes rows in the order it names them, the vault's own among
+        them, where every other write takes the vault first."""
+        items = [self._entry_item(self._entry()), self._metadata_item()]
+        with mock.patch.object(migration, "lock_contents") as lock:
+            self.assertEqual(self._post(items).status_code, 204)
+        held = [set(call.args[0]) for call in lock.call_args_list]
+        self.assertEqual(held, [{self.vault.pk}])
+
     def test_metadata_and_wrap_migrate(self):
         before = Vault.objects.get(pk=self.vault.pk).updated_at
         response = self._post(
@@ -165,6 +243,8 @@ class MigrateBatchTests(TestCase):
             ]
         )
         self.assertEqual(response.status_code, 204, response.content)
+        self.assertEqual(response.content, b"")
+        self.assertIn("no-store", response["Cache-Control"])
         vault = Vault.objects.get(pk=self.vault.pk)
         self.assertEqual(vault.updated_at, before)
         self.assertEqual(
@@ -261,13 +341,18 @@ class MigrateBatchTests(TestCase):
 
     # --- refusals -----------------------------------------------------------
 
-    def test_a_stale_precondition_is_409_naming_the_item(self):
+    def test_a_stale_precondition_is_409_and_writes_nothing(self):
         entry = self._entry()
-        item = self._entry_item(entry)
+        fresh = self._entry()
+        items = [self._entry_item(fresh), self._entry_item(entry)]
         VaultEntry.objects.filter(pk=entry.pk).update(metadata_sig="Ag")
-        response = self._post([item])
+        response = self._post(items)
         self.assertEqual(response.status_code, 409)
-        self.assertEqual(response.json()["uuid"], str(entry.uuid))
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertEqual(
+            VaultEntry.objects.get(pk=fresh.pk).encrypted_name, fresh.encrypted_name
+        )
+        self.assertEqual(VaultEntry.objects.get(pk=entry.pk).metadata_sig, "Ag")
 
     def test_preconditions_are_checked_before_signatures(self):
         unsigned = self._entry()
@@ -278,7 +363,7 @@ class MigrateBatchTests(TestCase):
         VaultEntry.objects.filter(pk=stale.pk).update(metadata_sig="Ag")
         response = self._post([bad_item, stale_item])
         self.assertEqual(response.status_code, 409)
-        self.assertEqual(response.json()["uuid"], str(stale.uuid))
+        self.assertEqual(list(response.json()), ["detail"])
 
     def test_all_or_nothing(self):
         good = self._entry()
@@ -287,6 +372,7 @@ class MigrateBatchTests(TestCase):
         bad_item["metadata_sig"] = sign(self.signer, {"v": 1, "type": "x"})
         response = self._post([self._entry_item(good), bad_item])
         self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["detail"])
         self.assertEqual(
             VaultEntry.objects.get(pk=good.pk).encrypted_name, good.encrypted_name
         )
@@ -304,11 +390,12 @@ class MigrateBatchTests(TestCase):
         with mock.patch.object(migration, "_check", check_then_move_second):
             response = self._post(items)
         self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
         self.assertEqual(
             VaultEntry.objects.get(pk=first.pk).encrypted_name, first.encrypted_name
         )
 
-    def test_a_row_of_another_vault_is_404_like_a_missing_one(self):
+    def test_a_row_of_another_vault_is_refused_like_a_missing_one(self):
         other_user, _, _ = make_account("stranger")
         other_vault = make_vault(other_user)
         foreign = VaultEntry.objects.create(
@@ -319,11 +406,105 @@ class MigrateBatchTests(TestCase):
         )
         item = {**self._entry_item(self._entry()), "uuid": str(foreign.uuid)}
         missing = {**item, "uuid": "00000000-0000-7000-8000-000000000000"}
-        self.assertEqual(self._post([item]).status_code, 404)
-        self.assertEqual(self._post([missing]).status_code, 404)
-        self.assertEqual(self._post([item]).content, self._post([missing]).content)
+        hidden, absent = self._post([item]), self._post([missing])
+        self.assertEqual(hidden.status_code, 400)
+        self.assertEqual(list(hidden.json()), ["items"])
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
+        self.assertEqual(
+            VaultEntry.objects.get(pk=foreign.pk).encrypted_name, foreign.encrypted_name
+        )
+        self.assertEqual(VaultEntry.objects.get(pk=foreign.pk).metadata_sig, "AQ")
 
-    def test_an_entry_of_another_vault_of_the_caller_is_404_like_a_missing_one(self):
+    def test_a_row_out_of_reach_refuses_the_rows_in_reach_with_it(self):
+        other_user, _, _ = make_account("stranger")
+        foreign = VaultEntry.objects.create(
+            vault=make_vault(other_user),
+            type=EntryType.LOGIN,
+            encrypted_name=sealed("x", 1),
+            metadata_sig="AQ",
+        )
+        mine = self._entry()
+        hidden = {**self._entry_item(self._entry()), "uuid": str(foreign.uuid)}
+        response = self._post([self._entry_item(mine), hidden])
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["items"])
+        self.assertEqual(
+            VaultEntry.objects.get(pk=mine.pk).encrypted_name, mine.encrypted_name
+        )
+
+    def test_a_folder_or_a_tag_of_another_vault_is_refused_like_a_missing_one(self):
+        other_user, _, _ = make_account("stranger")
+        other_vault = make_vault(other_user)
+        for kind, model in (("folder", VaultFolder), ("tag", VaultTag)):
+            with self.subTest(kind=kind):
+                foreign = model.objects.create(
+                    vault=other_vault, encrypted_name=sealed("x", 1), metadata_sig="AQ"
+                )
+                item = {
+                    "kind": kind,
+                    "uuid": str(foreign.uuid),
+                    "encrypted_name": sealed("x2"),
+                    "metadata_sig": "AQ",
+                    "expected_sig": "AQ",
+                }
+                missing = {**item, "uuid": "00000000-0000-7000-8000-000000000000"}
+                hidden, absent = self._post([item]), self._post([missing])
+                self.assertEqual(hidden.status_code, 400)
+                self.assertEqual(
+                    (hidden.status_code, hidden.content),
+                    (absent.status_code, absent.content),
+                )
+                self.assertEqual(
+                    model.objects.get(pk=foreign.pk).encrypted_name, sealed("x", 1)
+                )
+
+    def test_a_vault_out_of_reach_answers_like_one_that_does_not_exist(self):
+        other_user, _, _ = make_account("stranger")
+        other_vault = make_vault(other_user, encrypted_name=sealed("v", 1))
+        entry = VaultEntry.objects.create(
+            vault=other_vault,
+            type=EntryType.LOGIN,
+            encrypted_name=sealed("x", 1),
+            metadata_sig="AQ",
+        )
+        items = {
+            "items": [{**self._entry_item(self._entry()), "uuid": str(entry.uuid)}]
+        }
+        hidden = self.client.post(
+            f"/api/v1/vault/vaults/{other_vault.uuid}/migrate",
+            items,
+            "application/json",
+        )
+        absent = self.client.post(
+            "/api/v1/vault/vaults/00000000-0000-7000-8000-000000000000/migrate",
+            items,
+            "application/json",
+        )
+        self.assertEqual(hidden.status_code, 404)
+        self.assertEqual(list(hidden.json()), ["detail"])
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
+        self.assertEqual(VaultEntry.objects.get(pk=entry.pk).metadata_sig, "AQ")
+
+    def test_an_account_without_an_active_identity_cannot_migrate(self):
+        entry = self._entry()
+        item = self._entry_item(entry)
+        AccountIdentity.objects.filter(pk=self.identity.pk).update(
+            state=AccountIdentity.State.PENDING
+        )
+        response = self._post([item])
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
+        self.assertEqual(
+            VaultEntry.objects.get(pk=entry.pk).encrypted_name, entry.encrypted_name
+        )
+
+    def test_an_entry_of_another_vault_of_the_caller_is_refused_like_a_missing_one(
+        self,
+    ):
         second = make_vault(self.user)
         make_key_wrap(second, self.user)
         foreign = VaultEntry.objects.create(
@@ -334,8 +515,11 @@ class MigrateBatchTests(TestCase):
         )
         item = {**self._entry_item(self._entry()), "uuid": str(foreign.uuid)}
         missing = {**item, "uuid": "00000000-0000-7000-8000-000000000000"}
-        self.assertEqual(self._post([item]).status_code, 404)
-        self.assertEqual(self._post([item]).content, self._post([missing]).content)
+        hidden, absent = self._post([item]), self._post([missing])
+        self.assertEqual(hidden.status_code, 400)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
         self.assertEqual(
             VaultEntry.objects.get(pk=foreign.pk).encrypted_name, foreign.encrypted_name
         )
@@ -404,9 +588,27 @@ class MigrateBatchTests(TestCase):
         make_key_wrap(self.vault, member)
         self.client.force_login(member)
         self.signer, self.identity = member_signer, member_identity
-        self.assertEqual(self._post([self._metadata_item()]).status_code, 404)
+        before = Vault.objects.filter(pk=self.vault.pk).values().get()
+        response = self._post([self._metadata_item()])
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["items"])
+        self.assertEqual(Vault.objects.filter(pk=self.vault.pk).values().get(), before)
 
-    def test_wrap_of_another_recipient_is_404(self):
+    def test_a_member_is_refused_the_metadata_like_a_row_that_does_not_exist(self):
+        member, member_signer, member_identity = make_account("member")
+        make_key_wrap(self.vault, member)
+        self.client.force_login(member)
+        self.signer, self.identity = member_signer, member_identity
+        missing = {
+            **self._entry_item(self._entry()),
+            "uuid": "00000000-0000-7000-8000-000000000000",
+        }
+        hidden, absent = self._post([self._metadata_item()]), self._post([missing])
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
+
+    def test_wrap_of_another_recipient_is_refused(self):
         member, _, _ = make_account("member")
         theirs = make_key_wrap(self.vault, member)
         item = {
@@ -416,7 +618,12 @@ class MigrateBatchTests(TestCase):
             "wrapped_key_expected": theirs.wrapped_key,
         }
         self.wrap.delete()
-        self.assertEqual(self._post([item]).status_code, 404)
+        response = self._post([item])
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["items"])
+        self.assertEqual(
+            VaultKeyWrap.objects.get(pk=theirs.pk).wrapped_key, theirs.wrapped_key
+        )
 
     def test_a_plaintext_column_in_the_body_is_400(self):
         item = {**self._entry_item(self._entry()), "is_favorite": True}
@@ -544,14 +751,37 @@ class MigrateBatchTests(TestCase):
         self.assertEqual(self._post([self._entry_item(entry)]).status_code, 400)
 
     def test_caps(self):
-        entry = self._entry()
-        self.assertEqual(self._post([self._entry_item(entry)] * 201).status_code, 400)
-        self.assertEqual(self._post([]).status_code, 400)
+        # One item per entry: the same item repeated is refused as a
+        # duplicate, whatever the cap.
+        one_too_many = [
+            self._entry_item(self._entry()) for _ in range(serializers.MAX_ITEMS + 1)
+        ]
+        at_the_cap = self._post(one_too_many[:-1])
+        self.assertEqual(at_the_cap.status_code, 204, at_the_cap.content)
+        for items in (one_too_many, []):
+            with self.subTest(items=len(items)):
+                response = self._post(items)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(list(response.json()), ["items"])
 
     def test_a_duplicate_item_is_400(self):
         entry = self._entry()
         item = self._entry_item(entry)
-        self.assertEqual(self._post([item, item]).status_code, 400)
+        response = self._post([item, item])
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["items"])
+        self.assertEqual(
+            VaultEntry.objects.get(pk=entry.pk).encrypted_name, entry.encrypted_name
+        )
+
+    def test_anonymous_is_refused(self):
+        entry = self._entry()
+        item = self._entry_item(entry)
+        self.client.logout()
+        self.assertIn(self._post([item]).status_code, (302, 401, 403))
+        self.assertEqual(
+            VaultEntry.objects.get(pk=entry.pk).encrypted_name, entry.encrypted_name
+        )
 
 
 class ClientBatchCapsTests(TestCase):

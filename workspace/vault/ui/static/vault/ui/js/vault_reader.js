@@ -25,20 +25,12 @@ window.vaultReader = (function () {
   // a listing decrypts.
   const LISTED_FIELDS = ['username'];
 
-  function fieldMap(row) {
-    const fields = {};
-    (row.entry_fields || []).forEach(function (field) {
-      fields[field.field_id] = field.encrypted_value;
-    });
-    return fields;
-  }
-
   // The name and the notes live in columns of their own rather than among the
   // entry's fields, and open under the same entry key and slot naming.
   function fieldCiphertext(row, fieldId) {
     if (fieldId === NAME_FIELD) return row.encrypted_name;
     if (fieldId === NOTES_FIELD) return row.encrypted_notes;
-    return fieldMap(row)[fieldId];
+    return (row.fields || {})[fieldId];
   }
 
   async function openText(V, key, ciphertext, associatedData) {
@@ -48,7 +40,7 @@ window.vaultReader = (function () {
 
   async function readEntry(session, vault, row) {
     const V = window.vaultCrypto;
-    const fields = fieldMap(row);
+    const fields = row.fields || {};
     const payload = V.entryMetadataPayload({
       entry_uuid: row.uuid,
       vault_uuid: row.vault,
@@ -111,6 +103,8 @@ window.vaultReader = (function () {
       position: row.position,
       // Kept so a rename can ask whether this signature may be re-signed.
       metadata_sig: row.metadata_sig,
+      // Kept so a rename can tell a folder edited since its dialog opened.
+      updated_at: row.updated_at,
       name: await openText(V, key, row.encrypted_name, V.AD.folderFieldAd(row.uuid, NAME_FIELD)),
     };
   }
@@ -247,7 +241,7 @@ window.vaultReader = (function () {
         api.listFolders(vault.uuid),
         api.listTags(vault.uuid),
         api.listEntries(vault.uuid),
-        api.listEntries(vault.uuid, { trashed: true }),
+        api.listTrash(vault.uuid),
       ]);
       const rows = liveRows.concat(trashedRows);
       return {

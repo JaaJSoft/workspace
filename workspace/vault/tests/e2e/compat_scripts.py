@@ -146,19 +146,16 @@ async () => {
     // the default one alone would lose every trashed row without saying so.
     const rows = [
       ...(await A.listEntries(vault.uuid)),
-      ...(await A.listEntries(vault.uuid, { trashed: true })),
+      ...(await A.listTrash(vault.uuid)),
     ].sort(byUuid);
 
     const entries = [];
     for (const row of rows) {
       const entryKey = await S.openEntryKey(vault, row.uuid);
       const fields = {};
-      const fieldRows = row.entry_fields
-        .slice()
-        .sort((a, b) => byText(a.field_id, b.field_id));
-      for (const field of fieldRows) {
-        fields[field.field_id] = await openText(
-          entryKey, field.encrypted_value, V.AD.entryFieldAd(row.uuid, field.field_id)
+      for (const fieldId of Object.keys(row.fields).sort(byText)) {
+        fields[fieldId] = await openText(
+          entryKey, row.fields[fieldId], V.AD.entryFieldAd(row.uuid, fieldId)
         );
       }
       entries.push({

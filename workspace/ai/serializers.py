@@ -3,7 +3,12 @@ from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from workspace.common.serializers import ApiModelSerializer, InstantField, SummaryField
+from workspace.common.serializers import (
+    ApiModelSerializer,
+    InstantField,
+    SummaryField,
+    unreachable,
+)
 from workspace.users.serializers import UserSummarySerializer
 
 from .models import AITask, UserMemory
@@ -84,10 +89,7 @@ def _own_row(queryset, pk):
     One out of reach is refused with the words an unknown one gets."""
     row = queryset.filter(pk=pk).first()
     if row is None:
-        unknown = serializers.PrimaryKeyRelatedField.default_error_messages[
-            "does_not_exist"
-        ]
-        raise serializers.ValidationError(unknown.format(pk_value=pk))
+        raise unreachable()
     return row
 
 

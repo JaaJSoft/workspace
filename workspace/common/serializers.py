@@ -60,6 +60,14 @@ UNREACHABLE = gettext_lazy("This item does not exist or is out of your reach.")
 UNREACHABLE_ROW = gettext_lazy("Item %(uuid)s does not exist or is out of your reach.")
 
 
+def unreachable(field=None):
+    """The refusal of an identifier the caller cannot resolve, said under the
+    *field* of the body that named it, or of the value being validated."""
+    return serializers.ValidationError(
+        UNREACHABLE if field is None else {field: [UNREACHABLE]}
+    )
+
+
 def bind_relation_messages():
     """Give every primary key relation of the API the readable refusal, in
     place of DRF's ``Invalid pk "<value>" - object does not exist.``.

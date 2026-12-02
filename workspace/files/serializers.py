@@ -26,6 +26,7 @@ from workspace.common.serializers import (
     SummaryField,
     UuidListSerializer,
     ValuesField,
+    unreachable,
 )
 from workspace.common.services.mentions import render_comment_body
 from workspace.files.queries import (
@@ -818,12 +819,7 @@ class FileSerializer(ApiModelSerializer):
         ):
             # Same answer as a UUID that matches no row: the refusal must not
             # reveal that someone else's folder exists.
-            message = (
-                self.fields["parent"]
-                .error_messages["does_not_exist"]
-                .format(pk_value=self.initial_data.get("parent"))
-            )
-            raise serializers.ValidationError({"parent": [message]})
+            raise unreachable("parent")
         if instance is None:
             try:
                 tree.node_group(parent, attrs.get("group"))
@@ -914,12 +910,7 @@ class FileSerializer(ApiModelSerializer):
         except TargetUnreachable as error:
             # The answer a UUID matching no row gets: refusing differently
             # would confirm that a node the caller cannot open exists.
-            message = (
-                self.fields["shortcut_target"]
-                .error_messages["does_not_exist"]
-                .format(pk_value=self.initial_data.get("shortcut_target"))
-            )
-            raise serializers.ValidationError({"shortcut_target": [message]}) from error
+            raise unreachable("shortcut_target") from error
 
     def create(self, validated_data):
         owner = self.context["request"].user

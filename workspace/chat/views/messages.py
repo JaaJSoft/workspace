@@ -14,6 +14,7 @@ from rest_framework.views import APIView
 
 from workspace.common.exceptions import Conflict
 from workspace.common.mixins import CacheControlMixin
+from workspace.common.serializers import unreachable
 from workspace.common.views import LinkView
 from workspace.core.events import emit
 
@@ -31,7 +32,6 @@ from ..serializers import (
     MessageEditSerializer,
     MessageSerializer,
     ReaderSerializer,
-    unknown,
     with_message_relations,
 )
 from ..services import bot_replies, pins
@@ -111,7 +111,7 @@ class MessageListView(CacheControlMixin, ConversationMixin, ListCreateAPIView):
                 deleted_at__isnull=True,
             ).first()
             if reply_to is None:
-                raise unknown(data["reply_to"], "reply_to")
+                raise unreachable("reply_to")
         try:
             message = send_message(
                 Conversation.objects.get(pk=self.conversation_uuid),

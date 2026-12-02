@@ -18,6 +18,7 @@ from rest_framework.views import APIView
 
 from workspace.common.exceptions import Conflict
 from workspace.common.mixins import CacheControlMixin
+from workspace.common.serializers import unreachable
 from workspace.common.task_priority import INTERACTIVE_PRIORITY
 from workspace.common.views import LinkView, ReorderView
 from workspace.core.events import emit
@@ -35,7 +36,6 @@ from ..serializers import (
     ConversationUpdateSerializer,
     MemberAddSerializer,
     MemberUpdateSerializer,
-    unknown,
 )
 from ..services import bot_replies, pins
 from ..services.conversation_rows import (
@@ -89,7 +89,7 @@ def _people(request, ids, field):
     refused = bots_out_of_reach(request.user, users.values())
     for user_id in ids:
         if user_id not in users or user_id in refused:
-            raise unknown(user_id, field)
+            raise unreachable(field)
     return [users[user_id] for user_id in dict.fromkeys(ids)]
 
 
@@ -147,7 +147,7 @@ class ConversationListView(CacheControlMixin, ListCreateAPIView):
         }
         for group_id in ids:
             if group_id not in groups:
-                raise unknown(group_id, "groups")
+                raise unreachable("groups")
         # In the order asked: a blank title falls back on the first group's name.
         ordered = [groups[group_id] for group_id in dict.fromkeys(ids)]
         return create_group_conversation(self.request.user, ordered, title)
@@ -277,7 +277,7 @@ class MemberListView(ConversationMixin, ListCreateAPIView):
         body.is_valid(raise_exception=True)
         user = body.validated_data["user"]
         if not can_add_users(request.user, [user]):
-            raise unknown(user.pk, "user")
+            raise unreachable("user")
         if not can_join_group([user]):
             raise ValidationError({"user": [BOTS_ONLY_IN_DIRECT_CONVERSATIONS]})
         member, added = add_member(conversation, user)

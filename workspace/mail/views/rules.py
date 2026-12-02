@@ -14,6 +14,7 @@ from rest_framework.generics import (
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from workspace.common.serializers import unreachable
 from workspace.common.views import ReorderView
 
 from ..filters import RuleFilter
@@ -30,7 +31,7 @@ from ..serializers import (
 from ..services.rules.conditions import evaluate_node
 from ..services.rules.engine import apply_rule_to_folder
 from ..services.rules.schema import SchemaError, parse_conditions
-from .context import unknown, write_columns
+from .context import write_columns
 
 logger = logging.getLogger(__name__)
 
@@ -138,11 +139,11 @@ class MailRuleTestView(GenericAPIView):
 
         message = reachable_message(request.user, data["message"])
         if message is None:
-            raise unknown(data["message"], "message")
+            raise unreachable("message")
         if "rule" in data:
             rule = user_rules(request.user).filter(pk=data["rule"]).first()
             if rule is None:
-                raise unknown(data["rule"], "rule")
+                raise unreachable("rule")
             conditions = rule.conditions
         else:
             conditions = data["conditions"]
@@ -182,7 +183,7 @@ class MailRuleApplyView(GenericAPIView):
         folder = body.validated_data["folder"]
         # A folder of another account answers like one that is not there.
         if folder.account_id != rule.account_id:
-            raise unknown(folder.pk, "folder")
+            raise unreachable("folder")
         result = apply_rule_to_folder(
             rule, folder, dry_run=body.validated_data["is_dry_run"]
         )

@@ -18,6 +18,7 @@ from rest_framework.response import Response
 from workspace.common.views import BatchView
 from workspace.files.models import File
 from workspace.files.queries import get_permission, get_permissions_bulk
+from workspace.files.services.scanning.policy import exclude_blocked
 from workspace.files.services.tags import viewer_file_tags
 from workspace.users.services.settings import get_user_timezone
 
@@ -48,8 +49,9 @@ def _rows(user, media):
 
 def answered_media(user, pks):
     """The media *pks* ready for ``MediaSerializer``, for a caller that has
-    checked *user* can open each of them."""
-    media = File.objects.filter(pk__in=pks, media_item__isnull=False)
+    checked *user* can open each of them. A quarantined one is left out, as
+    every read of the library leaves it out."""
+    media = exclude_blocked(File.objects.filter(pk__in=pks, media_item__isnull=False))
     return _rows(user, with_hidden_flag(user, media))
 
 
@@ -169,7 +171,7 @@ class MediaBatchView(BatchView):
             case "restore":
                 capture_details.restore_from_file(file_ids, location=True)
         found = answered_media(user, file_ids).in_bulk()
-        return [found[pk] for pk in file_ids]
+        return [found[pk] for pk in file_ids if pk in found]
 
 
 @extend_schema(tags=["Photos - Library"])

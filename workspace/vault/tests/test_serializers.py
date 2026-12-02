@@ -319,6 +319,36 @@ class CiphertextHeaderTests(SimpleTestCase):
             **overrides,
         }
 
+    def _entry_update(self, **overrides):
+        return {
+            "type": "login",
+            "folder": None,
+            "tags": [],
+            "is_favorite": False,
+            "encrypted_name": CIPHERTEXT,
+            "encrypted_notes": "",
+            "fields": {"password": CIPHERTEXT},
+            **SIGNATURES,
+            **overrides,
+        }
+
+    def _folder_update(self, **overrides):
+        return {
+            "encrypted_name": CIPHERTEXT,
+            "parent": None,
+            "position": 0,
+            **SIGNATURES,
+            **overrides,
+        }
+
+    def _tag_update(self, **overrides):
+        return {
+            "encrypted_name": CIPHERTEXT,
+            "color": "neutral",
+            **SIGNATURES,
+            **overrides,
+        }
+
     def _folder(self, **overrides):
         return {
             "uuid": str(uuid.uuid4()),
@@ -347,8 +377,12 @@ class CiphertextHeaderTests(SimpleTestCase):
             (VaultUpdateSerializer, self._vault_update, "encrypted_description"),
             (VaultEntryCreateSerializer, self._entry, "encrypted_name"),
             (VaultEntryCreateSerializer, self._entry, "encrypted_notes"),
+            (VaultEntryUpdateSerializer, self._entry_update, "encrypted_name"),
+            (VaultEntryUpdateSerializer, self._entry_update, "encrypted_notes"),
             (VaultFolderCreateSerializer, self._folder, "encrypted_name"),
+            (VaultFolderUpdateSerializer, self._folder_update, "encrypted_name"),
             (VaultTagCreateSerializer, self._tag, "encrypted_name"),
+            (VaultTagUpdateSerializer, self._tag_update, "encrypted_name"),
         )
 
     def test_the_well_formed_payloads_pass(self):
@@ -367,11 +401,16 @@ class CiphertextHeaderTests(SimpleTestCase):
                 self.assertIn(field, serializer.errors)
 
     def test_an_entry_field_value_with_an_unknown_format_is_refused(self):
-        serializer = VaultEntryCreateSerializer(
-            data=self._entry(fields={"password": self.UNKNOWN_FORMAT})
-        )
-        self.assertFalse(serializer.is_valid())
-        self.assertIn("fields", serializer.errors)
+        for serializer_class, build in (
+            (VaultEntryCreateSerializer, self._entry),
+            (VaultEntryUpdateSerializer, self._entry_update),
+        ):
+            with self.subTest(serializer=serializer_class.__name__):
+                serializer = serializer_class(
+                    data=build(fields={"password": self.UNKNOWN_FORMAT})
+                )
+                self.assertFalse(serializer.is_valid())
+                self.assertIn("fields", serializer.errors)
 
     def test_the_hpke_wrapped_key_is_not_header_checked(self):
         """An HPKE wrap carries no wire header: its first bytes are the

@@ -28,6 +28,9 @@ from workspace.vault.tests.factories import (
 )
 
 V = "/api/v1/vault"
+# One uuid no row holds, the same on every call: a refusal that quotes it
+# then differs from one language to the next by its words alone.
+ABSENT = "0192f3a4-0000-7000-8000-00000000dead"
 
 
 class RefusalCase(TestCase):
@@ -137,7 +140,7 @@ class RefusalCase(TestCase):
                 "a row a body names and the caller cannot reach",
                 client.post(
                     f"{V}/entries/batch",
-                    {"action": "trash", "uuids": [str(uuid.uuid4())]},
+                    {"action": "trash", "uuids": [ABSENT]},
                     JSON,
                 ),
                 400,
@@ -166,6 +169,8 @@ class RefusalBodyTests(RefusalCase):
                 self.assertEqual(response["Content-Type"], "application/json")
                 body = response.json()
                 self.assertEqual(list(body), [key])
+                if key != "detail":
+                    self.assertIsInstance(body[key], list)
                 messages = [body[key]] if key == "detail" else body[key]
                 self.assertTrue(messages)
                 for message in messages:

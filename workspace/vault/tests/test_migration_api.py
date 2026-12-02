@@ -751,8 +751,14 @@ class MigrateBatchTests(TestCase):
         self.assertEqual(self._post([self._entry_item(entry)]).status_code, 400)
 
     def test_caps(self):
-        entry = self._entry()
-        for items in ([self._entry_item(entry)] * 201, []):
+        # One item per entry: the same item repeated is refused as a
+        # duplicate, whatever the cap.
+        one_too_many = [
+            self._entry_item(self._entry()) for _ in range(serializers.MAX_ITEMS + 1)
+        ]
+        at_the_cap = self._post(one_too_many[:-1])
+        self.assertEqual(at_the_cap.status_code, 204, at_the_cap.content)
+        for items in (one_too_many, []):
             with self.subTest(items=len(items)):
                 response = self._post(items)
                 self.assertEqual(response.status_code, 400)

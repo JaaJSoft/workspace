@@ -90,13 +90,15 @@ class AccountStartTests(TestCase):
     def test_a_body_chooses_nothing(self):
         """The salt and the state are the server's: a body naming them is
         not read."""
+        chosen = uuid.uuid4()
         response = self.client.post(
             ACCOUNT_URL,
-            data={"kdf_salt": "CHOSEN", "state": "active", "uuid": str(uuid.uuid4())},
+            data={"kdf_salt": "CHOSEN", "state": "active", "uuid": str(chosen)},
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 201)
         identity = AccountIdentity.objects.get(user=self.user)
+        self.assertNotEqual(identity.uuid, chosen)
         self.assertNotEqual(identity.kdf_salt, "CHOSEN")
         self.assertEqual(identity.state, AccountIdentity.State.PENDING)
 

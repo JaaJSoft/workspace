@@ -539,6 +539,9 @@ class FolderBatchDeleteTests(FolderRemovalCase):
         response = self.client.post(BATCH_URL, body, JSON)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(list(response.json()), ["uuids"])
+        # The list is refused once, for its length: folders that are not
+        # there are refused one message each.
+        self.assertEqual(len(response.json()["uuids"]), 1)
 
     def test_an_unknown_action_is_refused_under_its_name(self):
         for action in ("trash", "", None, ["delete"], {"delete": 1}):
@@ -764,6 +767,22 @@ class FolderRemovalLockTests(FolderRemovalCase):
             response = self._batch([self.empty_folder, self.other_folder], [])
         self.assertEqual(response.status_code, 204)
         self.assertHeld(lock, self.vault, self.other_vault)
+
+    def test_a_batch_reads_the_occupants_once_the_tree_is_held(self):
+        """An entry filed while the batch waited for the tree is one the
+        caller did not re-sign: read before the wait, it would be missed and
+        the folder deleted from under it."""
+        late = []
+
+        def hold(vault_ids):
+            if not late:
+                late.append(self._entry(self.empty_folder, 7))
+
+        with mock.patch.object(removals, "lock_contents", hold):
+            response = self._batch([self.empty_folder], [])
+
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue(VaultFolder.objects.filter(pk=self.empty_folder.pk).exists())
 
     def test_a_refused_deletion_held_the_tree_before_it_read_it(self):
         with self._watched() as lock:

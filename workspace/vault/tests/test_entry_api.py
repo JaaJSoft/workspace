@@ -46,7 +46,7 @@ from workspace.vault.views import entries as entry_views
 LIST_URL = "/api/v1/vault/entries"
 NAME = sealed("AQID")
 # One more than this when the registry gate fetches entry.vault on its own.
-QUERIES_FOR_A_MOVE = 24
+QUERIES_FOR_A_MOVE = 25
 
 ENTRY_KEYS = {
     "uuid",
@@ -346,7 +346,12 @@ class EntryCreateTests(EntryApiCase):
         """Every other opaque value in this module is capped at 4096; a field
         ciphertext is the one that travels inside a JSON object rather than as
         a serializer field, and it must not escape the cap by doing so."""
-        body = self.signed_entry(fields={"password": "A" * 5000})
+        fits, too_long = sealed("x" * 3000), sealed("x" * 3200)
+        self.assertLessEqual(len(fits), 4096)
+        self.assertGreater(len(too_long), 4096)
+        accepted = self.signed_entry(fields={"password": fits})
+        self.assertEqual(self._create(accepted).status_code, 201)
+        body = self.signed_entry(fields={"password": too_long})
         self.assertEqual(self._create(body).status_code, 400)
         self.assertFalse(VaultEntry.objects.filter(uuid=body["uuid"]).exists())
 
@@ -864,6 +869,24 @@ class EntryReplaceTests(EntryApiCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(list(response.json()), ["folder"])
         self.assertEqual(snapshot(entry.uuid), before)
+
+    def test_an_entry_re_signed_while_the_write_waited_for_its_vault_is_409(self):
+        """A folder deleted meanwhile took the entry out of it and re-signed
+        it: the entry changed, which the caller mends by reading it again,
+        where a 400 on the folder would blame a value they never chose."""
+        entry = self._created(folder=self.folder)
+        body = self._body(entry, folder=self.folder, encrypted_name=sealed("BAUG"))
+
+        def hold(vault_ids):
+            VaultEntry.objects.filter(pk=entry.pk).update(
+                folder=None, metadata_sig="UkVTSUdORUQ"
+            )
+            VaultFolder.objects.filter(pk=self.folder.pk).delete()
+
+        with mock.patch.object(entry_service, "lock_contents", hold):
+            response = self._put(entry.uuid, body)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(list(response.json()), ["detail"])
 
     def test_a_folder_or_a_tag_deleted_while_it_is_written_is_409(self):
         """A foreign key checked when the transaction ends: the write is

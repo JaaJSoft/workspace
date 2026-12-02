@@ -851,6 +851,26 @@ class VaultUpdateTests(TestCase):
         held = [set(call.args[0]) for call in lock.call_args_list]
         self.assertEqual(held, [{uuid.UUID(VAULT_UUID)}])
 
+    def test_a_vault_whose_uuid_now_names_someone_elses_is_absent(self):
+        """Deleted and minted again by another account between the lookup and
+        the deletion, the uuid names a vault this request was never allowed
+        to delete."""
+        absent = self.client.delete(reverse("vault-detail", args=[uuid.uuid4()]))
+
+        def reappear_as_someone_elses(vault_ids):
+            Vault.objects.filter(pk=self.vault.pk).update(owner=self.other)
+
+        with mock.patch.object(
+            vault_service, "lock_contents", reappear_as_someone_elses
+        ):
+            response = self.client.delete(self.url)
+
+        self.assertEqual(
+            (response.status_code, response.content),
+            (absent.status_code, absent.content),
+        )
+        self.assertEqual(Vault.objects.get(pk=self.vault.pk).owner, self.other)
+
     def test_deleting_a_vault_takes_its_key_wraps_with_it(self):
         VaultKeyWrap.objects.create(
             vault=self.vault,

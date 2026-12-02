@@ -6,6 +6,7 @@ empty list under their own key, so the other answers stand and the client
 reads every uuid it sent.
 """
 
+import json
 import uuid
 
 from django.db import connection
@@ -119,7 +120,9 @@ class EntryActionsTests(TestCase):
         reading a key off it would be a 500 where the schema says 400."""
         for body in ([str(self.entry.uuid)], 42, "nope"):
             with self.subTest(body=body):
-                response = self.client.post(ENTRIES_URL, body, JSON)
+                # Encoded here: the test client sends a string as it is,
+                # which would be no JSON at all.
+                response = self.client.post(ENTRIES_URL, json.dumps(body), JSON)
                 self.assertEqual(response.status_code, 400)
 
     def test_a_row_of_an_unknown_type_does_not_take_the_list_down(self):
@@ -203,7 +206,11 @@ class EntryActionsTests(TestCase):
 
         def count(uuids):
             with CaptureQueriesContext(connection) as captured:
-                self._post(uuids)
+                response = self._post(uuids)
+            # A request refused before it loads a row costs the same
+            # whatever it names.
+            self.assertEqual(response.status_code, 200)
+            self.assertCountEqual(response.json(), uuids)
             return len(captured.captured_queries)
 
         few = [str(self._entry(self._member_vault(0), "AQ0").uuid)]
@@ -356,7 +363,11 @@ class VaultActionsTests(TestCase):
     def test_the_list_does_not_grow_a_query_per_vault(self):
         def count(uuids):
             with CaptureQueriesContext(connection) as captured:
-                self._post(uuids)
+                response = self._post(uuids)
+            # A request refused before it loads a row costs the same
+            # whatever it names.
+            self.assertEqual(response.status_code, 200)
+            self.assertCountEqual(response.json(), uuids)
             return len(captured.captured_queries)
 
         few = [str(self.vault.uuid)]

@@ -188,6 +188,7 @@ class AccountThrottleTests(TestCase):
             self.assertIn("WKEX", self.client.get(ACCOUNT_URL).content.decode())
             refused = self.client.get(ACCOUNT_URL)
         self.assertEqual(refused.status_code, 429)
+        self.assertEqual(list(refused.json()), ["detail"])
         self.assertNotIn("WKEX", refused.content.decode())
 
 

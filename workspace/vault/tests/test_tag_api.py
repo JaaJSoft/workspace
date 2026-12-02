@@ -28,6 +28,7 @@ from workspace.vault.tests.factories import (
     signed_update,
     tag_signature,
 )
+from workspace.vault.views import tags as tag_views
 
 LIST_URL = "/api/v1/vault/tags"
 BATCH_URL = f"{LIST_URL}/batch"
@@ -612,6 +613,33 @@ class TagDeleteTests(TagRemovalCase):
         self.assertEqual(held, [{self.vault.pk}])
         self.assertTrue(VaultTag.objects.filter(pk=self.loose.pk).exists())
 
+    def test_a_tag_whose_uuid_now_names_one_of_another_vault_is_absent(self):
+        """A uuid is the client's and unique across vaults: deleted here and
+        minted again elsewhere between the lookup and the deletion, it names
+        a tag that is not the caller's to delete."""
+        absent = self._delete(uuid.uuid4())
+        elsewhere = make_vault(make_account("stranger")[0])
+        delete = tag_views.delete_tags
+        named = self.loose.uuid
+
+        def reappear_elsewhere_then_delete(identity, tags, resigned):
+            VaultTag.objects.filter(pk=named).delete()
+            VaultTag.objects.create(
+                uuid=named, vault=elsewhere, encrypted_name=NAME, metadata_sig="AQ"
+            )
+            return delete(identity, tags, resigned)
+
+        with mock.patch.object(
+            tag_views, "delete_tags", reappear_elsewhere_then_delete
+        ):
+            response = self._delete(named)
+
+        self.assertEqual(
+            (response.status_code, response.content),
+            (absent.status_code, absent.content),
+        )
+        self.assertEqual(VaultTag.objects.get(pk=named).vault_id, elsewhere.pk)
+
     def test_a_tag_an_entry_carries_is_refused(self):
         response = self._delete(self.tag.uuid)
         self.assertEqual(response.status_code, 409)
@@ -762,6 +790,9 @@ class TagBatchDeleteTests(TagRemovalCase):
         ]
         response = self._batch([self.tag, second], entries)
         self.assertEqual(response.status_code, 204)
+        self.assertFalse(
+            VaultTag.objects.filter(pk__in=[self.tag.pk, second.pk]).exists()
+        )
         self.assertEqual(list(both.tags.all()), [kept])
         self._verifies(both)
 

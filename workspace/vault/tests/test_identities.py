@@ -49,18 +49,23 @@ class DeleteIdentityTests(TestCase):
         self.assertFalse(Vault.objects.filter(pk=vault.pk).exists())
         self.assertFalse(VaultEntry.objects.filter(vault_id=vault.pk).exists())
 
-    def test_the_vaults_that_go_are_held_before_they_are_deleted(self):
+    def test_every_vault_that_could_go_is_held_before_any_is_deleted(self):
+        """Not only the ones that go when the lock is asked for: a vault the
+        other holder leaves meanwhile joins them, and would go unheld."""
         gone = self._vault(self.user)
-        self._vault(self.user, self.other)
+        shared = self._vault(self.user, self.other)
+        self._vault(self.other, self.user)
         held = []
 
         def hold(vault_ids):
             held.append(set(Vault.objects.filter(pk__in=vault_ids)))
+            shared.key_wraps.filter(recipient=self.other).delete()
 
         with mock.patch.object(identities, "lock_contents", hold):
             delete_identity(self.identity)
 
-        self.assertEqual(held, [{gone}])
+        self.assertEqual(held, [{gone, shared}])
+        self.assertFalse(Vault.objects.filter(pk__in=[gone.pk, shared.pk]).exists())
 
     def test_a_vault_another_member_can_open_stays(self):
         shared = self._vault(self.user, self.other)

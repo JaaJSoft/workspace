@@ -221,11 +221,20 @@ class _ServerReplay:
             for listing in (live_resp, trashed_resp):
                 self.assertEqual(listing.status_code, 200)
                 self.assertEqual(listing["X-Has-More"], "false")
-            served_entries = {row["uuid"]: row for row in live_resp.json()}
-            for row in trashed_resp.json():
-                self.assertNotIn(row["uuid"], served_entries)
-                served_entries[row["uuid"]] = row
-            self.assertEqual(set(served_entries), set(stored_entries))
+            # Each listing against its own half: two halves swapped would
+            # still add up to every entry.
+            for listing, trashed in ((live_resp, False), (trashed_resp, True)):
+                self.assertCountEqual(
+                    [row["uuid"] for row in listing.json()],
+                    [
+                        entry_uuid
+                        for entry_uuid, entry in stored_entries.items()
+                        if (entry.deleted_at is not None) is trashed
+                    ],
+                )
+            served_entries = {
+                row["uuid"]: row for row in [*live_resp.json(), *trashed_resp.json()]
+            }
 
             for entry_uuid, stored_entry in stored_entries.items():
                 served_entry = served_entries[entry_uuid]

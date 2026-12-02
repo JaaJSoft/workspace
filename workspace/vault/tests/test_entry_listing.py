@@ -336,7 +336,9 @@ class EntryListTests(EntryListingCase):
                     for offset in (0, 2, 4)
                     for uuid_ in self.listed(f"?limit=2&offset={offset}{ordering}")
                 ]
-                self.assertCountEqual(paged, self.uuids(*entries))
+                whole = self.listed(f"?limit=6{ordering}")
+                self.assertCountEqual(whole, self.uuids(*entries))
+                self.assertEqual(paged, whole)
 
     # --- paging -----------------------------------------------------------
 
@@ -379,7 +381,7 @@ class EntryListTests(EntryListingCase):
         self.assertRefused("?offset=-1", "offset")
         self.assertEqual(self.client.get(f"{LIST_URL}?limit=1000").status_code, 200)
 
-    def test_the_total_is_counted_only_when_asked(self):
+    def test_the_total_is_announced_only_when_asked(self):
         for _ in range(3):
             self._entry()
         self._entry(trashed=True)

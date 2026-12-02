@@ -6,6 +6,7 @@ the rows were changed returns the right number and leaves the wrong
 database.
 """
 
+import json
 import re
 import uuid
 from datetime import timedelta
@@ -100,7 +101,9 @@ class BatchShapeTests(EntryBatchCase):
         500 where the same body deserves a 400."""
         for body in (["nope"], 42, "delete"):
             with self.subTest(body=body):
-                response = self.client.post(BATCH_URL, body, JSON)
+                # Encoded here: the test client sends a string as it is,
+                # which would be no JSON at all.
+                response = self.client.post(BATCH_URL, json.dumps(body), JSON)
                 self.assertEqual(response.status_code, 400)
 
     def test_a_malformed_an_empty_or_a_missing_uuid_list_is_refused(self):

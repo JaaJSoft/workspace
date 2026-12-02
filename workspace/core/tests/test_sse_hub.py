@@ -1,9 +1,9 @@
-"""The per-process Redis subscription shared by every SSE stream."""
+"""The hub of a process: what wakes its SSE streams, over Redis or on its own."""
 
 import queue
 import threading
 import time
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import orjson
 from django.contrib.auth import get_user_model
@@ -178,6 +178,87 @@ class SubscriptionTests(SimpleTestCase):
         started = time.monotonic()
         self.assertEqual(tab.wait(timeout=0.05), {})
         self.assertGreaterEqual(time.monotonic() - started, 0.04)
+
+
+class PublishTests(SimpleTestCase):
+    """Telling the streams of some users that a provider has news for them."""
+
+    def test_over_redis_every_user_is_told_in_one_round_trip(self):
+        redis = MagicMock()
+        pipeline = redis.pipeline.return_value
+        hub = SSEHub(lambda: redis)
+
+        hub.publish("chat", [7, 8], dirty=False)
+
+        redis.pipeline.assert_called_once_with(transaction=False)
+        self.assertEqual(
+            [
+                (call.args[0], orjson.loads(call.args[1]))
+                for call in pipeline.publish.call_args_list
+            ],
+            [
+                ("sse:user:7", {"provider": "chat", "dirty": False}),
+                ("sse:user:8", {"provider": "chat", "dirty": False}),
+            ],
+        )
+        pipeline.execute.assert_called_once_with()
+
+    def test_a_notification_says_it_is_dirty_unless_told_otherwise(self):
+        redis = MagicMock()
+        SSEHub(lambda: redis).publish("chat", [7])
+
+        ((_channel, payload),) = (
+            call.args for call in redis.pipeline.return_value.publish.call_args_list
+        )
+        self.assertEqual(orjson.loads(payload), {"provider": "chat", "dirty": True})
+
+    def test_over_redis_the_streams_are_woken_by_the_listener_alone(self):
+        """Woken here as well, a stream of this process would look twice."""
+        hub = SSEHub(lambda: MagicMock())
+        with patch.object(threading.Thread, "start"):
+            subscription = hub.subscribe(7)
+
+        hub.publish("chat", [7])
+
+        self.assertEqual(subscription.wait(timeout=0), {})
+
+    def test_without_redis_the_streams_of_the_process_are_woken_directly(self):
+        hub = SSEHub()
+        mine, theirs = hub.subscribe(7), hub.subscribe(8)
+
+        hub.publish("chat", [7], dirty=False)
+
+        self.assertEqual(mine.wait(timeout=0), {"chat": False})
+        self.assertEqual(theirs.wait(timeout=0), {})
+        self.assertEqual(hub.transport, "memory")
+        # Nothing to listen to: no thread is started for it.
+        self.assertIsNone(hub._listener)
+
+    def test_a_publish_redis_refuses_still_wakes_the_streams_of_the_process(self):
+        redis = MagicMock()
+        redis.pipeline.return_value.execute.side_effect = RuntimeError("boom")
+        hub = SSEHub(lambda: redis)
+        with patch.object(threading.Thread, "start"):
+            subscription = hub.subscribe(7)
+
+        with self.assertLogs("workspace.core.sse_hub", level="WARNING"):
+            hub.publish("chat", [7])
+
+        self.assertEqual(subscription.wait(timeout=0), {"chat": True})
+
+    def test_the_failure_log_scrubs_the_user_ids(self):
+        """An id carrying CR/LF must not break the warning into extra lines."""
+        redis = MagicMock()
+        redis.pipeline.side_effect = RuntimeError("boom")
+
+        with self.assertLogs("workspace.core.sse_hub", level="WARNING") as logs:
+            SSEHub(lambda: redis).publish("chat", ["42\r\nForged log line"])
+
+        (record,) = logs.records
+        message = record.getMessage()
+        self.assertNotIn("\r", message)
+        self.assertNotIn("\n", message)
+        self.assertIn("Forged log line", message)
 
 
 class ListenerTests(SimpleTestCase):

@@ -8,12 +8,13 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from workspace.common.url_guard import UnsafeUrl
+from workspace.core.tests.streams import OpenStream
 from workspace.files.models import File
 from workspace.imports.importers.base import Outcome
 from workspace.imports.models import ImportConnection, ImportJob, ImportJobItem
 from workspace.imports.providers.base import RemoteCard
 from workspace.imports.services import jobs as svc
-from workspace.imports.sse_provider import ImportsSSEProvider
+from workspace.imports.sse_provider import SLUG
 from workspace.imports.tasks import purge_old_jobs, recover_stale_jobs, run_import_job
 from workspace.notifications.models import Notification
 from workspace.people.models import Person
@@ -152,12 +153,15 @@ class RunJobTests(JobsTestCase):
     def test_progress_events_reach_the_owner_mailbox(self):
         job = self._pending()
         # The stream is open before the job runs, as a page watching it would be.
-        provider = ImportsSSEProvider(self.user, None)
+        stream = OpenStream(self.user, SLUG)
+        stream.open()
         with self.captureOnCommitCallbacks(execute=True):
             svc.run_job(job.pk)
-        polled = provider.poll("dirty")
-        self.assertEqual(len(polled), 1)  # newest payload supersedes the older ones
-        event, _resume_point = polled[0]
+        stream.wake()
+        self.assertEqual(
+            len(stream.sent), 1
+        )  # newest payload supersedes the older ones
+        _slug, event, _position = stream.sent[0]
         self.assertEqual(event["type"], "imports.job.progressed")
         self.assertEqual(event["subject"], str(job.pk))
         self.assertEqual(
@@ -165,7 +169,7 @@ class RunJobTests(JobsTestCase):
             {"uuid": str(job.pk), "status": "completed", "current": "", "error": ""},
         )
         self.assertIsNone(event["actor"])
-        self.assertEqual(provider.poll("dirty"), [])
+        self.assertEqual(stream.wake(), [])
 
     def test_failed_job_records_the_reason(self):
         self.provider.fail_list.add("/")

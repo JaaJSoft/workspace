@@ -8,13 +8,14 @@ from workspace.ai.models import AITask
 from workspace.ai.services.ai_task import TaskNotPending, ai_task_lifecycle
 from workspace.ai.sse_provider import AISSEProvider
 from workspace.core.sse_registry import read_user_events
+from workspace.core.tests.streams import OpenStream
 
 User = get_user_model()
 
 
 def told(user):
-    entries, _cursor = read_user_events(AISSEProvider.slug, user.pk, 0)
-    return [event for _seq, event in entries]
+    entries, _position = read_user_events(AISSEProvider.slug, user.pk)
+    return [event for _position, event in entries]
 
 
 class TaskEventTests(TestCase):
@@ -123,7 +124,7 @@ class AISSEProviderTests(TestCase):
         )
         AITask.objects.create(owner=self.other, task_type=AITask.TaskType.SUMMARIZE)
 
-        ((event, resume_point),) = AISSEProvider(self.owner, None).get_initial_events()
+        (event,) = AISSEProvider(self.owner).get_initial_events()
 
         self.assertEqual(event["type"], "ai.active_tasks.changed")
         self.assertEqual(
@@ -138,24 +139,22 @@ class AISSEProviderTests(TestCase):
                 ]
             },
         )
-        self.assertIsNone(resume_point)
 
     def test_a_stream_opens_on_nothing_when_no_task_is_under_way(self):
-        self.assertEqual(AISSEProvider(self.owner, None).get_initial_events(), [])
+        self.assertEqual(AISSEProvider(self.owner).get_initial_events(), [])
 
     def test_a_task_that_ends_reaches_the_open_stream(self):
         task = AITask.objects.create(
             owner=self.owner, task_type=AITask.TaskType.SUMMARIZE
         )
-        provider = AISSEProvider(self.owner, None)
-        provider.get_initial_events()
+        stream = OpenStream(self.owner, AISSEProvider.slug)
+        stream.open()
 
         with self.captureOnCommitCallbacks(execute=True):
             with ai_task_lifecycle(task.pk, log_label="Test task"):
                 pass
 
-        ((event, resume_point),) = provider.poll(None)
-        self.assertEqual(event["type"], "ai.task.completed")
-        self.assertEqual(event["data"]["uuid"], str(task.pk))
-        self.assertEqual(resume_point, "1")
-        self.assertEqual(provider.poll("dirty"), [])
+        ((event_type, data),) = stream.wake()
+        self.assertEqual(event_type, "ai.task.completed")
+        self.assertEqual(data["uuid"], str(task.pk))
+        self.assertEqual(stream.wake(), [])

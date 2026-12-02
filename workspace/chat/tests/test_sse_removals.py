@@ -17,10 +17,9 @@ from workspace.chat.models import (
     PinnedMessage,
     Reaction,
 )
-from workspace.chat.sse_provider import ChatSSEProvider
+from workspace.chat.sse_provider import SLUG
+from workspace.core.tests.streams import OpenStream
 from workspace.users.serializers import UserSummarySerializer
-
-from .stream import sent
 
 User = get_user_model()
 
@@ -45,8 +44,8 @@ class RemovalEventsTests(TestCase):
     def tearDown(self):
         cache.clear()
 
-    def _events(self, provider, name):
-        return [data for event, data in sent(provider.poll("dirty")) if event == name]
+    def _events(self, stream, name):
+        return [data for event, data in stream.wake() if event == name]
 
     def _remove_reaction(self):
         Reaction.objects.create(message=self.message, user=self.alice, emoji="👍")
@@ -71,7 +70,7 @@ class RemovalEventsTests(TestCase):
         self.assertEqual(response.status_code, 204)
 
     def test_another_member_receives_a_removed_reaction(self):
-        stream = ChatSSEProvider(self.bob, last_event_id=None)
+        stream = OpenStream(self.bob, SLUG)
 
         self._remove_reaction()
 
@@ -88,7 +87,7 @@ class RemovalEventsTests(TestCase):
         )
 
     def test_another_member_receives_an_unpin(self):
-        stream = ChatSSEProvider(self.bob, last_event_id=None)
+        stream = OpenStream(self.bob, SLUG)
 
         self._unpin()
 
@@ -104,7 +103,7 @@ class RemovalEventsTests(TestCase):
         )
 
     def test_a_removal_is_delivered_once(self):
-        stream = ChatSSEProvider(self.bob, last_event_id=None)
+        stream = OpenStream(self.bob, SLUG)
         self._unpin()
 
         self._events(stream, "chat.message.unpinned")
@@ -112,8 +111,8 @@ class RemovalEventsTests(TestCase):
         self.assertEqual(self._events(stream, "chat.message.unpinned"), [])
 
     def test_every_stream_of_the_member_receives_it(self):
-        first = ChatSSEProvider(self.bob, last_event_id=None)
-        second = ChatSSEProvider(self.bob, last_event_id=None)
+        first = OpenStream(self.bob, SLUG)
+        second = OpenStream(self.bob, SLUG)
 
         self._remove_reaction()
 
@@ -122,8 +121,8 @@ class RemovalEventsTests(TestCase):
 
     def test_whoever_removed_it_is_told_and_outsiders_are_not(self):
         """Their other pages drop the reaction and the pin as well."""
-        own = ChatSSEProvider(self.alice, last_event_id=None)
-        outsider = ChatSSEProvider(self.carol, last_event_id=None)
+        own = OpenStream(self.alice, SLUG)
+        outsider = OpenStream(self.carol, SLUG)
 
         self._remove_reaction()
         self._unpin()
@@ -131,9 +130,7 @@ class RemovalEventsTests(TestCase):
         removals = {"chat.reaction.removed", "chat.message.unpinned"}
 
         def removed(stream):
-            return [
-                name for name, _data in sent(stream.poll("dirty")) if name in removals
-            ]
+            return [name for name, _data in stream.wake() if name in removals]
 
         self.assertEqual(
             removed(own), ["chat.reaction.removed", "chat.message.unpinned"]
@@ -141,7 +138,7 @@ class RemovalEventsTests(TestCase):
         self.assertEqual(removed(outsider), [])
 
     def test_a_member_who_left_receives_nothing(self):
-        stream = ChatSSEProvider(self.bob, last_event_id=None)
+        stream = OpenStream(self.bob, SLUG)
         ConversationMember.objects.filter(conversation=self.conv, user=self.bob).update(
             left_at=self.message.created_at
         )
@@ -155,6 +152,6 @@ class RemovalEventsTests(TestCase):
         # was gone.
         self._unpin()
 
-        stream = ChatSSEProvider(self.bob, last_event_id=None)
+        stream = OpenStream(self.bob, SLUG)
 
         self.assertEqual(self._events(stream, "chat.message.unpinned"), [])

@@ -8,19 +8,18 @@ from django.test import TestCase
 
 from workspace.chat.models import Conversation, ConversationMember, Message
 from workspace.chat.services.posting import post_message
-from workspace.chat.sse_provider import ChatSSEProvider
-from workspace.chat.tests.stream import sent
 from workspace.chat.tests.test_chat import ChatTestMixin
+from workspace.core.event_log import START
 
 User = get_user_model()
 
 
 class SSELastEventIDCrossConversationTests(ChatTestMixin, TestCase):
-    """ChatSSEProvider must not trust a Last-Event-ID from a foreign conversation.
+    """The stream must not trust a Last-Event-ID from a foreign conversation.
 
-    A stream resumes from a place in its reader's own mailbox. A message UUID
-    is no such place, whoever the message belongs to: the stream starts where
-    a page that just loaded does, and replays nothing.
+    A stream resumes from a place in its reader's own log. A message UUID is
+    no such place, whoever the message belongs to: the stream starts where a
+    page that just loaded does, and replays nothing.
     """
 
     def setUp(self):
@@ -58,11 +57,18 @@ class SSELastEventIDCrossConversationTests(ChatTestMixin, TestCase):
         ):
             post_message(self.group, self.member, "already on the page")
 
-        provider = ChatSSEProvider(self.creator, last_event_id=str(foreign_msg.pk))
+        self.client.force_login(self.creator)
 
-        self.assertFalse(provider.resumed)
-        self.assertEqual(
-            [name for name, _data in sent(provider.get_initial_events())],
-            ["chat.unread.changed"],
-        )
-        self.assertEqual(provider.poll(None), [])
+        def messages_told(last_event_id):
+            answer = self.client.get(
+                "/api/v1/stream/snapshot", {"last_event_id": last_event_id}
+            )
+            return [
+                event["data"]["message"]["body"]
+                for event in answer.json()["events"]
+                if event["type"] == "chat.message.created"
+            ]
+
+        self.assertEqual(messages_told(str(foreign_msg.pk)), [])
+        # Where a real place in the log has what was queued replayed.
+        self.assertEqual(messages_told(START), ["already on the page"])

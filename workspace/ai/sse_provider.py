@@ -13,7 +13,7 @@ from workspace.ai.events import (
 )
 from workspace.ai.models import AITask
 from workspace.core.events import envelope
-from workspace.core.sse_registry import MailboxSSEProvider, read_user_events
+from workspace.core.sse_registry import SSEProvider, read_user_events
 
 # How often a connection re-announces the generations still under way. The
 # chat page drops its typing bubble when nothing has kept it alive for a few
@@ -25,7 +25,7 @@ GENERATING_HEARTBEAT_SECONDS = 60
 _TOOL_CALLS = {ToolCallStarted.type, ToolCallFinished.type}
 
 
-class AIStreamSSEProvider(MailboxSSEProvider):
+class AIStreamSSEProvider(SSEProvider):
     """A bot at work in the reader's conversations.
 
     The services emit the tools it runs and the start and end of each reply.
@@ -36,8 +36,8 @@ class AIStreamSSEProvider(MailboxSSEProvider):
 
     slug = STREAM
 
-    def __init__(self, user, last_event_id):
-        super().__init__(user, last_event_id)
+    def __init__(self, user, resumed=False):
+        super().__init__(user, resumed)
         self._announced = set()
         self._last_check = time.monotonic()
 
@@ -74,7 +74,7 @@ class AIStreamSSEProvider(MailboxSSEProvider):
 
     @staticmethod
     def _generation(event_cls, conversation):
-        return (envelope(event_cls, {"conversation": conversation}), None)
+        return envelope(event_cls, {"conversation": conversation})
 
     def _steps_so_far(self, running):
         """The tool steps already shown of the replies under way.
@@ -87,10 +87,10 @@ class AIStreamSSEProvider(MailboxSSEProvider):
         from workspace.ai.services.stream_steps import STEP_REPLAY_SECONDS
 
         since = timezone.now() - timedelta(seconds=STEP_REPLAY_SECONDS)
-        entries, _cursor = read_user_events(self.slug, self.user.id, 0)
+        entries, _position = read_user_events(self.slug, self.user.id)
         return [
-            (event, None)
-            for _seq, event in entries
+            event
+            for _position, event in entries
             if event["type"] in _TOOL_CALLS
             and event["data"].get("conversation") in running
             and datetime.fromisoformat(event["time"]) >= since
@@ -101,17 +101,18 @@ class AIStreamSSEProvider(MailboxSSEProvider):
         events = self._generations(running)
         if running and not self.resumed:
             events.extend(self._steps_so_far(running))
-        return [*events, *super().get_initial_events()]
+        return events
 
-    def poll(self, cache_value):
-        events = super().poll(cache_value)
-        for event, _resume_point in events:
-            conversation = event["data"].get("conversation")
-            if event["type"] == GenerationStarted.type:
-                self._announced = self._announced | {conversation}
-            elif event["type"] == GenerationFinished.type:
-                self._announced = self._announced - {conversation}
+    def relay(self, event, *, replayed=False):
+        conversation = event["data"].get("conversation")
+        if event["type"] == GenerationStarted.type:
+            self._announced = self._announced | {conversation}
+        elif event["type"] == GenerationFinished.type:
+            self._announced = self._announced - {conversation}
+        return True
 
+    def poll(self, dirty):
+        events = []
         if time.monotonic() - self._last_check >= GENERATING_HEARTBEAT_SECONDS:
             running = self._conversations_generating()
             # Once nothing runs and the page was told so, the heartbeat goes
@@ -123,7 +124,7 @@ class AIStreamSSEProvider(MailboxSSEProvider):
         return events
 
 
-class AISSEProvider(MailboxSSEProvider):
+class AISSEProvider(SSEProvider):
     """The reader's own AI tasks: those under way when the stream opens, then
     each one as it ends."""
 
@@ -137,5 +138,5 @@ class AISSEProvider(MailboxSSEProvider):
         events = []
         if tasks:
             active = [{**task, "uuid": str(task["uuid"])} for task in tasks]
-            events.append((envelope(ActiveTasksChanged, {"tasks": active}), None))
-        return [*events, *super().get_initial_events()]
+            events.append(envelope(ActiveTasksChanged, {"tasks": active}))
+        return events

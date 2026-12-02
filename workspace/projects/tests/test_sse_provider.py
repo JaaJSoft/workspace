@@ -1,6 +1,5 @@
 import re
 
-import orjson
 from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.test import TestCase
@@ -9,19 +8,19 @@ from rest_framework.test import APITestCase
 
 from workspace.ai.tests.agents import tool_context
 from workspace.core.sse_registry import read_user_events
-from workspace.core.views.sse import _emit
+from workspace.core.tests.streams import OpenStream
 from workspace.projects.ai_tools import MoveTaskParams, ProjectsToolProvider
 from workspace.projects.events import ProjectChanged
 from workspace.projects.services.revisions import next_revision, project_revision
 from workspace.projects.services.tasks import create_task
-from workspace.projects.sse_provider import SLUG, ProjectsSSEProvider
+from workspace.projects.sse_provider import SLUG
 
 from .base import ProjectTestMixin
 
 
 def announced(user):
-    entries, _cursor = read_user_events(SLUG, user.pk, 0)
-    return [(event["type"], event["data"]) for _seq, event in entries]
+    entries, _position = read_user_events(SLUG, user.pk)
+    return [(event["type"], event["data"]) for _position, event in entries]
 
 
 class _LiveUpdatesBase(ProjectTestMixin):
@@ -125,12 +124,13 @@ class ProjectChangeApiTests(_LiveUpdatesBase, APITestCase):
 
     def test_a_member_stream_delivers_the_change_as_a_project_change(self):
         """The type board.js listens to, about the project it shows."""
-        stream = ProjectsSSEProvider(self.member, None)
+        stream = OpenStream(self.member, SLUG)
+        stream.open()
         self._patch_task(self.admin, title="Ship it today")
-        [(event, resume_point)] = stream.poll("dirty")
 
-        frame = _emit(SLUG, event, resume_point, {})
-        message = orjson.loads(frame.split("data: ", 1)[1])
+        stream.wake()
+
+        [(_slug, message, _position)] = stream.sent
         self.assertEqual(message["type"], "projects.project.changed")
         self.assertEqual(message["subject"], str(self.project.uuid))
         self.assertEqual(message["data"]["task"], str(self.task.uuid))

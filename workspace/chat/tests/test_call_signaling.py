@@ -12,6 +12,7 @@ from workspace.chat.sse_provider import SLUG
 from workspace.chat.tests.call_events import call_events
 from workspace.chat.tests.stream import envelopes
 from workspace.core.events import Event, envelope
+from workspace.core.sse_hub import get_hub
 from workspace.core.sse_registry import push_user_event
 from workspace.users.serializers import UserSummarySerializer
 
@@ -32,9 +33,9 @@ class CallSignalingTests(TestCase):
 
     def test_a_signal_is_queued_and_wakes_its_peer_clean(self):
         session = uuid4()
-        with patch("workspace.core.sse_registry.notify_sse") as mock_notify:
+        with patch.object(get_hub(), "publish") as publish:
             self._signal(session, 7, {"type": "offer"})
-        mock_notify.assert_called_once_with("chat", 7, dirty=False)
+        publish.assert_called_once_with("chat", [7], dirty=False)
         sender = dict(UserSummarySerializer(SENDER).data)
         self.assertEqual(
             call_events(7),
@@ -72,11 +73,11 @@ class CallSignalingTests(TestCase):
 
     def test_a_diagnostic_signal_goes_back_to_its_sender_and_wakes_them_clean(self):
         with (
-            patch("workspace.core.sse_registry.notify_sse") as mock_notify,
+            patch.object(get_hub(), "publish") as publish,
             self.captureOnCommitCallbacks(execute=True),
         ):
             sig.send_diagnostic_signal(SENDER, "to_callee", {"type": "offer"}, "run-1")
-        mock_notify.assert_called_once_with("chat", SENDER.id, dirty=False)
+        publish.assert_called_once_with("chat", [SENDER.id], dirty=False)
         self.assertEqual(
             call_events(SENDER.id),
             [

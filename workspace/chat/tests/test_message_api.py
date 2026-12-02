@@ -9,6 +9,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from workspace.chat.models import Conversation, ConversationMember, Message
+from workspace.core.sse_hub import get_hub
 from workspace.users.serializers import UserSummarySerializer
 
 from .stream import envelopes, told
@@ -288,7 +289,7 @@ class MessageApiTests(ChatTestMixin, APITestCase):
     def test_typing_tells_the_others_and_not_whoever_types(self, _push):
         url = f"/api/v1/chat/conversations/{self.group.uuid}/typing"
         with (
-            patch("workspace.core.sse_registry.notify_sse") as notify,
+            patch.object(get_hub(), "publish") as publish,
             self.captureOnCommitCallbacks(execute=True),
         ):
             self.client.post(url)
@@ -307,7 +308,7 @@ class MessageApiTests(ChatTestMixin, APITestCase):
         )
         self.assertEqual(told(self.member.pk), [])
         # A signal nobody keeps: the stream wakes without recounting anything.
-        notify.assert_called_once_with("chat", self.creator.pk, dirty=False)
+        publish.assert_called_once_with("chat", [self.creator.pk], dirty=False)
 
     # -- what the conversation is told
 

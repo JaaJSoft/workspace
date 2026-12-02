@@ -1,7 +1,7 @@
-from workspace.core.sse_registry import MailboxSSEProvider
+from workspace.core.sse_registry import SSEProvider
 
 SLUG = "imports"
 
 
-class ImportsSSEProvider(MailboxSSEProvider):
+class ImportsSSEProvider(SSEProvider):
     slug = SLUG

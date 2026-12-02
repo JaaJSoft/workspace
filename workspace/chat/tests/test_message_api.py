@@ -356,9 +356,10 @@ class MessageApiTests(ChatTestMixin, APITestCase):
     def test_a_deletion_is_told_once(self, _push):
         sent = self._send().json()
 
-        _response, (others, own) = self._told_by(
+        response, (others, own) = self._told_by(
             lambda: self.client.delete(self.url(sent["uuid"]))
         )
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
         deleted = (
             "chat.message.deleted",
             {"uuid": sent["uuid"], "conversation": str(self.group.uuid)},

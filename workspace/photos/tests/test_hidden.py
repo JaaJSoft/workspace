@@ -197,6 +197,29 @@ class HiddenFoldersTests(TestCase):
         self.assertEqual(list(library_groups(self.user)), [])
         self.assertIn(group_photo, library_files(bob, family))
 
+    def test_a_folder_of_a_group_one_left_hides_nothing(self):
+        # Hidden Preferences no longer lists the folder, so nothing would
+        # ever bring back a photo of it that is still shared with the user.
+        bob = User.objects.create_user(username="bob", password="p")
+        family = Group.objects.create(name="Family")
+        self.user.groups.add(family)
+        bob.groups.add(family)
+        group_root = tree.create_folder(owner=bob, name="Family", group=family)
+        group_photo = make_photo(bob, "picnic.jpg", _at(2024, 5, 5), parent=group_root)
+        share_file(
+            group_photo,
+            target_user=self.user,
+            permission=FileShare.Permission.READ_ONLY,
+            acting_user=bob,
+        )
+        hide_files(self.user, [group_root])
+
+        self.user.groups.remove(family)
+
+        self.assertEqual(list(hidden_entries(self.user)), [])
+        self.assertIn(group_photo, library_files(self.user, ALL))
+        self.assertNotIn(group_photo, library_files(self.user, ALL, hidden=True))
+
     def test_another_users_folder_of_the_same_path_is_left_alone(self):
         carol = User.objects.create_user(username="carol", password="p")
         theirs = tree.create_folder(owner=carol, name="Trips")

@@ -105,8 +105,14 @@ def _hidden_q(user):
     """
     hidden = HiddenFile.objects.filter(owner=user)
     condition = Q(Exists(hidden.filter(file_id=OuterRef("pk"))))
+    # The folders ``hidden_entries`` lists, so each one can be shown again:
+    # one of a group the user left hides nothing.
     folders = (
         hidden.filter(file__node_type=File.NodeType.FOLDER)
+        .filter(
+            Q(file__group__isnull=True, file__owner=user)
+            | Q(file__group__in=user.groups.all())
+        )
         .exclude(file__path="")
         .values_list("file__path", "file__owner_id", "file__group_id")
     )

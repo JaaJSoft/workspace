@@ -298,17 +298,9 @@ def hidden_entries(user, *, files=None, node_type=None):
     )
 
 
-def reachable_media(user):
-    """Every analyzed photo and video *user* can open, as live ``File`` rows
-    carrying ``is_hidden``: what they hid is among them, flagged.
-
-    For a list: a request about the files it names asks ``media_among``.
-    """
-    return with_hidden_flag(user, library_files(user, ALL, hidden=None))
-
-
 def media_among(user, uuids):
-    """``reachable_media`` among *uuids*, checked one by one."""
+    """The analyzed photos and videos among *uuids* that *user* can open,
+    what they hid included, each carrying ``is_hidden``: checked one by one."""
     return with_hidden_flag(user, library_among(user, uuids, hidden=None))
 
 

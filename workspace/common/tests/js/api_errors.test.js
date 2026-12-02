@@ -67,3 +67,7 @@ test('a refused response is read through its JSON body', async () => {
   const notJson = { json: async () => { throw new SyntaxError('Unexpected token <'); } };
   assert.equal(await apiErrorFrom(notJson, 'Failed to save.'), 'Failed to save.');
 });
+
+test('a request that got no response says the fallback', async () => {
+  assert.equal(await apiErrorFrom(null, 'Failed to save.'), 'Failed to save.');
+});

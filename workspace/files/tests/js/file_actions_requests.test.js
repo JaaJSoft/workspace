@@ -138,6 +138,28 @@ test('a batch refused without a reason leaves the wording to its caller', async 
   assert.deepEqual(Array.from(error.done), []);
 });
 
+// The browser's own words for a lost request are English: the caller's
+// translated sentence says it instead.
+const unreachable = async () => { throw new TypeError('Failed to fetch'); };
+
+test('a batch that never reached the server leaves the wording to its caller', async () => {
+  const { actions } = load(async (url, options, call) => (call === 1 ? reply(200, []) : unreachable()));
+  const selection = uuids(1500);
+
+  const error = await actions.setFavorite(selection, true).then(() => null, (failure) => failure);
+
+  assert.equal(error.message, '');
+  assert.deepEqual(Array.from(error.done), selection.slice(0, 1000));
+});
+
+test('a rename or a folder creation that never reached the server says the action failed', async () => {
+  const { actions } = load(unreachable);
+
+  await assert.rejects(actions.renameItem('f1', 'Docs'), /^Error: Failed to rename$/);
+  await assert.rejects(actions.createFolder('Docs', null), /^Error: Failed to create folder$/);
+  await assert.rejects(actions.createGroupFolder(9, 'Team'), /^Error: Failed to create group folder$/);
+});
+
 // ── saving an editor ────────────────────────────────────
 
 test('a save replaces the content and names the version it was built on', async () => {

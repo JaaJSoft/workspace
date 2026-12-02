@@ -102,12 +102,12 @@ window.fileActions = {
             const slice = uuids.slice(start, start + window.fileActions.REQUEST_LIMIT);
             const payload = { action: action, uuids: slice };
             if (data) payload.data = data;
-            const resp = await fetch('/api/v1/files/batch', {
+            const resp = await window.fileActions._send('/api/v1/files/batch', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
                 body: JSON.stringify(payload),
             });
-            if (!resp.ok) {
+            if (!resp || !resp.ok) {
                 const error = new Error(await window.apiErrorFrom(resp, ''));
                 error.done = done;
                 throw error;
@@ -115,6 +115,16 @@ window.fileActions = {
             done.push(...slice);
         }
         return done;
+    },
+
+    // The response, or null for a request that never reached the server:
+    // the browser words that failure in English, never a message to show.
+    _send: async function(url, options) {
+        try {
+            return await fetch(url, options);
+        } catch (e) {
+            return null;
+        }
     },
 
     // ── Shortcuts ────────────────────────────────────────
@@ -169,7 +179,7 @@ window.fileActions = {
      * Closes the dialog on success.
      */
     createFolder: async function(name, parent) {
-        const resp = await fetch('/api/v1/files', {
+        const resp = await window.fileActions._send('/api/v1/files', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -181,7 +191,7 @@ window.fileActions = {
                 parent: parent || null,
             }),
         });
-        if (!resp.ok) throw new Error(await window.apiErrorFrom(resp, gettext('Failed to create folder')));
+        if (!resp || !resp.ok) throw new Error(await window.apiErrorFrom(resp, gettext('Failed to create folder')));
         const dlg = document.getElementById('create-folder-dialog');
         if (dlg) dlg.close();
         return resp.json();
@@ -192,7 +202,7 @@ window.fileActions = {
      * Closes the dialog on success.
      */
     createGroupFolder: async function(groupId, groupName) {
-        const resp = await fetch('/api/v1/files', {
+        const resp = await window.fileActions._send('/api/v1/files', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -204,14 +214,14 @@ window.fileActions = {
                 group: groupId,
             }),
         });
-        if (!resp.ok) throw new Error(await window.apiErrorFrom(resp, gettext('Failed to create group folder')));
+        if (!resp || !resp.ok) throw new Error(await window.apiErrorFrom(resp, gettext('Failed to create group folder')));
         const dlg = document.getElementById('create-group-folder-dialog');
         if (dlg) dlg.close();
         return resp.json();
     },
 
     renameItem: async function(uuid, newName) {
-        const resp = await fetch('/api/v1/files/' + uuid, {
+        const resp = await window.fileActions._send('/api/v1/files/' + uuid, {
             method: 'PATCH',
             headers: {
                 'Content-Type': 'application/json',
@@ -219,7 +229,7 @@ window.fileActions = {
             },
             body: JSON.stringify({ name: newName }),
         });
-        if (!resp.ok) throw new Error(await window.apiErrorFrom(resp, gettext('Failed to rename')));
+        if (!resp || !resp.ok) throw new Error(await window.apiErrorFrom(resp, gettext('Failed to rename')));
         const dlg = document.getElementById('rename-dialog');
         if (dlg) dlg.close();
         return resp.json();

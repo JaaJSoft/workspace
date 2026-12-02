@@ -26,9 +26,9 @@
   }
 
   // The same, read from a refused fetch Response; a body that is not JSON
-  // says nothing.
+  // says nothing, and neither does a request that got no response (null).
   async function apiErrorFrom(response, fallback) {
-    const body = await response.json().catch(() => null);
+    const body = response ? await response.json().catch(() => null) : null;
     return apiErrorMessage(body, fallback);
   }
 

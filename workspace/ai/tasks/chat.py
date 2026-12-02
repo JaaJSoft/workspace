@@ -190,8 +190,9 @@ def generate_conversation_title(self, conversation_id: str, force: bool = False)
     for user-requested regeneration) or has no messages yet. Uses the small
     model with a tight system prompt to get a single-line title back.
     """
+    from workspace.chat.events import ConversationUpdated
     from workspace.chat.models import Conversation, Message
-    from workspace.chat.services.notifications import notify_conversation_members
+    from workspace.core.events import emit
 
     try:
         conversation = Conversation.objects.get(pk=conversation_id)
@@ -228,7 +229,7 @@ def generate_conversation_title(self, conversation_id: str, force: bool = False)
         if title:
             conversation.title = title[:255]
             conversation.save(update_fields=["title"])
-            notify_conversation_members(conversation)
+            emit(ConversationUpdated, conversation)
         return {"status": "ok", "title": title}
     except Exception as e:
         logger.exception(

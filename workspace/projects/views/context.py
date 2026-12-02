@@ -10,12 +10,13 @@ from rest_framework.permissions import SAFE_METHODS
 
 from workspace.common.exceptions import Conflict
 from workspace.common.views import taken_value_refused
+from workspace.core.events import emit
 
 from ..actions import ProjectActionRegistry
+from ..events import ProjectChanged
 from ..models import Project, ProjectMember, Task
 from ..queries import get_project_role
 from ..services.members import ProjectRuleError
-from ..sse_provider import broadcast_project_change
 
 
 def succeeded(response):
@@ -40,7 +41,7 @@ class ProjectContextMixin(RuleErrorsMixin):
     _require_admin/_require_writable explicitly on top.
 
     Every write that succeeds is announced to the project's open pages
-    (broadcast_project_change); an endpoint whose writes change nothing they
+    (ProjectChanged); an endpoint whose writes change nothing they
     show turns ``broadcasts_changes`` off.
     """
 
@@ -74,7 +75,12 @@ class ProjectContextMixin(RuleErrorsMixin):
             and request.method not in SAFE_METHODS
             and succeeded(response)
         ):
-            broadcast_project_change(project, task_uuid=self.changed_task_uuid())
+            emit(
+                ProjectChanged,
+                project,
+                actor=request.user,
+                task=self.changed_task_uuid(),
+            )
         return response
 
     def get_serializer_context(self):

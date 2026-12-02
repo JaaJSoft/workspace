@@ -3,9 +3,11 @@ from django.db.models import Count
 from django.utils import timezone
 
 from workspace.common.cache import cached, invalidate_tags
+from workspace.core.events import emit
 from workspace.core.module_registry import registry
 from workspace.core.sse_registry import notify_sse
 
+from ..events import NotificationCreated
 from ..models import Notification
 from ..tasks import send_push_notification
 
@@ -75,6 +77,12 @@ def _announce(user_ids):
     transaction.on_commit(publish, robust=True)
 
 
+def _announce_created(notifs):
+    """Tell each recipient's open pages that their notification exists."""
+    for notif in notifs:
+        emit(NotificationCreated, notif, actor=notif.actor)
+
+
 def _queue_pushes(notifs):
     """Queue one push per notification once the surrounding transaction commits.
 
@@ -120,6 +128,7 @@ def notify(
         **source_kwargs,
     )
     _announce([recipient.id])
+    _announce_created([notif])
     if priority != "low":
         _queue_pushes([notif])
     return notif
@@ -157,6 +166,7 @@ def notify_many(
         ]
     )
     _announce(user.id for user in recipients)
+    _announce_created(notifs)
     if priority != "low":
         _queue_pushes(notifs)
     return notifs
@@ -249,6 +259,7 @@ def notify_stream(
         Notification.objects.bulk_create(to_create)
 
     _announce(recipient_ids)
+    _announce_created(to_create)
     _queue_pushes([n for n in to_create if n.priority != "low"] + merged_to_push)
     return to_update + to_create
 

@@ -63,10 +63,18 @@ class SSELastEventIDTests(ChatTestMixin, APITestCase):
     """ChatSSEProvider must not crash on a malformed Last-Event-ID."""
 
     def test_malformed_last_event_id_does_not_crash(self):
-        """The provider treats a non-UUID Last-Event-ID as 'no cursor'."""
+        """The provider treats a Last-Event-ID it cannot read as 'no cursor'."""
         # Constructing the provider directly exercises the code path that
         # parses Last-Event-ID. A 500 here would crash an active SSE stream.
-        provider = ChatSSEProvider(self.creator, last_event_id="not-a-uuid")
-        # Did not raise: the provider must still have a sensible 'since'
-        # timestamp instead of leaking a ValidationError.
-        self.assertIsNotNone(provider._since)
+        cache.clear()
+        self.addCleanup(cache.clear)
+        for last_event_id in ("not-a-uuid", "", "1.5", str(self.group.uuid)):
+            with self.subTest(last_event_id=last_event_id):
+                provider = ChatSSEProvider(self.creator, last_event_id=last_event_id)
+                # Did not raise, and stands where a page that just loaded does.
+                self.assertFalse(provider.resumed)
+                self.assertEqual(provider.resume_point(), "0")
+                self.assertEqual(
+                    [event["type"] for event, _ in provider.get_initial_events()],
+                    ["chat.unread.changed"],
+                )

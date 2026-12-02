@@ -1,7 +1,7 @@
-"""Removals that delete their row still reach the other members' streams.
+"""Removals that delete their row still reach the members' streams.
 
-A removed reaction and an unpinned message leave nothing behind for the
-stream's database poll to find, so the view queues them as discrete events.
+A removed reaction and an unpinned message leave no row behind to describe:
+the event is told from what the service was handed.
 """
 
 from django.contrib.auth import get_user_model
@@ -19,6 +19,8 @@ from workspace.chat.models import (
 )
 from workspace.chat.sse_provider import ChatSSEProvider
 from workspace.users.serializers import UserSummarySerializer
+
+from .stream import sent
 
 User = get_user_model()
 
@@ -38,12 +40,13 @@ class RemovalEventsTests(TestCase):
         )
         self.client = APIClient()
         self.client.force_authenticate(self.alice)
+        cache.clear()
 
     def tearDown(self):
         cache.clear()
 
     def _events(self, provider, name):
-        return [data for event, data, _ in provider.poll("dirty") if event == name]
+        return [data for event, data in sent(provider.poll("dirty")) if event == name]
 
     def _remove_reaction(self):
         Reaction.objects.create(message=self.message, user=self.alice, emoji="👍")
@@ -117,17 +120,25 @@ class RemovalEventsTests(TestCase):
         self.assertEqual(len(self._events(first, "chat.reaction.removed")), 1)
         self.assertEqual(len(self._events(second, "chat.reaction.removed")), 1)
 
-    def test_the_author_and_outsiders_receive_nothing(self):
+    def test_whoever_removed_it_is_told_and_outsiders_are_not(self):
+        """Their other pages drop the reaction and the pin as well."""
         own = ChatSSEProvider(self.alice, last_event_id=None)
         outsider = ChatSSEProvider(self.carol, last_event_id=None)
 
         self._remove_reaction()
         self._unpin()
 
-        for stream in (own, outsider):
-            events = [event for event, _, _ in stream.poll("dirty")]
-            self.assertNotIn("chat.reaction.removed", events)
-            self.assertNotIn("chat.message.unpinned", events)
+        removals = {"chat.reaction.removed", "chat.message.unpinned"}
+
+        def removed(stream):
+            return [
+                name for name, _data in sent(stream.poll("dirty")) if name in removals
+            ]
+
+        self.assertEqual(
+            removed(own), ["chat.reaction.removed", "chat.message.unpinned"]
+        )
+        self.assertEqual(removed(outsider), [])
 
     def test_a_member_who_left_receives_nothing(self):
         stream = ChatSSEProvider(self.bob, last_event_id=None)

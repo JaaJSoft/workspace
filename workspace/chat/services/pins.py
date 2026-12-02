@@ -4,12 +4,12 @@ conversation."""
 from django.db import transaction
 from django.db.models import Max
 
-from workspace.users.serializers import UserSummarySerializer
+from workspace.core.events import emit
 
+from ..events import MessagePinned, MessageUnpinned
 from ..models import Conversation, PinnedConversation, PinnedMessage
 from .conversations import user_conversation_ids
 from .deletion import lock_live_message
-from .notifications import notify_conversation_members, push_conversation_event
 
 
 def pin_conversation(user, conversation_id):
@@ -89,7 +89,7 @@ def pin_message(message, user):
             defaults={"pinned_by": user},
         )
     if created:
-        notify_conversation_members(message.conversation, exclude_user=user)
+        emit(MessagePinned, message, actor=user)
     return True
 
 
@@ -99,13 +99,4 @@ def unpin_message(message, user):
     ).delete()
     if not deleted:
         return
-    push_conversation_event(
-        message.conversation,
-        "chat.message.unpinned",
-        {
-            "uuid": str(message.uuid),
-            "conversation": str(message.conversation_id),
-            "unpinned_by": dict(UserSummarySerializer(user).data),
-        },
-        exclude_user=user,
-    )
+    emit(MessageUnpinned, message, actor=user)

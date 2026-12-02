@@ -1,12 +1,10 @@
 """What the chat mailbox holds of a user's call events, for the call tests."""
 
-from workspace.chat.services.notifications import SSE_SLUG
-from workspace.core.sse_registry import mailbox_head, read_user_events
+from workspace.chat.sse_provider import SLUG
+from workspace.core.events import envelope
+from workspace.core.sse_registry import push_user_event
 
-
-def queue_position(user_id):
-    """Where *user_id*'s mailbox stands: pass it back to read what follows."""
-    return mailbox_head(SSE_SLUG, user_id)
+from .stream import told
 
 
 def call_events(user_id, after=0):
@@ -14,9 +12,13 @@ def call_events(user_id, after=0):
 
     Each one as ``(event_type, data)``.
     """
-    entries, _cursor = read_user_events(SSE_SLUG, user_id, after)
     return [
         (event_type, data)
-        for _seq, event_type, data in entries
+        for event_type, data in told(user_id, after)
         if event_type.startswith("chat.call")
     ]
+
+
+def queue_call_event(user_id, event_cls, data, *, dirty=True):
+    """Queue an *event_cls* for *user_id* as the mailbox takes it from ``emit()``."""
+    push_user_event(SLUG, user_id, envelope(event_cls, data), dirty=dirty)

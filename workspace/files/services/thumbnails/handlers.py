@@ -7,6 +7,7 @@ whatever that path missed (services/processors.py).
 
 from __future__ import annotations
 
+from workspace.files.events import PreviewGenerated
 from workspace.files.services.processors import register_processor
 from workspace.files.services.thumbnails.generation import (
     is_thumbnail_candidate,
@@ -23,5 +24,5 @@ register_processor(
     # listing is told as soon as it is drawn rather than once every later
     # processor has run.
     order=10,
-    announce="files.preview.generated",
+    announce=PreviewGenerated,
 )

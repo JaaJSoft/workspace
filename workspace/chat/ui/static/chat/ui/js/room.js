@@ -94,6 +94,7 @@ function chatRoomApp(currentUserId, conversationId) {
     // A message pushed while the stream was down is lost once it expires from
     // the server's queue, so the conversation is asked for again.
     catchUpAfterReconnect() {
+      this.dropSilentGenerations();
       this._refreshCurrentMessages();
     },
 

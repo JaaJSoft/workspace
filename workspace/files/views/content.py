@@ -29,9 +29,11 @@ from workspace.common.http_ranges import (
     stream_range,
 )
 from workspace.common.stored_content import is_active_content, protect_stored_content
+from workspace.core.events import emit
 from workspace.notifications.services.notifications import notify
 from workspace.users.services.settings import get_user_language
 
+from ..events import FileUpdated
 from ..metrics import FILES_DOWNLOAD_BYTES
 from ..models import File
 from ..queries import FilePermission, can_access
@@ -54,7 +56,6 @@ from ..services.image_edits import downloads_edited
 from ..services.locking import precondition_hash
 from ..services.scanning.policy import exclude_blocked
 from ..services.thumbnails.generation import thumbnail_variant_path
-from ..sse_provider import push_file_event
 from .context import NodeMixin, answered_node, named_nodes, refuse_quarantined
 
 PRIVATE = "private, no-cache"
@@ -225,7 +226,7 @@ class FileContentView(NodeMixin, APIView):
                 expected_hash=expected,
                 edit=True,
             )
-        push_file_event(file_obj, "files.file.updated", user, exclude_user_id=user.pk)
+        emit(FileUpdated, file_obj, actor=user)
         if self.permission == FilePermission.WRITE:
             self._tell_owner(file_obj, user)
         saved = answered_node(user, file_obj.pk)

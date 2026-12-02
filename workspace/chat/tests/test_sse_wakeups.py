@@ -82,11 +82,13 @@ class ChatWakeUpTests(TestCase):
         with self.assertNumQueries(0):
             stream = self._bobs_stream()
 
-        self.assertIn('"type":"chat.typing.changed"', stream)
+        self.assertIn('"type":"chat.typing.started"', stream)
         self.assertIn('"username":"alice"', stream)
+        self.assertNotIn('"type":"chat.unread.changed"', stream)
 
     def test_a_call_signal_reaches_its_peer_without_the_chat_queries(self):
-        send_signal(uuid4(), self.bob.id, self.alice, {"type": "candidate"})
+        with self.captureOnCommitCallbacks(execute=True):
+            send_signal(uuid4(), self.bob.id, self.alice, {"type": "candidate"})
 
         with self.assertNumQueries(0):
             stream = self._bobs_stream()
@@ -108,9 +110,11 @@ class ChatWakeUpTests(TestCase):
         client.force_authenticate(self.alice)
         with self.captureOnCommitCallbacks(execute=True):
             message = post_message(self.conv, self.alice, "hello")
-        client.post(reverse("chat-typing", args=[self.conv.pk]))
+            client.post(reverse("chat-typing", args=[self.conv.pk]))
 
         stream = self._bobs_stream()
 
         self.assertIn(str(message.uuid), stream)
-        self.assertIn('"type":"chat.typing.changed"', stream)
+        self.assertIn('"type":"chat.typing.started"', stream)
+        # The dirty wake-up is what has the counts recounted.
+        self.assertIn('"type":"chat.unread.changed"', stream)

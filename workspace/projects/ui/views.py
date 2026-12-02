@@ -67,8 +67,8 @@ from workspace.projects.services.notification_levels import module_level
 from workspace.projects.services.projects import get_or_create_personal_project
 from workspace.projects.services.references import REFERENCE_RE
 from workspace.projects.services.rendering import render_task_description
+from workspace.projects.services.revisions import project_revision
 from workspace.projects.services.timeline import build_timeline, coerce_scale
-from workspace.projects.sse_provider import project_revision
 from workspace.projects.tasks import reminder_hour
 from workspace.users.serializers import UserSummarySerializer
 from workspace.users.services.settings import get_setting, set_setting

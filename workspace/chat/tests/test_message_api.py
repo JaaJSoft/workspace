@@ -9,7 +9,9 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from workspace.chat.models import Conversation, ConversationMember, Message
+from workspace.users.serializers import UserSummarySerializer
 
+from .stream import envelopes, told
 from .test_chat import ChatTestMixin
 
 MESSAGE_KEYS = [
@@ -282,3 +284,109 @@ class MessageApiTests(ChatTestMixin, APITestCase):
 
         self.assertEqual(answer(self.group.uuid), answer(uuid.uuid4()))
         self.assertEqual(answer(self.group.uuid)[0], status.HTTP_404_NOT_FOUND)
+
+    def test_typing_tells_the_others_and_not_whoever_types(self, _push):
+        url = f"/api/v1/chat/conversations/{self.group.uuid}/typing"
+        with (
+            patch("workspace.core.sse_registry.notify_sse") as notify,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.client.post(url)
+
+        self.assertEqual(
+            told(self.creator.pk),
+            [
+                (
+                    "chat.typing.started",
+                    {
+                        "conversation": str(self.group.uuid),
+                        "user": dict(UserSummarySerializer(self.member).data),
+                    },
+                )
+            ],
+        )
+        self.assertEqual(told(self.member.pk), [])
+        # A signal nobody keeps: the stream wakes without recounting anything.
+        notify.assert_called_once_with("chat", self.creator.pk, dirty=False)
+
+    # -- what the conversation is told
+
+    def _told_by(self, request):
+        """What each member's pages were told by the request *request* makes."""
+        with self.captureOnCommitCallbacks(execute=True):
+            response = request()
+        return response, [told(user.pk) for user in (self.creator, self.member)]
+
+    def test_an_edit_is_told_with_the_new_text(self, _push):
+        sent = self._send().json()
+
+        response, (others, own) = self._told_by(
+            lambda: self.client.patch(
+                self.url(sent["uuid"]), {"body": "bye"}, format="json"
+            )
+        )
+
+        edited = response.json()
+        updated = (
+            "chat.message.updated",
+            {
+                "uuid": sent["uuid"],
+                "conversation": str(self.group.uuid),
+                "body": "bye",
+                "body_html": edited["body_html"],
+                "edited_at": edited["edited_at"],
+            },
+        )
+        # Whoever edited is told too: their other pages follow.
+        self.assertEqual((others, own), ([updated], [updated]))
+
+    def test_a_refused_edit_is_told_to_nobody(self, _push):
+        sent = self._send().json()
+        self.client.force_authenticate(self.creator)
+
+        response, news = self._told_by(
+            lambda: self.client.patch(
+                self.url(sent["uuid"]), {"body": "bye"}, format="json"
+            )
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(news, [[], []])
+
+    def test_a_deletion_is_told_once(self, _push):
+        sent = self._send().json()
+
+        _response, (others, own) = self._told_by(
+            lambda: self.client.delete(self.url(sent["uuid"]))
+        )
+        deleted = (
+            "chat.message.deleted",
+            {"uuid": sent["uuid"], "conversation": str(self.group.uuid)},
+        )
+        self.assertEqual((others, own), ([deleted], [deleted]))
+
+        # A second delete finds nothing to delete, and tells nobody.
+        self._told_by(lambda: self.client.delete(self.url(sent["uuid"])))
+        self.assertEqual(told(self.creator.pk), [deleted])
+
+    def test_reading_a_conversation_is_told_to_its_members(self, _push):
+        """The reader's other pages drop their badge on it."""
+        response, (others, own) = self._told_by(
+            lambda: self.client.post(
+                f"/api/v1/chat/conversations/{self.group.uuid}/read"
+            )
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        read = ("chat.conversation.read", {"uuid": str(self.group.uuid)})
+        self.assertEqual((others, own), ([read], [read]))
+        (event,) = envelopes(self.member.pk)
+        self.assertEqual(event["actor"]["id"], self.member.pk)
+
+    def test_typing_in_a_conversation_out_of_reach_tells_nobody(self, _push):
+        self.client.force_authenticate(self.outsider)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(f"/api/v1/chat/conversations/{self.group.uuid}/typing")
+
+        for user in (self.creator, self.member, self.outsider):
+            self.assertEqual(told(user.pk), [])

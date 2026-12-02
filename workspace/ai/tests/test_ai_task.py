@@ -8,12 +8,14 @@ from django.utils import timezone
 from pydantic_ai.usage import RunUsage
 from rest_framework.test import APITestCase
 
+from workspace.ai.events import STREAM
 from workspace.ai.models import AITask, BotProfile
 from workspace.ai.services.ai_task import failed_task_count
 from workspace.ai.services.bot_runs import BotRun, StopReason
 from workspace.ai.services.responses import handle_generation_error, post_bot_message
 from workspace.ai.tasks.editor import editor_action
 from workspace.chat.models import Conversation, ConversationMember, Message
+from workspace.core.sse_registry import read_user_events
 
 from .agents import reply, scripted
 
@@ -127,6 +129,18 @@ class CancelledReplyTests(APITestCase):
         )
         self.assertEqual(response.status_code, 409)
         self.assertEqual(list(response.data), ["detail"])
+
+    def test_cancelling_tells_the_conversation_the_reply_is_over(self, mock_push):
+        """The cancel closes the task itself: no worker is left to say so."""
+        cache.clear()
+        with self.captureOnCommitCallbacks(execute=True):
+            self._cancel()
+
+        entries, _cursor = read_user_events(STREAM, self.user.pk, 0)
+        self.assertEqual(
+            [(event["type"], event["data"]) for _seq, event in entries],
+            [("ai.generation.finished", {"conversation": str(self.conv.pk)})],
+        )
 
     def _bot_messages(self):
         return Message.objects.filter(conversation=self.conv, author=self.bot)

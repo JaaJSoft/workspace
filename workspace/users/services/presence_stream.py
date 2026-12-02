@@ -105,6 +105,11 @@ def instance_statuses() -> dict[int, str]:
         return _instance_cache["value"]
 
 
+def forget_instance_statuses() -> None:
+    """Have the next reader of this process re-read the presence table."""
+    _instance_cache["ts"] = 0
+
+
 def statuses_of(user_ids) -> dict[int, str]:
     """Status of each of *user_ids*, ``"offline"`` included."""
     statuses = instance_statuses()

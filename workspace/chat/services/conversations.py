@@ -24,6 +24,20 @@ def user_conversation_ids(user):
     ).values_list("conversation_id", flat=True)
 
 
+def member_user_ids(conversation_id):
+    """Ids of the people in the conversation: who is told what happens in it.
+
+    Bots are members too, and read no stream.
+    """
+    from ..models import ConversationMember
+
+    return ConversationMember.objects.filter(
+        conversation_id=conversation_id,
+        left_at__isnull=True,
+        user__bot_profile__isnull=True,
+    ).values_list("user_id", flat=True)
+
+
 def active_members_queryset():
     """Active members with the user rows a serializer needs, in MEMBER_ORDER.
 

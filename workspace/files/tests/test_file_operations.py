@@ -12,6 +12,7 @@ from django.core.files.base import ContentFile
 from django.test import TestCase
 from django.utils import timezone
 
+from workspace.files.events import OperationProgressed
 from workspace.files.models import File, FileOperation, FileShare
 from workspace.files.services import extract as extract_module
 from workspace.files.services import operations, trash, tree
@@ -531,10 +532,14 @@ class CancelTests(OperationFixture):
 class ProgressEventTests(OperationFixture):
     def progress(self, stream):
         return [
-            data
-            for name, data, _id in stream.poll("dirty")
-            if name == "files.operation.progressed"
+            event["data"]
+            for event, _resume_point in stream.poll("dirty")
+            if event["type"] == "files.operation.progressed"
         ]
+
+    def run_and_announce(self, operation):
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.run_to_end(operation)
 
     def test_the_owner_is_told_how_it_ended_and_nobody_else(self):
         mine = FilesSSEProvider(self.alice, None)
@@ -542,7 +547,7 @@ class ProgressEventTests(OperationFixture):
         _file(self.alice, "b.txt", self.dst)
         operation = self.start(MOVE, self.files, self.dst)
 
-        self.run_to_end(operation)
+        self.run_and_announce(operation)
 
         last = self.progress(mine)[-1]
         self.assertEqual(
@@ -565,7 +570,7 @@ class ProgressEventTests(OperationFixture):
         operation = self.start(MOVE, self.files, self.dst)
 
         with patch.object(operations, "_PROGRESS_INTERVAL", 0):
-            self.run_to_end(operation)
+            self.run_and_announce(operation)
 
         self.assertEqual(
             [data["status"] for data in self.progress(mine)], ["completed"]
@@ -573,14 +578,19 @@ class ProgressEventTests(OperationFixture):
 
     def test_progress_is_published_while_it_runs(self):
         operation = self.start(MOVE, self.files, self.dst)
+        seen = []
+
+        def announced(event_cls, announced_operation):
+            self.assertIs(event_cls, OperationProgressed)
+            self.assertEqual(announced_operation.pk, operation.pk)
+            seen.append(announced_operation.processed)
 
         with (
             patch.object(operations, "_PROGRESS_INTERVAL", 0),
-            patch.object(operations, "push_user_event") as push,
+            patch.object(operations, "emit", side_effect=announced),
         ):
             self.run_to_end(operation)
 
-        seen = [call.args[3]["processed"] for call in push.call_args_list]
         self.assertEqual(seen, [0, 1, 2, 3])
 
 
@@ -601,7 +611,8 @@ class RecoveryTests(OperationFixture):
         )
         stream = FilesSSEProvider(self.alice, None)
 
-        self.assertEqual(fail_stale_operations(), 1)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(fail_stale_operations(), 1)
 
         lost.refresh_from_db()
         self.assertEqual(lost.status, Status.FAILED)
@@ -610,8 +621,8 @@ class RecoveryTests(OperationFixture):
         self.assertEqual(alive.status, Status.RUNNING)
         self.assertEqual(
             {
-                (data["uuid"], data["status"])
-                for _name, data, _id in stream.poll("dirty")
+                (event["data"]["uuid"], event["data"]["status"])
+                for event, _resume_point in stream.poll("dirty")
             },
             {(str(lost.pk), "failed")},
         )

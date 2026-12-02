@@ -30,6 +30,7 @@ class FilesConfig(AppConfig):
 
         register_decoders()
 
+        from workspace.core.events import event_registry
         from workspace.core.module_registry import (
             CommandInfo,
             ModuleInfo,
@@ -37,6 +38,7 @@ class FilesConfig(AppConfig):
             registry,
         )
         from workspace.core.sse_registry import SSEProviderInfo, sse_registry
+        from workspace.files import events
         from workspace.files.search import search_files
         from workspace.files.sse_provider import FilesSSEProvider
 
@@ -67,6 +69,7 @@ class FilesConfig(AppConfig):
                 provider_cls=FilesSSEProvider,
             )
         )
+        event_registry.register_module(events)
 
         registry.register_commands(
             [

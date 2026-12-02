@@ -1,10 +1,19 @@
 import time
+from datetime import datetime, timedelta
 
+from django.utils import timezone
+
+from workspace.ai.events import (
+    STREAM,
+    ActiveTasksChanged,
+    GenerationFinished,
+    GenerationStarted,
+    ToolCallFinished,
+    ToolCallStarted,
+)
 from workspace.ai.models import AITask
-from workspace.ai.services.stream_steps import TOOL_CALL_FINISHED, TOOL_CALL_STARTED
-from workspace.core.sse_registry import SSEProvider
-
-GENERATION_CHANGED = "ai.generation.changed"
+from workspace.core.events import envelope
+from workspace.core.sse_registry import MailboxSSEProvider, read_user_events
 
 # How often a connection re-announces the generations still under way. The
 # chat page drops its typing bubble when nothing has kept it alive for a few
@@ -13,46 +22,24 @@ GENERATION_CHANGED = "ai.generation.changed"
 # its bubble while the model is still working.
 GENERATING_HEARTBEAT_SECONDS = 60
 
-
-def _step_events(envelopes):
-    """Queued steps as stream events.
-
-    One queued by another version of the app, in its own shape, is dropped:
-    both run side by side during a deploy.
-    """
-    return [
-        (envelope["type"], envelope["data"], None)
-        for envelope in envelopes
-        if "type" in envelope
-    ]
+_TOOL_CALLS = {ToolCallStarted.type, ToolCallFinished.type}
 
 
-class AIStreamSSEProvider(SSEProvider):
-    """Streams ephemeral bot progress steps.
+class AIStreamSSEProvider(MailboxSSEProvider):
+    """A bot at work in the reader's conversations.
 
-    ``poll`` reads the cache, so waking this provider on every tool
-    execution stays cheap; it queries the database only once per
-    ``GENERATING_HEARTBEAT_SECONDS``, to re-announce the generations still
-    under way. ``get_initial_events`` queries once per connection, to hand a
-    fresh page the state it could not have witnessed.
-
-    Events carry no SSE id on purpose: Last-Event-Id is shared by all
-    providers on the stream and the chat provider resolves it as a message
-    UUID for replay; steps are fire-and-forget and need no replay.
+    The services emit the tools it runs and the start and end of each reply.
+    The stream adds what nobody emits: the replies under way when a page
+    arrives, their repetition while they last, and the end of one whose worker
+    died without a word.
     """
 
-    events = frozenset({GENERATION_CHANGED, TOOL_CALL_STARTED, TOOL_CALL_FINISHED})
+    slug = STREAM
 
     def __init__(self, user, last_event_id):
         super().__init__(user, last_event_id)
-        from workspace.ai.services.stream_steps import latest_step_id
-
-        # Steps queued before this connection belong to a generation it did
-        # not witness; replaying them would raise a phantom typing bubble on
-        # a page load. Start from the tail and only stream what comes next.
-        self._cursor = latest_step_id(user.id)
-        self._announced_generating = set()
-        self._last_generating_check = time.monotonic()
+        self._announced = set()
+        self._last_check = time.monotonic()
 
     def _conversations_generating(self):
         """Ids of the user's conversations with a bot response under way.
@@ -74,133 +61,81 @@ class AIStreamSSEProvider(SSEProvider):
         mine = user_conversation_ids(self.user).filter(conversation_id__in=candidates)
         return {str(uuid) for uuid in mine}
 
+    def _generations(self, running):
+        """A start for each reply under way, an end for each one announced
+        that no longer is."""
+        ended = self._announced - running
+        self._announced = running
+        self._last_check = time.monotonic()
+        return [
+            *(self._generation(GenerationStarted, c) for c in sorted(running)),
+            *(self._generation(GenerationFinished, c) for c in sorted(ended)),
+        ]
+
+    @staticmethod
+    def _generation(event_cls, conversation):
+        return (envelope(event_cls, {"conversation": conversation}), None)
+
+    def _steps_so_far(self, running):
+        """The tool steps already shown of the replies under way.
+
+        A page load lands with no memory of what came before it: without
+        these the bubble would stay bare until the next tool starts, a minute
+        away on an image. Steps of a reply that has since finished are left
+        out, so a reload never brings back a bubble for work that is done.
+        """
+        from workspace.ai.services.stream_steps import STEP_REPLAY_SECONDS
+
+        since = timezone.now() - timedelta(seconds=STEP_REPLAY_SECONDS)
+        entries, _cursor = read_user_events(self.slug, self.user.id, 0)
+        return [
+            (event, None)
+            for _seq, event in entries
+            if event["type"] in _TOOL_CALLS
+            and event["data"].get("conversation") in running
+            and datetime.fromisoformat(event["time"]) >= since
+        ]
+
     def get_initial_events(self):
-        """Hand a fresh connection the generations already under way.
-
-        A page load lands with no memory of what came before it, so without
-        this the bubble stays down until the next tool starts - a minute away
-        on an image. Announcing the running conversations is also what makes
-        replaying their queued steps safe: steps left over from a generation
-        that has since finished are skipped, so a reload never resurrects a
-        bubble for work that is already done.
-
-        The snapshot is sent even when nothing is running: a reconnecting
-        client (mobile resume opens a brand-new EventSource, so the chat
-        provider replays nothing) may still be showing a bubble raised
-        before the stream dropped, and the empty set is what tells it the
-        generation ended while it was away.
-        """
-        from workspace.ai.services.stream_steps import read_steps
-
         running = self._conversations_generating()
-        events = [self._generating_event(running)]
-        if running:
-            envelopes, self._cursor = read_steps(self.user.id, None)
-            events.extend(
-                event
-                for event in _step_events(envelopes)
-                if event[1].get("conversation") in running
-            )
-        return events
-
-    def _generating_event(self, running):
-        self._announced_generating = running
-        self._last_generating_check = time.monotonic()
-        return (GENERATION_CHANGED, {"conversations": sorted(running)}, None)
-
-    def _generating_heartbeat(self):
-        """The snapshot again, while a generation runs or right after it ends.
-
-        A tool step is the only other thing that keeps the bubble up, and a
-        model can compose for minutes after its last tool - or call none at
-        all. Once nothing runs and the client was told so, the heartbeat goes
-        quiet: an empty snapshot repeated every minute would only cost a
-        query and a frame per idle tab.
-        """
-        if (
-            time.monotonic() - self._last_generating_check
-            < GENERATING_HEARTBEAT_SECONDS
-        ):
-            return []
-        running = self._conversations_generating()
-        if not running and not self._announced_generating:
-            self._last_generating_check = time.monotonic()
-            return []
-        return [self._generating_event(running)]
+        events = self._generations(running)
+        if running and not self.resumed:
+            events.extend(self._steps_so_far(running))
+        return [*events, *super().get_initial_events()]
 
     def poll(self, cache_value):
-        from workspace.ai.services.stream_steps import read_steps
+        events = super().poll(cache_value)
+        for event, _resume_point in events:
+            conversation = event["data"].get("conversation")
+            if event["type"] == GenerationStarted.type:
+                self._announced = self._announced | {conversation}
+            elif event["type"] == GenerationFinished.type:
+                self._announced = self._announced - {conversation}
 
-        events = self._generating_heartbeat()
-        envelopes, self._cursor = read_steps(self.user.id, self._cursor)
-        events.extend(_step_events(envelopes))
+        if time.monotonic() - self._last_check >= GENERATING_HEARTBEAT_SECONDS:
+            running = self._conversations_generating()
+            # Once nothing runs and the page was told so, the heartbeat goes
+            # quiet: nothing to repeat, nothing to end.
+            if running or self._announced:
+                events.extend(self._generations(running))
+            else:
+                self._last_check = time.monotonic()
         return events
 
 
-class AISSEProvider(SSEProvider):
-    """SSE provider for AI task completion notifications."""
+class AISSEProvider(MailboxSSEProvider):
+    """The reader's own AI tasks: those under way when the stream opens, then
+    each one as it ends."""
 
-    events = frozenset(
-        {"ai.active_tasks.changed", "ai.task.completed", "ai.task.failed"}
-    )
+    slug = "ai"
 
     def get_initial_events(self):
         tasks = AITask.objects.filter(
             owner=self.user,
             status__in=[AITask.Status.PENDING, AITask.Status.RUNNING],
         ).values("uuid", "task_type", "status")
-
-        if not tasks:
-            return []
-
-        return [
-            (
-                "ai.active_tasks.changed",
-                {
-                    "tasks": [
-                        {
-                            "uuid": str(t["uuid"]),
-                            "task_type": t["task_type"],
-                            "status": t["status"],
-                        }
-                        for t in tasks
-                    ],
-                },
-                None,
-            )
-        ]
-
-    def poll(self, cache_value):
-        # Only query when notify_sse('ai', user_id) was called
-        if cache_value is None:
-            return []
-
-        from datetime import timedelta
-
-        from django.utils import timezone
-
-        cutoff = timezone.now() - timedelta(seconds=30)
-        tasks = AITask.objects.filter(
-            owner=self.user,
-            status__in=[AITask.Status.COMPLETED, AITask.Status.FAILED],
-            completed_at__gte=cutoff,
-        ).values("uuid", "task_type", "status", "result", "error")
-
         events = []
-        for t in tasks:
-            verb = "failed" if t["status"] == AITask.Status.FAILED else "completed"
-            events.append(
-                (
-                    f"ai.task.{verb}",
-                    {
-                        "uuid": str(t["uuid"]),
-                        "task_type": t["task_type"],
-                        "status": t["status"],
-                        "result": t["result"],
-                        "error": t["error"],
-                    },
-                    str(t["uuid"]),
-                )
-            )
-
-        return events
+        if tasks:
+            active = [{**task, "uuid": str(task["uuid"])} for task in tasks]
+            events.append((envelope(ActiveTasksChanged, {"tasks": active}), None))
+        return [*events, *super().get_initial_events()]

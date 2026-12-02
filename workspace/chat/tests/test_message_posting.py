@@ -1,7 +1,8 @@
 """Side effects of posting a chat message, per entry point.
 
 Posting a message is five effects, not one: the row, the unread counters,
-the conversation bump, the live SSE fan-out and the notification pipeline.
+the conversation bump, the event told to its people and the notification
+pipeline.
 These tests pin the full set down at each entry point so no site can quietly
 implement four out of five again.
 """
@@ -9,6 +10,7 @@ implement four out of five again.
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.test import TestCase
 from rest_framework.test import APIClient, APITestCase
 
@@ -24,6 +26,7 @@ from workspace.chat.models import (
     MessageInteraction,
 )
 from workspace.chat.services.posting import post_message
+from workspace.chat.tests.stream import envelopes, told
 from workspace.notifications.models import Notification
 
 User = get_user_model()
@@ -34,6 +37,7 @@ class MessagePostingMixin:
 
     def setUp(self):
         super().setUp()
+        cache.clear()
         self.author = User.objects.create_user(username="author", password="p")
         self.alice = User.objects.create_user(username="alice", password="p")
         self.bob = User.objects.create_user(username="bob", password="p")
@@ -49,8 +53,6 @@ class MessagePostingMixin:
             ConversationMember.objects.create(conversation=self.conv, user=u)
 
     def tearDown(self):
-        from django.core.cache import cache
-
         cache.clear()
         super().tearDown()
 
@@ -63,8 +65,13 @@ class MessagePostingMixin:
     def _updated_at(self):
         return Conversation.objects.get(pk=self.conv.pk).updated_at
 
-    def _sse_targets(self, mock_sse):
-        return {call.args[1] for call in mock_sse.call_args_list}
+    def _created(self, user):
+        """The messages *user*'s pages were told of, as their events carry them."""
+        return [
+            data["message"]
+            for event_type, data in told(user.pk)
+            if event_type == "chat.message.created"
+        ]
 
     def _notified(self):
         return set(
@@ -74,7 +81,6 @@ class MessagePostingMixin:
         )
 
 
-@patch("workspace.chat.services.notifications.notify_sse")
 @patch("workspace.notifications.tasks.send_push_notification.delay")
 class PostMessageTests(MessagePostingMixin, TestCase):
     """workspace.chat.services.posting.post_message
@@ -83,7 +89,7 @@ class PostMessageTests(MessagePostingMixin, TestCase):
     the side effects, so a caller cannot create one without the other.
     """
 
-    def test_creates_the_row_with_the_given_fields(self, _push, _sse):
+    def test_creates_the_row_with_the_given_fields(self, _push):
         root = Message.objects.create(
             conversation=self.conv, author=self.alice, body="root"
         )
@@ -107,20 +113,22 @@ class PostMessageTests(MessagePostingMixin, TestCase):
         self.assertEqual(message.thread_root_id, root.pk)
         self.assertEqual(message.kind, Message.Kind.USER)
 
-    def test_delivers_without_an_enclosing_transaction(self, mock_push, mock_sse):
+    def test_delivers_without_an_enclosing_transaction(self, mock_push):
         before = self._updated_at()
 
         with self.captureOnCommitCallbacks(execute=True):
-            post_message(self.conv, self.author, "hello")
+            message = post_message(self.conv, self.author, "hello")
 
         self.assertEqual(self._unread(self.alice), 1)
         self.assertEqual(self._unread(self.author), 0)
         self.assertGreater(self._updated_at(), before)
-        self.assertIn(self.alice.id, self._sse_targets(mock_sse))
+        (created,) = self._created(self.alice)
+        self.assertEqual(created["uuid"], str(message.uuid))
+        self.assertEqual(created["body"], "hello")
         self.assertEqual(self._notified(), {self.alice.id, self.bob.id})
         self.assertEqual(mock_push.call_count, 2)
 
-    def test_opting_out_creates_the_row_and_nothing_else(self, mock_push, mock_sse):
+    def test_opting_out_creates_the_row_and_nothing_else(self, mock_push):
         before = self._updated_at()
 
         with self.captureOnCommitCallbacks(execute=True) as callbacks:
@@ -137,12 +145,12 @@ class PostMessageTests(MessagePostingMixin, TestCase):
         for user in (self.author, self.alice, self.bob, self.bot):
             self.assertEqual(self._unread(user), 0)
         self.assertEqual(self._updated_at(), before)
-        mock_sse.assert_not_called()
+        for user in (self.author, self.alice, self.bob, self.bot):
+            self.assertEqual(told(user.pk), [])
         self.assertEqual(self._notified(), set())
         mock_push.assert_not_called()
 
 
-@patch("workspace.chat.services.notifications.notify_sse")
 @patch("workspace.notifications.tasks.send_push_notification.delay")
 class SendMessageEndpointTests(MessagePostingMixin, APITestCase):
     """POST /api/v1/chat/conversations/<uuid>/messages"""
@@ -163,25 +171,41 @@ class SendMessageEndpointTests(MessagePostingMixin, APITestCase):
             with patch("workspace.chat.services.bot_replies.trigger_bot_response"):
                 return self.client.post(self.url, {"body": body}, format="json")
 
-    def test_increments_unread_for_others_and_not_the_author(self, _push, _sse):
+    def test_increments_unread_for_others_and_not_the_author(self, _push):
         self._send()
 
         self.assertEqual(self._unread(self.alice), 1)
         self.assertEqual(self._unread(self.bob), 1)
         self.assertEqual(self._unread(self.author), 0)
 
-    def test_bumps_the_conversation(self, _push, _sse):
+    def test_bumps_the_conversation(self, _push):
         before = self._updated_at()
         self._send()
         self.assertGreater(self._updated_at(), before)
 
-    def test_fans_out_sse_to_the_other_members(self, _push, mock_sse):
-        self._send()
-        self.assertIn(self.alice.id, self._sse_targets(mock_sse))
-        self.assertIn(self.bob.id, self._sse_targets(mock_sse))
-        self.assertNotIn(self.author.id, self._sse_targets(mock_sse))
+    def test_tells_every_human_member_the_author_included(self, _push):
+        """The author's other pages show the message too. A bot reads no stream."""
+        resp = self._send()
 
-    def test_notifies_the_other_human_members(self, mock_push, _sse):
+        for user in (self.alice, self.bob, self.author):
+            (created,) = self._created(user)
+            self.assertEqual(created["uuid"], resp.json()["uuid"])
+            self.assertEqual(created["author"]["id"], self.author.id)
+        self.assertEqual(told(self.bot.pk), [])
+
+    def test_the_event_names_the_message_its_conversation_and_its_author(self, _push):
+        resp = self._send()
+
+        (event,) = envelopes(self.alice.pk)
+        self.assertEqual(event["type"], "chat.message.created")
+        self.assertEqual(event["subject"], resp.json()["uuid"])
+        self.assertEqual(event["actor"]["id"], self.author.id)
+        self.assertEqual(
+            {key: event["data"][key] for key in ("uuid", "conversation")},
+            {"uuid": resp.json()["uuid"], "conversation": str(self.conv.uuid)},
+        )
+
+    def test_notifies_the_other_human_members(self, mock_push):
         self._send()
 
         self.assertEqual(self._notified(), {self.alice.id, self.bob.id})
@@ -208,28 +232,28 @@ class FanOutIsolationTests(MessagePostingMixin, APITestCase):
                 return self.client.post(self.url, {"body": "hello"}, format="json")
 
     @patch(
-        "workspace.chat.services.posting.notify_conversation_members",
+        "workspace.core.events.push_user_event",
         side_effect=RuntimeError("redis down"),
     )
-    def test_a_failing_sse_fan_out_still_notifies(self, _sse, _push):
-        self._send()
+    def test_a_failing_sse_fan_out_still_notifies(self, mock_push_event, _push):
+        # The test runner logs what the database wrapper would.
+        with self.assertLogs("django.test", level="ERROR"):
+            self._send()
 
+        mock_push_event.assert_called()
         self.assertEqual(self._notified(), {self.alice.id, self.bob.id})
 
     @patch(
         "workspace.chat.services.posting.notify_new_message",
         side_effect=RuntimeError("broker down"),
     )
-    @patch("workspace.chat.services.notifications.notify_sse")
-    def test_a_failing_notification_still_refreshes_clients(
-        self, mock_sse, _notify, _push
-    ):
-        self._send()
+    def test_a_failing_notification_still_refreshes_clients(self, _notify, _push):
+        with self.assertLogs("django.test", level="ERROR"):
+            self._send()
 
-        self.assertIn(self.alice.id, self._sse_targets(mock_sse))
+        self.assertEqual(len(self._created(self.alice)), 1)
 
 
-@patch("workspace.chat.services.notifications.notify_sse")
 @patch("workspace.notifications.tasks.send_push_notification.delay")
 class BotReplyTests(MessagePostingMixin, TestCase):
     """workspace.ai.services.responses.post_bot_message"""
@@ -258,24 +282,28 @@ class BotReplyTests(MessagePostingMixin, TestCase):
                 ai_task=self.ai_task,
             )
 
-    def test_increments_unread_for_everyone_but_the_bot(self, _push, _sse):
+    def test_increments_unread_for_everyone_but_the_bot(self, _push):
         self._reply()
 
         self.assertEqual(self._unread(self.author), 1)
         self.assertEqual(self._unread(self.alice), 1)
         self.assertEqual(self._unread(self.bot), 0)
 
-    def test_bumps_the_conversation(self, _push, _sse):
+    def test_bumps_the_conversation(self, _push):
         before = self._updated_at()
         self._reply()
         self.assertGreater(self._updated_at(), before)
 
-    def test_fans_out_sse_to_the_humans(self, _push, mock_sse):
-        self._reply()
-        self.assertIn(self.author.id, self._sse_targets(mock_sse))
-        self.assertNotIn(self.bot.id, self._sse_targets(mock_sse))
+    def test_tells_the_humans(self, _push):
+        _body, message = self._reply()
 
-    def test_notifies_the_humans(self, mock_push, _sse):
+        for user in (self.author, self.alice, self.bob):
+            (created,) = self._created(user)
+            self.assertEqual(created["uuid"], str(message.uuid))
+            self.assertEqual(created["author"]["id"], self.bot.id)
+        self.assertEqual(told(self.bot.pk), [])
+
+    def test_notifies_the_humans(self, mock_push):
         self._reply()
 
         self.assertEqual(
@@ -285,7 +313,6 @@ class BotReplyTests(MessagePostingMixin, TestCase):
         self.assertEqual(mock_push.call_count, 3)
 
 
-@patch("workspace.chat.services.notifications.notify_sse")
 @patch("workspace.notifications.tasks.send_push_notification.delay")
 class InteractionAnswerTests(MessagePostingMixin, APITestCase):
     """POST /api/v1/chat/messages/<uuid>/answer
@@ -316,7 +343,7 @@ class InteractionAnswerTests(MessagePostingMixin, APITestCase):
             with patch("workspace.chat.services.bot_replies.trigger_bot_response"):
                 return self.client.post(self.url, {"option_index": 0}, format="json")
 
-    def test_posts_the_answer_as_a_message(self, _push, _sse):
+    def test_posts_the_answer_as_a_message(self, _push):
         resp = self._answer()
         self.assertEqual(resp.status_code, 201)
         self.assertTrue(
@@ -327,24 +354,46 @@ class InteractionAnswerTests(MessagePostingMixin, APITestCase):
             ).exists()
         )
 
-    def test_increments_unread_for_the_other_members(self, _push, _sse):
+    def test_increments_unread_for_the_other_members(self, _push):
         self._answer()
 
         self.assertEqual(self._unread(self.alice), 1)
         self.assertEqual(self._unread(self.bob), 1)
         self.assertEqual(self._unread(self.author), 0)
 
-    def test_bumps_the_conversation(self, _push, _sse):
+    def test_bumps_the_conversation(self, _push):
         before = self._updated_at()
         self._answer()
         self.assertGreater(self._updated_at(), before)
 
-    def test_fans_out_sse_to_the_other_members(self, _push, mock_sse):
-        self._answer()
-        self.assertIn(self.alice.id, self._sse_targets(mock_sse))
-        self.assertNotIn(self.author.id, self._sse_targets(mock_sse))
+    def test_tells_every_human_member_whoever_answered_included(self, _push):
+        resp = self._answer()
 
-    def test_notifies_the_other_human_members(self, mock_push, _sse):
+        for user in (self.alice, self.bob, self.author):
+            (created,) = self._created(user)
+            self.assertEqual(created["uuid"], resp.json()["uuid"])
+            self.assertEqual(created["body"], "Formal")
+        self.assertEqual(told(self.bot.pk), [])
+
+    def test_tells_the_question_was_answered(self, _push):
+        resp = self._answer()
+
+        interaction = MessageInteraction.objects.get(message=self.question)
+        for user in (self.alice, self.bob, self.author):
+            (answered,) = [
+                data
+                for event_type, data in told(user.pk)
+                if event_type == "chat.interaction.updated"
+            ]
+            self.assertEqual(answered["uuid"], str(interaction.uuid))
+            self.assertEqual(answered["message"], str(self.question.uuid))
+            self.assertEqual(answered["conversation"], str(self.conv.uuid))
+            self.assertEqual(
+                answered["interaction"]["state"]["answer_message_id"],
+                resp.json()["uuid"],
+            )
+
+    def test_notifies_the_other_human_members(self, mock_push):
         self._answer()
 
         self.assertEqual(self._notified(), {self.alice.id, self.bob.id})
@@ -357,8 +406,8 @@ class CallSystemMessageTests(MessagePostingMixin, TestCase):
 
     Starting a call posts a system message, and that message deliberately
     skips most of the set: nobody's unread counter moves and nobody is
-    notified. Its live delivery is the call's own SSE event, which every
-    member receives - the starter included, unlike a regular message.
+    notified. Its live delivery is the call's own event, told to every
+    human member, the starter included.
     """
 
     def _start(self):
@@ -390,11 +439,15 @@ class CallSystemMessageTests(MessagePostingMixin, TestCase):
         self.assertEqual(self._notified(), set())
         mock_push.assert_not_called()
 
-    def test_announces_the_call_to_every_member(self, _push):
+    def test_announces_the_call_to_every_human_member(self, _push):
         from workspace.chat.tests.call_events import call_events
 
         self._start()
 
-        for user in (self.author, self.alice, self.bob, self.bot):
+        for user in (self.author, self.alice, self.bob):
             events = [name for name, _data in call_events(user.id)]
-            self.assertIn("chat.call.started", events, user.username)
+            self.assertEqual(events, ["chat.call.started"], user.username)
+        # A bot reads no stream.
+        self.assertEqual(call_events(self.bot.id), [])
+        # The system message itself is told to nobody: the call event shows it.
+        self.assertEqual(self._created(self.alice), [])

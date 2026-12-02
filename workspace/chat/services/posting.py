@@ -13,8 +13,11 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
+from workspace.core.events import emit
+
+from ..events import MessageCreated
 from ..models import Conversation, ConversationMember, Message, ThreadParticipant
-from .notifications import notify_conversation_members, notify_new_message
+from .notifications import notify_new_message
 from .threads import ensure_participants, participant_user_ids
 
 
@@ -135,10 +138,7 @@ def _deliver_message(
             unread_count=F("unread_count") + 1,
         )
 
-    transaction.on_commit(
-        lambda: notify_conversation_members(conversation, exclude_user=author),
-        robust=True,
-    )
+    emit(MessageCreated, message, actor=author)
     transaction.on_commit(
         lambda: notify_new_message(
             conversation,

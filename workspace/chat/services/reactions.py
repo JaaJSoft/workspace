@@ -5,8 +5,9 @@ from django.db.models import Count
 from django.utils import timezone
 
 from workspace.common.cache import cached, invalidate_tags
-from workspace.users.serializers import UserSummarySerializer
+from workspace.core.events import emit
 
+from ..events import ReactionAdded, ReactionRemoved
 from ..models import Reaction
 
 # Emojis used to pad the quick-reaction bar when the user has little or no
@@ -61,38 +62,26 @@ def invalidate_quick_reactions(user_id) -> None:
 def set_reaction(message, user, emoji):
     """*user* reacts to *message* with *emoji*; False if it was deleted. Idempotent."""
     from .deletion import lock_live_message
-    from .notifications import notify_conversation_members
 
     with transaction.atomic():
         if not lock_live_message(message):
             return False
-        _reaction, created = Reaction.objects.get_or_create(
+        reaction, created = Reaction.objects.get_or_create(
             message=message, user=user, emoji=emoji
         )
     if created:
-        notify_conversation_members(message.conversation, exclude_user=user)
+        emit(ReactionAdded, reaction, actor=user)
         invalidate_quick_reactions(user.id)
     return True
 
 
 def remove_reaction(message, user, emoji):
     """*user* takes their *emoji* off *message*. Idempotent."""
-    from .notifications import push_conversation_event
-
     deleted, _rows = Reaction.objects.filter(
         message=message, user=user, emoji=emoji
     ).delete()
     if not deleted:
         return
-    push_conversation_event(
-        message.conversation,
-        "chat.reaction.removed",
-        {
-            "message": str(message.uuid),
-            "conversation": str(message.conversation_id),
-            "emoji": emoji,
-            "user": dict(UserSummarySerializer(user).data),
-        },
-        exclude_user=user,
-    )
+    # The row is gone: the event is told from a reaction that is never saved.
+    emit(ReactionRemoved, Reaction(message=message, user=user, emoji=emoji), actor=user)
     invalidate_quick_reactions(user.id)

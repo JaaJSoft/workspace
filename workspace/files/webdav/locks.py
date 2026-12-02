@@ -91,9 +91,12 @@ class AppLockManager(LockManager):
             lock_token="",
         )
         if cleared and file_obj is not None:
-            from workspace.files.sse_provider import push_file_event
+            from workspace.core.events import emit
+            from workspace.files.events import LockReleased
 
-            push_file_event(file_obj, "files.lock.released", file_obj.locked_by)
+            # No actor: the holder's own pages are told too, a lock taken
+            # from another program being theirs to see go.
+            emit(LockReleased, file_obj)
 
 
 def _dav_file(url, principal):

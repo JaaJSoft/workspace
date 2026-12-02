@@ -70,6 +70,11 @@ class ProjectsConfig(AppConfig):
             SSEProviderInfo(slug="projects", provider_cls=ProjectsSSEProvider)
         )
 
+        from workspace.core.events import event_registry
+        from workspace.projects import events
+
+        event_registry.register_module(events)
+
         from workspace.ai.tool_registry import tool_registry
         from workspace.projects.ai_tools import ProjectsToolProvider
 

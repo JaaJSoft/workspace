@@ -12,9 +12,15 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone, translation
 from django.utils.translation import gettext
 
-from workspace.users.serializers import UserSummarySerializer
+from workspace.core.events import emit
 
-from .call_signaling import push_call_event
+from ..events import (
+    CallEnded,
+    CallParticipantJoined,
+    CallParticipantLeft,
+    CallStarted,
+    MessageUpdated,
+)
 
 DEFAULT_MEDIA_STATE = {"audio": True}
 
@@ -133,39 +139,6 @@ def list_active_participants(session):
     )
 
 
-def _active_member_ids(conversation_id):
-    from ..models import ConversationMember
-
-    return list(
-        ConversationMember.objects.filter(
-            conversation_id=conversation_id, left_at__isnull=True
-        ).values_list("user_id", flat=True)
-    )
-
-
-def user_summary(user):
-    """*user* as a call event shows them."""
-    return dict(UserSummarySerializer(user).data)
-
-
-def _broadcast(
-    conversation_id, event_type, data, exclude_user_id=None, member_ids=None
-):
-    """Fan a call event out to every active conversation member, then wake them.
-
-    Sent once the call change commits: one rolled back is never announced.
-    """
-    if member_ids is None:
-        member_ids = _active_member_ids(conversation_id)
-    recipients = [uid for uid in member_ids if uid != exclude_user_id]
-
-    def push():
-        for uid in recipients:
-            push_call_event(uid, event_type, data)
-
-    transaction.on_commit(push, robust=True)
-
-
 def system_call_label(tool_data):
     """What a call's system message says, in the active language."""
     if tool_data.get("state") == "ended":
@@ -247,25 +220,14 @@ def _start_or_join_once(user, conversation_id):
     touch_presence(session.uuid, user.id, DEFAULT_MEDIA_STATE)
 
     if created_session:
-        _broadcast(
-            conversation_id,
-            "chat.call.started",
-            {
-                "uuid": str(session.uuid),
-                "conversation": str(conversation_id),
-                "started_by": user_summary(user),
-                "media_kind": session.media_kind,
-            },
-        )
+        emit(CallStarted, session, actor=user)
     else:
-        _broadcast(
-            conversation_id,
-            "chat.call_participant.joined",
-            {
-                "call": str(session.uuid),
-                "user": user_summary(user),
-                "media_state": DEFAULT_MEDIA_STATE,
-            },
+        emit(
+            CallParticipantJoined,
+            session,
+            actor=user,
+            user=user,
+            media_state=DEFAULT_MEDIA_STATE,
         )
 
     return session, participant, created_session
@@ -318,11 +280,7 @@ def leave_call(user, conversation_id):
     drop_presence(session.uuid, user.id)
 
     if CallParticipant.objects.filter(session=session, left_at__isnull=True).exists():
-        _broadcast(
-            conversation_id,
-            "chat.call_participant.left",
-            {"call": str(session.uuid), "user": user_summary(user)},
-        )
+        emit(CallParticipantLeft, session, actor=user, user=user)
         return session
 
     return _end_call(session)
@@ -349,16 +307,9 @@ def _end_call(session):
         msg.body = _render_system_call_body("ended", duration)
         msg.edited_at = timezone.now()
         msg.save(update_fields=["tool_data", "body", "edited_at"])
+        emit(MessageUpdated, msg)
 
-    _broadcast(
-        session.conversation_id,
-        "chat.call.ended",
-        {
-            "uuid": str(session.uuid),
-            "duration": duration,
-            "duration_label": label,
-        },
-    )
+    emit(CallEnded, session, duration=duration, duration_label=label)
     return session
 
 
@@ -385,14 +336,8 @@ def cleanup_stale_participants(session):
     left = [participant.user for participant in stale.select_related("user")]
     if left:
         stale.update(left_at=timezone.now())
-        member_ids = _active_member_ids(session.conversation_id)
         for user in left:
-            _broadcast(
-                session.conversation_id,
-                "chat.call_participant.left",
-                {"call": str(session.uuid), "user": user_summary(user)},
-                member_ids=member_ids,
-            )
+            emit(CallParticipantLeft, session, user=user)
 
     if not CallParticipant.objects.filter(
         session=session, left_at__isnull=True

@@ -165,6 +165,7 @@ function chatApp(currentUserId) {
     // the server's queue, so everything they would have changed is asked for
     // again: the list, the open conversation and its call.
     catchUpAfterReconnect() {
+      this.dropSilentGenerations();
       this.resyncConversations();
       if (!this.activeConversation) return;
       // An unpin made while the stream was down is not replayed to it.

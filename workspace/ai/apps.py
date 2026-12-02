@@ -22,6 +22,11 @@ class AIConfig(AppConfig):
             )
         )
 
+        from workspace.ai import events
+        from workspace.core.events import event_registry
+
+        event_registry.register_module(events)
+
         from workspace.ai.tool_registry import tool_registry
         from workspace.ai.tools import CoreToolProvider
 

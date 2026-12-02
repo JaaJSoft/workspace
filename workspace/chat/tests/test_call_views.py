@@ -7,7 +7,8 @@ from rest_framework.test import APIClient
 
 from workspace.chat.models import Conversation, ConversationMember
 from workspace.chat.services import calls
-from workspace.chat.tests.call_events import call_events, queue_position
+from workspace.chat.tests.call_events import call_events
+from workspace.chat.tests.stream import queue_position
 
 
 class CallViewTests(TestCase):
@@ -112,11 +113,12 @@ class CallViewTests(TestCase):
         self.client.post(self._url("/join"))
         before = queue_position(self.b.id)
         self.client.force_authenticate(self.a)
-        resp = self.client.post(
-            self._url("/signal"),
-            {"recipient": self.b.id, "signal": {"type": "offer", "sdp": "x"}},
-            format="json",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.client.post(
+                self._url("/signal"),
+                {"recipient": self.b.id, "signal": {"type": "offer", "sdp": "x"}},
+                format="json",
+            )
         self.assertEqual(resp.status_code, 204)
         self.assertEqual(resp.content, b"")
         ((event_type, data),) = call_events(self.b.id, after=before)
@@ -132,11 +134,12 @@ class CallViewTests(TestCase):
         self.client.post(self._url("/join"))
 
         def answer(user_id):
-            resp = self.client.post(
-                self._url("/signal"),
-                {"recipient": user_id, "signal": {"type": "offer"}},
-                format="json",
-            )
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.client.post(
+                    self._url("/signal"),
+                    {"recipient": user_id, "signal": {"type": "offer"}},
+                    format="json",
+                )
             return resp.status_code, resp.content.replace(str(user_id).encode(), b"?")
 
         self.assertEqual(answer(self.outsider.id), answer(99999))
@@ -167,6 +170,30 @@ class CallViewTests(TestCase):
         self.assertEqual(
             calls.get_presence(session.uuid)[str(self.a.id)], {"audio": False}
         )
+
+    def test_a_changed_media_state_is_told_to_the_others_only(self):
+        """The page that muted itself already shows it."""
+        self.client.force_authenticate(self.a)
+        self.client.post(self._url("/join"))
+        session = calls.get_active_call(self.conv.uuid)
+        before = {user.id: queue_position(user.id) for user in (self.a, self.b)}
+
+        def beat(media_state):
+            with self.captureOnCommitCallbacks(execute=True):
+                return self.client.post(
+                    self._url("/heartbeat"), {"media_state": media_state}, format="json"
+                )
+
+        beat({"audio": False})
+        # A beat that changes nothing tells nobody.
+        beat({"audio": False})
+
+        (event,) = call_events(self.b.id, after=before[self.b.id])
+        self.assertEqual(event[0], "chat.call_participant.updated")
+        self.assertEqual(event[1]["call"], str(session.uuid))
+        self.assertEqual(event[1]["user"]["id"], self.a.id)
+        self.assertEqual(event[1]["media_state"], {"audio": False})
+        self.assertEqual(call_events(self.a.id, after=before[self.a.id]), [])
 
     def test_signal_with_boolean_user_id_rejected(self):
         self.client.force_authenticate(self.a)

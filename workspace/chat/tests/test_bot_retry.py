@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
@@ -13,6 +14,8 @@ from workspace.chat.models import (
     Message,
     MessageAttachment,
 )
+
+from .stream import told
 
 User = get_user_model()
 
@@ -118,8 +121,23 @@ class BotRetryTests(APITestCase):
         self.alice_member.refresh_from_db()
         self.assertEqual(self.alice_member.unread_count, 0)
 
-    def test_the_other_members_are_notified(self, trigger):
-        with patch("workspace.chat.services.notifications.notify_sse") as notify:
-            self.retry()
+    def test_the_removal_is_told_to_the_people_of_the_conversation(self, trigger):
+        """Whoever retried included, for their other pages. A bot reads no stream."""
+        cache.clear()
+        self.addCleanup(cache.clear)
 
-        notify.assert_any_call("chat", self.bot.pk, dirty=True)
+        self.retry()
+
+        self.assertEqual(
+            told(self.alice.pk),
+            [
+                (
+                    "chat.message.deleted",
+                    {
+                        "uuid": str(self.failed.uuid),
+                        "conversation": str(self.conv.uuid),
+                    },
+                )
+            ],
+        )
+        self.assertEqual(told(self.bot.pk), [])

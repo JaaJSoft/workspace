@@ -5,8 +5,10 @@ from django.db.models import F, Q, Value
 from django.db.models.functions import Greatest
 from django.utils import timezone
 
+from workspace.core.events import emit
+
+from ..events import ConversationRead
 from ..models import Conversation, ConversationMember
-from .notifications import notify_conversation_members
 from .threads import mark_conversation_threads_read, mark_thread_read
 
 
@@ -36,7 +38,7 @@ def mark_conversation_read(membership):
     # Clear this conversation's unread notification (cache + SSE included).
     conversation = Conversation(pk=membership.conversation_id)
     mark_source_read(membership.user, conversation)
-    notify_conversation_members(conversation, exclude_user=membership.user)
+    emit(ConversationRead, conversation, actor=membership.user)
 
 
 @transaction.atomic

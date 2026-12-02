@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 from django.db import transaction
 from django.http import Http404
 from django.utils import timezone
@@ -13,7 +15,14 @@ from rest_framework.views import APIView
 from workspace.common.exceptions import Conflict
 from workspace.common.mixins import CacheControlMixin
 from workspace.common.views import LinkView
+from workspace.core.events import emit
 
+from ..events import (
+    ConversationCleared,
+    InteractionUpdated,
+    MessageDeleted,
+    MessageUpdated,
+)
 from ..filters import MessageFilter
 from ..models import Conversation, ConversationMember, Message, MessageInteraction
 from ..serializers import (
@@ -29,7 +38,6 @@ from ..services import bot_replies, pins
 from ..services.conversations import can_clear_conversation
 from ..services.deletion import clear_conversation, remove_message, soft_delete_message
 from ..services.editing import edit_message
-from ..services.notifications import notify_conversation_members
 from ..services.posting import post_message
 from ..services.reactions import remove_reaction, set_reaction
 from ..services.reading import read_thread
@@ -127,8 +135,10 @@ class MessageListView(CacheControlMixin, ConversationMixin, ListCreateAPIView):
                 _("Only a private conversation with an AI can be cleared.")
             )
         clear_conversation(self.conversation_uuid)
-        notify_conversation_members(
-            Conversation(pk=self.conversation_uuid), exclude_user=request.user
+        emit(
+            ConversationCleared,
+            Conversation(pk=self.conversation_uuid),
+            actor=request.user,
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -167,7 +177,7 @@ class MessageDetailView(MessageMixin, RetrieveUpdateDestroyAPIView):
         # False when the message was deleted while the request ran.
         if not edit_message(message, body.validated_data["body"]):
             raise Http404
-        notify_conversation_members(message.conversation, exclude_user=request.user)
+        emit(MessageUpdated, message, actor=request.user)
         return Response(self.get_serializer(self.get_object()).data)
 
     @transaction.atomic
@@ -180,7 +190,7 @@ class MessageDetailView(MessageMixin, RetrieveUpdateDestroyAPIView):
             raise PermissionDenied(_("Only the author can delete this message."))
         if not soft_delete_message(message):
             raise Http404
-        notify_conversation_members(message.conversation, exclude_user=request.user)
+        emit(MessageDeleted, message, actor=request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -309,6 +319,7 @@ class MessageAnswerView(MessageMixin, APIView):
                 "answer_message_id": str(answer.uuid),
             }
             locked.save(update_fields=["interacted_at", "interacted_by", "state"])
+            emit(InteractionUpdated, locked, actor=request.user)
 
         bot_replies.trigger_bot_response(
             self.message.conversation_id, answer, request.user
@@ -345,8 +356,12 @@ class MessageRetryView(MessageMixin, APIView):
         )
         if last_own is None:
             raise Conflict(_("No user message found to retry."))
+        # Deleting empties the instance: the event is told from what named it.
+        removed = SimpleNamespace(
+            uuid=target.pk, conversation_id=target.conversation_id
+        )
         remove_message(target)
-        notify_conversation_members(target.conversation_id, exclude_user=request.user)
+        emit(MessageDeleted, removed, actor=request.user)
         bot_replies.trigger_bot_response(target.conversation_id, last_own, request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 

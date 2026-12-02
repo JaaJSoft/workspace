@@ -7,9 +7,11 @@ class ImportsConfig(AppConfig):
     name = "workspace.imports"
 
     def ready(self):
+        from workspace.core.events import event_registry
         from workspace.core.module_registry import CommandInfo, ModuleInfo, registry
         from workspace.core.sse_registry import SSEProviderInfo, sse_registry
 
+        from . import events
         from .importers.base import register_builtin_importers
         from .providers.registry import register_builtin_providers
         from .sse_provider import SLUG, ImportsSSEProvider
@@ -19,6 +21,7 @@ class ImportsConfig(AppConfig):
         sse_registry.register(
             SSEProviderInfo(slug=SLUG, provider_cls=ImportsSSEProvider)
         )
+        event_registry.register_module(events)
 
         # A real module (page, commands, notifications) that is used once when
         # arriving rather than lived in, so it stays off the home dashboard.

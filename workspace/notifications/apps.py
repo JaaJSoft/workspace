@@ -15,3 +15,8 @@ class NotificationsConfig(AppConfig):
                 provider_cls=NotificationsSSEProvider,
             )
         )
+
+        from workspace.core.events import event_registry
+        from workspace.notifications import events
+
+        event_registry.register_module(events)

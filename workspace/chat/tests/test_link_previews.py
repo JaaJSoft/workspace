@@ -1,9 +1,11 @@
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APITestCase
 
+from workspace.chat.events import LinkPreviewCreated
 from workspace.chat.models import (
     Conversation,
     ConversationMember,
@@ -13,6 +15,7 @@ from workspace.chat.models import (
 )
 from workspace.chat.serializers import MessageSerializer
 from workspace.chat.services.link_preview import extract_urls, fetch_opengraph
+from workspace.chat.tests.stream import told
 from workspace.common.tests.network import FakeNetwork, http_response
 from workspace.common.url_guard import ResponseTooLarge, UnsafeUrl
 
@@ -174,8 +177,7 @@ class FetchLinkPreviewsTaskTests(TestCase):
         )
 
     @patch("workspace.chat.tasks.fetch_opengraph")
-    @patch("workspace.chat.tasks.notify_conversation_members")
-    def test_creates_preview_and_links_to_message(self, mock_notify, mock_fetch):
+    def test_creates_preview_and_links_to_message(self, mock_fetch):
         from workspace.chat.tasks import fetch_link_previews
 
         mock_fetch.return_value = {
@@ -186,7 +188,10 @@ class FetchLinkPreviewsTaskTests(TestCase):
             "favicon": "https://example.com/favicon.ico",
         }
 
-        fetch_link_previews(str(self.message.pk), ["https://example.com"])
+        cache.clear()
+        self.addCleanup(cache.clear)
+        with self.captureOnCommitCallbacks(execute=True):
+            fetch_link_previews(str(self.message.pk), ["https://example.com"])
 
         self.assertEqual(LinkPreview.objects.count(), 1)
         preview = LinkPreview.objects.first()
@@ -199,10 +204,13 @@ class FetchLinkPreviewsTaskTests(TestCase):
         self.assertEqual(mlp.preview_id, preview.pk)
         self.assertEqual(mlp.position, 0)
 
-        mock_notify.assert_called_once()
+        self.assertEqual(
+            told(self.user.pk),
+            [("chat.link_preview.created", {"conversation": str(self.conv.pk)})],
+        )
 
     @patch("workspace.chat.tasks.fetch_opengraph")
-    @patch("workspace.chat.tasks.notify_conversation_members")
+    @patch("workspace.chat.tasks.emit")
     def test_reuses_cached_preview(self, mock_notify, mock_fetch):
         from workspace.chat.tasks import fetch_link_previews
 
@@ -219,7 +227,7 @@ class FetchLinkPreviewsTaskTests(TestCase):
         self.assertEqual(MessageLinkPreview.objects.first().preview_id, existing.pk)
 
     @patch("workspace.chat.tasks.fetch_opengraph")
-    @patch("workspace.chat.tasks.notify_conversation_members")
+    @patch("workspace.chat.tasks.emit")
     def test_marks_failed_on_error(self, mock_notify, mock_fetch):
         from workspace.chat.tasks import fetch_link_previews
 
@@ -230,9 +238,10 @@ class FetchLinkPreviewsTaskTests(TestCase):
         preview = LinkPreview.objects.get(url="https://bad.com")
         self.assertTrue(preview.fetch_failed)
         self.assertEqual(MessageLinkPreview.objects.count(), 0)
+        mock_notify.assert_not_called()
 
     @patch("workspace.chat.tasks.fetch_opengraph")
-    @patch("workspace.chat.tasks.notify_conversation_members")
+    @patch("workspace.chat.tasks.emit")
     def test_skips_previously_failed(self, mock_notify, mock_fetch):
         from workspace.chat.tasks import fetch_link_previews
 
@@ -244,7 +253,7 @@ class FetchLinkPreviewsTaskTests(TestCase):
         self.assertEqual(MessageLinkPreview.objects.count(), 0)
 
     @patch("workspace.chat.tasks.fetch_opengraph")
-    @patch("workspace.chat.tasks.notify_conversation_members")
+    @patch("workspace.chat.tasks.emit")
     def test_reuses_a_preview_another_task_stored_during_the_fetch(
         self, mock_notify, mock_fetch
     ):
@@ -269,10 +278,10 @@ class FetchLinkPreviewsTaskTests(TestCase):
             sorted(link.preview.url for link in linked),
             ["https://example.com", "https://other.com"],
         )
-        mock_notify.assert_called_once()
+        mock_notify.assert_called_once_with(LinkPreviewCreated, self.message)
 
     @patch("workspace.chat.tasks.fetch_opengraph")
-    @patch("workspace.chat.tasks.notify_conversation_members")
+    @patch("workspace.chat.tasks.emit")
     def test_a_duplicate_run_that_linked_the_message_first_is_reused(
         self, mock_notify, mock_fetch
     ):

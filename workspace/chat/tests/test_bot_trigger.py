@@ -5,14 +5,15 @@ from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
+from workspace.ai.events import STREAM
 from workspace.ai.models import AITask, BotProfile
 from workspace.ai.sse_provider import AIStreamSSEProvider
 from workspace.chat.models import Conversation, ConversationMember, Message
+from workspace.core.sse_registry import read_user_events
 
 User = get_user_model()
 
 
-@patch("workspace.chat.services.notifications.notify_sse")
 @patch("workspace.notifications.tasks.send_push_notification.delay")
 @patch("workspace.ai.tasks.chat.generate_chat_response.delay")
 class BotReplyDispatchTests(APITestCase):
@@ -47,7 +48,7 @@ class BotReplyDispatchTests(APITestCase):
         return self.client.post(self.url, {"body": "hello"}, format="json")
 
     def test_the_reply_is_pending_before_the_worker_picks_it_up(
-        self, mock_delay, _push, _sse
+        self, mock_delay, _push
     ):
         resp = self._send()
 
@@ -64,23 +65,50 @@ class BotReplyDispatchTests(APITestCase):
         mock_delay.assert_called_once_with(str(task.uuid))
 
     def test_a_stream_opening_while_the_reply_is_queued_announces_it(
-        self, _delay, _push, _sse
+        self, _delay, _push
     ):
         self._send()
 
         events = AIStreamSSEProvider(self.user, None).get_initial_events()
 
         self.assertEqual(
-            events[0],
-            (
-                "ai.generation.changed",
-                {"conversations": [str(self.conversation.uuid)]},
-                None,
-            ),
+            [(event["type"], event["data"], resume) for event, resume in events],
+            [
+                (
+                    "ai.generation.started",
+                    {"conversation": str(self.conversation.uuid)},
+                    None,
+                )
+            ],
+        )
+
+    def _generations_told(self):
+        entries, _cursor = read_user_events(STREAM, self.user.pk, 0)
+        return [(event["type"], event["data"]) for _seq, event in entries]
+
+    def test_the_sender_is_told_the_reply_started(self, _delay, _push):
+        with self.captureOnCommitCallbacks(execute=True):
+            self._send()
+
+        self.assertEqual(
+            self._generations_told(),
+            [("ai.generation.started", {"conversation": str(self.conversation.uuid)})],
+        )
+
+    def test_a_reply_that_cannot_be_queued_is_told_as_over(self, mock_delay, _push):
+        mock_delay.side_effect = ConnectionError("broker down")
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self._send()
+
+        about_it = {"conversation": str(self.conversation.uuid)}
+        self.assertEqual(
+            self._generations_told(),
+            [("ai.generation.started", about_it), ("ai.generation.finished", about_it)],
         )
 
     def test_a_reply_that_cannot_be_queued_is_not_left_under_way(
-        self, mock_delay, _push, _sse
+        self, mock_delay, _push
     ):
         mock_delay.side_effect = ConnectionError("broker down")
 
@@ -92,7 +120,7 @@ class BotReplyDispatchTests(APITestCase):
         self.assertEqual(task.status, AITask.Status.FAILED)
         self.assertIsNotNone(task.completed_at)
 
-    def test_no_bot_no_task(self, mock_delay, _push, _sse):
+    def test_no_bot_no_task(self, mock_delay, _push):
         ConversationMember.objects.filter(user=self.bot).delete()
 
         self._send()
@@ -100,14 +128,14 @@ class BotReplyDispatchTests(APITestCase):
         self.assertFalse(AITask.objects.exists())
         mock_delay.assert_not_called()
 
-    def test_a_bot_that_has_left_gets_no_task(self, mock_delay, _push, _sse):
+    def test_a_bot_that_has_left_gets_no_task(self, mock_delay, _push):
         ConversationMember.objects.filter(user=self.bot).update(left_at=timezone.now())
 
         self._send()
 
         self.assertFalse(AITask.objects.exists())
 
-    def test_a_bot_does_not_answer_its_own_message(self, mock_delay, _push, _sse):
+    def test_a_bot_does_not_answer_its_own_message(self, mock_delay, _push):
         self.client.force_authenticate(self.bot)
 
         self.assertEqual(self._send().status_code, 201)

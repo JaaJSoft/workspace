@@ -257,11 +257,14 @@ document.addEventListener('alpine:init', function () {
     Alpine.store('notifications').setCount(e.detail.count);
   });
 
-  // Catch up on what the stream missed while it was closed (mobile resume, bfcache, 600 s cut).
-  window.addEventListener('sse:reconnect', function () {
+  // A new notification, or what the stream missed while it was closed
+  // (mobile resume, bfcache, 600 s cut): an open list is read again.
+  function refreshLoadedNotifications() {
     const store = Alpine.store('notifications');
     if (store.loaded) store.refresh();
-  });
+  }
+  window.addEventListener('sse:notifications.notification.created', refreshLoadedNotifications);
+  window.addEventListener('sse:reconnect', refreshLoadedNotifications);
 
   // Web Push store
   Alpine.store('push', {

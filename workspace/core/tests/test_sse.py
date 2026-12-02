@@ -25,6 +25,11 @@ from workspace.users.services.settings import set_setting
 User = get_user_model()
 
 
+def _event(event_type, data=None):
+    """What the stream reads of an event: its type and its data."""
+    return {"type": event_type, "data": data or {}}
+
+
 def _sample(name, labels=None):
     """Return the current value of a Prometheus sample, or 0 if missing."""
     return REGISTRY.get_sample_value(name, labels or {}) or 0.0
@@ -107,8 +112,8 @@ class MetricsTests(TestCase):
     def test_emit_initial_events_increments_events_emitted(self):
         provider = MagicMock()
         provider.get_initial_events.return_value = [
-            ("chat.message.created", {"uuid": "m-1"}, "evt-1"),
-            ("chat.message.created", {"uuid": "m-2"}, "evt-2"),
+            (_event("chat.message.created", {"uuid": "m-1"}), "evt-1"),
+            (_event("chat.message.created", {"uuid": "m-2"}), "evt-2"),
         ]
         labels = {"provider": "chat", "event": "chat.message.created"}
         before = _sample("sse_events_emitted_total", labels)
@@ -120,7 +125,7 @@ class MetricsTests(TestCase):
 
     def test_poll_provider_observes_duration_and_increments_events(self):
         provider = MagicMock()
-        provider.poll.return_value = [("calendar.event.updated", {}, "evt-3")]
+        provider.poll.return_value = [(_event("calendar.event.updated"), "evt-3")]
         ev_labels = {"provider": "calendar", "event": "calendar.event.updated"}
         before_count = _sample(
             "sse_provider_poll_duration_seconds_count",
@@ -305,7 +310,9 @@ class StreamCursorTests(TestCase):
 
     def test_emitting_an_event_advances_only_its_own_provider(self):
         cursors = {"chat": "old-message"}
-        chunk = sse._emit("files", "files.lock.released", {"a": 1}, "7", cursors)
+        chunk = sse._emit(
+            "files", _event("files.lock.released", {"a": 1}), "7", cursors
+        )
 
         self.assertEqual(cursors, {"chat": "old-message", "files": "7"})
         event_id = next(
@@ -318,7 +325,7 @@ class StreamCursorTests(TestCase):
 
     def test_an_event_without_an_id_leaves_the_cursor_alone(self):
         cursors = {"files": "7"}
-        chunk = sse._emit("chat", "chat.typing.changed", {}, None, cursors)
+        chunk = sse._emit("chat", _event("chat.typing.started"), None, cursors)
 
         self.assertEqual(cursors, {"files": "7"})
         self.assertNotIn("id: ", chunk)
@@ -350,36 +357,36 @@ class ResumePointTests(TestCase):
         cache.clear()
 
     def _id_of_an_event_from_another_provider(self, cursors):
-        chunk = sse._emit("ai_stream", "ai.tool_call.started", {}, "t-1", cursors)
+        chunk = sse._emit("ai_stream", _event("ai.tool_call.started"), "t-1", cursors)
         return next(line[4:] for line in chunk.split("\n") if line.startswith("id: "))
 
     def test_a_stream_resumed_from_another_provider_s_id_skips_nothing(self):
         """Were files missing from that id, the stream resumed from it would
         start files at the head, after the lock release queued meanwhile."""
-        push_user_event("files", self.user.id, "files.operation.progressed", {})
+        push_user_event("files", self.user.id, _event("files.operation.progressed"))
         cursors = {}
         sse._init_providers(self.user, cursors)
         event_id = self._id_of_an_event_from_another_provider(cursors)
 
-        push_user_event("files", self.user.id, "files.lock.released", {})
+        push_user_event("files", self.user.id, _event("files.lock.released"))
         resumed = sse._init_providers(self.user, sse.decode_stream_cursor(event_id))
 
         self.assertEqual(
-            [event_type for event_type, _, _ in resumed["files"].get_initial_events()],
+            [event["type"] for event, _ in resumed["files"].get_initial_events()],
             ["files.lock.released"],
         )
 
     def test_a_resume_point_handed_in_is_the_one_given_back(self):
-        push_user_event("files", self.user.id, "files.operation.progressed", {})
+        push_user_event("files", self.user.id, _event("files.operation.progressed"))
         cursors = {"files": "0"}
         sse._init_providers(self.user, cursors)
         self.assertEqual(cursors["files"], "0")
 
-    def test_a_provider_that_keeps_no_place_is_not_named(self):
+    def test_every_provider_started_is_named(self):
         cursors = {}
         providers = sse._init_providers(self.user, cursors)
-        self.assertIn("notifications", providers)
-        self.assertNotIn("notifications", cursors)
+        self.assertTrue(providers)
+        self.assertEqual(set(cursors), set(providers))
 
 
 def _payloads(chunks):
@@ -425,14 +432,41 @@ class StreamSnapshotTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "application/json")
-        self.assertEqual(response.json(), {"events": opening, "complete": True})
+        self.assertIs(response.json()["complete"], True)
+
+        # An event a stream recounts is made when it is sent: its id and its
+        # time are its own each time.
+        def told(events):
+            return [(event["type"], event["data"]) for event in events]
+
+        self.assertEqual(told(response.json()["events"]), told(opening))
+
+    def test_an_event_is_answered_whole(self):
+        """The page reads an event the same way wherever it comes from."""
+        self.client.force_login(self.user)
+        events = self.client.get(self.URL).json()["events"]
+        self.assertTrue(events)
+        for event in events:
+            self.assertEqual(
+                set(event),
+                {
+                    "specversion",
+                    "id",
+                    "type",
+                    "source",
+                    "subject",
+                    "time",
+                    "actor",
+                    "data",
+                },
+            )
 
     def test_a_failing_provider_costs_the_others_nothing(self):
         broken = MagicMock()
         broken.get_initial_events.side_effect = RuntimeError("down")
         working = MagicMock()
         working.get_initial_events.return_value = [
-            ("notifications.unread.changed", {"count": 4}, "evt-1")
+            (_event("notifications.unread.changed", {"count": 4}), "evt-1")
         ]
         self.client.force_login(self.user)
 
@@ -491,8 +525,8 @@ class StreamSnapshotTests(TestCase):
         and the snapshot is all it reads of what it missed: without the replay
         a ``files.lock.released`` sent meanwhile never reaches it, and its
         editor stays read-only."""
-        released = {"file": "f-1", "actor": None}
-        push_user_event("files", self.user.id, "files.lock.released", released)
+        released = {"file": "f-1"}
+        push_user_event("files", self.user.id, _event("files.lock.released", released))
         self.client.force_login(self.user)
 
         def types(response):
@@ -510,13 +544,20 @@ class StreamSnapshotTests(TestCase):
 
     def test_reading_consumes_nothing(self):
         """The stream must still find what a snapshot read."""
-        push_user_event("files", self.user.id, "files.lock.released", {})
+        push_user_event("files", self.user.id, _event("files.lock.released"))
         cursor = sse.encode_stream_cursor({"files": "0"})
         self.client.force_login(self.user)
 
-        first = self.client.get(self.URL, {"last_event_id": cursor}).json()
-        second = self.client.get(self.URL, {"last_event_id": cursor}).json()
-        self.assertEqual(first, second)
+        def queued():
+            answer = self.client.get(self.URL, {"last_event_id": cursor}).json()
+            return [
+                event
+                for event in answer["events"]
+                if event["type"] == "files.lock.released"
+            ]
+
+        self.assertEqual(len(queued()), 1)
+        self.assertEqual(queued(), queued())
 
         provider = sse._init_providers(self.user, {"files": "0"})["files"]
         self.assertEqual(len(provider.get_initial_events()), 1)
@@ -623,7 +664,7 @@ class StreamModuleVisibilityTests(TestCase):
         with patch.object(
             ImportsSSEProvider,
             "get_initial_events",
-            return_value=[("imports.job.progressed", job, None)],
+            return_value=[(_event("imports.job.progressed", job), None)],
         ):
             self.assertIn("imports.job.progressed", types(staff))
             self.assertNotIn("imports.job.progressed", types(regular))

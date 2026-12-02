@@ -4,12 +4,15 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from workspace.common.task_priority import LOW_PRIORITY, NORMAL_PRIORITY
+from workspace.core import events
+from workspace.files.events import PreviewGenerated
 from workspace.files.models import File, FileEvent, FileScan, ProcessingFailure
 from workspace.files.services import processors as registry
 from workspace.files.services import trash, tree
@@ -29,6 +32,7 @@ from workspace.files.services.processors import (
 from workspace.files.tasks import catch_up, catch_up_file, process_file
 
 from .catch_up import run_catch_up
+from .stream import told
 
 User = get_user_model()
 Status = File.ProcessingStatus
@@ -264,21 +268,33 @@ class RunPipelineTests(PipelineTestCase):
         )
 
 
-@patch("workspace.files.sse_provider.push_file_event")
-class SettledAnnouncementTests(PipelineTestCase):
+class AnnouncementTestCase(PipelineTestCase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+    def _run_and_announce(self, file_obj):
+        with self.captureOnCommitCallbacks(execute=True):
+            return run_pipeline(file_obj.uuid)
+
+
+class SettledAnnouncementTests(AnnouncementTestCase):
     """Open listings take their spinner down on this push, not on a reload."""
 
-    def test_a_settled_file_is_announced(self, push):
+    def test_a_settled_file_is_announced(self):
         self._processor("any")
         f = self._upload()
 
-        run_pipeline(f.uuid)
+        self._run_and_announce(f)
 
-        push.assert_called_once()
-        file_obj, event_type = push.call_args.args
-        self.assertEqual((file_obj.pk, event_type), (f.pk, "files.processing.settled"))
+        self.assertEqual(
+            told(self.user),
+            [("files.processing.settled", {"file": str(f.pk), "actor": None})],
+        )
 
-    def test_a_run_overtaken_by_a_replacement_announces_nothing(self, push):
+    @patch.object(registry, "emit")
+    def test_a_run_overtaken_by_a_replacement_announces_nothing(self, emit):
         """The replacement's own pipeline settles the new bytes and announces them."""
 
         def replace(file_obj):
@@ -295,23 +311,24 @@ class SettledAnnouncementTests(PipelineTestCase):
 
         run_pipeline(f.uuid)
 
-        push.assert_not_called()
+        emit.assert_not_called()
 
+    @patch.object(events, "push_user_event", side_effect=ConnectionError("cache down"))
     def test_a_failed_announcement_does_not_unsettle_the_file(self, push):
-        push.side_effect = ConnectionError("cache down")
         self._processor("any")
         f = self._upload()
 
-        with self.assertLogs("workspace.files.services.processors", "ERROR"):
-            self.assertEqual(run_pipeline(f.uuid), Status.READY)
+        # The test runner logs what the database wrapper would.
+        with self.assertLogs("django.test", "ERROR"):
+            self.assertEqual(self._run_and_announce(f), Status.READY)
 
+        push.assert_called_once()
         f.refresh_from_db()
         self.assertEqual(f.processing_status, Status.READY)
 
 
-@patch("workspace.files.sse_provider.push_file_event")
-class StepAnnouncementTests(PipelineTestCase):
-    """A step that declares an event pushes it as soon as it stored its result."""
+class StepAnnouncementTests(AnnouncementTestCase):
+    """A step that declares an event emits it as soon as it stored its result."""
 
     def _announcing(self, name, *, stores=True, order=registry.DEFAULT_ORDER):
         def process(file_obj):
@@ -324,18 +341,22 @@ class StepAnnouncementTests(PipelineTestCase):
             pending=File.objects.none,
             process=process,
             order=order,
-            announce="files.preview.generated",
+            announce=PreviewGenerated,
         )
 
-    def test_the_event_goes_out_before_the_later_steps_run(self, push):
-        push.side_effect = lambda file_obj, event_type: self.journal.append(
-            ("push", event_type, file_obj.pk)
-        )
+    def test_the_event_goes_out_before_the_later_steps_run(self):
         self._announcing("thumbs", order=10)
         self._processor("slow")
         f = self._upload()
 
-        run_pipeline(f.uuid)
+        with patch.object(
+            registry,
+            "emit",
+            side_effect=lambda event_cls, file_obj: self.journal.append(
+                ("push", event_cls.type, file_obj.pk)
+            ),
+        ):
+            run_pipeline(f.uuid)
 
         self.assertEqual(
             self.journal,
@@ -347,26 +368,42 @@ class StepAnnouncementTests(PipelineTestCase):
             ],
         )
 
-    def test_a_step_that_stored_nothing_announces_nothing(self, push):
+    def test_a_step_that_stored_something_is_announced_then_the_file(self):
+        self._announcing("thumbs", order=10)
+        f = self._upload()
+
+        self._run_and_announce(f)
+
+        about_the_file = {"file": str(f.pk), "actor": None}
+        self.assertEqual(
+            told(self.user),
+            [
+                ("files.preview.generated", about_the_file),
+                ("files.processing.settled", about_the_file),
+            ],
+        )
+
+    def test_a_step_that_stored_nothing_announces_nothing(self):
         self._announcing("thumbs", stores=False)
         f = self._upload()
 
-        run_pipeline(f.uuid)
+        self._run_and_announce(f)
 
         self.assertEqual(
-            [call.args[1] for call in push.call_args_list],
+            [name for name, _data in told(self.user)],
             ["files.processing.settled"],
         )
 
+    @patch.object(events, "push_user_event", side_effect=ConnectionError("cache down"))
     def test_a_failed_announcement_does_not_stop_the_pipeline(self, push):
-        push.side_effect = ConnectionError("cache down")
         self._announcing("thumbs", order=10)
         self._processor("slow")
         f = self._upload()
 
-        with self.assertLogs("workspace.files.services.processors", "ERROR"):
-            self.assertEqual(run_pipeline(f.uuid), Status.READY)
+        with self.assertLogs("django.test", "ERROR"):
+            self.assertEqual(self._run_and_announce(f), Status.READY)
 
+        self.assertEqual(push.call_count, 2)
         self.assertIn(("slow", "process", f.pk), self.journal)
 
 

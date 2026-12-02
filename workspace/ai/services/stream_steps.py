@@ -1,11 +1,9 @@
-"""Per-user cache mailbox for ephemeral bot progress steps.
+"""Showing a bot at work: the tools it runs while it writes a reply.
 
 While a bot response is being generated in a Celery worker, each tool
-execution pushes a small "step" envelope (icon + label + detail) to every
-active member of the conversation, then wakes their SSE stream via
-``notify_sse``. A second envelope, carrying the call id alone, reports the
-same call ending: a round runs independent tools together, so which ones
-are still in flight cannot be read off the order the steps arrived in.
+execution is announced (icon + label + detail) to every active member of the
+conversation, and so is its end: a round runs independent tools together, so
+which ones are still in flight cannot be read off the order they started in.
 
 Nothing here is durable - a lost step only means the progress label lags
 until the next one (or the final message) arrives, so failures must never
@@ -14,36 +12,19 @@ abort the generation they report on.
 
 import json
 import logging
-import threading
 
+from workspace.ai.events import ToolCallFinished, ToolCallStarted
 from workspace.chat.services.tool_calls import display_args
-from workspace.common.uuids import uuid_v7_or_v4
-from workspace.core.sse_registry import notify_sse
+from workspace.core.events import emit
 
 logger = logging.getLogger(__name__)
 
-STEP_EVENT_TTL = 120  # seconds; a step is stale once the response lands
-MAX_QUEUE = 100  # backstop against an unbounded mailbox if a client never drains
-
-# The mailbox is read-modify-written, and a round's parallel tool calls report
-# their end from their own thread: without this two of them racing lose one
-# report, leaving a row spinning until the reply lands.
-_enqueue_lock = threading.Lock()
-
-# Dedicated provider slug: waking the heavy "chat" provider (a dozen DB
-# queries per dirty poll) for every tool execution would be wasteful.
-PROVIDER_SLUG = "ai_stream"
-
-# ``uuid`` is the id the model gave the call, the one thing naming it.
-TOOL_CALL_STARTED = "ai.tool_call.started"
-TOOL_CALL_FINISHED = "ai.tool_call.finished"
+# How far back a page that just loaded is shown the steps of a generation
+# under way.
+STEP_REPLAY_SECONDS = 120
 
 # Detail strings come from LLM-generated tool arguments; keep them short.
 MAX_DETAIL_LEN = 200
-
-
-def _events_key(user_id):
-    return f"ai:step_events:{user_id}"
 
 
 def step_recipients(conversation_id, bot_user):
@@ -58,65 +39,6 @@ def step_recipients(conversation_id, bot_user):
         .exclude(user=bot_user)
         .values_list("user_id", flat=True)
     )
-
-
-def _enqueue(user_id, event_type, data):
-    from django.core.cache import cache
-
-    key = _events_key(user_id)
-    with _enqueue_lock:
-        queue = cache.get(key) or []
-        queue.append({"id": str(uuid_v7_or_v4()), "type": event_type, "data": data})
-        if len(queue) > MAX_QUEUE:
-            queue = queue[-MAX_QUEUE:]
-        cache.set(key, queue, STEP_EVENT_TTL)
-
-
-def _push(recipient_ids, event_type, data):
-    """Queue a step for every recipient, then wake their streams."""
-    for user_id in recipient_ids:
-        _enqueue(user_id, event_type, data)
-    for user_id in recipient_ids:
-        notify_sse(PROVIDER_SLUG, user_id)
-
-
-def _queue(user_id):
-    from django.core.cache import cache
-
-    return cache.get(_events_key(user_id)) or []
-
-
-def latest_step_id(user_id):
-    """Id of the last queued step, or None when the mailbox is empty."""
-    queue = _queue(user_id)
-    return queue[-1]["id"] if queue else None
-
-
-def read_steps(user_id, cursor):
-    """Return ``(envelopes, cursor)``: the steps queued after *cursor*.
-
-    Reads without consuming: a user can hold several SSE connections (two
-    tabs, or an EventSource reconnect overlapping the connection it
-    replaces) and every one of them must see every step. Each connection
-    tracks its own cursor instead; entries fall out on their own via
-    STEP_EVENT_TTL and MAX_QUEUE.
-
-    Reading and advancing are one operation so a caller cannot hold a
-    cursor the mailbox no longer knows about.
-    """
-    queue = _queue(user_id)
-    if not queue:
-        return [], cursor
-    if cursor is None:
-        return queue, queue[-1]["id"]
-    for index in range(len(queue) - 1, -1, -1):
-        if queue[index]["id"] == cursor:
-            fresh = queue[index + 1 :]
-            return fresh, (fresh[-1]["id"] if fresh else cursor)
-    # Cursor evicted by the queue cap. Jump to the tail rather than replay
-    # entries this connection already rendered: a skipped step only lags the
-    # label, a duplicated one shows the same line twice.
-    return [], queue[-1]["id"]
 
 
 def notify_tool_step(recipient_ids, conversation_id, tool_call):
@@ -161,14 +83,14 @@ def notify_tool_step(recipient_ids, conversation_id, tool_call):
                 }
             },
         )
-        _push(
-            recipient_ids,
-            TOOL_CALL_STARTED,
+        emit(
+            ToolCallStarted,
             {
                 "uuid": tool_call.tool_call_id,
-                "conversation": str(conversation_id),
+                "conversation": conversation_id,
                 "html": html,
             },
+            to=recipient_ids,
         )
     except Exception:
         logger.exception("Failed to push bot step event")
@@ -189,13 +111,10 @@ def notify_tool_step_done(recipient_ids, conversation_id, tool_call):
     if not recipient_ids:
         return
     try:
-        _push(
-            recipient_ids,
-            TOOL_CALL_FINISHED,
-            {
-                "uuid": tool_call.tool_call_id,
-                "conversation": str(conversation_id),
-            },
+        emit(
+            ToolCallFinished,
+            {"uuid": tool_call.tool_call_id, "conversation": conversation_id},
+            to=recipient_ids,
         )
     except Exception:
         logger.exception("Failed to push bot step completion")

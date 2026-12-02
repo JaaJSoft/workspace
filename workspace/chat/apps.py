@@ -64,6 +64,11 @@ class ChatConfig(AppConfig):
             )
         )
 
+        from workspace.chat import events
+        from workspace.core.events import event_registry
+
+        event_registry.register_module(events)
+
         registry.register_commands(
             [
                 CommandInfo(

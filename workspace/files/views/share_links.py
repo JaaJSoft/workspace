@@ -19,6 +19,8 @@ from rest_framework.views import APIView
 
 from workspace.common.http_ranges import serve_with_ranges
 from workspace.common.link_access import csrf_failure, keep_private
+from workspace.core.events import emit
+from workspace.files.events import FileCreated
 from workspace.files.models import File, FileEvent, FileShareLink
 from workspace.files.serializers import (
     SharedLinkQuerySerializer,
@@ -41,7 +43,6 @@ from workspace.files.services.public_links import (
 )
 from workspace.files.services.scanning.policy import blocked_reason
 from workspace.files.services.thumbnails.generation import thumbnail_variant_path
-from workspace.files.sse_provider import push_file_event
 from workspace.files.ui.viewers import ViewerRegistry
 
 
@@ -556,5 +557,5 @@ class SharedFolderUploadView(APIView):
             FileEvent.Action.LINK_UPLOAD,
             {"link_uuid": str(link.uuid)},
         )
-        push_file_event(node, "files.file.created")
+        emit(FileCreated, node)
         return node

@@ -23,6 +23,11 @@ class UsersConfig(AppConfig):
             )
         )
 
+        from workspace.core.events import event_registry
+        from workspace.users import events
+
+        event_registry.register_module(events)
+
         user_logged_out.connect(self._on_logout)
 
         from workspace.ai.tool_registry import tool_registry

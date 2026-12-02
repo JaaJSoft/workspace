@@ -11,21 +11,17 @@ from workspace.ai.tests.agents import tool_context
 from workspace.core.sse_registry import read_user_events
 from workspace.core.views.sse import _emit
 from workspace.projects.ai_tools import MoveTaskParams, ProjectsToolProvider
+from workspace.projects.events import ProjectChanged
+from workspace.projects.services.revisions import next_revision, project_revision
 from workspace.projects.services.tasks import create_task
-from workspace.projects.sse_provider import (
-    CHANGED,
-    SLUG,
-    ProjectsSSEProvider,
-    _next_revision,
-    project_revision,
-)
+from workspace.projects.sse_provider import SLUG, ProjectsSSEProvider
 
 from .base import ProjectTestMixin
 
 
 def announced(user):
     entries, _cursor = read_user_events(SLUG, user.pk, 0)
-    return [(event_type, data) for _seq, event_type, data in entries]
+    return [(event["type"], event["data"]) for _seq, event in entries]
 
 
 class _LiveUpdatesBase(ProjectTestMixin):
@@ -54,7 +50,7 @@ class ProjectChangeApiTests(_LiveUpdatesBase, APITestCase):
 
         for user in (self.admin, self.member):
             [(event_type, data)] = announced(user)
-            self.assertEqual(event_type, CHANGED)
+            self.assertEqual(event_type, ProjectChanged.type)
             self.assertEqual(data["uuid"], str(self.project.uuid))
             self.assertEqual(data["task"], str(self.task.uuid))
         self.assertEqual(announced(self.outsider), [])
@@ -131,13 +127,14 @@ class ProjectChangeApiTests(_LiveUpdatesBase, APITestCase):
         """The type board.js listens to, about the project it shows."""
         stream = ProjectsSSEProvider(self.member, None)
         self._patch_task(self.admin, title="Ship it today")
-        [(event_type, data, event_id)] = stream.poll("dirty")
+        [(event, resume_point)] = stream.poll("dirty")
 
-        frame = _emit(SLUG, event_type, data, event_id, {})
+        frame = _emit(SLUG, event, resume_point, {})
         message = orjson.loads(frame.split("data: ", 1)[1])
         self.assertEqual(message["type"], "projects.project.changed")
         self.assertEqual(message["subject"], str(self.project.uuid))
         self.assertEqual(message["data"]["task"], str(self.task.uuid))
+        self.assertEqual(message["actor"]["id"], self.admin.pk)
 
 
 class AssistantChangeTests(_LiveUpdatesBase, TestCase):
@@ -189,7 +186,7 @@ class PageRevisionTests(_LiveUpdatesBase, TestCase):
 
     def test_a_lost_counter_restarts_above_every_revision_shown(self):
         """An evicted key must not leave pages believing they are up to date."""
-        shown = _next_revision(self.project.uuid)
+        shown = next_revision(self.project.uuid)
         cache.clear()
         self.assertGreater(project_revision(self.project.uuid), shown)
-        self.assertGreater(_next_revision(self.project.uuid), shown)
+        self.assertGreater(next_revision(self.project.uuid), shown)

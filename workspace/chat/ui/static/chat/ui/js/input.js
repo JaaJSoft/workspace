@@ -29,9 +29,7 @@ window.chatInputMixin = function chatInputMixin() {
     }),
 
     // ── Typing indicator ─────────────────────────────────────
-    typingUsers: {},
     _lastTypingSent: 0,
-    _typingHideTimer: null,
 
     // ── Emoji picker ─────────────────────────────────────────
     emojiPickerVisible: false,

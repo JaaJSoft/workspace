@@ -14,6 +14,7 @@ from django.db import transaction
 
 from workspace.ai.models import AITask
 from workspace.ai.services.ai_task import close_task
+from workspace.ai.services.chat_generations import announce_started
 
 
 def dispatch(
@@ -41,6 +42,8 @@ def dispatch(
             task_type=task_type,
             input_data=input_data or {},
         )
+    if task_type == AITask.TaskType.CHAT:
+        announce_started(ai_task)
     try:
         _enqueue_worker(ai_task)
     except Exception as exc:

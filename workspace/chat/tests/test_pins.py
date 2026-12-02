@@ -11,7 +11,9 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from workspace.chat.models import Message, PinnedConversation, PinnedMessage
+from workspace.users.serializers import UserSummarySerializer
 
+from .stream import told
 from .test_chat import ChatTestMixin
 
 User = get_user_model()
@@ -123,12 +125,25 @@ class MessagePinTests(ChatTestMixin, APITestCase):
         return PinnedMessage.objects.filter(message=self.message)
 
     def test_pinning_again_tells_nobody(self):
-        with patch(
-            "workspace.chat.services.pins.notify_conversation_members"
-        ) as notify:
+        with self.captureOnCommitCallbacks(execute=True):
             self.client.put(self.url(self.message.uuid))
             self.client.put(self.url(self.message.uuid))
-        self.assertEqual(notify.call_count, 1)
+        pinned = (
+            "chat.message.pinned",
+            {
+                "uuid": str(self.message.uuid),
+                "conversation": str(self.group.uuid),
+                "pinned_by": dict(UserSummarySerializer(self.member).data),
+            },
+        )
+        # Once, and to whoever pinned it too: their other pages follow.
+        for user in (self.creator, self.member):
+            self.assertEqual(told(user.pk), [pinned])
+
+    def test_unpinning_what_is_not_pinned_tells_nobody(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.delete(self.url(self.message.uuid))
+        self.assertEqual(told(self.creator.pk), [])
 
     def test_the_pinned_messages_can_be_listed_the_last_pinned_first(self):
         # Pinned in the order opposite to the one they were sent in.

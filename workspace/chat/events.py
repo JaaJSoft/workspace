@@ -1,0 +1,241 @@
+"""The events the chat module announces."""
+
+from rest_framework import serializers
+
+from workspace.common.serializers import InstantField
+from workspace.core.events import ActorField, Event, user_summary
+
+from .services.conversations import member_user_ids
+
+
+class _AboutAMessage(Event):
+    """Told to the people of the message's conversation."""
+
+    uuid = serializers.UUIDField()
+    conversation = serializers.UUIDField(source="conversation_id")
+
+    @staticmethod
+    def recipients(message, context):
+        return member_user_ids(message.conversation_id)
+
+
+class MessageCreated(_AboutAMessage):
+    type = "chat.message.created"
+
+    message = serializers.SerializerMethodField()
+
+    def get_message(self, message) -> dict:
+        from .models import Message
+        from .serializers import MessageSerializer, with_message_relations
+
+        loaded = with_message_relations(Message.objects.filter(pk=message.pk)).first()
+        return MessageSerializer(loaded or message).data
+
+
+class MessageUpdated(_AboutAMessage):
+    type = "chat.message.updated"
+
+    body = serializers.CharField()
+    body_html = serializers.CharField()
+    edited_at = InstantField()
+
+
+class MessageDeleted(_AboutAMessage):
+    type = "chat.message.deleted"
+
+
+class MessagePinned(_AboutAMessage):
+    type = "chat.message.pinned"
+
+    pinned_by = ActorField()
+
+
+class MessageUnpinned(_AboutAMessage):
+    type = "chat.message.unpinned"
+
+    unpinned_by = ActorField()
+
+
+class LinkPreviewCreated(Event):
+    """A message of the conversation got its link previews."""
+
+    type = "chat.link_preview.created"
+
+    conversation = serializers.UUIDField(source="conversation_id")
+
+    @staticmethod
+    def recipients(message, context):
+        return member_user_ids(message.conversation_id)
+
+
+class _AboutAReaction(Event):
+    message = serializers.UUIDField(source="message_id")
+    conversation = serializers.UUIDField(source="message.conversation_id")
+    emoji = serializers.CharField()
+    user = ActorField()
+
+    @staticmethod
+    def recipients(reaction, context):
+        return member_user_ids(reaction.message.conversation_id)
+
+
+class ReactionAdded(_AboutAReaction):
+    type = "chat.reaction.added"
+
+
+class ReactionRemoved(_AboutAReaction):
+    type = "chat.reaction.removed"
+
+
+class InteractionUpdated(Event):
+    """Someone answered the question a message asks."""
+
+    type = "chat.interaction.updated"
+
+    uuid = serializers.UUIDField()
+    conversation = serializers.UUIDField(source="message.conversation_id")
+    message = serializers.UUIDField(source="message_id")
+    interaction = serializers.SerializerMethodField()
+
+    def get_interaction(self, interaction) -> dict:
+        from .serializers import MessageInteractionSerializer
+
+        return MessageInteractionSerializer(interaction).data
+
+    @staticmethod
+    def recipients(interaction, context):
+        return member_user_ids(interaction.message.conversation_id)
+
+
+class _AboutAConversation(Event):
+    uuid = serializers.UUIDField(source="pk")
+
+    @staticmethod
+    def recipients(conversation, context):
+        return member_user_ids(conversation.pk)
+
+
+class ConversationUpdated(_AboutAConversation):
+    type = "chat.conversation.updated"
+
+    title = serializers.CharField()
+
+
+class ConversationRead(_AboutAConversation):
+    """Its actor has read everything in the conversation."""
+
+    type = "chat.conversation.read"
+
+
+class ConversationCleared(_AboutAConversation):
+    """Every message of the conversation is gone."""
+
+    type = "chat.conversation.cleared"
+
+
+class TypingStarted(Event):
+    """Its actor is typing: true for a few seconds, and nobody says when it ends."""
+
+    type = "chat.typing.started"
+    ephemeral = True
+    skip_actor = True
+
+    conversation = serializers.UUIDField(source="pk")
+    user = ActorField()
+
+    @staticmethod
+    def recipients(conversation, context):
+        return member_user_ids(conversation.pk)
+
+
+class UnreadChanged(Event):
+    """What the reader has not read: recounted by the stream, emitted by nobody."""
+
+    type = "chat.unread.changed"
+
+    total = serializers.IntegerField()
+    conversations = serializers.DictField(child=serializers.IntegerField())
+
+
+class _AboutACall(Event):
+    """Told to the people of the call's conversation."""
+
+    @staticmethod
+    def recipients(session, context):
+        return member_user_ids(session.conversation_id)
+
+
+class CallStarted(_AboutACall):
+    type = "chat.call.started"
+
+    uuid = serializers.UUIDField()
+    conversation = serializers.UUIDField(source="conversation_id")
+    started_by = ActorField()
+    media_kind = serializers.CharField()
+
+
+class CallEnded(_AboutACall):
+    type = "chat.call.ended"
+
+    uuid = serializers.UUIDField()
+    duration = serializers.SerializerMethodField()
+    duration_label = serializers.SerializerMethodField()
+
+    def get_duration(self, session) -> int:
+        return self.context["duration"]
+
+    def get_duration_label(self, session) -> str:
+        return self.context["duration_label"]
+
+
+class _AboutAParticipant(_AboutACall):
+    """Who is concerned is the ``user`` handed to ``emit()``: it is not the
+    actor when the server drops someone whose page went away."""
+
+    call = serializers.UUIDField(source="uuid")
+    user = serializers.SerializerMethodField()
+
+    def get_user(self, session) -> dict:
+        return user_summary(self.context["user"])
+
+
+class _WithMediaState(_AboutAParticipant):
+    media_state = serializers.SerializerMethodField()
+
+    def get_media_state(self, session) -> dict:
+        return self.context["media_state"]
+
+
+class CallParticipantJoined(_WithMediaState):
+    type = "chat.call_participant.joined"
+
+
+class CallParticipantUpdated(_WithMediaState):
+    type = "chat.call_participant.updated"
+    skip_actor = True
+
+
+class CallParticipantLeft(_AboutAParticipant):
+    type = "chat.call_participant.left"
+
+
+class CallSignalSent(Event):
+    """A WebRTC signal for one peer, named by ``to`` in ``emit()``."""
+
+    type = "chat.call_signal.sent"
+    ephemeral = True
+
+    call = serializers.UUIDField()
+    sender = ActorField()
+    signal = serializers.JSONField()
+
+
+class CallDiagnosticSignalSent(Event):
+    """A signal of the connection diagnostic, echoed to whoever sent it."""
+
+    type = "chat.call_diagnostic_signal.sent"
+    ephemeral = True
+
+    lane = serializers.CharField()
+    signal = serializers.JSONField()
+    run_id = serializers.CharField()

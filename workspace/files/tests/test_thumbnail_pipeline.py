@@ -2,6 +2,7 @@ import io
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.test import TestCase
@@ -16,6 +17,8 @@ from workspace.files.services.thumbnails.generation import (
     get_thumbnail_path,
     refresh_thumbnail,
 )
+
+from .stream import told
 
 User = get_user_model()
 
@@ -79,8 +82,9 @@ class ThumbnailPipelineTests(TestCase):
         self.assertTrue(f.has_thumbnail)
         self.assertTrue(default_storage.exists(get_thumbnail_path(f.uuid)))
 
-    @patch("workspace.files.sse_provider.push_file_event")
-    def test_a_drawn_thumbnail_is_announced_before_the_file_settles(self, push):
+    def test_a_drawn_thumbnail_is_announced_before_the_file_settles(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
         f = tree.create_file(
             owner=self.user,
             name="pic4.png",
@@ -89,11 +93,16 @@ class ThumbnailPipelineTests(TestCase):
         )
         self.addCleanup(self._cleanup, f.uuid)
 
-        run_pipeline(f.uuid)
+        with self.captureOnCommitCallbacks(execute=True):
+            run_pipeline(f.uuid)
 
-        events = [call.args[1] for call in push.call_args_list]
+        about_the_file = {"file": str(f.pk), "actor": None}
         self.assertEqual(
-            events, ["files.preview.generated", "files.processing.settled"]
+            told(self.user),
+            [
+                ("files.preview.generated", about_the_file),
+                ("files.processing.settled", about_the_file),
+            ],
         )
 
     def test_non_image_is_skipped(self):

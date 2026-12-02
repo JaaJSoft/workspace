@@ -179,57 +179,108 @@ test('clearBotStep cancels the timer and drops the steps', () => {
   assert.equal(timers.cleared, 1);
 });
 
-test('an announced generation raises the indicator for the conversation on screen', () => {
+test('a reply that starts raises the indicator for the conversation on screen', () => {
   const { app } = buildApp();
 
-  app.handleSSEBotGenerating({ conversations: ['conv-1', 'conv-9'] });
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
 
   assert.equal(app.botTyping, true);
 });
 
-test('an announced generation leaves other conversations alone', () => {
+test('a reply that starts elsewhere leaves the conversation on screen alone', () => {
   const { app } = buildApp();
 
-  app.handleSSEBotGenerating({ conversations: ['conv-9'] });
+  app.handleSSEGenerationStarted({ conversation: 'conv-9' });
 
   assert.equal(app.botTyping, false);
+  assert.ok(app.generatingConversations.has('conv-9'));
 });
 
-test('a snapshot without the active conversation lowers a stale indicator', () => {
-  // The stream dropped mid-generation and the reply landed while the page
-  // was away: the reopened connection replays no message event, so the
-  // fresh snapshot is the only thing that can end the bubble.
+test('a reply that finishes lowers the indicator and drops its steps', () => {
+  // A cancelled reply ends without a message to lower the bubble.
   const { app, timers } = buildApp();
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
   app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Web Search</span>' });
-  assert.equal(app.botTyping, true);
 
-  app.handleSSEBotGenerating({ conversations: [] });
+  app.handleSSEGenerationFinished({ conversation: 'conv-1' });
 
   assert.equal(app.botTyping, false);
   assert.equal(app.botSteps.length, 0);
   assert.equal(app._botStepTimer, null);
-  assert.equal(timers.cleared, 1, 'the failsafe timer is cancelled');
+  assert.ok(timers.cleared >= 1, 'the failsafe timer is cancelled');
+  assert.equal(app.generatingConversations.has('conv-1'), false);
 });
 
-test('a snapshot naming only other conversations also lowers the stale indicator', () => {
+test('a reply that finishes elsewhere leaves the indicator on screen up', () => {
   const { app } = buildApp();
-  app.botTyping = true;
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
+  app.handleSSEGenerationStarted({ conversation: 'conv-9' });
 
-  app.handleSSEBotGenerating({ conversations: ['conv-9'] });
+  app.handleSSEGenerationFinished({ conversation: 'conv-9' });
 
-  assert.equal(app.botTyping, false);
+  assert.equal(app.botTyping, true);
+  assert.equal(app.generatingConversations.has('conv-9'), false);
 });
 
-test('a generation announced before a conversation is picked is not lost', () => {
-  // The stream connects while the page is still booting, so the announcement
-  // can land before activeConversation exists.
+test('a reply that started before a conversation is picked is not lost', () => {
+  // The stream connects while the page is still booting, so the start can
+  // land before activeConversation exists.
   const { app } = buildApp();
   app.activeConversation = null;
 
-  app.handleSSEBotGenerating({ conversations: ['conv-1'] });
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
 
   assert.equal(app.botTyping, false);
   assert.ok(app.generatingConversations.has('conv-1'));
+});
+
+test('a reopened stream lowers the indicator of a reply not heard of for long', () => {
+  // The stream dropped mid-reply and the end went by while the page was
+  // away, past what the server keeps to replay.
+  const { app } = buildApp();
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Web Search</span>' });
+  app._generationHeardAt['conv-1'] = Date.now() - 10 * 60 * 1000;
+
+  app.dropSilentGenerations();
+
+  assert.equal(app.botTyping, false);
+  assert.equal(app.botSteps.length, 0);
+  assert.equal(app.generatingConversations.has('conv-1'), false);
+});
+
+test('a reopened stream keeps the indicator of a reply heard of a moment ago', () => {
+  // A reply still under way is announced again every minute, to a hidden
+  // page too.
+  const { app } = buildApp();
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Web Search</span>' });
+
+  app.dropSilentGenerations();
+
+  assert.equal(app.botTyping, true);
+  assert.equal(app.botSteps.length, 1);
+  assert.ok(app.generatingConversations.has('conv-1'));
+});
+
+test('a tool call counts as news of its reply', () => {
+  const { app } = buildApp();
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
+  app._generationHeardAt['conv-1'] = Date.now() - 10 * 60 * 1000;
+
+  app.handleSSEToolCallFinished({ uuid: 'c1', conversation: 'conv-1' });
+  app.dropSilentGenerations();
+
+  assert.equal(app.botTyping, true);
+});
+
+test('a reopened stream lowers an indicator no reply was ever announced for', () => {
+  const { app } = buildApp();
+  app.botTyping = true;
+
+  app.dropSilentGenerations();
+
+  assert.equal(app.botTyping, false);
 });
 
 // Composes the sse + conversations mixins so the restore path in
@@ -272,35 +323,35 @@ function buildAppWithConversations() {
   return { app, timers };
 }
 
-test('a conversation selected after the announcement still shows the indicator', async () => {
+test('a conversation selected after the start still shows the indicator', async () => {
   const { app } = buildAppWithConversations();
 
-  app.handleSSEBotGenerating({ conversations: ['conv-1'] });
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
   await app.selectConversation({ uuid: 'conv-1' }, false);
 
   assert.equal(app.botTyping, true);
 });
 
-test('selecting a conversation with no generation leaves the indicator down', async () => {
+test('selecting a conversation with no reply under way leaves the indicator down', async () => {
   const { app } = buildAppWithConversations();
 
-  app.handleSSEBotGenerating({ conversations: ['conv-9'] });
+  app.handleSSEGenerationStarted({ conversation: 'conv-9' });
   await app.selectConversation({ uuid: 'conv-1' }, false);
 
   assert.equal(app.botTyping, false);
 });
 
-test('an announced generation arms the failsafe so a cancel cannot strand the bubble', () => {
+test('a reply that starts arms the failsafe so a lost end cannot strand the bubble', () => {
   const { app, timers } = buildApp();
 
-  app.handleSSEBotGenerating({ conversations: ['conv-1'] });
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
   assert.equal(app.botTyping, true);
   timers.fns.forEach(fn => fn());
 
   assert.equal(app.botTyping, false);
 });
 
-test('a human message does not clear an announced generation', async () => {
+test('a human message does not end a reply under way', async () => {
   // Only the bot's own message ends a generation.
   const { app } = buildAppWithConversations();
   Object.assign(app, {
@@ -308,7 +359,7 @@ test('a human message does not clear an announced generation', async () => {
     conversations: [],
     _bumpConversationUnread: () => {},
   });
-  app.handleSSEBotGenerating({ conversations: ['conv-1'] });
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
 
   await app.handleSSEMessage({
     uuid: 'm1',

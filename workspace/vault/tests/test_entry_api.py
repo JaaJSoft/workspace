@@ -519,6 +519,24 @@ class EntryReadTests(EntryApiCase):
         self.assertIn(response.status_code, (302, 401, 403))
 
 
+class EntryCreateAnswerTests(EntryApiCase):
+    def test_an_entry_trashed_before_the_answer_is_still_answered(self):
+        """It was created and the caller can read it: the trash it went to
+        meanwhile is no reason to answer that it is not there."""
+        create = entry_views.create_entry
+
+        def create_then_trash(*args, **kwargs):
+            entry = create(*args, **kwargs)
+            VaultEntry.objects.filter(pk=entry.pk).update(deleted_at=timezone.now())
+            return entry
+
+        with mock.patch.object(entry_views, "create_entry", create_then_trash):
+            response = self._create(self.signed_entry())
+
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertIsNotNone(response.json()["deleted_at"])
+
+
 class EntryReplaceTests(EntryApiCase):
     """``PUT``: every signed attribute, whatever the entry held."""
 
@@ -826,6 +844,26 @@ class EntryReplaceTests(EntryApiCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(list(response.json()), ["detail"])
         write.assert_called_once()
+        self.assertEqual(snapshot(entry.uuid), before)
+
+    def test_a_write_the_database_refuses_halfway_leaves_the_entry_as_it_was(self):
+        """The row and the tags are written, then the fields are refused:
+        one signature covers all three, so none of them may stay."""
+        entry = self._created()
+        before = snapshot(entry.uuid)
+        body = self._body(
+            entry,
+            folder=self.folder,
+            tags=[self.tag],
+            encrypted_name=sealed("BAUG"),
+            fields={"password": sealed("Bg")},
+        )
+        with mock.patch.object(
+            EntryField.objects, "bulk_create", side_effect=IntegrityError
+        ) as fields:
+            response = self._put(entry.uuid, body)
+        fields.assert_called_once()
+        self.assertEqual(response.status_code, 409)
         self.assertEqual(snapshot(entry.uuid), before)
 
     def test_an_entry_destroyed_once_it_was_written_answers_404(self):

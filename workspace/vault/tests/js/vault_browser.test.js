@@ -1765,7 +1765,7 @@ test('a pasted authenticator key is normalized before it is sealed', async () =>
     uuid: 'e-1', type: 'login', folder: null, tags: [], favorite: false,
     name: 'Bank', notes: '', values: {}, carriedFields: {}, keyVersion: 1,
     hasTotp: false, totpInput: 'JBSWY3DPEHPK3PXP', totpRemoved: false,
-    entryVersion: 1, isNew: false, storedSig: 'sig',
+    entryVersion: 1, isNew: false, storedSig: 'sig', openedAt: '2026-08-28',
   };
   await component.saveEntry();
   assert.equal(written.length, 1);
@@ -1791,7 +1791,7 @@ test('removing the key drops it from the write instead of carrying it', async ()
     name: 'Bank', notes: '', values: {},
     carriedFields: { totp: 'ct:totp' }, keyVersion: 1,
     hasTotp: true, totpInput: null, totpRemoved: true,
-    entryVersion: 1, isNew: false, storedSig: 'sig',
+    entryVersion: 1, isNew: false, storedSig: 'sig', openedAt: '2026-08-28',
   };
   await component.saveEntry();
   assert.ok(!('totp' in written[0].fields), 'a removed key must not be carried');
@@ -1812,7 +1812,7 @@ test('an untouched key is carried through an edit', async () => {
     name: 'Renamed', notes: '', values: {},
     carriedFields: { totp: 'ct:totp' }, keyVersion: 1,
     hasTotp: true, totpInput: null, totpRemoved: false,
-    entryVersion: 1, isNew: false, storedSig: 'sig',
+    entryVersion: 1, isNew: false, storedSig: 'sig', openedAt: '2026-08-28',
   };
   await component.saveEntry();
   assert.equal(written[0].fields.totp, 'ct:totp');
@@ -1861,7 +1861,7 @@ test('cancelling an add after a remove does not bring the key back', async () =>
     name: 'Bank', notes: '', values: {},
     carriedFields: { totp: 'ct:totp' }, keyVersion: 1,
     hasTotp: true, totpInput: null, totpRemoved: false,
-    entryVersion: 1, isNew: false, storedSig: 'sig',
+    entryVersion: 1, isNew: false, storedSig: 'sig', openedAt: '2026-08-28',
   };
   assert.equal(component.totpFieldState(), 'set');
   component.removeTotp();
@@ -1895,7 +1895,7 @@ test('typing a key after a remove seals the new one', async () => {
     name: 'Bank', notes: '', values: {},
     carriedFields: { totp: 'ct:totp' }, keyVersion: 1,
     hasTotp: true, totpInput: null, totpRemoved: false,
-    entryVersion: 1, isNew: false, storedSig: 'sig',
+    entryVersion: 1, isNew: false, storedSig: 'sig', openedAt: '2026-08-28',
   };
   component.removeTotp();
   component.startTotpEntry();
@@ -1924,7 +1924,7 @@ test('a malformed key is refused with a message rather than saved', async () => 
     uuid: 'e-1', type: 'login', folder: null, tags: [], favorite: false,
     name: 'Bank', notes: '', values: {}, carriedFields: {}, keyVersion: 1,
     hasTotp: false, totpInput: 'nope!', totpRemoved: false,
-    entryVersion: 1, isNew: false, storedSig: 'sig',
+    entryVersion: 1, isNew: false, storedSig: 'sig', openedAt: '2026-08-28',
   };
   await component.saveEntry();
   assert.equal(written.length, 0, 'nothing is written');
@@ -2576,28 +2576,98 @@ test('renaming a folder updates it, and keeps where it sits in the tree', async 
   assert.equal(signed[0].encrypted_name, written[0][1].encrypted_name);
 });
 
-test('a rename signs the place the folder is stored at now, not the one the dialog opened on', async () => {
-  // The listing can reload while the dialog is open, and the server checks
-  // the signature against the parent and the position it holds.
-  const signed = [];
-  let folder = { uuid: 'f-1', vault: VAULT_UUID, parent: null, position: 0, encrypted_name: 'ct', metadata_sig: 'sig' };
+// A folder as the listing answers it, and a browser renaming it while the
+// listing changes behind the open dialog.
+function renamingUnderAReload(reloaded) {
+  const written = [];
+  let folder = {
+    uuid: 'f-1', vault: VAULT_UUID, parent: null, position: 0,
+    encrypted_name: 'ct', metadata_sig: 'sig', updated_at: '2026-08-28T10:00:00Z',
+  };
   const { component } = browser({
-    session: { sign: async (payload) => { signed.push(payload); return 'signature'; } },
     api: {
       listFolders: async () => [folder],
-      updateFolder: async (uuid, body) => body,
+      updateFolder: async (uuid, body) => { written.push(body); return body; },
+    },
+  });
+  return {
+    component,
+    written,
+    async run() {
+      component.init();
+      await component.load();
+      component.renameFolder(component.folders[0]);
+      component.folderDraft.name = 'Bills';
+      folder = Object.assign({}, folder, reloaded);
+      await component.load();
+      // The reload closes nothing: the draft is the same one the dialog opened.
+      await component.saveFolder();
+    },
+  };
+}
+
+test('a folder a migration pass re-signed behind the dialog is renamed against its new signature', async () => {
+  // The pass rewrites the ciphertext and the signature and never moves the
+  // date: nothing the user sees changed, and the save must not be refused.
+  const { run, written, component } = renamingUnderAReload({ metadata_sig: 'sig-after-the-pass' });
+  await run();
+  assert.equal(written.length, 1);
+  assert.equal(written[0].expected_sig, 'sig-after-the-pass');
+  assert.equal(component.error, '');
+});
+
+test('a folder edited from elsewhere behind the dialog is not written over', async () => {
+  // The save names the signature the listing holds now, so the server would
+  // accept it: the name typed here would replace the one set elsewhere.
+  const { run, written, component } = renamingUnderAReload({
+    encrypted_name: 'ct:renamed-elsewhere',
+    metadata_sig: 'sig-elsewhere',
+    updated_at: '2026-08-28T10:05:00Z',
+  });
+  await run();
+  assert.equal(written.length, 0);
+  assert.match(component.error, /changed since it was opened/);
+});
+
+test('an entry edited from elsewhere behind the dialog is not written over', async () => {
+  const written = [];
+  let row = entryWith('e-1');
+  const { component } = browser({
+    api: {
+      listEntries: async () => [row],
+      updateEntry: async (uuid, body) => { written.push(body); return {}; },
     },
   });
   component.init();
   await component.load();
-  component.renameFolder(component.folders[0]);
-  component.folderDraft.name = 'Bills';
-  folder = Object.assign({}, folder, { parent: 'f-parent', position: 2 });
+  await component.editEntry(component.entries[0]);
+  component.draft.name = 'Typed here';
+  row = Object.assign({}, row, { metadata_sig: 'sig-elsewhere', updated_at: '2026-08-29' });
   await component.load();
-  // The reload closes nothing: the draft is the same one the dialog opened.
-  await component.saveFolder();
-  assert.equal(signed[0].parent_uuid, 'f-parent');
-  assert.equal(signed[0].position, 2);
+  await component.saveEntry();
+  assert.equal(written.length, 0);
+  assert.match(component.error, /changed since it was opened/);
+});
+
+test('an entry a migration pass re-signed behind the dialog is saved against its new signature', async () => {
+  const built = [];
+  let row = entryWith('e-1');
+  const { component, ctx } = browser({
+    api: {
+      listEntries: async () => [row],
+      updateEntry: async () => ({}),
+    },
+  });
+  ctx.buildEntryWriteRequest = async (session, vault, draft) => { built.push(draft); return {}; };
+  component.init();
+  await component.load();
+  await component.editEntry(component.entries[0]);
+  component.draft.name = 'Typed here';
+  row = Object.assign({}, row, { metadata_sig: 'sig-after-the-pass' });
+  await component.load();
+  await component.saveEntry();
+  assert.equal(built.length, 1);
+  assert.equal(built[0].storedSig, 'sig-after-the-pass');
 });
 
 test('a new folder is still created rather than updated', async () => {

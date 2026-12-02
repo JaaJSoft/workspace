@@ -31,6 +31,7 @@ from workspace.vault.tests.factories import (
     make_vault,
     sign,
 )
+from workspace.vault.views import folders as folder_views
 
 FOLDERS_URL = "/api/v1/vault/folders"
 BATCH_URL = f"{FOLDERS_URL}/batch"
@@ -133,6 +134,37 @@ class FolderDeleteTests(FolderRemovalCase):
             ).exists()
         )
         self.assertTrue(VaultFolder.objects.filter(uuid=self.folder.uuid).exists())
+
+    def test_a_folder_whose_uuid_now_names_one_of_another_vault_is_absent(self):
+        """A uuid is the client's and unique across vaults: deleted here and
+        minted again elsewhere between the lookup and the deletion, it names
+        a folder that is not the caller's to delete."""
+        absent = self._delete(uuid.uuid4())
+        delete = folder_views.delete_unused_folder
+        named = self.empty_folder.uuid
+
+        def reappear_elsewhere_then_delete(folder):
+            VaultFolder.objects.filter(pk=named).delete()
+            VaultFolder.objects.create(
+                uuid=named,
+                vault=self.other_vault,
+                encrypted_name="AQID",
+                metadata_sig="AQ",
+            )
+            return delete(folder)
+
+        with mock.patch.object(
+            folder_views, "delete_unused_folder", reappear_elsewhere_then_delete
+        ):
+            response = self._delete(named)
+
+        self.assertEqual(
+            (response.status_code, response.content),
+            (absent.status_code, absent.content),
+        )
+        self.assertEqual(
+            VaultFolder.objects.get(pk=named).vault_id, self.other_vault.pk
+        )
 
     def test_a_folder_holding_an_entry_is_refused(self):
         response = self._delete(self.folder.uuid)

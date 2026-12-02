@@ -19,6 +19,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from workspace.common.serializers import UuidListSerializer
+from workspace.common.tests.parameter_limit import sqlite_parameter_limit
 from workspace.vault.models import (
     AccountIdentity,
     EntryField,
@@ -614,33 +615,21 @@ class EmptyTrashTests(EntryBatchCase):
         self.assertIn(self._empty(self.vault.uuid).status_code, (302, 401, 403))
         self.assertTrue(VaultEntry.objects.filter(uuid=entry.uuid).exists())
 
-    def test_emptying_a_trash_does_not_name_its_rows_one_by_one(self):
-        """Emptying is uncapped, so a filter naming each row would put a
-        bind parameter per entry into the query that opens the delete - and a
-        large enough trash would then be a 500 rather than an empty trash."""
-        trashed = [self._entry() for _ in range(4)]
+    def test_a_trash_past_the_parameter_limit_is_emptied(self):
+        """Emptying is uncapped and names the rows it holds: a trash larger
+        than a statement can bind parameters must still go, not answer 500."""
+        for _ in range(40):
+            self._entry(fields=["password"])
+        live = self._entry(trashed=False)
 
-        with CaptureQueriesContext(connection) as queries:
-            self.assertEqual(self._empty(self.vault.uuid).status_code, 204)
+        with sqlite_parameter_limit(32):
+            response = self._empty(self.vault.uuid)
 
-        # Every read of the table, not only the first: the one that opens the
-        # delete filters by vault either way, and it is the collector's own
-        # read behind `delete()` that used to carry the UUID of each row.
-        reads = [
-            query["sql"]
-            for query in queries
-            if query["sql"].lstrip().startswith("SELECT")
-            and 'FROM "vault_vaultentry"' in query["sql"]
-        ]
-        self.assertTrue(reads)
-        # SQLite spells a uuid as 32 hex digits, PostgreSQL with its hyphens.
-        for sql in reads:
-            for entry in trashed:
-                self.assertNotIn(entry.uuid.hex, sql)
-                self.assertNotIn(str(entry.uuid), sql)
-            self.assertTrue(
-                self.vault.uuid.hex in sql or str(self.vault.uuid) in sql, sql
-            )
+        self.assertEqual(response.status_code, 204, response.content)
+        self.assertEqual(
+            list(VaultEntry.objects.values_list("pk", flat=True)), [live.pk]
+        )
+        self.assertFalse(EntryField.objects.exists())
 
     def test_emptying_a_trash_never_reads_a_ciphertext(self):
         """A whole trash is uncapped: fetching its fields would pull every
@@ -667,23 +656,22 @@ class EmptyTrashTests(EntryBatchCase):
 
         return patch.object(trash_service, "destroy", write_then_destroy)
 
-    def test_a_row_trashed_while_the_call_runs_goes_with_the_rest(self):
-        """Emptying names a filter rather than its rows, so a count that
-        comes back long means somebody trashed an entry between the read and
-        the delete. That row is one the user asked to be rid of - not a reason
-        to answer that an entry is not in the trash and destroy none of them.
-        """
-        self._entry()
-        live = self._entry(trashed=False)
+    def test_an_entry_trashed_once_the_trash_was_read_is_left_in_it(self):
+        """Only the rows held when the emptying began are destroyed. One
+        trashed after that was never locked: somebody could restore it before
+        the delete ran, and it would be destroyed all the same."""
+        held = self._entry()
+        late = self._entry(trashed=False)
 
         def trash_one_more():
-            VaultEntry.objects.filter(uuid=live.uuid).update(deleted_at=timezone.now())
+            VaultEntry.objects.filter(uuid=late.uuid).update(deleted_at=timezone.now())
 
         with self._before_the_delete(trash_one_more):
             response = self._empty(self.vault.uuid)
 
         self.assertEqual(response.status_code, 204)
-        self.assertFalse(VaultEntry.objects.exists())
+        self.assertFalse(VaultEntry.objects.filter(pk=held.pk).exists())
+        self.assertIsNotNone(VaultEntry.objects.get(pk=late.pk).deleted_at)
 
     def test_a_row_restored_while_the_call_runs_stops_it(self):
         first = self._entry()

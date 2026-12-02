@@ -111,10 +111,10 @@ class DirectConversationRaceTests(TransactionTestCase):
 
 @ON_POSTGRES
 @mock.patch("workspace.chat.services.posting.notify_new_message")
-@mock.patch("workspace.chat.services.posting.notify_conversation_members")
+@mock.patch("workspace.core.events.push_user_event")
 class ClearConversationRaceTests(TransactionTestCase):
     def test_an_attachment_posted_during_a_clear_loses_its_blob_with_its_row(
-        self, _members, _message
+        self, _stream, _message
     ):
         user = User.objects.create_user(username="clearer", password="pw")
         conv = Conversation.objects.create(
@@ -248,7 +248,7 @@ class ActiveGoalCapRaceTests(TransactionTestCase):
 
 
 @ON_POSTGRES
-@mock.patch("workspace.chat.services.notifications.notify_sse")
+@mock.patch("workspace.core.events.push_user_event")
 class TombstoneRaceTests(TransactionTestCase):
     """A reaction or a pin checked on a live message, its message deleted
     before the row lands."""
@@ -299,7 +299,7 @@ class TombstoneRaceTests(TransactionTestCase):
 
 
 @ON_POSTGRES
-@mock.patch("workspace.chat.services.notifications.notify_sse")
+@mock.patch("workspace.core.events.push_user_event")
 class PinDuringClearTests(TransactionTestCase):
     """A pin holding its message while a clear holds the conversation: the
     two must queue, not deadlock."""
@@ -334,7 +334,7 @@ class PinDuringClearTests(TransactionTestCase):
 
 
 @ON_POSTGRES
-@mock.patch("workspace.chat.services.notifications.notify_sse")
+@mock.patch("workspace.core.events.push_user_event")
 class PostDuringClearTests(TransactionTestCase):
     """A post holding the members it counted unread while a clear holds the
     conversation: the two must queue, not deadlock."""

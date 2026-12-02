@@ -319,8 +319,8 @@ class NotifyNewMessageTests(TestCase):
         """Muting scopes the bell and the push, not message delivery.
 
         notify_new_message drives the notification channel only; the live
-        message and the unread badge ride notify_conversation_members, which
-        this function never touches.
+        message rides the chat.message.created event and the unread badge
+        its recount, which this function never touches.
         """
         self._set_level(self.alice, ConversationMember.NotificationLevel.NONE)
 

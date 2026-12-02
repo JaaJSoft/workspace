@@ -126,13 +126,13 @@ class IconMappingTest(TestCase):
         self.assertEqual(get_icon("ods"), "file-spreadsheet")
 
     def test_pptx_override(self):
-        self.assertEqual(get_icon("pptx"), "file-presentation")
+        self.assertEqual(get_icon("pptx"), "presentation")
 
     def test_ppt_override(self):
-        self.assertEqual(get_icon("ppt"), "file-presentation")
+        self.assertEqual(get_icon("ppt"), "presentation")
 
     def test_odp_override(self):
-        self.assertEqual(get_icon("odp"), "file-presentation")
+        self.assertEqual(get_icon("odp"), "presentation")
 
     def test_dockerfile_override(self):
         self.assertEqual(get_icon("dockerfile"), "container")

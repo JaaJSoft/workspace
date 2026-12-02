@@ -13,6 +13,13 @@
   Tiles drag only in an album sorted by hand (manual_order), onto one
   another; the handlers ignore every other drag.
 
+  The tile and its controls carry no listener: photos.js hears every gesture
+  once, on #photos-main (_listenToTiles), and finds the tile from the event.
+  data-photo-tile marks the tile, data-tile-open, data-select,
+  data-tile-favorite and data-tile-menu its controls. Bound on each tile,
+  sixteen listeners apiece held the scroll up while a page of a hundred
+  tiles was appended.
+
   On an album page a photo the viewer cannot open in Files carries
   album_urls (see timeline.mark_album_tiles): it is read through the album,
   its thumbnail, the viewer panel (data-viewer-url), its bytes
@@ -65,18 +72,8 @@
   {% if file.album_uuid %} data-removable="{{ file.removable|yesno:'1,0' }}" {% endif %}
   {% if file.match_at %} data-at="{{ file.match_at|stringformat:'.3f' }}" {% endif %}
   data-selected="0"
-  @contextmenu.prevent="openCtxMenu($event, $el)"
-  @touchstart.passive="startLongPress($el)"
-  @touchend="endLongPress($event)"
-  @touchmove.passive="cancelLongPress()"
-  @touchcancel="endLongPress($event)"
+  data-photo-tile
   draggable="{{ manual_order|yesno:'true,false' }}"
-  @dragstart="startTileDrag($event, $el)"
-  @dragover="overTileDrag($event, $el)"
-  @dragleave="leaveTileDrag($el)"
-  @drop="dropTileDrag($event, $el)"
-  @dragend="endTileDrag()"
-  {% if file.media_item.media_type == "video" %} @mouseenter="startHoverPreview($el)" @mouseleave="stopHoverPreview($el)" {% endif %}
 >
   <button
     type="button"
@@ -84,7 +81,7 @@
     title="{{ file.name }}"
     data-name-title
     data-viewer-focus
-    @click="tileClicked($event, $el.closest('[data-uuid]'))"
+    data-tile-open
   >
     {% if file.match_frame_url %}
       <img
@@ -103,7 +100,6 @@
         srcset="{{ thumbnail|tile_srcset:file }}"
         sizes="auto, (min-width: 640px) {{ tile_width }}px,
                calc((100vw - 24px) / 3)"
-        :sizes="tileImageSizes()"
         alt="{{ file.name }}"
         class="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
         loading="lazy"
@@ -164,7 +160,6 @@
       class="checkbox checkbox-sm checkbox-module not-checked:bg-base-100/80 group-hover:backdrop-blur-xs"
       aria-label="{% blocktranslate trimmed with name=file.name %}Select {{ name }}{% endblocktranslate %}"
       data-select
-      @click.stop="toggleTileSelection($el.closest('[data-uuid]'), $event)"
     />
   </div>
   {% comment %}
@@ -187,7 +182,7 @@
         class="btn btn-ghost btn-xs btn-square bg-base-100/80 hover:bg-base-300 group-hover:backdrop-blur-xs hidden group-data-[favorite='1']:inline-flex [[data-tile-badges=hover]_.group:not(:hover):not(:focus-within)_&]:opacity-0"
         title="{% translate 'Remove from favorites' %}"
         aria-label="{% translate 'Remove from favorites' %}"
-        @click.stop="toggleTileFavorite($el)"
+        data-tile-favorite
       >
         <i data-lucide="star" class="w-4 h-4 text-warning fill-current"></i>
       </button>
@@ -196,7 +191,7 @@
         class="btn btn-ghost btn-xs btn-square bg-base-100/80 hover:bg-base-300 group-hover:backdrop-blur-xs opacity-0 group-hover:opacity-100 focus:opacity-100 group-data-[favorite='1']:hidden [@media(hover:none)]:hidden"
         title="{% translate 'Add to favorites' %}"
         aria-label="{% translate 'Add to favorites' %}"
-        @click.stop="toggleTileFavorite($el)"
+        data-tile-favorite
       >
         <i data-lucide="star" class="w-4 h-4 opacity-40"></i>
       </button>
@@ -208,7 +203,7 @@
     title="{% translate 'More actions' %}"
     aria-label="{% blocktranslate trimmed with name=file.name %}More actions for {{ name }}{% endblocktranslate %}"
     aria-haspopup="menu"
-    @click.stop="openCtxMenu($event, $el.closest('[data-uuid]'), $el)"
+    data-tile-menu
   >
     <i data-lucide="more-vertical" class="w-4 h-4"></i>
   </button>

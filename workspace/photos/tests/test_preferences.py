@@ -292,7 +292,7 @@ class TileRenderingTests(PreferencesTestCase):
         self.assertEqual(tile_aspect(sliver), "0.5000")
         self.assertEqual(tile_aspect(unknown), "1")
 
-    def test_only_video_tiles_start_a_hover_preview(self):
+    def test_a_tile_says_whether_it_is_a_video_for_the_hover_preview(self):
         photo = make_photo(self.user, "beach.jpg", _at(2024, 7, 14, 12))
         video = make_video(self.user, "surf.webm", _at(2024, 7, 13, 12))
         self.assertEqual(
@@ -305,5 +305,6 @@ class TileRenderingTests(PreferencesTestCase):
             start = html.index(f'data-uuid="{file_obj.uuid}"')
             return html[start : html.index(">", start)]
 
-        self.assertIn("startHoverPreview", tile(video))
-        self.assertNotIn("startHoverPreview", tile(photo))
+        # What photos.js reads to start a preview over the tile, or not.
+        self.assertIn('data-media-type="video"', tile(video))
+        self.assertIn('data-media-type="photo"', tile(photo))

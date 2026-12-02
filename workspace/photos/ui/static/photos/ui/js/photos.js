@@ -335,10 +335,66 @@ window.photosApp = function photosApp() {
         }
       });
       this.$watch('selection', () => this._loadSelectionActions());
+      this.$watch('tileSize', () => this._applyTileSizes());
       this.initImport();
       this.syncAlbum();
       this.syncHiddenView();
       this._trackContentLoading();
+      this._listenToTiles();
+    },
+
+    // Every gesture on a tile, heard once here rather than bound on each
+    // tile (see photo_tile.html). On #photos-main, which outlives every swap
+    // of the listing and sits inside the import drop zone: a drag reaches the
+    // tile handlers first, as it did on the tile. The controls that open
+    // something stop the click, or the menu's click.outside would close what
+    // the click just opened.
+    _listenToTiles() {
+      const main = document.getElementById('photos-main');
+      if (!main) return;
+      const tileOf = (event) => (event.target instanceof Element
+        ? event.target.closest('[data-photo-tile]')
+        : null);
+      const on = (type, handler, options) => main.addEventListener(type, (event) => {
+        const tile = tileOf(event);
+        if (tile) handler(event, tile);
+      }, options);
+
+      on('click', (event, tile) => {
+        const control = event.target.closest('[data-tile-open], [data-select], [data-tile-favorite], [data-tile-menu]');
+        if (!control || !tile.contains(control)) return;
+        if (control.hasAttribute('data-tile-open')) {
+          this.tileClicked(event, tile);
+          return;
+        }
+        event.stopPropagation();
+        if (control.hasAttribute('data-select')) this.toggleTileSelection(tile, event);
+        else if (control.hasAttribute('data-tile-favorite')) this.toggleTileFavorite(control);
+        else this.openCtxMenu(event, tile, control);
+      });
+      on('contextmenu', (event, tile) => {
+        event.preventDefault();
+        this.openCtxMenu(event, tile);
+      });
+      on('touchstart', (_event, tile) => this.startLongPress(tile), { passive: true });
+      on('touchmove', () => this.cancelLongPress(), { passive: true });
+      on('touchend', (event) => this.endLongPress(event));
+      on('touchcancel', (event) => this.endLongPress(event));
+      on('dragstart', (event, tile) => this.startTileDrag(event, tile));
+      on('dragover', (event, tile) => this.overTileDrag(event, tile));
+      on('dragleave', (_event, tile) => this.leaveTileDrag(tile));
+      on('drop', (event, tile) => this.dropTileDrag(event, tile));
+      on('dragend', () => this.endTileDrag());
+      // mouseenter and mouseleave do not bubble: these are their pair, the
+      // pointer crossing the edge of a video tile.
+      const crossesVideoTile = (event, tile) => tile.dataset.mediaType === 'video'
+        && !tile.contains(event.relatedTarget);
+      on('mouseover', (event, tile) => {
+        if (crossesVideoTile(event, tile)) this.startHoverPreview(tile);
+      });
+      on('mouseout', (event, tile) => {
+        if (crossesVideoTile(event, tile)) this.stopHoverPreview(tile);
+      });
     },
 
     // Raised by a request whose own targets name #photos-content. An answer,
@@ -372,6 +428,7 @@ window.photosApp = function photosApp() {
       }
       if (id === 'photos-content' || id === 'photos-header') this.syncAlbum();
       if (id === 'timeline-grid') this._removeEmptyHeaders();
+      if (id === 'photos-content' || id === 'timeline-grid') this._applyTileSizes();
     },
 
     closeDrawer() {
@@ -392,6 +449,20 @@ window.photosApp = function photosApp() {
     tileImageSizes() {
       const width = this._tileWidths[this.tileSize - 1];
       return `auto, (min-width: 640px) ${width}px, calc((100vw - 24px) / 3)`;
+    },
+
+    // Every thumbnail on the page follows the slider, those of a page
+    // appended before the server knew the new step included. Only the ones
+    // that differ are written, whatever line breaks the template put in:
+    // setting sizes has the browser pick a source again.
+    _applyTileSizes() {
+      if (!this._tileWidths[this.tileSize - 1]) return;
+      const sizes = this.tileImageSizes();
+      document.querySelectorAll('[data-photo-tile] img[srcset]').forEach((img) => {
+        if ((img.getAttribute('sizes') || '').replace(/\s+/g, ' ') !== sizes) {
+          img.setAttribute('sizes', sizes);
+        }
+      });
     },
 
     // Never awaited: the grid has already resized, and a refused write only

@@ -27,7 +27,7 @@
     "build:password-strength": "esbuild password-strength-bundle.js --bundle --format=iife --minify --target=es2022 --outfile=../../workspace/common/static/ui/js/vendor/password-strength/password-strength.js",
     "build:vault": "esbuild vault-bundle.js --bundle --format=iife --minify --target=es2022 --define:VAULT_TEST_BUILD=false --outfile=../../workspace/vault/ui/static/vault/ui/js/vendor/vault-crypto.js",
     "build:vault-test": "esbuild vault-bundle.js --bundle --format=iife --minify --target=es2022 --define:VAULT_TEST_BUILD=true --outfile=../../workspace/vault/ui/static/vault/ui/js/vendor/vault-crypto-test.js",
-    "build:css": "tailwindcss -i ./input.css -o ../../workspace/common/static/css/app.css --minify",
+    "build:css": "tailwindcss -i ./input.css -o ../../workspace/common/static/css/app.css --minify && node strip-theme-controller.mjs ../../workspace/common/static/css/app.css",
     "watch:css": "tailwindcss -i ./input.css -o ../../workspace/common/static/css/app.css --watch"
   },
   "dependencies": {

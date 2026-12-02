@@ -37,6 +37,10 @@
     valentine, garden, pastel, lemonade, autumn, winter, nord,
     dark --prefersdark, synthwave, halloween, forest, aqua, black, luxury,
     dracula, business, night, coffee, dim, sunset;
+  /* No page uses the dock, but the word is in a template comment, which is
+     enough for the scanner to bring the component in. Its rules end on a
+     bare attribute selector, so each is tried against every element. */
+  exclude: dock;
   logs: false;
 }
 @plugin "./module-hues.js";

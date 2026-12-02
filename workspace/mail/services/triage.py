@@ -128,10 +128,11 @@ def mark_folder_read(folder):
     """Mark every unread message of `folder`'s merge group read, here and on IMAP.
 
     Returns ``(updated, synced)``: how many rows turned read, and whether
-    every mailbox of the group took the flags. Same contract as `set_flag`:
-    the server is asked first, the local write happens either way, and a
-    mailbox that refused the flags flips its messages back to unread on the
-    next sync.
+    every mailbox of the group took the flags. The server is asked first,
+    and a mailbox that refused keeps its messages unread here, unlike
+    `set_flag`: the caller answers that refusal as nothing done, which the
+    same request may change later. A STORE refused halfway may have flagged
+    some of them, so the next sync of that mailbox reads every flag again.
     """
     from ..models import MailMessage
     from ..queries import folder_group_ids
@@ -172,6 +173,8 @@ def mark_folder_read(folder):
     now = timezone.now()
     with transaction.atomic():
         for folder_id, uids in uids_by_folder.items():
+            if folder_id in refused:
+                continue
             flagged = MailMessage.objects.filter(
                 folder_id=folder_id,
                 imap_uid__in=uids,

@@ -399,6 +399,13 @@ msgstr ""
 "Le serveur de messagerie a refusé ce changement. Il sera annulé à la "
 "prochaine synchronisation."
 
+#: ui/static/mail/ui/js/mail_folders.js
+msgid ""
+"The mail server refused to mark these messages read. Try again later."
+msgstr ""
+"Le serveur de messagerie a refusé de marquer ces messages comme lus. "
+"Réessayez plus tard."
+
 #: ui/static/mail/ui/js/mail_messages.js
 msgid "Failed to load the headers."
 msgstr "Impossible de charger les en-têtes."

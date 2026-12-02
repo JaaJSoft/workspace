@@ -348,6 +348,25 @@ class MergedFolderMarkReadTests(APITestCase):
         self.alias_message.refresh_from_db()
         self.assertTrue(self.alias_message.is_read)
 
+    def test_a_mailbox_its_server_refused_stays_unread_the_others_are_read(self):
+        main = MailMessage.objects.create(
+            account=self.account, folder=self.trash, imap_uid=9, is_read=False
+        )
+
+        def refuse_the_alias(account, mailbox, uids):
+            if mailbox.pk == self.corbeille.pk:
+                raise OSError("connection refused")
+
+        self.mark_uids_read.side_effect = refuse_the_alias
+
+        resp = self.client.post(f"/api/v1/mail/folders/{self.trash.uuid}/mark-read")
+
+        self.assertEqual(resp.status_code, status.HTTP_502_BAD_GATEWAY)
+        main.refresh_from_db()
+        self.alias_message.refresh_from_db()
+        self.assertTrue(main.is_read)
+        self.assertFalse(self.alias_message.is_read)
+
     def test_zeroes_every_group_members_counter(self):
         self.client.post(f"/api/v1/mail/folders/{self.trash.uuid}/mark-read")
         self.trash.refresh_from_db()

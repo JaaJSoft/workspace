@@ -91,7 +91,7 @@ const GONE_UUID = '0190a7c2-5b1e-7c3d-9e4f-0a1b2c3d4e5f';
 const unknownUuid = () => ({
   ok: false,
   status: 400,
-  json: async () => ({ uuids: [`Invalid pk "${GONE_UUID}" - object does not exist.`] }),
+  json: async () => ({ uuids: [`Item ${GONE_UUID} does not exist or is out of your reach.`] }),
 });
 const GONE = '1 item no longer exists or is out of your reach.';
 // A refusal with nothing to read: a proxy's error page.
@@ -376,15 +376,15 @@ test('a label change the server refuses is rolled back', async () => {
 
 test('messages dropped on a label get it in one batch', async () => {
   const { app, calls } = makeApp();
-  const event = { dataTransfer: { getData: () => JSON.stringify(['m1', 'm3']) } };
+  const event = { dataTransfer: { getData: () => JSON.stringify(['m1', 'm2']) } };
 
   await app.onLabelDrop(event, label());
 
   assert.deepEqual(calls.requests, [
-    { url: BATCH_URL, method: 'POST', body: { action: 'add_label', uuids: ['m1', 'm3'], data: { label: LABEL } } },
+    { url: BATCH_URL, method: 'POST', body: { action: 'add_label', uuids: ['m1', 'm2'], data: { label: LABEL } } },
   ]);
   assert.deepEqual(labelUuids(app.messages[0]), [LABEL]);
-  assert.deepEqual(labelUuids(app.messages[2]), [LABEL]);
+  assert.deepEqual(labelUuids(app.messages[1]), [LABEL]);
 });
 
 // The label is of the first account: the batch skips the message of the other
@@ -402,6 +402,31 @@ test('a label picked for messages of two accounts stays only on those the server
   assert.equal(picked.unread_count, 1);
   assert.deepEqual(calls.labelLoads, [ACCOUNT], 'the server counts the label again');
   assert.deepEqual(calls.errors, []);
+});
+
+// The list was read before another tab labelled m1: the batch leaves out of
+// its answer the message that already held the label.
+test('a label the server already held on a stale row stays shown', async () => {
+  const { app } = makeApp({ answer: () => changed(['m2']) });
+  app.selectedMessages = ['m1', 'm2'];
+  app.msgCtx.msg = app.messages[0];
+  const picked = label();
+
+  await app.toggleMsgLabel(picked);
+
+  assert.deepEqual(labelUuids(app.messages[0]), [LABEL]);
+  assert.deepEqual(labelUuids(app.messages[1]), [LABEL]);
+  assert.equal(picked.unread_count, 1, 'the server counted m1 already');
+});
+
+test('a label the server had already taken off a stale row stays off', async () => {
+  const { app } = makeApp({ answer: () => changed([]) });
+  app.messages[0].labels = [{ uuid: LABEL }];
+  app.msgCtx.msg = app.messages[0];
+
+  await app.toggleMsgLabel({ ...label(), unread_count: 0 });
+
+  assert.deepEqual(labelUuids(app.messages[0]), []);
 });
 
 test('a label change refused as a whole is taken back with the reason', async () => {

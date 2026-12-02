@@ -41,4 +41,13 @@ if DEBUG:
     DEBUG_TOOLBAR_CONFIG = {
         "SHOW_TOOLBAR_CALLBACK": lambda request: DEBUG,
         "SHOW_COLLAPSED": False,  # Toolbar expanded by default to be more visible
+        # Unchecked until clicked in the toolbar. Settings and Static files
+        # walk every setting and every static directory on each request,
+        # every thumbnail of a photo grid included: ~60 ms apiece.
+        "DISABLE_PANELS": {
+            "debug_toolbar.panels.profiling.ProfilingPanel",
+            "debug_toolbar.panels.redirects.RedirectsPanel",
+            "debug_toolbar.panels.settings.SettingsPanel",
+            "debug_toolbar.panels.staticfiles.StaticFilesPanel",
+        },
     }

@@ -35,3 +35,15 @@ test('the stylesheet carries the input.css additions', () => {
   // Toast animations declared by hand in scripts/frontend/input.css.
   assert.match(src, /@keyframes slide-in-right/, 'input.css layer missing');
 });
+
+test('the stylesheet carries no selector that walks the whole page for nothing', () => {
+  const src = fs.readFileSync(BUNDLE, 'utf8');
+  // daisyUI's CSS-only theme switch: one :root:has() per theme, each a walk
+  // of the document whenever a checkbox is ticked. Themes are set through
+  // data-theme, and `npm run build:css` strips the selectors; a stylesheet
+  // built another way (the watcher) still has them.
+  assert.doesNotMatch(src, /theme-controller/, 'built without the strip step of build:css');
+  assert.match(src, /\[data-theme=cupcake\]\{/, 'the theme went with its selector');
+  // The dock: excluded in input.css, its rules are tried against every element.
+  assert.doesNotMatch(src, /\.dock[>{.: ]/, 'the dock component is back in the bundle');
+});

@@ -1290,15 +1290,16 @@ window.fileTableControls = function fileTableControls() {
     },
 
     reorderRowCells(row) {
-      const cells = Array.from(row.children).filter((cell) => cell.dataset && cell.dataset.col);
+      const children = Array.from(row.children);
+      const cells = children.filter((cell) => cell.dataset && cell.dataset.col);
       if (!cells.length) return;
       const cellMap = new Map(cells.map((cell) => [cell.dataset.col, cell]));
-      this.columnOrder.forEach((id) => {
-        const cell = cellMap.get(id);
-        if (cell) {
-          row.appendChild(cell);
-        }
-      });
+      const ordered = this.columnOrder.map((id) => cellMap.get(id)).filter(Boolean);
+      const moved = new Set(ordered);
+      const expected = [...children.filter((cell) => !moved.has(cell)), ...ordered];
+      // The server renders the default order: most rows have nothing to move.
+      if (expected.every((cell, index) => cell === children[index])) return;
+      ordered.forEach((cell) => row.appendChild(cell));
     },
 
     isColumnVisible(id) {
@@ -1376,14 +1377,28 @@ window.fileTableControls = function fileTableControls() {
         const filtered = this.originalRows.filter((row) => this.matchesFilter(row, query));
         const ordered = this.sortItems(filtered);
 
-        const fragment = document.createDocumentFragment();
-        ordered.forEach((row) => fragment.appendChild(row));
-        this.tbody.replaceChildren();
-        this.tbody.appendChild(fragment);
+        if (!this._inPlace(this.tbody, ordered)) {
+          const fragment = document.createDocumentFragment();
+          ordered.forEach((row) => fragment.appendChild(row));
+          this.tbody.replaceChildren();
+          this.tbody.appendChild(fragment);
+        }
         this.updateEmptyRow(ordered.length);
       }
       this.applyCards();
       this.saveState();
+    },
+
+    // Whether `parent` already holds exactly `items` in that order, the "no
+    // match" row aside: attaching an element again costs its style and layout.
+    _inPlace(parent, items) {
+      let index = 0;
+      for (const child of parent.children) {
+        if (child.dataset.emptyRow) continue;
+        if (child !== items[index]) return false;
+        index += 1;
+      }
+      return index === items.length;
     },
 
     // Rows and cards both start in server order (originalRows), which is
@@ -1403,7 +1418,8 @@ window.fileTableControls = function fileTableControls() {
       cards.forEach((card) => {
         card.style.display = this.shouldShowCard(card) ? '' : 'none';
       });
-      cards[0]?.parentElement?.append(...cards);
+      const grid = cards[0]?.parentElement;
+      if (grid && !this._inPlace(grid, cards)) grid.append(...cards);
     },
 
     // Cards and rows obey the same rules and carry the same data-*

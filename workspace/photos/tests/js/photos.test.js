@@ -693,6 +693,44 @@ test('without readable widths the root keeps the width the server rendered', () 
   }
 });
 
+function sizedImage(sizes) {
+  const attrs = { sizes };
+  return {
+    attrs,
+    writes: 0,
+    getAttribute: (name) => attrs[name] ?? null,
+    setAttribute(name, value) { attrs[name] = value; this.writes += 1; },
+  };
+}
+
+test('the thumbnails follow the slider, and only those that differ are rewritten', () => {
+  // As the template renders it, line break included: already right.
+  const current = sizedImage('auto, (min-width: 640px) 256px,\n               calc((100vw - 24px) / 3)');
+  const stale = sizedImage('auto, (min-width: 640px) 144px, calc((100vw - 24px) / 3)');
+  const app = load({
+    document: {
+      ...withTileData('{"size": 5, "widths": [96, 120, 144, 192, 256]}'),
+      querySelectorAll: (selector) => (selector === '[data-photo-tile] img[srcset]' ? [current, stale] : []),
+    },
+  }).ctx.photosApp();
+
+  app._applyTileSizes();
+
+  assert.equal(current.writes, 0);
+  assert.equal(stale.attrs.sizes, 'auto, (min-width: 640px) 256px, calc((100vw - 24px) / 3)');
+});
+
+test('without readable widths no thumbnail is touched', () => {
+  const image = sizedImage('auto, (min-width: 640px) 144px, calc((100vw - 24px) / 3)');
+  const app = load({
+    document: { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [image] },
+  }).ctx.photosApp();
+
+  app._applyTileSizes();
+
+  assert.equal(image.writes, 0);
+});
+
 test('releasing the slider saves the step under the photos module', async () => {
   const requests = [];
   const app = load({

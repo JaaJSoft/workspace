@@ -8,6 +8,7 @@ is set.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from unittest.mock import patch
 
@@ -78,6 +79,29 @@ class PhotosTimelineTests(PlaywrightTestCase):
         expect(self.page.locator("#timeline-grid [data-month]")).to_have_count(1)
         expect(self.page.locator("#timeline-grid [data-undated]")).to_have_count(1)
         expect(self.page.locator("#timeline-more [x-data]")).to_have_count(0)
+
+    @patch("workspace.photos.services.timeline.PAGE_SIZE", 2)
+    def test_the_tiles_of_an_appended_page_answer_like_the_first_ones(self):
+        self.page.set_viewport_size({"width": 1280, "height": 400})
+        self._open()
+        for _ in range(4):
+            self.page.evaluate(
+                "document.getElementById('photos-content').scrollTo(0, 1e9)"
+            )
+            self.page.wait_for_timeout(300)
+        expect(self.page.locator(TILES)).to_have_count(6)
+        last = self.page.locator(TILES).last
+
+        last.click(button="right")
+        menu = self.page.locator("#photos-context-menu")
+        expect(menu.get_by_role("link", name="Open in Files")).to_have_attribute(
+            "href", f"/files?open={self.undated.uuid}"
+        )
+        self.page.keyboard.press("Escape")
+        expect(menu).to_be_hidden()
+
+        last.click()
+        expect(self.page.locator(VIEWER).locator("h3")).to_have_text("scan.png")
 
     def test_a_tile_opens_the_files_viewer_in_place_of_the_timeline(self):
         self._open()
@@ -275,6 +299,22 @@ class PhotosTimelineTests(PlaywrightTestCase):
         expect(self.page.locator(TILES)).to_have_count(6)
         self.assertEqual(self._tile_width(), 256)
         expect(self.page.get_by_title("Tile size")).to_have_value("5")
+
+    def test_the_size_slider_tells_the_thumbnails_their_new_width(self):
+        set_setting(self.user, "photos", "tile_size", 1)
+        File.objects.filter(pk=self.photos[0].pk).update(has_thumbnail=True)
+        self.page.set_viewport_size({"width": 1280, "height": 900})
+        self._open()
+        image = self.page.locator(TILES).first.locator("img")
+        expect(image).to_have_attribute(
+            "sizes", re.compile(r"\(min-width: 640px\) 96px")
+        )
+
+        self.page.get_by_title("Tile size").fill("5")
+
+        expect(image).to_have_attribute(
+            "sizes", re.compile(r"\(min-width: 640px\) 256px")
+        )
 
     def test_scope_tabs_switch_the_library_in_place(self):
         family = Group.objects.create(name="Family")

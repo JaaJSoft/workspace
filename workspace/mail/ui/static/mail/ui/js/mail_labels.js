@@ -142,10 +142,11 @@ window.mailLabelsMixin = function mailLabelsMixin() {
     },
 
     // Puts `label` on the messages `ids` names, or takes it off, showing the
-    // change at once. The batch answers the messages it changed: one of
-    // another account than the label's is skipped, and one that no longer
-    // exists refuses the lot. Every row it does not list shows what it
-    // showed before.
+    // change at once. The batch skips a message of another account than the
+    // label's, and one that no longer exists refuses the lot. Its answer
+    // lists the messages it changed, which leaves out one a stale list showed
+    // in the old state: that one already is as shown, so only another
+    // account's messages go back to what they showed before.
     async _labelMessages(label, ids, adding) {
       const prevUnreadCount = label.unread_count || 0;
       const shown = [];
@@ -161,7 +162,7 @@ window.mailLabelsMixin = function mailLabelsMixin() {
         if (!msg.is_read) label.unread_count = Math.max(0, (label.unread_count || 0) + (adding ? 1 : -1));
       }
 
-      let changed = new Set();
+      let changed = null;
       try {
         const rows = await this._batchMessages(
           { action: adding ? 'add_label' : 'remove_label', data: { label: label.uuid } },
@@ -174,8 +175,8 @@ window.mailLabelsMixin = function mailLabelsMixin() {
 
       let unreadChanged = 0;
       for (const { msg, prevLabels } of shown) {
-        if (!changed.has(msg.uuid)) msg.labels = prevLabels;
-        else if (!msg.is_read) unreadChanged += 1;
+        if (!changed || msg.account?.uuid !== label.account.uuid) msg.labels = prevLabels;
+        else if (changed.has(msg.uuid) && !msg.is_read) unreadChanged += 1;
       }
       label.unread_count = Math.max(0, prevUnreadCount + (adding ? unreadChanged : -unreadChanged));
       // The server's count also covers the messages the list does not hold.

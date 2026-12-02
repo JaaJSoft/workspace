@@ -6,7 +6,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from workspace.ai.models import AgentGoal, ScheduledMessage
-from workspace.common.serializers import ApiModelSerializer, InstantField
+from workspace.common.serializers import ApiModelSerializer, InstantField, unreachable
 from workspace.users.serializers import GroupSummarySerializer, UserSummarySerializer
 
 from .models import (
@@ -41,16 +41,6 @@ UNREAD_COUNTS_SCHEMA = {
 }
 
 
-def unknown(value, field=None):
-    """The refusal of *value* in the words an identifier naming nothing gets:
-    one out of the caller's reach reads like one that does not exist. A view
-    names the *field* of the body it came in."""
-    message = serializers.PrimaryKeyRelatedField.default_error_messages[
-        "does_not_exist"
-    ].format(pk_value=value)
-    return serializers.ValidationError(message if field is None else {field: [message]})
-
-
 class ConversationMemberSerializer(ApiModelSerializer):
     user = UserSummarySerializer(read_only=True)
     notification_level = serializers.SerializerMethodField(
@@ -82,7 +72,7 @@ class MemberAddSerializer(serializers.Serializer):
             .first()
         )
         if user is None:
-            raise unknown(user_id)
+            raise unreachable()
         return user
 
 

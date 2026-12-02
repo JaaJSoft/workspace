@@ -1,10 +1,10 @@
 from django.db import IntegrityError, transaction
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, extend_schema_view
-from rest_framework import serializers, viewsets
+from rest_framework import viewsets
 from rest_framework.exceptions import ValidationError
 
-from workspace.common.serializers import UuidListSerializer
+from workspace.common.serializers import UNREACHABLE, UuidListSerializer
 from workspace.common.uuids import UUID_PATTERN
 from workspace.common.views import (
     AvailableActionsView,
@@ -123,12 +123,7 @@ class PersonBatchView(PersonRowsMixin, BatchView):
         one that does not exist."""
         person_list = reachable_list(self.request.user, data["list"])
         if person_list is None:
-            unknown = serializers.PrimaryKeyRelatedField.default_error_messages[
-                "does_not_exist"
-            ]
-            raise ValidationError(
-                {"data": {"list": [unknown.format(pk_value=data["list"])]}}
-            )
+            raise ValidationError({"data": {"list": [UNREACHABLE]}})
         return person_list
 
     def perform_add_to_list(self, persons, data):

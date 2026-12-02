@@ -1417,13 +1417,12 @@ class MailFolderMarkReadTests(MailTestMixin, APITestCase):
         self.assertEqual((account, folder), (self.account, self.inbox))
         self.assertEqual(sorted(uids), [100, 101])
 
-    def test_server_refusal_still_marks_read_locally_and_says_so(self):
-        """Same contract as a single message's flag: the messages are read
-        here all the same, and the 502 tells the caller the next sync will
-        make them unread again."""
+    def test_a_server_refusal_leaves_the_messages_unread_and_says_so(self):
+        """A 502 says nothing was done: the same request may pass later."""
         msg = MailMessage.objects.create(
             account=self.account, folder=self.inbox, imap_uid=100
         )
+        MailFolder.objects.filter(pk=self.inbox.pk).update(unread_count=1)
         self.mark_uids_read.side_effect = OSError("connection refused")
 
         self.client.force_authenticate(self.user)
@@ -1433,12 +1432,14 @@ class MailFolderMarkReadTests(MailTestMixin, APITestCase):
         self.assertEqual(
             resp.json(),
             {
-                "detail": "The mail server refused this change. "
-                "It will be undone at the next sync."
+                "detail": "The mail server refused to mark these messages read. "
+                "Try again later."
             },
         )
         msg.refresh_from_db()
-        self.assertTrue(msg.is_read)
+        self.inbox.refresh_from_db()
+        self.assertFalse(msg.is_read)
+        self.assertEqual(self.inbox.unread_count, 1)
 
     def test_the_service_reports_synced_when_the_server_took_the_flags(self):
         from workspace.mail.services.triage import mark_folder_read
@@ -1525,11 +1526,11 @@ class MarkUidsReadImapTests(MailTestMixin, TestCase):
         )
         self.server.fail("add_flags")
 
-        self.assertEqual(mark_folder_read(self.inbox), (1, False))
+        self.assertEqual(mark_folder_read(self.inbox), (0, False))
 
         message.refresh_from_db()
         self.inbox.refresh_from_db()
-        self.assertTrue(message.is_read)
+        self.assertFalse(message.is_read)
         # The next sync has to read the mailbox to put the flag right.
         self.assertIsNone(self.inbox.remote_state)
 

@@ -6,8 +6,10 @@ from datetime import UTC, datetime
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from django.utils import timezone
 
+from workspace.files.models import FileScan
 from workspace.files.services import trash, tree
 from workspace.photos.models import HiddenFile
 from workspace.photos.queries import library_files
@@ -295,6 +297,24 @@ class HiddenBatchTests(HiddenApiTestCase):
         )
         media = self.client.get(f"/api/v1/photos/media/{self.photo.pk}").json()
         self.assertEqual(response.json()[0], media)
+        self.assertEqual(self.hidden(), set())
+
+    @override_settings(FILES_MALWARE_SCAN_ENABLED=True)
+    def test_a_quarantined_photo_brought_back_is_answered_as_the_library_reads_it(self):
+        hide_files(self.user, [self.photo])
+        FileScan.objects.create(
+            file=self.photo,
+            status=FileScan.Status.INFECTED,
+            content_hash=self.photo.content_hash,
+            scanned_at=timezone.now(),
+        )
+
+        response = self.batch("unhide", [self.photo.pk])
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [])
+        media = self.client.get(f"/api/v1/photos/media/{self.photo.pk}")
+        self.assertEqual(media.status_code, 404)
         self.assertEqual(self.hidden(), set())
 
     def test_a_photo_brought_back_under_a_hidden_folder_still_reads_hidden(self):

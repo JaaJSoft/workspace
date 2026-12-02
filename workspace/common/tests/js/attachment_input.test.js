@@ -175,7 +175,7 @@ test('promptSaveAttachmentToFiles shows the detail of a refusal', async () => {
 
 test('promptSaveAttachmentToFiles shows the first field error when there is no detail', async () => {
   // A folder deleted or left between picking it and saving.
-  const message = 'Invalid pk "folder-1" - object does not exist.';
+  const message = 'This item does not exist or is out of your reach.';
   assert.equal(await errorShownFor({ folder: [message] }), message);
 });
 

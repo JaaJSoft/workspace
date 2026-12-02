@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from workspace.common.exceptions import Conflict
+from workspace.common.serializers import unreachable
 from workspace.core.events import emit
 
 from ..events import CallParticipantUpdated
@@ -16,7 +17,6 @@ from ..serializers import (
     CallJoinSerializer,
     CallSerializer,
     CallSignalSerializer,
-    unknown,
 )
 from ..services import calls
 from ..services.call_signaling import send_diagnostic_signal, send_signal
@@ -85,7 +85,7 @@ class CallSignalView(ConversationMixin, APIView):
         body.is_valid(raise_exception=True)
         recipient = body.validated_data["recipient"]
         if not is_active_member(recipient, conversation_uuid):
-            raise unknown(recipient, "recipient")
+            raise unreachable("recipient")
         # A signal belongs to a call: its envelope carries the session, which
         # the page filters on. Without a call there is nothing to signal.
         session = calls.get_active_call(conversation_uuid)

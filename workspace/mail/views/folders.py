@@ -125,15 +125,15 @@ class MailFolderMarkReadView(GenericAPIView):
     @extend_schema(
         summary="Mark every message of a folder as read",
         description=(
-            "And of the folders merged into it. The messages are read here "
-            "even when a mailbox refuses the flag, which the 502 says: its "
-            "next sync makes them unread again."
+            "And of the folders merged into it. A mailbox whose server "
+            "refuses the flag keeps its messages unread, which the 502 says; "
+            "those of the other mailboxes are read."
         ),
         request=None,
         responses={
             204: None,
             502: OpenApiResponse(
-                description="Read here, refused by the server of a mailbox."
+                description="Refused by the server of a mailbox: its messages stay unread."
             ),
         },
     )
@@ -142,8 +142,8 @@ class MailFolderMarkReadView(GenericAPIView):
         if not synced:
             raise BadGateway(
                 _(
-                    "The mail server refused this change. "
-                    "It will be undone at the next sync."
+                    "The mail server refused to mark these messages read. "
+                    "Try again later."
                 )
             )
         return Response(status=status.HTTP_204_NO_CONTENT)

@@ -9,7 +9,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadScripts } = require('../../../common/tests/js/loader');
 
-const MESSAGE_GONE = 'Invalid pk "m1" - object does not exist.';
+const MESSAGE_GONE = 'This item does not exist or is out of your reach.';
 
 const json = (body, status) => ({ ok: status < 300, status, json: async () => body });
 
@@ -73,7 +73,7 @@ test('an AI reply refused on the message it answers shows why', async () => {
 });
 
 test('an AI-written email refused on its account shows why', async () => {
-  const refusal = 'Invalid pk "acc-1" - object does not exist.';
+  const refusal = 'This item does not exist or is out of your reach.';
   const { app, calls } = makeApp(() => json({ account: [refusal] }, 400));
 
   await app.aiCompose();

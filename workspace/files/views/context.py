@@ -3,7 +3,7 @@
 from django.utils.translation import gettext as _
 from rest_framework.exceptions import NotFound, PermissionDenied
 
-from workspace.common.views import unknown_rows
+from workspace.common.views import named_rows
 
 from ..models import File
 from ..queries import (
@@ -31,11 +31,7 @@ def named_nodes(user, uuids):
     One *user* cannot open refuses the request and is named in the refusal,
     exactly like one that does not exist.
     """
-    found = {node.pk: node for node in reachable_among(user, uuids)}
-    missing = [uuid for uuid in uuids if uuid not in found]
-    if missing:
-        raise unknown_rows(missing)
-    return [found[uuid] for uuid in uuids]
+    return named_rows(reachable_among(user, uuids), uuids)
 
 
 def reachable_node(user, uuid, *, include_trashed=False):

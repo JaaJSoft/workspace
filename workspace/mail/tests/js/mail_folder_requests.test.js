@@ -303,11 +303,14 @@ test('restoring a hidden folder reloads the folders of its account', async () =>
 
 // ----- Mark all read, auto-labeling -----
 
+// The rows of the inbox, and one of another folder a label view lists.
+const inboxRow = (uuid) => ({ uuid, is_read: false, folder: { uuid: 'inbox-uuid' } });
+
 test('marking a folder read is answered without a body', async () => {
   const { app, calls } = makeApp({ answer: noContent });
   const target = { ...INBOX, unread_count: 4 };
-  app.messages = [{ uuid: 'm1', is_read: false }];
-  app.messageDetail = { uuid: 'm1', is_read: false };
+  app.messages = [inboxRow('m1')];
+  app.messageDetail = inboxRow('m1');
 
   await app._markFolderAllRead(target);
 
@@ -319,26 +322,62 @@ test('marking a folder read is answered without a body', async () => {
   assert.deepEqual(calls.warnings, []);
 });
 
-test('a folder its server refused to mark read is read here, with a warning', async () => {
-  const detail = 'The mail server refused this change. It will be undone at the next sync.';
+test('marking another folder read from the sidebar leaves the open list alone', async () => {
+  const { app } = makeApp({ answer: noContent });
+  const other = { uuid: 'm2', is_read: false, folder: { uuid: 'work-uuid' } };
+  app.messages = [other];
+  app.messageDetail = { ...other };
+
+  await app._markFolderAllRead({ ...INBOX, unread_count: 4 });
+
+  assert.equal(app.messages[0].is_read, false);
+  assert.equal(app.messageDetail.is_read, false);
+});
+
+test('marking a folder read reaches the rows of the folders merged into it', async () => {
+  const { app } = makeApp({ answer: noContent });
+  const target = { ...INBOX, aliases: [{ uuid: 'boite-uuid', name: 'Boite' }] };
+  app.messages = [inboxRow('m1'), { uuid: 'm2', is_read: false, folder: { uuid: 'boite-uuid' } }];
+
+  await app._markFolderAllRead(target);
+
+  assert.deepEqual(app.messages.map((m) => m.is_read), [true, true]);
+});
+
+test('a folder its server refused to mark read stays unread, with a warning', async () => {
+  const detail = 'The mail server refused to mark these messages read. Try again later.';
   const { app, calls } = makeApp({ answer: () => json({ detail }, 502) });
   const target = { ...INBOX, unread_count: 4 };
-  app.messages = [{ uuid: 'm1', is_read: false }];
-  app.messageDetail = { uuid: 'm1', is_read: false };
+  app.messages = [inboxRow('m1')];
+  app.messageDetail = inboxRow('m1');
 
   await app._markFolderAllRead(target);
 
   assert.deepEqual(calls.warnings, [detail]);
-  assert.equal(target.unread_count, 0);
-  assert.equal(app.messages[0].is_read, true);
-  assert.equal(app.messageDetail.is_read, true);
-  assert.deepEqual(calls.labelLoads, [ACCOUNT]);
+  assert.equal(target.unread_count, 4);
+  assert.equal(app.messages[0].is_read, false);
+  assert.equal(app.messageDetail.is_read, false);
+  assert.deepEqual(calls.folderLoads, [ACCOUNT], 'the mailboxes that took it are counted again');
+});
+
+test('a proxy error is no refusal of the server to read as done', async () => {
+  const { app, calls } = makeApp({
+    answer: () => ({ ok: false, status: 502, json: async () => { throw new SyntaxError('Unexpected token <'); } }),
+  });
+  const target = { ...INBOX, unread_count: 4 };
+  app.messages = [inboxRow('m1')];
+
+  await app._markFolderAllRead(target);
+
+  assert.deepEqual(calls.warnings, ['The mail server refused to mark these messages read. Try again later.']);
+  assert.equal(target.unread_count, 4);
+  assert.equal(app.messages[0].is_read, false);
 });
 
 test('a folder that could not be marked read at all stays unread', async () => {
   const { app, calls } = makeApp({ answer: () => json({ detail: 'Not found.' }, 404) });
   const target = { ...INBOX, unread_count: 4 };
-  app.messages = [{ uuid: 'm1', is_read: false }];
+  app.messages = [inboxRow('m1')];
 
   await app._markFolderAllRead(target);
 

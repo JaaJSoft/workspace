@@ -41,8 +41,16 @@ test('rows a batch names as gone are counted, never shown by uuid', () => {
     '1 item no longer exists or is out of your reach.',
   );
   assert.equal(
-    apiErrorMessage({ uuids: [`Invalid pk "${GONE}" - object does not exist.`, `Invalid pk "${ALSO_GONE}" - object does not exist.`] }, 'x'),
+    apiErrorMessage({ uuids: [`Item ${GONE} does not exist or is out of your reach.`, `Item ${ALSO_GONE} does not exist or is out of your reach.`] }, 'x'),
     '2 items no longer exist or are out of your reach.',
+  );
+});
+
+test('rows gone from another list than uuids are counted too', () => {
+  // A merge names the clusters it takes in under `clusters`.
+  assert.equal(
+    apiErrorMessage({ clusters: [`Item ${GONE} does not exist or is out of your reach.`] }, 'x'),
+    '1 item no longer exists or is out of your reach.',
   );
 });
 
@@ -66,4 +74,8 @@ test('a refused response is read through its JSON body', async () => {
   assert.equal(await apiErrorFrom(refused, 'x'), 'This item does not exist or is out of your reach.');
   const notJson = { json: async () => { throw new SyntaxError('Unexpected token <'); } };
   assert.equal(await apiErrorFrom(notJson, 'Failed to save.'), 'Failed to save.');
+});
+
+test('a request that got no response says the fallback', async () => {
+  assert.equal(await apiErrorFrom(null, 'Failed to save.'), 'Failed to save.');
 });

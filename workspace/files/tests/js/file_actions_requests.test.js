@@ -138,6 +138,28 @@ test('a batch refused without a reason leaves the wording to its caller', async 
   assert.deepEqual(Array.from(error.done), []);
 });
 
+// The browser's own words for a lost request are English: the caller's
+// translated sentence says it instead.
+const unreachable = async () => { throw new TypeError('Failed to fetch'); };
+
+test('a batch that never reached the server leaves the wording to its caller', async () => {
+  const { actions } = load(async (url, options, call) => (call === 1 ? reply(200, []) : unreachable()));
+  const selection = uuids(1500);
+
+  const error = await actions.setFavorite(selection, true).then(() => null, (failure) => failure);
+
+  assert.equal(error.message, '');
+  assert.deepEqual(Array.from(error.done), selection.slice(0, 1000));
+});
+
+test('a rename or a folder creation that never reached the server says the action failed', async () => {
+  const { actions } = load(unreachable);
+
+  await assert.rejects(actions.renameItem('f1', 'Docs'), /^Error: Failed to rename$/);
+  await assert.rejects(actions.createFolder('Docs', null), /^Error: Failed to create folder$/);
+  await assert.rejects(actions.createGroupFolder(9, 'Team'), /^Error: Failed to create group folder$/);
+});
+
 // ── saving an editor ────────────────────────────────────
 
 test('a save replaces the content and names the version it was built on', async () => {
@@ -182,9 +204,9 @@ test('a refused rename or folder creation rejects with the field message', async
 });
 
 test('a group folder refused for its group says why', async () => {
-  const { actions } = load(async () => reply(400, { group: ['Invalid pk "9" - object does not exist.'] }));
+  const { actions } = load(async () => reply(400, { group: ['This item does not exist or is out of your reach.'] }));
 
-  await assert.rejects(actions.createGroupFolder(9, 'Team'), /object does not exist/);
+  await assert.rejects(actions.createGroupFolder(9, 'Team'), /out of your reach/);
 });
 
 test('a refusal without a body falls back to the action wording', async () => {

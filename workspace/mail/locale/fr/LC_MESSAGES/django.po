@@ -1152,10 +1152,10 @@ msgstr "Cette fusion n’est pas autorisée"
 
 #: views/folders.py
 msgid ""
-"The mail server refused this change. It will be undone at the next sync."
+"The mail server refused to mark these messages read. Try again later."
 msgstr ""
-"Le serveur de messagerie a refusé ce changement. Il sera annulé à la "
-"prochaine synchronisation."
+"Le serveur de messagerie a refusé de marquer ces messages comme lus. "
+"Réessayez plus tard."
 
 #: views/attachments.py
 msgid "Attachment not found."

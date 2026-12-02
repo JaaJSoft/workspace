@@ -1012,7 +1012,7 @@ test('a refused answer keeps the card, and reloads once something went through',
 });
 
 // What a batch answers when a face it names is gone since the page was drawn.
-const goneFace = (uuid) => refusal(400, { uuids: [`Invalid pk "${uuid}" - object does not exist.`] });
+const goneFace = (uuid) => refusal(400, { uuids: [`Item ${uuid} does not exist or is out of your reach.`] });
 
 test('a card naming a face gone since reads the list again, though nothing went through', async () => {
   const { component, alerts } = reviewPage({
@@ -1424,7 +1424,7 @@ test('a new name whose batch is refused leaves no contact behind, and says why o
     alerts,
     responses: {
       [PEOPLE]: { uuid: 'p-lea', display_name: 'Léa' },
-      [BATCH]: refusal(400, { uuids: ['Invalid pk "a" - object does not exist.'] }),
+      [BATCH]: refusal(400, { uuids: ['Item a does not exist or is out of your reach.'] }),
     },
   });
   component.selectedFaces = ['a'];
@@ -1466,7 +1466,7 @@ test('a batch refused for its data says why, wherever the message sits', async (
   const alerts = [];
   const { component } = board({
     alerts,
-    responses: { [BATCH]: refusal(400, { data: { person: ['Invalid pk "p-gone" - object does not exist.'] } }) },
+    responses: { [BATCH]: refusal(400, { data: { person: ['This item does not exist or is out of your reach.'] } }) },
   });
   component.selectedFaces = ['a'];
 
@@ -1474,7 +1474,7 @@ test('a batch refused for its data says why, wherever the message sits', async (
 
   assert.equal(result, null);
   assert.deepEqual(alerts.map((a) => [a.type, a.message]), [
-    ['error', 'Invalid pk "p-gone" - object does not exist.'],
+    ['error', 'This item does not exist or is out of your reach.'],
   ]);
   assert.equal(component.faceBusy, false);
   assert.deepEqual(Array.from(component.selectedFaces), ['a']);
@@ -1484,7 +1484,7 @@ test('a selection naming a face gone since reads the board again, and says so in
   const alerts = [];
   const { component } = board({
     alerts,
-    responses: { [BATCH]: refusal(400, { uuids: ['Invalid pk "b" - object does not exist.'] }) },
+    responses: { [BATCH]: refusal(400, { uuids: ['Item b does not exist or is out of your reach.'] }) },
   });
   const reloads = [];
   component.$ajax = (url, opts) => { reloads.push([url, Array.from(opts.targets)]); return Promise.resolve(); };

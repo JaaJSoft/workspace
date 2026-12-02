@@ -7,7 +7,12 @@ from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from workspace.common.serializers import ApiModelSerializer, InstantField, SummaryField
+from workspace.common.serializers import (
+    ApiModelSerializer,
+    InstantField,
+    SummaryField,
+    unreachable,
+)
 from workspace.common.url_guard import UnsafeUrl, check_remote_host
 from workspace.users.serializers import UserSummarySerializer
 
@@ -702,11 +707,7 @@ class SaveAttachmentToFilesSerializer(serializers.Serializer):
         user = self.context["request"].user
         folder = File.objects.filter(accessible_files_q(user), uuid=value).first()
         if folder is None or not can_create_in(user, folder):
-            raise serializers.ValidationError(
-                serializers.PrimaryKeyRelatedField.default_error_messages[
-                    "does_not_exist"
-                ].format(pk_value=value)
-            )
+            raise unreachable()
         return folder
 
 

@@ -16,10 +16,11 @@ from workspace.common.cache import cached, invalidate_tags
 from workspace.common.http_ranges import serve_with_ranges
 from workspace.common.logging import scrub
 from workspace.common.mixins import CacheControlMixin
+from workspace.common.serializers import unreachable
 
 from ..filters import AttachmentFilter
 from ..models import MessageAttachment
-from ..serializers import AttachmentSerializer, SaveToFilesSerializer, unknown
+from ..serializers import AttachmentSerializer, SaveToFilesSerializer
 from ..services.conversations import get_active_membership, user_conversation_ids
 from .context import ConversationMixin
 
@@ -190,7 +191,7 @@ class AttachmentSaveToFilesView(APIView):
             ).first()
             # A folder the user may not write into answers like a missing one.
             if parent is None or not can_create_in(request.user, parent):
-                raise unknown(folder, "folder")
+                raise unreachable("folder")
 
         # Only the opening of the source blob is guarded: a vanished blob is
         # the attachment missing. A storage failure while writing the copy

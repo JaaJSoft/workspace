@@ -43,8 +43,16 @@ class TaskApiCallsTests(PlaywrightTestCase):
         return self.page.evaluate(f"async () => {{ const board = {BOARD}; {script} }}")
 
     def _select(self, *tasks):
+        # The watch on `selected` also schedules a lookup 150 ms later, which
+        # could land after a test deletes a task and drop it from the
+        # selection: let the watch run, then cancel that lookup.
         uuids = [str(task.uuid) for task in tasks]
-        self._board(f"board.selected = {uuids!r}; await board.loadBulkActions();")
+        self._board(
+            f"board.selected = {uuids!r};"
+            "await new Promise((settled) => setTimeout(settled));"
+            "clearTimeout(board._bulkTimer);"
+            "await board.loadBulkActions();"
+        )
 
     def _link_results(self, query):
         """What the open panel offers to link for *query*: title and project."""

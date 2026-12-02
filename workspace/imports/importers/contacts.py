@@ -20,6 +20,7 @@ from rest_framework import serializers
 from vobject.vcard import stringToTextValues
 
 from workspace.common.logging import scrub
+from workspace.common.serializers import unreachable
 from workspace.people.models import PersonList
 from workspace.people.queries import user_persons
 from workspace.people.services.lists import add_members, create_list
@@ -145,10 +146,7 @@ class AddressBookChoiceSerializer(serializers.Serializer):
         # is looked up again at every slice. A group the owner is not in is
         # refused like one that does not exist.
         if book_of(self.context["owner"], value) is None:
-            unknown = serializers.PrimaryKeyRelatedField.default_error_messages[
-                "does_not_exist"
-            ]
-            raise serializers.ValidationError(unknown.format(pk_value=value))
+            raise unreachable()
         return value
 
 

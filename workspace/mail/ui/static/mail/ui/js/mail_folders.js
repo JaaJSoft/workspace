@@ -312,25 +312,30 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       const res = await this._fetch(`/api/v1/mail/folders/${folder.uuid}/mark-read`, {
         method: 'POST',
       });
-      // A 502 is a mailbox that refused the flag: the messages are read
-      // here all the same, and its next sync makes them unread again.
+      // A 502 is a mailbox whose server refused the flag: its messages stay
+      // unread, those of the other mailboxes merged with it are read, which
+      // the counts read again show. Nothing on screen is marked read.
       if (res.status === 502) {
         window.AppAlert.warning(await window.apiErrorFrom(
           res,
-          gettext('The mail server refused this change. It will be undone at the next sync.'),
+          gettext('The mail server refused to mark these messages read. Try again later.'),
         ));
+        await this.loadFolders(folder.account.uuid);
+        return;
       }
-      if (res.ok || res.status === 502) {
-        folder.unread_count = 0;
-        this.messages.forEach(m => { m.is_read = true; });
-        if (this.messageDetail) this.messageDetail.is_read = true;
-        // Backend recomputed MailLabel.unread_count for affected labels;
-        // pull fresh values so sidebar label badges don't stay stale.
-        // Recomputing locally from this.messages would under-count: that
-        // array only holds the current page, so messages in other pages or
-        // folders attached to the same label wouldn't be considered.
-        await this.fetchLabels(folder.account.uuid);
-      }
+      if (!res.ok) return;
+      folder.unread_count = 0;
+      // The rows of its mailboxes: the list open may be another folder's.
+      const mailboxes = new Set([folder.uuid, ...(folder.aliases || []).map(a => a.uuid)]);
+      const ofFolder = (message) => mailboxes.has(message.folder?.uuid);
+      this.messages.forEach(m => { if (ofFolder(m)) m.is_read = true; });
+      if (this.messageDetail && ofFolder(this.messageDetail)) this.messageDetail.is_read = true;
+      // Backend recomputed MailLabel.unread_count for affected labels;
+      // pull fresh values so sidebar label badges don't stay stale.
+      // Recomputing locally from this.messages would under-count: that
+      // array only holds the current page, so messages in other pages or
+      // folders attached to the same label wouldn't be considered.
+      await this.fetchLabels(folder.account.uuid);
     },
 
     async _createFolder(accountUuid, parentFolder) {

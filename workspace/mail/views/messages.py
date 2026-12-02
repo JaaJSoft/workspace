@@ -18,6 +18,7 @@ from rest_framework.response import Response
 from workspace.common.exceptions import BadGateway
 from workspace.common.logging import scrub
 from workspace.common.mixins import CacheControlMixin
+from workspace.common.serializers import unreachable
 from workspace.common.stored_content import protect_stored_content
 from workspace.common.views import BatchView
 from workspace.notifications.services.notifications import mark_sources_read
@@ -41,7 +42,6 @@ from ..serializers import (
 from ..services import bulk_triage
 from ..services.bodies import rendered_body
 from ..services.triage import move_to_folder, set_flag, trash_message
-from .context import unknown
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +115,7 @@ class MailMessageDetailView(RetrieveUpdateDestroyAPIView):
             target = canonical_folder(changes["folder"])
             # A folder of another account answers like one that is not there.
             if target.account_id != message.account_id:
-                raise unknown(changes["folder"].pk, "folder")
+                raise unreachable("folder")
         if target is not None and canonical_folder_id(message.folder) != target.pk:
             try:
                 move_to_folder(message, target)

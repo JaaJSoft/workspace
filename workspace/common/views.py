@@ -73,11 +73,21 @@ def rows_in_order(queryset, uuids):
     service skips a row deleted since calls ``refuse_if_gone`` once the
     service holds its locks.
     """
-    found = {row.pk: row for row in queryset.filter(pk__in=uuids)}
-    missing = [uuid for uuid in uuids if uuid not in found]
+    return named_rows(queryset.filter(pk__in=uuids), uuids)
+
+
+def named_rows(found, uuids):
+    """The rows of *found*, already read, that *uuids* name, in the order
+    asked: ``rows_in_order`` for a module that checks the rows one by one.
+
+    One uuid none of them carries refuses the whole request, naming it,
+    exactly like one that does not exist.
+    """
+    by_pk = {row.pk: row for row in found}
+    missing = [uuid for uuid in uuids if uuid not in by_pk]
     if missing:
         raise unknown_rows(missing)
-    return [found[uuid] for uuid in uuids]
+    return [by_pk[uuid] for uuid in uuids]
 
 
 def refuse_if_gone(queryset, rows):

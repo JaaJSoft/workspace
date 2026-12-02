@@ -367,7 +367,8 @@ window.calendarEventsMixin = function calendarEventsMixin() {
     // about a page, however far down the reader is.
     _agendaResume(events, from) {
       const last = events[events.length - 1];
-      const tz = window.getUserTimeZone ? window.getUserTimeZone() : undefined;
+      // The days the server lists in: with no zone stored, UTC, not the browser's.
+      const tz = (window.getUserTimeZone && window.getUserTimeZone()) || 'UTC';
       const dayOf = (start) => (
         BARE_DAY.test(start) ? start : dayKeyFormatter(tz).format(new Date(start))
       );

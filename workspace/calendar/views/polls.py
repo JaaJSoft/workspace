@@ -5,8 +5,8 @@ from django.core.cache import cache
 from django.http import Http404
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, extend_schema_view
-from rest_framework import serializers, status
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework import status
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.generics import (
     GenericAPIView,
     ListCreateAPIView,
@@ -17,6 +17,7 @@ from rest_framework.response import Response
 
 from workspace.common.client_address import client_address
 from workspace.common.exceptions import Conflict
+from workspace.common.serializers import unreachable
 from workspace.common.uuids import parse_uuid_or_none
 from workspace.notifications.services.notifications import mark_source_read
 
@@ -191,10 +192,7 @@ class PollFinalizeView(PollRowsMixin, GenericAPIView):
         except PollClosed:
             raise _closed() from None
         except UnknownSlot:
-            unknown = serializers.PrimaryKeyRelatedField.default_error_messages[
-                "does_not_exist"
-            ]
-            raise ValidationError({"slot": [unknown.format(pk_value=chosen)]}) from None
+            raise unreachable("slot") from None
         return self.answer(poll)
 
 

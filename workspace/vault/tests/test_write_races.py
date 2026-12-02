@@ -93,7 +93,11 @@ class VaultRaceCase(TransactionTestCase):
             finally:
                 written.set()
 
-        return in_thread(run), written, outcome
+        thread = in_thread(run)
+        # Also when the test fails before it joins: the write holds a
+        # transaction open, which must end before the database is flushed.
+        self.addCleanup(thread.join)
+        return thread, written, outcome
 
 
 @ON_POSTGRES

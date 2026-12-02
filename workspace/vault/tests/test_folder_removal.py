@@ -782,6 +782,9 @@ class FolderRemovalLockTests(FolderRemovalCase):
             response = self._batch([self.empty_folder], [])
 
         self.assertEqual(response.status_code, 409)
+        # Refused for the entries that differ, as a folder that held one all
+        # along: not by the database, once the delete was attempted.
+        self.assertEqual(response.content, self._batch([self.folder], []).content)
         self.assertTrue(VaultFolder.objects.filter(pk=self.empty_folder.pk).exists())
 
     def test_a_refused_deletion_held_the_tree_before_it_read_it(self):

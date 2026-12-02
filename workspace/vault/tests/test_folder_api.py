@@ -213,8 +213,7 @@ class FolderListTests(FolderApiCase):
         self.assertEqual(len(response.json()), 55)
         self.assertNotIn("X-Has-More", response)
 
-    def test_a_caller_with_no_account_reads_an_empty_list(self):
-        AccountIdentity.objects.filter(pk=self.identity.pk).delete()
+    def test_a_caller_who_opens_no_vault_reads_an_empty_list(self):
         self.vault.delete()
         self.assertEqual(self._listed(), [])
 
@@ -763,6 +762,13 @@ class FolderTreeLockTests(FolderApiCase):
         body = self.signed_folder(parent=self.top)
         with self._watched() as lock:
             self.assertEqual(self._create(body).status_code, 201)
+        self.assertHeld(lock, self.vault)
+
+    def test_a_folder_created_at_the_root_holds_it_too(self):
+        """It changes no shape, and still joins what a deletion of the vault
+        must have read before it deletes."""
+        with self._watched() as lock:
+            self.assertEqual(self._create(self.signed_folder()).status_code, 201)
         self.assertHeld(lock, self.vault)
 
     def test_a_folder_of_a_shared_vault_holds_that_vault(self):

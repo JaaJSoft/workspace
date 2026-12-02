@@ -203,6 +203,15 @@ class BatchShapeTests(EntryBatchCase):
                 self.assertIn(str(theirs.uuid), response.content.decode())
                 self.assertNotIn(str(mine.uuid), response.content.decode())
                 self.assertEqual(self.stamps(), before)
+                # The same batch with a uuid naming nothing in its place.
+                absent = uuid.uuid4()
+                missing = self.client.post(
+                    BATCH_URL,
+                    {"action": action, "uuids": [str(mine.uuid), str(absent)]},
+                    JSON,
+                )
+                self.assertEqual(answer(response, theirs.uuid), answer(missing, absent))
+                self.assertEqual(self.stamps(), before)
 
     def test_a_uuid_naming_nothing_refuses_the_whole_batch(self):
         mine = self._entry()

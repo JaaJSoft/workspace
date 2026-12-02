@@ -402,12 +402,21 @@ class VaultUpdateTests(TestCase):
         )
         self.url = reverse("vault-detail", args=[VAULT_UUID])
 
-    def _signed(self, vault=None, **changes):
+    def _signed(self, vault=None, *, signer=None, identity=None, **changes):
         """*changes*, the signature the vault was read with and its
         signature once they land."""
         vault = vault or self.vault
-        signature = vault_signature(self.signer, self.identity, vault, **changes)
+        signature = vault_signature(
+            signer or self.signer, identity or self.identity, vault, **changes
+        )
         return signed_update(vault, signature, **changes)
+
+    def _signed_by_its_owner(self, theirs, **changes):
+        """A change of *theirs* its owner would be allowed: sent by a member,
+        only the role is left to refuse it."""
+        return self._signed(
+            theirs, signer=self.other_signer, identity=self.other_identity, **changes
+        )
 
     def _patch(self, body, url=None):
         return self.client.patch(url or self.url, body, JSON)
@@ -725,7 +734,7 @@ class VaultUpdateTests(TestCase):
             {},
         ):
             with self.subTest(changes=changes):
-                body = self._signed(theirs, **changes)
+                body = self._signed_by_its_owner(theirs, **changes)
                 response = self._patch(
                     body, reverse("vault-detail", args=[theirs.uuid])
                 )
@@ -739,7 +748,7 @@ class VaultUpdateTests(TestCase):
         theirs = self._shared_with_me()
         before = stored(theirs)
         url = reverse("vault-detail", args=[theirs.uuid])
-        good = self._patch(self._signed(theirs, icon="key"), url)
+        good = self._patch(self._signed_by_its_owner(theirs, icon="key"), url)
         self.assertEqual(good.status_code, 403)
         for label, body in (
             ("a signature that does not verify", {"metadata_sig": "AXNpZ25hdHVyZQ"}),

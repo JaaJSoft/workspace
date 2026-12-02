@@ -265,11 +265,20 @@ class EntryActionsTests(TestCase):
         # A user's first request also records their presence: measure from
         # the second, the one every later request looks like.
         self.client.get("/api/v1/vault/vaults")
+        few = [str(self.entry.uuid)]
+        many = [str(row.uuid) for row in [self.entry, *rows]]
         with CaptureQueriesContext(connection) as small:
-            self._post([str(self.entry.uuid)])
+            one = self._post(few)
         with CaptureQueriesContext(connection) as large:
-            self._post([str(row.uuid) for row in [self.entry, *rows]])
+            several = self._post(many)
 
+        # Both read the fields: a request refused before it does costs the
+        # same whatever it names.
+        for response, asked in ((one, few), (several, many)):
+            self.assertEqual(response.status_code, 200)
+            self.assertCountEqual(response.json(), asked)
+            for actions in response.json().values():
+                self.assertIn("copy_totp", [action["id"] for action in actions])
         self.assertEqual(len(large), len(small))
 
 

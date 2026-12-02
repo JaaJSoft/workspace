@@ -965,8 +965,11 @@ class EntryReplaceTests(EntryApiCase):
     def test_a_move_reads_the_entry_vault_in_the_entry_query(self):
         entry = self._created()
         body = self._body(entry, folder=self.folder)
-        self._put(entry.uuid, body)  # warm whatever the first request caches
+        # Warms whatever the first request caches, and files the entry: the
+        # request measured below must have a folder to take it out of.
+        self.assertEqual(self._put(entry.uuid, body).status_code, 200)
         entry.refresh_from_db()
+        self.assertEqual(entry.folder_id, self.folder.pk)
         body = self._body(entry, folder=None)
         with CaptureQueriesContext(connection) as captured:
             response = self._put(entry.uuid, body)

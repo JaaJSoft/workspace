@@ -212,6 +212,12 @@ class TagCreateTests(TagApiCase):
             VaultTag.objects.get(uuid=body["uuid"]).metadata_sig, body["metadata_sig"]
         )
 
+    def test_creating_a_tag_holds_what_its_vault_contains(self):
+        with mock.patch.object(tag_service, "lock_contents") as lock:
+            self.assertEqual(self._create(self.signed_tag()).status_code, 201)
+        held = [set(call.args[0]) for call in lock.call_args_list]
+        self.assertEqual(held, [{self.vault.pk}])
+
     def test_the_answer_is_the_tag_as_a_read_returns_it(self):
         body = self.signed_tag(color="#22c55e")
         created = self._create(body).json()

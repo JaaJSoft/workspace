@@ -1,8 +1,7 @@
 """Copying or moving a file into a folder that already holds one with its name."""
 
-from unittest.mock import patch
-
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.test import TestCase
 from rest_framework.test import APITestCase
@@ -11,6 +10,8 @@ from workspace.files.models import File
 from workspace.files.services import tree
 from workspace.files.services.names import available_file_name
 from workspace.files.tests.operations import outcome_of, run_operation
+from workspace.files.tests.stream import told
+from workspace.users.serializers import UserSummarySerializer
 
 User = get_user_model()
 
@@ -169,6 +170,8 @@ class GroupReplaceTests(APITestCase):
     def setUp(self):
         from django.contrib.auth.models import Group
 
+        cache.clear()
+        self.addCleanup(cache.clear)
         self.user = User.objects.create_user(username="alice", password="pass")
         self.other = User.objects.create_user(username="bob", password="pass")
         group = Group.objects.create(name="Marketing")
@@ -190,15 +193,16 @@ class GroupReplaceTests(APITestCase):
             content=ContentFile(b"theirs", name="plan.txt"),
         )
 
-    def _assert_announced(self, push_file_event):
+    def _assert_announced(self):
         from workspace.notifications.models import Notification
 
-        push_file_event.assert_called_once()
-        args, kwargs = push_file_event.call_args
-        self.assertEqual(args[0].pk, self.theirs.pk)
-        self.assertEqual(args[1], "files.file.updated")
-        self.assertEqual(args[2], self.user)
-        self.assertEqual(kwargs["exclude_user_id"], self.user.pk)
+        updates = [
+            [data for name, data in told(user) if name == "files.file.updated"]
+            for user in (self.other, self.user)
+        ]
+        actor = dict(UserSummarySerializer(self.user).data)
+        # Told to the teammate, not to the page that replaced the file.
+        self.assertEqual(updates, [[{"uuid": str(self.theirs.pk), "actor": actor}], []])
         self.assertTrue(
             Notification.objects.filter(
                 recipient=self.other, title__contains="plan.txt"
@@ -206,20 +210,20 @@ class GroupReplaceTests(APITestCase):
         )
 
     def test_copy_replace_onto_a_teammates_file(self):
-        with patch("workspace.files.sse_provider.push_file_event") as push:
+        with self.captureOnCommitCallbacks(execute=True):
             response = run_operation(
                 self.client, "copy", [self.mine], self.root, on_conflict="replace"
             )
         self.assertEqual(outcome_of(response), ({"replaced": 1}, []))
         self.assertEqual(_bytes(self.theirs), b"mine")
-        self._assert_announced(push)
+        self._assert_announced()
 
     def test_move_replace_onto_a_teammates_file(self):
-        with patch("workspace.files.sse_provider.push_file_event") as push:
+        with self.captureOnCommitCallbacks(execute=True):
             response = run_operation(
                 self.client, "move", [self.mine], self.root, on_conflict="replace"
             )
         self.assertEqual(outcome_of(response), ({"replaced": 1}, []))
         self.assertEqual(_bytes(self.theirs), b"mine")
         self.assertFalse(File.objects.filter(pk=self.mine.pk).exists())
-        self._assert_announced(push)
+        self._assert_announced()

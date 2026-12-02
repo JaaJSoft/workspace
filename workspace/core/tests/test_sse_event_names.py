@@ -1,22 +1,25 @@
 """The mechanical half of the stream events standard.
 
-An event has a type, ``<module>.<resource>.<verb>``, which its provider
-declares, and a page binds to it as ``sse:<type>``. The two are plain strings
+An event has a type, ``<module>.<resource>.<verb>``, declared by a class of
+its module's ``events.py``, and a page binds to it as ``sse:<type>``. The two
+are plain strings
 in two languages: a listener on a type nothing sends raises no error, the page
 just never hears of it. The imports page listened to ``imports.job`` while the
 stream sent ``imports.imports.job``, and a slow poll hid it.
 
-The listener check runs one way. An event nobody listens to is fine: a
-provider does not know its readers.
+The listener check runs one way. An event nobody listens to is fine: whoever
+emits one does not know its readers.
 """
 
+import importlib
+import inspect
 import re
-from collections import Counter
 from pathlib import Path
 
 from django.apps import apps
 from django.test import SimpleTestCase
 
+from workspace.core.events import Event, event_registry
 from workspace.core.sse_registry import sse_registry
 
 WORKSPACE = Path(__file__).resolve().parents[2]
@@ -45,12 +48,25 @@ def _authored_sources():
 
 
 def _declared():
-    """Every declared type, as many times as providers declare it."""
-    return Counter(
-        event_type
-        for info in sse_registry.get_all().values()
-        for event_type in info.provider_cls.events
-    )
+    return {event_cls.type for event_cls in event_registry.all()}
+
+
+def _written():
+    """Every event class a module's ``events.py`` defines."""
+    for config in apps.get_app_configs():
+        if not config.name.startswith("workspace."):
+            continue
+        if not (Path(config.path) / "events.py").exists():
+            continue
+        module = importlib.import_module(f"{config.name}.events")
+        for value in vars(module).values():
+            if (
+                inspect.isclass(value)
+                and issubclass(value, Event)
+                and value.__module__ == module.__name__
+                and "type" in vars(value)
+            ):
+                yield value
 
 
 def listened(text):
@@ -67,13 +83,52 @@ def listened(text):
 
 
 class SseEventNamesTests(SimpleTestCase):
-    def test_every_provider_declares_what_it_sends(self):
-        silent = [
-            slug
-            for slug, info in sse_registry.get_all().items()
-            if not info.provider_cls.events
-        ]
-        self.assertEqual(silent, [], "Set `events` on the provider class")
+    def test_every_written_event_is_registered(self):
+        forgotten = sorted(
+            f"{event_cls.__module__}.{event_cls.__name__}"
+            for event_cls in _written()
+            if event_registry.get(event_cls.type) is not event_cls
+        )
+        self.assertEqual(
+            forgotten,
+            [],
+            "Call event_registry.register_module(events) from the module's "
+            "AppConfig.ready()",
+        )
+
+    def test_every_event_rides_a_registered_stream(self):
+        streams = set(sse_registry.get_all())
+        adrift = sorted(
+            f"{event_cls.type} -> {event_cls.stream_slug()}"
+            for event_cls in event_registry.all()
+            if event_cls.stream_slug() not in streams
+        )
+        self.assertEqual(
+            adrift, [], "No stream provider carries these: nothing would send them"
+        )
+
+    def test_every_stream_carries_an_event(self):
+        silent = sorted(
+            slug for slug in sse_registry.get_all() if not event_registry.types_of(slug)
+        )
+        self.assertEqual(silent, [])
+
+    def test_an_event_is_declared_in_its_own_module(self):
+        misplaced = sorted(
+            event_cls.type
+            for event_cls in _written()
+            if event_cls.__module__ != f"workspace.{event_cls.module()}.events"
+        )
+        self.assertEqual(misplaced, [])
+
+    def test_what_an_event_supersedes_by_is_one_of_its_fields(self):
+        unknown = sorted(
+            event_cls.type
+            for event_cls in event_registry.all()
+            if event_cls.supersedes
+            and event_cls.supersedes not in event_cls().get_fields()
+        )
+        self.assertEqual(unknown, [])
 
     def test_a_type_is_module_resource_verb(self):
         modules = {
@@ -93,14 +148,8 @@ class SseEventNamesTests(SimpleTestCase):
             "underscore inside a word, never a dash",
         )
 
-    def test_a_type_has_one_provider(self):
-        shared = sorted(
-            event_type for event_type, count in _declared().items() if count > 1
-        )
-        self.assertEqual(shared, [])
-
     def test_pages_only_listen_to_declared_events(self):
-        known = set(_declared()) | CLIENT_EVENTS
+        known = _declared() | CLIENT_EVENTS
         offenders = sorted(
             f"{path.relative_to(WORKSPACE).as_posix()}: sse:{name}"
             for path in _authored_sources()
@@ -111,9 +160,9 @@ class SseEventNamesTests(SimpleTestCase):
         self.assertEqual(
             offenders,
             [],
-            "No stream provider declares these events: the page would never "
-            "hear them. Fix the type, add it to the provider's `events`, or "
-            "add .dot to a template binding written with dashes.",
+            "No event class declares these types: the page would never hear "
+            "them. Fix the type, declare it in the module's events.py, or add "
+            ".dot to a template binding written with dashes.",
         )
 
     def test_both_ways_of_listening_are_read(self):

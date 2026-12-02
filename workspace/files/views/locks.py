@@ -13,10 +13,12 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from workspace.core.events import emit
+
+from ..events import LockReleased
 from ..models import File
 from ..queries import FilePermission
 from ..serializers import FileLocked, FileLockSerializer, locked_payload
-from ..sse_provider import push_file_event
 from .context import NodeMixin
 
 LOCK_TTL = timedelta(minutes=5)
@@ -98,10 +100,5 @@ class FileLockView(NodeMixin, APIView):
         )
         if not freed:
             raise FileLocked(locked_payload(self._current().locked_by))
-        push_file_event(
-            self.node,
-            "files.lock.released",
-            request.user,
-            exclude_user_id=request.user.pk,
-        )
+        emit(LockReleased, self.node, actor=request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)

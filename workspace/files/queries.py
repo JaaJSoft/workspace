@@ -157,6 +157,50 @@ def _arm(branch, include_deleted):
     return shares.order_by().values_list("file_id", flat=True)
 
 
+def users_reaching(file_obj):
+    """Ids of the users who can reach *file_obj*: who is told what happens to it.
+
+    The reverse of ``_access_branches``, and every branch has to be here: a
+    file in a group folder reaches its group members through the group, with
+    no ``FileShare`` row naming them, a group share reaches them through the
+    group it names, a project share through the project's members. Group
+    folders are the main place two people open the same note, and leaving that
+    branch out left their editors read-only after a lock release they never
+    heard of.
+    """
+    from django.contrib.auth import get_user_model
+
+    from workspace.projects.queries import project_users
+
+    shares = FileShare.objects.filter(file=file_obj)
+    # A group node's owner is reached through the group, and only while they
+    # are still in it.
+    user_ids = set() if file_obj.group_id else {file_obj.owner_id}
+    user_ids.update(
+        shares.filter(shared_with__isnull=False).values_list(
+            "shared_with_id", flat=True
+        )
+    )
+    group_ids = set(
+        shares.filter(shared_with_group__isnull=False).values_list(
+            "shared_with_group_id", flat=True
+        )
+    )
+    if file_obj.group_id:
+        group_ids.add(file_obj.group_id)
+    if group_ids:
+        user_ids.update(
+            get_user_model()
+            .objects.filter(groups__in=group_ids)
+            .values_list("pk", flat=True)
+        )
+    for share in shares.filter(shared_with_project__isnull=False).select_related(
+        "shared_with_project"
+    ):
+        user_ids.update(u.pk for u in project_users(share.shared_with_project))
+    return user_ids
+
+
 def reachable_files(user):
     """The live nodes *user* can open, whichever way they reach them.
 

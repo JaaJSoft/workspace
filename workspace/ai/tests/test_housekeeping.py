@@ -1,9 +1,9 @@
 """Tests for the AI housekeeping tasks (workspace.ai.tasks.housekeeping)."""
 
 from datetime import timedelta
-from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from workspace.ai.models import AITask
 from workspace.ai.tasks.housekeeping import close_stale_tasks, purge_ai_tasks
+from workspace.core.sse_registry import read_user_events
 
 User = get_user_model()
 
@@ -153,10 +154,10 @@ class CloseStaleTasksTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="sweepuser", password="pw")
 
-    def _running(self, age, *, queued=timedelta(0)):
+    def _running(self, age, *, queued=timedelta(0), task_type=AITask.TaskType.CHAT):
         task = AITask.objects.create(
             owner=self.user,
-            task_type=AITask.TaskType.CHAT,
+            task_type=task_type,
             status=AITask.Status.RUNNING,
         )
         now = timezone.now()
@@ -179,17 +180,24 @@ class CloseStaleTasksTests(TestCase):
 
         self.assertEqual(close_stale_tasks.apply().result, {"closed": 1})
 
-    @patch("workspace.core.sse_registry.notify_sse")
-    def test_a_task_running_for_hours_is_failed(self, notify_sse):
-        stale = self._running(timedelta(hours=3))
+    def test_a_task_running_for_hours_is_failed(self):
+        stale = self._running(timedelta(hours=3), task_type=AITask.TaskType.SUMMARIZE)
+        cache.clear()
 
-        self.assertEqual(close_stale_tasks.apply().result, {"closed": 1})
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(close_stale_tasks.apply().result, {"closed": 1})
 
         stale.refresh_from_db()
         self.assertEqual(stale.status, AITask.Status.FAILED)
         self.assertIsNotNone(stale.completed_at)
         self.assertTrue(stale.error)
-        notify_sse.assert_called_once_with("ai", self.user.pk)
+        # Its owner's page stops waiting for it.
+        entries, _cursor = read_user_events("ai", self.user.pk, 0)
+        self.assertEqual(
+            [(event["type"], event["data"]["uuid"]) for _seq, event in entries],
+            [("ai.task.failed", str(stale.pk))],
+        )
+        cache.clear()
 
     def test_a_task_running_within_the_time_limit_is_left_alone(self):
         recent = self._running(timedelta(minutes=20))

@@ -5,8 +5,10 @@ from django.db.models import F, Q, Value
 from django.db.models.functions import Greatest
 from django.utils import timezone
 
+from workspace.core.events import emit
+
+from ..events import ConversationRead
 from ..models import Conversation, ConversationMember
-from .notifications import notify_conversation_members
 from .threads import mark_conversation_threads_read, mark_thread_read
 
 
@@ -18,11 +20,12 @@ def mark_conversation_read(membership):
     # Decided by the database, not by *membership*: it was read before this
     # transaction, and a message counted since must be cleared too.
     now = timezone.now()
-    if (
+    caught_up = (
         ConversationMember.objects.filter(pk=membership.pk)
         .filter(Q(unread_count__gt=0) | Q(last_read_at__isnull=True))
         .update(last_read_at=now, unread_count=0)
-    ):
+    )
+    if caught_up:
         membership.last_read_at = now
         membership.unread_count = 0
 
@@ -36,7 +39,9 @@ def mark_conversation_read(membership):
     # Clear this conversation's unread notification (cache + SSE included).
     conversation = Conversation(pk=membership.conversation_id)
     mark_source_read(membership.user, conversation)
-    notify_conversation_members(conversation, exclude_user=membership.user)
+    # Opening a conversation already read moves no receipt: nothing to tell.
+    if caught_up:
+        emit(ConversationRead, conversation, actor=membership.user)
 
 
 @transaction.atomic

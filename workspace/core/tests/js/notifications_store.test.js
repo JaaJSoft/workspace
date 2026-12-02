@@ -6,9 +6,20 @@ const assert = require('node:assert');
 const { test } = require('node:test');
 const { loadScript } = require('../../../common/tests/js/loader');
 
-function loadNotificationsStore(pages) {
+function loadNotificationsStore(pages, { pending = false } = {}) {
   const stores = {};
   const fetchCalls = [];
+  const listeners = {};
+  // Timers the test fires by hand, and a clock it moves.
+  const timers = [];
+  const clock = { now: 50000 };
+  class TestDate extends Date {
+    static now() {
+      return clock.now;
+    }
+  }
+  // With `pending`, a request waits for the test to answer it.
+  const answers = [];
   const Alpine = {
     store(name, obj) {
       if (obj === undefined) return stores[name];
@@ -29,10 +40,15 @@ function loadNotificationsStore(pages) {
     document,
     navigator: {},
     URLSearchParams,
-    addEventListener() {},
+    Date: TestDate,
+    setTimeout: (fn, ms) => timers.push({ fn, ms }),
+    addEventListener(type, cb) {
+      listeners[type] = cb;
+    },
     getCSRFToken: () => 'csrf',
     fetch: async (url, opts) => {
       fetchCalls.push({ url, opts: opts || {} });
+      if (pending) await new Promise((resolve) => answers.push(resolve));
       const page = pages.shift() || { rows: [], hasMore: false };
       return {
         ok: true,
@@ -43,8 +59,11 @@ function loadNotificationsStore(pages) {
     },
   });
   document._alpineInit();
-  return { store: stores.notifications, fetchCalls };
+  return { store: stores.notifications, fetchCalls, listeners, timers, clock, answers };
 }
+
+const CREATED = 'sse:notifications.notification.created';
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 function query(call) {
   return new URLSearchParams(call.url.split('?')[1] || '');
@@ -89,6 +108,64 @@ test('a refresh reloads as many rows as are listed, within what a page may hold'
   await store.refresh();
 
   assert.equal(query(fetchCalls[0]).get('limit'), '1000');
+});
+
+test('a list never opened is not read when a notification arrives', () => {
+  const { listeners, timers } = loadNotificationsStore([]);
+
+  listeners[CREATED]();
+
+  assert.equal(timers.length, 0);
+});
+
+test('a notification arriving reads the open list at once', async () => {
+  const { store, listeners, timers, fetchCalls } = loadNotificationsStore([]);
+  await store.fetchList();
+
+  listeners[CREATED]();
+
+  assert.equal(timers.length, 0);
+  assert.equal(fetchCalls.length, 2);
+  assert.equal(store.loading, true);
+});
+
+test('a burst of notifications shares one reading of the list a second', async () => {
+  // A mail sync creating fifty of them would otherwise fire fifty requests
+  // from every open tab.
+  const { store, listeners, timers, fetchCalls, clock } = loadNotificationsStore([]);
+  await store.fetchList();
+  listeners[CREATED]();
+  await settle();
+
+  clock.now += 200;
+  for (let i = 0; i < 49; i += 1) listeners[CREATED]();
+
+  // One reading for the 49, once a second has gone by since the last one.
+  assert.deepStrictEqual(timers.map((t) => t.ms), [800]);
+  await timers.shift().fn();
+  assert.equal(fetchCalls.length, 3);
+  assert.equal(timers.length, 0);
+});
+
+test('a notification arriving while the list is being read has it read again', async () => {
+  // The answer on its way may have been built before that one existed.
+  const { store, listeners, timers, fetchCalls, answers } = loadNotificationsStore([], {
+    pending: true,
+  });
+  const opened = store.fetchList();
+  await settle();
+  answers.shift()();
+  await opened;
+  listeners[CREATED]();
+  await settle();
+
+  listeners[CREATED]();
+  assert.equal(timers.length, 0);
+  answers.shift()();
+  await settle();
+
+  assert.deepStrictEqual(timers.map((t) => t.ms), [1000]);
+  assert.equal(fetchCalls.length, 2);
 });
 
 test('marking one read sends the field to change', async () => {

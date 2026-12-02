@@ -422,36 +422,59 @@ An invalid value answers 400 naming the parameter: a bad integer, UUID, date, en
 
 ### Stream events
 
-`GET /api/v1/stream` tells every open page what changed, as server-sent events. One contract for all of them, so a page that learned one module can guess the next. A new or modified event follows it; `core/tests/test_sse_event_names.py` holds the mechanical half.
+The app announces what happens as events: one class per type, one call to say it happened. `GET /api/v1/stream` hands them to every open page as server-sent events, and a page is only their first reader: nothing in an event is written for the frontend. One contract for all of them, so a page that learned one module can guess the next. `core/tests/test_sse_event_names.py` holds the mechanical half.
 
 **Envelope**
 
 ```json
-{"type": "chat.message.updated", "subject": "8a41...", "data": {"uuid": "8a41...", "conversation": "7f3c...", "body": "..."}}
+{"specversion": "1.0", "id": "0193...", "type": "chat.message.updated", "source": "/chat",
+ "subject": "8a41...", "time": "2026-12-01T10:02:11.482Z",
+ "actor": {"id": 4, "username": "alice", "first_name": "Alice", "last_name": "", "avatar_url": "..."},
+ "data": {"uuid": "8a41...", "conversation": "7f3c...", "body": "..."}}
 ```
 
-- The attribute names are those of CloudEvents (`type`, `subject`, `data`). `id`, `source` and `time` are not sent yet: several events are rebuilt on every poll, and an id minted there would differ from one tab to the next. They come once an event is created a single time.
-- `subject` is the resource the event speaks of, always `data.uuid`: the stream sets it. An event about no single resource (a count, who is typing) has none.
+- The attribute names are those of CloudEvents. `id` is unique per event and the same for everyone told, `source` is the module (`/chat`), `time` is when it was made.
+- `subject` is the resource the event speaks of, always `data.uuid`: an event about no single resource (a count, who is typing) has none.
+- `actor` is who did it, as the `users` summary object, and `null` when the server did it by itself (a preview generated, a count recounted). `data` still names its users under their role (`pinned_by`, `sender`): `actor` adds to it, never replaces it.
 
 **Types**
 
 - `<module>.<resource>.<verb>`, lowercase, the verb in the past: `chat.message.created`, `files.lock.released`, `imports.job.progressed`. A compound word takes an underscore (`chat.call_participant.joined`), never a dash.
-- The first segment is the module that owns the resource, not the slug of the provider that sends it: the `presence` provider sends `users.presence.changed`.
+- The first segment is the module that owns the resource, not the slug of the stream that carries it: the `presence` stream carries `users.presence.changed`.
 - One type per verb, never one type with an `action` field: `chat.reaction.added` and `chat.reaction.removed`.
-- A state rather than a fact (an unread count, who is typing, who is online) is `<module>.<thing>.changed` and carries the state itself: a page replaces what it had, or merges a map keyed by identifier.
-- An event nobody listens to is fine: a provider does not know its readers.
+- **A fact, emitted by the code that made it happen, whenever someone or something did it**: a message posted, someone typing (`chat.typing.started`), a reply a bot starts and ends (`ai.generation.started`, `ai.generation.finished`), a notification created. Never a state the stream works out by polling when a service could say it.
+- A value nobody emits because it is recounted (an unread count), or that the clock alone changes (online turning away), is `<module>.<thing>.changed` and carries the value itself: a page replaces what it had, or merges a map keyed by identifier. The provider sends it, in the same envelope, with no actor.
+- An event nobody listens to is fine: whoever emits one does not know its readers.
 
 **Data**
 
-- The words of the API standard: the event's own resource is `uuid`, a relation is its bare name holding the identifier (`conversation`, `file`, `call`), a user is the `users` summary object under the name of their role (`user`, `actor`, `sender`, `pinned_by`), an instant is UTC. Never a `type` key: the envelope has it.
+- The words of the API standard: the event's own resource is `uuid`, a relation is its bare name holding the identifier (`conversation`, `file`, `call`), a user is the `users` summary object under the name of their role (`user`, `sender`, `pinned_by`), an instant is UTC. Never a `type` key: the envelope has it.
 - An event about something with no identifier of its own names what it belongs to: `files.lock.released` carries `file`, not `uuid`.
-- Thin by default: identifiers, and the page reads the rest through the API. A new event carries no HTML and no translated text: the stream builds its events in the instance's language, not the reader's. `ai.tool_call.started` and `chat.message.updated` still carry HTML from before the standard.
+- Thin by default: identifiers, and the reader gets the rest through the API. A new event carries no HTML and no translated text: an event is built once for everyone told, in the instance's language. `ai.tool_call.started` and `chat.message.updated` still carry HTML from before the standard.
 
 **In the code**
 
-- A provider (`<module>/sse_provider.py`) lists the types it sends in `events`. `push_user_event(slug, user_id, event_type, data)` refuses any other, and a type has one provider.
+- A module declares its events in `<module>/events.py`, one class per type extending `Event` (`core/events.py`), and registers them from its `AppConfig.ready()` with `event_registry.register_module(events)`. The class is a DRF serializer: its fields are `data`, read from the object handed to `emit()`, and `recipients(instance, context)` names who is told. `ActorField` is a user of `data` who is the actor.
+
+  ```python
+  class MessagePinned(_AboutAMessage):
+      type = "chat.message.pinned"
+
+      pinned_by = ActorField()
+
+  emit(MessagePinned, message, actor=request.user)
+  ```
+
+- `emit(Type, instance, actor=..., **context)` is the only way to announce. It runs once the transaction commits, where it builds the data and reads the recipients, so a reader refreshing on the event finds the change. `to=` names the recipients for an event meant for someone in particular (a WebRTC signal). Never `push_event` or `notify_sse` from a module to tell a page something happened.
+- Emit from the service that makes the change, so the API, an AI tool and a Celery task all announce it.
+- **The actor is told like everyone else**, so their other pages and devices follow. A page must take the echo of its own action for what it is: the chat page counts nothing unread for a message of its own user and leaves it to the request that sent it. `skip_actor = True` is for the type whose echo would undo what the actor's page just did (`files.file.updated` would tell an editor to reload over what it is typing).
+- `ephemeral = True` is a signal nobody keeps (typing, WebRTC, a tool call in progress): it wakes the stream without having it recount anything, and is never for a reader other than a page.
+- `lifetime = <seconds>` is for a signal that stops being true (someone typing, a WebRTC signal): a stream that reads it later than that, a phone waking up, is not told.
+- `supersedes = "uuid"` names the field by which a newer event replaces the queued ones (a job's progress).
+- `stream` names the provider that carries the type when it is not the module's own (`presence`, `ai_stream`). A provider (`<module>/sse_provider.py`) is a `MailboxSSEProvider` that relays what was emitted; it adds only what nobody emits, built with `envelope(Type, data)`: a count on connect and when its stream is woken dirty, the replies under way when a page arrives.
 - A page listens to the window event `sse:<type>`, whose `detail` is `data`. Alpine reads the dots of an event name as modifiers, so a template writes them as dashes and adds `.dot`: `@sse:chat-message-updated.dot.window="..."`. Never a second name for the same event.
 - `sse:reconnect` is the one event `sse.js` makes itself: the stream opened again, and the page re-syncs what it may have missed.
+- A test runs the emission with `captureOnCommitCallbacks(execute=True)` and reads what a user was told with `read_user_events(slug, user_id, 0)`.
 
 ### Models
 
@@ -514,7 +537,7 @@ workspace/<module>/
 └── ...
 ```
 
-Examples in the codebase: `files/services/{tree,trash,content_writes,names,sharing,events}.py`, `chat/services/{conversations,notifications,rendering,avatar,typing,link_preview}.py`, `mail/services/{imap_connection,imap_folders,imap_mailbox,imap_messages,imap_parse,imap_sync,label_counts,smtp,oauth2}.py`.
+Examples in the codebase: `files/services/{tree,trash,content_writes,names,sharing,events}.py`, `chat/services/{conversations,notifications,rendering,avatar,posting,link_preview}.py`, `mail/services/{imap_connection,imap_folders,imap_mailbox,imap_messages,imap_parse,imap_sync,label_counts,smtp,oauth2}.py`.
 
 #### Naming rules
 

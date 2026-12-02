@@ -339,21 +339,19 @@ def redraw_edited_thumbnail(file_uuid):
     """
     from django.core.exceptions import ValidationError
 
+    from workspace.core.events import emit
     from workspace.files.models import File
     from workspace.files.services.processors import get_processor, run_processor
     from workspace.files.services.thumbnails.generation import pending_thumbnails_qs
 
-    from .sse_provider import push_file_event
+    from .events import ProcessingSettled
 
     try:
         file_obj = pending_thumbnails_qs().get(uuid=file_uuid)
     except File.DoesNotExist, ValidationError, ValueError, TypeError:
         return {"status": "skipped"}
     stored = run_processor(get_processor("thumbnails"), file_obj)
-    try:
-        push_file_event(file_obj, "files.processing.settled")
-    except Exception:
-        logger.exception("Could not announce the thumbnail of %s", scrub(file_obj.uuid))
+    emit(ProcessingSettled, file_obj)
     return {"status": "ok" if stored else "failed"}
 
 

@@ -12,14 +12,16 @@ from rest_framework import status
 from rest_framework.request import Request
 from rest_framework.test import APIClient, APIRequestFactory, APITestCase
 
+from workspace.core.events import emit
 from workspace.core.sse_registry import read_user_events
+from workspace.files.events import LockReleased
 from workspace.files.models import File, FileShare
 from workspace.files.queries import annotate_for_serializer
 from workspace.files.serializers import FileLocked, FileSerializer
 from workspace.files.services import tree
 from workspace.files.services.content_writes import update_content
 from workspace.files.services.locking import LockConflict
-from workspace.files.sse_provider import push_file_event
+from workspace.files.sse_provider import SLUG
 
 User = get_user_model()
 
@@ -534,28 +536,49 @@ class GroupFileEventTests(TestCase):
         The read is non-destructive, so asserting on one user's mailbox leaves
         the others intact and the order of the assertions carries no meaning.
         """
-        entries, _cursor = read_user_events("files", user.pk, 0)
-        return [event_type for _seq, event_type, _data in entries]
+        entries, _cursor = read_user_events(SLUG, user.pk, 0)
+        return [event["type"] for _seq, event in entries]
 
     def test_group_members_receive_the_event(self):
-        push_file_event(
-            self.file,
-            "files.lock.released",
-            self.owner,
-            exclude_user_id=self.owner.pk,
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            emit(LockReleased, self.file, actor=self.owner)
         self.assertEqual(self._event_types(self.member), ["files.lock.released"])
         self.assertEqual(self._event_types(self.stranger), [])
         self.assertEqual(self._event_types(self.owner), [])
+
+    def test_a_lock_dropped_over_webdav_tells_its_holder_too(self):
+        """Taken from another program, it is theirs to see go in the app."""
+        from wsgidav.lock_man.lock_storage import LockStorageDict
+
+        from workspace.files.webdav.locks import AppLockManager
+
+        token = "opaquelocktoken:0x1"
+        File.objects.filter(pk=self.file.pk).update(
+            locked_by=self.owner,
+            locked_at=timezone.now(),
+            lock_expires_at=timezone.now() + timedelta(minutes=5),
+            lock_token=token,
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            AppLockManager(LockStorageDict()).release(token)
+
+        self.file.refresh_from_db()
+        self.assertIsNone(self.file.locked_by)
+        self.assertEqual(self._event_types(self.member), ["files.lock.released"])
+        self.assertEqual(self._event_types(self.owner), ["files.lock.released"])
+        self.assertEqual(self._event_types(self.stranger), [])
 
     def test_release_notifies_group_members(self):
         """End to end: the DELETE on the lock endpoint reaches the group."""
         client = APIClient()
         client.force_authenticate(self.owner)
         client.put(f"/api/v1/files/{self.file.uuid}/lock")
-        resp = client.delete(f"/api/v1/files/{self.file.uuid}/lock")
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = client.delete(f"/api/v1/files/{self.file.uuid}/lock")
         self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         self.assertEqual(self._event_types(self.member), ["files.lock.released"])
+        # The page that let go of the lock would take it again on the echo.
+        self.assertEqual(self._event_types(self.owner), [])
 
 
 class WriteGuardScopeTests(APITestCase):

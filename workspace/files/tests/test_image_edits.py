@@ -37,6 +37,8 @@ from workspace.files.services.thumbnails.generation import (
 from workspace.files.tasks import redraw_edited_thumbnail
 from workspace.files.templatetags.file_filters import thumbnail_url
 
+from .stream import told
+
 User = get_user_model()
 
 RED = (220, 20, 20)
@@ -188,6 +190,7 @@ class ThumbnailEditTests(ImageEditTestMixin, TestCase):
 
 class ImageEditApiTests(ImageEditTestMixin, APITestCase):
     def setUp(self):
+        cache.clear()
         self.owner = User.objects.create_user(username="owner", password="p")
         self.other = User.objects.create_user(username="other", password="p")
         self.file = self._photo(self.owner)
@@ -204,9 +207,12 @@ class ImageEditApiTests(ImageEditTestMixin, APITestCase):
 
     def _put_and_redraw(self, body):
         """PUT *body*, then run the redraw task it queued on commit."""
-        with self.captureOnCommitCallbacks(execute=True) as callbacks:
+        with self.captureOnCommitCallbacks() as callbacks:
             resp = self._put(body)
         self.assertEqual(len(callbacks), 1)
+        # The task announces the thumbnail on a commit of its own.
+        with self.captureOnCommitCallbacks(execute=True):
+            callbacks[0]()
         return resp
 
     def test_put_stores_the_edit_and_queues_the_thumbnail(self):
@@ -226,11 +232,13 @@ class ImageEditApiTests(ImageEditTestMixin, APITestCase):
         self.assertFalse(resp.data["thumbnail_ready"])
         self.file.refresh_from_db()
         self.assertFalse(self.file.has_thumbnail)
-        with patch("workspace.files.sse_provider.push_file_event") as push:
+        with self.captureOnCommitCallbacks(execute=True):
             for callback in callbacks:
                 callback()
-        push.assert_called_once()
-        self.assertEqual(push.call_args.args[1], "files.processing.settled")
+        self.assertEqual(
+            told(self.owner),
+            [("files.processing.settled", {"file": str(self.file.pk), "actor": None})],
+        )
         expected = {
             "rotation": 90,
             "crop": {"x": 0, "y": 0, "width": 1, "height": 0.5},
@@ -488,27 +496,35 @@ class ImageViewerEditTests(ImageEditTestMixin, TestCase):
 
 class RedrawTaskTests(ImageEditTestMixin, TestCase):
     def setUp(self):
+        cache.clear()
         self.user = User.objects.create_user(username="redraw", password="p")
         self.file = self._photo(self.user)
+
+    def tearDown(self):
+        cache.clear()
 
     def test_a_file_whose_thumbnail_is_drawn_is_left_alone(self):
         File.objects.filter(pk=self.file.pk).update(has_thumbnail=True)
 
-        with patch("workspace.files.sse_provider.push_file_event") as push:
+        with self.captureOnCommitCallbacks(execute=True):
             result = redraw_edited_thumbnail.apply(args=[str(self.file.pk)]).get()
 
         self.assertEqual(result, {"status": "skipped"})
-        push.assert_not_called()
+        self.assertEqual(told(self.user), [])
 
     def test_a_pending_thumbnail_is_drawn_with_the_edit(self):
         File.objects.filter(pk=self.file.pk).update(
             has_thumbnail=False, image_edit={"rotation": 90}
         )
 
-        with patch("workspace.files.sse_provider.push_file_event"):
+        with self.captureOnCommitCallbacks(execute=True):
             result = redraw_edited_thumbnail.apply(args=[str(self.file.pk)]).get()
 
         self.assertEqual(result, {"status": "ok"})
+        self.assertEqual(
+            told(self.user),
+            [("files.processing.settled", {"file": str(self.file.pk), "actor": None})],
+        )
         self.file.refresh_from_db()
         self.assertTrue(self.file.has_thumbnail)
         self.assertEqual(_stored_size(get_thumbnail_path(self.file.uuid)), (256, 512))

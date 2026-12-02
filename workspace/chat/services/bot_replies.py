@@ -39,16 +39,19 @@ def cancel_reply(conversation_id):
     """Stop the answer being written in the conversation. False when none is."""
     from django.utils import timezone
 
+    from workspace.ai.events import GenerationFinished
     from workspace.ai.models import AITask
+    from workspace.core.events import emit
 
-    return bool(
-        AITask.objects.filter(
-            task_type=AITask.TaskType.CHAT,
-            status__in=[AITask.Status.PENDING, AITask.Status.RUNNING],
-            input_data__conversation_id=str(conversation_id),
-        ).update(
-            status=AITask.Status.FAILED,
-            error="Cancelled by user",
-            completed_at=timezone.now(),
-        )
+    cancelled = AITask.objects.filter(
+        task_type=AITask.TaskType.CHAT,
+        status__in=[AITask.Status.PENDING, AITask.Status.RUNNING],
+        input_data__conversation_id=str(conversation_id),
+    ).update(
+        status=AITask.Status.FAILED,
+        error="Cancelled by user",
+        completed_at=timezone.now(),
     )
+    if cancelled:
+        emit(GenerationFinished, {"conversation": conversation_id})
+    return bool(cancelled)

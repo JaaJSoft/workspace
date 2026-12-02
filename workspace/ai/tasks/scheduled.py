@@ -8,6 +8,7 @@ from django.utils import timezone
 from workspace.ai.services.ai_task import close_task
 from workspace.ai.services.bot_access import run_refusal
 from workspace.ai.services.bot_runs import produced_media, run_bot
+from workspace.ai.services.chat_generations import announce_started
 from workspace.ai.services.chat_summary import maybe_dispatch_summary_update
 from workspace.ai.services.conversation_history import (
     build_conversation_history,
@@ -169,6 +170,7 @@ def generate_scheduled_response(self, schedule_id: str, claim_token: str):
             "conversation_id": str(conversation.pk),
         },
     )
+    announce_started(ai_task)
 
     try:
         # Nobody is waiting for this message: one the model left empty is

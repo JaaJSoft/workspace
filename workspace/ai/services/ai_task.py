@@ -81,6 +81,10 @@ def close_task(ai_task, status, **values):
         return False
     for field, value in values.items():
         setattr(ai_task, field, value)
+    if ai_task.task_type == AITask.TaskType.CHAT:
+        from workspace.ai.services.chat_generations import announce_finished
+
+        announce_finished(ai_task)
     return True
 
 
@@ -119,7 +123,8 @@ def ai_task_lifecycle(task_id, *, log_label):
         except TaskNotPending:
             return {'status': 'skipped', 'reason': 'not_pending'}
     """
-    from workspace.core.sse_registry import notify_sse
+    from workspace.ai.events import TaskCompleted, TaskFailed
+    from workspace.core.events import emit
 
     ai_task = AITask.objects.get(pk=task_id)
     if not claim_task(ai_task):
@@ -138,7 +143,7 @@ def ai_task_lifecycle(task_id, *, log_label):
         outcome = {field: getattr(ai_task, field) for field in OUTCOME_FIELDS}
         outcome["error"] = str(e)
         if close_task(ai_task, AITask.Status.FAILED, **outcome):
-            notify_sse("ai", ai_task.owner_id)
+            emit(TaskFailed, ai_task)
         raise
     else:
         # If the body explicitly set FAILED for an in-band validation
@@ -151,7 +156,8 @@ def ai_task_lifecycle(task_id, *, log_label):
         )
         outcome = {field: getattr(ai_task, field) for field in OUTCOME_FIELDS}
         if close_task(ai_task, status, **outcome):
-            notify_sse("ai", ai_task.owner_id)
+            failed = status == AITask.Status.FAILED
+            emit(TaskFailed if failed else TaskCompleted, ai_task)
 
 
 def stale_running_cutoff():
@@ -163,7 +169,8 @@ def stale_running_cutoff():
 def close_stale_tasks():
     """Fail the RUNNING tasks whose worker died (OOM, kill -9) without closing
     them. Returns how many were closed."""
-    from workspace.core.sse_registry import notify_sse
+    from workspace.ai.events import TaskFailed
+    from workspace.core.events import emit
 
     cutoff = stale_running_cutoff()
     stale = (
@@ -172,14 +179,16 @@ def close_stale_tasks():
         .filter(
             Q(started_at__lt=cutoff) | Q(started_at__isnull=True, created_at__lt=cutoff)
         )
-        .only("pk", "owner_id", "status")
+        # What closing a task and announcing it read, and nothing heavier.
+        .select_related("owner")
+        .defer("raw_messages")
     )
     closed = 0
     for ai_task in stale:
         if close_task(
             ai_task, AITask.Status.FAILED, error="Stopped: the worker never finished."
         ):
-            notify_sse("ai", ai_task.owner_id)
+            emit(TaskFailed, ai_task)
             closed += 1
     return closed
 

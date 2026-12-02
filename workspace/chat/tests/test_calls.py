@@ -15,7 +15,13 @@ from workspace.chat.models import (
     Message,
 )
 from workspace.chat.services import calls
-from workspace.chat.tests.call_events import call_events, queue_position
+from workspace.chat.tests.call_events import call_events
+from workspace.chat.tests.stream import queue_position, told
+from workspace.users.serializers import UserSummarySerializer
+
+
+def _summary(user):
+    return dict(UserSummarySerializer(user).data)
 
 
 class DurationFormatTests(SimpleTestCase):
@@ -89,13 +95,103 @@ class LifecycleTests(TestCase):
         self.assertEqual(s1.uuid, s2.uuid)
         self.assertEqual(len(calls.list_active_participants(s2)), 2)
 
-    def test_join_broadcasts_participant_joined_to_members(self):
-        calls.start_or_join_call(self.a, self.conv.uuid)
-        before = queue_position(self.a.id)
+    def _committed(self, action, *args):
         with self.captureOnCommitCallbacks(execute=True):
-            calls.start_or_join_call(self.b, self.conv.uuid)
-        events = [name for name, _data in call_events(self.a.id, after=before)]
-        self.assertEqual(events, ["chat.call_participant.joined"])
+            return action(*args)
+
+    def test_start_broadcasts_the_call_to_members(self):
+        session, _, _ = self._committed(
+            calls.start_or_join_call, self.a, self.conv.uuid
+        )
+        started = (
+            "chat.call.started",
+            {
+                "uuid": str(session.uuid),
+                "conversation": str(self.conv.uuid),
+                "started_by": _summary(self.a),
+                "media_kind": session.media_kind,
+            },
+        )
+        # Whoever started it is told too: their other pages show the call.
+        for user in (self.a, self.b):
+            self.assertEqual(call_events(user.id), [started])
+
+    def test_start_shows_its_message_in_the_conversation(self):
+        """Told like any message, so the pages open on the conversation show
+        it, and unread for nobody."""
+        session, _, _ = self._committed(
+            calls.start_or_join_call, self.a, self.conv.uuid
+        )
+
+        for user in (self.a, self.b):
+            shown = [
+                data["uuid"]
+                for name, data in told(user.id)
+                if name == "chat.message.created"
+            ]
+            self.assertEqual(shown, [str(session.system_message_id)])
+        self.assertEqual(
+            ConversationMember.objects.get(
+                conversation=self.conv, user=self.b
+            ).unread_count,
+            0,
+        )
+
+    def test_join_broadcasts_participant_joined_to_members(self):
+        session, _, _ = self._committed(
+            calls.start_or_join_call, self.a, self.conv.uuid
+        )
+        before = {user.id: queue_position(user.id) for user in (self.a, self.b)}
+        self._committed(calls.start_or_join_call, self.b, self.conv.uuid)
+        joined = (
+            "chat.call_participant.joined",
+            {
+                "call": str(session.uuid),
+                "user": _summary(self.b),
+                "media_state": calls.DEFAULT_MEDIA_STATE,
+            },
+        )
+        for user in (self.a, self.b):
+            self.assertEqual(call_events(user.id, after=before[user.id]), [joined])
+
+    def test_leave_broadcasts_participant_left_while_others_remain(self):
+        session, _, _ = self._committed(
+            calls.start_or_join_call, self.a, self.conv.uuid
+        )
+        self._committed(calls.start_or_join_call, self.b, self.conv.uuid)
+        before = queue_position(self.a.id)
+        self._committed(calls.leave_call, self.b, self.conv.uuid)
+        self.assertEqual(
+            call_events(self.a.id, after=before),
+            [
+                (
+                    "chat.call_participant.left",
+                    {"call": str(session.uuid), "user": _summary(self.b)},
+                )
+            ],
+        )
+
+    def test_last_leaver_broadcasts_the_end_and_the_final_message(self):
+        session, _, _ = self._committed(
+            calls.start_or_join_call, self.a, self.conv.uuid
+        )
+        before = queue_position(self.b.id)
+        ended = self._committed(calls.leave_call, self.a, self.conv.uuid)
+        ended.system_message.refresh_from_db()
+        tool_data = ended.system_message.tool_data
+        news = dict(told(self.b.id, after=before))
+        self.assertEqual(
+            news["chat.call.ended"],
+            {
+                "uuid": str(session.uuid),
+                "duration": tool_data["duration_seconds"],
+                "duration_label": tool_data["duration_label"],
+            },
+        )
+        updated = news["chat.message.updated"]
+        self.assertEqual(updated["uuid"], str(ended.system_message.pk))
+        self.assertEqual(updated["conversation"], str(self.conv.uuid))
+        self.assertEqual(updated["body"], ended.system_message.body)
 
     def test_rejoin_reactivates_left_participant(self):
         session, _, _ = calls.start_or_join_call(self.a, self.conv.uuid)
@@ -239,10 +335,22 @@ class CleanupTests(TestCase):
     def test_cleanup_ends_session_when_no_fresh_presence(self):
         session, _, _ = calls.start_or_join_call(self.a, self.conv.uuid)
         cache.clear()  # wipe heartbeats -> everyone looks stale
-        ended = calls.cleanup_stale_participants(session)
+        with self.captureOnCommitCallbacks(execute=True):
+            ended = calls.cleanup_stale_participants(session)
         self.assertTrue(ended)
         session.refresh_from_db()
         self.assertEqual(session.state, CallSession.State.ENDED)
+        # Dropped by the server: the one concerned is named, nobody did it.
+        self.assertEqual(
+            [
+                (event_type, data.get("user"))
+                for event_type, data in call_events(self.a.id)
+            ],
+            [
+                ("chat.call_participant.left", _summary(self.a)),
+                ("chat.call.ended", None),
+            ],
+        )
 
     def test_a_sweep_rolled_back_announces_nothing(self):
         session, _, _ = calls.start_or_join_call(self.a, self.conv.uuid)

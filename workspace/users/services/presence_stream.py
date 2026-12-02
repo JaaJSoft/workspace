@@ -135,6 +135,20 @@ def watched_user_ids(user_id: int) -> set[int]:
     return {*(cache.get(_watch_key(user_id)) or ()), user_id}
 
 
+def watchers_of(user_ids) -> set[int]:
+    """The people around whose streams follow one of *user_ids*.
+
+    One read of the watch lists of everyone present: a bot has no stream, and
+    someone offline will be answered from the table when they come back.
+    """
+    wanted = set(user_ids)
+    present = [uid for uid, status in instance_statuses().items() if status != "bot"]
+    lists = cache.get_many([_watch_key(uid) for uid in present])
+    return {
+        uid for uid in present if wanted.intersection(lists.get(_watch_key(uid), ()))
+    }
+
+
 def as_payload(statuses: dict[int, str]) -> dict[str, str]:
     """Wire form of a status map: JSON object keys are strings."""
     return {str(uid): status for uid, status in statuses.items()}

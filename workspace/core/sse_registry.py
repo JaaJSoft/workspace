@@ -26,32 +26,29 @@ class SSEProvider(ABC):
     for every page the user has open, never for the one that caused it.
     """
 
-    # Types of the events the provider sends, ``<module>.<resource>.<verb>``.
-    # A page listens to ``sse:<type>``, and may only listen to these.
-    events: frozenset[str] = frozenset()
-
     def __init__(self, user, last_event_id: str | None):
         self.user = user
         self.last_event_id = last_event_id
 
     @abstractmethod
-    def get_initial_events(self) -> list[tuple[str, dict, str | None]]:
+    def get_initial_events(self) -> list[tuple[dict, str | None]]:
         """Events sent immediately on connection.
 
         Also what a tab is given when it joins a stream that is already open
         (``stream_snapshot``), from a provider discarded right after: describe
         the current state, and consume nothing.
 
-        Returns list of (event_type, data_dict, event_id_or_None).
+        Returns a list of ``(event, resume point or None)``, each event in the
+        envelope of ``core.events``.
         """
 
     @abstractmethod
-    def poll(self, cache_value: str | None) -> list[tuple[str, dict, str | None]]:
+    def poll(self, cache_value: str | None) -> list[tuple[dict, str | None]]:
         """Called on every wake-up of the stream, and every few seconds without one.
 
         cache_value is non-None after a dirty notification (``notify_sse`` with
         ``dirty=True``), None on a timer tick or a clean wake-up.
-        Returns list of (event_type, data_dict, event_id_or_None).
+        Returns a list of ``(event, resume point or None)``.
         """
 
     def resume_point(self) -> str | None:
@@ -171,11 +168,11 @@ def _entry_key(slug, user_id, seq):
 def _next_seq(slug, user_id):
     """Hand out the next sequence number for a mailbox, atomically."""
     key = _MAILBOX_SEQ_KEY.format(slug=slug, user_id=user_id)
-    cache.add(key, 0, _MAILBOX_SEQ_TTL)
     try:
         seq = cache.incr(key)
     except ValueError:
-        # The counter expired between the add and the incr.
+        # No counter yet, or it expired. Whoever loses the add counts on the
+        # winner's.
         cache.add(key, 0, _MAILBOX_SEQ_TTL)
         seq = cache.incr(key)
     cache.touch(key, _MAILBOX_SEQ_TTL)
@@ -188,20 +185,28 @@ def mailbox_head(slug, user_id):
 
 
 def _refuse_undeclared(slug, event_type):
-    """Pages listen to the types a provider declares: an event of any other
-    type would reach nobody, silently.
+    """Pages listen to the types declared for a provider: an event of any
+    other type would reach nobody, silently.
 
     A slug nobody registered has no provider to hold it to its types.
     """
-    info = sse_registry.get(slug)
-    if info is not None and event_type not in info.provider_cls.events:
+    from .events import event_registry
+
+    if sse_registry.get(slug) is None:
+        return
+    declared = event_registry.get(event_type)
+    if declared is None or declared.stream_slug() != slug:
         raise ValueError(
-            f"SSE provider '{slug}' declares no event of type {event_type!r}"
+            f"No event of type {event_type!r} is declared for the '{slug}' stream"
         )
 
 
-def push_user_event(slug, user_id, event_type, data, *, supersedes=None, dirty=True):
-    """Queue an event for *user_id* on provider *slug* and wake the stream.
+def push_event(slug, user_ids, event, *, supersedes=None, dirty=True, lifetime=None):
+    """Queue *event* for each of *user_ids* on provider *slug* and wake their
+    streams.
+
+    The storage under ``core.events.emit``, which is what application code
+    calls: *event* is an envelope it built.
 
     ``supersedes=(field, value)`` drops earlier queued events whose data
     carries the same value - for progress-style events where only the newest
@@ -210,15 +215,31 @@ def push_user_event(slug, user_id, event_type, data, *, supersedes=None, dirty=T
 
     ``dirty`` as in ``notify_sse``: False when the event is all there is to
     tell, and nothing changed in the database.
+
+    ``lifetime`` is how many seconds the event stays worth telling: a stream
+    that reads it later is not told. None for as long as the mailbox keeps it.
     """
-    _refuse_undeclared(slug, event_type)
-    seq = _next_seq(slug, user_id)
-    entry = {"seq": seq, "at": time.time(), "type": event_type, "data": data}
+    _refuse_undeclared(slug, event["type"])
+    entry = {"at": time.time(), "event": event}
     if supersedes is not None:
         field, value = supersedes
         entry["supersedes"] = [field, value]
-    cache.set(_entry_key(slug, user_id, seq), entry, _MAILBOX_TTL)
-    notify_sse(slug, user_id, dirty=dirty)
+    if lifetime is not None:
+        entry["lifetime"] = lifetime
+    user_ids = list(user_ids)
+    entries = {}
+    for user_id in user_ids:
+        seq = _next_seq(slug, user_id)
+        entries[_entry_key(slug, user_id, seq)] = {"seq": seq, **entry}
+    # One write for every recipient, where the cache can batch them.
+    cache.set_many(entries, _MAILBOX_TTL)
+    for user_id in user_ids:
+        notify_sse(slug, user_id, dirty=dirty)
+
+
+def push_user_event(slug, user_id, event, **options):
+    """:func:`push_event` for one user."""
+    push_event(slug, [user_id], event, **options)
 
 
 def _collapse_superseded(entries):
@@ -228,15 +249,21 @@ def _collapse_superseded(entries):
         supersedes = entry.get("supersedes")
         if supersedes:
             field, value = supersedes
-            kept = [e for e in kept if e["data"].get(field) != value]
+            kept = [e for e in kept if e["event"]["data"].get(field) != value]
         kept.append(entry)
-    return [(entry["seq"], entry["type"], entry["data"]) for entry in kept]
+    return [(entry["seq"], entry["event"]) for entry in kept]
+
+
+def _outlived(entry, now):
+    """Whether *entry* was queued longer ago than its event is worth telling."""
+    lifetime = entry.get("lifetime")
+    return lifetime is not None and now - entry.get("at", now) > lifetime
 
 
 def read_user_events(slug, user_id, cursor):
     """Return ``(entries, new_cursor)`` for what was queued after *cursor*.
 
-    ``entries`` is a list of ``(seq, event_type, data)`` in queue order. The read leaves
+    ``entries`` is a list of ``(seq, event)`` in queue order. The read leaves
     the mailbox untouched: the caller advances its own cursor and every other
     stream of the same user still sees the same entries.
     """
@@ -251,7 +278,7 @@ def read_user_events(slug, user_id, cursor):
     keys = [_entry_key(slug, user_id, seq) for seq in range(low + 1, head + 1)]
     found = cache.get_many(keys)
     entries = sorted(
-        (e for e in found.values() if isinstance(e, dict) and "data" in e),
+        (e for e in found.values() if isinstance(e, dict) and "seq" in e),
         key=lambda e: e["seq"],
     )
     # A push takes its sequence number first and writes its entry second, so a
@@ -268,7 +295,15 @@ def read_user_events(slug, user_id, cursor):
         if numbers_missing_below and now - entry.get("at", 0) < _MAILBOX_WRITE_GRACE:
             break
         new_cursor = entry["seq"]
-    readable = [entry for entry in entries if entry["seq"] <= new_cursor]
+    # An entry without an event was queued by another version of the app,
+    # while two of them run: its number is taken, and it says nothing here.
+    # Neither does a signal read long after it was true (someone typing,
+    # replayed to a phone that slept through it).
+    readable = [
+        entry
+        for entry in entries
+        if entry["seq"] <= new_cursor and "event" in entry and not _outlived(entry, now)
+    ]
     return _collapse_superseded(readable), new_cursor
 
 
@@ -285,13 +320,13 @@ class MailboxSSEProvider(SSEProvider):
 
     def __init__(self, user, last_event_id):
         super().__init__(user, last_event_id)
-        self._cursor = self._seed_cursor(last_event_id)
-
-    def _seed_cursor(self, last_event_id):
         try:
-            return max(int(last_event_id), 0)
+            self._cursor = max(int(last_event_id), 0)
+            # Whether the page said where it stood, as opposed to just loaded.
+            self.resumed = True
         except TypeError, ValueError:
-            return mailbox_head(self.slug, self.user.id)
+            self._cursor = mailbox_head(self.slug, self.user.id)
+            self.resumed = False
 
     def resume_point(self):
         return str(self._cursor)
@@ -304,4 +339,4 @@ class MailboxSSEProvider(SSEProvider):
 
     def _read(self):
         entries, self._cursor = read_user_events(self.slug, self.user.id, self._cursor)
-        return [(event_type, data, str(seq)) for seq, event_type, data in entries]
+        return [(event, str(seq)) for seq, event in entries]

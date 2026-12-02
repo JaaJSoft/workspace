@@ -35,7 +35,9 @@ from django.utils import timezone
 
 from workspace.common.logging import scrub
 from workspace.common.uuids import parse_uuid_or_none
+from workspace.core.events import emit
 
+from ..events import ProcessingSettled
 from ..models import File, FileEvent
 from .event_dispatch import on_file_event
 
@@ -110,10 +112,10 @@ class Processor:
     # for nothing.
     enabled: Callable[[], bool] = field(default=_always)
     order: int = DEFAULT_ORDER
-    # SSE event pushed to the file's open listings as soon as this step stored
-    # something in the upload pipeline, rather than when the whole pipeline
-    # settles: the thumbnail is ready long before the text is indexed.
-    announce: str = ""
+    # Event class announced to the file's open listings as soon as this step
+    # stored something in the upload pipeline, rather than when the whole
+    # pipeline settles: the thumbnail is ready long before the text is indexed.
+    announce: type | None = None
 
     def pending_files(self, *, reanalyze=False):
         """The processor's pending files, or none while it is disabled.
@@ -144,7 +146,7 @@ def register_processor(
     enqueue=None,
     enabled=_always,
     order=DEFAULT_ORDER,
-    announce="",
+    announce=None,
 ):
     """Declare a processor; return the registered entry."""
     processor = Processor(
@@ -261,31 +263,15 @@ def run_pipeline(file_uuid):
         if file_obj.content_hash != content_hash or file_obj.deleted_at is not None:
             return None
         if _run_step(processor, file_obj) and processor.announce:
-            _announce(file_obj, processor.announce)
+            emit(processor.announce, file_obj)
 
     settled = this_content.filter(processing_status=Status.PROCESSING).update(
         processing_status=Status.READY
     )
     if not settled:
         return None
-    _announce(file_obj, "files.processing.settled")
+    emit(ProcessingSettled, file_obj)
     return Status.READY
-
-
-def _announce(file_obj, event_type):
-    """Tell every open listing of the file that something of it changed.
-
-    Best-effort: what it announces is already written, and a page that misses
-    the push shows it on its next load.
-    """
-    from ..sse_provider import push_file_event
-
-    try:
-        push_file_event(file_obj, event_type)
-    except Exception:
-        logger.exception(
-            "Could not announce %s for %s", event_type, scrub(file_obj.uuid)
-        )
 
 
 def _run_step(processor, file_obj):

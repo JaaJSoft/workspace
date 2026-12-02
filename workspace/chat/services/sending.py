@@ -132,8 +132,6 @@ def send_message(
     from workspace.files.services.detection import detect_from_stream
     from workspace.files.services.filetype import pin_viewer_for_upload
 
-    from .typing import clear_typing
-
     body = (body or "").strip()
     uploads = list(uploads)
     picked_files = list(picked_files)
@@ -191,7 +189,6 @@ def send_message(
         for attachment in attachments:
             enqueue_caption_if_image(attachment)
 
-    clear_typing(conversation.pk, author.id)
     bot_replies.trigger_bot_response(conversation.pk, message, author)
 
     if body:

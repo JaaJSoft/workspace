@@ -14,13 +14,14 @@ from rest_framework import serializers
 
 from workspace.common.logging import scrub
 from workspace.common.task_locks import task_lock
+from workspace.core.events import emit
 from workspace.notifications.services.notifications import notify
 from workspace.users.services.settings import get_user_language
 
 from ..errors import REPORTED_ERRORS, ImportsError
+from ..events import JobProgressed
 from ..importers.base import ImportContext, JobFailed, Outcome, importer_registry
 from ..models import ImportConnection, ImportJob, ImportJobItem
-from . import progress
 from .connections import get_available_provider
 
 logger = logging.getLogger(__name__)
@@ -142,7 +143,7 @@ def cancel_job(job):
             status__in=ImportJob.TERMINAL_STATUSES
         ).update(cancel_requested_at=now)
     job.refresh_from_db()
-    progress.push_job_progress(job)
+    emit(JobProgressed, job)
     return job
 
 
@@ -239,7 +240,7 @@ def _run_claimed(job) -> Outcome:
         if not claimed:
             return Outcome.SKIPPED
         job.refresh_from_db()
-        progress.push_job_progress(job)
+        emit(JobProgressed, job)
     elif job.status != ImportJob.Status.RUNNING:
         return Outcome.SKIPPED
 
@@ -306,7 +307,7 @@ def _finish(job, status, *, error=""):
     if not ended:
         ImportJob.objects.filter(pk=job.pk).update(stats=job.stats)
     job.refresh_from_db()
-    progress.push_job_progress(job)
+    emit(JobProgressed, job)
     if ended:
         _notify_owner(job)
 

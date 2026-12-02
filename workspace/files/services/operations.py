@@ -18,8 +18,9 @@ from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.utils import timezone
 
-from workspace.core.sse_registry import push_user_event
+from workspace.core.events import emit
 
+from ..events import OperationProgressed
 from ..models import File, FileOperation
 from ..queries import (
     can_create_in,
@@ -28,7 +29,6 @@ from ..queries import (
     owned_files_qs,
     trash_permission,
 )
-from ..sse_provider import SLUG
 from .extract import extract_item
 from .quota import subtree_bytes
 from .refusals import Refusal, Refused
@@ -156,32 +156,8 @@ def request_cancel(operation):
     return operation
 
 
-def progress_event(operation):
-    """What the owner's open pages are told about *operation*.
-
-    Errors are left out: their wording depends on the reader's language,
-    which only a request knows.
-    """
-    return {
-        "uuid": str(operation.pk),
-        "kind": operation.kind,
-        "status": operation.status,
-        "total": operation.total,
-        "processed": operation.processed,
-        "bytes_total": operation.bytes_total,
-        "bytes_done": operation.bytes_done,
-        "counts": operation.counts,
-    }
-
-
 def push_progress(operation):
-    push_user_event(
-        SLUG,
-        operation.owner_id,
-        "files.operation.progressed",
-        progress_event(operation),
-        supersedes=("uuid", str(operation.pk)),
-    )
+    emit(OperationProgressed, operation)
 
 
 def run_slice(operation_uuid):

@@ -4,7 +4,7 @@ A round dispatches independent tool calls together, so their rows arrive
 together and finish in any order. Which one still reads as running cannot be
 deduced from their order any more - the browser is told per call.
 
-Drives the payloads the step mailbox really produces through the same window
+Drives the events the step services really emit through the same window
 event the SSE client dispatches, so everything from the Alpine binding down
 is the production path.
 
@@ -17,14 +17,15 @@ import os
 
 from playwright.sync_api import expect
 
+from workspace.ai.events import STREAM
 from workspace.ai.services.stream_steps import (
     notify_tool_step,
     notify_tool_step_done,
-    read_steps,
 )
 from workspace.ai.tests.agents import call
 from workspace.chat.models import Conversation, ConversationMember
 from workspace.common.tests.e2e.base import PlaywrightTestCase
+from workspace.core.sse_registry import read_user_events
 
 SHOTS = os.environ.get("SHOTS")
 
@@ -45,7 +46,7 @@ class BotStepRowTests(PlaywrightTestCase):
             ConversationMember.objects.create(
                 conversation=self.conversation, user=member
             )
-        self._cursor = None
+        self._cursor = 0
 
         self.profile_call = _tool_call("call_profile", "get_current_user_info")
         self.weather_call = _tool_call(
@@ -54,12 +55,12 @@ class BotStepRowTests(PlaywrightTestCase):
 
     def _deliver(self):
         """Hand the browser what the mailbox holds, as the SSE client does."""
-        envelopes, self._cursor = read_steps(self.user.id, self._cursor)
-        for envelope in envelopes:
+        entries, self._cursor = read_user_events(STREAM, self.user.id, self._cursor)
+        for _seq, event in entries:
             self.page.evaluate(
                 "([type, data]) => window.dispatchEvent("
                 "new CustomEvent('sse:' + type, { detail: data }))",
-                [envelope["type"], envelope["data"]],
+                [event["type"], event["data"]],
             )
 
     def _open_conversation(self):

@@ -470,8 +470,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
 
         if (resp.ok) {
           // Re-render this conversation's sidebar row (and bubble it to the
-          // top). The sender is excluded from the SSE broadcast (the
-          // receivers' refresh path), so the send path must refresh it itself.
+          // top), without waiting for the stream to say so.
           this.refreshConversationItems([this.activeConversation.uuid]);
           // Re-fetch messages - replaces optimistic bubble with real server-rendered one
           // What was sent belongs at the present. Cleared here, right before

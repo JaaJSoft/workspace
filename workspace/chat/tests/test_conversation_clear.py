@@ -16,6 +16,7 @@ from workspace.chat.models import (
     Message,
     MessageAttachment,
 )
+from workspace.chat.tests.stream import told
 
 User = get_user_model()
 
@@ -193,6 +194,30 @@ class ConversationClearPermissionTests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
         self.assertEqual(resp.content, b"")
         self.assertFalse(Message.objects.filter(conversation=conv).exists())
+
+    def test_clearing_is_announced_to_every_page_of_whoever_cleared(self):
+        """Another tab of theirs still shows the messages."""
+        conv = self._conversation(Conversation.Kind.DM, self.alice, bot=True)
+        cache.clear()
+        with self.captureOnCommitCallbacks(execute=True):
+            self._clear(self.alice, conv)
+
+        self.assertEqual(
+            told(self.alice.pk),
+            [("chat.conversation.cleared", {"uuid": str(conv.uuid)})],
+        )
+        self.assertEqual(told(self.bob.pk), [])
+
+    def test_a_refused_clear_announces_nothing(self):
+        conv = self._conversation(
+            Conversation.Kind.GROUP, self.alice, self.bob, bot=True
+        )
+        cache.clear()
+        with self.captureOnCommitCallbacks(execute=True):
+            self._clear(self.bob, conv)
+
+        self.assertEqual(told(self.alice.pk), [])
+        self.assertEqual(told(self.bob.pk), [])
 
     def test_a_conversation_the_caller_is_not_in_answers_like_an_unknown_one(self):
         conv = self._conversation(Conversation.Kind.DM, self.alice, bot=True)

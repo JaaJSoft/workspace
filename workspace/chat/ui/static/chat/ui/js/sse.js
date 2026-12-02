@@ -1,11 +1,23 @@
 // SSE event handlers + conversation list helpers triggered by server events.
+
+// How long someone reads as typing after their last signal. The composer
+// sends one every 3 seconds while they write.
+const TYPING_SHOWN_MS = 5000;
+// A reply under way is announced again every minute. One not heard of for
+// longer than this when the stream reopens ended while it was closed.
+const GENERATION_SILENCE_MS = 90000;
+
 window.chatSseMixin = function chatSseMixin() {
   return {
-    // Conversations the server reported as generating when this connection
-    // opened. Kept because a page load races the stream: the announcement
-    // can land before a conversation is selected, and selectConversation
-    // reads this back once it has one.
+    // Conversations with a bot reply under way. Kept because a page load
+    // races the stream: the announcement can land before a conversation is
+    // selected, and selectConversation reads this back once it has one.
     generatingConversations: new Set(),
+    // When each one was last heard of (a start, its repetition, a tool).
+    _generationHeardAt: {},
+    // Who is typing, per conversation.
+    typingUsers: {},
+    _typingTimers: {},
     // Conversation that received messages while it was open but nobody was
     // looking at the page. Marked read by catchUpUnreadOnReturn.
     unreadWhileAway: null,
@@ -43,6 +55,14 @@ window.chatSseMixin = function chatSseMixin() {
       if (this.isBotMessage(detail.message)) {
         this.generatingConversations.delete(detail.conversation);
       }
+      // Whoever was typing it has sent it.
+      this._typingStopped(detail.conversation, detail.message.author?.id);
+
+      // One's own message reaches every page of its author. The one that
+      // sent it shows it already; another one catches up. Nothing in it is
+      // unread, and reading it marks nothing.
+      const author = detail.message.author?.id;
+      if (author != null && author === this.currentUserId) return this._followOwnMessage(detail);
 
       // Where this message belongs. A thread reply skips the main flow unless
       // the user asked to see replies inline, and reaches the panel through a
@@ -103,6 +123,31 @@ window.chatSseMixin = function chatSseMixin() {
       if (!isViewing) {
         this._bumpConversationUnread(detail.conversation);
       }
+      this.refreshConversationItems([detail.conversation]);
+    },
+
+    async _followOwnMessage(detail) {
+      const isViewing = this._isOpenConversation(detail);
+      // A bubble still pending is a send of this page under way: the event
+      // often beats the answer to the request, which shows the message.
+      const sending = !!document.querySelector('chat-message-group[pending]');
+      if (isViewing && !sending && !this._messageEls(detail.message.uuid).length) {
+        const route = window.chatThreadRouteTargets(detail, {
+          openThreadRoot: this.openThreadRoot,
+          showInline: !!this.chatPrefs?.showThreadRepliesInline,
+        });
+        if (route.panel) {
+          window.dispatchEvent(
+            new CustomEvent('thread-reply-received', {
+              detail: { root: route.bumpRoot, uuid: detail.message.uuid },
+            }),
+          );
+        }
+        // The flow shows the message, or the reply count of its thread.
+        if (this.hasNewerMessages) this._missedLive = true;
+        else await this._refreshMessagesPreservingScroll();
+      }
+      await this._listConversation(detail.conversation);
       this.refreshConversationItems([detail.conversation]);
     },
 
@@ -229,23 +274,40 @@ window.chatSseMixin = function chatSseMixin() {
       this.refreshConversationItems([detail.uuid], { bump: false });
     },
 
-    // Snapshot of the conversations with a generation under way, sent every
-    // time a connection opens and then every minute while one runs. A reload
-    // learns to raise the indicator without waiting for the next tool; arms
-    // the same failsafe as a step, because a cancelled generation ends without
-    // posting anything - the repeats are what keep that failsafe from firing
-    // while the model composes a long reply with no tool to report. The reverse matters
-    // just as much: a reconnect (mobile resume) opens a fresh EventSource
-    // that replays no message events, so a bubble raised before the stream
-    // dropped is lowered here when its conversation left the snapshot - the
-    // reply itself lands through the reconnect catch-up refresh.
-    handleSSEBotGenerating(detail) {
-      this.generatingConversations = new Set(detail?.conversations || []);
-      if (!this.activeConversation) return;
-      if (this.generatingConversations.has(this.activeConversation.uuid)) {
-        this.botTyping = true;
-        this._armBotStepFailsafe();
-      } else if (this.botTyping) {
+    // A bot started a reply. Said when it starts, to a page that arrives
+    // while it runs, and again every minute until it ends: a reload raises
+    // the indicator without waiting for the next tool, and the repeats keep
+    // the failsafe below from firing while the model composes a long reply
+    // with no tool to report.
+    handleSSEGenerationStarted(detail) {
+      this.generatingConversations.add(detail.conversation);
+      this._generationHeardAt[detail.conversation] = Date.now();
+      if (!this._isOpenConversation(detail)) return;
+      this.botTyping = true;
+      this._armBotStepFailsafe();
+    },
+
+    // The reply is over, posted or not: a cancelled one ends without a
+    // message to lower the indicator.
+    handleSSEGenerationFinished(detail) {
+      this.generatingConversations.delete(detail.conversation);
+      if (!this._isOpenConversation(detail) || !this.botTyping) return;
+      this.botTyping = false;
+      this.clearBotStep();
+    },
+
+    // The stream opened again, and the end of a reply may have gone by while
+    // it was closed. One still under way was heard of within the last
+    // minute, closed stream or not; any other is over. Should that be wrong,
+    // the start the new stream opens with raises the indicator again.
+    dropSilentGenerations() {
+      const cutoff = Date.now() - GENERATION_SILENCE_MS;
+      const silent = (conversation) => (this._generationHeardAt[conversation] || 0) < cutoff;
+      for (const conversation of [...this.generatingConversations]) {
+        if (silent(conversation)) this.generatingConversations.delete(conversation);
+      }
+      const open = this.activeConversation?.uuid;
+      if (open && this.botTyping && silent(open)) {
         this.botTyping = false;
         this.clearBotStep();
       }
@@ -270,6 +332,7 @@ window.chatSseMixin = function chatSseMixin() {
     // carrying its id alone. A round runs independent tools together, so
     // the one that ends is not necessarily the last one shown.
     handleSSEToolCallStarted(detail) {
+      this._generationHeardAt[detail.conversation] = Date.now();
       if (!this._isOpenConversation(detail)) return;
       this.botTyping = true;
       // A step can arrive twice: a tab joining a stream already open is
@@ -282,22 +345,44 @@ window.chatSseMixin = function chatSseMixin() {
       this._armBotStepFailsafe();
     },
 
+    // It ends its row, and raises nothing: a tool still running when the
+    // reply is cancelled returns after the reply was said over, and nothing
+    // would lower the indicator again.
     handleSSEToolCallFinished(detail) {
+      this._generationHeardAt[detail.conversation] = Date.now();
       if (!this._isOpenConversation(detail)) return;
-      this.botTyping = true;
       // Its start may have fallen out of the capped mailbox, or been queued
       // before this connection opened: there is then no row to end.
       const step = this.botSteps.find(s => s.id === detail.uuid);
       if (step) step.running = false;
-      this._armBotStepFailsafe();
     },
 
-    handleSSETyping(detail) {
-      this.typingUsers = detail;
-      clearTimeout(this._typingHideTimer);
-      this._typingHideTimer = setTimeout(() => {
-        this.typingUsers = {};
-      }, 5000);
+    // Someone is typing. Nobody says when they stop: they read as typing
+    // until their message arrives, or for a few seconds after their last
+    // signal.
+    handleSSETypingStarted(detail) {
+      const { conversation, user } = detail;
+      const others = (this.typingUsers[conversation] || []).filter(u => u.id !== user.id);
+      this.typingUsers = { ...this.typingUsers, [conversation]: [...others, user] };
+      const key = `${conversation}:${user.id}`;
+      clearTimeout(this._typingTimers[key]);
+      this._typingTimers[key] = setTimeout(
+        () => this._typingStopped(conversation, user.id),
+        TYPING_SHOWN_MS,
+      );
+    },
+
+    _typingStopped(conversation, userId) {
+      const typing = this.typingUsers[conversation];
+      if (!typing?.some(u => u.id === userId)) return;
+      clearTimeout(this._typingTimers[`${conversation}:${userId}`]);
+      this.typingUsers = { ...this.typingUsers, [conversation]: typing.filter(u => u.id !== userId) };
+    },
+
+    // Every message of a conversation was removed, from another page.
+    handleSSEConversationCleared(detail) {
+      if (this.activeConversation?.uuid === detail.uuid) this._scheduleSseRefresh({ pins: true });
+      this.refreshConversationItems([detail.uuid], { bump: false });
     },
 
     // A conversation started while the page is open is missing from the list

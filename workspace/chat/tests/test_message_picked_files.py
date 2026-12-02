@@ -20,7 +20,6 @@ from workspace.files.services import tree
 User = get_user_model()
 
 
-@patch("workspace.chat.services.notifications.notify_sse")
 @patch("workspace.notifications.tasks.send_push_notification.delay")
 class MessagePickedFilesTests(APITestCase):
     def setUp(self):
@@ -50,7 +49,7 @@ class MessagePickedFilesTests(APITestCase):
             format="json",
         )
 
-    def test_owned_file_is_copied_into_a_fresh_attachment(self, _push, _sse):
+    def test_owned_file_is_copied_into_a_fresh_attachment(self, _push):
         src = self._make_file(self.user)
         resp = self._post([src.uuid])
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
@@ -62,7 +61,7 @@ class MessagePickedFilesTests(APITestCase):
         with attachment.file.open("rb") as f:
             self.assertEqual(f.read(), b"hello")
 
-    def test_file_shared_with_the_user_is_attachable(self, _push, _sse):
+    def test_file_shared_with_the_user_is_attachable(self, _push):
         src = self._make_file(self.other)
         FileShare.objects.create(
             file=src,
@@ -74,38 +73,38 @@ class MessagePickedFilesTests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         self.assertEqual(MessageAttachment.objects.count(), 1)
 
-    def test_more_files_than_a_message_takes_are_refused_unread(self, _push, _sse):
+    def test_more_files_than_a_message_takes_are_refused_unread(self, _push):
         with patch("workspace.files.queries.resolve_accessible_files") as resolve:
             resp = self._post([uuid.uuid4() for _ in range(11)])
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(list(resp.json()), ["files"])
         resolve.assert_not_called()
 
-    def test_foreign_file_is_rejected(self, _push, _sse):
+    def test_foreign_file_is_rejected(self, _push):
         src = self._make_file(self.other)
         resp = self._post([src.uuid])
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(list(resp.data), ["files"])
         self.assertEqual(MessageAttachment.objects.count(), 0)
 
-    def test_a_foreign_file_answers_like_an_unknown_one(self, _push, _sse):
+    def test_a_foreign_file_answers_like_an_unknown_one(self, _push):
         foreign = self._post([self._make_file(self.other).uuid])
         absent = self._post([uuid.uuid4()])
         self.assertEqual(
             (foreign.status_code, foreign.content), (absent.status_code, absent.content)
         )
 
-    def test_unknown_uuid_is_rejected(self, _push, _sse):
+    def test_unknown_uuid_is_rejected(self, _push):
         resp = self._post([uuid.uuid4()])
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(list(resp.data), ["files"])
 
-    def test_a_value_that_is_no_uuid_is_rejected(self, _push, _sse):
+    def test_a_value_that_is_no_uuid_is_rejected(self, _push):
         resp = self._post(["not-a-uuid"])
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(list(resp.data), ["files"])
 
-    def test_trashed_file_is_rejected(self, _push, _sse):
+    def test_trashed_file_is_rejected(self, _push):
         from django.utils import timezone
 
         src = self._make_file(self.user)
@@ -115,13 +114,13 @@ class MessagePickedFilesTests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(list(resp.data), ["files"])
 
-    def test_folder_is_rejected(self, _push, _sse):
+    def test_folder_is_rejected(self, _push):
         folder = tree.create_folder(self.user, "Stuff")
         resp = self._post([folder.uuid])
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(list(resp.data), ["files"])
 
-    def test_one_bad_uuid_rejects_the_whole_batch(self, _push, _sse):
+    def test_one_bad_uuid_rejects_the_whole_batch(self, _push):
         src = self._make_file(self.user)
         resp = self._post([src.uuid, uuid.uuid4()])
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)

@@ -10,10 +10,11 @@ from workspace.common.task_priority import (
     INTERACTIVE_PRIORITY,
     NORMAL_PRIORITY,
 )
+from workspace.core.events import emit
 
+from .events import LinkPreviewCreated
 from .models import LinkPreview, Message, MessageLinkPreview
 from .services.link_preview import fetch_opengraph
-from .services.notifications import notify_conversation_members
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +91,7 @@ def fetch_link_previews(message_uuid: str, urls: list[str]):
         created_any = True
 
     if created_any:
-        notify_conversation_members(message.conversation)
+        emit(LinkPreviewCreated, message)
 
 
 @shared_task(name="chat.end_stale_calls", priority=NORMAL_PRIORITY, ignore_result=True)

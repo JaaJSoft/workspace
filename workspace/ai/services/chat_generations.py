@@ -5,7 +5,31 @@ from datetime import timedelta
 from django.conf import settings
 from django.utils import timezone
 
+from workspace.ai.events import GenerationFinished, GenerationStarted
 from workspace.ai.models import AITask
+from workspace.core.events import emit
+
+
+def _conversation_of(ai_task):
+    return (ai_task.input_data or {}).get("conversation_id")
+
+
+def announce_started(ai_task):
+    """Tell the conversation that the reply *ai_task* stands for is under way."""
+    conversation = _conversation_of(ai_task)
+    if conversation:
+        emit(GenerationStarted, {"conversation": conversation}, actor=ai_task.owner)
+
+
+def announce_finished(ai_task):
+    """Tell the conversation that *ai_task* is over, unless another reply is
+    still being written there."""
+    conversation = _conversation_of(ai_task)
+    if not conversation:
+        return
+    if active_chat_tasks().filter(input_data__conversation_id=conversation).exists():
+        return
+    emit(GenerationFinished, {"conversation": conversation}, actor=ai_task.owner)
 
 
 def active_chat_tasks():

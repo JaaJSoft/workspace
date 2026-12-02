@@ -11,7 +11,9 @@ from rest_framework.generics import (
 from rest_framework.response import Response
 
 from workspace.common.views import LinkView, taken_value_refused
+from workspace.core.events import emit
 
+from ..events import ProjectChanged
 from ..filters import ProjectFilter
 from ..models import Project, ProjectMember, ProjectNotificationLevel
 from ..queries import get_project_role, user_project_ids
@@ -22,7 +24,6 @@ from ..serializers import (
 )
 from ..services.conversion import convert_project_type
 from ..services.projects import create_project
-from ..sse_provider import broadcast_project_change
 from .context import (
     ProjectContextMixin,
     RuleErrorsMixin,
@@ -147,7 +148,7 @@ class ProjectDetailView(_OneProjectMixin, RetrieveUpdateDestroyAPIView):
             self._require_archiving(project, serializer.validated_data["is_archived"])
         with taken_value_refused("key", _("Another project already uses this key.")):
             serializer.save()
-        broadcast_project_change(project)
+        emit(ProjectChanged, project, actor=request.user)
         return Response(serializer.data)
 
     def _require_archiving(self, project, archived):
@@ -186,7 +187,7 @@ class ProjectConvertView(_OneProjectMixin, GenericAPIView):
         body = ProjectConvertSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         convert_project_type(project, body.validated_data["type"], actor=request.user)
-        broadcast_project_change(project)
+        emit(ProjectChanged, project, actor=request.user)
         return Response(self.get_serializer(project).data)
 
 

@@ -153,12 +153,18 @@ class RunJobTests(JobsTestCase):
         job = self._pending()
         # The stream is open before the job runs, as a page watching it would be.
         provider = ImportsSSEProvider(self.user, None)
-        svc.run_job(job.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_job(job.pk)
         polled = provider.poll("dirty")
         self.assertEqual(len(polled), 1)  # newest payload supersedes the older ones
-        self.assertEqual(polled[0][0], "imports.job.progressed")
-        self.assertEqual(polled[0][1]["uuid"], str(job.pk))
-        self.assertEqual(polled[0][1]["status"], "completed")
+        event, _resume_point = polled[0]
+        self.assertEqual(event["type"], "imports.job.progressed")
+        self.assertEqual(event["subject"], str(job.pk))
+        self.assertEqual(
+            event["data"],
+            {"uuid": str(job.pk), "status": "completed", "current": "", "error": ""},
+        )
+        self.assertIsNone(event["actor"])
         self.assertEqual(provider.poll("dirty"), [])
 
     def test_failed_job_records_the_reason(self):

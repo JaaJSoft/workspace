@@ -20,8 +20,10 @@ from workspace.common.exceptions import Conflict
 from workspace.common.mixins import CacheControlMixin
 from workspace.common.task_priority import INTERACTIVE_PRIORITY
 from workspace.common.views import LinkView, ReorderView
+from workspace.core.events import emit
 from workspace.users.queries import nameable_groups
 
+from ..events import ConversationUpdated, TypingStarted
 from ..filters import ConversationFilter
 from ..models import Conversation, ConversationMember, Message, Reaction
 from ..serializers import (
@@ -54,9 +56,7 @@ from ..services.conversations import (
 )
 from ..services.group_sync import create_group_conversation, is_group_linked
 from ..services.members import add_member
-from ..services.notifications import notify_conversation_members
 from ..services.reading import mark_conversation_read
-from ..services.typing import set_typing
 from .context import (
     GROUP_ADMINS_ONLY,
     ConversationMixin,
@@ -202,6 +202,8 @@ class ConversationDetailView(ConversationMixin, RetrieveUpdateAPIView):
             for field, value in changes.items():
                 setattr(conversation, field, value)
             conversation.save(update_fields=list(changes))
+            if "title" in changes:
+                emit(ConversationUpdated, conversation, actor=request.user)
         return Response(self.get_serializer(self.get_object()).data)
 
 
@@ -369,10 +371,7 @@ class TypingIndicatorView(ConversationMixin, APIView):
         summary="Tell the others one is typing", request=None, responses={204: None}
     )
     def post(self, request, uuid):
-        set_typing(uuid, request.user)
-        notify_conversation_members(
-            Conversation(pk=uuid), exclude_user=request.user, dirty=False
-        )
+        emit(TypingStarted, Conversation(pk=uuid), actor=request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

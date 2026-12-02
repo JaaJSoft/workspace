@@ -7,7 +7,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from workspace.common.exceptions import Conflict
+from workspace.core.events import emit
 
+from ..events import CallParticipantUpdated
 from ..serializers import (
     CallDiagnosticSignalSerializer,
     CallHeartbeatSerializer,
@@ -112,15 +114,12 @@ class CallHeartbeatView(ConversationMixin, APIView):
             calls.DEFAULT_MEDIA_STATE
         )
         if calls.touch_presence(session.uuid, request.user.id, media_state):
-            calls._broadcast(
-                conversation_uuid,
-                "chat.call_participant.updated",
-                {
-                    "call": str(session.uuid),
-                    "user": calls.user_summary(request.user),
-                    "media_state": media_state,
-                },
-                exclude_user_id=request.user.id,
+            emit(
+                CallParticipantUpdated,
+                session,
+                actor=request.user,
+                user=request.user,
+                media_state=media_state,
             )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -139,6 +138,6 @@ class CallDiagnosticSignalView(APIView):
         body.is_valid(raise_exception=True)
         signal = body.validated_data
         send_diagnostic_signal(
-            request.user.id, signal["lane"], signal["signal"], signal["run_id"]
+            request.user, signal["lane"], signal["signal"], signal["run_id"]
         )
         return Response(status=status.HTTP_204_NO_CONTENT)

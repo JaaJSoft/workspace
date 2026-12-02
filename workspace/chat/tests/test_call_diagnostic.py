@@ -4,12 +4,16 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from workspace.chat.tests.call_events import call_events
+from workspace.chat.tests.stream import sent
 
 User = get_user_model()
 
 
 class CallDiagnosticSignalTests(TestCase):
     def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
         self.user = User.objects.create_user(username="alice", password="pw")
         self.other = User.objects.create_user(username="bob", password="pw")
         self.client = APIClient()
@@ -24,11 +28,12 @@ class CallDiagnosticSignalTests(TestCase):
     def test_valid_signal_echoes_to_sender_only(self):
         self.client.force_authenticate(self.user)
         signal = {"type": "offer", "sdp": "v=0..."}
-        resp = self.client.post(
-            self.url,
-            {"lane": "to_callee", "signal": signal, "run_id": "run-123"},
-            format="json",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.client.post(
+                self.url,
+                {"lane": "to_callee", "signal": signal, "run_id": "run-123"},
+                format="json",
+            )
         self.assertEqual(resp.status_code, 204)
         self.assertEqual(resp.content, b"")
 
@@ -54,29 +59,29 @@ class CallDiagnosticSignalTests(TestCase):
         self.client.force_authenticate(self.user)
         provider = ChatSSEProvider(self.user, None)
         signal = {"type": "offer", "sdp": "v=0..."}
-        resp = self.client.post(
-            self.url,
-            {"lane": "to_callee", "signal": signal, "run_id": "run-xyz"},
-            format="json",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.client.post(
+                self.url,
+                {"lane": "to_callee", "signal": signal, "run_id": "run-xyz"},
+                format="json",
+            )
         self.assertEqual(resp.status_code, 204)
 
-        events = provider.poll(None)
-        names = [name for (name, _data, _id) in events]
+        events = sent(provider.poll(None))
+        names = [name for name, _data in events]
         self.assertIn("chat.call_diagnostic_signal.sent", names)
-        env = next(
-            d for (n, d, _i) in events if n == "chat.call_diagnostic_signal.sent"
-        )
+        env = next(d for n, d in events if n == "chat.call_diagnostic_signal.sent")
         self.assertEqual(env["run_id"], "run-xyz")
         self.assertEqual(env["lane"], "to_callee")
 
     def test_invalid_lane_rejected(self):
         self.client.force_authenticate(self.user)
-        resp = self.client.post(
-            self.url,
-            {"lane": "sideways", "signal": {}, "run_id": "r1"},
-            format="json",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.client.post(
+                self.url,
+                {"lane": "sideways", "signal": {}, "run_id": "r1"},
+                format="json",
+            )
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(list(resp.data), ["lane"])
         self.assertEqual(call_events(self.user.id), [])

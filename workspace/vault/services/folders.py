@@ -57,8 +57,7 @@ def _checked(folder, identity):
 
 @transaction.atomic
 def create_folder(user, identity, vault, data):
-    if data["parent"] is not None:
-        lock_contents([vault.pk])
+    lock_contents([vault.pk])
     folder = VaultFolder(
         uuid=data["uuid"],
         vault=vault,

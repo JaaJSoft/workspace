@@ -5,7 +5,13 @@ A tag's colour is plaintext, so the signature is the only thing covering it.
 
 from ..models import VaultTag
 from .metadata import tag_metadata_payload
-from .records import expect_signature, minting, store_signed, verify_signature
+from .records import (
+    expect_signature,
+    lock_contents,
+    minting,
+    store_signed,
+    verify_signature,
+)
 
 
 def _verify(tag, identity):
@@ -29,6 +35,7 @@ def create_tag(identity, vault, data):
     )
     _verify(tag, identity)
     with minting():
+        lock_contents([vault.pk])
         tag.save(force_insert=True)
     return tag
 

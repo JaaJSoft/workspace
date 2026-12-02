@@ -7,9 +7,11 @@ holds the write lock. Writers wait for it up to the busy timeout (60 s, see
 - The scheduled pass (``run_maintenance``) returns free pages to the
   filesystem with ``PRAGMA incremental_vacuum``, in steps of a thousand
   pages, each one its own short write transaction.
-- ``switch_to_incremental`` rewrites a database created before incremental
-  auto_vacuum, once, with a full VACUUM. It runs after ``migrate``, while the
-  rest of the deployment waits for it, and never on a schedule.
+- ``switch_to_incremental`` rewrites a database into incremental auto_vacuum,
+  once, with a full VACUUM: a new one right after its first ``migrate``, where
+  it costs nothing, and one created before the mode existed. It runs after
+  ``migrate``, while the rest of the deployment waits for it, and never on a
+  schedule.
 - ``snapshot`` writes a compacted copy with ``VACUUM INTO``, from a read
   transaction, so writers keep going while it runs.
 """
@@ -230,14 +232,17 @@ def _megabytes(size):
 
 
 def switch_to_incremental(db=None):
-    """Rewrite a database created in auto_vacuum = NONE into incremental mode.
+    """Rewrite a database in auto_vacuum = NONE into incremental mode.
 
-    Returns None when the database is already incremental. Otherwise a full
-    VACUUM: it holds the write lock for the whole rewrite, writes a new copy of
-    the database to SQLite's temporary directory, then the copy again through
-    the WAL next to the database, so it refuses to start without room for both.
+    Returns None when the database is already incremental, or in memory, with
+    no file to give pages back to. Otherwise a full VACUUM: it holds the write
+    lock for the whole rewrite, writes a new copy of the database to SQLite's
+    temporary directory, then the copy again through the WAL next to the
+    database, so it refuses to start without room for both.
     """
     db = db or default_connection
+    if db.is_in_memory_db():
+        return None
     db.ensure_connection()
     before = database_stats(db)
     if before["auto_vacuum"] == "incremental":

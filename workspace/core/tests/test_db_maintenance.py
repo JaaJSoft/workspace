@@ -13,6 +13,7 @@ import sqlite3
 import tempfile
 import time
 from collections import namedtuple
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import TestCase, mock, skipUnless
 
@@ -89,12 +90,36 @@ def _legacy_database(path):
     raw.close()
 
 
+@contextmanager
+def _migrated_file():
+    """A fresh database file as its first migrate leaves it: incremental."""
+    with file_connection() as db:
+        switch_to_incremental(db)
+        yield db
+
+
 @skipUnless(_IS_SQLITE, "maintenance only runs on SQLite")
 class IncrementalModeTests(TestCase):
-    def test_a_new_database_is_in_incremental_mode(self):
+    def test_opening_a_connection_does_not_wait_for_a_writer(self):
+        # Every request opens one, and one queued behind a writer holds its
+        # whole gevent worker still.
+        with _migrated_file() as db:
+            path = db.settings_dict["NAME"]
+            writer = sqlite3.connect(path, isolation_level=None)
+            writer.execute("BEGIN IMMEDIATE;")
+            try:
+                with file_connection(path, timeout=0.2) as other:
+                    self.assertEqual(_pragma(other, "auto_vacuum"), 2)
+            finally:
+                writer.execute("ROLLBACK;")
+                writer.close()
+
+    def test_a_new_database_is_switched_by_its_first_migrate(self):
         with file_connection() as db:
             with db.cursor() as cursor:
                 cursor.execute("CREATE TABLE t (a);")
+            with mock.patch.object(sqlite_maintenance, "connections", {"x": db}):
+                sqlite_maintenance.switch_after_migrate(sender=None, using="x")
             self.assertEqual(_pragma(db, "auto_vacuum"), 2)
             self.assertEqual(_pragma(db, "journal_mode"), "wal")
 
@@ -109,7 +134,7 @@ class IncrementalModeTests(TestCase):
 @skipUnless(_IS_SQLITE, "maintenance only runs on SQLite")
 class IncrementalVacuumTests(TestCase):
     def test_free_pages_go_back_to_the_filesystem(self):
-        with file_connection() as db:
+        with _migrated_file() as db:
             _fill_and_free(db)
             free_before = _pragma(db, "freelist_count")
             size_before = os.path.getsize(db.settings_dict["NAME"])
@@ -127,7 +152,7 @@ class IncrementalVacuumTests(TestCase):
     def test_every_statement_frees_a_bounded_number_of_pages(self):
         # A bare "PRAGMA incremental_vacuum" frees every page at once, in one
         # write transaction as long as the file is large.
-        with file_connection() as db:
+        with _migrated_file() as db:
             _fill_and_free(db)
             free = _pragma(db, "freelist_count")
             statements, result = _capture_sql(
@@ -142,7 +167,7 @@ class IncrementalVacuumTests(TestCase):
         self.assertFalse(_full_vacuums(statements))
 
     def test_the_budget_stops_the_run(self):
-        with file_connection() as db:
+        with _migrated_file() as db:
             _fill_and_free(db)
             free = _pragma(db, "freelist_count")
 
@@ -154,7 +179,7 @@ class IncrementalVacuumTests(TestCase):
 
     def test_the_checkpoint_does_not_wait_for_a_reader(self):
         # A checkpoint that waits for readers holds writers out while it waits.
-        with file_connection() as db:
+        with _migrated_file() as db:
             _fill_and_free(db)
             reader = sqlite3.connect(db.settings_dict["NAME"], isolation_level=None)
             reader.execute("BEGIN;")
@@ -176,7 +201,7 @@ class IncrementalVacuumTests(TestCase):
         # Rows deleted between two steps add free pages that the next steps
         # free too: the count is what the vacuum did, not the freelist's net
         # change.
-        with file_connection() as db:
+        with _migrated_file() as db:
             _fill_and_free(db, rows=400)
             free_before = _pragma(db, "freelist_count")
             other = sqlite3.connect(db.settings_dict["NAME"], isolation_level=None)
@@ -199,7 +224,7 @@ class IncrementalVacuumTests(TestCase):
         self.assertGreater(result["pages_freed"], free_before)
 
     def test_refuses_to_run_inside_a_transaction(self):
-        with file_connection() as db:
+        with _migrated_file() as db:
             _fill_and_free(db)
             with mock.patch.object(db, "in_atomic_block", True):
                 with self.assertRaises(RuntimeError):
@@ -238,7 +263,7 @@ class SwitchToIncrementalTests(TestCase):
             self.assertLess(os.path.getsize(path), size_before // 2)
 
     def test_leaves_an_incremental_database_alone(self):
-        with file_connection() as db:
+        with _migrated_file() as db:
             _fill_and_free(db)
             statements, result = _capture_sql(db, lambda: switch_to_incremental(db))
         self.assertIsNone(result)

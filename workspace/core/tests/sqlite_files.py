@@ -14,10 +14,11 @@ from django.db.utils import ConnectionHandler
 
 
 @contextmanager
-def file_connection(path=None):
+def file_connection(path=None, *, timeout=None):
     """A connection to a SQLite file, set up as the default database.
 
     A fresh file in a temporary directory unless ``path`` names one.
+    ``timeout`` replaces how long opening it waits for a lock, in seconds.
     """
     with tempfile.TemporaryDirectory() as tmp:
         config = {
@@ -25,6 +26,8 @@ def file_connection(path=None):
             "NAME": str(path or Path(tmp) / "db.sqlite3"),
         }
         config.pop("TEST", None)
+        if timeout is not None:
+            config["OPTIONS"] = {**config["OPTIONS"], "timeout": timeout}
         db = ConnectionHandler({"default": config})["default"]
         try:
             db.ensure_connection()

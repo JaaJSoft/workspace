@@ -1,12 +1,9 @@
 const assert = require('node:assert');
 const { test } = require('node:test');
 const { loadScript, loadScripts } = require('../../../common/tests/js/loader');
-const { reply } = require('./api');
+const { API_ERROR_SCRIPTS, reply } = require('./api');
 
-const SCRIPTS = [
-  'workspace/files/ui/static/files/ui/js/file_actions.js',
-  'workspace/files/ui/static/files/ui/js/share_modal.js',
-];
+const SCRIPTS = [...API_ERROR_SCRIPTS, 'workspace/files/ui/static/files/ui/js/share_modal.js'];
 
 function modal() {
   const ctx = loadScript('workspace/files/ui/static/files/ui/js/share_modal.js');
@@ -110,22 +107,24 @@ test('someone already shared with is not staged a second time', () => {
   assert.equal(app.pendingRemovals.size, 0, 'picking them again undoes the removal');
 });
 
-function sharingModal() {
+// The server answers every write with *write*, and the shares of the file to a read.
+function sharingModal(write = () => reply(204, null)) {
   const requests = [];
+  const alerts = [];
   const ctx = loadScripts(SCRIPTS, {
     fetch: async (url, options = {}) => {
       requests.push([options.method || 'GET', url, options.body ? JSON.parse(options.body) : null]);
-      return reply(url.endsWith('/shares') && !options.method ? 200 : 204, SHARES);
+      return options.method ? write(options.method) : reply(200, SHARES);
     },
     getCSRFToken: () => 'token',
-    AppAlert: { success() {}, error() {} },
+    AppAlert: { success() {}, error: (message) => alerts.push(message) },
     dispatchEvent: () => true,
     CustomEvent: class { constructor(type) { this.type = type; } },
   });
   const app = ctx.shareModal();
   app.fileUuid = 'f1';
   app.closeModal = () => {};
-  return { app, requests };
+  return { app, requests, alerts };
 }
 
 test('the shares of a file are loaded as entries', async () => {
@@ -153,6 +152,27 @@ test('saving adds each new target, changes a permission and removes a share at i
     ['PATCH', '/api/v1/files/shares/s1', { permission: 'rw' }],
     ['DELETE', '/api/v1/files/shares/s3', null],
   ]);
+});
+
+test('a change the server refuses says why', async () => {
+  const { app, alerts } = sharingModal(() => reply(400, { user: ['This item does not exist or is out of your reach.'] }));
+  await app.loadShares();
+
+  app.stageAdd({ type: 'user', target: { id: 9, username: 'bob' } });
+  await app.save();
+
+  assert.deepStrictEqual(alerts, ['This item does not exist or is out of your reach.']);
+});
+
+test('several refused changes are counted rather than explained one by one', async () => {
+  const { app, alerts } = sharingModal(() => reply(400, { user: ['This item does not exist or is out of your reach.'] }));
+  await app.loadShares();
+
+  app.stageAdd({ type: 'user', target: { id: 9, username: 'bob' } });
+  app.stageAdd({ type: 'user', target: { id: 10, username: 'cy' } });
+  await app.save();
+
+  assert.deepStrictEqual(alerts, ['Some changes failed (2 errors)']);
 });
 
 test('a permission put back to what the share holds is not sent', async () => {

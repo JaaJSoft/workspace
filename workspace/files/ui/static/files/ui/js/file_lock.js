@@ -123,7 +123,9 @@ window.fileLock = function(fileUuid, getCSRFToken) {
           startHeartbeat(self, callbacks && callbacks.onLocked);
         } else {
           if (callbacks && callbacks.onFailed) callbacks.onFailed();
-          if (window.AppAlert) window.AppAlert.error(gettext('Failed to acquire lock'));
+          return window.apiErrorFrom(resp, gettext('Failed to acquire lock')).then(function(message) {
+            if (window.AppAlert) window.AppAlert.error(message);
+          });
         }
       }).catch(function(e) {
         console.error('Force unlock failed:', e);

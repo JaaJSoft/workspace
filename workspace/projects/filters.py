@@ -6,7 +6,7 @@ shows.
 """
 
 from django import forms
-from django.db.models import Case, FloatField, Q, Value, When
+from django.db.models import Case, F, Q, Value, When
 from django_filters import rest_framework as filters
 
 from workspace.common.filters import (
@@ -87,18 +87,16 @@ class TaskFilter(filters.FilterSet):
         fields = []
 
     def search(self, queryset, name, value):
-        """Text matches, plus the task a reference names (WR-42, 42, #42)
-        whatever its text says. ``search_rank`` puts that one first."""
+        """Text matches, ranked by ``search_rank``, plus the task a reference
+        names (WR-42, 42, #42) whatever its text says: ``reference_rank``
+        puts that one first, and its ``search_rank`` is null when its text
+        does not match."""
         found = fts_tasks(queryset, value)
         named = reference_q(value)
         if named is None:
-            return found
-        return queryset.filter(Q(pk__in=found.values("pk")) | named).annotate(
-            search_rank=Case(
-                When(named, then=Value(1.0)),
-                default=Value(0.0),
-                output_field=FloatField(),
-            )
+            return found.annotate(reference_rank=Value(0))
+        return (found | queryset.filter(named)).annotate(
+            reference_rank=Case(When(named, then=Value(1)), default=Value(0))
         )
 
     def filter_completed(self, queryset, name, value):
@@ -134,7 +132,12 @@ class TaskListFilter(TaskFilter):
         queryset = super().filter_queryset(queryset)
         asked = self.form.cleaned_data
         if asked.get("q") and not asked.get("ordering"):
-            queryset = queryset.order_by("-search_rank", "-created_at", "uuid")
+            queryset = queryset.order_by(
+                "-reference_rank",
+                F("search_rank").desc(nulls_last=True),
+                "-created_at",
+                "uuid",
+            )
         return queryset
 
 

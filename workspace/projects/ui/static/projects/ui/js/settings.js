@@ -10,23 +10,14 @@ function settingsHeaders() {
 }
 
 // A section's write, with `component.busy` up while it runs. A refusal throws
-// the server's `detail`, else the first error of one of `fields` (the ones the
-// section's forms send), else a generic message.
-async function settingsRequest(component, url, options, fields) {
+// what the server said, else a generic message.
+async function settingsRequest(component, url, options) {
   component.busy = true;
   component.error = '';
   try {
     const resp = await fetch(url, options);
     if (!resp.ok) {
-      const data = await resp.json().catch(function () {
-        return {};
-      });
-      const field = fields.find(function (name) {
-        return data[name] && data[name][0];
-      });
-      throw new Error(
-        data.detail || (field && data[field][0]) || gettext('Request failed.')
-      );
+      throw new Error(await window.apiErrorFrom(resp, gettext('Request failed.')));
     }
     return resp;
   } finally {
@@ -178,15 +169,7 @@ function projectSettingsGeneral(config) {
           body: JSON.stringify(body),
         });
         if (!resp.ok) {
-          const data = await resp.json().catch(function () {
-            return {};
-          });
-          throw new Error(
-            data.detail ||
-              (data.name && data.name[0]) ||
-              (data.key && data.key[0]) ||
-              gettext('Could not save.')
-          );
+          throw new Error(await window.apiErrorFrom(resp, gettext('Could not save.')));
         }
         this._savedForm = sent;
         this.saved = true;
@@ -251,12 +234,7 @@ function projectBoardModel(config) {
           body: JSON.stringify({ type: target }),
         });
         if (!resp.ok) {
-          const data = await resp.json().catch(function () {
-            return {};
-          });
-          throw new Error(
-            data.detail || (data.type && data.type[0]) || gettext('Could not convert.')
-          );
+          throw new Error(await window.apiErrorFrom(resp, gettext('Could not convert.')));
         }
         window.location.reload();
       } catch (e) {
@@ -338,12 +316,7 @@ function projectGroupAccess(config) {
           }),
         });
         if (!resp.ok) {
-          const data = await resp.json().catch(function () {
-            return {};
-          });
-          throw new Error(
-            data.detail || (data.groups && data.groups[0]) || gettext('Could not save.')
-          );
+          throw new Error(await window.apiErrorFrom(resp, gettext('Could not save.')));
         }
         this.items = next;
         this.saved = true;
@@ -373,9 +346,12 @@ function projectSettingsDanger(config) {
         });
         if (!resp.ok) {
           throw new Error(
-            action === 'unarchive'
-              ? gettext('Could not unarchive the project.')
-              : gettext('Could not archive the project.')
+            await window.apiErrorFrom(
+              resp,
+              action === 'unarchive'
+                ? gettext('Could not unarchive the project.')
+                : gettext('Could not archive the project.')
+            )
           );
         }
         window.location.reload();
@@ -408,7 +384,11 @@ function projectSettingsDanger(config) {
           method: 'DELETE',
           headers: settingsHeaders(),
         });
-        if (!resp.ok) throw new Error(gettext('Could not delete the project.'));
+        if (!resp.ok) {
+          throw new Error(
+            await window.apiErrorFrom(resp, gettext('Could not delete the project.'))
+          );
+        }
         window.location.href = '/projects';
       } catch (e) {
         this.error = e.message;
@@ -464,7 +444,7 @@ function projectColumns(config) {
     },
 
     request(url, options) {
-      return settingsRequest(this, url, options, ['name', 'move_to']);
+      return settingsRequest(this, url, options);
     },
 
     async addColumn() {
@@ -665,7 +645,7 @@ function projectLabels(config) {
     },
 
     request(url, options) {
-      return settingsRequest(this, url, options, ['name']);
+      return settingsRequest(this, url, options);
     },
 
     async addLabel() {
@@ -821,7 +801,7 @@ function projectEpics(config) {
     },
 
     request(url, options) {
-      return settingsRequest(this, url, options, ['name', 'target_date']);
+      return settingsRequest(this, url, options);
     },
 
     progressPercent(epic) {
@@ -1096,7 +1076,7 @@ function projectSprints(config) {
     },
 
     request(url, options) {
-      return settingsRequest(this, url, options, ['name', 'end_date']);
+      return settingsRequest(this, url, options);
     },
 
     // List filter mirroring the sprint switcher: a query searches the
@@ -1290,7 +1270,7 @@ function projectMembers(config) {
     },
 
     request(url, options) {
-      return settingsRequest(this, url, options, ['user']);
+      return settingsRequest(this, url, options);
     },
 
     // The name people know a member by; the username for one who gave none.

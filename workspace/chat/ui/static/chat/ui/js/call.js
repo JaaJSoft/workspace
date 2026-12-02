@@ -159,12 +159,19 @@ window.chatCallMixin = function chatCallMixin() {
       } catch (e) {
         this._teardownLocal();
         this.joiningCall = false;
+        window.AppAlert.error(gettext('Could not join the call.'));
         return;
       }
       if (resp.status === 409) {
         this._teardownLocal();
         this.joiningCall = false;
         window.AppAlert.warning(gettext('This call is full.'));
+        return;
+      }
+      if (!resp.ok) {
+        this._teardownLocal();
+        this.joiningCall = false;
+        window.AppAlert.error(await window.apiErrorFrom(resp, gettext('Could not join the call.')));
         return;
       }
       const data = await resp.json();

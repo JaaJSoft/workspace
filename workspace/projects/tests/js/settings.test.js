@@ -6,8 +6,9 @@ const {
 } = require('../../../common/tests/js/loader');
 const { sidebarPreferenceStub } = require('../../../core/tests/js/sidebar_preference_stub');
 
-// settings.js reads the shared <tag-chip> palette, which base.html loads
-// before it, and the row addresses of board.js, which the page loads first.
+// settings.js reads the shared <tag-chip> palette and the reader of refused
+// requests, which base.html loads before it, and the row addresses of board.js,
+// which the page loads first.
 function ctx() {
   return settingsWith({});
 }
@@ -65,6 +66,8 @@ test('projectMembers.changeRole refetches members when the server refuses', asyn
 function settingsWith(extraGlobals) {
   return loadScripts(
     [
+      'workspace/common/static/ui/js/uuid.js',
+      'workspace/common/static/ui/js/api_errors.js',
       'workspace/common/static/ui/js/tag_chip.js',
       'workspace/common/static/ui/js/latest_only.js',
       'workspace/common/static/ui/js/attachment_input.js',
@@ -796,6 +799,54 @@ test('projectSettingsGeneral.hasDraft survives a failed save', async () => {
   c.name = 'Renamed';
   await c.save();
   assert.equal(c.hasDraft(), true);
+  assert.equal(c.error, 'Could not save.');
+});
+
+test('projectSettingsGeneral.save shows whichever value the server refused', async () => {
+  const c = loadedGeneral(async () => ({
+    ok: false,
+    json: async () => ({ estimate_unit: ['"days" is not a valid choice.'] }),
+  }));
+  await c.save();
+  assert.equal(c.error, '"days" is not a valid choice.');
+});
+
+function danger(fetchImpl) {
+  return settingsWith({
+    fetch: fetchImpl,
+    location: { reload() {}, href: '' },
+    AppDialog: { confirm: async () => true },
+  }).projectSettingsDanger({ apiBase: '/api/v1/projects/p1', projectName: 'P' });
+}
+
+test('projectSettingsDanger shows why archiving was refused', async () => {
+  const c = danger(async () => ({
+    ok: false,
+    json: async () => ({ detail: 'You do not have permission to perform this action.' }),
+  }));
+  await c.archive('archive');
+  assert.equal(c.error, 'You do not have permission to perform this action.');
+  assert.equal(c.busy, false);
+});
+
+test('projectSettingsDanger keeps its own words when the refusal says nothing', async () => {
+  const c = danger(async () => ({ ok: false, json: async () => ({}) }));
+  await c.archive('unarchive');
+  assert.equal(c.error, 'Could not unarchive the project.');
+  await c.archive('archive');
+  assert.equal(c.error, 'Could not archive the project.');
+  await c.deleteProject();
+  assert.equal(c.error, 'Could not delete the project.');
+});
+
+test('projectSettingsDanger shows why deleting the project was refused', async () => {
+  const c = danger(async () => ({
+    ok: false,
+    json: async () => ({ detail: 'Only an admin can delete the project.' }),
+  }));
+  await c.deleteProject();
+  assert.equal(c.error, 'Only an admin can delete the project.');
+  assert.equal(c.busy, false);
 });
 
 test('column, label and epic editors report the text being typed', () => {
@@ -895,8 +946,8 @@ test('projectSprints.load asks the server again each time', async () => {
   assert.equal(c.items[0].state, 'active');
 });
 
-// Each section's request() surfaces the server's message: `detail`, then the
-// first error of the fields that section's forms send, then a generic text.
+// Each section's request() surfaces what the server said, whichever value it
+// refused, then a generic text.
 function refusing(body) {
   return settingsWith({
     fetch: async () => ({ ok: false, json: async () => body }),
@@ -913,27 +964,31 @@ async function refusalMessage(loaded, factory) {
   return c.message;
 }
 
-const SURFACED_FIELDS = {
-  projectColumns: ['name'],
-  projectLabels: ['name'],
-  projectEpics: ['name', 'target_date'],
-  projectSprints: ['name', 'end_date'],
-  projectMembers: [],
-};
+const SECTIONS = [
+  'projectColumns',
+  'projectLabels',
+  'projectEpics',
+  'projectSprints',
+  'projectMembers',
+];
 
-for (const [factory, fields] of Object.entries(SURFACED_FIELDS)) {
+for (const factory of SECTIONS) {
   test(`${factory}.request prefers detail over field errors`, async () => {
     const loaded = refusing({ detail: 'Nope.', name: ['Taken.'] });
     assert.equal(await refusalMessage(loaded, factory), 'Nope.');
   });
 
-  for (const field of ['name', 'target_date', 'end_date', 'color']) {
+  for (const field of ['name', 'target_date', 'end_date', 'color', 'user']) {
     test(`${factory}.request on a ${field} error`, async () => {
       const loaded = refusing({ [field]: [`Bad ${field}.`] });
-      const expected = fields.includes(field) ? `Bad ${field}.` : 'Request failed.';
-      assert.equal(await refusalMessage(loaded, factory), expected);
+      assert.equal(await refusalMessage(loaded, factory), `Bad ${field}.`);
     });
   }
+
+  test(`${factory}.request on a body that says nothing`, async () => {
+    const loaded = refusing({});
+    assert.equal(await refusalMessage(loaded, factory), 'Request failed.');
+  });
 
   test(`${factory}.request on an unreadable body`, async () => {
     const loaded = settingsWith({

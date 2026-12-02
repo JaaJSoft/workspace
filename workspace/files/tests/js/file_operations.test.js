@@ -7,6 +7,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadScripts } = require('../../../common/tests/js/loader');
+const { API_ERROR_SCRIPTS } = require('./api');
 
 const URL = '/api/v1/files/operations';
 
@@ -33,7 +34,7 @@ function makeClient(answer) {
   const notified = [];
   const timers = [];
   const ctx = loadScripts([
-    'workspace/files/ui/static/files/ui/js/file_actions.js',
+    ...API_ERROR_SCRIPTS,
     'workspace/files/ui/static/files/ui/js/file_operations.js',
   ], { document: { addEventListener: () => {} } });
   const store = ctx.createFileOperations({
@@ -98,6 +99,16 @@ test('a refused request rejects with the server reason', async () => {
   await assert.rejects(store.run('move', ['a'], { target: 'gone' }), (error) => {
     assert.equal(error.message, 'Folder not found.');
     assert.equal(error.status, 400);
+    return true;
+  });
+});
+
+test('a request refused without a reason leaves the wording to its caller', async () => {
+  const { store } = makeClient(() => [502, null]);
+
+  await assert.rejects(store.run('trash', ['a']), (error) => {
+    assert.equal(error.message, '');
+    assert.equal(error.status, 502);
     return true;
   });
 });

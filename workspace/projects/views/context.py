@@ -49,7 +49,7 @@ class ProjectContextMixin(RuleErrorsMixin):
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
         project = self.resolve_project(**kwargs)
-        role = get_project_role(request.user, project)
+        role = self.resolve_role(project)
         if role is None:
             raise Http404
         self.project = project
@@ -60,6 +60,11 @@ class ProjectContextMixin(RuleErrorsMixin):
             return Project.objects.get(uuid=project_uuid)
         except Project.DoesNotExist:
             raise Http404 from None
+
+    def resolve_role(self, project):
+        """The caller's role on the project ``resolve_project`` found; a view
+        that read it while finding the project answers from what it read."""
+        return get_project_role(self.request.user, project)
 
     def changed_task_uuid(self):
         """The task a write of this view changed, for the pages showing it."""

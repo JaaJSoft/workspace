@@ -25,11 +25,11 @@ function facesJson(id) {
   }
 }
 
-// Every message of an error body: a batch nests those about its `data`.
-function facesErrorMessages(data) {
-  if (typeof data === 'string') return [data];
-  if (data && typeof data === 'object') return Object.values(data).flatMap(facesErrorMessages);
-  return [];
+// Whether a batch was refused for naming a row gone since the page was drawn
+// (a photo analyzed again, trashed or hidden): the whole request is refused,
+// the rows named under `uuids`, and only reading the page again drops them.
+function facesStale(err) {
+  return err.status === 400 && !!err.data && Array.isArray(err.data.uuids);
 }
 
 // Rejects with an Error whose `data` is the parsed error body, when there is
@@ -44,17 +44,10 @@ async function facesFetch(url, { method = 'GET', body } = {}) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
-    let data = null;
-    let detail = '';
-    try {
-      data = await response.json();
-      detail = data.detail || facesErrorMessages(data).join(' ');
-    } catch (_) {
-      // Not JSON: the status says enough.
-    }
-    const error = new Error(
-      detail || interpolate(gettext('Request failed (%(status)s)'), { status: response.status }, true),
-    );
+    const data = await response.json().catch(() => null);
+    const error = new Error(window.apiErrorMessage(
+      data, interpolate(gettext('Request failed (%(status)s)'), { status: response.status }, true),
+    ));
     error.data = data;
     error.status = response.status;
     throw error;
@@ -1153,6 +1146,17 @@ window.faceSelectionMixin = function faceSelectionMixin() {
       this._faceAnchor = null;
     },
 
+    // The board as the server holds it now, for a selection naming faces
+    // that are gone.
+    _reloadFaceBoard() {
+      this.clearFaceSelection();
+      this._faceActionsCache = {};
+      return this.$ajax(window.location.pathname + window.location.search, {
+        targets: ['photos-nav', 'photos-content'],
+        focus: false,
+      });
+    },
+
     // A face of a video opens it at the moment the face was seen.
     openFacePhoto(face) {
       openInViewer(face.file, face.file_name, face.file_type, face.timestamp);
@@ -1205,7 +1209,12 @@ window.faceSelectionMixin = function faceSelectionMixin() {
           body: { ...batch, uuids },
         });
       } catch (err) {
-        window.AppAlert.error(err.message || gettext('Could not correct the faces'));
+        if (facesStale(err)) {
+          window.AppAlert.error(gettext('Some of these faces changed in the meantime: the page now shows them as they are'));
+          this._reloadFaceBoard();
+        } else {
+          window.AppAlert.error(err.message || gettext('Could not correct the faces'));
+        }
         return null;
       } finally {
         this.faceBusy = false;
@@ -1419,7 +1428,12 @@ window.silhouetteBoard = function silhouetteBoard(dataId, person) {
           body: { ...batch, uuids },
         });
       } catch (err) {
-        window.AppAlert.error(err.message || gettext('Could not save'));
+        if (facesStale(err)) {
+          window.AppAlert.error(gettext('Some of these people changed in the meantime: the page now shows them as they are'));
+          this._reloadFaceBoard();
+        } else {
+          window.AppAlert.error(err.message || gettext('Could not save'));
+        }
         return null;
       } finally {
         this.faceBusy = false;
@@ -2084,9 +2098,16 @@ window.facesReview = function facesReview() {
           await this._send(card, reviewSteps(card, kept, left, answer), sent);
         }
       } catch (err) {
-        window.AppAlert.error(err.message || gettext('Could not save'));
-        // What went through changed the card: start again from the server.
-        if (sent.steps) this._reloadQueue();
+        if (facesStale(err)) {
+          // The card names a face gone since: every answer on it would be
+          // refused until the list is read again.
+          window.AppAlert.error(gettext('This changed in the meantime: the list now shows what is left'));
+          this._reloadQueue();
+        } else {
+          window.AppAlert.error(err.message || gettext('Could not save'));
+          // What went through changed the card: start again from the server.
+          if (sent.steps) this._reloadQueue();
+        }
         return false;
       } finally {
         this.saving = null;

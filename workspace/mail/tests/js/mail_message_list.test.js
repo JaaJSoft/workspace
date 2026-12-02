@@ -23,6 +23,7 @@ function makeApp() {
   const ctx = loadScripts(
     [
       'workspace/common/static/ui/js/uuid.js',
+      'workspace/common/static/ui/js/api_errors.js',
       'workspace/common/static/ui/js/latest_only.js',
       'workspace/common/static/ui/js/attachment_input.js',
       'workspace/mail/ui/static/mail/ui/js/mail_accounts.js',
@@ -148,6 +149,20 @@ test('scrolling asks for the rows after the ones held', async () => {
   await app.loadMoreMessages();
 
   assert.deepEqual(app.requests.map((url) => queryOf(url).offset), ['0', '50']);
+});
+
+test('only the first page asks for the total', async () => {
+  // Counting runs a COUNT over the whole listing: once per listing is enough.
+  const rows = (n) => Array.from({ length: n }, (_, i) => ({ uuid: `mail-${i}` }));
+  const app = listingApp(() => page(rows(50), { 'X-Total-Count': '120', 'X-Has-More': 'true' }));
+  app.unifiedInbox = true;
+
+  await app.loadMessages();
+  await app.loadMoreMessages();
+  await app.loadMoreMessages();
+
+  assert.deepEqual(app.requests.map((url) => queryOf(url).count), ['true', undefined, undefined]);
+  assert.equal(app.totalMessages, 120);
 });
 
 test('the total and whether a page follows are read from the headers', async () => {

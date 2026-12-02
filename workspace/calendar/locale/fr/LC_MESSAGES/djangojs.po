@@ -52,6 +52,10 @@ msgid "Turn off"
 msgstr "Désactiver"
 
 #: ui/static/calendar/ui/js/calendar_calendars.js
+msgid "Could not turn off the link"
+msgstr "Impossible de désactiver le lien"
+
+#: ui/static/calendar/ui/js/calendar_calendars.js
 msgid "Link copied!"
 msgstr "Lien copié !"
 
@@ -64,8 +68,16 @@ msgid "Delete \"%(name)s\" and all its events?"
 msgstr "Supprimer « %(name)s » et tous ses événements ?"
 
 #: ui/static/calendar/ui/js/calendar_calendars.js
+msgid "Could not delete the calendar."
+msgstr "Impossible de supprimer le calendrier."
+
+#: ui/static/calendar/ui/js/calendar_calendars.js
 msgid "External calendar"
 msgstr "Calendrier externe"
+
+#: ui/static/calendar/ui/js/calendar_calendars.js
+msgid "Could not add the calendar."
+msgstr "Impossible d’ajouter le calendrier."
 
 #: ui/static/calendar/ui/js/calendar_calendars.js
 msgid "Remove external calendar"
@@ -79,6 +91,14 @@ msgstr "Retirer « %(name)s » et tous ses événements synchronisés ?"
 msgctxt "external calendar"
 msgid "Remove"
 msgstr "Retirer"
+
+#: ui/static/calendar/ui/js/calendar_calendars.js
+msgid "Could not remove the calendar."
+msgstr "Impossible de retirer le calendrier."
+
+#: ui/static/calendar/ui/js/calendar_calendars.js
+msgid "Could not sync the calendar."
+msgstr "Impossible de synchroniser le calendrier."
 
 #. Translators: label of the all-day row in the narrow time column of the week and day views; keep it short.
 #: ui/static/calendar/ui/js/calendar_events.js
@@ -138,6 +158,10 @@ msgstr "Refusé"
 #: ui/static/calendar/ui/js/calendar_events.js
 msgid "End date cannot be before start date."
 msgstr "La date de fin ne peut pas être antérieure à la date de début."
+
+#: ui/static/calendar/ui/js/calendar_events.js
+msgid "Could not delete the event."
+msgstr "Impossible de supprimer l’événement."
 
 #: ui/static/calendar/ui/js/calendar_events.js
 msgid "Delete event"
@@ -204,8 +228,16 @@ msgid "Votes saved!"
 msgstr "Votes enregistrés !"
 
 #: ui/static/calendar/ui/js/calendar_polls.js
+msgid "Could not save your votes."
+msgstr "Impossible d’enregistrer vos votes."
+
+#: ui/static/calendar/ui/js/calendar_polls.js
 msgid "Poll finalized! Event created."
 msgstr "Sondage finalisé ! Événement créé."
+
+#: ui/static/calendar/ui/js/calendar_polls.js
+msgid "Could not finalize the poll."
+msgstr "Impossible de finaliser le sondage."
 
 #: ui/static/calendar/ui/js/calendar_polls.js
 msgid "Delete poll"
@@ -216,12 +248,24 @@ msgid "Delete this poll and all its votes?"
 msgstr "Supprimer ce sondage et tous ses votes ?"
 
 #: ui/static/calendar/ui/js/calendar_polls.js
+msgid "Could not delete the poll."
+msgstr "Impossible de supprimer le sondage."
+
+#: ui/static/calendar/ui/js/calendar_polls.js
 msgid "Share link copied!"
 msgstr "Lien de partage copié !"
 
 #: ui/static/calendar/ui/js/calendar_polls.js
+msgid "Could not invite %(name)s."
+msgstr "Impossible d’inviter %(name)s."
+
+#: ui/static/calendar/ui/js/calendar_polls.js
 msgid "%(name)s invited!"
 msgstr "Invitation envoyée à %(name)s !"
+
+#: ui/static/calendar/ui/js/calendar_polls.js
+msgid "Could not remove the invitation."
+msgstr "Impossible de retirer l’invitation."
 
 #: ui/static/calendar/ui/js/calendar_polls.js
 msgid "Invitation removed"

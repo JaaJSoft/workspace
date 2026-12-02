@@ -6,7 +6,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 
 const ACCOUNT = 'acc-1';
 
@@ -42,14 +42,19 @@ const noContent = () => ({
 // the responses (200 with an empty object by default).
 function makeApp({ dialog = {}, answer = () => json({}) } = {}) {
   const calls = {
-    requests: [], dialogs: [], folderLoads: [], labelLoads: [], reloads: 0, closed: [], replaced: [],
+    requests: [], dialogs: [], folderLoads: [], labelLoads: [], reloads: 0, closed: [], replaced: [], warnings: [],
   };
   const ask = (kind) => async (options) => {
     calls.dialogs.push({ kind, options });
     return dialog[kind];
   };
-  const ctx = loadScript('workspace/mail/ui/static/mail/ui/js/mail_folders.js', {
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/mail/ui/static/mail/ui/js/mail_folders.js',
+  ], {
     AppDialog: { prompt: ask('prompt'), select: ask('select'), confirm: ask('confirm'), error: ask('error') },
+    AppAlert: { warning: (message) => calls.warnings.push(message) },
     document: {
       getElementById: (id) => ({ showModal() {}, close() { calls.closed.push(id); } }),
     },
@@ -162,6 +167,31 @@ test('a folder cannot be moved into itself or into what it holds', async () => {
 
   const offered = Array.from(calls.dialogs[0].options.options, (o) => o.value);
   assert.deepEqual(offered, ['', 'inbox-uuid', 'old-uuid']);
+});
+
+test('a move refused for its parent shows the sentence of that field', async () => {
+  // The parent picked was deleted by a sync since the sidebar was read.
+  const refusal = 'This item does not exist or is out of your reach.';
+  const { app, calls } = makeApp({
+    dialog: { select: 'work-uuid' },
+    answer: () => json({ parent: [refusal] }, 400),
+  });
+
+  await app._moveFolder(ARCHIVE_2024);
+
+  assert.deepEqual(errors(calls), [refusal]);
+  assert.deepEqual(calls.folderLoads, []);
+});
+
+test('a move refused with nothing to read falls back to the generic sentence', async () => {
+  const { app, calls } = makeApp({
+    dialog: { select: 'work-uuid' },
+    answer: () => ({ ok: false, status: 502, json: async () => { throw new SyntaxError('Unexpected token <'); } }),
+  });
+
+  await app._moveFolder(ARCHIVE_2024);
+
+  assert.deepEqual(errors(calls), ['Failed to move folder']);
 });
 
 // ----- Merge and unmerge -----
@@ -286,6 +316,35 @@ test('marking a folder read is answered without a body', async () => {
   assert.equal(app.messages[0].is_read, true);
   assert.equal(app.messageDetail.is_read, true);
   assert.deepEqual(calls.labelLoads, [ACCOUNT], 'the labels of its account are counted again');
+  assert.deepEqual(calls.warnings, []);
+});
+
+test('a folder its server refused to mark read is read here, with a warning', async () => {
+  const detail = 'The mail server refused this change. It will be undone at the next sync.';
+  const { app, calls } = makeApp({ answer: () => json({ detail }, 502) });
+  const target = { ...INBOX, unread_count: 4 };
+  app.messages = [{ uuid: 'm1', is_read: false }];
+  app.messageDetail = { uuid: 'm1', is_read: false };
+
+  await app._markFolderAllRead(target);
+
+  assert.deepEqual(calls.warnings, [detail]);
+  assert.equal(target.unread_count, 0);
+  assert.equal(app.messages[0].is_read, true);
+  assert.equal(app.messageDetail.is_read, true);
+  assert.deepEqual(calls.labelLoads, [ACCOUNT]);
+});
+
+test('a folder that could not be marked read at all stays unread', async () => {
+  const { app, calls } = makeApp({ answer: () => json({ detail: 'Not found.' }, 404) });
+  const target = { ...INBOX, unread_count: 4 };
+  app.messages = [{ uuid: 'm1', is_read: false }];
+
+  await app._markFolderAllRead(target);
+
+  assert.equal(target.unread_count, 4);
+  assert.equal(app.messages[0].is_read, false);
+  assert.deepEqual(calls.warnings, []);
 });
 
 test('turning auto-labeling off and on writes is_ai_classified', async () => {

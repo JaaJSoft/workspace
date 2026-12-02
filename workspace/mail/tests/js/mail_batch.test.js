@@ -19,10 +19,11 @@ const LABEL = 'label-uuid';
 
 // `answer(request)` builds each response; the default is every message changed.
 function makeApp({ answer } = {}) {
-  const calls = { requests: [], reloads: 0, folderLoads: [], errors: [], warnings: [] };
+  const calls = { requests: [], reloads: 0, folderLoads: [], labelLoads: [], errors: [], warnings: [] };
   const ctx = loadScripts(
     [
       'workspace/common/static/ui/js/uuid.js',
+      'workspace/common/static/ui/js/api_errors.js',
       'workspace/common/static/ui/js/latest_only.js',
       'workspace/common/static/ui/js/attachment_input.js',
       'workspace/mail/ui/static/mail/ui/js/mail_accounts.js',
@@ -57,6 +58,7 @@ function makeApp({ answer } = {}) {
     messages: [message('m1'), message('m2'), message('m3', { account: { uuid: OTHER_ACCOUNT } })],
     async loadMessages() { calls.reloads += 1; },
     async loadFolders(uuid) { calls.folderLoads.push(uuid); },
+    async fetchLabels(uuid) { calls.labelLoads.push(uuid); },
     async _fetch(url, opts = {}) {
       // As the real helper sends it: the body is serialized on the way out.
       const request = { url, method: opts.method || 'GET', body: JSON.parse(JSON.stringify(opts.body ?? null)) };
@@ -83,6 +85,17 @@ function message(uuid, extra = {}) {
 // The batch answers the messages it changed, as a bare array.
 const changed = (uuids) => ({ ok: true, status: 200, json: async () => uuids.map((uuid) => ({ uuid })) });
 const refused = (status = 400) => ({ ok: false, status, json: async () => ({ detail: 'Refused.' }) });
+// The batch refuses the lot when one uuid names no message: one deleted by a
+// sync since the list was read. The page counts the rows it names.
+const GONE_UUID = '0190a7c2-5b1e-7c3d-9e4f-0a1b2c3d4e5f';
+const unknownUuid = () => ({
+  ok: false,
+  status: 400,
+  json: async () => ({ uuids: [`Invalid pk "${GONE_UUID}" - object does not exist.`] }),
+});
+const GONE = '1 item no longer exists or is out of your reach.';
+// A refusal with nothing to read: a proxy's error page.
+const unreadable = () => ({ ok: false, status: 502, json: async () => { throw new SyntaxError('Unexpected token <'); } });
 
 const actions = [
   ['mark_read', { action: 'edit', data: { is_read: true } }],
@@ -139,26 +152,44 @@ test('a batch with nothing selected sends nothing', async () => {
 });
 
 for (const action of ['delete', 'mark_read', 'star', 'move']) {
-  test(`a refused ${action} says so and reloads the list instead of trusting what was shown`, async () => {
+  test(`a refused ${action} says why and reloads the list instead of trusting what was shown`, async () => {
     // A message of the selection was retired by a sync: nothing was applied.
-    const { app, calls } = makeApp({ answer: () => refused() });
+    const { app, calls } = makeApp({ answer: unknownUuid });
     app.selectedMessages = ['m1'];
 
     await app.batchAction(action, TARGET);
 
-    assert.deepEqual(calls.errors, ['The action could not be applied.']);
+    assert.deepEqual(calls.errors, [GONE]);
     assert.equal(calls.reloads, 1);
     assert.equal(app.batchInProgress, false);
   });
 }
 
-test('a refused move from the dialog says so and reloads the list', async () => {
-  const { app, calls } = makeApp({ answer: () => refused() });
+test('a batch refused without a reason says the action was not applied', async () => {
+  const { app, calls } = makeApp({ answer: unreadable });
+  app.selectedMessages = ['m1'];
+
+  await app.batchAction('mark_read');
+
+  assert.deepEqual(calls.errors, ['The action could not be applied.']);
+  assert.equal(calls.reloads, 1);
+});
+
+test('a refused move from the dialog says why and reloads the list', async () => {
+  const { app, calls } = makeApp({ answer: unknownUuid });
+
+  await app.moveMessages(['m1'], { uuid: TARGET });
+
+  assert.deepEqual(calls.errors, [GONE]);
+  assert.equal(calls.reloads, 1);
+});
+
+test('a move from the dialog refused without a reason says the action was not applied', async () => {
+  const { app, calls } = makeApp({ answer: unreadable });
 
   await app.moveMessages(['m1'], { uuid: TARGET });
 
   assert.deepEqual(calls.errors, ['The action could not be applied.']);
-  assert.equal(calls.reloads, 1);
 });
 
 test('a move that left a message where it was says so and puts the list back', async () => {
@@ -259,14 +290,22 @@ test('an answer shorter than what was asked says so and puts the list back', asy
   assert.equal(calls.reloads, 1);
 });
 
-test('a refused filing says so once and puts the list back', async () => {
-  const { app, calls } = makeApp({ answer: () => refused() });
+test('a refused filing says why once and puts the list back', async () => {
+  const { app, calls } = makeApp({ answer: unknownUuid });
+
+  await app.fileMessages('archive', ['m1']);
+
+  assert.deepEqual(calls.errors, [GONE]);
+  assert.equal(calls.reloads, 1);
+  assert.equal(app.actionInProgress, false);
+});
+
+test('a filing refused without a reason says the messages were not moved', async () => {
+  const { app, calls } = makeApp({ answer: unreadable });
 
   await app.fileMessages('archive', ['m1']);
 
   assert.deepEqual(calls.errors, ['Some messages could not be moved.']);
-  assert.equal(calls.reloads, 1);
-  assert.equal(app.actionInProgress, false);
 });
 
 test('filing reloads the folders of every account it touched', async () => {
@@ -290,7 +329,9 @@ test('filing the open message reloads the folders of its account', async () => {
 
 // ----- Labels -----
 
-const label = () => ({ uuid: LABEL, name: 'Work', color: 'info', icon: 'tag', unread_count: 0 });
+const label = () => ({
+  uuid: LABEL, account: { uuid: ACCOUNT }, name: 'Work', color: 'info', icon: 'tag', unread_count: 0,
+});
 const labelUuids = (msg) => Array.from(msg.labels, (l) => l.uuid);
 
 test('a label picked from the menu is added to every targeted message in one batch', async () => {
@@ -344,6 +385,76 @@ test('messages dropped on a label get it in one batch', async () => {
   ]);
   assert.deepEqual(labelUuids(app.messages[0]), [LABEL]);
   assert.deepEqual(labelUuids(app.messages[2]), [LABEL]);
+});
+
+// The label is of the first account: the batch skips the message of the other
+// one and leaves it out of its answer.
+test('a label picked for messages of two accounts stays only on those the server labelled', async () => {
+  const { app, calls } = makeApp({ answer: () => changed(['m1']) });
+  app.selectedMessages = ['m1', 'm3'];
+  app.msgCtx.msg = app.messages[0];
+  const picked = label();
+
+  await app.toggleMsgLabel(picked);
+
+  assert.deepEqual(labelUuids(app.messages[0]), [LABEL]);
+  assert.deepEqual(labelUuids(app.messages[2]), []);
+  assert.equal(picked.unread_count, 1);
+  assert.deepEqual(calls.labelLoads, [ACCOUNT], 'the server counts the label again');
+  assert.deepEqual(calls.errors, []);
+});
+
+test('a label change refused as a whole is taken back with the reason', async () => {
+  const { app, calls } = makeApp({ answer: unknownUuid });
+  app.selectedMessages = ['m1', 'm2'];
+  app.msgCtx.msg = app.messages[0];
+  const picked = label();
+
+  await app.toggleMsgLabel(picked);
+
+  assert.deepEqual(labelUuids(app.messages[0]), []);
+  assert.deepEqual(labelUuids(app.messages[1]), []);
+  assert.equal(picked.unread_count, 0);
+  assert.deepEqual(calls.errors, [GONE]);
+  assert.deepEqual(calls.labelLoads, [ACCOUNT]);
+});
+
+test('messages dropped on a label keep it only where the server put it', async () => {
+  const { app, calls } = makeApp({ answer: () => changed(['m1']) });
+  const event = { dataTransfer: { getData: () => JSON.stringify(['m1', 'm3']) } };
+  const target = label();
+
+  await app.onLabelDrop(event, target);
+
+  assert.deepEqual(labelUuids(app.messages[0]), [LABEL]);
+  assert.deepEqual(labelUuids(app.messages[2]), []);
+  assert.equal(target.unread_count, 1);
+  assert.deepEqual(calls.labelLoads, [ACCOUNT]);
+});
+
+test('a drop on a label refused as a whole is taken back with the reason', async () => {
+  const { app, calls } = makeApp({ answer: unknownUuid });
+  const event = { dataTransfer: { getData: () => JSON.stringify(['m1', 'm2']) } };
+  const target = label();
+
+  await app.onLabelDrop(event, target);
+
+  assert.deepEqual(labelUuids(app.messages[0]), []);
+  assert.deepEqual(labelUuids(app.messages[1]), []);
+  assert.equal(target.unread_count, 0);
+  assert.deepEqual(calls.errors, [GONE]);
+});
+
+test('a drop on a label that never reaches the server is taken back', async () => {
+  const { app, calls } = makeApp({ answer: () => { throw new TypeError('Failed to fetch'); } });
+  const event = { dataTransfer: { getData: () => JSON.stringify(['m1']) } };
+  const target = label();
+
+  await app.onLabelDrop(event, target);
+
+  assert.deepEqual(labelUuids(app.messages[0]), []);
+  assert.equal(target.unread_count, 0);
+  assert.equal(calls.errors.length, 1);
 });
 
 test('the labels offered on a message are those of its own account', () => {

@@ -563,7 +563,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
         this._removeOptimisticMessage(tempId);
         this.botTyping = false;
         this.clearBotStep?.();
-        window.AppAlert.error(gettext('Failed to send the voice message.'));
+        window.AppAlert.error(await window.apiErrorFrom(resp, gettext('Failed to send the voice message.')));
         return false;
       } catch (e) {
         this._removeOptimisticMessage(tempId);

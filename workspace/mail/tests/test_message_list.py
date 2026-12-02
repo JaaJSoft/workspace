@@ -214,6 +214,55 @@ class FolderFilterTests(MessageListTestCase):
         self.assertEqual(self.subjects(folder_type="sent"), ["work sent"])
 
 
+class FolderFilterCostTests(MessageListTestCase):
+    """A folder narrows the list on the message's own column.
+
+    The `(folder, deleted_at, -date)` index serves the page only when the
+    folders are a list of ids. A condition on the joined folder table, such
+    as `folder__alias_of__in` OR-ed with it, cannot use it: the database
+    then reads every live message of the caller's accounts and sorts them
+    all to keep a page of a three-message folder.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.projects = _folder(self.account, "Projects")
+        self.alias = _folder(self.account, "Projets", alias_of=self.projects)
+        self.message("in projects", self.projects)
+        self.message("in the alias", self.alias)
+
+    def where_of_the_page(self, **query):
+        with CaptureQueriesContext(connection) as captured:
+            resp = self.client.get(URL, query)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        [page] = [
+            q["sql"]
+            for q in captured
+            if 'FROM "mail_mailmessage"' in q["sql"] and "LIMIT" in q["sql"]
+        ]
+        return page.partition(" WHERE ")[2]
+
+    def test_the_folder_table_narrows_a_filter_on_its_own_columns(self):
+        # Without this, a capture that no longer finds the join would pass
+        # every test below.
+        self.assertIn('"mail_mailfolder"', self.where_of_the_page(folder_type="inbox"))
+
+    def test_a_folder_named_by_uuid(self):
+        for named in (self.projects, self.alias):
+            with self.subTest(folder=named.name):
+                self.assertNotIn(
+                    '"mail_mailfolder"',
+                    self.where_of_the_page(folder=str(named.uuid)),
+                )
+
+    def test_a_folder_named_by_name(self):
+        for named in ("Projects", "Projets"):
+            with self.subTest(folder_name=named):
+                self.assertNotIn(
+                    '"mail_mailfolder"', self.where_of_the_page(folder_name=named)
+                )
+
+
 class FlagAndDateFilterTests(MessageListTestCase):
     def test_read(self):
         self.message("read", is_read=True)

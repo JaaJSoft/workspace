@@ -1,6 +1,7 @@
 'use strict';
 
-// Answers of the files API, as fetch hands them to the scripts under test.
+// Answers of the files API, as fetch hands them to the scripts under test,
+// and what base.html loads to read a refused one.
 
 // One page of a list: a bare array, and the header saying whether another
 // page follows it.
@@ -23,4 +24,10 @@ function reply(status, body) {
   };
 }
 
-module.exports = { listPage, reply };
+// uuid.js first: the reader counts the rows a batch names as gone by their uuid.
+const API_ERROR_SCRIPTS = [
+  'workspace/common/static/ui/js/uuid.js',
+  'workspace/common/static/ui/js/api_errors.js',
+];
+
+module.exports = { API_ERROR_SCRIPTS, listPage, reply };

@@ -18,6 +18,12 @@ function page(rows, hasMore = false) {
   };
 }
 
+const USERS = [
+  { id: 7, username: 'me', first_name: 'Me', last_name: '' },
+  { id: 1, username: 'alice', first_name: 'Alice', last_name: 'Wonder' },
+  { id: 2, username: 'bob', first_name: 'Bob', last_name: 'Builder' },
+];
+
 function make({ canComment = true, fetchImpl, mentions = MENTIONS_URL } = {}) {
   const calls = [];
   const defaultFetch = async (url, opts = {}) => {
@@ -34,7 +40,14 @@ function make({ canComment = true, fetchImpl, mentions = MENTIONS_URL } = {}) {
     canComment,
   );
   comp.$refs = {};
-  return { comp, calls };
+  const watchers = {};
+  comp.$watch = (name, callback) => { watchers[name] = callback; };
+  // What Alpine does when the composer's @focus sets the flag.
+  const focusComposer = () => {
+    comp.composerFocused = true;
+    if (watchers.composerFocused) watchers.composerFocused(true);
+  };
+  return { comp, calls, focusComposer };
 }
 
 test('a comment is addressed under the item URL, the thread under the list', () => {
@@ -43,19 +56,57 @@ test('a comment is addressed under the item URL, the thread under the list', () 
   assert.equal(comp._url('c1'), `${ITEM_URL}/c1`);
 });
 
-test('init asks who can be mentioned once, then loads the thread', async () => {
+test('init reads the thread and nobody to mention', async () => {
+  // A page re-renders its thread after each of its saves (the task panel):
+  // the users to mention cost a request only once someone writes.
   const { comp, calls } = make();
   await comp.init();
-  await comp.loadComments();
-  assert.deepEqual(
-    calls.map((c) => c.url),
-    [MENTIONS_URL, FIRST_PAGE, FIRST_PAGE],
-  );
+  assert.deepEqual(calls.map((c) => c.url), [FIRST_PAGE]);
+});
+
+test('the users to mention are asked once, when the composer is focused', async () => {
+  const { comp, calls, focusComposer } = make();
+  await comp.init();
+  focusComposer();
+  comp.composerFocused = false;
+  focusComposer();
+  await comp.loadMentionUsers();
+  assert.deepEqual(calls.map((c) => c.url), [FIRST_PAGE, MENTIONS_URL]);
+});
+
+test('an @ typed asks for the users to mention', async () => {
+  const { comp, calls } = make();
+  comp.handleMentionInput({ value: 'fix @b', selectionStart: 6 }, 'edit');
+  comp.handleMentionInput({ value: 'fix @bo', selectionStart: 7 }, 'edit');
+  assert.deepEqual(calls.map((c) => c.url), [MENTIONS_URL]);
+});
+
+test('an @ typed before the users arrive offers them once they land', async () => {
+  let answer;
+  const { comp } = make({
+    fetchImpl: () => new Promise((resolve) => { answer = resolve; }),
+  });
+  const loading = comp.loadMentionUsers();
+  comp.handleMentionInput({ value: 'hi @al', selectionStart: 6 }, 'new');
+  assert.equal(comp.mentionResults.length, 0);
+  answer(page(USERS));
+  await loading;
+  assert.deepEqual(Array.from(comp.mentionResults, (u) => u.username), ['alice']);
+});
+
+test('users to mention that could not be read are asked again', async () => {
+  const answers = [{ ok: false }, page(USERS)];
+  const { comp } = make({ fetchImpl: async () => answers.shift() });
+  await comp.loadMentionUsers();
+  assert.equal(comp.mentionUsers.length, 0);
+  await comp.loadMentionUsers();
+  assert.equal(comp.mentionUsers.length, 3);
 });
 
 test('a thread with nobody to mention asks for no list of them', async () => {
   const { comp, calls } = make({ mentions: '' });
   await comp.init();
+  await comp.loadMentionUsers();
   assert.deepEqual(calls.map((c) => c.url), [FIRST_PAGE]);
 });
 
@@ -161,12 +212,6 @@ test('autoGrow sizes the element to its content plus borders', () => {
 });
 
 // ── Mentions ─────────────────────────────────────────────────
-
-const USERS = [
-  { id: 7, username: 'me', first_name: 'Me', last_name: '' },
-  { id: 1, username: 'alice', first_name: 'Alice', last_name: 'Wonder' },
-  { id: 2, username: 'bob', first_name: 'Bob', last_name: 'Builder' },
-];
 
 function makeWithUsers() {
   const made = make({

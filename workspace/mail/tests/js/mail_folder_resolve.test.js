@@ -14,6 +14,8 @@ const { sidebarPreferenceStub } = require('../../../core/tests/js/sidebar_prefer
 function makeApp() {
   const ctx = loadScripts(
     [
+      'workspace/common/static/ui/js/uuid.js',
+      'workspace/common/static/ui/js/api_errors.js',
       'workspace/common/static/ui/js/latest_only.js',
       'workspace/common/static/ui/js/attachment_input.js',
       'workspace/mail/ui/static/mail/ui/js/mail_accounts.js',
@@ -92,6 +94,8 @@ test('_resolveFolderUuid is scoped to the given account', () => {
 function makeDialogApp(responses) {
   const ctx = loadScripts(
     [
+      'workspace/common/static/ui/js/uuid.js',
+      'workspace/common/static/ui/js/api_errors.js',
       'workspace/common/static/ui/js/latest_only.js',
       'workspace/common/static/ui/js/attachment_input.js',
       'workspace/mail/ui/static/mail/ui/js/mail_accounts.js',

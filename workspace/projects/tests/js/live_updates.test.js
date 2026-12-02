@@ -16,6 +16,8 @@ const OTHER_PROJECT = '22222222-2222-4222-8222-222222222222';
 // Resolved at call time so the mocked timers of each test apply.
 const ctx = loadScripts(
   [
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
     'workspace/common/static/ui/js/tag_chip.js',
     'workspace/common/static/ui/js/latest_only.js',
     'workspace/common/static/ui/js/attachment_input.js',

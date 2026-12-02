@@ -28,10 +28,10 @@ const POLL_DELAYS = [1000, 2000, 3000, 5000];
 // What an SSE event carries; the errors only come with the report itself.
 const PROGRESS_FIELDS = ['status', 'total', 'processed', 'bytes_total', 'bytes_done', 'counts'];
 
-// Needs file_actions.js, for the wording of a refusal.
+// Its message is empty when the refusal gave no reason: the caller words it.
 class FileOperationRefused extends Error {
   constructor(status, body) {
-    super(window.fileActions.firstErrorMessage(body));
+    super(window.apiErrorMessage(body, ''));
     this.status = status;
     this.body = body;
   }

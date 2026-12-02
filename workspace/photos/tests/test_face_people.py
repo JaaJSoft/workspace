@@ -94,7 +94,7 @@ class NamingTests(FaceApiTestCase):
         self.assertEqual(hidden.status_code, 400)
         self.assertEqual(
             hidden.json(),
-            {"person": [f'Invalid pk "{theirs.pk}" - object does not exist.']},
+            {"person": ["This item does not exist or is out of your reach."]},
         )
         self.assertEqual(
             hidden.content.decode().replace(str(theirs.pk), "X"),

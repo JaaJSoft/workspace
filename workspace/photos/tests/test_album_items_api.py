@@ -348,7 +348,7 @@ class AlbumItemBatchTests(AlbumItemsTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(
             response.json(),
-            {"uuids": [f'Invalid pk "{bobs.pk}" - object does not exist.']},
+            {"uuids": [f"Item {bobs.pk} does not exist or is out of your reach."]},
         )
         self.assertEqual(self._order(self.album), [self.a.pk])
 
@@ -387,7 +387,7 @@ class AlbumItemBatchTests(AlbumItemsTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(
             response.json(),
-            {"uuids": [f'Invalid pk "{self.c.pk}" - object does not exist.']},
+            {"uuids": [f"Item {self.c.pk} does not exist or is out of your reach."]},
         )
         self.assertEqual(self._order(self.album), [self.a.pk])
 
@@ -477,7 +477,7 @@ class AlbumItemMoveTests(AlbumItemsTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(
             response.json(),
-            {"uuids": [f'Invalid pk "{nothing.pk}" - object does not exist.']},
+            {"uuids": [f"Item {nothing.pk} does not exist or is out of your reach."]},
         )
         self.assertEqual(self._order(self.album), [self.a.pk, self.b.pk, self.c.pk])
 
@@ -490,7 +490,7 @@ class AlbumItemMoveTests(AlbumItemsTestCase):
             self.assertEqual(response.status_code, 400)
             self.assertEqual(
                 response.json(),
-                {key: [f'Invalid pk "{nothing.pk}" - object does not exist.']},
+                {key: ["This item does not exist or is out of your reach."]},
             )
         self.assertEqual(self._order(self.album), [self.a.pk, self.b.pk, self.c.pk])
 

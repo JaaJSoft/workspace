@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadScripts } = require('../../../common/tests/js/loader');
+const { API_ERROR_SCRIPTS } = require('./api');
 
 // Spy on the global alert entry point, normalizing every AppAlert method to
 // a (type, message) pair so assertions don't depend on which one the
@@ -21,6 +22,7 @@ function alertSpy(calls) {
 function makeBrowser({ clipboard = {} } = {}) {
   const calls = [];
   const ctx = loadScripts([
+    ...API_ERROR_SCRIPTS,
     'workspace/files/ui/static/files/ui/js/file_actions.js',
     'workspace/files/ui/static/files/ui/js/browser.js',
   ], {

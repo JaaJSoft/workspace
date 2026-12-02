@@ -1,6 +1,8 @@
+import uuid
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework import status
@@ -13,6 +15,7 @@ from workspace.chat.models import (
     MessageAttachment,
 )
 from workspace.files.models import File
+from workspace.users.services.settings import set_setting
 
 User = get_user_model()
 
@@ -119,6 +122,62 @@ class AttachmentSaveToFilesTests(APITestCase):
         ):
             resp = self.client.post(self.url, data={}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class SaveToFilesMissingAttachmentTests(APITestCase):
+    """What the toast shows when the attachment is gone: its own words, not
+    the bare "Not found." of any route."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="u", password="p")
+        self.outsider = User.objects.create_user(username="o", password="p")
+        conv = Conversation.objects.create(
+            kind=Conversation.Kind.GROUP, title="G", created_by=self.user
+        )
+        ConversationMember.objects.create(conversation=conv, user=self.user)
+        message = Message.objects.create(conversation=conv, author=self.user, body="hi")
+        self.attachment = MessageAttachment.objects.create(
+            message=message,
+            file=SimpleUploadedFile("doc.pdf", b"pdf", content_type="application/pdf"),
+            original_name="doc.pdf",
+            mime_type="application/pdf",
+            size=3,
+        )
+
+    def tearDown(self):
+        cache.clear()
+
+    def _save(self, attachment_uuid):
+        url = f"/api/v1/chat/attachments/{attachment_uuid}/save-to-files"
+        return self.client.post(url, data={}, format="json")
+
+    def _save_without_blob(self):
+        with patch.object(
+            default_storage, "open", side_effect=FileNotFoundError("gone")
+        ):
+            return self._save(self.attachment.uuid)
+
+    def test_a_missing_blob_says_the_attachment_is_not_found(self):
+        self.client.force_authenticate(self.user)
+        resp = self._save_without_blob()
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(resp.json(), {"detail": "Attachment not found."})
+
+    def test_a_missing_blob_is_worded_in_the_reader_s_language(self):
+        set_setting(self.user, "core", "language", "fr")
+        self.client.force_login(self.user)
+        resp = self._save_without_blob()
+        self.assertEqual(resp.json(), {"detail": "Pièce jointe introuvable."})
+
+    def test_an_attachment_out_of_reach_answers_like_an_unknown_one(self):
+        self.client.force_authenticate(self.outsider)
+        hidden = self._save(self.attachment.uuid)
+        unknown = self._save(uuid.uuid4())
+        self.assertEqual(
+            (hidden.status_code, hidden.content),
+            (unknown.status_code, unknown.content),
+        )
+        self.assertEqual(unknown.json(), {"detail": "Attachment not found."})
 
 
 class SaveToFilesTargetFolderTests(APITestCase):

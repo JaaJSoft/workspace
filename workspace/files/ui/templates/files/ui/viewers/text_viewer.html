@@ -595,7 +595,7 @@
             this.staleConflict = true;
             return;
           }
-          if (!response.ok) throw new Error('{{ save_failed_message|escapejs }}');
+          if (!response.ok) throw new Error(await window.apiErrorFrom(response, '{{ save_failed_message|escapejs }}'));
 
           const saved = await response.json().catch(function() {
             return null;
@@ -678,10 +678,7 @@
           });
 
           if (!response.ok) {
-            const err = await response.json().catch(function() {
-              return {};
-            });
-            throw new Error(err.detail || '{{ ai_start_failed_message|escapejs }}');
+            throw new Error(await window.apiErrorFrom(response, '{{ ai_start_failed_message|escapejs }}'));
           }
 
           const task = await response.json();
@@ -701,7 +698,7 @@
             const response = await fetch('/api/v1/ai/tasks/' + taskId, {
               credentials: 'same-origin',
             });
-            if (!response.ok) throw new Error('{{ ai_poll_failed_message|escapejs }}');
+            if (!response.ok) throw new Error(await window.apiErrorFrom(response, '{{ ai_poll_failed_message|escapejs }}'));
 
             const task = await response.json();
 

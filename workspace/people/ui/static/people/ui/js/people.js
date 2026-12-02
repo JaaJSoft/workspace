@@ -283,7 +283,10 @@ window.peopleApp = function peopleApp(config) {
         headers: { 'X-CSRFToken': getCSRFToken() },
       });
       if (!res.ok) {
-        AppAlert.show({ type: 'error', message: gettext('Could not delete the contact.') });
+        AppAlert.show({
+          type: 'error',
+          message: await window.apiErrorFrom(res, gettext('Could not delete the contact.')),
+        });
         return;
       }
       this.onScopeChanged({ from: data.scope, to: null });
@@ -346,11 +349,9 @@ window.peopleApp = function peopleApp(config) {
           body: JSON.stringify(body),
         });
         if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          const first = Object.values(data).flat()[0];
           AppAlert.show({
             type: 'error',
-            message: typeof first === 'string' ? first : gettext('Could not create the contact.'),
+            message: await window.apiErrorFrom(res, gettext('Could not create the contact.')),
           });
           return;
         }
@@ -402,11 +403,9 @@ window.peopleApp = function peopleApp(config) {
           }
         );
         if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          const first = Object.values(data).flat()[0];
           AppAlert.show({
             type: 'error',
-            message: typeof first === 'string' ? first : gettext('Could not save the list.'),
+            message: await window.apiErrorFrom(res, gettext('Could not save the list.')),
           });
           return;
         }
@@ -439,7 +438,10 @@ window.peopleApp = function peopleApp(config) {
         headers: { 'X-CSRFToken': getCSRFToken() },
       });
       if (!res.ok) {
-        AppAlert.show({ type: 'error', message: gettext('Could not delete the list.') });
+        AppAlert.show({
+          type: 'error',
+          message: await window.apiErrorFrom(res, gettext('Could not delete the list.')),
+        });
         return;
       }
       this.lists = this.lists.filter((entry) => entry.uuid !== list.uuid);
@@ -476,9 +478,7 @@ window.peopleApp = function peopleApp(config) {
           body,
         });
         if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          const first = Object.values(data).flat()[0];
-          this.importError = typeof first === 'string' ? first : gettext('Could not import the file.');
+          this.importError = await window.apiErrorFrom(res, gettext('Could not import the file.'));
           return;
         }
         this.importResult = await res.json();
@@ -569,7 +569,10 @@ window.peopleApp = function peopleApp(config) {
     async reloadLists() {
       const res = await fetch('/api/v1/people/lists');
       if (!res.ok) {
-        AppAlert.show({ type: 'error', message: gettext('Could not refresh the lists.') });
+        AppAlert.show({
+          type: 'error',
+          message: await window.apiErrorFrom(res, gettext('Could not refresh the lists.')),
+        });
         return;
       }
       this.lists = (await res.json()).map(window.peopleHelpers.withScope);
@@ -642,9 +645,10 @@ window.personPanel = function personPanel() {
         body: JSON.stringify(body),
       });
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        const first = Object.values(data).flat()[0];
-        AppAlert.show({ type: 'error', message: typeof first === 'string' ? first : gettext('Could not save.') });
+        AppAlert.show({
+          type: 'error',
+          message: await window.apiErrorFrom(res, gettext('Could not save.')),
+        });
         return null;
       }
       const updated = await res.json();
@@ -738,7 +742,10 @@ window.personPanel = function personPanel() {
         headers: { 'X-CSRFToken': getCSRFToken() },
       });
       if (!res.ok) {
-        AppAlert.show({ type: 'error', message: gettext('Could not add to the list.') });
+        AppAlert.show({
+          type: 'error',
+          message: await window.apiErrorFrom(res, gettext('Could not add to the list.')),
+        });
         return;
       }
       const list = this.lists.find((l) => l.uuid === choice);
@@ -753,7 +760,10 @@ window.personPanel = function personPanel() {
         headers: { 'X-CSRFToken': getCSRFToken() },
       });
       if (!res.ok) {
-        AppAlert.show({ type: 'error', message: gettext('Could not remove from the list.') });
+        AppAlert.show({
+          type: 'error',
+          message: await window.apiErrorFrom(res, gettext('Could not remove from the list.')),
+        });
         return;
       }
       const list = this.lists.find((l) => l.uuid === uuid);
@@ -820,7 +830,10 @@ window.personPanel = function personPanel() {
           this.avatarStamp = Date.now();
           this.refreshList();
         } else {
-          AppAlert.show({ type: 'error', message: gettext('Upload failed.') });
+          AppAlert.show({
+            type: 'error',
+            message: await window.apiErrorFrom(res, gettext('Upload failed.')),
+          });
         }
       } finally {
         this.uploading = false;
@@ -835,7 +848,10 @@ window.personPanel = function personPanel() {
         headers: { 'X-CSRFToken': getCSRFToken() },
       });
       if (!res.ok) {
-        AppAlert.show({ type: 'error', message: gettext('Could not remove the photo.') });
+        AppAlert.show({
+          type: 'error',
+          message: await window.apiErrorFrom(res, gettext('Could not remove the photo.')),
+        });
         return;
       }
       this.person.has_avatar = false;

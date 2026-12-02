@@ -6,6 +6,7 @@ from django.utils.translation import gettext as _
 from rest_framework.exceptions import PermissionDenied
 
 from workspace.common.exceptions import Unavailable
+from workspace.common.views import unknown_rows
 
 from ..actions import album_action_allowed
 from ..queries import get_album_role, reachable_album
@@ -27,6 +28,20 @@ def require_map():
 def require_embeddings():
     if not embeddings_available():
         raise Unavailable(_("Search by image is not available on this server."))
+
+
+def named_rows(found, uuids):
+    """The rows of *found* that *uuids* name, in the order asked.
+
+    *found* holds those of the request's rows the caller may act on. One
+    left out refuses the request and is named in the refusal, exactly like
+    one that does not exist.
+    """
+    by_pk = {row.pk: row for row in found}
+    missing = [uuid for uuid in uuids if uuid not in by_pk]
+    if missing:
+        raise unknown_rows(missing)
+    return [by_pk[uuid] for uuid in uuids]
 
 
 class AlbumContextMixin:

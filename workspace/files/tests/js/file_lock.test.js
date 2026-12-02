@@ -5,8 +5,8 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { loadScript } = require('../../../common/tests/js/loader');
-const { reply } = require('./api');
+const { loadScripts } = require('../../../common/tests/js/loader');
+const { API_ERROR_SCRIPTS, reply } = require('./api');
 
 const LOCK_URL = '/api/v1/files/f1/lock';
 const HELD = { detail: 'Locked.', locked_by: { id: 3, username: 'ann' } };
@@ -16,7 +16,7 @@ function makeLock(answers) {
   const intervals = [];
   const alerts = [];
   const listeners = {};
-  const ctx = loadScript('workspace/files/ui/static/files/ui/js/file_lock.js', {
+  const ctx = loadScripts([...API_ERROR_SCRIPTS, 'workspace/files/ui/static/files/ui/js/file_lock.js'], {
     fetch: async (url, options) => {
       requests.push(`${options.method} ${url}`);
       return answers.shift();
@@ -111,8 +111,17 @@ test('a forced lock the holder keeps says so', async () => {
   await settle();
 
   assert.equal(failed, 1);
-  assert.deepEqual(alerts, ['Failed to acquire lock']);
+  assert.deepEqual(alerts, ['Locked.']);
   assert.equal(editor.lockOwner, 'ann');
+});
+
+test('a forced lock refused without a reason says so in the words of the editor', async () => {
+  const { lock, alerts } = makeLock([reply(204, null), reply(500, null)]);
+
+  lock.forceUnlock({ lockOwner: 'ann' }, {});
+  await settle();
+
+  assert.deepEqual(alerts, ['Failed to acquire lock']);
 });
 
 test('closing the editor hands back a lock it holds, and nothing otherwise', async () => {

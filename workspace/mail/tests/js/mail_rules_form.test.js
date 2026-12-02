@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 
 // What the page embeds from services/rules/choices.py, trimmed to one field
 // of each kind.
@@ -24,7 +24,11 @@ const date = { value: 'date', label: 'Date', ops: [
 ] };
 
 function makeApp() {
-  const ctx = loadScript('workspace/mail/ui/static/mail/ui/js/mail_rules_form.js', {
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/mail/ui/static/mail/ui/js/mail_rules_form.js',
+  ], {
     gettext: (s) => s,
   });
   const app = ctx.mailRulesFormMixin();
@@ -74,7 +78,11 @@ test('switching between text fields keeps a compatible operator', () => {
 
 function makeSavingApp(answer = () => ({ ok: true, status: 201, json: async () => ({}) })) {
   const requests = [];
-  const ctx = loadScript('workspace/mail/ui/static/mail/ui/js/mail_rules_form.js', {
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/mail/ui/static/mail/ui/js/mail_rules_form.js',
+  ], {
     getCSRFToken: () => 'csrf',
     fetch: async (url, opts = {}) => {
       requests.push({ url, method: opts.method, body: JSON.parse(opts.body) });
@@ -171,4 +179,33 @@ test('a refused rule shows the detail and stays open', async () => {
   assert.notEqual(app.rulesEditing, null);
   assert.equal(app.rulesForm.saving, false);
   assert.equal(reloads(), 0);
+});
+
+test('a rule refused for one of its values shows that sentence, not the JSON', async () => {
+  const refusal = 'at least one action is required';
+  const { app } = makeSavingApp(() => ({
+    ok: false,
+    status: 400,
+    json: async () => ({ actions: [refusal] }),
+  }));
+  app.rulesOpenForm();
+  app.rulesEditing.name = 'Broken';
+
+  await app.rulesSave();
+
+  assert.equal(app.rulesForm.error, refusal);
+});
+
+test('a rule refused with nothing to read says it could not be saved', async () => {
+  const { app } = makeSavingApp(() => ({
+    ok: false,
+    status: 502,
+    json: async () => { throw new SyntaxError('Unexpected token <'); },
+  }));
+  app.rulesOpenForm();
+  app.rulesEditing.name = 'Broken';
+
+  await app.rulesSave();
+
+  assert.equal(app.rulesForm.error, 'Could not save.');
 });

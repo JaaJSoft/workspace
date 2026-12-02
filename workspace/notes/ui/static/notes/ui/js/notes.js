@@ -1097,7 +1097,7 @@ window.notesApp = function notesApp(config) {
                 window.fileOperations.announce(report);
                 return window.operationDoneUuids(report, [uuid]).length > 0;
             } catch (error) {
-                window.AppAlert.error(error.message);
+                window.AppAlert.error(error.message || gettext('Something went wrong'));
                 return false;
             }
         },

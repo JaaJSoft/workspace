@@ -5,15 +5,20 @@ right for a list that crosses their trees, a cost linear in the library
 anywhere else. It is the one caller of ``accessible_file_ids`` in a request.
 """
 
+import uuid
+from unittest import skipUnless
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.files.base import ContentFile
+from django.db import connection
+from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APITestCase
 
 from workspace.files.models import FileShare
-from workspace.files.queries import accessible_file_ids
+from workspace.files.queries import accessible_file_ids, reachable_among, tree_folders
 from workspace.files.services import tree
 
 User = get_user_model()
@@ -206,3 +211,36 @@ class NarrowListsStayWithinReachTests(APITestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), [])
+
+
+@skipUnless(connection.vendor == "sqlite", "SQLite query plans")
+class NamedRowsPlanTests(TestCase):
+    """The nodes a request names are read by their keys, whatever the size of
+    the list: never from the trash index, which holds every live file."""
+
+    def setUp(self):
+        self.alice = User.objects.create_user(username="alice", password="pw")
+        self.docs = tree.create_folder(self.alice, "Docs")
+
+    def _plans(self, helper, named):
+        with CaptureQueriesContext(connection) as captured:
+            helper(self.alice, named)
+        plans = []
+        with connection.cursor() as cursor:
+            for query in captured.captured_queries:
+                if "files_file" not in query["sql"].split(" WHERE ")[0]:
+                    continue
+                cursor.execute("EXPLAIN QUERY PLAN " + query["sql"])
+                plans.append(" ".join(row[-1] for row in cursor.fetchall()))
+        return plans
+
+    def test_the_named_nodes_are_read_by_their_keys(self):
+        for size in (3, 600):
+            named = [self.docs.uuid, *(uuid.uuid4() for _ in range(size - 1))]
+            for helper in (reachable_among, tree_folders):
+                with self.subTest(helper=helper.__name__, size=size):
+                    plans = self._plans(helper, named)
+
+                    self.assertTrue(plans)
+                    for plan in plans:
+                        self.assertNotIn("deleted_at", plan)

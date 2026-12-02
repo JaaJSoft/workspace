@@ -204,7 +204,7 @@ class ImportFolderApiTests(ImportFolderTestCase):
 
         self.assertEqual(
             hidden.json(),
-            {"folder": [f'Invalid pk "{others.pk}" - object does not exist.']},
+            {"folder": ["This item does not exist or is out of your reach."]},
         )
         self.assertEqual(
             hidden.content.decode().replace(str(others.pk), "X"),

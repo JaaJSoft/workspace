@@ -15,7 +15,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-function makeShell({ properties = false, favoriteOk = true } = {}) {
+function makeShell({ properties = false, favoriteOk = true, favoriteRefusal = 'This item cannot be marked.' } = {}) {
   const video = { currentTime: 0 };
   const panel = {
     blocked: false,
@@ -63,7 +63,7 @@ function makeShell({ properties = false, favoriteOk = true } = {}) {
         },
         async setFavorite(uuids, favorite) {
           requests.push({ uuids: Array.from(uuids), favorite });
-          if (!favoriteOk) throw new Error('This item cannot be marked.');
+          if (!favoriteOk) throw new Error(favoriteRefusal);
           return Array.from(uuids);
         },
       },
@@ -287,7 +287,7 @@ test('starring the file tells the page, unstarring too', async () => {
   ]);
 });
 
-test('a refused star keeps its state and says so', async () => {
+test('a refused star keeps its state and says why', async () => {
   const { shell, actionCalls, events, alerts } = makeShell({ favoriteOk: false });
   shell.openFile('a', 'a.jpg', 'image', false);
   actionCalls[0].answer.resolve({
@@ -299,6 +299,19 @@ test('a refused star keeps its state and says so', async () => {
 
   assert.equal(shell.isFavorite, false);
   assert.deepEqual(shown(events, 'file-favorite-changed'), []);
+  assert.deepEqual(Array.from(alerts), ['This item cannot be marked.']);
+});
+
+test('a star refused without a reason says so in the words of the viewer', async () => {
+  const { shell, actionCalls, alerts } = makeShell({ favoriteOk: false, favoriteRefusal: '' });
+  shell.openFile('a', 'a.jpg', 'image', false);
+  actionCalls[0].answer.resolve({
+    a: [{ id: 'toggle_favorite', state: { is_favorite: false } }],
+  });
+  await flush();
+
+  await shell.toggleFavorite();
+
   assert.deepEqual(Array.from(alerts), ['Failed to update favorites']);
 });
 

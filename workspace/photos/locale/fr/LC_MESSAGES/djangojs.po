@@ -362,6 +362,26 @@ msgid "Could not correct the faces"
 msgstr "Impossible de corriger les visages"
 
 #: ui/static/photos/ui/js/faces.js
+msgid ""
+"Some of these faces changed in the meantime: the page now shows them as "
+"they are"
+msgstr ""
+"Certains de ces visages ont changé entre-temps : la page les montre "
+"maintenant tels qu’ils sont"
+
+#: ui/static/photos/ui/js/faces.js
+msgid ""
+"Some of these people changed in the meantime: the page now shows them as "
+"they are"
+msgstr ""
+"Certaines de ces personnes ont changé entre-temps : la page les montre "
+"maintenant telles qu’elles sont"
+
+#: ui/static/photos/ui/js/faces.js
+msgid "This changed in the meantime: the list now shows what is left"
+msgstr "Cela a changé entre-temps : la liste montre maintenant ce qu’il reste"
+
+#: ui/static/photos/ui/js/faces.js
 msgid "an unnamed person"
 msgstr "une personne sans nom"
 
@@ -913,6 +933,25 @@ msgstr[1] "« %(album)s » créé avec %(count)s de photos"
 msgstr[2] "« %(album)s » créé avec %(count)s photos"
 
 #: ui/static/photos/ui/js/photos.js
+msgid ""
+"Created \"%(album)s\" with %(count)s photo; the others could not be added"
+msgid_plural ""
+"Created \"%(album)s\" with %(count)s photos; the others could not be added"
+msgstr[0] ""
+"« %(album)s » créé avec %(count)s photo ; les autres n’ont pas pu être "
+"ajoutées"
+msgstr[1] ""
+"« %(album)s » créé avec %(count)s de photos ; les autres n’ont pas pu être "
+"ajoutées"
+msgstr[2] ""
+"« %(album)s » créé avec %(count)s photos ; les autres n’ont pas pu être "
+"ajoutées"
+
+#: ui/static/photos/ui/js/photos.js
+msgid "Could not add the photos to \"%(album)s\""
+msgstr "Impossible d’ajouter les photos à « %(album)s »"
+
+#: ui/static/photos/ui/js/photos.js
 msgid "Failed to remove from the album"
 msgstr "Impossible de retirer de l’album"
 
@@ -922,6 +961,19 @@ msgid_plural "Removed %(count)s photos from the album"
 msgstr[0] "%(count)s photo retirée de l’album"
 msgstr[1] "%(count)s de photos retirées de l’album"
 msgstr[2] "%(count)s photos retirées de l’album"
+
+#: ui/static/photos/ui/js/photos.js
+msgid ""
+"Removed %(count)s photo from the album; the others could not be removed"
+msgid_plural ""
+"Removed %(count)s photos from the album; the others could not be removed"
+msgstr[0] ""
+"%(count)s photo retirée de l’album ; les autres n’ont pas pu être retirées"
+msgstr[1] ""
+"%(count)s de photos retirées de l’album ; les autres n’ont pas pu être "
+"retirées"
+msgstr[2] ""
+"%(count)s photos retirées de l’album ; les autres n’ont pas pu être retirées"
 
 #: ui/static/photos/ui/js/photos.js
 msgid "Failed to set the cover"

@@ -6,13 +6,17 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 
 const ACCOUNT = 'acc-1';
 
 function makeApp(answer = () => ({ ok: true, status: 200, json: async () => ({}) })) {
   const calls = { requests: [], labelLoads: [] };
-  const ctx = loadScript('workspace/mail/ui/static/mail/ui/js/mail_labels.js', {
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/mail/ui/static/mail/ui/js/mail_labels.js',
+  ], {
     getCSRFToken: () => 'csrf',
     document: { getElementById: () => null },
     AppDialog: { confirm: async () => true },
@@ -117,6 +121,19 @@ test('a refused label shows the sentence of its field', async () => {
 
   assert.equal(app.labelModal.error, 'A label with this name already exists.');
   assert.equal(app.labelModal.saving, false);
+});
+
+test('a label refused for any of its values shows that sentence', async () => {
+  const { app } = makeApp(() => ({
+    ok: false,
+    status: 400,
+    json: async () => ({ color: ['"plaid" is not a valid choice.'] }),
+  }));
+  app.showLabelModal(null, LABEL);
+
+  await app.saveLabelModal();
+
+  assert.equal(app.labelModal.error, '"plaid" is not a valid choice.');
 });
 
 test('deleting the label on screen leaves it and reloads those of its account', async () => {

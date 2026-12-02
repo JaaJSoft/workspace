@@ -7,7 +7,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 
 const STALE_AT = '2026-09-27T09:00:00.000000Z';
 const QUEUED_AT = '2026-09-27T10:00:00.000000Z';
@@ -32,7 +32,11 @@ function makeApp(accountSnapshots, {
   before = response(200, { uuid: 'acc-1', updated_at: QUEUED_AT }),
 } = {}) {
   const calls = { requests: [], polls: 0, folders: 0, messages: 0, spinnerDuringReload: null, dialogs: [] };
-  const ctx = loadScript('workspace/mail/ui/static/mail/ui/js/mail_accounts.js', {
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/mail/ui/static/mail/ui/js/mail_accounts.js',
+  ], {
     AppDialog: { async message(opts) { calls.dialogs.push(opts); } },
   });
   const app = ctx.mailAccountsMixin();

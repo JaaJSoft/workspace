@@ -1150,6 +1150,17 @@ msgstr "Un dossier se fusionne une fois créé."
 msgid "This merge is not allowed"
 msgstr "Cette fusion n’est pas autorisée"
 
+#: views/folders.py
+msgid ""
+"The mail server refused this change. It will be undone at the next sync."
+msgstr ""
+"Le serveur de messagerie a refusé ce changement. Il sera annulé à la "
+"prochaine synchronisation."
+
+#: views/attachments.py
+msgid "Attachment not found."
+msgstr "Pièce jointe introuvable."
+
 #: views/labels.py
 msgid "A label with this name already exists for this account."
 msgstr "Une étiquette de ce nom existe déjà pour ce compte."

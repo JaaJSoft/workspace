@@ -8,6 +8,8 @@ const { loadScripts } = require('../../../common/tests/js/loader');
 // builders), never at load time, so it loads without any DOM stub. We exercise
 // the pure helper it declares at the top level: _cleanName.
 const ctx = loadScripts([
+  'workspace/common/static/ui/js/uuid.js',
+  'workspace/common/static/ui/js/api_errors.js',
   'workspace/common/static/ui/js/popover.js',
   'workspace/common/static/ui/js/card_popover.js',
   'workspace/mail/ui/static/mail/ui/js/mail_helpers.js',

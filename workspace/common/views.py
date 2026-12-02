@@ -20,7 +20,7 @@ from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
 
-from .serializers import ActionSerializer, UuidListSerializer
+from .serializers import UNREACHABLE_ROW, ActionSerializer, UuidListSerializer
 
 
 @contextmanager
@@ -57,10 +57,9 @@ def save_or_not_found(instance, update_fields):
 def unknown_rows(uuids):
     """The refusal of a request naming rows that are not there, one message
     per row. A row the caller cannot see is refused in the same words."""
-    unknown = serializers.PrimaryKeyRelatedField.default_error_messages[
-        "does_not_exist"
-    ]
-    return ValidationError({"uuids": [unknown.format(pk_value=uuid) for uuid in uuids]})
+    return ValidationError(
+        {"uuids": [UNREACHABLE_ROW % {"uuid": uuid} for uuid in uuids]}
+    )
 
 
 def rows_in_order(queryset, uuids):

@@ -109,15 +109,20 @@ class MessageFilter(_OfAccount):
         model = MailMessage
         fields = []
 
-    def _group(self, folders):
-        """*folders* and the folders merged into them, or into the folder
-        they are themselves merged into."""
+    def _in_groups(self, queryset, folders):
+        """The messages of *folders* and of the folders merged into them, or
+        into the folder they are themselves merged into."""
         roots = {folder.alias_of_id or folder.pk for folder in folders}
-        return Q(folder__in=roots) | Q(folder__alias_of__in=roots)
+        merged = MailFolder.objects.filter(alias_of__in=roots).values_list(
+            "pk", flat=True
+        )
+        # Ids rather than a condition on the joined folder table, which no
+        # index of the messages can serve.
+        return queryset.filter(folder_id__in=[*roots, *merged])
 
     def in_folders(self, queryset, name, values):
         folders = user_folders(self.request.user).filter(pk__in=values)
-        return queryset.filter(self._group(folders))
+        return self._in_groups(queryset, folders)
 
     def _labelled(self, queryset, labels):
         # A subquery rather than a join: a message holding two of the labels
@@ -139,7 +144,7 @@ class MessageFilter(_OfAccount):
         for value in values:
             named |= Q(name__fiexact=value) | Q(display_name__fiexact=value)
         folders = user_folders(self.request.user).filter(named)
-        return queryset.filter(self._group(folders))
+        return self._in_groups(queryset, folders)
 
     def _day(self, day):
         # The caller's own zone, whatever zone is active when the filter runs.

@@ -456,3 +456,7 @@ msgstr "Certaines personnes n’ont pas pu être ajoutées"
 #: ui/static/chat/ui/js/conversations.js
 msgid "Could not reorder the pinned conversations"
 msgstr "Impossible de réordonner les conversations épinglées"
+
+#: ui/static/chat/ui/js/call.js
+msgid "Could not join the call."
+msgstr "Impossible de rejoindre l'appel."

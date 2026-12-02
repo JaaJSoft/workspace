@@ -23,8 +23,8 @@ def unhide_files(user, file_uuids):
     returns how many were hidden. Uuids hidden by nobody are ignored, and so
     are files out of *user*'s reach: their rows stay, so the count cannot
     confirm such a file exists."""
-    from ..queries import hideable_files
+    from ..queries import hideable_among
 
-    reachable = hideable_files(user).filter(pk__in=file_uuids).values("pk")
+    reachable = [node.pk for node in hideable_among(user, file_uuids)]
     deleted, _ = HiddenFile.objects.filter(owner=user, file_id__in=reachable).delete()
     return deleted

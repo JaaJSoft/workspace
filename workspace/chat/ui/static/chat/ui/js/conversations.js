@@ -593,6 +593,7 @@ window.chatConversationsMixin = function chatConversationsMixin() {
       // Optimistic: the dropdown closes on click, so a round trip before the
       // icon updates reads as a dead button.
       own.notification_level = level;
+      let refusal = null;
       try {
         const resp = await fetch(
           `/api/v1/chat/conversations/${conv.uuid}/members/${this.currentUserId}`,
@@ -606,14 +607,17 @@ window.chatConversationsMixin = function chatConversationsMixin() {
             body: JSON.stringify({ notification_level: level }),
           },
         );
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const listed = this.ownMembership(this.conversations.find(c => c.uuid === conv.uuid));
-        if (listed) listed.notification_level = level;
+        if (resp.ok) {
+          const listed = this.ownMembership(this.conversations.find(c => c.uuid === conv.uuid));
+          if (listed) listed.notification_level = level;
+          return;
+        }
+        refusal = await resp.json().catch(() => null);
       } catch (e) {
-        own.notification_level = previous;
         console.error('Failed to set notification level', e);
-        window.AppAlert.error(gettext('Could not change the notification level'));
       }
+      own.notification_level = previous;
+      window.AppAlert.error(window.apiErrorMessage(refusal, gettext('Could not change the notification level')));
     },
 
     // ── Conversation pinning ─────────────────────────────────
@@ -677,6 +681,7 @@ window.chatConversationsMixin = function chatConversationsMixin() {
 
       if (!srcUuid || srcUuid === targetUuid) return;
 
+      const failed = gettext('Could not reorder the pinned conversations');
       try {
         // Every pin, asked from the server: the rows on screen are only some
         // of them while the sidebar search is on, and a new order names all.
@@ -701,10 +706,10 @@ window.chatConversationsMixin = function chatConversationsMixin() {
           credentials: 'same-origin',
           body: JSON.stringify({ uuids: order }),
         });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        if (!resp.ok) window.AppAlert.error(await window.apiErrorFrom(resp, failed));
       } catch (e) {
         console.error('Failed to reorder pinned conversations', e);
-        window.AppAlert.error(gettext('Could not reorder the pinned conversations'));
+        window.AppAlert.error(failed);
       }
       this.refreshConversationList();
     },

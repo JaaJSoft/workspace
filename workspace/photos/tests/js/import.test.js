@@ -1,6 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScript, loadScripts } = require('../../../common/tests/js/loader');
+
+// What base.html loads on every page, ahead of import.js.
+const API_ERRORS = ['workspace/common/static/ui/js/uuid.js', 'workspace/common/static/ui/js/api_errors.js'];
+const IMPORT_JS = 'workspace/photos/ui/static/photos/ui/js/import.js';
 
 // The import folder as the API answers it and as the page embeds it.
 const importFolder = (uuid, path, { group = null, davPath = null } = {}) => ({
@@ -11,7 +15,9 @@ const importFolder = (uuid, path, { group = null, davPath = null } = {}) => ({
   dav_path: davPath,
 });
 
-function load({ folder = null, fetchResponse = null, sortOk = () => true, saveOk = true, picked = null } = {}) {
+function load({
+  folder = null, fetchResponse = null, sortOk = () => true, ensureOk = true, saveOk = true, picked = null,
+} = {}) {
   const added = [];
   const warnings = [];
   const errors = [];
@@ -26,7 +32,7 @@ function load({ folder = null, fetchResponse = null, sortOk = () => true, saveOk
       }
     },
   };
-  const ctx = loadScript('workspace/photos/ui/static/photos/ui/js/import.js', {
+  const ctx = loadScripts([...API_ERRORS, IMPORT_JS], {
     document: {
       getElementById: (id) => ({
         'photos-import-folder-data': { textContent: JSON.stringify(folder) },
@@ -41,6 +47,7 @@ function load({ folder = null, fetchResponse = null, sortOk = () => true, saveOk
       requests.push({ url, method: options.method, body: options.body });
       let ok = true;
       if (url.endsWith('/sort')) ok = sortOk();
+      if (url.endsWith('/ensure')) ok = ensureOk;
       if (options.method === 'PUT') ok = saveOk;
       return { ok, json: async () => fetchResponse };
     },
@@ -84,6 +91,23 @@ test('an import queues the media into the resolved folder, keeping both on a nam
   assert.equal(mixin.importFolder.folder.uuid, 'f1');
 });
 
+test('an import folder the server cannot open queues nothing, and says why', async () => {
+  const { mixin, added, errors } = load({ ensureOk: false, fetchResponse: { detail: 'Your storage is full.' } });
+
+  await mixin.importFiles([file('a.jpg', 'image/jpeg')]);
+
+  assert.equal(added.length, 0);
+  assert.deepEqual(errors, ['Your storage is full.']);
+});
+
+test('an import folder refused without a reason says it could not be opened', async () => {
+  const { mixin, errors } = load({ ensureOk: false, fetchResponse: null });
+
+  await mixin.importFiles([file('a.jpg', 'image/jpeg')]);
+
+  assert.deepEqual(errors, ['Could not open the import folder']);
+});
+
 test('nothing importable never creates the folder', async () => {
   const { mixin, added, requests } = load();
 
@@ -125,17 +149,17 @@ test('choosing an import folder names it by uuid, and shows what the server answ
   assert.deepEqual(errors, []);
 });
 
-test('a folder the server refuses leaves the import folder as it was', async () => {
+test('a folder the server refuses leaves the import folder as it was, and says why', async () => {
   const { mixin, errors } = load({
     folder: importFolder('f1', 'Photos'),
     picked: { uuid: 'f2' },
     saveOk: false,
-    fetchResponse: { folder: ['Invalid pk "f2" - object does not exist.'] },
+    fetchResponse: { folder: ['This item does not exist or is out of your reach.'] },
   });
 
   await mixin.chooseImportFolder();
 
-  assert.deepEqual(errors, ['Could not save the import folder']);
+  assert.deepEqual(errors, ['This item does not exist or is out of your reach.']);
   assert.equal(mixin.importFolder.folder.uuid, 'f1');
 });
 
@@ -235,7 +259,7 @@ test('after an import, the poll fetches the analysis badge alone until nothing i
   const timers = [];
   const refreshes = [];
   const swaps = [];
-  const ctx = loadScript('workspace/photos/ui/static/photos/ui/js/import.js', {
+  const ctx = loadScript(IMPORT_JS, {
     document: {
       getElementById: () => null,
       querySelector: (selector) => (selector === '[data-photos-pending]' && pending > 0 ? {} : null),

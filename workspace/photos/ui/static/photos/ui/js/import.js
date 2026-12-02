@@ -101,7 +101,10 @@ window.photosImportMixin = function photosImportMixin() {
           method: 'POST',
           headers: { 'X-CSRFToken': getCSRFToken() },
         });
-        if (!response.ok) throw new Error();
+        if (!response.ok) {
+          window.AppAlert.error(await window.apiErrorFrom(response, gettext('Could not open the import folder')));
+          return;
+        }
         folder = await response.json();
       } catch (_) {
         window.AppAlert.error(gettext('Could not open the import folder'));
@@ -185,7 +188,7 @@ window.photosImportMixin = function photosImportMixin() {
         });
         const body = await response.json().catch(() => ({}));
         if (!response.ok) {
-          window.AppAlert.error(gettext('Could not save the import folder'));
+          window.AppAlert.error(window.apiErrorMessage(body, gettext('Could not save the import folder')));
           return;
         }
         this.importFolder = body;

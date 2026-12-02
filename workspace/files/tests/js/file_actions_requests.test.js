@@ -6,12 +6,14 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { loadScript } = require('../../../common/tests/js/loader');
-const { listPage, reply } = require('./api');
+const { loadScripts } = require('../../../common/tests/js/loader');
+const { API_ERROR_SCRIPTS, listPage, reply } = require('./api');
+
+const FILE_ACTIONS = [...API_ERROR_SCRIPTS, 'workspace/files/ui/static/files/ui/js/file_actions.js'];
 
 function load(fetchImpl) {
   const requests = [];
-  const ctx = loadScript('workspace/files/ui/static/files/ui/js/file_actions.js', {
+  const ctx = loadScripts(FILE_ACTIONS, {
     document: { getElementById: () => null },
     getCSRFToken: () => 'token',
     URLSearchParams,
@@ -119,6 +121,14 @@ test('a slice refused after another went through rejects, and says how far the s
   assert.deepEqual(Array.from(error.done), selection.slice(0, 1000));
 });
 
+test('a batch naming rows that are gone counts them rather than naming them', async () => {
+  const { actions } = load(async () => reply(400, {
+    uuids: ['Item 0190a7c2-5b1e-7c3d-9e4f-0a1b2c3d4e5f does not exist or is out of your reach.'],
+  }));
+
+  await assert.rejects(actions.setFavorite(['a'], true), /^Error: 1 item no longer exists or is out of your reach\.$/);
+});
+
 test('a batch refused without a reason leaves the wording to its caller', async () => {
   const { actions } = load(async () => reply(502, null));
 
@@ -164,17 +174,6 @@ test('a stale or locked save hands its status back to the editor', async () => {
 
 // ── refusals ────────────────────────────────────────────
 
-test('the first message of a refusal is read from a detail or from a field', () => {
-  const { actions } = load(async () => reply(200, {}));
-
-  assert.equal(actions.firstErrorMessage({ detail: 'Nope.' }, 'Fallback'), 'Nope.');
-  assert.equal(actions.firstErrorMessage({ name: ['Taken.'] }, 'Fallback'), 'Taken.');
-  assert.equal(actions.firstErrorMessage({ items: [{ uuid: ['Unknown.'] }] }, 'Fallback'), 'Unknown.');
-  assert.equal(actions.firstErrorMessage({}, 'Fallback'), 'Fallback');
-  assert.equal(actions.firstErrorMessage(null, 'Fallback'), 'Fallback');
-  assert.equal(actions.firstErrorMessage(null), 'Unknown error');
-});
-
 test('a refused rename or folder creation rejects with the field message', async () => {
   const { actions } = load(async () => reply(400, { name: ['A folder with this name already exists.'] }));
 
@@ -196,7 +195,7 @@ test('a refusal without a body falls back to the action wording', async () => {
 
 test('an archive of a selection is asked from the download route', async () => {
   const alerts = [];
-  const ctx = loadScript('workspace/files/ui/static/files/ui/js/file_actions.js', {
+  const ctx = loadScripts(FILE_ACTIONS, {
     document: { getElementById: () => null },
     getCSRFToken: () => 'token',
     setTimeout: () => 1,

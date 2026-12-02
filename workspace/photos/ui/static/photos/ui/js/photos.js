@@ -84,16 +84,33 @@ const PHOTOS_TOUCH_GRACE = 1500;
 
 const ALBUMS_API = '/api/v1/photos/albums';
 
+// A refusal rejects with the status as the message and, as `reason`, what the
+// server said about it: empty when it said nothing, missing when no answer
+// came at all.
 function photosJson(method, url, body) {
   const init = { method, headers: { 'X-CSRFToken': getCSRFToken() } };
   if (body !== undefined) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
   }
-  return fetch(url, init).then((response) => {
-    if (!response.ok) throw new Error(String(response.status));
+  return fetch(url, init).then(async (response) => {
+    if (!response.ok) {
+      const error = new Error(String(response.status));
+      error.status = response.status;
+      error.reason = await window.apiErrorFrom(response, '');
+      throw error;
+    }
     return response.status === 204 ? null : response.json();
   });
+}
+
+// Why an operation of Files left photos behind, empty when the server said
+// nothing: the refusal of the request (a FileOperationRefused), or what the
+// first item it turned down says.
+function photosOperationReason(report, refusal) {
+  if (refusal) return window.apiErrorMessage(refusal.body, '');
+  const first = report && report.errors && report.errors[0];
+  return (first && first.message) || '';
 }
 
 // What a batch endpoint takes at once.
@@ -103,7 +120,8 @@ const PHOTOS_BATCH_SIZE = 1000;
 // rows the server answered, or nothing for an action that answers none. A
 // refusal past the first thousand leaves the earlier ones applied: the error
 // then carries what is left to do as `remaining`, for a caller whose action
-// must not be sent twice for the same row.
+// must not be sent twice for the same row, and in `answered` what the server
+// answered for the rest.
 async function photosBatch(url, action, uuids, data) {
   const answered = [];
   for (let start = 0; start < uuids.length; start += PHOTOS_BATCH_SIZE) {
@@ -114,6 +132,7 @@ async function photosBatch(url, action, uuids, data) {
       rows = await photosJson('POST', url, body);
     } catch (err) {
       if (start > 0) err.remaining = uuids.slice(start);
+      err.answered = answered;
       throw err;
     }
     if (rows) answered.push(...rows);
@@ -805,8 +824,8 @@ window.photosApp = function photosApp() {
         const tile = this._tile(uuid);
         if (tile) tile.dataset.favorite = isFavorite ? '0' : '1';
         this._forgetActions([uuid]);
-      } catch (_) {
-        window.AppAlert.error(gettext('Failed to update favorites'));
+      } catch (error) {
+        window.AppAlert.error(error.message || gettext('Failed to update favorites'));
       }
     },
 
@@ -819,7 +838,7 @@ window.photosApp = function photosApp() {
       try {
         await window.fileActions.setSensitive(uuids, sensitive);
       } catch (error) {
-        window.AppAlert.error(gettext('Failed to update the photos'));
+        window.AppAlert.error(error.message || gettext('Failed to update the photos'));
         marked = error.done || [];
         refused = true;
       }
@@ -862,13 +881,17 @@ window.photosApp = function photosApp() {
       });
       if (!ok) return;
       let report = null;
+      let refusal = null;
       try {
         report = await window.fileOperations.run('trash', [uuid]);
-      } catch (_) {
+      } catch (err) {
         // Reported below, like an item the server turned down.
+        refusal = err;
       }
       if (!report || !window.operationDoneUuids(report, [uuid]).length) {
-        window.AppAlert.error(gettext('Failed to move the photo to the trash'));
+        window.AppAlert.error(
+          photosOperationReason(report, refusal) || gettext('Failed to move the photo to the trash'),
+        );
         return;
       }
       if (this.propertiesUuid === uuid) this.closePropertiesPanel();
@@ -1128,7 +1151,11 @@ window.photosApp = function photosApp() {
       const uuids = this.selection.slice();
       const add = action.add;
       this.selectionBusy = true;
-      const done = await window.fileActions.setFavorite(uuids, add).catch((error) => error.done || []);
+      let reason = '';
+      const done = await window.fileActions.setFavorite(uuids, add).catch((error) => {
+        reason = error.message;
+        return error.done || [];
+      });
       this.selectionBusy = false;
       done.forEach((uuid) => {
         const tile = this._tile(uuid);
@@ -1142,7 +1169,7 @@ window.photosApp = function photosApp() {
           ? ngettext('Added %(count)s photo to favorites', 'Added %(count)s photos to favorites', count)
           : ngettext('Removed %(count)s photo from favorites', 'Removed %(count)s photos from favorites', count),
         { count }, true),
-        gettext('Failed to update favorites'),
+        reason || gettext('Failed to update favorites'),
       );
       this.clearSelection();
     },
@@ -1183,8 +1210,11 @@ window.photosApp = function photosApp() {
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
           body: JSON.stringify({ uuids: files }),
         });
-        if (!response.ok) throw new Error(String(response.status));
-        await photosSaveBlob(response, 'photos.zip');
+        if (response.ok) {
+          await photosSaveBlob(response, 'photos.zip');
+        } else {
+          window.AppAlert.error(await window.apiErrorFrom(response, gettext('Failed to download the photos')));
+        }
       } catch (_) {
         window.AppAlert.error(gettext('Failed to download the photos'));
       }
@@ -1210,10 +1240,14 @@ window.photosApp = function photosApp() {
       if (!ok) return;
       this.selectionBusy = true;
       let done = [];
+      let report = null;
+      let refusal = null;
       try {
-        done = window.operationDoneUuids(await window.fileOperations.run('trash', uuids), uuids);
-      } catch (_) {
+        report = await window.fileOperations.run('trash', uuids);
+        done = window.operationDoneUuids(report, uuids);
+      } catch (err) {
         // Nothing went: reported below.
+        refusal = err;
       }
       this.selectionBusy = false;
       if (done.includes(this.propertiesUuid)) this.closePropertiesPanel();
@@ -1223,7 +1257,7 @@ window.photosApp = function photosApp() {
         interpolate(ngettext(
           'Moved %(count)s photo to the trash', 'Moved %(count)s photos to the trash', done.length,
         ), { count: done.length }, true),
-        gettext('Failed to move the photos to the trash'),
+        photosOperationReason(report, refusal) || gettext('Failed to move the photos to the trash'),
       );
       this.clearSelection();
       if (!done.length) return;
@@ -1326,8 +1360,8 @@ window.photosApp = function photosApp() {
       try {
         const album = await photosJson('POST', ALBUMS_API, { title });
         window.location.href = album.url;
-      } catch (_) {
-        window.AppAlert.error(gettext('Failed to create the album'));
+      } catch (err) {
+        window.AppAlert.error(err.reason || gettext('Failed to create the album'));
       }
     },
 
@@ -1393,8 +1427,8 @@ window.photosApp = function photosApp() {
           { duration: 3000 },
         );
         this._refresh(['photos-nav']);
-      } catch (_) {
-        window.AppAlert.error(gettext('Failed to add to the album'));
+      } catch (err) {
+        window.AppAlert.error(err.reason || gettext('Failed to add to the album'));
       }
       this.picker.busy = false;
     },
@@ -1404,17 +1438,53 @@ window.photosApp = function photosApp() {
       this._closePicker();
       const title = await this._askAlbumTitle();
       if (!title) return;
+      let album;
       try {
-        const album = await photosJson('POST', ALBUMS_API, { title });
-        const count = (await photosBatch(`${ALBUMS_API}/${album.uuid}/items/batch`, 'add', files)).length;
-        this.clearSelection();
-        window.AppAlert.success(interpolate(ngettext(
-          'Created "%(album)s" with %(count)s photo', 'Created "%(album)s" with %(count)s photos', count,
-        ), { album: album.title, count }, true), { duration: 3000 });
-        this._refresh(['photos-nav']);
-      } catch (_) {
-        window.AppAlert.error(gettext('Failed to create the album'));
+        album = await photosJson('POST', ALBUMS_API, { title });
+      } catch (err) {
+        window.AppAlert.error(err.reason || gettext('Failed to create the album'));
+        return;
       }
+      let count;
+      try {
+        count = (await photosBatch(`${ALBUMS_API}/${album.uuid}/items/batch`, 'add', files)).length;
+      } catch (err) {
+        if (!err.remaining) {
+          await this._dropEmptyAlbum(album, err.reason);
+          return;
+        }
+        // The slices before the refusal went in: the album is kept with them.
+        count = (err.answered || []).length;
+        this.clearSelection();
+        window.AppAlert.warning(interpolate(ngettext(
+          'Created "%(album)s" with %(count)s photo; the others could not be added',
+          'Created "%(album)s" with %(count)s photos; the others could not be added',
+          count,
+        ), { album: album.title, count }, true));
+        this._refresh(['photos-nav']);
+        return;
+      }
+      this.clearSelection();
+      window.AppAlert.success(interpolate(ngettext(
+        'Created "%(album)s" with %(count)s photo', 'Created "%(album)s" with %(count)s photos', count,
+      ), { album: album.title, count }, true), { duration: 3000 });
+      this._refresh(['photos-nav']);
+    },
+
+    // An album created for photos none of which went in: left behind, it
+    // would come back as a namesake with the next try. `reason` is why they
+    // were refused.
+    async _dropEmptyAlbum(album, reason) {
+      try {
+        await photosJson('DELETE', `${ALBUMS_API}/${album.uuid}`);
+      } catch (_) {
+        window.AppAlert.error(reason || interpolate(
+          gettext('Could not add the photos to "%(album)s"'), { album: album.title }, true,
+        ));
+        this._refresh(['photos-nav']);
+        return;
+      }
+      window.AppAlert.error(reason || gettext('Failed to create the album'));
     },
 
     async removeFromAlbum(uuids) {
@@ -1422,14 +1492,33 @@ window.photosApp = function photosApp() {
       if (!uuid || !this.albumAllows('remove_items') || !uuids.length) return;
       if (!uuids.every((u) => this._removable(u))) return;
       const files = uuids.slice();
+      let removed = files;
+      let refused = false;
+      let reason = '';
       try {
         await photosBatch(`${ALBUMS_API}/${uuid}/items/batch`, 'remove', files);
-      } catch (_) {
-        window.AppAlert.error(gettext('Failed to remove from the album'));
+      } catch (err) {
+        // A refusal past the first thousand: the slices before it went through.
+        const left = new Set(err.remaining || files);
+        removed = files.filter((u) => !left.has(u));
+        refused = true;
+        reason = err.reason;
+      }
+      this._removeTiles(removed);
+      this.clearSelection();
+      if (refused) {
+        // One photo taken out elsewhere refuses its whole slice: the album is
+        // read again, so the page shows what it holds and a retry can work.
+        window.AppAlert.error(removed.length
+          ? interpolate(ngettext(
+            'Removed %(count)s photo from the album; the others could not be removed',
+            'Removed %(count)s photos from the album; the others could not be removed',
+            removed.length,
+          ), { count: removed.length }, true)
+          : reason || gettext('Failed to remove from the album'));
+        this._refresh(['photos-nav', 'photos-content']);
         return;
       }
-      this._removeTiles(files);
-      this.clearSelection();
       window.AppAlert.success(interpolate(ngettext(
         'Removed %(count)s photo from the album', 'Removed %(count)s photos from the album', files.length,
       ), { count: files.length }, true), { duration: 2000 });
@@ -1443,8 +1532,8 @@ window.photosApp = function photosApp() {
       if (!uuid || !this.albumAllows('set_cover')) return;
       try {
         await photosJson('PATCH', `${ALBUMS_API}/${uuid}`, { cover: fileUuid });
-      } catch (_) {
-        window.AppAlert.error(gettext('Failed to set the cover'));
+      } catch (err) {
+        window.AppAlert.error(err.reason || gettext('Failed to set the cover'));
         return;
       }
       this._refresh(['photos-nav', 'photos-header']);
@@ -1547,8 +1636,8 @@ window.photosApp = function photosApp() {
             break;
           }
         }
-      } catch (_) {
-        window.AppAlert.error(gettext('Failed to update the album'));
+      } catch (err) {
+        window.AppAlert.error(err.reason || gettext('Failed to update the album'));
       }
     },
 
@@ -1609,16 +1698,24 @@ window.photosApp = function photosApp() {
       event.preventDefault();
       const side = this._dropSide(event, tile);
       this.endTileDrag();
+      // The move takes a thousand photos at a time. Each slice lands right
+      // after the one before it, so a selection of any size keeps its order,
+      // and the tiles of the slices that went through follow a refusal.
+      const done = [];
+      let anchor = target;
       try {
-        await photosJson('POST', `${ALBUMS_API}/${this.albumUuid}/items/move`, {
-          uuids: drag.uuids,
-          [side]: target,
-        });
-      } catch (_) {
-        window.AppAlert.error(gettext('Failed to reorder the album'));
-        return;
+        for (const slice of photosBatches(drag.uuids, PHOTOS_BATCH_SIZE)) {
+          await photosJson('POST', `${ALBUMS_API}/${this.albumUuid}/items/move`, {
+            uuids: slice,
+            [side]: anchor,
+          });
+          done.push(...slice);
+          if (side === 'after') anchor = slice[slice.length - 1];
+        }
+      } catch (err) {
+        window.AppAlert.error(err.reason || gettext('Failed to reorder the album'));
       }
-      const moved = drag.uuids.map((u) => this._tile(u)).filter(Boolean);
+      const moved = done.map((u) => this._tile(u)).filter(Boolean);
       if (side === 'before') {
         moved.forEach((el) => tile.before(el));
       } else {

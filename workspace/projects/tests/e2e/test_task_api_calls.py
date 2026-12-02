@@ -14,7 +14,7 @@ from playwright.sync_api import expect
 from workspace.common.tests.e2e.base import PlaywrightTestCase
 from workspace.projects.models import TaskWatcher
 from workspace.projects.services.projects import create_project
-from workspace.projects.services.tasks import create_task
+from workspace.projects.services.tasks import create_task, delete_task
 
 BOARD = "Alpine.$data(document.querySelector('[x-data*=\"projectBoard\"]'))"
 
@@ -126,6 +126,28 @@ class TaskApiCallsTests(PlaywrightTestCase):
             sorted(self.project.tasks.values_list("title", flat=True)),
             ["Plan the launch", "Write the brief"],
         )
+
+    def test_a_task_deleted_meanwhile_leaves_the_selection_and_the_move_goes_through(
+        self,
+    ):
+        self._open()
+        self._select(self.t1, self.t2)
+        delete_task(self.t2)
+        move = (
+            "const said = [];"
+            "window.AppAlert = { warning: (m) => said.push(m), error: (m) => said.push('error: ' + m) };"
+            f"await board.sendSelected('{self.todo.uuid}');"
+            "return [said, board.selected];"
+        )
+
+        said, selected = self._board(move)
+        self.assertEqual(said, ["1 task no longer exists: nothing was changed."])
+        self.assertEqual(selected, [str(self.t1.uuid)])
+        self.assertEqual(self._titles(self.todo), [])
+
+        said, selected = self._board(move)
+        self.assertEqual(said, [])
+        self.assertEqual(self._titles(self.todo), ["Write the brief"])
 
     def test_the_panel_saves_a_field_finds_a_task_to_link_and_sets_a_watch(self):
         self._open(f"/backlog?task={self.t1.uuid}")

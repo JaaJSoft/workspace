@@ -19,9 +19,11 @@ from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
 
 from workspace.common.http_ranges import safe_filename, serve_with_ranges
-from workspace.common.serializers import UuidListSerializer
 from workspace.common.views import rows_in_order
-from workspace.files.serializers import ThumbnailQuerySerializer
+from workspace.files.serializers import (
+    FileSelectionSerializer,
+    ThumbnailQuerySerializer,
+)
 from workspace.files.services.downloads import edited_download_response, zip_stream
 from workspace.files.services.image_edits import downloads_edited
 from workspace.files.services.thumbnails.generation import thumbnail_variant_path
@@ -196,7 +198,7 @@ class AlbumItemDownloadView(_ItemBytesView):
 
 @extend_schema(tags=["Photos - Albums"])
 class AlbumDownloadView(AlbumContextMixin, GenericAPIView):
-    serializer_class = UuidListSerializer
+    serializer_class = FileSelectionSerializer
     album_kwarg = "uuid"
     album_action = "download"
 

@@ -15,6 +15,7 @@ class CommonConfig(AppConfig):
         from workspace.common.in_lists import bind_long_lists
         from workspace.common.search.checks import check_sqlite_fts_support
         from workspace.common.search.schema import rebuild_sqlite_fts_indexes
+        from workspace.common.serializers import bind_relation_messages
         from workspace.common.vectors.checks import check_vector_backends
         from workspace.common.vectors.sqlite import load_sqlite_vec
 
@@ -23,6 +24,7 @@ class CommonConfig(AppConfig):
 
         bind_long_lists()
         bind_bulk_update()
+        bind_relation_messages()
 
         # Before any query: a connection opened without sqlite-vec keeps
         # serving vector search from the numpy fallback.

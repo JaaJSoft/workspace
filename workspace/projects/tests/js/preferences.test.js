@@ -12,7 +12,12 @@ function deferredFetch() {
 }
 
 function load(fetchImpl) {
-  return loadScripts(['workspace/core/static/core/js/user_settings.js', 'workspace/projects/ui/static/projects/ui/js/preferences.js'], {
+  return loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/core/static/core/js/user_settings.js',
+    'workspace/projects/ui/static/projects/ui/js/preferences.js',
+  ], {
     document: { getElementById: () => null },
     fetch: fetchImpl,
     getCSRFToken: () => 'token',
@@ -22,6 +27,11 @@ function load(fetchImpl) {
       this.detail = opts && opts.detail;
     },
   });
+}
+
+// A refused write, answering *body* the way the API does.
+function refused(body = {}) {
+  return { ok: false, status: 400, json: async () => body };
 }
 
 function settle() {
@@ -50,7 +60,7 @@ test('update rolls back the optimistic value when the request fails', async () =
   const prefs = load(impl).projectsPreferences();
 
   prefs.update('reminder_hour', 9);
-  calls[0].resolve({ ok: false });
+  calls[0].resolve(refused());
   await settle();
 
   assert.equal(prefs.prefs.reminder_hour, 8);
@@ -64,7 +74,7 @@ test('a stale failure does not clobber a newer successful update', async () => {
   prefs.update('notify_level', 'none'); // B, succeeds first
   calls[1].resolve({ ok: true });
   await settle();
-  calls[0].resolve({ ok: false });
+  calls[0].resolve(refused());
   await settle();
 
   assert.equal(prefs.prefs.notify_level, 'none');
@@ -79,7 +89,7 @@ test('set rolls back the override when the request fails', async () => {
   });
 
   level.set('in_app');
-  calls[0].resolve({ ok: false });
+  calls[0].resolve(refused());
   await settle();
 
   assert.equal(level.override, '');
@@ -115,8 +125,59 @@ test('a stale failure does not resurrect an override reset in the meantime', asy
   level.reset(); // B (DELETE), succeeds first
   calls[1].resolve({ ok: true });
   await settle();
-  calls[0].resolve({ ok: false });
+  calls[0].resolve(refused());
   await settle();
 
   assert.equal(level.override, '');
+});
+
+test('update shows why the server refused the value', async () => {
+  const { impl, calls } = deferredFetch();
+  const ctx = load(impl);
+  const alerts = [];
+  ctx.AppAlert = { error: (message) => alerts.push(message) };
+  const prefs = ctx.projectsPreferences();
+
+  prefs.update('reminder_hour', 25);
+  calls[0].resolve(refused({ value: ['Ensure this value is less than or equal to 23.'] }));
+  await settle();
+
+  assert.equal(prefs.prefs.reminder_hour, 8);
+  assert.deepEqual(alerts, ['Ensure this value is less than or equal to 23.']);
+});
+
+test('update keeps its own words when the request got no answer', async () => {
+  const { impl, calls } = deferredFetch();
+  const ctx = load(impl);
+  const alerts = [];
+  ctx.AppAlert = { error: (message) => alerts.push(message) };
+  const prefs = ctx.projectsPreferences();
+
+  prefs.update('reminder_hour', 9);
+  calls[0].reject(new TypeError('Failed to fetch'));
+  await settle();
+
+  assert.equal(prefs.prefs.reminder_hour, 8);
+  assert.deepEqual(alerts, ['Failed to save preference']);
+});
+
+test('set shows why the server refused the level, or its own words', async () => {
+  const { impl, calls } = deferredFetch();
+  const ctx = load(impl);
+  const alerts = [];
+  ctx.AppAlert = { error: (message) => alerts.push(message) };
+  const level = ctx.projectNotificationLevel({ url: '/nl', override: '', moduleLevel: 'all' });
+
+  level.set('in_app');
+  calls[0].resolve(refused({ detail: 'You are no longer a member of this project.' }));
+  await settle();
+  level.set('none');
+  calls[1].reject(new TypeError('Failed to fetch'));
+  await settle();
+
+  assert.equal(level.override, '');
+  assert.deepEqual(alerts, [
+    'You are no longer a member of this project.',
+    'Failed to save notification level',
+  ]);
 });

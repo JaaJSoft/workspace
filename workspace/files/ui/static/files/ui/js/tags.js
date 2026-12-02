@@ -124,7 +124,7 @@ window.tagsMixin = function tagsMixin() {
                 body: JSON.stringify({ is_favorite: !tag.is_favorite }),
             });
             if (!resp.ok) {
-                this.tagManager.error = gettext('Failed to update the tag.');
+                this.tagManager.error = await window.apiErrorFrom(resp, gettext('Failed to update the tag.'));
                 return;
             }
             this._replaceTag(await resp.json());
@@ -146,7 +146,7 @@ window.tagsMixin = function tagsMixin() {
                 headers: { 'X-CSRFToken': getCSRFToken() },
             });
             if (!(resp.ok || resp.status === 204)) {
-                this.tagManager.error = gettext('Failed to delete the tag.');
+                this.tagManager.error = await window.apiErrorFrom(resp, gettext('Failed to delete the tag.'));
                 return;
             }
             this._removeTag(tag.uuid);
@@ -178,8 +178,7 @@ window.tagsMixin = function tagsMixin() {
             });
             m.busy = false;
             if (!resp.ok) {
-                const data = await resp.json().catch(() => null);
-                m.error = window.fileActions.firstErrorMessage(data, gettext('Failed to merge the tags.'));
+                m.error = await window.apiErrorFrom(resp, gettext('Failed to merge the tags.'));
                 return;
             }
             const merged = await resp.json();
@@ -206,7 +205,7 @@ window.tagsMixin = function tagsMixin() {
                 headers: { 'X-CSRFToken': getCSRFToken() },
             });
             if (!resp.ok) {
-                this.tagManager.error = gettext('Failed to delete the unused tags.');
+                this.tagManager.error = await window.apiErrorFrom(resp, gettext('Failed to delete the unused tags.'));
                 return;
             }
             this.allTags = this.allTags.filter((t) => t.file_count);
@@ -285,8 +284,7 @@ window.tagsMixin = function tagsMixin() {
             });
 
             if (!resp.ok) {
-                const data = await resp.json().catch(function() { return null; });
-                m.error = window.fileActions.firstErrorMessage(data, gettext('Failed to save tag.'));
+                m.error = await window.apiErrorFrom(resp, gettext('Failed to save tag.'));
                 m.saving = false;
                 return;
             }

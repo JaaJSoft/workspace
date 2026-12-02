@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { loadScript, loadScripts } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 
 const GOAL = {
   uuid: 'goal-1',
@@ -32,9 +32,17 @@ const localtime = loadScripts([
   MutationObserver: class { observe() {} },
 });
 
-function buildApp() {
-  const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/bot.js', {
+function buildApp({ fetch } = {}) {
+  // base.html loads the reader of refused requests on every page.
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/chat/ui/static/chat/ui/js/bot.js',
+  ], {
     document: { getElementById: () => null },
+    getCSRFToken: () => 'token',
+    console: { error: () => {} },
+    ...(fetch ? { fetch } : {}),
   });
   ctx.wallClockToIso = localtime.wallClockToIso;
   ctx.isoToWallClock = localtime.isoToWallClock;
@@ -109,7 +117,7 @@ test('saving refuses an empty title or objective without calling the API', async
 test('saving sends the edited fields and closes the editor', async () => {
   const app = buildApp();
   let sent = null;
-  app._patchGoal = async (goal, payload) => { sent = { goal, payload }; return { ...GOAL }; };
+  app._patchGoal = async (goal, payload) => { sent = { goal, payload }; return { goal: { ...GOAL } }; };
 
   app.editGoal(GOAL);
   app.goalEditor.success_criteria = 'Lease signed and keys received.';
@@ -125,7 +133,7 @@ test('saving sends the edited fields and closes the editor', async () => {
 test('a cleared next check-in keeps the current schedule instead of sending null', async () => {
   const app = buildApp();
   let sent = null;
-  app._patchGoal = async (goal, payload) => { sent = payload; return { ...GOAL }; };
+  app._patchGoal = async (goal, payload) => { sent = payload; return { goal: { ...GOAL } }; };
 
   app.editGoal(GOAL);
   app.goalEditor.next_check_at = '';
@@ -134,14 +142,41 @@ test('a cleared next check-in keeps the current schedule instead of sending null
   assert.ok(!('next_check_at' in sent));
 });
 
-test('a failed save keeps the editor open and reports the error', async () => {
-  const app = buildApp();
-  app._patchGoal = async () => null;
+test('a save that never reached the server keeps the editor open and says it failed', async () => {
+  const app = buildApp({ fetch: async () => { throw new TypeError('Failed to fetch'); } });
 
   app.editGoal(GOAL);
   await app.saveGoalEdit();
 
   assert.equal(app.goalEditor.open, true);
   assert.equal(app.goalEditor.saving, false);
-  assert.match(app.goalEditor.error, /Could not save/);
+  assert.equal(app.goalEditor.error, 'Could not save the goal. Please try again.');
+});
+
+test('a save the server refuses keeps the editor open and says what was wrong', async () => {
+  const app = buildApp({
+    fetch: async () => ({
+      ok: false,
+      status: 400,
+      json: async () => ({ deadline: ['Datetime has wrong format.'] }),
+    }),
+  });
+
+  app.editGoal(GOAL);
+  await app.saveGoalEdit();
+
+  assert.equal(app.goalEditor.open, true);
+  assert.equal(app.goalEditor.error, 'Datetime has wrong format.');
+});
+
+test('a saved goal replaces the one listed', async () => {
+  const saved = { ...GOAL, title: 'Find a flat in Lyon' };
+  const app = buildApp({ fetch: async () => ({ ok: true, json: async () => saved }) });
+  app.agentGoals = [{ ...GOAL }];
+
+  app.editGoal(GOAL);
+  await app.saveGoalEdit();
+
+  assert.equal(app.goalEditor.open, false);
+  assert.equal(app.agentGoals[0].title, 'Find a flat in Lyon');
 });

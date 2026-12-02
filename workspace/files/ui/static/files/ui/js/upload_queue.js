@@ -481,9 +481,7 @@ window.sendFileUpload = function sendFileUpload(file, options, onProgress, onRet
         resolve({ status: xhr.status, body });
         return;
       }
-      const error = new Error(window.fileActions.firstErrorMessage(body));
-      error.nameCollision = xhr.status === 400 && Array.isArray(body.name);
-      reject(error);
+      reject(uploadFailure(xhr.status, body));
     };
     xhr.onerror = () => {
       stopWatching();
@@ -552,8 +550,9 @@ function connectionUnavailable() {
   return window.document.visibilityState === 'hidden' || window.navigator?.onLine === false;
 }
 
+// Its message is empty when the refusal gave no reason: the queue words it.
 function uploadFailure(status, body) {
-  const error = new Error(window.fileActions.firstErrorMessage(body));
+  const error = new Error(window.apiErrorMessage(body, ''));
   error.nameCollision = status === 400 && Array.isArray(body.name);
   return error;
 }

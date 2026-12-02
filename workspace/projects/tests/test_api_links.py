@@ -1,5 +1,8 @@
 import uuid as uuid_module
 
+from django.core.cache import cache
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -8,6 +11,7 @@ from workspace.projects.models import TaskEvent, TaskLink
 from workspace.projects.services.links import create_link
 from workspace.projects.services.projects import create_project
 from workspace.projects.services.tasks import create_task
+from workspace.users.services.settings import set_setting
 
 from .base import ProjectTestMixin
 
@@ -129,6 +133,22 @@ class TaskLinkApiTests(ProjectTestMixin, APITestCase):
         self.assertEqual(link_to(frozen.uuid), unknown)
         self.assertFalse(TaskLink.objects.exists())
 
+    def test_a_task_out_of_reach_is_refused_in_words_a_person_reads(self):
+        secret_project = create_project(self.admin, name="Secret")
+        secret = create_task(secret_project, self.admin, title="Hidden")
+        response = self._create(secret, "relates_to")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.json(), {"task": ["Task not found."]})
+
+        self.addCleanup(cache.clear)
+        set_setting(self.member, "core", "language", "fr")
+        self.client.force_authenticate(None)
+        self.client.force_login(self.member)
+        response = self.client.post(
+            self.base_url, {"task": str(secret.uuid), "relation": "relates_to"}
+        )
+        self.assertEqual(response.json(), {"task": ["Tâche introuvable."]})
+
     def test_cross_project_link_works_when_both_are_accessible(self):
         other_project = create_project(self.admin, name="Other project")
         other_task = create_task(other_project, self.admin, title="Elsewhere")
@@ -185,6 +205,21 @@ class TaskLinkApiTests(ProjectTestMixin, APITestCase):
         response = self.client.delete(self._link_url(link.uuid))
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(TaskLink.objects.exists())
+
+    def test_removing_a_link_reads_the_caller_roles_once(self):
+        elsewhere = create_project(self.admin, name="Elsewhere")
+        far = create_task(elsewhere, self.admin, title="Far")
+        link = create_link(self.task, far, "blocks")
+        self.client.force_authenticate(self.member)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.delete(self._link_url(link.uuid))
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        role_reads = [
+            q
+            for q in queries.captured_queries
+            if '"projects_projectmember"."role"' in q["sql"]
+        ]
+        self.assertEqual(len(role_reads), 1)
 
     def test_a_link_out_of_reach_answers_like_one_that_does_not_exist(self):
         link = create_link(self.task, self.other, "blocks")

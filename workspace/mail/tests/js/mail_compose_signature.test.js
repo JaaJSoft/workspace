@@ -18,7 +18,7 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 
 // ----- Minimal stubs needed at load time -----
 
@@ -52,7 +52,11 @@ function _parseEmails(str) {
   return str.split(/[,;]\s*/).map(s => s.trim()).filter(Boolean);
 }
 
-const ctx = loadScript('workspace/mail/ui/static/mail/ui/js/mail_compose.js', {
+const ctx = loadScripts([
+  'workspace/common/static/ui/js/uuid.js',
+  'workspace/common/static/ui/js/api_errors.js',
+  'workspace/mail/ui/static/mail/ui/js/mail_compose.js',
+], {
   localStorage: localStorageStub,
   _defaultCompose,
   _parseEmails,

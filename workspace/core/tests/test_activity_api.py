@@ -217,6 +217,21 @@ class ActivityDepthTests(ActivityApiCase):
         self.assertEqual(resp.status_code, 200)
         providers.assert_called_once()
 
+    def test_a_page_longer_than_the_feed_serves_is_refused_before_any_read(self):
+        with patch(REGISTRY_FEED, return_value=[]) as providers:
+            resp = self.client.get(EVENTS, {"limit": 101})
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.json()), ["limit"])
+        providers.assert_not_called()
+
+    def test_the_longest_page_still_reads(self):
+        with patch(REGISTRY_FEED, return_value=[]) as providers:
+            resp = self.client.get(EVENTS, {"limit": 100})
+
+        self.assertEqual(resp.status_code, 200)
+        providers.assert_called_once()
+
     def test_the_dashboard_feed_reads_nothing_past_the_depth(self):
         from django.urls import reverse
 

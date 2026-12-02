@@ -7,7 +7,7 @@ repeats. Both come out in agenda order, an all-day event at the start of its
 day in the reader's zone.
 """
 
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 from uuid import UUID
 
@@ -21,14 +21,15 @@ from ..models import Event, EventMember, Poll
 from ..queries import undeclined_events, visible_events_q
 from ..recurrence import next_occurrences_after, occurrences_in_range, overlap_q
 from ..serializers import EventSerializer
-from .timezones import all_day_label
+from .timezones import all_day_label, local_day_start
 
 _instant = InstantField().to_representation
 
 # How many events the list with no end is read from one `start`. Reading a
 # page costs what reading every row before it costs - each series is walked
-# from the start again - so the depth is bounded, and a reader going further
-# moves `start` forward to the last event it holds.
+# from the start again - so the depth is bounded. A reader going further
+# moves `start` to the last event it holds (see ``EventListing``), and its
+# offset only skips what it holds there.
 AGENDA_DEPTH = 10_000
 
 
@@ -101,6 +102,13 @@ class EventListing:
     for (the filters of the request); left out, the events the reader
     declined are dropped. *context* is the serializer's: it names the
     request, or the ``viewer`` a task lists for.
+
+    Without *end*, a timed event is listed from its instant on, an all-day
+    one from the reader's day of *start* on. A reader reads on from the
+    start of the last row it holds (its day, for an all-day row, unless
+    that is the day it began on: its day starts before the first *start*),
+    skipping with the offset the rows it holds that the list takes in
+    again. That gets what one long read would, at the cost of about a page.
     """
 
     def __init__(self, user, *, start, end=None, narrow=None, tz=None, context=None):
@@ -142,8 +150,7 @@ class EventListing:
         storage instant, a reader west of UTC would find tomorrow's all-day
         event among tonight's."""
         if all_day:
-            day = start.astimezone(UTC).date()
-            start = datetime.combine(day, time.min, tzinfo=self.tz)
+            start = local_day_start(start.astimezone(UTC).date(), self.tz)
         return (start, str(row_id))
 
     def _rows(self, events):

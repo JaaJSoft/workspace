@@ -345,8 +345,8 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
         window.dispatchEvent(new CustomEvent('file-favorite-changed', {
           detail: { uuid, isFavorite },
         }));
-      } catch (_) {
-        window.AppAlert.error(gettext('Failed to update favorites'));
+      } catch (error) {
+        window.AppAlert.error(error.message || gettext('Failed to update favorites'));
       } finally {
         this._favoriteBusy = false;
       }

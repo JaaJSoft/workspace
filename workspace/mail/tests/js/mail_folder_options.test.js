@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 
 // flatFolderOptions powers the folder <select>s (apply / move-to-folder) in the
 // rules dialog. It must list folders in the same order the sidebar shows them
@@ -10,7 +10,11 @@ const { loadScript } = require('../../../common/tests/js/loader');
 // path) and tag each with `_depth` for indentation - regardless of the
 // sidebar's expand/collapse state.
 function makeApp() {
-  const ctx = loadScript('workspace/mail/ui/static/mail/ui/js/mail_folders.js');
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/mail/ui/static/mail/ui/js/mail_folders.js',
+  ]);
   const app = ctx.mailFoldersMixin();
   app.folders = {
     acc: [

@@ -12,7 +12,7 @@ from rest_framework.generics import (
     ListCreateAPIView,
     RetrieveUpdateDestroyAPIView,
 )
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import SAFE_METHODS, AllowAny
 from rest_framework.response import Response
 
 from workspace.common.client_address import client_address
@@ -57,14 +57,15 @@ class PollRowsMixin:
     lookup_field = "uuid"
 
     def get_queryset(self):
-        return with_details(Poll.objects.all())
+        # The row alone: a write answers with the poll read again once
+        # written (``answer``), its slots, invitees and votes with it.
+        return Poll.objects.select_related("created_by")
 
     def get_object(self):
         try:
-            poll = super().get_object()
+            return super().get_object()
         except Http404:
             raise NotFound(_("Poll not found.")) from None
-        return attach_votes([poll])[0]
 
     def own_poll(self):
         poll = self.get_object()
@@ -122,8 +123,13 @@ class PollListView(PollRowsMixin, ListCreateAPIView):
 class PollDetailView(PollRowsMixin, RetrieveUpdateDestroyAPIView):
     http_method_names = ["get", "patch", "delete", "head", "options"]
 
+    def get_queryset(self):
+        if self.request.method in SAFE_METHODS:
+            return with_details(Poll.objects.all())
+        return super().get_queryset()
+
     def retrieve(self, request, *args, **kwargs):
-        poll = self.get_object()
+        poll = attach_votes([self.get_object()])[0]
         mark_source_read(request.user, poll)
         return Response(self.get_serializer(poll).data)
 

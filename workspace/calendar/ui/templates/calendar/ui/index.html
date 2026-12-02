@@ -127,7 +127,7 @@
         <div class="agenda-inner">
           <!-- Empty state -->
           <template
-            x-if="agenda.initialLoaded && agenda.events.length === 0 && !agenda.loading"
+            x-if="agenda.initialLoaded && agenda.events.length === 0 && !agenda.loading && !agenda.failed"
           >
             <div class="empty-state py-20">
               <i data-lucide="calendar-x" class="empty-state-icon"></i>
@@ -214,13 +214,26 @@
             </section>
           </template>
 
+          <template x-if="agenda.failed">
+            <inline-alert type="error" class="my-4" message="{% translate "The agenda could not be loaded." %}">
+            <button
+              slot="actions"
+              type="button"
+              class="btn btn-xs"
+              @click="retryAgenda()"
+            >
+              {% translate "Retry" %}
+            </button>
+            </inline-alert>
+          </template>
+
           <!-- Intersection sentinel for auto-load on scroll -->
           <div x-ref="agendaSentinel" class="agenda-sentinel" aria-hidden="true"></div>
 
           <!-- Load more (fallback button; auto-load runs via IntersectionObserver) -->
           <div
             class="agenda-load-more"
-            x-show="agenda.nextAfter !== null && agenda.initialLoaded"
+            x-show="agenda.hasMore && agenda.initialLoaded && !agenda.failed"
           >
             <button
               type="button"

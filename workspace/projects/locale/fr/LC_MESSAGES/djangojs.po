@@ -12,6 +12,10 @@ msgstr ""
 "1000000 == 0 ? 1 : 2;\n"
 
 #: ui/static/projects/ui/js/board.js
+msgid "Could not create the label."
+msgstr "Impossible de créer l’étiquette."
+
+#: ui/static/projects/ui/js/board.js
 msgid "Unknown user"
 msgstr "Utilisateur inconnu"
 
@@ -28,6 +32,13 @@ msgstr[1] ""
 "%(count)s de tâches commencent après cette échéance : rien n’a été modifié."
 msgstr[2] ""
 "%(count)s tâches commencent après cette échéance : rien n’a été modifié."
+
+#: ui/static/projects/ui/js/board.js
+msgid "%(count)s task no longer exists: nothing was changed."
+msgid_plural "%(count)s tasks no longer exist: nothing was changed."
+msgstr[0] "%(count)s tâche n’existe plus : rien n’a été modifié."
+msgstr[1] "%(count)s de tâches n’existent plus : rien n’a été modifié."
+msgstr[2] "%(count)s tâches n’existent plus : rien n’a été modifié."
 
 #: ui/static/projects/ui/js/board.js
 msgid "Could not update the tasks."

@@ -345,13 +345,20 @@ class TaskCreationTests(MailFixtureMixin, APITestCase):
                 self.assertEqual(refusal(field, hidden, **body), absent)
         self.assertFalse(AITask.objects.exists())
 
-    def test_a_trashed_message_is_not_worked_on(self):
+    def test_a_message_retired_since_it_was_opened_is_still_worked_on(self):
+        # A move retires the row when the server does not say where the copy
+        # went, and a sync retires one it no longer finds: the message the
+        # caller opened is still theirs, and the worker reads it.
         from django.utils import timezone
 
         MailMessage.objects.filter(pk=self.msg.pk).update(deleted_at=timezone.now())
-        resp = self._start(type="summarize", message=str(self.msg.uuid))
-        self.assertEqual(resp.status_code, 400)
-        self.assertEqual(list(resp.json()), ["message"])
+        for body in (
+            {"type": "summarize"},
+            {"type": "reply", "instructions": "Say yes"},
+        ):
+            with self.subTest(type=body["type"]):
+                resp = self._start(message=str(self.msg.uuid), **body)
+                self.assertEqual(resp.status_code, 202, resp.content)
 
     def test_a_folder_of_another_account_than_the_one_named_is_refused(self):
         second, their_inbox, _message = self._mailbox(

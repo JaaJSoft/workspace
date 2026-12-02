@@ -18,16 +18,20 @@ window.projectsPreferences = function projectsPreferences() {
       const previous = this.prefs[key];
       this.prefs[key] = value;
       const gen = (this._gen[key] = (this._gen[key] || 0) + 1);
+      const failed = gettext('Failed to save preference');
       window.saveUserSetting('projects', key, value).then(() => {
         if (key === 'notify_level' && gen === this._gen[key]) {
           // The header bell shows this value whenever no per-project
           // override is set; keep it in sync without a page swap.
           window.dispatchEvent(new CustomEvent('projects-notify-level-changed', { detail: { level: value } }));
         }
-      }).catch(() => {
-        if (gen !== this._gen[key]) return;
+      }).catch((error) => (
+        // A refusal carries the response; a request that got no answer has none.
+        error.response ? window.apiErrorFrom(error.response, failed) : failed
+      )).then((failure) => {
+        if (!failure || gen !== this._gen[key]) return;
         this.prefs[key] = previous;
-        if (window.AppAlert) window.AppAlert.error(gettext('Failed to save preference'));
+        if (window.AppAlert) window.AppAlert.error(failure);
       });
     },
   };
@@ -62,13 +66,15 @@ window.projectNotificationLevel = function projectNotificationLevel(opts) {
       const previous = this.override;
       this.override = next;
       const gen = ++this._gen;
-      request().then((resp) => {
-        if (!resp.ok) throw new Error('rejected');
-      }).catch(() => {
-        if (gen !== this._gen) return;
-        this.override = previous;
-        if (window.AppAlert) window.AppAlert.error(gettext('Failed to save notification level'));
-      });
+      const failed = gettext('Failed to save notification level');
+      request()
+        .then((resp) => (resp.ok ? '' : window.apiErrorFrom(resp, failed)))
+        .catch(() => failed)
+        .then((failure) => {
+          if (!failure || gen !== this._gen) return;
+          this.override = previous;
+          if (window.AppAlert) window.AppAlert.error(failure);
+        });
     },
   };
 };

@@ -72,27 +72,6 @@ window.fileActions = {
         });
     },
 
-    // DRF answers either {detail: "..."} or {field: ["..."]}, nested under
-    // the index of an item in a list; surface the first human-readable
-    // message from whichever shape came back, or `fallback` without one.
-    firstErrorMessage: function(body, fallback = gettext('Unknown error')) {
-        if (!body || typeof body !== 'object') return fallback;
-        if (typeof body.detail === 'string') return body.detail;
-        for (const value of Object.values(body)) {
-            if (typeof value === 'string') return value;
-            if (Array.isArray(value) && typeof value[0] === 'string') return value[0];
-            if (value && typeof value === 'object') return window.fileActions.firstErrorMessage(value, fallback);
-        }
-        return fallback;
-    },
-
-    // Rejects with the reason a refused response gives, or `fallback`.
-    _refuse: function(resp, fallback) {
-        return resp.json().catch(function() { return null; }).then(function(body) {
-            throw new Error(window.fileActions.firstErrorMessage(body, fallback));
-        });
-    },
-
     // ── Favorites, pins and sensitive files ──────────────
 
     // Each resolves to the uuids, all as asked, and rejects when the server
@@ -129,8 +108,7 @@ window.fileActions = {
                 body: JSON.stringify(payload),
             });
             if (!resp.ok) {
-                const body = await resp.json().catch(function() { return null; });
-                const error = new Error(window.fileActions.firstErrorMessage(body, ''));
+                const error = new Error(await window.apiErrorFrom(resp, ''));
                 error.done = done;
                 throw error;
             }
@@ -190,8 +168,8 @@ window.fileActions = {
      * Create a folder. Resolves with the created file object, rejects on error.
      * Closes the dialog on success.
      */
-    createFolder: function(name, parent) {
-        return fetch('/api/v1/files', {
+    createFolder: async function(name, parent) {
+        const resp = await fetch('/api/v1/files', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -202,22 +180,19 @@ window.fileActions = {
                 node_type: 'folder',
                 parent: parent || null,
             }),
-        }).then(function(resp) {
-            if (!resp.ok) {
-                return window.fileActions._refuse(resp, gettext('Failed to create folder'));
-            }
-            const dlg = document.getElementById('create-folder-dialog');
-            if (dlg) dlg.close();
-            return resp.json();
         });
+        if (!resp.ok) throw new Error(await window.apiErrorFrom(resp, gettext('Failed to create folder')));
+        const dlg = document.getElementById('create-folder-dialog');
+        if (dlg) dlg.close();
+        return resp.json();
     },
 
     /**
      * Create a group folder. Resolves with the created object, rejects on error.
      * Closes the dialog on success.
      */
-    createGroupFolder: function(groupId, groupName) {
-        return fetch('/api/v1/files', {
+    createGroupFolder: async function(groupId, groupName) {
+        const resp = await fetch('/api/v1/files', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -228,32 +203,26 @@ window.fileActions = {
                 node_type: 'folder',
                 group: groupId,
             }),
-        }).then(function(resp) {
-            if (!resp.ok) {
-                return window.fileActions._refuse(resp, gettext('Failed to create group folder'));
-            }
-            const dlg = document.getElementById('create-group-folder-dialog');
-            if (dlg) dlg.close();
-            return resp.json();
         });
+        if (!resp.ok) throw new Error(await window.apiErrorFrom(resp, gettext('Failed to create group folder')));
+        const dlg = document.getElementById('create-group-folder-dialog');
+        if (dlg) dlg.close();
+        return resp.json();
     },
 
-    renameItem: function(uuid, newName) {
-        return fetch('/api/v1/files/' + uuid, {
+    renameItem: async function(uuid, newName) {
+        const resp = await fetch('/api/v1/files/' + uuid, {
             method: 'PATCH',
             headers: {
                 'Content-Type': 'application/json',
                 'X-CSRFToken': getCSRFToken(),
             },
             body: JSON.stringify({ name: newName }),
-        }).then(function(resp) {
-            if (!resp.ok) {
-                return window.fileActions._refuse(resp, gettext('Failed to rename'));
-            }
-            const dlg = document.getElementById('rename-dialog');
-            if (dlg) dlg.close();
-            return resp.json();
         });
+        if (!resp.ok) throw new Error(await window.apiErrorFrom(resp, gettext('Failed to rename')));
+        const dlg = document.getElementById('rename-dialog');
+        if (dlg) dlg.close();
+        return resp.json();
     },
 
     // Replaces the bytes of a file with `content` (a string or a Blob) and
@@ -299,10 +268,7 @@ window.fileActions = {
                 body: JSON.stringify({ uuids: uuids }),
             });
             if (!resp.ok) {
-                const body = await resp.json().catch(function() { return null; });
-                window.AppAlert.error(
-                    window.fileActions.firstErrorMessage(body, gettext('Failed to download selected files'))
-                );
+                window.AppAlert.error(await window.apiErrorFrom(resp, gettext('Failed to download selected files')));
                 return;
             }
             const blob = await resp.blob();

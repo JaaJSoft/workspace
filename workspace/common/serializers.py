@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import connections, models
 from django.utils import timezone
 from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
 from drf_spectacular.extensions import OpenApiSerializerFieldExtension
 from drf_spectacular.plumbing import build_array_type, build_basic_type
 from drf_spectacular.types import OpenApiTypes
@@ -50,6 +51,26 @@ class _OneQueryManyRelatedField(ManyRelatedField):
         if not self.allow_empty and len(data) == 0:
             self.fail("empty")
         return self.child_relation.to_internal_values(data)
+
+
+# A relation refuses an identifier it cannot resolve in the same words whether
+# the row does not exist or the caller cannot reach it: telling the two apart
+# would confirm that someone else's row exists.
+UNREACHABLE = gettext_lazy("This item does not exist or is out of your reach.")
+UNREACHABLE_ROW = gettext_lazy("Item %(uuid)s does not exist or is out of your reach.")
+
+
+def bind_relation_messages():
+    """Give every primary key relation of the API the readable refusal, in
+    place of DRF's ``Invalid pk "<value>" - object does not exist.``.
+
+    Bound once when ``common`` loads, on the class itself: each serializer
+    builds its fields again per instance, so every relation picks it up,
+    the ones ``ModelSerializer`` builds for a foreign key included.
+    """
+    serializers.PrimaryKeyRelatedField.default_error_messages["does_not_exist"] = (
+        UNREACHABLE
+    )
 
 
 class ManyInOneQuery:

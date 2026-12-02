@@ -51,6 +51,8 @@ const localStorageStub = (() => {
 
 // mail_accounts.js holds the helper that reads a refused field's sentence.
 const ctx = loadScripts([
+  'workspace/common/static/ui/js/uuid.js',
+  'workspace/common/static/ui/js/api_errors.js',
   'workspace/mail/ui/static/mail/ui/js/mail_accounts.js',
   'workspace/mail/ui/static/mail/ui/js/mail_compose.js',
 ], {

@@ -1,14 +1,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadScript, loadScripts } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 
+// What base.html loads on every page, ahead of faces.js.
+const API_ERRORS = ['workspace/common/static/ui/js/uuid.js', 'workspace/common/static/ui/js/api_errors.js'];
 const FACES_JS = 'workspace/photos/ui/static/photos/ui/js/faces.js';
 const API = '/api/v1/photos';
 const PEOPLE = '/api/v1/people';
 const PAGE = 'limit=1000&offset=0';
 
 function mixin(documentData = {}) {
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: {
       getElementById: (id) => (id in documentData ? { textContent: JSON.stringify(documentData[id]) } : null),
     },
@@ -34,7 +36,7 @@ const refusal = (status, data) => reply(data, { status });
 // answered by `respond`: the data of a 200, a reply(), or nothing for a 204.
 function api(respond = () => undefined, globals = {}) {
   const requests = [];
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: { getElementById: () => null },
     getCSRFToken: () => 'token',
     fetch: async (url, options) => {
@@ -354,6 +356,29 @@ test('a contact People refuses names nothing', async () => {
   assert.deepEqual(faces.reloads, []);
 });
 
+test('a refusal of several values reads as one sentence, the one about them all first', async () => {
+  const { faces, errors } = namingPage(['c1'], (url) => (url === PEOPLE
+    ? refusal(400, {
+      display_name: ['Ensure this field has no more than 255 characters.'],
+      non_field_errors: ['A contact needs a name or an email address.'],
+    })
+    : undefined));
+  faces.nameDialog.query = 'Léa';
+
+  await faces.createName();
+
+  assert.deepEqual(errors, ['A contact needs a name or an email address.']);
+});
+
+test('a refusal that says nothing names its status', async () => {
+  const { faces, errors } = namingPage(['c1'], (url) => (url === PEOPLE ? refusal(502, {}) : undefined));
+  faces.nameDialog.query = 'Léa';
+
+  await faces.createName();
+
+  assert.deepEqual(errors, ['Request failed (502)']);
+});
+
 test('a naming that fails takes the new contact back out of People', async () => {
   // c2 refuses: Léa would stay in People named after one cluster of two, and
   // a second try would add a namesake.
@@ -649,7 +674,7 @@ test('a failed reload after not this person is reported, not swallowed', async (
 // ── Review page ─────────────────────────────────────
 
 function review(documentData = {}) {
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: {
       getElementById: (id) => (id in documentData ? { textContent: JSON.stringify(documentData[id]) } : null),
     },
@@ -697,7 +722,7 @@ function reviewPage({
 } = {}) {
   const requests = [];
   const events = [];
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: {
       getElementById: (id) => (id === 'photos-review-data' ? { textContent: JSON.stringify({ cards, to_name: toName, to_check: toCheck }) } : null),
     },
@@ -715,7 +740,8 @@ function reviewPage({
       if (url in responses) {
         const answer = responses[url];
         const data = typeof answer === 'function' ? answer(body) : answer;
-        return data instanceof Error ? refusal(400, { detail: data.message }) : reply(data);
+        if (data instanceof Error) return refusal(400, { detail: data.message });
+        return data && data.isReply ? data : reply(data);
       }
       if (url === PEOPLE) return reply({ uuid: 'p-new', display_name: body.display_name });
       if (options.method === 'PATCH') return reply({ uuid: url.split('/').pop() });
@@ -985,6 +1011,27 @@ test('a refused answer keeps the card, and reloads once something went through',
   assert.equal(component.reloads, 1);
 });
 
+// What a batch answers when a face it names is gone since the page was drawn.
+const goneFace = (uuid) => refusal(400, { uuids: [`Invalid pk "${uuid}" - object does not exist.`] });
+
+test('a card naming a face gone since reads the list again, though nothing went through', async () => {
+  const { component, alerts } = reviewPage({
+    cards: [clusterCard('c1', 'f1', 'f2')],
+    responses: { [BATCH]: goneFace('f2') },
+  });
+  const card = component.cards[0];
+  component.toggleExcluded(card, 'f2');
+
+  const settled = await component.pick(card, { kind: 'person', person: NOAH });
+
+  // Kept as it was, every answer on the card would be refused again.
+  assert.equal(settled, false);
+  assert.deepEqual(alerts.map((a) => [a.type, a.message]), [
+    ['error', 'This changed in the meantime: the list now shows what is left'],
+  ]);
+  assert.equal(component.reloads, 1);
+});
+
 test('a new name no face of the card took keeps the card and the contact out of People', async () => {
   // Every face was skipped: settled, the card would leave with them still to review.
   const loose = { key: 'k1', kind: 'unassigned', guess: null, faces: faces('f1', 'f2') };
@@ -1150,9 +1197,10 @@ test('the typed name belongs to the card whose field is in use', () => {
 
 function board({ responses = {}, alerts = [] } = {}) {
   const requests = [];
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: { getElementById: () => null },
     getCSRFToken: () => 'token',
+    location: { pathname: '/photos/people/p1/faces', search: '' },
     fetch: async (url, options) => {
       const body = options.body ? JSON.parse(options.body) : null;
       requests.push({ url, method: options.method, body });
@@ -1169,6 +1217,7 @@ function board({ responses = {}, alerts = [] } = {}) {
   const component = { ...ctx.faceSelectionMixin(), settled: [] };
   component.facesSettled = (done, action) => component.settled.push([Array.from(done), action]);
   component.closeAssignDialog = () => {};
+  component.$ajax = () => Promise.resolve();
   return { ctx, component, requests, alerts };
 }
 
@@ -1431,6 +1480,27 @@ test('a batch refused for its data says why, wherever the message sits', async (
   assert.deepEqual(Array.from(component.selectedFaces), ['a']);
 });
 
+test('a selection naming a face gone since reads the board again, and says so in words', async () => {
+  const alerts = [];
+  const { component } = board({
+    alerts,
+    responses: { [BATCH]: refusal(400, { uuids: ['Invalid pk "b" - object does not exist.'] }) },
+  });
+  const reloads = [];
+  component.$ajax = (url, opts) => { reloads.push([url, Array.from(opts.targets)]); return Promise.resolve(); };
+  component.selectedFaces = ['a', 'b'];
+
+  const result = await component.applyFaceBatch({ action: 'confirm' });
+
+  assert.equal(result, null);
+  assert.deepEqual(alerts.map((a) => [a.type, a.message]), [
+    ['error', 'Some of these faces changed in the meantime: the page now shows them as they are'],
+  ]);
+  assert.deepEqual(reloads, [['/photos/people/p1/faces', ['photos-nav', 'photos-content']]]);
+  assert.deepEqual(Array.from(component.selectedFaces), []);
+  assert.equal(component.faceBusy, false);
+});
+
 test('"Move to..." lists the contacts and the visible people nobody named', async () => {
   const { ctx, requests } = api((url) => (url.includes('/persons') ? [NINA] : [BOB]), { document: DIALOGS });
   const component = { ...ctx.faceSelectionMixin() };
@@ -1447,7 +1517,7 @@ test('"Move to..." lists the contacts and the visible people nobody named', asyn
 });
 
 function plainBoard(data, options) {
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: { getElementById: (id) => (id === 'board-data' ? { textContent: JSON.stringify(data) } : null) },
   });
   const component = ctx.faceBoard('board-data', options);
@@ -1475,7 +1545,7 @@ test('on a person\'s board, a confirmed face stays and shows as confirmed', () =
 });
 
 test('a moment of a video reads the way its player shows it', () => {
-  const ctx = loadScript(FACES_JS);
+  const ctx = loadScripts([...API_ERRORS, FACES_JS]);
 
   assert.equal(ctx.faceTimeLabel(0), '0:00');
   assert.equal(ctx.faceTimeLabel(42.7), '0:42');
@@ -1485,7 +1555,7 @@ test('a moment of a video reads the way its player shows it', () => {
 
 function viewerEvents() {
   const events = [];
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: { getElementById: () => ({ close() {} }) },
     CustomEvent: class {
       constructor(type, init) {
@@ -1778,7 +1848,7 @@ test('a silhouette card puts its people with any contact with a face, and leaves
 
 function silhouettePage({ faces: tiles = [], total = tiles.length, responses = {}, alerts = [] } = {}) {
   const requests = [];
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: {
       getElementById: (id) => (id === 'silhouettes-data'
         ? { textContent: JSON.stringify({ faces: tiles, total }) }
@@ -1791,7 +1861,7 @@ function silhouettePage({ faces: tiles = [], total = tiles.length, responses = {
       requests.push({ url, body });
       const answer = responses[url];
       const data = typeof answer === 'function' ? answer(body) : answer;
-      return reply(data);
+      return data && data.isReply ? data : reply(data);
     },
     AppAlert: {
       success: (message, options) => alerts.push({ level: 'success', message, options }),
@@ -1805,6 +1875,23 @@ function silhouettePage({ faces: tiles = [], total = tiles.length, responses = {
   component.init();
   return { component, requests, alerts };
 }
+
+test('silhouettes naming one gone since read the board again, and say so in words', async () => {
+  const { component, requests, alerts } = silhouettePage({
+    faces: faces('a1', 'a2'),
+    responses: { [APPEARANCES]: goneFace('a2') },
+  });
+  component.toggleFace('a1');
+  component.toggleFace('a2');
+
+  await component.hideSilhouettes();
+
+  assert.deepEqual(alerts.map((a) => [a.level, a.message]), [
+    ['error', 'Some of these people changed in the meantime: the page now shows them as they are'],
+  ]);
+  assert.deepEqual(requests.filter((r) => r.ajax).map((r) => r.url), ['/photos/people/silhouettes?person=n']);
+  assert.deepEqual(Array.from(component.selectedFaces), []);
+});
 
 test('a person\'s silhouettes taken out of them leave the board', async () => {
   const { component, requests, alerts } = silhouettePage({
@@ -1884,7 +1971,7 @@ test('looking for new faces waits for the card being settled', async () => {
 function facesSettingWriter(answer) {
   const requests = [];
   const errors = [];
-  const ctx = loadScripts(['workspace/core/static/core/js/user_settings.js', FACES_JS], {
+  const ctx = loadScripts([...API_ERRORS, 'workspace/core/static/core/js/user_settings.js', FACES_JS], {
     document: { getElementById: () => null },
     getCSRFToken: () => 't',
     fetch: (url, opts) => {
@@ -1926,7 +2013,7 @@ function frenchNgettext(singular, plural, count) {
 }
 
 test('counted labels follow the language\'s plural rules, not count === 1', () => {
-  const ctx = loadScript(FACES_JS, {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
     document: { getElementById: () => null },
     ngettext: frenchNgettext,
   });

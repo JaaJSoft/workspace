@@ -21,8 +21,7 @@ window.mailAiMixin = function mailAiMixin() {
           body: JSON.stringify({ type: 'summarize', message: message.uuid }),
         });
         if (!resp.ok) {
-          const err = await resp.json();
-          throw new Error(err.detail || gettext('Failed to start summarization'));
+          throw new Error(await window.apiErrorFrom(resp, gettext('Failed to start summarization')));
         }
         const task = await resp.json();
         if (!summary.isCurrent()) return;
@@ -112,8 +111,7 @@ window.mailAiMixin = function mailAiMixin() {
           body: JSON.stringify(body),
         });
         if (!resp.ok) {
-          const err = await resp.json();
-          throw new Error(err.detail || gettext('Failed to start AI composition'));
+          throw new Error(await window.apiErrorFrom(resp, gettext('Failed to start AI composition')));
         }
         const task = await resp.json();
         this._pollAIComposeTask(task.uuid);

@@ -7,6 +7,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadScripts } = require('../../../common/tests/js/loader');
+const { API_ERROR_SCRIPTS } = require('./api');
 
 const MB = 1024 * 1024;
 const SESSION = 's1';
@@ -73,7 +74,7 @@ function makeEnv(answer, { document = {}, timers = 'immediate' } = {}) {
 
   const ctx = loadScripts(
     [
-      'workspace/common/static/ui/js/uuid.js',
+      ...API_ERROR_SCRIPTS,
       'workspace/files/ui/static/files/ui/js/file_actions.js',
       'workspace/files/ui/static/files/ui/js/upload_queue.js',
     ],
@@ -177,6 +178,17 @@ test('a small file keeps the single request', async () => {
   await ctx.sendFileUpload({ name: 'note.txt', size: 10 }, {}, () => {}).promise;
 
   assert.deepEqual(sent.map((x) => `${x.method} ${x.url}`), ['POST /api/v1/files']);
+});
+
+test('a small file the server refuses says why, or leaves the wording to the queue', async () => {
+  const note = { name: 'note.txt', size: 10 };
+  const refused = makeEnv(() => [400, { parent: ['This item does not exist or is out of your reach.'] }]);
+  await assert.rejects(refused.ctx.sendFileUpload(note, {}, () => {}).promise, (error) => (
+    error.message === 'This item does not exist or is out of your reach.' && !error.nameCollision && !error.transient
+  ));
+
+  const unexplained = makeEnv(() => [502]);
+  await assert.rejects(unexplained.ctx.sendFileUpload(note, {}, () => {}).promise, (error) => error.message === '');
 });
 
 test('a chunk the network cut is retried after a wait, from where the server stands', async () => {

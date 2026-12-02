@@ -436,6 +436,10 @@ msgstr "Une étiquette ne peut pas être à la fois ajoutée et retirée."
 msgid "Title cannot be blank."
 msgstr "Le titre ne peut pas être vide."
 
+#: serializers.py
+msgid "Task not found."
+msgstr "Tâche introuvable."
+
 #: services/analytics.py ui/templates/projects/ui/partials/_task_filters.html
 msgid "Unassigned"
 msgstr "Sans responsable"
@@ -834,14 +838,6 @@ msgstr "Aucun epic correspondant"
 #: ui/templates/projects/ui/partials/_label_selector.html
 msgid "No matching labels"
 msgstr "Aucune étiquette correspondante"
-
-#: ui/templates/projects/ui/partials/_label_selector.html
-msgid "Could not create the epic."
-msgstr "Impossible de créer l’epic."
-
-#: ui/templates/projects/ui/partials/_label_selector.html
-msgid "Could not create the label."
-msgstr "Impossible de créer l’étiquette."
 
 #: ui/templates/projects/ui/partials/_preferences_content.html
 msgid "Due-date reminder time"

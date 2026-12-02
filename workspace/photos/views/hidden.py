@@ -4,7 +4,12 @@ Hiding is the caller's own business: it never touches the file, nor what
 anyone else's library shows. A folder hides everything under it.
 """
 
-from drf_spectacular.utils import extend_schema, extend_schema_view
+from django.http import Http404
+from drf_spectacular.utils import (
+    PolymorphicProxySerializer,
+    extend_schema,
+    extend_schema_view,
+)
 from rest_framework.generics import ListAPIView
 
 from workspace.common.views import BatchView, LinkView
@@ -12,9 +17,11 @@ from workspace.files.models import File
 
 from ..filters import HiddenFilter
 from ..models import HiddenFile
-from ..queries import hidden_entries, hideable_files
-from ..serializers import HiddenSerializer
+from ..queries import hidden_entries, hideable_among
+from ..serializers import HiddenSerializer, MediaSerializer
 from ..services.hidden import hide_files, unhide_files
+from .context import named_rows
+from .media import answered_media
 
 
 @extend_schema(tags=["Photos - Hidden"])
@@ -54,8 +61,11 @@ class HiddenView(LinkView):
     queryset = File.objects.none()
     lookup_field = "uuid"
 
-    def get_queryset(self):
-        return hideable_files(self.request.user)
+    def get_object(self):
+        hideable = hideable_among(self.request.user, [self.kwargs["uuid"]])
+        if not hideable:
+            raise Http404
+        return hideable[0]
 
     def perform_link(self, file_obj, data):
         hide_files(self.request.user, [file_obj])
@@ -65,10 +75,25 @@ class HiddenView(LinkView):
 
 
 @extend_schema(tags=["Photos - Hidden"])
+@extend_schema_view(
+    post=extend_schema(
+        responses={
+            200: PolymorphicProxySerializer(
+                component_name="HiddenBatchAnswer",
+                serializers=[HiddenSerializer, MediaSerializer],
+                resource_type_field_name=None,
+                many=True,
+            )
+        }
+    )
+)
 class HiddenBatchView(BatchView):
     """Hide a selection of photos and folders, or bring one back.
 
     `hide` answers what is now hidden; one already hidden is among them.
+    `unhide` answers the photos and videos named as the library now reads
+    them: one under a folder still hidden stays `is_hidden`. A folder is no
+    photo, and is left out of that answer.
     """
 
     queryset = File.objects.none()
@@ -76,16 +101,24 @@ class HiddenBatchView(BatchView):
     batch_name = "Hidden"
     batch_actions = {"hide": None, "unhide": None}
 
-    def get_queryset(self):
-        return hideable_files(self.request.user)
+    def get_rows(self, uuids):
+        return named_rows(hideable_among(self.request.user, uuids), uuids)
+
+    def get_serializer_class(self):
+        if self.request.data.get("action") == "unhide":
+            return MediaSerializer
+        return HiddenSerializer
 
     def perform_hide(self, files, data):
-        hide_files(self.request.user, files)
-        found = {
-            entry.file_id: entry
-            for entry in hidden_entries(self.request.user).filter(file__in=files)
-        }
+        user = self.request.user
+        hide_files(user, files)
+        entries = hidden_entries(user, files=[f.pk for f in files])
+        found = {entry.file_id: entry for entry in entries}
         return [found[f.pk] for f in files if f.pk in found]
 
     def perform_unhide(self, files, data):
-        unhide_files(self.request.user, [f.pk for f in files])
+        user = self.request.user
+        unhide_files(user, [f.pk for f in files])
+        media = [f.pk for f in files if f.node_type == File.NodeType.FILE]
+        found = answered_media(user, media).in_bulk()
+        return [found[pk] for pk in media if pk in found]

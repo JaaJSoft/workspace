@@ -1417,9 +1417,10 @@ class MailFolderMarkReadTests(MailTestMixin, APITestCase):
         self.assertEqual((account, folder), (self.account, self.inbox))
         self.assertEqual(sorted(uids), [100, 101])
 
-    def test_server_refusal_still_marks_read_locally(self):
-        """Same contract as a single message's flag: the UI is optimistic and
-        the next sync reconciles."""
+    def test_server_refusal_still_marks_read_locally_and_says_so(self):
+        """Same contract as a single message's flag: the messages are read
+        here all the same, and the 502 tells the caller the next sync will
+        make them unread again."""
         msg = MailMessage.objects.create(
             account=self.account, folder=self.inbox, imap_uid=100
         )
@@ -1428,7 +1429,14 @@ class MailFolderMarkReadTests(MailTestMixin, APITestCase):
         self.client.force_authenticate(self.user)
         resp = self.client.post(self._url(self.inbox))
 
-        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(resp.status_code, status.HTTP_502_BAD_GATEWAY)
+        self.assertEqual(
+            resp.json(),
+            {
+                "detail": "The mail server refused this change. "
+                "It will be undone at the next sync."
+            },
+        )
         msg.refresh_from_db()
         self.assertTrue(msg.is_read)
 

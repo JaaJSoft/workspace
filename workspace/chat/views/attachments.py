@@ -3,8 +3,10 @@ import logging
 from django.core.files.base import File as DjangoFile
 from django.core.files.storage import default_storage
 from django.http import Http404
+from django.utils.translation import gettext
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import status
+from rest_framework.exceptions import NotFound
 from rest_framework.generics import ListAPIView, RetrieveAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -176,7 +178,7 @@ class AttachmentSaveToFilesView(APIView):
 
         attachment = _reachable_attachments(request.user).filter(pk=uuid).first()
         if attachment is None:
-            raise Http404
+            raise NotFound(gettext("Attachment not found."))
         body = SaveToFilesSerializer(data=request.data)
         body.is_valid(raise_exception=True)
 
@@ -199,7 +201,7 @@ class AttachmentSaveToFilesView(APIView):
             logger.warning(
                 "Chat attachment blob missing for %s", scrub(attachment.file.name)
             )
-            raise Http404 from None
+            raise NotFound(gettext("Attachment not found.")) from None
         # Wrapped in a plain File so the copy gets a storage path of its own:
         # a FieldFile assigned as it is would leave both rows on one blob.
         with source as stream:

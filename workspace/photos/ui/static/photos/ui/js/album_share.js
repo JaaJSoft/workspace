@@ -244,15 +244,17 @@ window.albumShareModal = function albumShareModal() {
     },
 
     // One request per change; a failure leaves the others in place and is
-    // counted in the message.
+    // counted in the message, with the reason the first one gave.
     async save() {
       if (!this.albumUuid || !this.hasChanges()) return;
       this.saving = true;
+      // Resolves to null when the change went through, else to why it did
+      // not: empty when the server said nothing.
       const send = (method, url, body) => fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
         body: body === undefined ? undefined : JSON.stringify(body),
-      }).then((response) => response.ok, () => false);
+      }).then((response) => (response.ok ? null : window.apiErrorFrom(response, '')), () => '');
       const requests = [];
       for (const target of this.pendingAdds) {
         requests.push(() => send('POST', this._api('/shares'), {
@@ -272,16 +274,21 @@ window.albumShareModal = function albumShareModal() {
         requests.push(() => send('PATCH', this._api(), { allow_download: this.pendingAllowDownload }));
       }
       let failed = 0;
+      let reason = '';
       for (const request of requests) {
-        if (!(await request())) failed += 1;
+        const refusal = await request();
+        if (refusal === null) continue;
+        failed += 1;
+        reason = reason || refusal;
       }
       this.saving = false;
       if (failed) {
-        window.AppAlert.error(interpolate(ngettext(
+        const summary = interpolate(ngettext(
           'Some changes failed (%(count)s error)',
           'Some changes failed (%(count)s errors)',
           failed,
-        ), { count: failed }, true));
+        ), { count: failed }, true);
+        window.AppAlert.error(reason ? `${summary} - ${reason}` : summary);
       } else {
         window.AppAlert.success(gettext('Sharing updated'));
       }
@@ -325,11 +332,14 @@ window.albumShareModal = function albumShareModal() {
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
           body: JSON.stringify(body),
         });
-        if (!response.ok) throw new Error(String(response.status));
-        const link = albumLinkRow(await response.json());
-        this.links = [link, ...this.links];
-        this.closeLinkForm();
-        this.copyLinkUrl(link.url);
+        if (response.ok) {
+          const link = albumLinkRow(await response.json());
+          this.links = [link, ...this.links];
+          this.closeLinkForm();
+          this.copyLinkUrl(link.url);
+        } else {
+          window.AppAlert.error(await window.apiErrorFrom(response, gettext('Failed to create the link')));
+        }
       } catch (_) {
         window.AppAlert.error(gettext('Failed to create the link'));
       }
@@ -342,7 +352,10 @@ window.albumShareModal = function albumShareModal() {
           method: 'DELETE',
           headers: { 'X-CSRFToken': getCSRFToken() },
         });
-        if (!response.ok && response.status !== 404) throw new Error(String(response.status));
+        if (!response.ok && response.status !== 404) {
+          window.AppAlert.error(await window.apiErrorFrom(response, gettext('Failed to revoke the link')));
+          return;
+        }
         this.links = this.links.filter((link) => link.uuid !== linkUuid);
       } catch (_) {
         window.AppAlert.error(gettext('Failed to revoke the link'));

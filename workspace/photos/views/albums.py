@@ -11,7 +11,7 @@ from django.db.models import F
 from django.db.models.functions import Lower
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, extend_schema_view
-from rest_framework import serializers, status
+from rest_framework import status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.generics import (
     GenericAPIView,
@@ -21,18 +21,23 @@ from rest_framework.generics import (
 )
 from rest_framework.response import Response
 
-from workspace.common.views import AvailableActionsView, BatchView, LinkView
+from workspace.common.serializers import UNREACHABLE, UNREACHABLE_ROW
+from workspace.common.views import (
+    AvailableActionsView,
+    BatchView,
+    LinkView,
+    rows_in_order,
+)
 from workspace.files.models import File
 
 from ..actions import AlbumActionRegistry
 from ..models import Album, AlbumItem
 from ..queries import (
-    ALL,
     OWNER,
     album_roles,
-    contributable_files,
+    contributable_among,
     direct_share_album_ids,
-    library_files,
+    library_among,
     user_albums,
     visible_album_items,
     visible_item_ids,
@@ -161,14 +166,25 @@ def _items(user, album):
     )
 
 
-def _addable(user, role):
-    """The photos and videos the caller may put in an album.
+def _answered_items(user, album, file_ids):
+    """The items of *album* among *file_ids* that *user* sees, ready for
+    ``AlbumItemSerializer``."""
+    seen = visible_item_ids(user, album, file_ids)
+    return AlbumItem.objects.filter(album=album, file_id__in=seen).select_related(
+        "file__media_item", "added_by"
+    )
+
+
+def _addable(user, role, uuids):
+    """The photos and videos among *uuids* the caller may put in an album.
 
     An owner may add anything they can open: what others may not open stays
     theirs alone (see ``queries.visible_album_items``). An invited member
     adds their own photos and their groups', the ones they can share.
     """
-    return library_files(user, ALL) if role == OWNER else contributable_files(user)
+    if role == OWNER:
+        return library_among(user, uuids)
+    return contributable_among(user, uuids)
 
 
 @extend_schema(tags=["Photos - Albums"])
@@ -209,12 +225,8 @@ class AlbumItemView(AlbumContextMixin, LinkView):
     album_action = {"PUT": "add_items", "DELETE": "remove_items"}
 
     def get_queryset(self):
-        user = self.request.user
-        if self.request.method == "PUT":
-            return _addable(user, self.role)
-        return File.objects.filter(
-            pk__in=visible_album_items(user, [self.album]).values("file_id")
-        )
+        # DELETE answers on its own: only PUT reads the photo named.
+        return _addable(self.request.user, self.role, [self.kwargs["uuid"]])
 
     def perform_link(self, file_obj, data):
         add_items(self.album, [file_obj], added_by=self.request.user)
@@ -250,13 +262,12 @@ class AlbumItemBatchView(AlbumContextMixin, BatchView):
     batch_actions = {"add": None, "remove": None}
     album_action = None
 
-    def get_queryset(self):
+    def get_rows(self, uuids):
         user = self.request.user
         if self.request.data.get("action") == "add":
-            return _addable(user, self.role)
-        return File.objects.filter(
-            pk__in=visible_album_items(user, [self.album]).values("file_id")
-        )
+            return rows_in_order(_addable(user, self.role, uuids), uuids)
+        seen = visible_item_ids(user, self.album, uuids)
+        return rows_in_order(File.objects.filter(pk__in=seen), uuids)
 
     def perform_add(self, files, data):
         self.require_action("add_items")
@@ -269,7 +280,7 @@ class AlbumItemBatchView(AlbumContextMixin, BatchView):
         added = [f.pk for f in files if f.pk not in already]
         found = {
             item.file_id: item
-            for item in _items(self.request.user, self.album).filter(file_id__in=added)
+            for item in _answered_items(self.request.user, self.album, added)
         }
         return [found[pk] for pk in added if pk in found]
 
@@ -302,16 +313,13 @@ class AlbumItemMoveView(AlbumContextMixin, GenericAPIView):
         anchors = {key: data[key] for key in ("before", "after") if key in data}
         named = {*data["uuids"], *anchors.values()}
         seen = visible_item_ids(request.user, self.album, named)
-        unknown = serializers.PrimaryKeyRelatedField.default_error_messages[
-            "does_not_exist"
-        ]
         refused = {}
         missing = [uuid for uuid in data["uuids"] if uuid not in seen]
         if missing:
-            refused["uuids"] = [unknown.format(pk_value=uuid) for uuid in missing]
+            refused["uuids"] = [UNREACHABLE_ROW % {"uuid": uuid} for uuid in missing]
         for key, anchor in anchors.items():
             if anchor not in seen:
-                refused[key] = [unknown.format(pk_value=anchor)]
+                refused[key] = [UNREACHABLE]
             elif anchor in data["uuids"]:
                 refused[key] = [_("A photo cannot be moved next to itself.")]
         if refused:

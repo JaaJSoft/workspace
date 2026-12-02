@@ -109,12 +109,14 @@ window.calendarApp = function calendarApp() {
     // Agenda view state (custom list view, not FullCalendar)
     agenda: {
       events: [],
-      // The instant the list was opened at, and how many rows were read
-      // from it: every page counts its offset from that same instant.
+      // Where the next page reads from: the start of the last event held,
+      // and how many of the events held the list from there takes in again.
       start: null,
       offset: 0,
       hasMore: false,
       loading: false,
+      // The page that could not be read, 'more' or 'refresh', until retried.
+      failed: null,
       // A stream reconnection reloading the list in place (refreshAgenda).
       refreshing: false,
       initialLoaded: false,
@@ -144,6 +146,7 @@ window.calendarApp = function calendarApp() {
           const obj = {};
           arr.forEach(id => obj[id] = true);
           this.visibleCalendars = obj;
+          this._tickNewExternalCalendars();
         } catch (e) {
           this._showAllCalendars();
         }
@@ -232,9 +235,28 @@ window.calendarApp = function calendarApp() {
       this.visibleCalendars = obj;
     },
 
+    // An external calendar added elsewhere (a phone, the API) starts ticked,
+    // as one added here does; one this browser listed before and the user
+    // unticked stays unticked. Until that list was kept, any external
+    // calendar left out of the ticked ones counted as new.
+    _tickNewExternalCalendars() {
+      let seen = null;
+      try { seen = JSON.parse(localStorage.getItem('calendarExternalSeen')); } catch (e) {}
+      const known = new Set(Array.isArray(seen) ? seen : Object.keys(this.visibleCalendars));
+      const added = this.externalCalendars.filter(c => !known.has(c.uuid));
+      if (!added.length) return;
+      const visible = { ...this.visibleCalendars };
+      added.forEach(c => { visible[c.uuid] = true; });
+      this.visibleCalendars = visible;
+      this._saveVisibility();
+    },
+
     _saveVisibility() {
       const ids = Object.keys(this.visibleCalendars).filter(k => this.visibleCalendars[k]);
       localStorage.setItem('calendarVisible', JSON.stringify(ids));
+      localStorage.setItem(
+        'calendarExternalSeen', JSON.stringify(this.externalCalendars.map(c => c.uuid)),
+      );
     },
 
     toggleCalendarVisibility(uuid) {

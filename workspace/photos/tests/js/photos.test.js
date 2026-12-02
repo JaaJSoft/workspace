@@ -19,6 +19,8 @@ function load({ mobile = false, collapsed = false, observers = [], ...extra } = 
   }
   const ctx = loadScripts(
     [
+      'workspace/common/static/ui/js/uuid.js',
+      'workspace/common/static/ui/js/api_errors.js',
       'workspace/core/static/core/js/user_settings.js',
       // The real mixin: photos.js spreads it, and the menu drives it.
       'workspace/files/ui/static/files/ui/js/properties_panel.js',
@@ -499,6 +501,19 @@ test('a sensitive mark the server refuses leaves the tile alone and says so', as
 
   assert.equal(await app.markSensitive(['u1'], true), false);
   assert.equal(shown.dataset.sensitive, '0');
+  assert.deepEqual(errors, ['One or more files cannot be marked sensitive.']);
+});
+
+test('a sensitive mark refused without a reason says it failed', async () => {
+  const errors = [];
+  const app = load({
+    fileActions: { async setSensitive() { throw new Error(''); } },
+    AppAlert: { error: (m) => errors.push(m) },
+    document: { getElementById: () => null, querySelector: () => tile() },
+  }).ctx.photosApp();
+
+  await app.markSensitive(['u1'], true);
+
   assert.deepEqual(errors, ['Failed to update the photos']);
 });
 
@@ -556,6 +571,37 @@ test('trashing asks first, and a cancel sends nothing', async () => {
   await app.trashPhoto('u1', 'beach.jpg');
 
   assert.equal(called, false);
+});
+
+test('a photo the trash turns down stays, and the toast says why', async () => {
+  const alerts = [];
+  const shown = removableTile({ tiles: 1, querySelector: () => ({}), remove() {} });
+  const { ctx } = load({
+    AppDialog: { confirm: () => Promise.resolve(true) },
+    AppAlert: { error: (m) => alerts.push(m) },
+    document: { getElementById: () => null, querySelector: () => shown },
+  });
+  withOperations(ctx, ['u1']);
+
+  await ctx.photosApp().trashPhoto('u1', 'beach.jpg');
+
+  assert.equal(shown.removed, false);
+  assert.deepEqual(alerts, ['Not allowed.']);
+});
+
+test('a trash request the server refuses says why', async () => {
+  const alerts = [];
+  const { ctx } = load({
+    AppDialog: { confirm: () => Promise.resolve(true) },
+    AppAlert: { error: (m) => alerts.push(m) },
+  });
+  // run() rejects with a FileOperationRefused, its body as the server sent it.
+  const refusal = Object.assign(new Error('refused'), { status: 429, body: { detail: 'Too many operations in progress.' } });
+  ctx.Alpine = { store: () => ({ run: () => Promise.reject(refusal) }) };
+
+  await ctx.photosApp().trashPhoto('u1', 'beach.jpg');
+
+  assert.deepEqual(alerts, ['Too many operations in progress.']);
 });
 
 test('tag views of the shared partials point at the photos timeline', () => {
@@ -1005,14 +1051,34 @@ function pickerPage(uuids, routes, extra = {}) {
     document: { ...page.document, getElementById: (id) => (id === 'album-picker' ? dialog : null) },
     getCSRFToken: () => 't',
     fetch: jsonFetch(routes, requests),
-    AppAlert: { success: (m) => alerts.push(m), error: (m) => alerts.push(m) },
+    AppAlert: { success: (m) => alerts.push(m), error: (m) => alerts.push(m), warning: (m) => alerts.push(m) },
     location: { href: '/photos' },
     ...extra,
   }).ctx.photosApp();
-  app.$ajax = () => Promise.resolve();
+  const refreshed = [];
+  app.$ajax = (url, opts) => { refreshed.push(Array.from(opts.targets)); return Promise.resolve(); };
   for (const uuid of uuids) app.toggleTileSelection(page.tiles[uuid], { shiftKey: false });
   app.picker.files = app.selection.slice();
-  return { app, dialog, requests, alerts };
+  return { app, dialog, requests, alerts, refreshed };
+}
+
+// Answers a batch of one uuid with a 400 saying `refusal` and any other
+// request with `answer` of what it was sent: past the first thousand, a
+// refused slice.
+function refusingTheLastSlice(requests, answer = () => null, refusal = {}) {
+  return (url, opts = {}) => {
+    const body = opts.body ? JSON.parse(opts.body) : undefined;
+    requests.push([opts.method || 'GET', url, body]);
+    if (body && body.uuids && body.uuids.length === 1) {
+      return Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve(refusal) });
+    }
+    const answered = answer(url, body);
+    return Promise.resolve({
+      ok: true,
+      status: answered === null ? 204 : 200,
+      json: () => Promise.resolve(answered),
+    });
+  };
 }
 
 const ITEMS = (album) => `POST /api/v1/photos/albums/${album}/items/batch`;
@@ -1058,6 +1124,83 @@ test('a new album is created empty, then takes the photos', async () => {
   assert.deepEqual(alerts, ['Created "Winter" with 2 photos']);
 });
 
+test('an album none of the photos could go into is deleted again, the selection kept for a retry', async () => {
+  const requests = [];
+  const { app, alerts } = pickerPage(['a'], {}, {
+    fetch: refusingTheLastSlice(requests, (url) => (url === '/api/v1/photos/albums' ? { uuid: 'n', title: 'Winter' } : null)),
+  });
+  app._askAlbumTitle = async () => 'Winter';
+
+  await app.createAlbumFromPicker();
+
+  assert.deepEqual(requests.map((r) => [r[0], r[1]]), [
+    ['POST', '/api/v1/photos/albums'],
+    ['POST', '/api/v1/photos/albums/n/items/batch'],
+    ['DELETE', '/api/v1/photos/albums/n'],
+  ]);
+  assert.deepEqual(alerts, ['Failed to create the album']);
+  assert.deepEqual(Array.from(app.selection), ['a']);
+});
+
+test('an album none of the photos could go into says why they could not', async () => {
+  const gone = '0190a7c2-5b1e-7c3d-9e4f-0a1b2c3d4e5f';
+  const { app, alerts } = pickerPage(['a'], {}, {
+    fetch: refusingTheLastSlice(
+      [],
+      (url) => (url === '/api/v1/photos/albums' ? { uuid: 'n', title: 'Winter' } : null),
+      { uuids: [`Item ${gone} does not exist or is out of your reach.`] },
+    ),
+  });
+  app._askAlbumTitle = async () => 'Winter';
+
+  await app.createAlbumFromPicker();
+
+  assert.deepEqual(alerts, ['1 item no longer exists or is out of your reach.']);
+});
+
+test('an album the server refuses to create says why', async () => {
+  const { app, alerts } = pickerPage([], {}, {
+    fetch: () => Promise.resolve({
+      ok: false,
+      status: 400,
+      json: () => Promise.resolve({ title: ['Ensure this field has no more than 200 characters.'] }),
+    }),
+  });
+  app._askAlbumTitle = async () => 'Winter';
+
+  await app.createAlbum();
+
+  assert.deepEqual(alerts, ['Ensure this field has no more than 200 characters.']);
+});
+
+test('an album that could not be reached says it failed', async () => {
+  const { app, alerts } = pickerPage([], {}, { fetch: () => Promise.reject(new TypeError('Failed to fetch')) });
+  app._askAlbumTitle = async () => 'Winter';
+
+  await app.createAlbum();
+
+  assert.deepEqual(alerts, ['Failed to create the album']);
+});
+
+test('an album filled part way is kept, and says the others could not be added', async () => {
+  const uuids = Array.from({ length: 1001 }, (_, i) => `u${i}`);
+  const requests = [];
+  const { app, alerts, refreshed } = pickerPage(uuids, {}, {
+    fetch: refusingTheLastSlice(requests, (url, body) => (url === '/api/v1/photos/albums'
+      ? { uuid: 'n', title: 'Winter' }
+      : body.uuids.map((uuid) => ({ uuid })))),
+  });
+  app._askAlbumTitle = async () => 'Winter';
+
+  await app.createAlbumFromPicker();
+  await app._refreshing;
+
+  assert.equal(requests.some((r) => r[0] === 'DELETE'), false);
+  assert.deepEqual(alerts, ['Created "Winter" with 1000 photos; the others could not be added']);
+  assert.deepEqual(refreshed, [['photos-nav']]);
+  assert.equal(app.selection.length, 0);
+});
+
 test('removing from the album takes the tiles off the page', async () => {
   const day = { querySelector: () => null, remove() { this.removed = true; } };
   const page = grid(['a', 'b'], { uuid: 'al1' });
@@ -1085,6 +1228,61 @@ test('removing from the album takes the tiles off the page', async () => {
   ]);
   assert.equal(page.tiles.a.removed, true);
   assert.equal(page.tiles.b.removed, undefined);
+});
+
+// An album page of `uuids`, every tile removable, the album API answering
+// through `fetch`.
+function albumPage(uuids, fetch) {
+  const day = { querySelector: () => null, remove() {} };
+  const page = grid(uuids, { uuid: 'al1' });
+  for (const t of Object.values(page.tiles)) {
+    t.dataset.removable = '1';
+    t.closest = () => day;
+    t.remove = () => { t.removed = true; };
+  }
+  const alerts = [];
+  const app = load({
+    document: page.document,
+    getCSRFToken: () => 't',
+    fetch: (url, opts) => (url.endsWith('/available-actions')
+      ? jsonFetch({ [ALBUM_ACTIONS]: { al1: [{ id: 'remove_items' }] } })(url, opts)
+      : fetch(url, opts)),
+    AppAlert: { success: (m) => alerts.push(m), error: (m) => alerts.push(m) },
+    location: { href: '/photos/albums/al1' },
+  }).ctx.photosApp();
+  const refreshed = [];
+  app.$ajax = (url, opts) => { refreshed.push(Array.from(opts.targets)); return Promise.resolve(); };
+  return { app, page, alerts, refreshed };
+}
+
+test('a removal refused past its first thousand takes off what went, then reads the album again', async () => {
+  const uuids = Array.from({ length: 1001 }, (_, i) => `u${i}`);
+  const { app, page, alerts, refreshed } = albumPage(uuids, refusingTheLastSlice([]));
+  await app.syncAlbum();
+  app.selectAll();
+
+  await app.removeFromAlbum(app.selection.slice());
+  await app._refreshing;
+
+  assert.equal(page.tiles.u999.removed, true);
+  assert.equal(page.tiles.u1000.removed, undefined);
+  assert.deepEqual(alerts, ['Removed 1000 photos from the album; the others could not be removed']);
+  assert.deepEqual(refreshed, [['photos-nav', 'photos-content']]);
+  assert.equal(app.selection.length, 0);
+});
+
+test('a removal refused outright reads the album again, so a retry starts from what it holds', async () => {
+  const { app, page, alerts, refreshed } = albumPage(['a'], refusingTheLastSlice([]));
+  await app.syncAlbum();
+  app.toggleTileSelection(page.tiles.a, { shiftKey: false });
+
+  await app.removeFromAlbum(['a']);
+  await app._refreshing;
+
+  assert.equal(page.tiles.a.removed, undefined);
+  assert.deepEqual(alerts, ['Failed to remove from the album']);
+  assert.deepEqual(refreshed, [['photos-nav', 'photos-content']]);
+  assert.equal(app.selection.length, 0);
 });
 
 test('removing does nothing where the registry did not offer it', async () => {
@@ -1151,6 +1349,37 @@ test('a drag from a selected tile carries the selection, in page order', async (
     'POST', '/api/v1/photos/albums/al1/items/move', { uuids: ['a', 'c'], after: 'd' },
   ]);
   assert.deepEqual(target.inserted, ['a', 'c']);
+});
+
+test('a drag of more than the move takes goes in slices that keep the selection in order', async () => {
+  const uuids = Array.from({ length: 1001 }, (_, i) => `u${i}`);
+  for (const side of ['after', 'before']) {
+    const page = grid([...uuids, 'target'], { uuid: 'al1' });
+    const requests = [];
+    const app = load({
+      document: page.document,
+      getCSRFToken: () => 't',
+      fetch: jsonFetch((url) => (url.endsWith('/available-actions') ? { al1: [{ id: 'reorder' }] } : null), requests),
+    }).ctx.photosApp();
+    await app.syncAlbum();
+    app.selectAll();
+    app.toggleTileSelection(page.tiles.target, { shiftKey: false });
+    const target = page.tiles.target;
+    target.getBoundingClientRect = () => ({ left: 0, width: 100 });
+    const inserted = [];
+    target.after = (...moved) => inserted.push(...moved.map((t) => t.dataset.uuid));
+    target.before = (moved) => inserted.push(moved.dataset.uuid);
+
+    app.startTileDrag({ dataTransfer: dataTransfer() }, page.tiles.u0);
+    await app.dropTileDrag({ clientX: side === 'after' ? 80 : 20, preventDefault() {} }, target);
+
+    // The second slice lands next to the first, never next to the target.
+    assert.deepEqual(requests.slice(1).map((r) => [r[2].uuids.length, r[2][side]]), [
+      [1000, 'target'],
+      [1, side === 'after' ? 'u999' : 'target'],
+    ]);
+    assert.deepEqual(inserted, uuids);
+  }
 });
 
 test('no drag starts where the registry does not offer reorder', async () => {
@@ -1387,7 +1616,7 @@ test('a refused selection flips no star and says so', async () => {
   await app.favoriteSelection();
 
   assert.equal(page.tiles.a.dataset.favorite, '0');
-  assert.deepEqual(alerts, [['error', 'Failed to update favorites']]);
+  assert.deepEqual(alerts, [['error', 'This item cannot be marked.']]);
   assert.equal(app.selectionBusy, false);
 });
 
@@ -1525,6 +1754,24 @@ test('trashing the selection asks first, and a cancel sends nothing', async () =
 
   assert.equal(called, false);
   assert.equal(app.selection.length, 1);
+});
+
+test('a selection the trash turns down whole says why', async () => {
+  const page = grid(['a', 'b']);
+  const alerts = [];
+  const { ctx } = load({
+    document: page.document,
+    AppDialog: { confirm: () => Promise.resolve(true) },
+    AppAlert: { error: (m) => alerts.push(m) },
+  });
+  withOperations(ctx, ['a', 'b']);
+  const app = ctx.photosApp();
+  app.selectAll();
+  app.selectionActions = [BULK('delete')];
+
+  await app.trashSelection();
+
+  assert.deepEqual(alerts, ['Not allowed.']);
 });
 
 // ── Preferences ──────────────────────────────────────────
@@ -1792,9 +2039,9 @@ test('the page tells the menus whether it is the Hidden view', () => {
 });
 
 const HIDDEN_BATCH = 'POST /api/v1/photos/hidden/batch';
-// The Hidden view asks which photos the library still hides after an unhide.
-const STILL_HIDDEN = 'GET /api/v1/photos/media?hidden=true&limit=1000&offset=0';
 const hiddenEntries = (...uuids) => uuids.map((uuid) => ({ uuid, type: 'media' }));
+// An unhide answers the photos named as the library now reads them.
+const unhidden = (...uuids) => uuids.map((uuid) => ({ uuid, is_hidden: false }));
 
 test('hiding sends the selection as a batch and takes the tiles off the page', async () => {
   const page = hiddenPage(['a', 'b', 'c']);
@@ -1817,16 +2064,17 @@ test('hiding sends the selection as a batch and takes the tiles off the page', a
   assert.deepEqual(refreshed, [['photos-nav', 'photos-header']]);
 });
 
-test('unhiding on the Hidden view unhides the batch, then asks what the library still hides', async () => {
+test('unhiding on the Hidden view sends the batch alone, and takes the tiles off the page', async () => {
   const page = hiddenPage(['a'], { hiddenView: true });
   const requests = [];
-  const { app } = loadHidden(page, { [HIDDEN_BATCH]: null, [STILL_HIDDEN]: [] }, requests);
+  const { app } = loadHidden(page, { [HIDDEN_BATCH]: unhidden('a') }, requests);
 
   await app.setPhotosHidden(['a'], false);
 
+  // What the library still hides comes with the answer: reading the whole
+  // Hidden view would cost what is hidden, not what was asked.
   assert.deepEqual(requests.map((r) => r.slice(0, 3)), [
     ['POST', '/api/v1/photos/hidden/batch', { action: 'unhide', uuids: ['a'] }],
-    ['GET', '/api/v1/photos/media?hidden=true&limit=1000&offset=0', undefined],
   ]);
   assert.equal(page.tiles.a.removed, true);
 });
@@ -1836,8 +2084,8 @@ test('unhiding keeps the tiles a hidden folder still hides, and says so', async 
   const alerts = [];
   const { app, refreshed } = loadHidden(
     page,
-    // b is in a hidden folder; z is another hidden photo, not one asked about.
-    { [HIDDEN_BATCH]: null, [STILL_HIDDEN]: [{ uuid: 'z', is_hidden: true }, { uuid: 'b', is_hidden: true }] },
+    // b is in a hidden folder: the answer says it still reads hidden.
+    { [HIDDEN_BATCH]: [{ uuid: 'a', is_hidden: false }, { uuid: 'b', is_hidden: true }] },
     [],
     alerts,
   );
@@ -1854,46 +2102,24 @@ test('unhiding keeps the tiles a hidden folder still hides, and says so', async 
   assert.deepEqual(refreshed, [['photos-nav', 'photos-header']]);
 });
 
-test('what the library still hides is read past its first page', async () => {
-  const page = hiddenPage(['a', 'b'], { hiddenView: true });
-  const asked = [];
-  const { app } = loadHidden(page, {}, [], [], {
+test('an unhide refused past its first thousand brings back what went through, and says the rest failed', async () => {
+  const uuids = Array.from({ length: 1001 }, (_, i) => `u${i}`);
+  const page = hiddenPage(uuids, { hiddenView: true });
+  const alerts = [];
+  const { app } = loadHidden(page, {}, [], alerts, {
     fetch: (url, opts = {}) => {
-      if (opts.method === 'POST') return Promise.resolve({ ok: true, status: 204 });
-      asked.push(url);
-      const first = url.endsWith('offset=0');
-      return Promise.resolve({
-        ok: true,
-        status: 200,
-        headers: { get: (name) => (name === 'X-Has-More' ? String(first) : null) },
-        json: () => Promise.resolve(first ? [{ uuid: 'z' }] : [{ uuid: 'b' }]),
-      });
+      const asked = JSON.parse(opts.body).uuids;
+      if (asked.length === 1) return Promise.resolve({ ok: false, status: 400 });
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(unhidden(...asked)) });
     },
   });
 
-  await app.setPhotosHidden(['a', 'b'], false);
+  await app.setPhotosHidden(uuids, false);
 
-  assert.deepEqual(asked, [
-    '/api/v1/photos/media?hidden=true&limit=1000&offset=0',
-    '/api/v1/photos/media?hidden=true&limit=1000&offset=1000',
-  ]);
-  assert.equal(page.tiles.a.removed, true);
-  assert.equal(page.tiles.b.removed, undefined);
-});
-
-test('an unhide whose check failed leaves the tiles and says so', async () => {
-  const page = hiddenPage(['a'], { hiddenView: true });
-  const alerts = [];
-  const { app } = loadHidden(page, {}, [], alerts, {
-    fetch: (url, opts = {}) => Promise.resolve(
-      opts.method === 'POST' ? { ok: true, status: 204 } : { ok: false, status: 500 },
-    ),
-  });
-
-  await app.setPhotosHidden(['a'], false);
-
-  assert.deepEqual(alerts, ['Failed to unhide']);
-  assert.equal(page.tiles.a.removed, undefined);
+  assert.equal(page.tiles.u0.removed, true);
+  assert.equal(page.tiles.u999.removed, true);
+  assert.equal(page.tiles.u1000.removed, undefined);
+  assert.deepEqual(alerts, ['Failed to unhide', '1000 photos back in your library']);
   assert.equal(app.hiddenBusy, false);
 });
 
@@ -1929,6 +2155,26 @@ test('a refused hide leaves the tiles where they are', async () => {
   assert.equal(page.tiles.a.removed, undefined);
   assert.deepEqual(alerts, ['Failed to hide']);
   assert.equal(app.hiddenBusy, false);
+});
+
+test('a hide the server refuses says why', async () => {
+  const page = hiddenPage(['a']);
+  const alerts = [];
+  const app = load({
+    document: page.document,
+    getCSRFToken: () => 't',
+    fetch: () => Promise.resolve({
+      ok: false,
+      status: 400,
+      json: () => Promise.resolve({ uuids: ['This photo is in a group you left.'] }),
+    }),
+    AppAlert: { error: (m) => alerts.push(m) },
+  }).ctx.photosApp();
+
+  await app.setPhotosHidden(['a'], true);
+
+  assert.equal(page.tiles.a.removed, undefined);
+  assert.deepEqual(alerts, ['This photo is in a group you left.']);
 });
 
 test('the hidden folders come from the page and leave the list once shown again', async () => {
@@ -2207,6 +2453,29 @@ test('a failed album download says so', async () => {
   await app.downloadSelection();
 
   assert.deepEqual(alerts, ['Failed to download the photos']);
+});
+
+test('an album download the server refuses says why', async () => {
+  const alerts = [];
+  const page = grid(['a'], { uuid: 'al1' });
+  const app = load({
+    document: page.document,
+    getCSRFToken: () => 't',
+    fetch: () => Promise.resolve({
+      ok: false,
+      status: 400,
+      json: () => Promise.resolve({ detail: 'This archive would be larger than 4 GB.' }),
+    }),
+    AppAlert: { error: (m) => alerts.push(m) },
+  }).ctx.photosApp();
+  app.albumUuid = 'al1';
+  app.albumActions = ['download'];
+  app.selectAll();
+
+  await app.downloadSelection();
+
+  assert.deepEqual(alerts, ['This archive would be larger than 4 GB.']);
+  assert.equal(app.selectionBusy, false);
 });
 
 test('the share action opens the album share modal', () => {

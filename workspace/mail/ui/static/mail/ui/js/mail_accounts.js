@@ -3,14 +3,6 @@
 const SYNC_POLL_INTERVAL_MS = 2000;
 const SYNC_POLL_ATTEMPTS = 150;
 
-// The first sentence of a validation answer ({field: [sentence]}), or ''.
-function mailFirstFieldError(data) {
-  for (const messages of Object.values(data || {})) {
-    if (Array.isArray(messages) && messages.length) return String(messages[0]);
-  }
-  return '';
-}
-
 window.mailAccountsMixin = function mailAccountsMixin() {
   return {
     // ----- Accounts -----
@@ -87,8 +79,7 @@ window.mailAccountsMixin = function mailAccountsMixin() {
           // Trigger initial sync
           this.syncAccount(account.uuid);
         } else {
-          const data = await res.json().catch(() => ({}));
-          this.accountError = data.detail || mailFirstFieldError(data) || gettext('Failed to add account');
+          this.accountError = await window.apiErrorFrom(res, gettext('Failed to add account'));
         }
       } catch (e) {
         this.accountError = gettext('Network error. Please check your connection and try again.');
@@ -106,10 +97,9 @@ window.mailAccountsMixin = function mailAccountsMixin() {
         const queuedAt = before.ok ? (await before.json()).updated_at : null;
         const res = await this._fetch(`/api/v1/mail/accounts/${uuid}/sync`, { method: 'POST' });
         if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
           await AppDialog.message({
             title: pgettext('dialog title', 'Sync'),
-            message: data.detail || gettext('Failed to sync account'),
+            message: await window.apiErrorFrom(res, gettext('Failed to sync account')),
             icon: 'alert-triangle',
             iconClass: 'bg-error/10 text-error',
           });
@@ -170,10 +160,10 @@ window.mailAccountsMixin = function mailAccountsMixin() {
       // The test answers 200 whatever the servers said: anything else is the
       // test itself that did not run.
       if (!res || !res.ok) {
-        const data = res ? await res.json().catch(() => ({})) : {};
+        const fallback = gettext('The connection test could not run.');
         await AppDialog.message({
           title: gettext('Connection Test'),
-          message: data.detail || gettext('The connection test could not run.'),
+          message: res ? await window.apiErrorFrom(res, fallback) : fallback,
           icon: 'alert-triangle',
           iconClass: 'bg-error/10 text-error',
         });
@@ -220,10 +210,9 @@ window.mailAccountsMixin = function mailAccountsMixin() {
       }
 
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
         await AppDialog.message({
           title: gettext('Remove Account'),
-          message: data.detail || gettext('Failed to remove account'),
+          message: await window.apiErrorFrom(res, gettext('Failed to remove account')),
           icon: 'alert-triangle',
           iconClass: 'bg-error/10 text-error',
         });
@@ -286,8 +275,7 @@ window.mailAccountsMixin = function mailAccountsMixin() {
           if (idx !== -1) this.accounts[idx] = updated;
           this.closeEditAccount();
         } else {
-          const data = await res.json().catch(() => ({}));
-          this.editAccountError = data.detail || mailFirstFieldError(data) || gettext('Failed to save account');
+          this.editAccountError = await window.apiErrorFrom(res, gettext('Failed to save account'));
         }
       } catch (e) {
         this.editAccountError = gettext('Network error. Please check your connection and try again.');
@@ -321,8 +309,7 @@ window.mailAccountsMixin = function mailAccountsMixin() {
           if (acc) acc.signature = this.signatureEdit.text;
           document.getElementById('mail-signature-dialog').close();
         } else {
-          const data = await res.json().catch(() => ({}));
-          this.signatureEditError = data.detail || gettext('Failed to save signature');
+          this.signatureEditError = await window.apiErrorFrom(res, gettext('Failed to save signature'));
         }
       } catch (e) {
         this.signatureEditError = gettext('Failed to save signature');

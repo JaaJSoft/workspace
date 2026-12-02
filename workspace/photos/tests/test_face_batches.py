@@ -380,7 +380,7 @@ class BatchScopeTests(FaceBatchTestCase):
         self.assertEqual(hidden.status_code, 400)
         self.assertEqual(
             hidden.json(),
-            {"uuids": [f'Invalid pk "{theirs.pk}" - object does not exist.']},
+            {"uuids": [f"Item {theirs.pk} does not exist or is out of your reach."]},
         )
         self.assertEqual(
             hidden.content.decode().replace(str(theirs.pk), "X"),

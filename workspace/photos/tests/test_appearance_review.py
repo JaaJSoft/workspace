@@ -377,7 +377,7 @@ class AppearanceApiTests(FacesTestMixin, TestCase):
         self.assertEqual(hidden.status_code, 400)
         self.assertEqual(
             hidden.json(),
-            {"uuids": [f'Invalid pk "{self.row.pk}" - object does not exist.']},
+            {"uuids": [f"Item {self.row.pk} does not exist or is out of your reach."]},
         )
         self.assertEqual(
             hidden.content.decode().replace(str(self.row.pk), "X"),

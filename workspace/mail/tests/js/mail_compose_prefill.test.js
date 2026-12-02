@@ -42,6 +42,8 @@ const localStorageStub = (() => {
 const alerts = [];
 
 const ctx = loadScripts([
+  'workspace/common/static/ui/js/uuid.js',
+  'workspace/common/static/ui/js/api_errors.js',
   'workspace/mail/ui/static/mail/ui/js/mail_signature.js',
   'workspace/mail/ui/static/mail/ui/js/mail_compose.js',
 ], {
@@ -98,11 +100,12 @@ const PREFILLS = {
   },
 };
 
-// The prefill endpoint answers from PREFILLS (or fails with `failPrefill`);
-// every other request answers "not ok", which keeps sendEmail/_saveDraft on
-// their short error path. With `held`, a prefill waits until the test calls
-// the `release(mode)` it gets, so responses can arrive out of order.
-function makeInstance({ failPrefill = false, held = false } = {}) {
+// The prefill endpoint answers from PREFILLS (or fails with `failPrefill`,
+// or is refused with the body `refusePrefill`); every other request answers
+// "not ok", which keeps sendEmail/_saveDraft on their short error path. With
+// `held`, a prefill waits until the test calls the `release(mode)` it gets,
+// so responses can arrive out of order.
+function makeInstance({ failPrefill = false, refusePrefill = null, held = false } = {}) {
   const requests = [];
   const pending = {};
   const instance = {
@@ -117,6 +120,7 @@ function makeInstance({ failPrefill = false, held = false } = {}) {
       const match = url.match(/^\/api\/v1\/mail\/messages\/([^/]+)\/compose\?mode=(\w+)$/);
       if (match && !options) {
         if (failPrefill) return Promise.reject(new Error('offline'));
+        if (refusePrefill) return Promise.resolve({ ok: false, status: 409, json: () => Promise.resolve(refusePrefill) });
         const body = JSON.stringify(PREFILLS[match[2]]);
         const response = { ok: true, json: () => Promise.resolve(JSON.parse(body)) };
         if (!held) return Promise.resolve(response);
@@ -217,6 +221,17 @@ test('a prefill that cannot be loaded opens nothing and says so', async () => {
 
   assert.equal(app.compose.subject, '');
   assert.deepEqual(alerts, ['Could not open the message']);
+});
+
+test('a prefill the server refuses opens nothing and says why', async () => {
+  alerts.length = 0;
+  const detail = 'Only a message of the Drafts folder can be edited.';
+  const app = makeInstance({ refusePrefill: { detail } });
+
+  await app.editDraft(ROW);
+
+  assert.equal(app.compose.subject, '');
+  assert.deepEqual(alerts, [detail]);
 });
 
 test('send and draft save carry the forwarded attachments that were kept', async () => {

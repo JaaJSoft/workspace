@@ -13,6 +13,7 @@ function makeApp(reply = { ok: true, status: 200 }) {
     'workspace/core/static/core/js/user_settings.js',
     'workspace/common/static/ui/js/zoned_formatter.js',
     'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
     'workspace/calendar/ui/static/calendar/ui/js/calendar_events.js',
     'workspace/calendar/ui/static/calendar/ui/js/calendar.js',
   ], {

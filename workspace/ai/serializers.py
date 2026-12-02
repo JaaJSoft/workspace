@@ -99,8 +99,9 @@ class TaskRequestSerializer(serializers.Serializer):
     def _own_message(self, pk):
         from workspace.mail.queries import user_messages
 
-        user = self.context["request"].user
-        return _own_row(user_messages(user).filter(deleted_at__isnull=True), pk)
+        # Retired rows included: a move or a sync retires the row of a message
+        # the caller may still have open, and the worker reads it all the same.
+        return _own_row(user_messages(self.context["request"].user), pk)
 
     def _own_account(self, pk):
         from workspace.mail.queries import user_accounts

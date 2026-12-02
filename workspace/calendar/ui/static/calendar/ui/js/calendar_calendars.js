@@ -45,6 +45,8 @@ window.calendarCalendarsMixin = function calendarCalendarsMixin() {
             this.visibleCalendars[cal.uuid] = true;
             this._saveVisibility();
             this.showCalendarModal = false;
+          } else {
+            window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not save.')));
           }
         } else {
           const resp = await fetch(`/api/v1/calendars/${uuid}`, {
@@ -60,8 +62,12 @@ window.calendarCalendarsMixin = function calendarCalendarsMixin() {
             this.showCalendarModal = false;
             if (this.calendar) this.calendar.refetchEvents();
             this.refetchAgenda();
+          } else {
+            window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not save.')));
           }
         }
+      } catch (e) {
+        window.AppAlert?.error(gettext('Could not save.'));
       } finally {
         this.savingCalendar = false;
       }
@@ -104,7 +110,7 @@ window.calendarCalendarsMixin = function calendarCalendarsMixin() {
           headers: { 'X-CSRFToken': getCSRFToken() },
         });
         if (resp.ok) this.calendarFeed.url = (await resp.json()).url;
-        else if (window.AppAlert) window.AppAlert.error(gettext('Could not create the link'));
+        else window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not create the link')));
       } finally {
         this.calendarFeed.busy = false;
       }
@@ -130,6 +136,7 @@ window.calendarCalendarsMixin = function calendarCalendarsMixin() {
           headers: { 'X-CSRFToken': getCSRFToken() },
         });
         if (resp.ok) this.calendarFeed.url = null;
+        else window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not turn off the link')));
       } finally {
         this.calendarFeed.busy = false;
       }
@@ -165,12 +172,14 @@ window.calendarCalendarsMixin = function calendarCalendarsMixin() {
         credentials: 'same-origin',
         headers: { 'X-CSRFToken': getCSRFToken() },
       });
-      if (resp.ok || resp.status === 204) {
+      if (resp.ok) {
         this.ownedCalendars = this.ownedCalendars.filter(c => c.uuid !== cal.uuid);
         delete this.visibleCalendars[cal.uuid];
         this._saveVisibility();
         if (this.calendar) this.calendar.refetchEvents();
         this.refetchAgenda();
+      } else {
+        window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not delete the calendar.')));
       }
     },
 
@@ -208,7 +217,11 @@ window.calendarCalendarsMixin = function calendarCalendarsMixin() {
             if (this.calendar) this.calendar.refetchEvents();
             this.refetchAgenda();
           }, 3000);
+        } else {
+          window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not add the calendar.')));
         }
+      } catch (e) {
+        window.AppAlert?.error(gettext('Could not add the calendar.'));
       } finally {
         this.savingExternal = false;
       }
@@ -230,12 +243,14 @@ window.calendarCalendarsMixin = function calendarCalendarsMixin() {
         credentials: 'same-origin',
         headers: { 'X-CSRFToken': getCSRFToken() },
       });
-      if (resp.ok || resp.status === 204) {
+      if (resp.ok) {
         this.externalCalendars = this.externalCalendars.filter(c => c.uuid !== ext.uuid);
         delete this.visibleCalendars[ext.uuid];
         this._saveVisibility();
         if (this.calendar) this.calendar.refetchEvents();
         this.refetchAgenda();
+      } else {
+        window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not remove the calendar.')));
       }
     },
 
@@ -243,11 +258,15 @@ window.calendarCalendarsMixin = function calendarCalendarsMixin() {
       if (this.syncingExternal[ext.uuid]) return;
       this.syncingExternal = { ...this.syncingExternal, [ext.uuid]: true };
       try {
-        await fetch(`/api/v1/calendars/${ext.uuid}/sync`, {
+        const resp = await fetch(`/api/v1/calendars/${ext.uuid}/sync`, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'X-CSRFToken': getCSRFToken() },
         });
+        if (!resp.ok) {
+          window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not sync the calendar.')));
+          return;
+        }
         // Refetch after a delay to allow backend sync
         setTimeout(() => {
           if (this.calendar) this.calendar.refetchEvents();

@@ -104,6 +104,8 @@ function discardLoginFlow(uuid) {
   return api(`/login-flows/${uuid}`, { method: 'DELETE' }).catch(() => {});
 }
 
+// Every refusal of the connection form, each named by its field, where the
+// rest of the page shows the first one (apiErrorMessage).
 function errorMessage(data, fallback) {
   if (!data) return fallback;
   if (typeof data.detail === 'string') return data.detail;
@@ -480,13 +482,13 @@ window.importsApp = function importsApp() {
       });
       if (!ok) return;
       const res = await api(`/jobs/${job.uuid}/cancel`, { method: 'POST' });
-      if (!res.ok) return AppAlert.error(errorMessage(res.data, gettext('Could not stop the import.')));
+      if (!res.ok) return AppAlert.error(window.apiErrorMessage(res.data, gettext('Could not stop the import.')));
       await this.refreshJob(job.uuid);
     },
 
     async retryJob(job) {
       const res = await api(`/jobs/${job.uuid}/retry`, { method: 'POST' });
-      if (!res.ok) return AppAlert.error(errorMessage(res.data, gettext('Could not retry the import.')));
+      if (!res.ok) return AppAlert.error(window.apiErrorMessage(res.data, gettext('Could not retry the import.')));
       this.upsertJob(res.data);
       AppAlert.success(gettext('Import restarted - only what failed or was never reached runs again.'));
       // In eager mode (development) the retry call returns once the import
@@ -503,7 +505,7 @@ window.importsApp = function importsApp() {
         this.errorsDialog.items = res.data;
         this.errorsDialog.count = Number(res.headers.get('X-Total-Count')) || res.data.length;
       } else {
-        this.errorsDialog.error = errorMessage(res.data, gettext('Could not load the report.'));
+        this.errorsDialog.error = window.apiErrorMessage(res.data, gettext('Could not load the report.'));
       }
     },
 
@@ -617,7 +619,7 @@ window.importsApp = function importsApp() {
         this.loginFlow = null;
         this.connError = res.status === 404
           ? gettext('The sign-in expired. Start it again.')
-          : errorMessage(res.data, gettext('The sign-in could not be checked.'));
+          : window.apiErrorMessage(res.data, gettext('The sign-in could not be checked.'));
         return;
       }
       if (res.data.status === 'completed') {
@@ -675,7 +677,7 @@ window.importsApp = function importsApp() {
       try {
         const res = await api(`/connections/${conn.uuid}/test`, { method: 'POST' });
         if (!res.ok) {
-          AppAlert.error(errorMessage(res.data, gettext('The connection failed.')));
+          AppAlert.error(window.apiErrorMessage(res.data, gettext('The connection failed.')));
           return;
         }
         // The check ran either way: what the remote answered is on the row.
@@ -698,7 +700,7 @@ window.importsApp = function importsApp() {
       });
       if (!ok) return;
       const res = await api(`/connections/${conn.uuid}`, { method: 'DELETE' });
-      if (!res.ok) return AppAlert.error(errorMessage(res.data, gettext('Could not remove the connection.')));
+      if (!res.ok) return AppAlert.error(window.apiErrorMessage(res.data, gettext('Could not remove the connection.')));
       this.connections = this.connections.filter((c) => c.uuid !== conn.uuid);
       this.jobs = this.jobs.filter((j) => j.connection.uuid !== conn.uuid);
     },
@@ -778,7 +780,7 @@ window.importsApp = function importsApp() {
       const res = await api(`/connections/${conn.uuid}/address-books`);
       this.addressBooks.loading = false;
       if (!res.ok) {
-        this.addressBooks.error = errorMessage(res.data, gettext('Could not list the address books.'));
+        this.addressBooks.error = window.apiErrorMessage(res.data, gettext('Could not list the address books.'));
         return;
       }
       this.addressBooks.loadedFor = conn.uuid;
@@ -826,7 +828,7 @@ window.importsApp = function importsApp() {
       const res = await api(`/connections/${conn.uuid}/entries?path=${encodeURIComponent(folder)}`);
       this.browse.loading = false;
       if (!res.ok) {
-        this.browse.error = errorMessage(res.data, gettext('Could not list this folder.'));
+        this.browse.error = window.apiErrorMessage(res.data, gettext('Could not list this folder.'));
         return;
       }
       this.browse.path = folder;
@@ -884,7 +886,7 @@ window.importsApp = function importsApp() {
       try {
         const res = await api('/jobs', { method: 'POST', body: this.launchBody() });
         if (!res.ok) {
-          w.error = errorMessage(res.data, gettext('The import could not be started.'));
+          w.error = window.apiErrorMessage(res.data, gettext('The import could not be started.'));
           return;
         }
         this.upsertJob(res.data);

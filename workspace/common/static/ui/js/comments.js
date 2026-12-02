@@ -13,6 +13,7 @@ window.commentsComponent = function commentsComponent(urls, currentUserId, canCo
     canComment,
     comments: [],
     mentionUsers: [],
+    mentionUsersAsked: false,
     loading: true,
     newBody: '',
     sending: false,
@@ -28,7 +29,9 @@ window.commentsComponent = function commentsComponent(urls, currentUserId, canCo
     mentionEl: null,
 
     async init() {
-      this.loadMentionUsers();
+      this.$watch('composerFocused', (focused) => {
+        if (focused) this.loadMentionUsers();
+      });
       await this.loadComments();
     },
 
@@ -65,13 +68,21 @@ window.commentsComponent = function commentsComponent(urls, currentUserId, canCo
     },
 
     // Who can be mentioned changes with who has access, not with the thread:
-    // asked once, when the thread opens.
+    // asked once, the first time someone writes. A page re-renders its thread
+    // after each of its own saves (the task panel), and most never write.
     async loadMentionUsers() {
-      if (!this.urls.mentions) return;
+      if (this.mentionUsersAsked || !this.urls.mentions) return;
+      this.mentionUsersAsked = true;
       try {
         const resp = await fetch(this.urls.mentions, { credentials: 'same-origin' });
         if (resp.ok) this.mentionUsers = await resp.json();
-      } catch (e) { /* the composer works without the autocomplete */ }
+        else this.mentionUsersAsked = false;
+      } catch (e) {
+        // The composer works without the autocomplete; the next try asks again.
+        this.mentionUsersAsked = false;
+      }
+      // An @ typed while the list was on its way offers it now.
+      if (this.mentionActive) this.filterMentionResults();
     },
 
     async addComment() {
@@ -151,6 +162,7 @@ window.commentsComponent = function commentsComponent(urls, currentUserId, canCo
       // spans Django's username charset so typing a dotted name keeps filtering.
       const match = text.match(/(?:^|\s)@([\w.@+-]*)$/);
       if (match) {
+        this.loadMentionUsers();
         this.mentionActive = true;
         this.mentionField = field;
         this.mentionEl = el;

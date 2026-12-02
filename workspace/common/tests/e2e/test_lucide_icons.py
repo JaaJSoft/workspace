@@ -141,7 +141,13 @@ class ElementIconScopeTests(PlaywrightTestCase):
         # A real page loads the JavaScript catalog before these scripts, and
         # tag_chip.js translates its palette as soon as it loads.
         self.page.add_script_tag(content=UNTRANSLATED_CATALOG)
-        for script in ("vendor/lucide/lucide.js", "tag_chip.js", "inline_alert.js"):
+        # In base.html's order: a tag chip draws through LucideUtils.
+        for script in (
+            "vendor/lucide/lucide.js",
+            "lucide.js",
+            "tag_chip.js",
+            "inline_alert.js",
+        ):
             self.page.add_script_tag(path=str(STATIC / script))
         self.page.evaluate(
             "() => { lucide.createIcons(); window.__bystander = document.getElementById('bystander'); }"

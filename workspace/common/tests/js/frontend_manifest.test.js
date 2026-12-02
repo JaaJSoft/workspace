@@ -38,3 +38,28 @@ test('a single build script regenerates every artifact', () => {
     assert.ok(chained.includes(`npm run ${name}`), `${name} is not part of \`npm run build\``);
   }
 });
+
+test('the image build copies every file the stylesheet build runs', () => {
+  // The Dockerfile's css-builder stage copies the build project file by
+  // file, then runs build:css: a script or a plugin added to that build and
+  // not to the COPY fails the image build, and nothing else.
+  const scripts = JSON.parse(fs.readFileSync(MANIFEST, 'utf8')).scripts;
+  const entry = fs.readFileSync(path.join(PROJECT, 'input.css'), 'utf8');
+  const needed = [
+    'input.css',
+    ...Array.from(scripts['build:css'].matchAll(/\bnode\s+(\S+)/g), (match) => match[1]),
+    ...Array.from(entry.matchAll(/@plugin\s+"\.\/([^"]+)"/g), (match) => match[1]),
+  ];
+  assert.ok(needed.length >= 3, 'build:css no longer names its script, or input.css its plugin');
+  const dockerfile = fs.readFileSync(path.join(PROJECT, '..', '..', 'Dockerfile'), 'utf8');
+  const stage = dockerfile.slice(
+    dockerfile.indexOf('AS css-builder'),
+    dockerfile.indexOf('npm run build:css'),
+  );
+  for (const file of needed) {
+    assert.ok(
+      stage.includes(`scripts/frontend/${file}`),
+      `the css-builder stage of the Dockerfile does not copy scripts/frontend/${file}`,
+    );
+  }
+});

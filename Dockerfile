@@ -18,8 +18,9 @@ WORKDIR /build
 COPY scripts/frontend/package.json scripts/frontend/package-lock.json ./scripts/frontend/
 RUN cd scripts/frontend && npm ci --ignore-scripts
 
-# Then copy the inputs Tailwind scans (entry CSS, plugin, templates, JS)
-COPY scripts/frontend/input.css scripts/frontend/module-hues.js ./scripts/frontend/
+# Then copy what build:css runs (entry CSS, plugin, the pass over its output)
+# and the inputs Tailwind scans (templates, JS)
+COPY scripts/frontend/input.css scripts/frontend/module-hues.js scripts/frontend/strip-theme-controller.mjs ./scripts/frontend/
 COPY workspace/ ./workspace/
 RUN cd scripts/frontend && npm run build:css
 

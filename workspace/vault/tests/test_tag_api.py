@@ -12,6 +12,7 @@ from unittest import mock
 from django.test import TestCase
 from django.utils import timezone
 
+from workspace.common.serializers import UNREACHABLE
 from workspace.vault.models import AccountIdentity, EntryType, VaultEntry, VaultTag
 from workspace.vault.services import removals
 from workspace.vault.services import tags as tag_service
@@ -252,7 +253,7 @@ class TagCreateTests(TagApiCase):
         absent = self._create(absent_body)
 
         self.assertEqual(hidden.status_code, 400)
-        self.assertEqual(hidden.json(), {"vault": ["This vault does not exist."]})
+        self.assertEqual(hidden.json(), {"vault": [str(UNREACHABLE)]})
         self.assertEqual(
             (hidden.status_code, hidden.content), (absent.status_code, absent.content)
         )

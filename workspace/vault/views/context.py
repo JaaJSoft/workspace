@@ -10,6 +10,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from workspace.common.exceptions import Conflict
 from workspace.common.mixins import CacheControlMixin
+from workspace.common.serializers import unreachable
 
 from ..actions import VaultActionRegistry
 from ..models import VaultRole
@@ -90,17 +91,11 @@ def refusals(read_again=None):
     except UuidTaken:
         raise Conflict(_("A row with this uuid already exists.")) from None
     except UnknownFolder:
-        raise ValidationError(
-            {"folder": [_("This folder does not exist in this vault.")]}
-        ) from None
+        raise unreachable("folder") from None
     except UnknownParent:
-        raise ValidationError(
-            {"parent": [_("This folder does not exist in this vault.")]}
-        ) from None
+        raise unreachable("parent") from None
     except UnknownTag:
-        raise ValidationError(
-            {"tags": [_("A tag does not exist in this vault.")]}
-        ) from None
+        raise unreachable("tags") from None
     except FolderInsideItself:
         raise ValidationError(
             {"parent": [_("A folder cannot sit inside itself.")]}
@@ -145,7 +140,7 @@ def named_vault(user, uuid):
     caller cannot open it."""
     vault = reachable_vault(user, uuid)
     if vault is None:
-        raise ValidationError({"vault": [_("This vault does not exist.")]})
+        raise unreachable("vault")
     return vault
 
 

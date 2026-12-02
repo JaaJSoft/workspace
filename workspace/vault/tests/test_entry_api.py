@@ -15,6 +15,7 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from workspace.common.serializers import UNREACHABLE
 from workspace.vault.models import (
     AccountIdentity,
     EntryField,
@@ -241,7 +242,7 @@ class EntryCreateTests(EntryApiCase):
         absent = self._create(absent_body)
 
         self.assertEqual(hidden.status_code, 400)
-        self.assertEqual(hidden.json(), {"vault": ["This vault does not exist."]})
+        self.assertEqual(hidden.json(), {"vault": [str(UNREACHABLE)]})
         self.assertEqual(
             (hidden.status_code, hidden.content), (absent.status_code, absent.content)
         )

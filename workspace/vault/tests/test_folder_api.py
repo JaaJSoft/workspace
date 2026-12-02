@@ -10,6 +10,7 @@ from unittest import mock
 
 from django.test import TestCase
 
+from workspace.common.serializers import UNREACHABLE
 from workspace.vault.models import AccountIdentity, VaultFolder
 from workspace.vault.services import folders as folder_service
 from workspace.vault.services.metadata import folder_metadata_payload
@@ -334,7 +335,7 @@ class FolderCreateTests(FolderApiCase):
         absent = self._create(absent_body)
 
         self.assertEqual(hidden.status_code, 400)
-        self.assertEqual(hidden.json(), {"vault": ["This vault does not exist."]})
+        self.assertEqual(hidden.json(), {"vault": [str(UNREACHABLE)]})
         self.assertEqual(
             (hidden.status_code, hidden.content), (absent.status_code, absent.content)
         )

@@ -10,6 +10,7 @@ import uuid
 from django.core.cache import cache
 from django.test import TestCase
 
+from workspace.common.serializers import UNREACHABLE
 from workspace.users.services.settings import set_setting
 from workspace.vault.models import (
     AccountIdentity,
@@ -250,9 +251,7 @@ class RefusalBodyTests(RefusalCase):
                     }
                     response = self.client.post(f"{V}/{path}", body, JSON)
                     self.assertEqual(response.status_code, 400)
-                    self.assertEqual(
-                        response.json(), {"vault": ["This vault does not exist."]}
-                    )
+                    self.assertEqual(response.json(), {"vault": [str(UNREACHABLE)]})
 
 
 class RefusalLanguageTests(RefusalCase):

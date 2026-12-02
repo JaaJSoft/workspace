@@ -1101,14 +1101,6 @@ msgid "A row with this uuid already exists."
 msgstr "Une ligne porte déjà cet uuid."
 
 #: views/context.py
-msgid "This folder does not exist in this vault."
-msgstr "Ce dossier n’existe pas dans ce coffre-fort."
-
-#: views/context.py
-msgid "A tag does not exist in this vault."
-msgstr "Une étiquette n’existe pas dans ce coffre-fort."
-
-#: views/context.py
 msgid "A folder cannot sit inside itself."
 msgstr "Un dossier ne peut pas se contenir lui-même."
 
@@ -1164,6 +1156,3 @@ msgstr "Des entrées portent encore cette étiquette."
 msgid "The entries sent are not those that carry these tags."
 msgstr "Les entrées envoyées ne sont pas celles qui portent ces étiquettes."
 
-#: views/context.py
-msgid "This vault does not exist."
-msgstr "Ce coffre-fort n’existe pas."

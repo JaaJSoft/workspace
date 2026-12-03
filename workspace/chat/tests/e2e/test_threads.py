@@ -152,9 +152,12 @@ class ThreadPanelTests(PlaywrightTestCase):
         route, stale = held[0]
         route.fulfill(response=stale)
 
-        expect(
-            self.page.locator("#thread-messages-container").get_by_text(sent)
-        ).to_be_visible()
+        # The bubble the server rendered, by its id: the optimistic copy has
+        # none, and would match the text alone until the stale answer lands.
+        posted = Message.objects.get(body=sent)
+        panel = self.page.locator("#thread-messages-container")
+        expect(panel.locator(f"#tmsg-{posted.uuid}")).to_contain_text(sent)
+        expect(panel.locator("chat-message-group[pending]")).to_have_count(0)
 
     def test_a_reaction_in_the_conversation_reaches_the_panel_copy(self):
         # The flow and the panel each hold a copy of the root, and each only

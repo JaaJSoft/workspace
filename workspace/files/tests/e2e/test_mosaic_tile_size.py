@@ -9,7 +9,7 @@ from workspace.common.tests.e2e.base import PlaywrightTestCase
 from workspace.files.models import File
 from workspace.users.services.settings import get_setting, set_setting
 
-CARD = "#folder-browser [data-uuid][data-node-type='file']"
+CARD = "#listing-items [data-uuid][data-node-type='file']"
 
 
 class MosaicTileSizeTests(PlaywrightTestCase):

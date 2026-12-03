@@ -50,7 +50,7 @@ class ProcessingSpinnerTests(PlaywrightTestCase):
 
     def test_the_listing_drops_the_spinner_without_a_reload(self):
         self.page.goto(f"{self.live_server_url}/files")
-        row = self.page.locator(f"#folder-browser [data-uuid='{self.file.uuid}']")
+        row = self.page.locator(f"#listing-items [data-uuid='{self.file.uuid}']")
         expect(row.locator(SPINNER)).to_have_count(1)
 
         self._settle()
@@ -60,7 +60,7 @@ class ProcessingSpinnerTests(PlaywrightTestCase):
     def test_the_thumbnail_shows_before_the_pipeline_settles(self):
         set_setting(self.owner, "files", "preferences", {"defaultViewMode": "mosaic"})
         self.page.goto(f"{self.live_server_url}/files")
-        card = self.page.locator(f"#folder-browser [data-uuid='{self.file.uuid}']")
+        card = self.page.locator(f"#listing-items [data-uuid='{self.file.uuid}']")
         thumbnail = card.locator("img[src*='/thumbnail']")
         expect(card.locator(SPINNER)).to_have_count(1)
         expect(thumbnail).to_have_count(0)

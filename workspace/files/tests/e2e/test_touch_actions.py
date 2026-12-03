@@ -43,7 +43,7 @@ class FilesTouchActionsTests(PlaywrightTestCase):
         ):
             self.page.goto(f"{self.live_server_url}/files")
         self.page.evaluate("document.getElementById('djDebugRoot')?.remove()")
-        return self.page.locator(f'#folder-browser [data-uuid="{self.file.uuid}"]')
+        return self.page.locator(f'#listing-items [data-uuid="{self.file.uuid}"]')
 
     def _assert_menu_opens_with_favorite(self, item):
         more = item.locator('[data-item-control="menu"]')

@@ -19,9 +19,12 @@ const LISTING = [[PATH + SEARCH, { target: 'folder-browser' }]];
 function loadPage({ listing = true, folderNav = true, cursor = '', end = '', body = false } = {}) {
   const listeners = {};
   const more = { dataset: { ...(cursor && { cursor }), ...(end && { end }) } };
+  // No request is rendering either part again: neither carries aria-busy.
+  const getAttribute = () => null;
   const browser = {
     id: 'folder-browser',
     dataset: {},
+    getAttribute,
     // '#listing-more', or '#listing-more[data-x]' when it carries data-x.
     querySelector: (selector) => {
       const attribute = selector.match(/^#listing-more(?:\[data-(\w+)\])?$/);
@@ -29,7 +32,7 @@ function loadPage({ listing = true, folderNav = true, cursor = '', end = '', bod
       return !attribute[1] || attribute[1] in more.dataset ? more : null;
     },
   };
-  const elements = { 'folder-browser': browser, 'listing-body': body ? { id: 'listing-body' } : null };
+  const elements = { 'folder-browser': browser, 'listing-body': body ? { id: 'listing-body', getAttribute } : null };
   const ctx = loadScripts(
     [
       'workspace/core/static/core/js/user_settings.js',

@@ -88,10 +88,6 @@ class ListingItemAttributesTests(ShortcutBrowserFixtures, TestCase):
 
         self.assertEqual(len(rows), 2)
         self.assertEqual(tiles, rows)
-        # A trashed folder is no drop target, and sorts by when it was trashed.
+        # A trashed folder is no drop target.
         folder = rows[f"node-{self.inner.uuid}"]
         self.assertNotIn("data-drop-folder", folder)
-        self.inner.refresh_from_db()
-        self.assertEqual(
-            folder["data-updated"], str(int(self.inner.deleted_at.timestamp()))
-        )

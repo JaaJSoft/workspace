@@ -4,7 +4,7 @@ from urllib.parse import quote, urlencode
 from csp.decorators import csp
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef
 from django.db.models.functions import Lower
 from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import redirect, render
@@ -25,12 +25,8 @@ from workspace.files.queries import (
     accessible_files_q,
     can_access,
     get_permission,
-    owned_files_qs,
     reads_full_path,
-    restorable_files_qs,
-    shared_files_qs,
     trash_permission,
-    user_files_qs,
     user_group_files_qs,
     visible_ancestors,
     visible_path,
@@ -41,8 +37,15 @@ from workspace.files.sensitivity import (
     sensitive_level,
     with_sensitivity,
 )
+from workspace.files.services import listing as listing_service
 from workspace.files.services.filetype import get_color, get_icon, get_viewer_by_slug
 from workspace.files.services.image_edits import versioned_thumbnail_url
+from workspace.files.services.listing import (
+    PAGE_SIZE,
+    InvalidListing,
+    Listing,
+    ListingView,
+)
 from workspace.files.services.pins import visible_pins
 from workspace.files.services.public_links import (
     access_token_opens,
@@ -97,6 +100,12 @@ SHARED_FOLDER_PAGE_SIZE = 200
 # How many nodes one ?nodes= request of a listing may name. Past it the whole
 # listing is re-rendered instead, and the list has to fit in a request line.
 LISTING_NODES_LIMIT = 50
+# What a request adds to a listing's URL to read a part of it, never part
+# of the listing it names: a page (after, all), the rows a re-render keeps
+# (until), a few nodes (nodes), the file the viewer shows (open).
+LISTING_REQUEST_PARAMS = ("after", "all", "until", "nodes", "open")
+# The listings a flag of the query string names, the user's root otherwise.
+LISTING_VIEWS = ("shared", "favorites", "recent")
 
 
 def present_shortcuts(user, nodes):
@@ -194,7 +203,7 @@ def _resolve_listing(request, folder=None, is_trash_view=False):
         return active_tag, None, None
     if is_trash_view:
         return None, "trash", None
-    for special in ("shared", "favorites", "recent"):
+    for special in LISTING_VIEWS:
         if _query_flag(request, special):
             return None, special, None
     if not folder:
@@ -210,51 +219,9 @@ def _resolve_listing(request, folder=None, is_trash_view=False):
     return None, None, current_folder
 
 
-def _listing_nodes(user, active_tag, active_special, current_folder):
-    """The nodes of a listing as *user* may see them, in listing order."""
-    if active_tag is not None:
-        return user_files_qs(user).filter(file_tags__tag=active_tag).folders_first()
-    if active_special == "shared":
-        return shared_files_qs(user).name_ordered()
-    if active_special == "trash":
-        return (
-            restorable_files_qs(user)
-            .filter(deleted_at__isnull=False)
-            .filter(Q(parent__isnull=True) | Q(parent__deleted_at__isnull=True))
-            .name_ordered("-deleted_at")
-        )
-    if active_special == "favorites":
-        return (
-            File.objects.filter(
-                accessible_files_q(user),
-                deleted_at__isnull=True,
-                favorites__owner=user,
-            )
-            .distinct()
-            .folders_first()
-        )
-    if active_special == "recent":
-        # A folder is dated by its entries, so each upload would bring it up
-        # here next to the file just added.
-        return (
-            owned_files_qs(user)
-            .filter(deleted_at__isnull=True)
-            .exclude(node_type=File.NodeType.FOLDER)
-            .name_ordered("-updated_at")
-        )
-    if current_folder and current_folder.group_id:
-        return File.objects.filter(
-            group=current_folder.group,
-            deleted_at__isnull=True,
-            parent=current_folder,
-        ).folders_first()
-    if current_folder:
-        return user_files_qs(user).filter(parent=current_folder).folders_first()
-    return user_files_qs(user).filter(parent__isnull=True).folders_first()
-
-
-def _present_nodes(user, nodes, active_special):
-    """Load *nodes* with everything a row or a card of the listing reads."""
+def _present_nodes(user, nodes, limit=None):
+    """The first *limit* rows of *nodes*, each loaded with what its row or
+    card reads; every row without a limit."""
     favorite_subquery = FileFavorite.objects.filter(
         owner=user,
         file_id=OuterRef("pk"),
@@ -266,8 +233,7 @@ def _present_nodes(user, nodes, active_special):
         )
         .prefetch_related(viewer_file_tags(user))
     )
-    if active_special == "recent":
-        nodes = nodes[:RECENT_FILES_LIMIT]
+    nodes = list(nodes if limit is None else nodes[:limit])
     for node in nodes:
         # Read up to four times per row by the listing, and each call ranks
         # every viewer: resolved once here instead.
@@ -295,6 +261,163 @@ def _listing_view_mode(file_prefs):
     return view_mode
 
 
+def _default_ordering(file_prefs):
+    """The ``ordering`` the Default sort preference stands for."""
+    field = file_prefs.get("defaultSort")
+    if not isinstance(field, str) or field not in listing_service.SORTS:
+        return listing_service.DEFAULT
+    return f"-{field}" if file_prefs.get("defaultSortDir") == "desc" else field
+
+
+def _open_listing(request, folder=None, is_trash_view=False):
+    """The listing a request names, read with the user's preferences:
+    ``(listing, files_settings, file_prefs)``.
+
+    Raises ``Http404`` as ``_resolve_listing`` does, and ``InvalidListing``
+    on a filter or an ordering the listing cannot read.
+    """
+    active_tag, active_special, current_folder = _resolve_listing(
+        request, folder=folder, is_trash_view=is_trash_view
+    )
+    files_settings = get_module_settings(request.user, "files")
+    file_prefs = _file_prefs(files_settings)
+    listing = Listing(
+        request,
+        ListingView(tag=active_tag, special=active_special, folder=current_folder),
+        default_ordering=_default_ordering(file_prefs),
+        show_hidden=file_prefs.get("showHiddenFiles") is True,
+    )
+    return listing, files_settings, file_prefs
+
+
+def _listing_url(request, **params):
+    """The listing's own URL with *params*, each replacing the value the
+    request had: what a request added to read a part of it (a page, a few
+    nodes, the file the viewer shows) left out."""
+    query = request.GET.copy()
+    for key in LISTING_REQUEST_PARAMS:
+        query.pop(key, None)
+    for key, value in params.items():
+        query[key] = value
+    encoded = query.urlencode()
+    return f"{request.path}?{encoded}" if encoded else request.path
+
+
+def _rows(request, listing, nodes, limit):
+    """The first *limit* rows of *nodes*, and what the listing needs to read
+    the ones after them: the URL of the next page and the cursor that ends
+    this one, both empty once nothing comes after. Then the cursor of the
+    last row is the listing's end, which a refresh re-renders up to."""
+    rows = _present_nodes(request.user, nodes, None if limit is None else limit + 1)
+    if limit is None or len(rows) <= limit:
+        return {
+            "nodes": rows,
+            "listing_more_url": "",
+            "listing_cursor": "",
+            "listing_end": listing.cursor_of(rows[-1]) if rows else "",
+        }
+    rows = rows[:limit]
+    cursor = listing.cursor_of(rows[-1])
+    return {
+        "nodes": rows,
+        # The order the cursor was cut in, which a change of the Default sort
+        # made meanwhile would otherwise replace.
+        "listing_more_url": _listing_url(
+            request, after=cursor, ordering=listing.ordering
+        ),
+        "listing_cursor": cursor,
+        "listing_end": "",
+    }
+
+
+def _first_rows(request, listing):
+    """The rows a render of the listing starts with: a page, or every row up
+    to the ``?until=`` cursor or to the file ``?open=`` names when there are
+    more, so a re-render keeps what the page had loaded and the viewer finds
+    the file it opens. A cursor left by another order is a first page.
+    """
+    nodes = listing.nodes()
+    bound = None
+    if request.GET.get("until"):
+        try:
+            bound = listing.up_to(request.GET["until"])
+        except InvalidListing:
+            bound = None
+    opened = parse_uuid_or_none(request.GET.get("open"))
+    if bound is None and opened is not None:
+        node = nodes.filter(pk=opened).first()
+        if node is not None:
+            bound = listing.up_to(listing.cursor_of(node))
+    limit = PAGE_SIZE
+    if bound is not None:
+        limit = max(limit, nodes.filter(bound).count())
+    return _rows(request, listing, nodes, limit)
+
+
+def _listing_summary(listing):
+    """What the footer and the toolbar say of the whole listing."""
+    folder_stats = listing.totals()
+    total = (
+        folder_stats["folder_count"]
+        + folder_stats["file_count"]
+        + folder_stats["shortcut_count"]
+    )
+    is_filtered = listing.is_filtered
+    tags = listing.tags()
+    return {
+        "folder_stats": folder_stats,
+        "listing_total": total,
+        "is_filtered": is_filtered,
+        "filtered_count": listing.filtered_count() if is_filtered and total else total,
+        "listing_tags": tags,
+        "is_trash_view": listing.in_trash,
+    }
+
+
+def _listing_state(request, listing):
+    """The toolbar's controls as the listing applies its query string, read
+    from the validated filters so any spelling the server accepts shows."""
+    filters = listing.filters
+    node_types = set(filters.get("node_type") or [])
+    if filters.get("favorite"):
+        type_filter = "favorites"
+    elif node_types == {File.NodeType.FILE}:
+        type_filter = "files"
+    elif node_types == {File.NodeType.FOLDER}:
+        type_filter = "folders"
+    else:
+        type_filter = "all"
+    ordering = listing.ordering
+    return {
+        "q": request.GET.get("q", ""),
+        "type": type_filter,
+        "tags": [str(uuid) for uuid in dict.fromkeys(filters.get("with_tag") or [])],
+        "sort": ordering.removeprefix("-"),
+        "dir": "desc" if ordering.startswith("-") else "asc",
+        "explicit_sort": bool(request.GET.get("ordering")),
+    }
+
+
+def _listing_page_response(request, folder=None, is_trash_view=False):
+    """The page that comes after ``?after=``, or every row after it with
+    ``all=1``: what the listing appends as it scrolls, or before it selects
+    everything."""
+    listing, _settings, file_prefs = _open_listing(
+        request, folder=folder, is_trash_view=is_trash_view
+    )
+    nodes = listing.nodes().filter(listing.after(request.GET["after"]))
+    limit = None if _query_flag(request, "all") else PAGE_SIZE
+    return render(
+        request,
+        "files/ui/partials/listing_page.html",
+        {
+            **_rows(request, listing, nodes, limit),
+            "view_mode": _listing_view_mode(file_prefs),
+            "is_trash_view": is_trash_view,
+        },
+    )
+
+
 def _requested_nodes(request):
     """The UUIDs a ``?nodes=<uuid>,...`` request names, None when malformed."""
     uuids = [
@@ -306,39 +429,49 @@ def _requested_nodes(request):
 
 
 def _listing_nodes_response(request, folder=None, is_trash_view=False):
-    """A few nodes of a listing, each rendered as the listing renders it.
+    """A few nodes of a listing, each rendered as the listing renders it,
+    with the node listed right before it, and the footer they leave.
 
-    The page swaps them in place when a push says they changed, instead of
-    re-rendering the whole listing. The request is the listing's own, so a
-    node comes back only when that listing holds it: one the user cannot
-    see, one of another folder and one that does not exist are all left out
-    the same way.
+    The page puts each one after that node, in place of the item it had
+    for it, and drops the ones the answer leaves out: a push or an action
+    changes a few nodes, and the rest of the listing is neither rendered
+    nor bound again. ``?until=`` is the cursor of the last row the page
+    holds, so a node that now comes after it is left out too, for a later
+    page to bring. The request is the listing's own: a node the user cannot
+    see, one of another folder and one that does not exist are all left
+    out the same way.
     """
     uuids = _requested_nodes(request)
     if uuids is None:
         return HttpResponseBadRequest()
-    active_tag, active_special, current_folder = _resolve_listing(
+    listing, _settings, file_prefs = _open_listing(
         request, folder=folder, is_trash_view=is_trash_view
     )
-    nodes = _listing_nodes(
-        request.user, active_tag, active_special, current_folder
-    ).filter(uuid__in=uuids)
-    file_prefs = _file_prefs(get_module_settings(request.user, "files"))
+    nodes = listing.nodes().filter(pk__in=uuids)
+    if request.GET.get("until"):
+        nodes = nodes.filter(listing.up_to(request.GET["until"]))
+    rows = _present_nodes(request.user, nodes)
+    for node in rows:
+        node.listed_after = listing.predecessor(node) or ""
     return render(
         request,
-        "files/ui/partials/folder_nodes.html",
+        "files/ui/partials/listing_nodes.html",
         {
-            "nodes": _present_nodes(request.user, nodes, active_special),
+            **_listing_summary(listing),
+            "nodes": rows,
             "view_mode": _listing_view_mode(file_prefs),
-            "is_trash_view": is_trash_view,
+            "current_folder": listing.view.folder,
         },
     )
 
 
 def _build_context(request, folder=None, is_trash_view=False):
-    active_tag, active_special, current_folder = _resolve_listing(
+    listing, files_settings, file_prefs = _open_listing(
         request, folder=folder, is_trash_view=is_trash_view
     )
+    active_tag = listing.view.tag
+    active_special = listing.view.special
+    current_folder = listing.view.folder
     is_tag_view = active_tag is not None
     is_shared_view = active_special == "shared"
     is_favorites_view = active_special == "favorites"
@@ -362,75 +495,41 @@ def _build_context(request, folder=None, is_trash_view=False):
     elif current_folder:
         breadcrumbs = build_breadcrumbs(current_folder, user=request.user)
 
-    nodes = _present_nodes(
-        request.user,
-        _listing_nodes(request.user, active_tag, active_special, current_folder),
-        active_special,
-    )
-
-    folder_stats = {
-        "file_count": 0,
-        "folder_count": 0,
-        "shortcut_count": 0,
-        "total_size": 0,
-    }
-    # Tags actually present in this listing - the toolbar filter offers only
-    # those, so it never lists tags that would match nothing here.
-    listing_tags = {}
-    for node in nodes:
-        if node.node_type == File.NodeType.FILE:
-            folder_stats["file_count"] += 1
-            folder_stats["total_size"] += node.size or 0
-        elif node.node_type == File.NodeType.FOLDER:
-            folder_stats["folder_count"] += 1
-        else:
-            folder_stats["shortcut_count"] += 1
-        for file_tag in node.file_tags.all():
-            listing_tags[file_tag.tag.uuid] = file_tag.tag
-
     VIEW_META = {
         "shared": (
             _("Shared with me"),
-            "/files?shared=1",
             _("Nothing shared with you"),
             _("Files others share with you will appear here."),
         ),
         "trash": (
             _("Trash"),
-            "/files/trash",
             _("Trash is empty"),
             _("Items you delete stay here for a while."),
         ),
         "favorites": (
             _("Favorites"),
-            "/files?favorites=1",
             _("No favorites yet"),
             _("Star files or folders to see them here."),
         ),
         "recent": (
             _("Recent"),
-            "/files?recent=1",
             _("No recent files"),
             _("Files you create or edit will show up here."),
         ),
     }
+    current_view_url = _view_url(active_tag, active_special, current_folder)
     if is_tag_view:
         page_title = active_tag.name
-        current_view_url = f"/files?tag={active_tag.uuid}"
         empty_title = _("No files with this tag")
         empty_message = _("Tag a file from its properties panel to see it here.")
     elif active_special:
-        page_title, current_view_url, empty_title, empty_message = VIEW_META[
-            active_special
-        ]
+        page_title, empty_title, empty_message = VIEW_META[active_special]
     elif current_folder:
         page_title = current_folder.name
-        current_view_url = f"/files/{current_folder.uuid}"
         empty_title = None
         empty_message = None
     else:
         page_title = _("My Files")
-        current_view_url = "/files"
         empty_title = None
         empty_message = None
 
@@ -480,10 +579,6 @@ def _build_context(request, folder=None, is_trash_view=False):
     else:
         sidebar_active = "root"
 
-    # Both keys live in the files module, so fetch them in a single query
-    # instead of one round-trip per get_setting call.
-    files_settings = get_module_settings(request.user, "files")
-    file_prefs = _file_prefs(files_settings)
     breadcrumb_collapse = file_prefs.get("breadcrumbCollapse", 4)
     view_mode = _listing_view_mode(file_prefs)
     table_controls = files_settings.get("table_controls")
@@ -491,16 +586,15 @@ def _build_context(request, folder=None, is_trash_view=False):
         table_controls = None
 
     return {
-        "nodes": nodes,
+        **_first_rows(request, listing),
+        **_listing_summary(listing),
+        "listing_state": _listing_state(request, listing),
         "current_folder": current_folder,
         "breadcrumbs": breadcrumbs,
-        "folder_stats": folder_stats,
         "is_favorites_view": is_favorites_view,
         "is_recent_view": is_recent_view,
-        "is_trash_view": is_trash_view,
         "is_shared_view": is_shared_view,
         "is_tag_view": is_tag_view,
-        "listing_tags": list(listing_tags.values()),
         "is_root_view": (
             not current_folder
             and not is_favorites_view
@@ -531,35 +625,75 @@ def _build_context(request, folder=None, is_trash_view=False):
     }
 
 
+def _browser_response(request, folder=None, is_trash_view=False):
+    """The file browser, or the part of its listing an Alpine request reads.
+
+    Without ``X-Alpine-Request`` it is the whole page; a page of the listing
+    (``?after=``) and a few of its nodes (``?nodes=``) are partials of their
+    own; any other Alpine request gets the browser, from which alpine-ajax
+    takes what it targets - the whole of it on a navigation, the listing's
+    body and footer on a filter or a refresh.
+
+    A query string the listing cannot read answers 400 to the page asking
+    for a part of it; a link carrying one opens the listing without it.
+    """
+    alpine = request.headers.get("X-Alpine-Request")
+    try:
+        if alpine and "after" in request.GET:
+            return _listing_page_response(request, folder, is_trash_view)
+        if alpine and "nodes" in request.GET:
+            return _listing_nodes_response(request, folder, is_trash_view)
+        context = _build_context(request, folder=folder, is_trash_view=is_trash_view)
+    except InvalidListing:
+        if alpine:
+            return HttpResponseBadRequest()
+        return redirect(
+            _view_url(
+                *_resolve_listing(request, folder=folder, is_trash_view=is_trash_view)
+            )
+        )
+    if alpine:
+        return render(request, "files/ui/index.html#folder-browser", context)
+    return render(request, "files/ui/index.html", context)
+
+
+SPECIAL_VIEW_URLS = {
+    "shared": "/files?shared=1",
+    "trash": "/files/trash",
+    "favorites": "/files?favorites=1",
+    "recent": "/files?recent=1",
+}
+
+
+def _view_url(tag=None, special=None, folder=None):
+    """The address of the listing of *tag*, *special* or *folder* - the
+    user's root without any - with none of its filters, sort or paging.
+
+    Built from the rows the request resolved to, never from the request's
+    own path or query: it is where a link the listing cannot read redirects.
+    """
+    if tag is not None:
+        return f"/files?tag={tag.uuid}"
+    if special:
+        return SPECIAL_VIEW_URLS[special]
+    if folder is not None:
+        return f"/files/{folder.uuid}"
+    return "/files"
+
+
 @prefetchable
 @login_required
 @ensure_csrf_cookie
 def index(request, folder=None):
     """File browser view with optional folder navigation."""
-    if request.headers.get("X-Alpine-Request") and "nodes" in request.GET:
-        return _listing_nodes_response(request, folder=folder)
-
-    context = _build_context(request, folder=folder, is_trash_view=False)
-
-    if request.headers.get("X-Alpine-Request"):
-        return render(request, "files/ui/index.html#folder-browser", context)
-
-    return render(request, "files/ui/index.html", context)
+    return _browser_response(request, folder=folder)
 
 
 @login_required
 @ensure_csrf_cookie
 def trash(request):
     """Trash view for deleted files and folders."""
-    if request.headers.get("X-Alpine-Request") and "nodes" in request.GET:
-        return _listing_nodes_response(request, is_trash_view=True)
-
-    context = _build_context(request, is_trash_view=True)
-
-    if request.headers.get("X-Alpine-Request"):
-        return render(request, "files/ui/index.html#folder-browser", context)
-
-    return render(request, "files/ui/index.html", context)
+    return _browser_response(request, is_trash_view=True)
 
 
 @login_required

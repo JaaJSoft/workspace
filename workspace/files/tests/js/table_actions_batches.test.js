@@ -41,20 +41,26 @@ function makeTable(fetchCalls, { deferred = false, failing = [] } = {}) {
   return ctx.fileTableWithView();
 }
 
-function rows(count) {
-  return Array.from({ length: count }, (_, i) => ({ dataset: { uuid: `uuid-${i}` } }));
+// The items the listing holds, as the table indexes them by uuid.
+function hold(table, uuids) {
+  table._itemsByUuid = new Map(uuids.map((uuid) => [uuid, { dataset: { uuid } }]));
+  return uuids;
+}
+
+function uuids(count) {
+  return Array.from({ length: count }, (_, i) => `uuid-${i}`);
 }
 
 test('fetchActions asks in slices of 200 and merges the answers', async () => {
   const fetchCalls = [];
   const table = makeTable(fetchCalls);
-  table.originalRows = rows(450);
+  const held = hold(table, uuids(450));
 
   await table.fetchActions();
 
   assert.deepStrictEqual(fetchCalls.map((c) => c.uuids.length), [200, 200, 50]);
   assert.ok(fetchCalls.every((c) => c.url === '/api/v1/files/available-actions'));
-  assert.deepStrictEqual(Array.from(fetchCalls.flatMap((c) => c.uuids)), table.originalRows.map((r) => r.dataset.uuid));
+  assert.deepStrictEqual(Array.from(fetchCalls.flatMap((c) => c.uuids)), held);
   assert.equal(Object.keys(table.actionsMap).length, 450);
   assert.equal(table.actionsMap['uuid-449'][0].id, 'rename');
   assert.equal(table.actionsLoading, false);
@@ -63,7 +69,7 @@ test('fetchActions asks in slices of 200 and merges the answers', async () => {
 test('fetchActions exposes each slice as it lands, without waiting for the others', async () => {
   const fetchCalls = [];
   const table = makeTable(fetchCalls, { deferred: true });
-  table.originalRows = rows(450);
+  hold(table, uuids(450));
 
   const done = table.fetchActions();
   assert.equal(fetchCalls.length, 3);
@@ -85,7 +91,7 @@ test('fetchActions exposes each slice as it lands, without waiting for the other
 test('a slice lost to the network does not cost the other slices their answers', async () => {
   const fetchCalls = [];
   const table = makeTable(fetchCalls, { failing: [1] });
-  table.originalRows = rows(450);
+  hold(table, uuids(450));
 
   await table.fetchActions();
 
@@ -99,9 +105,26 @@ test('a slice lost to the network does not cost the other slices their answers',
 test('fetchActions still sends one request for a small listing', async () => {
   const fetchCalls = [];
   const table = makeTable(fetchCalls);
-  table.originalRows = [{ dataset: { uuid: 'a' } }, { dataset: { uuid: 'b' } }];
+  hold(table, ['a', 'b']);
 
   await table.fetchActions();
 
   assert.deepStrictEqual(fetchCalls.map((c) => Array.from(c.uuids)), [['a', 'b']]);
+});
+
+test('a page appended asks the actions of its own items only', async () => {
+  const fetchCalls = [];
+  const table = makeTable(fetchCalls);
+  const children = ['a', 'b'].map((uuid) => ({ dataset: { uuid }, setAttribute() {}, removeAttribute() {} }));
+  table._items = { children };
+  table._itemsByUuid = new Map();
+  table._rowsChanged();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  children.push({ dataset: { uuid: 'c' }, setAttribute() {}, removeAttribute() {} });
+  table._rowsChanged();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepStrictEqual(fetchCalls.map((c) => Array.from(c.uuids)), [['a', 'b'], ['c']]);
+  assert.equal(table.loadedCount, 3);
 });

@@ -22,6 +22,12 @@ from workspace.users.services.settings import set_setting
 
 BAR = "[data-testid='listing-filter-bar']"
 ROWS = "#folder-browser tbody tr[data-uuid]"
+BY_NAME_DESCENDING = [
+    "Quarterly budget 2026 - final version.xlsx",
+    "notes.md",
+    "Contract draft.pdf",
+    "Archive",
+]
 
 
 class ListingToolbarTests(PlaywrightTestCase):
@@ -160,18 +166,7 @@ class ListingToolbarTests(PlaywrightTestCase):
 
         sheet.get_by_role("radio", name="Name").click()
         sheet.get_by_role("radio", name="Name").click()
-        names = self.page.locator(ROWS).evaluate_all(
-            "rows => rows.map(r => r.dataset.displayName)"
-        )
-        self.assertEqual(
-            names,
-            [
-                "Quarterly budget 2026 - final version.xlsx",
-                "notes.md",
-                "Contract draft.pdf",
-                "Archive",
-            ],
-        )
+        self._expect_order(self.page.locator(ROWS), BY_NAME_DESCENDING)
         sheet.get_by_role("button", name="Close").click()
         expect(sheet).to_be_hidden()
 
@@ -188,16 +183,14 @@ class ListingToolbarTests(PlaywrightTestCase):
         sheet = browser.get_by_role("dialog", name="Sort")
         sheet.get_by_role("radio", name="Name").click()
         sheet.get_by_role("radio", name="Name").click()
-        names = cards.evaluate_all("cards => cards.map(c => c.dataset.displayName)")
-        self.assertEqual(
-            names,
-            [
-                "Quarterly budget 2026 - final version.xlsx",
-                "notes.md",
-                "Contract draft.pdf",
-                "Archive",
-            ],
-        )
+        self._expect_order(cards, BY_NAME_DESCENDING)
+        self.assertIn("ordering=-name", self.page.url)
+
+    # The server sorts: the rows in the new order come with its answer.
+    def _expect_order(self, items, names):
+        expect(items).to_have_count(len(names))
+        for index, name in enumerate(names):
+            expect(items.nth(index)).to_have_attribute("data-display-name", name)
 
     def _focus_inside(self, sheet):
         return sheet.evaluate("el => el.contains(document.activeElement)")

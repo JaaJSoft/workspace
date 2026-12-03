@@ -31,13 +31,16 @@ function loadPage({ reply = { ok: true } } = {}) {
       CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
       matchMedia: () => ({ matches: false, addEventListener: () => {} }),
       sidebarPreference: { initial: () => false, save: () => {} },
-      location: { pathname: '/files', search: '' },
+      location: { href: 'http://x/files', pathname: '/files', search: '' },
+      URL,
       getCSRFToken: () => 'token',
+      // *reply* is the response, or a function returning it per request.
       fetch: async (url, options) => {
         saved.push(JSON.parse(options.body).value);
         puts.push({ url, method: options.method });
-        if (reply instanceof Error) throw reply;
-        return reply;
+        const answer = typeof reply === 'function' ? await reply() : reply;
+        if (answer instanceof Error) throw answer;
+        return answer;
       },
       setTimeout: (fn) => { timers.push(fn); return timers.length; },
       clearTimeout: () => {},
@@ -81,4 +84,33 @@ test('saveFilePrefs puts the whole object and resolves to whether the server too
 
   assert.equal(await loadPage({ reply: { ok: false, status: 400 } }).ctx.saveFilePrefs(), false);
   assert.equal(await loadPage({ reply: new TypeError('offline') }).ctx.saveFilePrefs(), false);
+});
+
+test('a save that fails after a newer one landed leaves the newer value', async () => {
+  const answers = [];
+  const { ctx } = loadPage({ reply: () => new Promise((resolve) => answers.push(resolve)) });
+  const popover = ctx.filePreferences();
+  await popover.init();
+
+  popover.update('breadcrumbCollapse', 5);
+  popover.update('breadcrumbCollapse', 6);
+  await settle();
+  answers[1]({ ok: true });
+  await settle();
+  answers[0]({ ok: false });
+  await settle();
+
+  assert.equal(popover.prefs.breadcrumbCollapse, 6);
+  assert.equal(ctx._filePrefsCache.breadcrumbCollapse, 6);
+});
+
+test('a save that fails with no newer one rolls the value back', async () => {
+  const { ctx } = loadPage({ reply: { ok: false } });
+  const popover = ctx.filePreferences();
+  await popover.init();
+
+  popover.update('breadcrumbCollapse', 5);
+  await settle();
+
+  assert.equal(popover.prefs.breadcrumbCollapse, 4);
 });

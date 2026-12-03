@@ -1,0 +1,76 @@
+{% load i18n %}
+{% comment %}
+  The rows of a listing the page has loaded, or what it shows without any:
+  the view's empty state, or "No matching items" while a filter leaves
+  nothing. Swapped whole by a filter, a sort or a refresh (a refresh keeps
+  the rows the page had loaded, through ?until=); a page appends its rows
+  to #listing-items and replaces #listing-more.
+
+  Context: nodes, listing_more_url, listing_cursor and listing_end (views._rows),
+  listing_total and filtered_count (views._listing_summary), view_mode,
+  is_trash_view, empty_title, empty_message.
+{% endcomment %}
+<div id="listing-body"{% if not nodes %} class="h-full"{% endif %}>
+  {% if not listing_total %}
+    {% include "files/ui/partials/empty_folder.html" with title=empty_title message=empty_message %}
+  {% elif not filtered_count %}
+    {% translate "No matching items" as no_match_title %}
+    {% translate "Change or clear the filters to see more." as no_match_message %}
+    {% include "ui/partials/empty_state.html" with icon="search-x" title=no_match_title message=no_match_message class="h-full min-h-48" %}
+  {% elif view_mode == "mosaic" %}
+    <div :class="mosaicTileSize <= 2 ? 'p-2' : 'p-4'">
+      <div
+        id="listing-items"
+        class="grid"
+        x-merge="append"
+        :style="'grid-template-columns: repeat(auto-fill, minmax(' + tileMinWidth() + 'px, 1fr)); gap: ' + tileGap() + 'px'"
+      >
+        {% for node in nodes %}
+          {% include "files/ui/partials/node_card.html" %}
+        {% endfor %}
+      </div>
+    </div>
+    {% include "files/ui/partials/listing_more.html" %}
+  {% else %}
+    <table
+      class="table table-fixed [&_td]:align-middle [&_th]:align-middle"
+      :class="compactList ? 'table-xs [&_svg]:h-4 [&_svg]:w-4 [&_.checkbox]:h-4 [&_.checkbox]:w-4 [&_.btn-square]:h-5 [&_.btn-square]:w-5 [&_.btn-square]:min-h-0' : '[&_td]:py-2'"
+    >
+      <thead class="sticky top-0 z-10">
+        <tr class="bg-base-200">
+          <th class="w-10" data-col="select">
+            <input
+              type="checkbox"
+              class="checkbox checkbox-sm checkbox-module align-middle"
+              @click="toggleSelectAll()"
+              :checked="selectAllState() === 'all'"
+              x-effect="$el.indeterminate = selectAllState() === 'partial'"
+            />
+          </th>
+          <th class="w-12" data-col="icon"><span class="sr-only">{% translate "Type" %}</span></th>
+          <th data-col="name">{% translate "Name" %}</th>
+          {% if not is_trash_view %}
+            <th class="hidden sm:table-cell w-10 text-center" data-col="favorite">{% translate "Fav" %}</th>
+          {% endif %}
+          <th class="hidden lg:table-cell w-48" data-col="tags">{% translate "Tags" %}</th>
+          <th class="hidden sm:table-cell w-24" data-col="size">{% translate "Size" %}</th>
+          <th class="hidden md:table-cell w-36" data-col="created">{% translate "Created" context "file date" %}</th>
+          <th class="hidden md:table-cell w-36" data-col="modified">
+            {% if is_trash_view %}
+              {% translate "Deleted" %}
+            {% else %}
+              {% translate "Modified" %}
+            {% endif %}
+          </th>
+          <th class="w-16" data-col="actions"><span class="sr-only">{% translate "Actions" %}</span></th>
+        </tr>
+      </thead>
+      <tbody id="listing-items" x-merge="append">
+        {% for node in nodes %}
+          {% include "files/ui/partials/node_row.html" %}
+        {% endfor %}
+      </tbody>
+    </table>
+    {% include "files/ui/partials/listing_more.html" %}
+  {% endif %}
+</div>

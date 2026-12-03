@@ -1,6 +1,18 @@
 // --- File browser preferences ---
 window._filePrefsDefaults = { showHiddenFiles: false, confirmBeforeDelete: true, defaultSort: 'default', defaultSortDir: 'asc', breadcrumbCollapse: 4, defaultViewMode: 'list', mosaicTileSize: 3, showPinned: true, showGroups: true, showTags: true, compactList: false, nameCollision: 'ask' };
 
+// The preferences the listing is rendered with on the server: a change
+// renders it again (filePreferences.update).
+const RENDERED_PREFERENCES = ['breadcrumbCollapse', 'defaultViewMode', 'showHiddenFiles', 'defaultSort', 'defaultSortDir'];
+
+// Drop the sort the listing's toolbar wrote into the address (table.js).
+function dropListingOrdering() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('ordering')) return;
+  url.searchParams.delete('ordering');
+  window.navHistory.replace(url.pathname + url.search, window.navHistory.state());
+}
+
 // Initial prefs are embedded server-side via |json_script (see index.html).
 // Reading from the DOM avoids a redundant fetch and the 404 a fresh user
 // would otherwise hit on /api/v1/settings/files/preferences.
@@ -43,6 +55,9 @@ window.filePreferences = function filePreferences() {
   return {
     prefs: { ...window._filePrefsCache },
     _saveTimer: null,
+    // key -> the number of its latest change: a save that fails rolls its
+    // key back only while no newer change of it was made.
+    _versions: {},
 
     init() {
       this.prefs = { ...window._filePrefsCache };
@@ -53,20 +68,25 @@ window.filePreferences = function filePreferences() {
 
     update(key, value) {
       const previous = window._filePrefsCache[key];
+      const version = (this._versions[key] || 0) + 1;
+      this._versions[key] = version;
       this._set(key, value);
-      // Breadcrumb collapse and the view mode are rendered server-side:
-      // save right away and re-render once the save has landed, or the
-      // re-render reads the value the user just left. A save that fails
-      // rolls the dialog back instead, so it never shows a value the
-      // listing does not.
-      if (key === 'breadcrumbCollapse' || key === 'defaultViewMode') {
+      // What the listing renders server-side - breadcrumb collapse, the
+      // view mode, hidden files, the Default sort - is saved right away and
+      // re-rendered once the save has landed, or the re-render reads the
+      // value the user just left. A save that fails rolls the dialog back
+      // instead, so it never shows a value the listing does not.
+      if (RENDERED_PREFERENCES.includes(key)) {
         clearTimeout(this._saveTimer);
         this._saveNow().then((saved) => {
           if (saved) {
+            // A new Default sort applies to the listing on screen, over the
+            // sort picked from its toolbar.
+            if (key === 'defaultSort' || key === 'defaultSortDir') dropListingOrdering();
             window.folderNav.refreshListing(this.$ajax);
             return;
           }
-          this._set(key, previous);
+          if (this._versions[key] === version) this._set(key, previous);
           window.AppAlert?.error(gettext('Could not save the preference'));
         });
         return;

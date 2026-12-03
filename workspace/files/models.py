@@ -16,7 +16,7 @@ from django.utils import timezone
 from django.utils.functional import LazyObject, empty
 from django.utils.translation import gettext_lazy, pgettext_lazy
 
-from workspace.common.text import caseless
+from workspace.common.text import caseless, fold_text
 from workspace.common.uuids import uuid_v7_or_v4
 
 from .storage_layout import live_path
@@ -102,10 +102,25 @@ class CaselessKeyField(models.CharField):
         del kwargs["editable"]
         return name, path, args, kwargs
 
+    def fold(self, value):
+        return caseless(value)
+
     def pre_save(self, model_instance, add):
-        value = caseless(getattr(model_instance, self.source))
+        value = self.fold(getattr(model_instance, self.source))
         setattr(model_instance, self.attname, value)
         return value
+
+
+class FoldedKeyField(CaselessKeyField):
+    """``fold_text()`` of the *source* field: what a listing sorts names by.
+
+    Case and accents left out, so "Éric" sorts next to "eric" on SQLite too,
+    where ``Lower()`` folds ASCII only. Cut at ``max_length``, which a sort
+    key can afford: the listing breaks its ties on the primary key.
+    """
+
+    def fold(self, value):
+        return fold_text(value)[: self.max_length]
 
 
 # The files and notes activity feeds split the file event stream on these two
@@ -181,6 +196,7 @@ class File(models.Model):
     # folds ASCII only on SQLite, and never sees two encodings of one accent
     # as one name.
     name_key = CaselessKeyField(max_length=1024, source="name")
+    sort_name = FoldedKeyField(max_length=1024, source="name")
     node_type = models.CharField(max_length=10, choices=NodeType.choices)
     parent = models.ForeignKey(
         "self", on_delete=models.CASCADE, null=True, blank=True, related_name="children"
@@ -539,7 +555,7 @@ class File(models.Model):
         if update_fields is not None:
             update_fields = set(update_fields) | {"path"}
             if "name" in update_fields:
-                update_fields.add("name_key")
+                update_fields |= {"name_key", "sort_name"}
             kwargs["update_fields"] = update_fields
 
         if old_data:

@@ -35,12 +35,20 @@ window.folderNav = {
     this._clickNavLink(window.location.pathname + window.location.search, false);
   },
 
-  // Re-render that listing in place, writing no history. `ajax` is the
-  // caller's $ajax: alpine-ajax fires its ajax:* events on the element the
-  // magic was read from, and the caller's own listeners wait for them there.
+  // Re-render that listing in place, writing no history, with as many rows
+  // as the page had loaded: up to the cursor of the file browser's
+  // #listing-more while more follow, to its end once every page is in.
+  // `ajax` is the caller's $ajax: alpine-ajax fires its ajax:* events on the
+  // element the magic was read from, and the caller's own listeners wait for
+  // them there.
   refreshListing(ajax) {
-    if (!document.getElementById('folder-browser')) return;
-    ajax(window.location.pathname + window.location.search, { target: 'folder-browser' });
+    const browser = document.getElementById('folder-browser');
+    if (!browser) return;
+    const url = new URL(window.location.href);
+    const more = browser.querySelector('#listing-more');
+    const cursor = more?.dataset.cursor || more?.dataset.end;
+    if (cursor) url.searchParams.set('until', cursor);
+    ajax(url.pathname + url.search, { target: 'folder-browser' });
   },
 
   _clickNavLink(url, push) {

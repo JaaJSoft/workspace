@@ -1,16 +1,17 @@
 {% load file_filters i18n ui_filters %}
 {% comment %}
-  Folder content component - displays files and folders in a table
+  The listing of the file browser: its toolbar, the rows the page has
+  loaded (listing_body.html), and its status bar (listing_footer.html).
 
-  Required context:
-    - nodes: QuerySet of File objects to display
+  The listing is read from the server a page at a time, filtered and sorted
+  there: the toolbar writes its controls into the address and has the body
+  rendered again (table.js). listing_state is what the address set them to.
 
-  Optional context:
-    - empty_title: str - custom empty state title
-    - empty_message: str - custom empty state message
-    - is_trash_view: bool - render trash-specific actions
-    - nodes_refresh_limit: int - how many items one in-place refresh may ask
-      for (views.LISTING_NODES_LIMIT); past it the listing is re-rendered
+  Context: views._build_context - nodes, listing_state, listing_tags,
+  listing_total, filtered_count, folder_stats, view_mode, is_trash_view,
+  nodes_refresh_limit (how many items one in-place refresh may name,
+  views.LISTING_NODES_LIMIT; past it the listing is rendered again),
+  empty_title, empty_message.
 {% endcomment %}
 {% translate "Move %(column)s up" as move_column_up_label %}
 {% translate "Move %(column)s down" as move_column_down_label %}
@@ -22,41 +23,166 @@
   x-data="fileTableWithView()"
   data-view-mode="{{ view_mode|default:'list' }}"
   data-nodes-refresh-limit="{{ nodes_refresh_limit }}"
-  @refresh-listing-items.window="refreshItems($event.detail.uuids)"
-  @ajax:missing="onItemMissing($event)"
+  @refresh-listing-items.window="refreshHeldItems($event.detail.uuids)"
+  @refresh-listing.window="onListingChanged($event.detail)"
+  @ajax:merged="onListingMerged($event.target)"
 >
+  {{ listing_state|json_script:"listing-state-data" }}
   <div class="card-body p-0 flex flex-col flex-1 min-h-0">
-    {% if nodes %}
-      {% comment %}
-        Toolbar: the filter bar, or the bulk action bar while items are
-        selected. Both stay on one line at any width. The bar is a size
-        container, so labels collapse to icons against the width the listing
-        actually has (sidebar and properties panel included), not the
-        viewport's. Filters, sort and view options open as popovers, bottom
-        sheets on a phone; the filters in force show as removable chips
-        under the bar.
-      {% endcomment %}
-      <div class="@container border-b border-base-300 bg-base-100 px-3 py-2">
-        <div
-          class="flex items-center gap-2"
-          x-show="selectedUuids.size === 0"
-          data-testid="listing-filter-bar"
+    {% comment %}
+      Toolbar: the filter bar, or the bulk action bar while items are
+      selected. Both stay on one line at any width. The bar is a size
+      container, so labels collapse to icons against the width the listing
+      actually has (sidebar and properties panel included), not the
+      viewport's. Filters, sort and view options open as popovers, bottom
+      sheets on a phone; the filters in force show as removable chips
+      under the bar. Hidden while the listing holds nothing, and kept in
+      the page so it shows once a refresh brings a first item.
+    {% endcomment %}
+    <div
+      class="@container border-b border-base-300 bg-base-100 px-3 py-2"
+      x-show="listingTotal > 0"
+      {% if not listing_total %}x-cloak{% endif %}
+    >
+      <div
+        class="flex items-center gap-2"
+        x-show="selectedUuids.size === 0"
+        data-testid="listing-filter-bar"
+      >
+        <label
+          class="input input-sm flex items-center gap-2 flex-1 min-w-0 max-w-md px-2.5"
         >
-          <label
-            class="input input-sm flex items-center gap-2 flex-1 min-w-0 max-w-md px-2.5"
-          >
-            <i data-lucide="search" class="w-4 h-4 shrink-0 opacity-60"></i>
-            <input
-              type="search"
-              class="grow min-w-0 w-full"
-              placeholder="{% translate 'Filter by name' %}"
-              aria-label="{% translate 'Filter by name' %}"
-              x-model.debounce.200ms="searchQuery"
-            />
-          </label>
+          <i data-lucide="search" class="w-4 h-4 shrink-0 opacity-60"></i>
+          <input
+            type="search"
+            class="grow min-w-0 w-full"
+            placeholder="{% translate 'Filter by name' %}"
+            aria-label="{% translate 'Filter by name' %}"
+            x-model.debounce.300ms="searchQuery"
+          />
+        </label>
 
+        <div
+          class="relative shrink-0"
+          x-data="{ open: false }"
+          @click.outside="open = false"
+          @keydown.escape.window="open = false"
+        >
+          <button
+            type="button"
+            class="btn btn-sm btn-outline gap-1.5 px-2.5"
+            :class="{ 'border-module text-module bg-module/10 hover:bg-module/20': activeFilterCount() > 0 }"
+            @click="open = !open"
+            :aria-expanded="open.toString()"
+            aria-haspopup="dialog"
+            title="{% translate 'Filters' %}"
+          >
+            <i data-lucide="list-filter" class="w-4 h-4"></i>
+            <span class="hidden @xl:inline">{% translate "Filters" %}</span>
+            <span
+              class="badge badge-sm border-0 bg-module text-module-content"
+              x-show="activeFilterCount() > 0"
+              x-cloak
+              x-text="activeFilterCount()"
+            ></span>
+          </button>
           <div
-            class="relative shrink-0"
+            class="popover-sheet-backdrop"
+            x-show="open"
+            x-cloak
+            x-transition.opacity
+            @click="open = false"
+          ></div>
+          <div
+            class="popover-sheet"
+            x-show="open"
+            x-cloak
+            x-transition
+            x-trap="open && popoverIsSheet()"
+            role="dialog"
+            aria-label="{% translate 'Filters' %}"
+          >
+            {% include "files/ui/partials/_toolbar_sheet_header.html" with title=_("Filters") %}
+            <div
+              class="px-1 pb-1.5 text-xs font-semibold uppercase tracking-wide text-base-content/60"
+            >
+              {% translate "Show" %}
+            </div>
+            <div class="flex flex-wrap gap-1.5 px-1">
+              {% include "files/ui/partials/_type_filter_pill.html" with value="all" label=_("All") icon="layers" %}
+              {% include "files/ui/partials/_type_filter_pill.html" with value="files" label=_("Files") icon="file" %}
+              {% include "files/ui/partials/_type_filter_pill.html" with value="folders" label=_("Folders") icon="folder" %}
+              {% if not is_trash_view %}
+                {% include "files/ui/partials/_type_filter_pill.html" with value="favorites" label=_("Favorites") icon="star" %}
+              {% endif %}
+            </div>
+
+            {% if listing_tags %}
+              <div class="divider my-1.5"></div>
+              <div
+                class="px-1 pb-1 text-xs font-semibold uppercase tracking-wide text-base-content/60"
+              >
+                {% translate "Tags" %}
+              </div>
+              <div class="max-h-56 overflow-y-auto thin-scrollbar space-y-0.5">
+                {% for tag in listing_tags %}
+                  <label
+                    class="flex items-center gap-2 px-2 py-1.5 rounded-sm hover:bg-base-200 cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      class="checkbox checkbox-xs checkbox-module"
+                      :checked="hasTagFilter('{{ tag.uuid|escapejs }}')"
+                      @change="toggleTagFilter('{{ tag.uuid|escapejs }}')"
+                    />
+                    <i
+                      data-lucide="{{ tag.icon|default:'tag' }}"
+                      class="w-4 h-4 shrink-0"
+                      style="{% if tag.color %}color: {{ tag.color }}{% endif %}"
+                    ></i>
+                    <span class="truncate text-sm">{{ tag.name }}</span>
+                  </label>
+                {% endfor %}
+              </div>
+            {% endif %}
+
+            <div class="divider my-1.5"></div>
+            <button
+              type="button"
+              class="btn btn-sm btn-ghost w-full"
+              :disabled="!hasActiveFilters()"
+              @click="clearFilters()"
+            >
+              {% translate "Clear filters" %}
+            </button>
+          </div>
+        </div>
+
+        {% translate "Sort by" as sort_sheet_title %}
+        {% include "files/ui/partials/sort_menu.html" with hide_favorite=is_trash_view sheet_title=sort_sheet_title button_class="btn-outline gap-1.5 px-2.5" label_class="hidden @2xl:inline" %}
+
+        <button
+          x-show="hasClipboardItems"
+          x-cloak
+          type="button"
+          class="btn btn-sm btn-module gap-1 px-2.5 shrink-0"
+          @click="bulkPaste()"
+          title="{% translate 'Paste items here' %}"
+          aria-label="{% translate 'Paste items here' %}"
+        >
+          <i data-lucide="clipboard-paste" class="w-4 h-4"></i>
+          <span class="hidden @3xl:inline">{% translate "Paste" %}</span>
+        </button>
+
+        <div class="ml-auto flex items-center gap-2 shrink-0">
+          {% if view_mode == "mosaic" %}
+            {# Inline while the bar has room; below that the Tile size button opens it in a popover. #}
+            <div class="hidden @2xl:flex">
+              {% include "ui/partials/size_slider.html" with model="mosaicTileSize" change="setMosaicTileSize(mosaicTileSize)" %}
+            </div>
+          {% endif %}
+          <div
+            class="relative{% if view_mode == "mosaic" %} @2xl:hidden{% endif %}"
             x-data="{ open: false }"
             @click.outside="open = false"
             @keydown.escape.window="open = false"
@@ -64,20 +190,18 @@
             <button
               type="button"
               class="btn btn-sm btn-outline gap-1.5 px-2.5"
-              :class="{ 'border-module text-module bg-module/10 hover:bg-module/20': activeFilterCount() > 0 }"
               @click="open = !open"
               :aria-expanded="open.toString()"
               aria-haspopup="dialog"
-              title="{% translate 'Filters' %}"
+              {% if view_mode == "mosaic" %}title="{% translate 'Tile size' %}"{% else %}title="{% translate 'Columns' %}"{% endif %}
             >
-              <i data-lucide="list-filter" class="w-4 h-4"></i>
-              <span class="hidden @xl:inline">{% translate "Filters" %}</span>
-              <span
-                class="badge badge-sm border-0 bg-module text-module-content"
-                x-show="activeFilterCount() > 0"
-                x-cloak
-                x-text="activeFilterCount()"
-              ></span>
+              {% if view_mode == "mosaic" %}
+                <i data-lucide="scaling" class="w-4 h-4"></i>
+                <span class="hidden @3xl:inline">{% translate "Tile size" %}</span>
+              {% else %}
+                <i data-lucide="columns-2" class="w-4 h-4"></i>
+                <span class="hidden @3xl:inline">{% translate "Columns" %}</span>
+              {% endif %}
             </button>
             <div
               class="popover-sheet-backdrop"
@@ -87,522 +211,233 @@
               @click="open = false"
             ></div>
             <div
-              class="popover-sheet"
+              class="popover-sheet{% if view_mode == "mosaic" %} sm:w-56{% endif %}"
               x-show="open"
               x-cloak
               x-transition
               x-trap="open && popoverIsSheet()"
               role="dialog"
-              aria-label="{% translate 'Filters' %}"
+              aria-label="{% translate 'View options' %}"
             >
-              {% include "files/ui/partials/_toolbar_sheet_header.html" with title=_("Filters") %}
-              <div
-                class="px-1 pb-1.5 text-xs font-semibold uppercase tracking-wide text-base-content/60"
-              >
-                {% translate "Show" %}
-              </div>
-              <div class="flex flex-wrap gap-1.5 px-1">
-                {% include "files/ui/partials/_type_filter_pill.html" with value="all" label=_("All") icon="layers" %}
-                {% include "files/ui/partials/_type_filter_pill.html" with value="files" label=_("Files") icon="file" %}
-                {% include "files/ui/partials/_type_filter_pill.html" with value="folders" label=_("Folders") icon="folder" %}
-                {% if not is_trash_view %}
-                  {% include "files/ui/partials/_type_filter_pill.html" with value="favorites" label=_("Favorites") icon="star" %}
-                {% endif %}
+              {% include "files/ui/partials/_toolbar_sheet_header.html" with title=_("View options") %}
+              {# The layout switch moves in here once the bar is too narrow to show it. #}
+              <div class="@md:hidden mb-2">
+                <div
+                  class="px-1 pb-1.5 text-xs font-semibold uppercase tracking-wide text-base-content/60"
+                >
+                  {% translate "Layout" %}
+                </div>
+                <div class="join grid grid-cols-2 w-full">
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-outline join-item gap-1.5"
+                    :class="{ 'bg-module/15 hover:bg-module/25 text-module': viewMode === 'list' }"
+                    @click="setViewMode('list')"
+                  >
+                    <i data-lucide="list" class="w-4 h-4"></i>
+                    {% translate "List" %}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-outline join-item gap-1.5"
+                    :class="{ 'bg-module/15 hover:bg-module/25 text-module': viewMode === 'mosaic' }"
+                    @click="setViewMode('mosaic')"
+                  >
+                    <i data-lucide="grid-2x2" class="w-4 h-4"></i>
+                    {% translate "Mosaic" %}
+                  </button>
+                </div>
+                <div class="divider my-1.5"></div>
               </div>
 
-              {% if listing_tags %}
-                <div class="divider my-1.5"></div>
+              {% if view_mode == "mosaic" %}
+                <div
+                  class="px-1 pb-1.5 text-xs font-semibold uppercase tracking-wide text-base-content/60"
+                >
+                  {% translate "Tile size" %}
+                </div>
+                <div class="px-1 pb-1">
+                  {% include "ui/partials/size_slider.html" with model="mosaicTileSize" change="setMosaicTileSize(mosaicTileSize)" full_width=True %}
+                </div>
+              {% else %}
                 <div
                   class="px-1 pb-1 text-xs font-semibold uppercase tracking-wide text-base-content/60"
                 >
-                  {% translate "Tags" %}
+                  {% translate "Columns" %}
                 </div>
-                <div class="max-h-56 overflow-y-auto thin-scrollbar space-y-0.5">
-                  {% for tag in listing_tags %}
+                <div class="space-y-0.5">
+                  <template x-for="col in columns" :key="col.id">
                     <label
-                      class="flex items-center gap-2 px-2 py-1.5 rounded-sm hover:bg-base-200 cursor-pointer"
+                      class="flex items-center gap-2 px-2 py-1 rounded-sm hover:bg-base-200"
                     >
                       <input
                         type="checkbox"
                         class="checkbox checkbox-xs checkbox-module"
-                        :checked="hasTagFilter('{{ tag.uuid|escapejs }}')"
-                        @change="toggleTagFilter('{{ tag.uuid|escapejs }}')"
+                        :checked="isColumnVisible(col.id)"
+                        :disabled="col.required"
+                        @change="setColumnVisible(col.id, $event.target.checked)"
                       />
-                      <i
-                        data-lucide="{{ tag.icon|default:'tag' }}"
-                        class="w-4 h-4 shrink-0"
-                        style="{% if tag.color %}color: {{ tag.color }}{% endif %}"
-                      ></i>
-                      <span class="truncate text-sm">{{ tag.name }}</span>
+                      <span class="text-sm" x-text="col.label"></span>
+                      <span
+                        class="ml-auto text-xs text-base-content/40"
+                        x-show="col.required"
+                      >{% translate "Required" %}</span>
                     </label>
-                  {% endfor %}
+                  </template>
+                </div>
+                <div class="divider my-1.5"></div>
+                <div
+                  class="px-1 pb-1 text-xs font-semibold uppercase tracking-wide text-base-content/60"
+                >
+                  {% translate "Order" %}
+                </div>
+                <div class="space-y-0.5">
+                  <template x-for="(col, index) in orderedColumns()" :key="col.id">
+                    <div
+                      class="flex items-center gap-2 px-2 py-0.5 rounded-sm hover:bg-base-200"
+                    >
+                      <span class="text-sm" x-text="col.label"></span>
+                      <div class="ml-auto flex items-center gap-1">
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-xs btn-square"
+                          :aria-label="interpolate('{{ move_column_up_label|escapejs }}', { column: col.label }, true)"
+                          @click="moveColumn(col.id, -1)"
+                          :disabled="index === 0"
+                        >
+                          <i data-lucide="chevron-up" class="w-3 h-3"></i>
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-xs btn-square"
+                          :aria-label="interpolate('{{ move_column_down_label|escapejs }}', { column: col.label }, true)"
+                          @click="moveColumn(col.id, 1)"
+                          :disabled="index === orderedColumns().length - 1"
+                        >
+                          <i data-lucide="chevron-down" class="w-3 h-3"></i>
+                        </button>
+                      </div>
+                    </div>
+                  </template>
+                </div>
+                <div class="mt-2 flex justify-end">
+                  <button type="button" class="btn btn-xs btn-ghost" @click="resetColumns()">
+                    {% translate "Reset columns" %}
+                  </button>
                 </div>
               {% endif %}
-
-              <div class="divider my-1.5"></div>
-              <button
-                type="button"
-                class="btn btn-sm btn-ghost w-full"
-                :disabled="!hasActiveFilters()"
-                @click="clearFilters()"
-              >
-                {% translate "Clear filters" %}
-              </button>
             </div>
           </div>
 
-          {% translate "Sort by" as sort_sheet_title %}
-          {% include "files/ui/partials/sort_menu.html" with hide_favorite=is_trash_view sheet_title=sort_sheet_title button_class="btn-outline gap-1.5 px-2.5" label_class="hidden @2xl:inline" %}
-
-          <button
-            x-show="hasClipboardItems"
-            x-cloak
-            type="button"
-            class="btn btn-sm btn-module gap-1 px-2.5 shrink-0"
-            @click="bulkPaste()"
-            title="{% translate 'Paste items here' %}"
-            aria-label="{% translate 'Paste items here' %}"
-          >
-            <i data-lucide="clipboard-paste" class="w-4 h-4"></i>
-            <span class="hidden @3xl:inline">{% translate "Paste" %}</span>
-          </button>
-
-          <div class="ml-auto flex items-center gap-2 shrink-0">
-            {% if view_mode == "mosaic" %}
-              {# Inline while the bar has room; below that the Tile size button opens it in a popover. #}
-              <div class="hidden @2xl:flex">
-                {% include "ui/partials/size_slider.html" with model="mosaicTileSize" change="setMosaicTileSize(mosaicTileSize)" %}
-              </div>
-            {% endif %}
-            <div
-              class="relative{% if view_mode == "mosaic" %} @2xl:hidden{% endif %}"
-              x-data="{ open: false }"
-              @click.outside="open = false"
-              @keydown.escape.window="open = false"
+          <div class="join hidden @md:inline-flex">
+            <button
+              type="button"
+              class="btn btn-sm btn-outline join-item px-2.5"
+              :class="{ 'bg-module/15 hover:bg-module/25 text-module': viewMode === 'list' }"
+              @click="setViewMode('list')"
+              title="{% translate 'List view' %}"
+              aria-label="{% translate 'List view' %}"
             >
-              <button
-                type="button"
-                class="btn btn-sm btn-outline gap-1.5 px-2.5"
-                @click="open = !open"
-                :aria-expanded="open.toString()"
-                aria-haspopup="dialog"
-                {% if view_mode == "mosaic" %}title="{% translate 'Tile size' %}"{% else %}title="{% translate 'Columns' %}"{% endif %}
-              >
-                {% if view_mode == "mosaic" %}
-                  <i data-lucide="scaling" class="w-4 h-4"></i>
-                  <span class="hidden @3xl:inline">{% translate "Tile size" %}</span>
-                {% else %}
-                  <i data-lucide="columns-2" class="w-4 h-4"></i>
-                  <span class="hidden @3xl:inline">{% translate "Columns" %}</span>
-                {% endif %}
-              </button>
-              <div
-                class="popover-sheet-backdrop"
-                x-show="open"
-                x-cloak
-                x-transition.opacity
-                @click="open = false"
-              ></div>
-              <div
-                class="popover-sheet{% if view_mode == "mosaic" %} sm:w-56{% endif %}"
-                x-show="open"
-                x-cloak
-                x-transition
-                x-trap="open && popoverIsSheet()"
-                role="dialog"
-                aria-label="{% translate 'View options' %}"
-              >
-                {% include "files/ui/partials/_toolbar_sheet_header.html" with title=_("View options") %}
-                {# The layout switch moves in here once the bar is too narrow to show it. #}
-                <div class="@md:hidden mb-2">
-                  <div
-                    class="px-1 pb-1.5 text-xs font-semibold uppercase tracking-wide text-base-content/60"
-                  >
-                    {% translate "Layout" %}
-                  </div>
-                  <div class="join grid grid-cols-2 w-full">
-                    <button
-                      type="button"
-                      class="btn btn-sm btn-outline join-item gap-1.5"
-                      :class="{ 'bg-module/15 hover:bg-module/25 text-module': viewMode === 'list' }"
-                      @click="setViewMode('list')"
-                    >
-                      <i data-lucide="list" class="w-4 h-4"></i>
-                      {% translate "List" %}
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn-sm btn-outline join-item gap-1.5"
-                      :class="{ 'bg-module/15 hover:bg-module/25 text-module': viewMode === 'mosaic' }"
-                      @click="setViewMode('mosaic')"
-                    >
-                      <i data-lucide="grid-2x2" class="w-4 h-4"></i>
-                      {% translate "Mosaic" %}
-                    </button>
-                  </div>
-                  <div class="divider my-1.5"></div>
-                </div>
-
-                {% if view_mode == "mosaic" %}
-                  <div
-                    class="px-1 pb-1.5 text-xs font-semibold uppercase tracking-wide text-base-content/60"
-                  >
-                    {% translate "Tile size" %}
-                  </div>
-                  <div class="px-1 pb-1">
-                    {% include "ui/partials/size_slider.html" with model="mosaicTileSize" change="setMosaicTileSize(mosaicTileSize)" full_width=True %}
-                  </div>
-                {% else %}
-                  <div
-                    class="px-1 pb-1 text-xs font-semibold uppercase tracking-wide text-base-content/60"
-                  >
-                    {% translate "Columns" %}
-                  </div>
-                  <div class="space-y-0.5">
-                    <template x-for="col in columns" :key="col.id">
-                      <label
-                        class="flex items-center gap-2 px-2 py-1 rounded-sm hover:bg-base-200"
-                      >
-                        <input
-                          type="checkbox"
-                          class="checkbox checkbox-xs checkbox-module"
-                          :checked="isColumnVisible(col.id)"
-                          :disabled="col.required"
-                          @change="setColumnVisible(col.id, $event.target.checked)"
-                        />
-                        <span class="text-sm" x-text="col.label"></span>
-                        <span
-                          class="ml-auto text-xs text-base-content/40"
-                          x-show="col.required"
-                        >{% translate "Required" %}</span>
-                      </label>
-                    </template>
-                  </div>
-                  <div class="divider my-1.5"></div>
-                  <div
-                    class="px-1 pb-1 text-xs font-semibold uppercase tracking-wide text-base-content/60"
-                  >
-                    {% translate "Order" %}
-                  </div>
-                  <div class="space-y-0.5">
-                    <template x-for="(col, index) in orderedColumns()" :key="col.id">
-                      <div
-                        class="flex items-center gap-2 px-2 py-0.5 rounded-sm hover:bg-base-200"
-                      >
-                        <span class="text-sm" x-text="col.label"></span>
-                        <div class="ml-auto flex items-center gap-1">
-                          <button
-                            type="button"
-                            class="btn btn-ghost btn-xs btn-square"
-                            :aria-label="interpolate('{{ move_column_up_label|escapejs }}', { column: col.label }, true)"
-                            @click="moveColumn(col.id, -1)"
-                            :disabled="index === 0"
-                          >
-                            <i data-lucide="chevron-up" class="w-3 h-3"></i>
-                          </button>
-                          <button
-                            type="button"
-                            class="btn btn-ghost btn-xs btn-square"
-                            :aria-label="interpolate('{{ move_column_down_label|escapejs }}', { column: col.label }, true)"
-                            @click="moveColumn(col.id, 1)"
-                            :disabled="index === orderedColumns().length - 1"
-                          >
-                            <i data-lucide="chevron-down" class="w-3 h-3"></i>
-                          </button>
-                        </div>
-                      </div>
-                    </template>
-                  </div>
-                  <div class="mt-2 flex justify-end">
-                    <button type="button" class="btn btn-xs btn-ghost" @click="resetColumns()">
-                      {% translate "Reset columns" %}
-                    </button>
-                  </div>
-                {% endif %}
-              </div>
-            </div>
-
-            <div class="join hidden @md:inline-flex">
-              <button
-                type="button"
-                class="btn btn-sm btn-outline join-item px-2.5"
-                :class="{ 'bg-module/15 hover:bg-module/25 text-module': viewMode === 'list' }"
-                @click="setViewMode('list')"
-                title="{% translate 'List view' %}"
-                aria-label="{% translate 'List view' %}"
-              >
-                <i data-lucide="list" class="w-4 h-4"></i>
-              </button>
-              <button
-                type="button"
-                class="btn btn-sm btn-outline join-item px-2.5"
-                :class="{ 'bg-module/15 hover:bg-module/25 text-module': viewMode === 'mosaic' }"
-                @click="setViewMode('mosaic')"
-                title="{% translate 'Mosaic view' %}"
-                aria-label="{% translate 'Mosaic view' %}"
-              >
-                <i data-lucide="grid-2x2" class="w-4 h-4"></i>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div
-          class="flex items-center gap-1.5 overflow-x-auto no-scrollbar scroll-fade-end pt-2"
-          x-show="selectedUuids.size === 0 && activeFilterCount() > 0"
-          x-cloak
-          data-testid="active-filters"
-        >
-          <template x-if="typeFilter !== 'all'">
-            <tag-chip class="shrink-0" size="sm" removable :name="typeFilterLabel()" :icon="typeFilterIcon()" @remove="typeFilter = 'all'"></tag-chip>
-          </template>
-          {% for tag in listing_tags %}
-            <template x-if="hasTagFilter('{{ tag.uuid|escapejs }}')">
-              <tag-chip class="shrink-0" name="{{ tag.name }}" color="{{ tag.color }}" icon="{{ tag.icon }}" size="sm" removable @remove="toggleTagFilter('{{ tag.uuid|escapejs }}')"></tag-chip>
-            </template>
-          {% endfor %}
-          <button
-            type="button"
-            class="btn btn-ghost btn-xs shrink-0"
-            @click="clearFilters()"
-          >
-            {% translate "Clear all" %}
-          </button>
-        </div>
-
-        <div
-          class="flex items-center gap-1"
-          x-show="selectedUuids.size > 0"
-          x-cloak
-        >
-          <button
-            type="button"
-            @click="clearSelection()"
-            class="btn btn-sm btn-ghost btn-square shrink-0"
-            title="{% translate 'Clear selection' %}"
-            aria-label="{% translate 'Clear selection' %}"
-          >
-            <i data-lucide="x" class="w-4 h-4"></i>
-          </button>
-          <span
-            class="text-sm font-medium whitespace-nowrap mr-2"
-            x-text="interpolate(selectedUuids.size === 1 ? '{{ one_item_selected_label|escapejs }}' : '{{ many_items_selected_label|escapejs }}', { count: selectedUuids.size }, true)"
-          ></span>
-          <div
-            class="flex items-center gap-1 flex-1 min-w-0 overflow-x-auto no-scrollbar scroll-fade-end"
-          >
-            <template x-for="action in bulkActions" :key="action.id">
-              <button
-                type="button"
-                class="btn btn-sm btn-ghost gap-1 px-2.5 shrink-0"
-                :class="action.css_class"
-                :title="action.label"
-                :aria-label="action.label"
-                @click="executeBulkAction(action)"
-              >
-                <i :data-lucide="action.icon" class="w-4 h-4"></i>
-                <span class="hidden @4xl:inline" x-text="action.label"></span>
-              </button>
-            </template>
+              <i data-lucide="list" class="w-4 h-4"></i>
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm btn-outline join-item px-2.5"
+              :class="{ 'bg-module/15 hover:bg-module/25 text-module': viewMode === 'mosaic' }"
+              @click="setViewMode('mosaic')"
+              title="{% translate 'Mosaic view' %}"
+              aria-label="{% translate 'Mosaic view' %}"
+            >
+              <i data-lucide="grid-2x2" class="w-4 h-4"></i>
+            </button>
           </div>
         </div>
       </div>
-    {% endif %}
+
+      <div
+        class="flex items-center gap-1.5 overflow-x-auto no-scrollbar scroll-fade-end pt-2"
+        x-show="selectedUuids.size === 0 && activeFilterCount() > 0"
+        x-cloak
+        data-testid="active-filters"
+      >
+        <template x-if="typeFilter !== 'all'">
+          <tag-chip class="shrink-0" size="sm" removable :name="typeFilterLabel()" :icon="typeFilterIcon()" @remove="typeFilter = 'all'"></tag-chip>
+        </template>
+        {% for tag in listing_tags %}
+          <template x-if="hasTagFilter('{{ tag.uuid|escapejs }}')">
+            <tag-chip class="shrink-0" name="{{ tag.name }}" color="{{ tag.color }}" icon="{{ tag.icon }}" size="sm" removable @remove="toggleTagFilter('{{ tag.uuid|escapejs }}')"></tag-chip>
+          </template>
+        {% endfor %}
+        <button
+          type="button"
+          class="btn btn-ghost btn-xs shrink-0"
+          @click="clearFilters()"
+        >
+          {% translate "Clear all" %}
+        </button>
+      </div>
+
+      <div
+        class="flex items-center gap-1"
+        x-show="selectedUuids.size > 0"
+        x-cloak
+      >
+        <button
+          type="button"
+          @click="clearSelection()"
+          class="btn btn-sm btn-ghost btn-square shrink-0"
+          title="{% translate 'Clear selection' %}"
+          aria-label="{% translate 'Clear selection' %}"
+        >
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+        <span
+          class="text-sm font-medium whitespace-nowrap mr-2"
+          x-text="interpolate(selectedUuids.size === 1 ? '{{ one_item_selected_label|escapejs }}' : '{{ many_items_selected_label|escapejs }}', { count: selectedUuids.size }, true)"
+        ></span>
+        <div
+          class="flex items-center gap-1 flex-1 min-w-0 overflow-x-auto no-scrollbar scroll-fade-end"
+        >
+          <template x-for="action in bulkActions" :key="action.id">
+            <button
+              type="button"
+              class="btn btn-sm btn-ghost gap-1 px-2.5 shrink-0"
+              :class="action.css_class"
+              :title="action.label"
+              :aria-label="action.label"
+              @click="executeBulkAction(action)"
+            >
+              <i :data-lucide="action.icon" class="w-4 h-4"></i>
+              <span class="hidden @4xl:inline" x-text="action.label"></span>
+            </button>
+          </template>
+        </div>
+      </div>
+    </div>
 
     {% comment %}
-      Table container with overflow. The rows and cards carry no listener of
-      their own: every click, right-click, hover and drag on an item is
-      handled here and finds its item through data-uuid. A large folder
-      otherwise costs a dozen bindings per item to initialise. An item
-      swapped in place (refreshItems) announces itself here too.
+      The rows, in a container that scrolls and survives every swap of the
+      body: what was scrolled stays scrolled through a refresh. The rows
+      and cards carry no listener of their own: every click, right-click,
+      hover and drag on an item is handled here and finds its item through
+      data-uuid. A large folder otherwise costs a dozen bindings per item
+      to initialise.
     {% endcomment %}
     <div
       class="overflow-auto flex-1 min-h-0"
+      data-listing-scroll
       @click="onListingClick($event, {{ is_trash_view|yesno:'true,false' }})"
       @contextmenu="onListingContextMenu($event, {{ is_trash_view|yesno:'true,false' }})"
       @mouseover="onListingPointerOver($event)"
       @mouseout="onListingPointerOut($event)"
-      @ajax:merged="adoptItem($event.target)"
       {% if not is_trash_view %}@dragstart="onListingDragStart($event)"{% endif %}
     >
-      {% if nodes %}
-        {% if view_mode != "mosaic" %}
-          <table
-            class="table table-fixed [&_td]:align-middle [&_th]:align-middle"
-            :class="compactList ? 'table-xs [&_svg]:h-4 [&_svg]:w-4 [&_.checkbox]:h-4 [&_.checkbox]:w-4 [&_.btn-square]:h-5 [&_.btn-square]:w-5 [&_.btn-square]:min-h-0' : '[&_td]:py-2'"
-          >
-            <thead class="sticky top-0 z-10">
-              <tr class="bg-base-200">
-                <th class="w-10" data-col="select">
-                  <input
-                    type="checkbox"
-                    class="checkbox checkbox-sm checkbox-module align-middle"
-                    @click="toggleSelectAll()"
-                    :checked="selectAllState() === 'all'"
-                    x-effect="$el.indeterminate = selectAllState() === 'partial'"
-                  />
-                </th>
-                <th class="w-12" data-col="icon"><span class="sr-only">{% translate "Type" %}</span></th>
-                <th data-col="name">{% translate "Name" %}</th>
-                {% if not is_trash_view %}
-                  <th class="hidden sm:table-cell w-10 text-center" data-col="favorite">{% translate "Fav" %}</th>
-                {% endif %}
-                <th class="hidden lg:table-cell w-48" data-col="tags">{% translate "Tags" %}</th>
-                <th class="hidden sm:table-cell w-24" data-col="size">{% translate "Size" %}</th>
-                <th
-                  class="hidden md:table-cell w-36"
-                  data-col="created"
-                >{% translate "Created" context "file date" %}</th>
-                <th class="hidden md:table-cell w-36" data-col="modified">
-                  {% if is_trash_view %}
-                    {% translate "Deleted" %}
-                  {% else %}
-                    {% translate "Modified" %}
-                  {% endif %}
-                </th>
-                <th class="w-16" data-col="actions"><span class="sr-only">{% translate "Actions" %}</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for node in nodes %}
-                {% include "files/ui/partials/node_row.html" %}
-              {% endfor %}
-            </tbody>
-          </table>
-        {% endif %}
-
-        {% if view_mode == "mosaic" %}
-          <!-- Mosaic/Grid view -->
-          <div :class="mosaicTileSize <= 2 ? 'p-2' : 'p-4'">
-            <div
-              class="grid"
-              :style="'grid-template-columns: repeat(auto-fill, minmax(' + tileMinWidth() + 'px, 1fr)); gap: ' + tileGap() + 'px'"
-            >
-              {% for node in nodes %}
-                {% include "files/ui/partials/node_card.html" %}
-              {% endfor %}
-            </div>
-          </div>
-        {% endif %}
-      {% else %}
-        {% include "files/ui/partials/empty_folder.html" with title=empty_title message=empty_message %}
-      {% endif %}
+      {% include "files/ui/partials/listing_body.html" %}
     </div>
 
-    <!-- Status bar - Always visible at bottom -->
-    <div
-      class="shrink-0 px-4 py-2 border-t border-base-300 bg-base-200/50 text-xs text-base-content/60"
-    >
-      <div class="flex items-center justify-between gap-4 flex-wrap">
-        <div class="flex items-center gap-4 flex-wrap">
-          {% if nodes %}
-            <!-- Selection summary (replaces stats while items are selected) -->
-            <span
-              class="flex items-center gap-1"
-              x-show="selectedUuids.size > 0"
-              x-cloak
-            >
-              <i data-lucide="check" class="w-3 h-3"></i>
-              <span x-text="selectionSummaryText()"></span>
-            </span>
+    {# Where a few nodes rendered again land before they move to their place. #}
+    <div id="listing-incoming" hidden></div>
 
-            <!-- Default stats (when nothing is selected) -->
-            <span
-              class="flex items-center gap-4 flex-wrap"
-              x-show="selectedUuids.size === 0"
-            >
-              <!-- Total / filtered items -->
-              <span class="flex items-center gap-1">
-                <i data-lucide="layers" class="w-3 h-3"></i>
-                <span x-text="footerCountText()">
-                  {% blocktranslate trimmed count counter=nodes|length %}
-                    {{ counter }} item
-                  {% plural %}
-                    {{ counter }} items
-                  {% endblocktranslate %}
-                </span>
-              </span>
-
-              <!-- Folders count (hidden while a filter is active) -->
-              {% if folder_stats.folder_count > 0 %}
-                <span
-                  class="flex items-center gap-1"
-                  x-show="visibleCount() === totalCount()"
-                >
-                  <i data-lucide="folder" class="w-3 h-3"></i>
-                  <span>
-                    {% blocktranslate trimmed count counter=folder_stats.folder_count %}
-                      {{ counter }} folder
-                    {% plural %}
-                      {{ counter }} folders
-                    {% endblocktranslate %}
-                  </span>
-                </span>
-              {% endif %}
-
-              <!-- Files count (hidden while a filter is active) -->
-              {% if folder_stats.file_count > 0 %}
-                <span
-                  class="flex items-center gap-1"
-                  x-show="visibleCount() === totalCount()"
-                >
-                  <i data-lucide="file" class="w-3 h-3"></i>
-                  <span>
-                    {% blocktranslate trimmed count counter=folder_stats.file_count %}
-                      {{ counter }} file
-                    {% plural %}
-                      {{ counter }} files
-                    {% endblocktranslate %}
-                  </span>
-                </span>
-              {% endif %}
-
-              {% if folder_stats.shortcut_count > 0 %}
-                <span
-                  class="flex items-center gap-1"
-                  x-show="visibleCount() === totalCount()"
-                >
-                  <i data-lucide="file-symlink" class="w-3 h-3"></i>
-                  <span>
-                    {% blocktranslate trimmed count counter=folder_stats.shortcut_count %}
-                      {{ counter }} shortcut
-                    {% plural %}
-                      {{ counter }} shortcuts
-                    {% endblocktranslate %}
-                  </span>
-                </span>
-              {% endif %}
-            </span>
-          {% else %}
-            <span class="flex items-center gap-1">
-              <i data-lucide="folder-open" class="w-3 h-3"></i>
-              <span>{% translate "Empty folder" %}</span>
-            </span>
-          {% endif %}
-        </div>
-
-        <div class="flex items-center gap-2">
-          <!-- Total size -->
-          {% if folder_stats.total_size > 0 %}
-            <span class="flex items-center gap-1">
-              <i data-lucide="hard-drive" class="w-3 h-3"></i>
-              <span>{{ folder_stats.total_size|filesizeformat }}</span>
-            </span>
-          {% endif %}
-
-          <!-- Current folder properties -->
-          {% if current_folder %}
-            <button
-              type="button"
-              class="btn btn-ghost btn-xs btn-square -my-1 -mr-2"
-              title="{% translate 'Folder properties' %}"
-              @click="window.dispatchEvent(new CustomEvent('open-properties', { detail: { uuid: '{{ current_folder.uuid|escapejs }}', nodeType: 'folder' } }))"
-            >
-              <i data-lucide="info" class="w-3.5 h-3.5"></i>
-            </button>
-          {% endif %}
-        </div>
-      </div>
-    </div>
+    {% include "files/ui/partials/listing_footer.html" %}
   </div>
 </div>

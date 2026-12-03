@@ -91,7 +91,7 @@ class ViewModeTests(PlaywrightTestCase):
         self.page.keyboard.press("Enter")
         expect(self.page.locator("#folder-browser h1")).to_have_text("Reports")
 
-    def test_shift_range_skips_filtered_cards(self):
+    def test_shift_range_runs_over_the_cards_the_filter_keeps(self):
         set_setting(self.user, "files", "preferences", {"defaultViewMode": "mosaic"})
         File.objects.filter(owner=self.user).delete()
         cards = {}
@@ -104,12 +104,12 @@ class ViewModeTests(PlaywrightTestCase):
             )
         self._open_files()
 
-        # "rt" keeps art and cart on screen and hides bee, which sits between them.
+        # "rt" keeps art and cart and leaves out bee, which sits between them.
         self.page.locator("#folder-browser").get_by_placeholder("Filter by name").fill(
             "rt"
         )
         bee = self.page.locator(f'div.grid > div[data-uuid="{cards["bee.txt"].uuid}"]')
-        expect(bee).to_be_hidden()
+        expect(bee).to_have_count(0)
 
         self.page.locator(
             f'div.grid > div[data-uuid="{cards["art.txt"].uuid}"] input[type="checkbox"]'
@@ -119,9 +119,6 @@ class ViewModeTests(PlaywrightTestCase):
         ).click(modifiers=["Shift"])
 
         expect(self.page.locator("#folder-browser")).to_contain_text("2 selected")
-        self.assertFalse(
-            bee.locator('input[type="checkbox"]').evaluate("el => el.checked")
-        )
 
     def test_toggle_saves_the_preference_and_re_renders(self):
         self._open_files()

@@ -13,6 +13,7 @@ function makeContext() {
     _tableControlsCache: null,
     fileClipboard: { hasItems: () => false },
     getFilePrefs: () => ({}),
+    document: { getElementById: () => null },
     addEventListener(type, handler) {
       if (!listeners.has(type)) listeners.set(type, new Set());
       listeners.get(type).add(handler);
@@ -29,9 +30,7 @@ function mount(ctx) {
   const table = ctx.fileTableWithView();
   table.$el = { querySelector: () => null };
   table.$watch = () => {};
-  table.cards = () => [];
   table.fetchActions = () => {};
-  table.applyAll = () => {};
   table._keepState = () => {};
   table._takeKeptState = () => null;
   table.init();

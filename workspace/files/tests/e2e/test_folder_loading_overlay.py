@@ -10,6 +10,7 @@ panel, activity feed) must leave the overlay alone.
 
 from __future__ import annotations
 
+import re
 import time
 
 from playwright.sync_api import expect
@@ -98,7 +99,11 @@ class FolderLoadingOverlayTests(PlaywrightTestCase):
             else:
                 route.continue_()
 
-        self.page.route(f"{self.live_server_url}/files", hold_the_swap)
+        # The refresh names the rows already on screen (``?until=``).
+        self.page.route(
+            re.compile(rf"^{re.escape(self.live_server_url)}/files(\?.*)?$"),
+            hold_the_swap,
+        )
         self.page.locator('button[title="Sync & refresh"]').click()
         self._wait_for(held)
         expect(overlay).to_be_visible()

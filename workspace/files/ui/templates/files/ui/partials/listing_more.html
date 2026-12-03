@@ -1,0 +1,36 @@
+{% load i18n %}
+{% comment %}
+  The end of the rows a listing has loaded. While more come after them it
+  carries the URL of the next page, which its sentinel appends once it
+  scrolls into view (fileListingSentinel in table.js), and the cursor that
+  ends the loaded rows, which a refresh re-renders up to (?until=). Each page
+  ends with one of its own, which replaces this one; the last ends with one
+  holding only the cursor of its last row (data-end), so a refresh once
+  every page is loaded still asks for all of them.
+
+  Context: listing_more_url, listing_cursor and listing_end (views._rows).
+{% endcomment %}
+{% if listing_more_url %}
+  <div
+    id="listing-more"
+    class="flex justify-center py-3"
+    data-url="{{ listing_more_url }}"
+    data-cursor="{{ listing_cursor }}"
+    data-gallery-more
+    x-data="fileListingSentinel()"
+  >
+    <button
+      type="button"
+      class="btn btn-ghost btn-sm gap-2"
+      :disabled="loading"
+      @click="load()"
+    >
+      <span class="loading loading-spinner loading-xs" x-show="loading" x-cloak></span>
+      {% translate "Load more" %}
+    </button>
+  </div>
+{% elif listing_end %}
+  <div id="listing-more" data-end="{{ listing_end }}"></div>
+{% else %}
+  <div id="listing-more"></div>
+{% endif %}

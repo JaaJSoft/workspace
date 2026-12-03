@@ -1,0 +1,122 @@
+{% load i18n %}
+{% comment %}
+  The listing's status bar: what the whole listing holds, or what the
+  selection weighs while there is one. Rendered with the listing and again
+  with every answer that changes it - a filter, a refresh, a few nodes
+  placed again - since the page only holds the rows it has loaded. Its
+  data-* attributes tell the table component the same (table.js).
+
+  Context: views._listing_summary, and current_folder.
+{% endcomment %}
+<div
+  id="listing-footer"
+  class="shrink-0 px-4 py-2 border-t border-base-300 bg-base-200/50 text-xs text-base-content/60"
+  data-total="{{ listing_total }}"
+  data-filtered="{{ filtered_count }}"
+  data-has-tags="{{ listing_tags|yesno:'1,0' }}"
+>
+  <div class="flex items-center justify-between gap-4 flex-wrap">
+    <div class="flex items-center gap-4 flex-wrap">
+      {% if listing_total %}
+        <span
+          class="flex items-center gap-1"
+          x-show="selectedUuids.size > 0"
+          x-cloak
+        >
+          <i data-lucide="check" class="w-3 h-3"></i>
+          <span x-text="selectionSummaryText()"></span>
+        </span>
+
+        <span
+          class="flex items-center gap-4 flex-wrap"
+          x-show="selectedUuids.size === 0"
+        >
+          <span class="flex items-center gap-1">
+            <i data-lucide="layers" class="w-3 h-3"></i>
+            <span>
+              {% if is_filtered %}
+                {% blocktranslate trimmed with visible=filtered_count count counter=listing_total %}
+                  {{ visible }} of {{ counter }} item
+                {% plural %}
+                  {{ visible }} of {{ counter }} items
+                {% endblocktranslate %}
+              {% else %}
+                {% blocktranslate trimmed count counter=listing_total %}
+                  {{ counter }} item
+                {% plural %}
+                  {{ counter }} items
+                {% endblocktranslate %}
+              {% endif %}
+            </span>
+          </span>
+
+          {% if not is_filtered %}
+            {% if folder_stats.folder_count > 0 %}
+              <span class="flex items-center gap-1">
+                <i data-lucide="folder" class="w-3 h-3"></i>
+                <span>
+                  {% blocktranslate trimmed count counter=folder_stats.folder_count %}
+                    {{ counter }} folder
+                  {% plural %}
+                    {{ counter }} folders
+                  {% endblocktranslate %}
+                </span>
+              </span>
+            {% endif %}
+
+            {% if folder_stats.file_count > 0 %}
+              <span class="flex items-center gap-1">
+                <i data-lucide="file" class="w-3 h-3"></i>
+                <span>
+                  {% blocktranslate trimmed count counter=folder_stats.file_count %}
+                    {{ counter }} file
+                  {% plural %}
+                    {{ counter }} files
+                  {% endblocktranslate %}
+                </span>
+              </span>
+            {% endif %}
+
+            {% if folder_stats.shortcut_count > 0 %}
+              <span class="flex items-center gap-1">
+                <i data-lucide="file-symlink" class="w-3 h-3"></i>
+                <span>
+                  {% blocktranslate trimmed count counter=folder_stats.shortcut_count %}
+                    {{ counter }} shortcut
+                  {% plural %}
+                    {{ counter }} shortcuts
+                  {% endblocktranslate %}
+                </span>
+              </span>
+            {% endif %}
+          {% endif %}
+        </span>
+      {% else %}
+        <span class="flex items-center gap-1">
+          <i data-lucide="folder-open" class="w-3 h-3"></i>
+          <span>{% translate "Empty folder" %}</span>
+        </span>
+      {% endif %}
+    </div>
+
+    <div class="flex items-center gap-2">
+      {% if folder_stats.total_size > 0 %}
+        <span class="flex items-center gap-1">
+          <i data-lucide="hard-drive" class="w-3 h-3"></i>
+          <span>{{ folder_stats.total_size|filesizeformat }}</span>
+        </span>
+      {% endif %}
+
+      {% if current_folder %}
+        <button
+          type="button"
+          class="btn btn-ghost btn-xs btn-square -my-1 -mr-2"
+          title="{% translate 'Folder properties' %}"
+          @click="window.dispatchEvent(new CustomEvent('open-properties', { detail: { uuid: '{{ current_folder.uuid|escapejs }}', nodeType: 'folder' } }))"
+        >
+          <i data-lucide="info" class="w-3.5 h-3.5"></i>
+        </button>
+      {% endif %}
+    </div>
+  </div>
+</div>

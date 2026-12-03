@@ -146,6 +146,16 @@
   }
 }
 
+/* daisyUI grows every paragraph of a card body (`.card-body p`), which pulls
+   an empty state's title and hint apart to the top and bottom of a card -
+   the Files listing is one. Its nested layers outrank the components layer
+   `.empty-state` is declared in, so the reset has to be a utility. */
+@layer utilities {
+  .empty-state > p {
+    flex-grow: 0;
+  }
+}
+
 /* A disabled button greys out whatever text color it was given. daisyUI 5
    emits its rules in nested layers that every plain utility outranks, so a
    disabled `btn text-error` stayed red and looked clickable. Specificity of

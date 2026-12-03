@@ -558,10 +558,12 @@ class UserAvatarTests(UserTestMixin, APITestCase):
         self.assertEqual(resp.content, b"")
         self.assertTrue(avatar.has_avatar(self.user))
         served = self.client.get(f"/api/v1/users/{self.user.pk}/avatar")
-        # Closed before the cleanup removes the file it streams.
-        self.addCleanup(served.close)
         self.assertEqual(served.status_code, 200)
         self.assertEqual(served["Content-Type"], "image/webp")
+        # Read to its end, which closes the file before the cleanup removes it:
+        # a streamed response closed by hand also closes the test's connection.
+        body = served.getvalue()
+        self.assertEqual((body[:4], body[8:12]), (b"RIFF", b"WEBP"))
 
     def test_post_is_not_offered(self):
         resp = self.client.post(self.URL, {}, format="multipart")

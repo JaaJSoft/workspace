@@ -64,7 +64,7 @@ class ContentPutTests(ContentPutFixture):
 
     def test_the_new_bytes_are_what_a_read_serves_next(self):
         before = self.client.get(f"/api/v1/files/{self.note.uuid}/content")
-        before.close()
+        self.assertEqual(before.getvalue(), b"first")
         self.put(self.note)
 
         after = self.client.get(f"/api/v1/files/{self.note.uuid}/content")

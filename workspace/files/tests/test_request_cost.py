@@ -50,7 +50,8 @@ class NarrowRequestsTests(APITestCase):
             response = send()
         self.assertEqual(response.status_code, expected_status)
         if getattr(response, "streaming", False):
-            response.close()
+            # Read to its end: closed by hand, it would close the test's connection.
+            response.getvalue()
         listed.assert_not_called()
         return response
 

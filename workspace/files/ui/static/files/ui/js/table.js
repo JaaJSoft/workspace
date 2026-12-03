@@ -771,10 +771,14 @@ window.fileTableControls = function fileTableControls() {
       }
     },
 
-    // Put the items an answer brought where it says (onListingMerged).
+    // Put the items an answer brought where it says (onListingMerged). The
+    // answer settles the nodes its request named, and those alone: another
+    // request may have asked for more since, and they wait for its answer.
+    // alpine-ajax stamps the merged element with the URL it came from.
     _placeIncoming(incoming) {
-      const asked = Array.from(this._placing);
-      this._placing.clear();
+      const source = new URL(incoming.dataset.source || '', window.location.href);
+      const asked = (source.searchParams.get('nodes') || '').split(',').filter(Boolean);
+      for (const uuid of asked) this._placing.delete(uuid);
       const arrived = Array.from(incoming.querySelectorAll('[data-uuid]'));
       // What is not placed must not stay behind, hidden: a second element
       // with the same uuid would answer every lookup of that item.

@@ -9,6 +9,7 @@ Skipped unless E2E=1 is set.
 
 from __future__ import annotations
 
+import re
 import time
 
 from playwright.sync_api import expect
@@ -112,6 +113,48 @@ class ThreadPanelTests(PlaywrightTestCase):
             time.sleep(0.1)
         posted = Message.objects.get(body=sent)
         self.assertEqual(posted.thread_root_id, self.root.uuid)
+
+    def test_a_reply_sent_while_the_panel_still_loads_shows_in_it(self):
+        # The panel's first load and the refresh after a post ask for the same
+        # URL. Sent while the load was out, the refresh got the load's answer,
+        # rendered before the post, and the reply never showed in the panel.
+        held = []
+
+        def hold_the_first_load(route):
+            if held:
+                route.continue_()
+                return
+            # Rendered now, before the post; delivered after it.
+            held.append((route, route.fetch()))
+
+        self.page.route(
+            re.compile(rf"/chat/threads/{self.root.uuid}/messages"),
+            hold_the_first_load,
+        )
+        self._open_conversation()
+        self.page.locator('[data-testid="thread-footer"]').click()
+        for _ in range(100):
+            if held:
+                break
+            self.page.wait_for_timeout(50)
+        self.assertEqual(len(held), 1)
+
+        composer = self.page.locator('[data-testid="thread-composer"] .chat-rich-input')
+        sent = "written while the thread loads"
+        composer.fill(sent)
+        with self.page.expect_response(
+            lambda response: (
+                response.request.method == "POST" and response.url.endswith("/messages")
+            )
+        ):
+            composer.press("Enter")
+
+        route, stale = held[0]
+        route.fulfill(response=stale)
+
+        expect(
+            self.page.locator("#thread-messages-container").get_by_text(sent)
+        ).to_be_visible()
 
     def test_a_reaction_in_the_conversation_reaches_the_panel_copy(self):
         # The flow and the panel each hold a copy of the root, and each only

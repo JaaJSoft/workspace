@@ -20,6 +20,8 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     // refreshes alike, and who waits for the last of them to land.
     _messagesRefreshing: 0,
     _messagesIdleWaiters: [],
+    // URL -> the list request still out for it (_ajaxList).
+    _listRequestsOut: new Map(),
     loadingMoreMessages: false,
     hasMoreMessages: false,
     // Set while the list shows a stretch of the past cut off from the
@@ -102,13 +104,33 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     _surfaceGone() { return false; },
 
     // ── Server-rendered swaps (alpine-ajax) ──────────────────
-    // All three loads below go through $ajax: the server partial is merged
-    // into per-surface targets and Alpine initializes the swapped subtree
-    // itself. Overlapping requests need no generation token any more - for a
-    // given target element alpine-ajax only merges the most recently issued
-    // request, and a full reload replaces the list wholesale, orphaning any
-    // pending pagination merge aimed inside it. The one guard that stays on
-    // our side is _vetoStaleMerge below.
+    // Every load below goes through $ajax (by way of _ajaxList): the server
+    // partial is merged into per-surface targets and Alpine initializes the
+    // swapped subtree itself. Overlapping requests need no generation token -
+    // for a given target element alpine-ajax only merges the most recently
+    // issued request, and a full reload replaces the list wholesale,
+    // orphaning any pending pagination merge aimed inside it. The guards that
+    // stay on our side are _ajaxList and _vetoStaleMerge below.
+
+    // alpine-ajax answers a GET to a URL it is still fetching with that
+    // fetch's response: a refresh asked for right after a post, while the
+    // first load of the same list is out, would show the list as it was
+    // before the post. A request waits for an identical one still out, then
+    // goes to the server itself.
+    async _ajaxList(url, options) {
+      const out = this._listRequestsOut.get(url);
+      if (out) {
+        try { await out; } catch { /* the caller of that request reports it */ }
+        if (this._surfaceGone()) return [];
+      }
+      const request = this.$ajax(url, options);
+      this._listRequestsOut.set(url, request);
+      try {
+        return await request;
+      } finally {
+        if (this._listRequestsOut.get(url) === request) this._listRequestsOut.delete(url);
+      }
+    },
 
     // Bound to @ajax:merge on the surface's messages container. A response
     // rendered for another conversation must not land in this one: the pane
@@ -158,7 +180,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
       let shown = none;
       this._messagesLoadStarted();
       try {
-        const render = await this.$ajax(this._messagesUrl(query), {
+        const render = await this._ajaxList(this._messagesUrl(query), {
           targets: this._loadTargets(),
           focus: false,
         });
@@ -235,7 +257,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
         // a full reload issued meanwhile replaces the list and orphans this
         // request before it can prepend a stale page into fresh content.
         this.itemsMerge = 'prepend';
-        const render = await this.$ajax(this._messagesUrl({ limit, offset }), {
+        const render = await this._ajaxList(this._messagesUrl({ limit, offset }), {
           targets: [this._messageListStateId(), this._messageListItemsId()],
           focus: false,
         });
@@ -263,7 +285,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
       let catchUp = false;
       try {
         this.itemsMerge = 'append';
-        const render = await this.$ajax(
+        const render = await this._ajaxList(
           this._messagesUrl({ limit: PAGE_SIZE, offset: this._windowEnd }),
           { targets: [this._messageListStateId(), this._messageListItemsId()], focus: false },
         );
@@ -659,7 +681,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
       this._refreshAnchor = null;
       this._messagesLoadStarted();
       try {
-        const render = await this.$ajax(this._messagesUrl(query), {
+        const render = await this._ajaxList(this._messagesUrl(query), {
           targets: this._loadTargets(),
           focus: false,
         });

@@ -52,6 +52,9 @@ function makeParent(items = []) {
       parent.children.push(node);
       node.parentElement = parent;
     },
+    replaceChildren() {
+      for (const node of parent.children.slice()) node.remove();
+    },
     querySelectorAll: () => parent.children.slice(),
   };
   items.forEach((item) => parent.append(item));
@@ -59,6 +62,14 @@ function makeParent(items = []) {
 }
 
 const uuidsOf = (parent) => parent.children.map((item) => item.dataset.uuid);
+
+// The #listing-incoming of an answer to a request for *asked*, holding
+// *items*, stamped by alpine-ajax with the URL it came from.
+function answer(asked, items = []) {
+  const incoming = makeParent(items);
+  incoming.dataset = { source: `http://x/files/f?q=r&nodes=${asked.join(',')}` };
+  return incoming;
+}
 
 function makeTable({ uuids = [], cursor = '', limit = 50, href = 'http://x/files/f?q=r' } = {}) {
   const requests = [];
@@ -157,7 +168,7 @@ test('an item comes back right after the one the server lists before it', () => 
   const [a, , c, d] = items.children;
   table._placing = new Set(['b']);
 
-  table._placeIncoming(makeParent([makeItem('b', { after: 'd' })]));
+  table._placeIncoming(answer(Array.from(table._placing), [makeItem('b', { after: 'd' })]));
 
   assert.deepStrictEqual(uuidsOf(items), ['a', 'c', 'd', 'b']);
   assert.ok(items.children[0] === a && items.children[1] === c && items.children[2] === d);
@@ -169,7 +180,7 @@ test('an item listed first goes first, and one after another arrival after it', 
   const { table, items, actionsAsked } = makeTable({ uuids: ['b', 'c'] });
   table._placing = new Set(['a', 'aa']);
 
-  table._placeIncoming(makeParent([makeItem('a', { after: '' }), makeItem('aa', { after: 'a' })]));
+  table._placeIncoming(answer(Array.from(table._placing), [makeItem('a', { after: '' }), makeItem('aa', { after: 'a' })]));
 
   assert.deepStrictEqual(uuidsOf(items), ['a', 'aa', 'b', 'c']);
   assert.deepStrictEqual(actionsAsked.map((asked) => asked.slice()), [['a', 'aa']]);
@@ -180,11 +191,24 @@ test('an item the answer leaves out leaves the listing', () => {
   table.selectedUuids = new Set(['b', 'c']);
   table._placing = new Set(['b']);
 
-  table._placeIncoming(makeParent());
+  table._placeIncoming(answer(Array.from(table._placing), ));
 
   assert.deepStrictEqual(uuidsOf(items), ['a', 'c']);
   assert.deepStrictEqual(Array.from(table.selectedUuids), ['c']);
   assert.equal(reloads(), 0);
+});
+
+test('an answer settles only the nodes its request named', () => {
+  const { table, items } = makeTable({ uuids: ['a', 'b'] });
+  const b = items.children[1];
+  // b was asked for after the answer about a came back, before it was placed.
+  table._placing = new Set(['a', 'b']);
+
+  table._placeIncoming(answer(['a'], [makeItem('a', { after: '' })]));
+
+  assert.deepStrictEqual(uuidsOf(items), ['a', 'b']);
+  assert.ok(items.children[1] === b, 'the item of b stays until an answer about it');
+  assert.deepStrictEqual(Array.from(table._placing), ['b']);
 });
 
 test('a selected item rendered again stays selected', () => {
@@ -192,7 +216,7 @@ test('a selected item rendered again stays selected', () => {
   table.selectedUuids = new Set(['b']);
   table._placing = new Set(['b']);
 
-  table._placeIncoming(makeParent([makeItem('b', { after: 'a' })]));
+  table._placeIncoming(answer(Array.from(table._placing), [makeItem('b', { after: 'a' })]));
 
   assert.ok(items.children[1].hasAttribute('data-selected'));
 });
@@ -201,16 +225,18 @@ test('an item placed after a row the page does not hold renders the listing agai
   const { table, reloads } = makeTable({ uuids: ['a'] });
   table._placing = new Set(['b']);
 
-  table._placeIncoming(makeParent([makeItem('b', { after: 'unknown' })]));
+  const incoming = answer(['b'], [makeItem('b', { after: 'unknown' })]);
+  table._placeIncoming(incoming);
 
   assert.equal(reloads(), 1);
+  assert.deepStrictEqual(uuidsOf(incoming), [], 'no second element of the item is left behind');
 });
 
 test('a listing left empty is rendered again for its empty state', () => {
   const { table, reloads } = makeTable({ uuids: ['a'] });
   table._placing = new Set(['a']);
 
-  table._placeIncoming(makeParent());
+  table._placeIncoming(answer(Array.from(table._placing), ));
 
   assert.equal(reloads(), 1);
 });

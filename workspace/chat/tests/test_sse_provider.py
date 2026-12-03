@@ -303,6 +303,22 @@ class UnreadCountsTests(StreamTestCase):
         ((_slug, event, _position),) = stream.sent
         self.assertIsNone(event["actor"])
 
+    def test_counts_that_could_not_be_read_on_opening_follow_by_themselves(self):
+        """Nothing else would ask for them again: a tick recounts nothing
+        that is not owed, and the next message may be an hour away."""
+        self._post()
+        stream = OpenStream(self.user, SLUG)
+        with (
+            patch.object(
+                sse_provider, "get_unread_counts", side_effect=RuntimeError("down")
+            ),
+            self.assertLogs("workspace.core.views.sse", level="ERROR"),
+        ):
+            self.assertEqual(self._totals(stream.open()), [])
+
+        self.assertEqual(self._totals(stream.tick()), [1])
+        self.assertEqual(self._totals(stream.tick()), [])
+
     def test_a_dirty_wake_up_recounts(self):
         stream, _opening = self._open()
         self._post()

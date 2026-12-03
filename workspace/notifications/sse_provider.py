@@ -13,13 +13,21 @@ class NotificationsSSEProvider(SSEProvider):
 
     slug = SLUG
 
+    def __init__(self, user, resumed=False):
+        super().__init__(user, resumed)
+        self._count_owed = False
+
     def _count(self):
-        return envelope(UnreadChanged, {"count": get_unread_count(self.user)})
+        # Owed until it is read: a count that fails is tried again.
+        self._count_owed = True
+        count = get_unread_count(self.user)
+        self._count_owed = False
+        return envelope(UnreadChanged, {"count": count})
 
     def get_initial_events(self):
         # A failure is the caller's to log: it also has to say that its answer
-        # is short of this count.
+        # is short of this count. The next poll counts again.
         return [self._count()]
 
     def poll(self, dirty):
-        return [self._count()] if dirty else []
+        return [self._count()] if dirty or self._count_owed else []

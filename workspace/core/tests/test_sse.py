@@ -179,17 +179,20 @@ class UserStreamTests(TestCase):
             [True, False],
         )
 
-    def test_a_provider_that_cannot_relay_costs_its_event_only(self):
+    def test_an_event_its_provider_fails_to_look_at_still_goes_out(self):
+        """Only a provider that says so holds an event back. Dropped on a
+        failure, it would be lost for good: the cursor moves past it."""
         broken = _provider()
         broken.relay.side_effect = RuntimeError("down")
         stream = self._stream(x=_provider(), broken=broken)
-        self._push("broken", "lost")
+        self._push("broken", "kept")
         self._push("x", "sent")
 
         with self.assertLogs("workspace.core.views.sse", level="ERROR"):
             events = stream.advance()
 
-        self.assertEqual(_types(events), ["sent"])
+        self.assertEqual(_types(events), ["kept", "sent"])
+        self.assertEqual(stream.cursor, log_head(self.user.id))
 
     def test_a_timer_tick_polls_every_provider_clean(self):
         first, second = _provider(), _provider()
@@ -209,6 +212,15 @@ class UserStreamTests(TestCase):
         named.poll.assert_called_once_with(True)
         clean.poll.assert_called_once_with(False)
         other.poll.assert_not_called()
+
+    def test_a_tick_polls_the_providers_no_notification_named_too(self):
+        named, other = _provider(), _provider()
+        stream = self._stream(named=named, other=other)
+
+        stream.advance({"named": True}, tick=True)
+
+        named.poll.assert_called_once_with(True)
+        other.poll.assert_called_once_with(False)
 
     def test_a_notification_for_one_provider_still_reads_the_whole_log(self):
         """One wake-up is all the user's streams get when two events land
@@ -359,6 +371,41 @@ class StreamBodyTests(TestCase):
         self.assertEqual(
             [event["type"] for event in _payloads(chunks)], ["x.thing.happened"]
         )
+
+    def test_a_tick_comes_due_however_often_notifications_arrive(self):
+        """A busy conversation wakes the stream before each wait runs out.
+        The providers that follow the clock (presence) must still be looked
+        at, on the time a quiet stream would have looked at them."""
+        hub = _fake_hub({"chat": True}, {"chat": True})
+        chat, presence = _provider(), _provider()
+
+        # Woken at 1 s, then at 6 s: past the tick due at 5 s. Then the budget.
+        self._run(
+            hub,
+            {"chat": chat, "presence": presence},
+            budget=100,
+            clock=[0.0, 0.0, 1.0, 1.0, 6.0, 999.0],
+        )
+
+        self.assertEqual(
+            [call.args for call in chat.poll.call_args_list], [(True,), (True,)]
+        )
+        presence.poll.assert_called_once_with(False)
+        waits = hub.subscribe.return_value.wait.call_args_list
+        self.assertEqual([call.kwargs["timeout"] for call in waits], [5.0, 4.0])
+
+    def test_a_stream_that_cannot_tell_where_it_starts_ends_at_once(self):
+        """The browser opens it again by itself, and the page re-syncs."""
+        hub = _fake_hub()
+
+        with (
+            patch.object(sse, "log_head", side_effect=ConnectionError("down")),
+            self.assertLogs("workspace.core.views.sse", level="ERROR"),
+        ):
+            chunks = self._run(hub, {"chat": _provider(initial=[_event("state")])})
+
+        self.assertEqual(chunks, [])
+        hub.subscribe.assert_not_called()
 
     def test_releases_the_connection_before_each_wait(self):
         """A stream spends most of its half hour waiting, and must not hold a
@@ -606,6 +653,19 @@ class StreamSnapshotTests(TestCase):
             response = self.client.get(self.URL, {"last_event_id": START})
 
         self.assertIs(response.json()["complete"], False)
+
+    def test_an_end_of_log_that_cannot_be_read_leaves_the_answer_incomplete(self):
+        """Where the stream starts is unknown: nothing is answered that the
+        page could take for the whole."""
+        self.client.force_login(self.user)
+        with (
+            patch.object(sse, "log_head", side_effect=ConnectionError("down")),
+            self.assertLogs("workspace.core.views.sse", level="ERROR"),
+        ):
+            response = self.client.get(self.URL)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"events": [], "complete": False})
 
     def test_a_provider_that_cannot_start_leaves_the_answer_incomplete(self):
         self.client.force_login(self.user)

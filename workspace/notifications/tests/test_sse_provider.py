@@ -186,3 +186,20 @@ class NotificationsSSEProviderTests(StreamTestCase):
             events = stream.wake()
 
         self.assertEqual(events, [(CREATED, {"uuid": str(notif.pk)})])
+        # The count is owed: it follows as soon as it can be read.
+        self.assertEqual(stream.tick(), [(UNREAD, {"count": 1})])
+        self.assertEqual(stream.tick(), [])
+
+    def test_a_count_that_could_not_be_read_on_opening_follows_by_itself(self):
+        self._notify(self.alice)
+        stream = OpenStream(self.alice, SLUG)
+        with (
+            patch(
+                "workspace.notifications.sse_provider.get_unread_count",
+                side_effect=RuntimeError("database is locked"),
+            ),
+            self.assertLogs("workspace.core.views.sse", level="ERROR"),
+        ):
+            self.assertEqual(stream.open(), [])
+
+        self.assertEqual(stream.tick(), [(UNREAD, {"count": 1})])

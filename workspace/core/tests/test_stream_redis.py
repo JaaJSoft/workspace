@@ -41,10 +41,13 @@ class StreamOverRedisTests(TestCase):
         import redis
 
         cls.redis = redis.Redis.from_url(REDIS_URL)
-        # One hub for the class, as a process has one: its listener is a
-        # daemon thread, and ends with the run.
+        # Two hubs, as two processes have one each: what announces, and what
+        # serves the streams. On a single one a publish Redis refused would
+        # still wake them, the hub falling back on its own streams. The
+        # listener of the second is a daemon thread, and ends with the run.
         cls.hub = SSEHub(lambda: cls.redis)
-        probe = cls.hub.subscribe(0)
+        cls.serving = SSEHub(lambda: cls.redis)
+        probe = cls.serving.subscribe(0)
         # Redis confirms the subscription, and the hub wakes every stream:
         # from here on a publish finds a listener.
         assert probe.wait(timeout=_DELIVERY_SECONDS), "the hub never subscribed"
@@ -69,7 +72,7 @@ class StreamOverRedisTests(TestCase):
             self.redis.delete(*keys)
 
     def _waiting(self, user):
-        subscription = self.hub.subscribe(user.pk)
+        subscription = self.serving.subscribe(user.pk)
         self.addCleanup(subscription.close)
         return subscription
 

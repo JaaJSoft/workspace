@@ -195,12 +195,12 @@ class UserStream:
             self.failed.append(_LOG)
         return events
 
-    def advance(self, notified=None):
+    def advance(self, notified=None, *, tick=False):
         """What happened since the last look.
 
         ``notified`` is ``{slug: dirty}`` for the providers a notification
-        named. Without one this is a timer tick, and every provider is polled
-        clean.
+        named. On a ``tick``, and whenever none was named, every other
+        provider is polled too, clean.
         """
         try:
             events = self._relay()
@@ -208,7 +208,10 @@ class UserStream:
             # The cursor has not moved: the next look reads the same events.
             logger.exception("Failed to read the events of user %s", self.user.id)
             events = []
-        for slug, dirty in (notified or dict.fromkeys(self.providers, False)).items():
+        polled = notified or {}
+        if tick or not polled:
+            polled = dict.fromkeys(self.providers, False) | polled
+        for slug, dirty in polled.items():
             provider = self.providers.get(slug)
             if provider is None:
                 continue
@@ -235,14 +238,33 @@ class UserStream:
             try:
                 wanted = provider.relay(event, replayed=replayed)
             except Exception:
+                # A provider holds an event back by saying so. One that fails
+                # to look at it has not: the event goes out, or the page
+                # would miss it for good, the cursor moving past it.
                 logger.exception(
-                    "SSE provider '%s' could not relay %s", slug, event.get("type")
+                    "SSE provider '%s' could not look at %s", slug, event.get("type")
                 )
-                continue
+                wanted = True
             if wanted:
                 events.append((slug, event, at))
         self.cursor = position
         return events
+
+
+def _open_stream(request):
+    """The stream of the request's user, None when where their log ends
+    cannot be read.
+
+    A stream that does not know where it starts can promise nothing about
+    what it sends: the page is told to ask again rather than handed a part.
+    """
+    try:
+        return UserStream(request.user, _incoming_cursor(request))
+    except Exception:
+        logger.exception(
+            "Failed to read where the log of user %s ends", request.user.id
+        )
+        return None
 
 
 def _emit(slug, event, position):
@@ -262,7 +284,8 @@ def stream_snapshot(request):
     frozen tab) sends the cursor it stopped at and is given what was queued
     since, as a stream of its own reopened there would have given it.
 
-    ``complete`` is false when a provider or the log could not be read. The
+    ``complete`` is false when a provider or the log could not be read, with
+    no event at all when it is where the log ends that could not be. The
     page then keeps its cursor and asks again: taking the stream's position
     for its own would skip what was not read.
     """
@@ -272,12 +295,15 @@ def stream_snapshot(request):
     # A stream builds its events once the middlewares have left: in UTC and in
     # the instance's language. The same here, or a tab joining late would read
     # other values than the stream sent the others.
+    events, complete = [], False
     with timezone.override(None), translation.override(settings.LANGUAGE_CODE):
-        stream = UserStream(request.user, _incoming_cursor(request))
-        events = [event for _slug, event, _position in stream.open()]
+        stream = _open_stream(request)
+        if stream is not None:
+            events = [event for _slug, event, _position in stream.open()]
+            complete = not stream.failed
 
     response = HttpResponse(
-        orjson.dumps({"events": events, "complete": not stream.failed}),
+        orjson.dumps({"events": events, "complete": complete}),
         content_type="application/json",
     )
     response["Cache-Control"] = "private, no-cache"
@@ -288,7 +314,10 @@ def _event_stream(request):
     """The body of a stream: what it opens with, then each event as it comes."""
     hub = get_hub()
     user = request.user
-    stream = UserStream(user, _incoming_cursor(request))
+    stream = _open_stream(request)
+    if stream is None:
+        # An empty body: the browser opens the stream again by itself.
+        return
 
     # Subscribed before the initial events are built: a notification sent
     # meanwhile is then looked at right after them instead of being missed.
@@ -300,9 +329,11 @@ def _event_stream(request):
 
         start_time = time.monotonic()
         last_keepalive = start_time
+        next_tick = start_time + _TICK_SECONDS
 
         while True:
-            if time.monotonic() - start_time > _MAX_CONNECTION_SECONDS:
+            now = time.monotonic()
+            if now - start_time > _MAX_CONNECTION_SECONDS:
                 SSE_FORCED_RECONNECTS.labels(transport=hub.transport).inc()
                 return
 
@@ -311,15 +342,22 @@ def _event_stream(request):
             # tabs would hold every connection of the worker.
             close_old_connections()
             # Blocks until a notification comes (gevent-friendly).
-            notified = subscription.wait(timeout=_TICK_SECONDS)
+            notified = subscription.wait(timeout=max(0.0, next_tick - now))
             now = time.monotonic()
 
             if now - last_keepalive >= 15:
                 yield ":keepalive\n\n"
                 last_keepalive = now
 
+            # A tick is due on its own time, however often notifications
+            # come: a busy conversation would otherwise keep the providers
+            # that follow the clock (presence) from ever being looked at.
+            tick = not notified or now >= next_tick
+            if tick:
+                next_tick = now + _TICK_SECONDS
+
             SSE_PUBSUB_MESSAGES.inc(len(notified))
-            for slug, event, position in stream.advance(notified):
+            for slug, event, position in stream.advance(notified, tick=tick):
                 yield _emit(slug, event, position)
     finally:
         subscription.close()

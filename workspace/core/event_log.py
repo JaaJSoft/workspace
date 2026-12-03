@@ -38,6 +38,9 @@ MAX_ENTRIES = 500
 # Before the first entry of any log.
 START = "0-0"
 
+# How often the in-memory store looks for logs to forget.
+_SWEEP_SECONDS = 60
+
 _POSITION = re.compile(r"\d{1,19}-\d{1,19}")
 
 
@@ -85,12 +88,25 @@ class RedisEventLog(EventLog):
 
     def append(self, user_ids, record):
         payload = orjson.dumps(record)
-        pipeline = self._redis_factory().pipeline(transaction=False)
-        for user_id in user_ids:
-            key = self._key(user_id)
-            pipeline.xadd(key, {"record": payload}, maxlen=MAX_ENTRIES)
-            pipeline.expire(key, RETENTION_SECONDS)
-        pipeline.execute()
+        pending = list(user_ids)
+        # A log can run out between its two commands and take the record
+        # with it: EXPIRE then finds no key. The record is written again, to
+        # a log that starts over and cannot run out that soon.
+        for _attempt in range(2):
+            pipeline = self._redis_factory().pipeline(transaction=False)
+            for user_id in pending:
+                key = self._key(user_id)
+                pipeline.xadd(key, {"record": payload}, maxlen=MAX_ENTRIES)
+                pipeline.expire(key, RETENTION_SECONDS)
+            kept = pipeline.execute()[1::2]
+            pending = [
+                user_id
+                for user_id, alive in zip(pending, kept, strict=True)
+                if not alive
+            ]
+            if not pending:
+                return
+        raise RuntimeError("A log ran out twice while a record was added to it")
 
     def read(self, user_id, after=None):
         # The exclusive form of a range, "(id", needs Redis 6.2.
@@ -120,9 +136,9 @@ class MemoryEventLog(EventLog):
         self._lock = threading.Lock()
         self._logs = defaultdict(lambda: deque(maxlen=MAX_ENTRIES))
         self._last = (0, 0)
+        self._next_sweep = 0
 
-    def _next_position(self):
-        milliseconds = int(time.time() * 1000)
+    def _next_position(self, milliseconds):
         last_milliseconds, last_sequence = self._last
         # A clock set back must not hand out a position already passed.
         if milliseconds > last_milliseconds:
@@ -131,13 +147,31 @@ class MemoryEventLog(EventLog):
             self._last = (last_milliseconds, last_sequence + 1)
         return self._last
 
+    def _drop_expired(self, milliseconds):
+        """Forget the logs nobody added to for as long as one is kept, as
+        Redis expires them: a process would otherwise hold the last events of
+        everyone it ever told. ``_last`` stays, so positions keep growing."""
+        if milliseconds < self._next_sweep:
+            return
+        self._next_sweep = milliseconds + _SWEEP_SECONDS * 1000
+        oldest_kept = milliseconds - RETENTION_SECONDS * 1000
+        for user_id in [
+            user_id
+            for user_id, log in self._logs.items()
+            if not log or log[-1][0][0] < oldest_kept
+        ]:
+            del self._logs[user_id]
+
     def append(self, user_ids, record):
         # Kept as Redis keeps it: what JSON cannot carry fails here too, and a
         # reader never holds the object the writer goes on changing.
         payload = orjson.dumps(record)
+        milliseconds = int(time.time() * 1000)
         with self._lock:
+            self._drop_expired(milliseconds)
             for user_id in user_ids:
-                self._logs[user_id].append((self._next_position(), payload))
+                position = self._next_position(milliseconds)
+                self._logs[user_id].append((position, payload))
 
     def read(self, user_id, after=None):
         floor = parse_position(after) if after is not None else (-1, -1)

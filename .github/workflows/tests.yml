@@ -223,7 +223,8 @@ jobs:
               - 'uv.lock'
               - '.github/workflows/tests.yml'
             # The per-user event log, what queues into it and what reads it
-            # for a stream, plus the dependency manifests.
+            # for a stream, the files event its live test emits end to end,
+            # plus the dependency manifests.
             stream:
               - 'workspace/core/event_log.py'
               - 'workspace/core/events.py'
@@ -233,6 +234,9 @@ jobs:
               - 'workspace/core/tests/streams.py'
               - 'workspace/core/tests/test_event_log.py'
               - 'workspace/core/tests/test_stream_redis.py'
+              - 'workspace/files/events.py'
+              - 'workspace/files/sse_provider.py'
+              - 'workspace/files/services/tree.py'
               - 'workspace/settings/**'
               - 'pyproject.toml'
               - 'uv.lock'

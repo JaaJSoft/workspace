@@ -27,6 +27,8 @@ class ChatSSEProvider(SSEProvider):
         self._unread_owed = False
 
     def _unread(self):
+        # Owed until it is read: a count that fails is tried again.
+        self._unread_owed = True
         counts = get_unread_counts(self.user)
         self._last_unread = time.monotonic()
         self._unread_owed = False
@@ -34,7 +36,7 @@ class ChatSSEProvider(SSEProvider):
 
     def get_initial_events(self):
         # A failure is the caller's to log: it also has to say that its answer
-        # is short of these counts.
+        # is short of these counts. The next poll counts again.
         return [self._unread()]
 
     def poll(self, dirty):

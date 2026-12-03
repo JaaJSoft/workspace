@@ -13,7 +13,7 @@ import os
 import time
 import uuid
 from unittest import skipUnless
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase
 
@@ -167,6 +167,61 @@ class MemoryEventLogTests(EventLogContract, SimpleTestCase):
 
         first, second = (parse_position(at) for at, _record in self.log.read(ALICE))
         self.assertLess(first, second)
+
+    def test_a_log_nobody_adds_to_is_forgotten_once_it_is_no_longer_kept(self):
+        """As Redis expires it: a process that runs for weeks must not hold
+        the last events of everyone it ever told."""
+        with patch.object(event_log.time, "time", return_value=1000.0):
+            self.log.append([ALICE], {"n": 0})
+            kept = self.log.head(ALICE)
+        still_kept = 1000.0 + event_log.RETENTION_SECONDS - 1
+        with patch.object(event_log.time, "time", return_value=still_kept):
+            self.log.append([BOB], {"n": 1})
+        self.assertEqual(self._records(ALICE), [{"n": 0}])
+
+        with patch.object(event_log.time, "time", return_value=still_kept + 61):
+            self.log.append([BOB], {"n": 2})
+
+        self.assertNotIn(ALICE, self.log._logs)
+        self.assertEqual(self.log.head(ALICE), START)
+        self.assertEqual(self._records(BOB), [{"n": 1}, {"n": 2}])
+        # Positions go on from the last one handed out.
+        self.log.append([ALICE], {"n": 3})
+        self.assertEqual(self._records(ALICE, kept), [{"n": 3}])
+
+
+class RedisAppendTests(SimpleTestCase):
+    """What the Redis store does of the replies to an append, on a server
+    that answers what the test tells it to."""
+
+    def _log(self, *replies):
+        pipelines = []
+        for reply in replies:
+            pipeline = MagicMock()
+            pipeline.execute.return_value = reply
+            pipelines.append(pipeline)
+        redis = MagicMock()
+        redis.pipeline.side_effect = pipelines
+        return RedisEventLog(lambda: redis), pipelines
+
+    def test_a_record_lost_with_a_log_that_ran_out_is_written_again(self):
+        """A log expires between XADD and EXPIRE: the entry went with it, and
+        EXPIRE says it found no key."""
+        log, (first, again) = self._log(["5-0", True, "5-0", False], ["6-0", True])
+
+        log.append([ALICE, BOB], {"n": 0})
+
+        self.assertEqual(first.xadd.call_count, 2)
+        again.xadd.assert_called_once_with(
+            log._key(BOB), {"record": b'{"n":0}'}, maxlen=event_log.MAX_ENTRIES
+        )
+        again.expire.assert_called_once_with(log._key(BOB), event_log.RETENTION_SECONDS)
+
+    def test_a_record_that_cannot_be_kept_is_not_said_added(self):
+        log, _pipelines = self._log(["5-0", False], ["6-0", False])
+
+        with self.assertRaises(RuntimeError):
+            log.append([ALICE], {"n": 0})
 
 
 @skipUnless(REDIS_URL, "needs a Redis server (WORKSPACE_TEST_REDIS_URL)")

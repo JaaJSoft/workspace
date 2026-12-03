@@ -172,6 +172,14 @@
   :where(.btn-outline):is([aria-pressed="true"], [aria-checked="true"], [aria-current]:not([aria-current="false"], [aria-current=""])) {
     --btn-border: var(--btn-color, var(--color-base-content));
   }
+
+  /* daisyUI gives a hovered outline button a border the grey of its fill, so
+     the frame vanishes under the pointer - half of a join loses its edge. */
+  @media (hover: hover) {
+    :where(.btn-outline):hover {
+      --btn-border: var(--btn-color, var(--color-base-content));
+    }
+  }
 }
 
 @layer components {

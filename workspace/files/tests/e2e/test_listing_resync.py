@@ -15,7 +15,7 @@ from playwright.sync_api import expect
 from workspace.common.tests.e2e.base import PlaywrightTestCase
 from workspace.files.models import File
 
-ITEMS = "#folder-browser [data-uuid]"
+ITEMS = "#listing-items [data-uuid]"
 
 
 class ListingResyncTests(PlaywrightTestCase):
@@ -45,7 +45,7 @@ class ListingResyncTests(PlaywrightTestCase):
         expect(self.page.locator(ITEMS)).to_have_count(items)
 
     def _item(self, node):
-        return self.page.locator(f"#folder-browser [data-uuid='{node.uuid}']")
+        return self.page.locator(f"#listing-items [data-uuid='{node.uuid}']")
 
     def _select(self, node):
         self._item(node).locator("input[data-select-item]").click(force=True)

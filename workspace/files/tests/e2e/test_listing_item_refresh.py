@@ -21,7 +21,7 @@ from workspace.common.tests.e2e.base import PlaywrightTestCase
 from workspace.files.models import File
 from workspace.users.services.settings import set_setting
 
-ITEMS = "#folder-browser [data-uuid]"
+ITEMS = "#listing-items [data-uuid]"
 SPINNER = "[title^='Processing:']"
 
 
@@ -68,7 +68,7 @@ class ListingItemRefreshTests(PlaywrightTestCase):
         )
 
     def _item(self, node):
-        return self.page.locator(f"#folder-browser [data-uuid='{node.uuid}']")
+        return self.page.locator(f"#listing-items [data-uuid='{node.uuid}']")
 
     def _kept(self, node):
         return self._item(node).evaluate("(item) => item.keptSinceLoad === true")

@@ -49,7 +49,7 @@ class InlineViewerTests(PlaywrightTestCase):
         super().tearDown()
 
     def _row(self, file_obj):
-        return self.page.locator(f'#folder-browser [data-uuid="{file_obj.uuid}"]')
+        return self.page.locator(f'#listing-items [data-uuid="{file_obj.uuid}"]')
 
     def _open_listing(self, path=None):
         self.login_as(self.user)
@@ -280,6 +280,6 @@ class InlineViewerTests(PlaywrightTestCase):
 
         expect(self.page).to_have_url(f"{self.live_server_url}/files?favorites=1")
         expect(viewer).to_be_hidden()
-        expect(self.page.locator("#folder-browser [data-uuid]")).to_have_count(1)
+        expect(self.page.locator("#listing-items [data-uuid]")).to_have_count(1)
         self.page.go_back()
         expect(viewer.locator("h3")).to_have_text("alpha.png")

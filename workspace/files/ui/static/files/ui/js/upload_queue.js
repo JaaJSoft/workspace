@@ -28,8 +28,11 @@
  * waits of the chunked uploads and starts again the files that failed on the
  * network.
  *
- * `uploads-changed` is dispatched on window once the queue drains with new
- * files on the server, and after a discarded duplicate.
+ * `uploaded-files-changed` is dispatched on window, with the uuids in its
+ * detail, each time a file lands on the server and when duplicates are
+ * discarded, so a listing places those rows while the rest goes up.
+ * `uploads-changed` is dispatched once the queue drains with new files on
+ * the server, and after a discarded duplicate.
  */
 // Three, not six: an HTTP/1.1 deployment gets six connections per host, and
 // the server-sent events stream already holds one.
@@ -351,6 +354,7 @@ window.createUploadQueue = function createUploadQueue({
         candidates.map((item) => ({ uuid: item.uuid, name: item.savedName || item.name })),
       ));
       if (!discarded.size) return false;
+      notify('uploaded-files-changed', { uuids: [...discarded] });
       for (const item of candidates) {
         if (!discarded.has(item.uuid)) continue;
         item.status = 'discarded';
@@ -428,6 +432,7 @@ window.createUploadQueue = function createUploadQueue({
           // Only a row this request created can be discarded again; a
           // replaced file is the user's existing file with new content.
           if (item.outcome !== 'replaced' && item.uuid) this._findDuplicates(item);
+          if (item.uuid) notify('uploaded-files-changed', { uuids: [item.uuid] });
           this._pump();
         },
         (error) => {
@@ -880,7 +885,7 @@ document.addEventListener('alpine:init', () => {
   Alpine.store('uploads', window.createUploadQueue({
     send: window.sendFileUpload,
     discard: window.discardFileUploads,
-    notify: (type) => window.dispatchEvent(new CustomEvent(type)),
+    notify: (type, detail) => window.dispatchEvent(new CustomEvent(type, { detail })),
     // AppDialog is a top-level const of dialogs.js: a global binding, not a property of window.
     confirm: (options) => AppDialog.confirm(options),
     release: window.releaseFileUpload,

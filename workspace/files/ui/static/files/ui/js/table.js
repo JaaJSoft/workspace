@@ -776,9 +776,15 @@ window.fileTableControls = function fileTableControls() {
       const asked = Array.from(this._placing);
       this._placing.clear();
       const arrived = Array.from(incoming.querySelectorAll('[data-uuid]'));
+      // What is not placed must not stay behind, hidden: a second element
+      // with the same uuid would answer every lookup of that item.
+      const renderAgain = () => {
+        incoming.replaceChildren();
+        this.reloadListing();
+      };
       const items = this._items;
       if (!items) {
-        if (arrived.length) this.reloadListing();
+        if (arrived.length) renderAgain();
         return;
       }
       // Each item asked for leaves its place: it comes back in its new one,
@@ -793,7 +799,7 @@ window.fileTableControls = function fileTableControls() {
         } else {
           const anchor = placed.get(after) || this._itemsByUuid.get(after);
           if (!anchor || anchor.parentElement !== items) {
-            this.reloadListing();
+            renderAgain();
             return;
           }
           anchor.after(item);

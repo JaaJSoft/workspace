@@ -123,8 +123,22 @@ window.fileBrowser = function fileBrowser() {
         this.moveItemsTo(e.detail.items, e.detail.targetFolderId);
       });
 
-      window.addEventListener('uploads-changed', () => {
-        this.refreshFolderBrowser();
+      // Each file the upload queue puts on the server (or discards again) is
+      // placed as it lands, grouped, not once the whole queue drains. Every
+      // uuid is asked for, whatever folder it went to: the listing leaves
+      // out what it does not hold, a navigation landing meanwhile included.
+      const uploaded = new Set();
+      const placeUploaded = window.coalesceCalls(() => {
+        const uuids = Array.from(uploaded);
+        uploaded.clear();
+        this.refreshFolderBrowser(uuids);
+      }, {
+        wait: 400,
+        maxWait: 2000,
+      });
+      window.addEventListener('uploaded-files-changed', (e) => {
+        for (const uuid of e.detail.uuids) uploaded.add(uuid);
+        placeUploaded();
       });
 
       // A file added or changed outside the listing: an image saved from
@@ -383,7 +397,7 @@ window.fileBrowser = function fileBrowser() {
         }
         await this.uploadFiles(files, target);
       }
-      // The queue refreshes once its files are up; the new folders show now.
+      // The files show as they go up; the new folders show now.
       this.refreshFolderBrowser();
     },
 

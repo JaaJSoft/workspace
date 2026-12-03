@@ -52,6 +52,9 @@ function makeParent(items = []) {
       parent.children.push(node);
       node.parentElement = parent;
     },
+    replaceChildren() {
+      for (const node of parent.children.slice()) node.remove();
+    },
     querySelectorAll: () => parent.children.slice(),
   };
   items.forEach((item) => parent.append(item));
@@ -201,9 +204,11 @@ test('an item placed after a row the page does not hold renders the listing agai
   const { table, reloads } = makeTable({ uuids: ['a'] });
   table._placing = new Set(['b']);
 
-  table._placeIncoming(makeParent([makeItem('b', { after: 'unknown' })]));
+  const incoming = makeParent([makeItem('b', { after: 'unknown' })]);
+  table._placeIncoming(incoming);
 
   assert.equal(reloads(), 1);
+  assert.deepStrictEqual(uuidsOf(incoming), [], 'no second element of the item is left behind');
 });
 
 test('a listing left empty is rendered again for its empty state', () => {

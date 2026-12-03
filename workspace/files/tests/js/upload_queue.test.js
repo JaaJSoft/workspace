@@ -13,6 +13,8 @@ function makeQueue({ discardOk = () => true, confirmAnswer = true, copies = {}, 
   const requests = [];
   const duplicateLookups = [];
   const notified = [];
+  // The uuids announced by `uploaded-files-changed`, one entry per announcement.
+  const changed = [];
   const confirms = [];
   const discarded = [];
   const discardCalls = [];
@@ -41,7 +43,10 @@ function makeQueue({ discardOk = () => true, confirmAnswer = true, copies = {}, 
       discarded.push(...uuids);
       return uuids;
     },
-    notify: (type) => notified.push(type),
+    notify: (type, detail) => {
+      if (type === 'uploaded-files-changed') changed.push(Array.from(detail.uuids));
+      else notified.push(type);
+    },
     confirm: async (options) => { confirms.push(options); return confirmAnswer; },
     release: (file) => released.push(file.name),
     duplicates: async (uuid) => {
@@ -50,7 +55,7 @@ function makeQueue({ discardOk = () => true, confirmAnswer = true, copies = {}, 
       return copies[uuid] || [];
     },
   });
-  return { queue, requests, notified, confirms, discarded, discardCalls, released, duplicateLookups };
+  return { queue, requests, notified, changed, confirms, discarded, discardCalls, released, duplicateLookups };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -108,6 +113,36 @@ test('the queue drains in order and announces the change once', async () => {
   assert.deepEqual(notified, ['uploads-changed']);
   assert.equal(queue.statusText(queue.items[1]), 'Saved as b (1).txt');
   assert.equal(queue.title, '2 uploaded');
+});
+
+test('each file is announced as it lands, while the rest still goes up', async () => {
+  const { queue, requests, notified, changed } = makeQueue();
+  queue.add([
+    { file: file('a.txt'), folderId: 'f' },
+    { file: file('b.txt'), folderId: 'g' },
+    { file: file('c.txt'), folderId: 'f' },
+  ]);
+  requests[1].resolve({ status: 201, body: { uuid: 'u-b', name: 'b.txt' } });
+  await settle();
+  assert.deepEqual(changed, [['u-b']]);
+
+  requests[0].resolve({ status: 200, body: { uuid: 'u-a', name: 'a.txt' } });
+  await settle();
+  assert.deepEqual(changed, [['u-b'], ['u-a']], 'a replaced file is announced too: its row changed');
+  assert.deepEqual(notified, [], 'the queue has not drained');
+});
+
+test('a file that never reached the server is not announced', async () => {
+  const { queue, requests, changed } = makeQueue();
+  queue.add([{ file: file('a.txt') }, { file: file('b.txt') }, { file: file('c.txt'), onConflict: 'skip' }]);
+  const refused = new Error('exists');
+  refused.nameCollision = true;
+  requests[0].reject(refused);
+  requests[1].reject(new Error('Server error'));
+  await settle();
+
+  assert.deepEqual(statuses(queue), ['a.txt:skipped', 'b.txt:failed', 'c.txt:skipped']);
+  assert.deepEqual(changed, []);
 });
 
 test('a file whose bytes are all sent reads as finishing until the server answers', async () => {
@@ -396,7 +431,7 @@ async function queueWithDuplicates(names, options) {
 }
 
 test('every flagged duplicate can be discarded at once', async () => {
-  const { queue, discarded, discardCalls, notified } = await queueWithDuplicates(['dup-a.jpg', 'new.jpg', 'dup-b.jpg']);
+  const { queue, discarded, discardCalls, notified, changed } = await queueWithDuplicates(['dup-a.jpg', 'new.jpg', 'dup-b.jpg']);
   assert.equal(queue.duplicateCount, 2);
 
   await queue.discardAllDuplicates();
@@ -406,6 +441,7 @@ test('every flagged duplicate can be discarded at once', async () => {
   assert.deepEqual(statuses(queue), ['dup-a.jpg:discarded', 'new.jpg:done', 'dup-b.jpg:discarded']);
   assert.equal(queue.duplicateCount, 0);
   assert.deepEqual(notified, ['uploads-changed', 'uploads-changed'], 'one refresh for the whole batch');
+  assert.deepEqual(changed.at(-1), ['u-dup-a.jpg', 'u-dup-b.jpg'], 'the discarded files are announced together');
 });
 
 test('two copies uploaded side by side are never both discarded', async () => {
@@ -429,7 +465,7 @@ test('two copies uploaded side by side are never both discarded', async () => {
 });
 
 test('a duplicate the server failed to discard stays flagged', async () => {
-  const { queue, notified } = await queueWithDuplicates(
+  const { queue, notified, changed } = await queueWithDuplicates(
     ['dup-a.jpg', 'dup-b.jpg'],
     { discardOk: (uuid) => uuid !== 'u-dup-b.jpg' },
   );
@@ -439,15 +475,17 @@ test('a duplicate the server failed to discard stays flagged', async () => {
   assert.deepEqual(statuses(queue), ['dup-a.jpg:discarded', 'dup-b.jpg:done']);
   assert.equal(queue.duplicateCount, 1);
   assert.deepEqual(notified, ['uploads-changed', 'uploads-changed']);
+  assert.deepEqual(changed.at(-1), ['u-dup-a.jpg'], 'only the file that left');
 });
 
 test('nothing discarded refreshes nothing', async () => {
-  const { queue, notified } = await queueWithDuplicates(['dup-a.jpg'], { discardOk: () => false });
+  const { queue, notified, changed } = await queueWithDuplicates(['dup-a.jpg'], { discardOk: () => false });
 
   await queue.discardAllDuplicates();
 
   assert.deepEqual(statuses(queue), ['dup-a.jpg:done']);
   assert.deepEqual(notified, ['uploads-changed']);
+  assert.deepEqual(changed, [['u-dup-a.jpg']], 'only its upload was announced');
 });
 
 test('every flagged duplicate can be kept at once', async () => {

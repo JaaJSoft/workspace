@@ -1096,7 +1096,28 @@ window.fileBrowser = function fileBrowser() {
         window.folderNav.refreshListing(this.$ajax);
         return;
       }
-      window.dispatchEvent(new CustomEvent('refresh-listing', { detail: uuids ? { uuids } : {} }));
+      const refresh = () => {
+        window.dispatchEvent(new CustomEvent('refresh-listing', { detail: uuids ? { uuids } : {} }));
+      };
+      refresh();
+      if (uuids) this._onceListingLands(refresh);
+    },
+
+    // A render of the listing already on its way read its rows before they
+    // changed, and lands over the ones just placed: `again` runs when it
+    // does. Nothing is on its way most of the time, and nothing is queued.
+    _onceListingLands(again) {
+      const busy = (id) => document.getElementById(id)?.getAttribute('aria-busy') === 'true';
+      if (busy('folder-browser')) {
+        window.addEventListener('folder-browser-replaced', again, { once: true });
+      } else if (busy('listing-body')) {
+        const landed = (event) => {
+          if (event.target?.id !== 'listing-body') return;
+          document.removeEventListener('ajax:merged', landed);
+          again();
+        };
+        document.addEventListener('ajax:merged', landed);
+      }
     },
 
     // --- Tag navigation (the contract the shared tag partials call) ---

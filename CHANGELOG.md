@@ -1,5 +1,90 @@
 # Changelog
 
+## 0.47.0 - Polish & Consistency
+
+### Highlights
+
+Huge folders now open in a moment and load as you scroll, project boards update live for everyone, and any chat message can be shared as a link. Pages also keep your place when the connection drops, and every module of the REST API now follows the same conventions.
+
+### Files
+
+- **Large folders open fast.** The listing loads a page at a time as you scroll, already sorted and filtered, so a folder of thousands of files no longer freezes the page, and ticking a checkbox in it answers right away.
+- Any public link can be shown as a QR code, to scan from a phone or download and print. A password-protected link still asks for its password.
+- The Default sort preference uses the same menu as the Sort button, so folders can open newest first. A sort picked from a listing now lasts the visit, and the preference decides how folders open.
+- "Upload folder" recreates the folder and its subfolders instead of dropping every file into the current folder.
+- The image viewer supports the shortcuts its tooltips mention: + and - to zoom, 0 to reset, R to rotate.
+- The blur of sensitive previews can be set from the Files preferences too, not only from Photos.
+- Pages opened from a public link (shared files and folders, drop links, public albums, polls) have a quieter look and follow your system's light or dark mode.
+- On a phone, the Files sidebar opens as a drawer from a menu button, like Notes and Mail, instead of a narrow icon rail.
+- **The WebDAV mount now opens on three folders: My Files, Groups and Shared.** Each file has an address of its own, so a shared file can no longer be confused with one of yours that has the same path, and a lock you take no longer blocks other people's files. Sync clients and mapped drives see the new top-level folders.
+
+### Chat
+
+- Link to a message: *Copy link* in the message menu opens the conversation right on that message, however far back it is. Search results open their message the same way.
+- A conversation can be linked to any group of the instance, not only yours, so channels can span teams (one of the groups still has to be yours).
+- Removing a reaction or unpinning a message now updates everyone else's screen live, including the thread panel.
+- Your own messages no longer carry an avatar, and consecutive messages from the same person stay grouped under one name.
+
+### Mail
+
+- Drafts in the Drafts folder can be reopened, edited and sent, wherever they were written. Sending deletes the draft.
+- Replies go to the message's Reply-To address when it has one, so answers to mailing lists and contact forms no longer bounce off a no-reply address.
+- Discard in the composer really discards, including a draft an autosave had already stored.
+- The account header shows a warning when the last sync failed, with the error behind it.
+- Read messages are easier to read in the list, and the reader toolbar groups Reply, Archive and Delete actions.
+- "Confirm before delete" now also applies to moving a message to the Trash.
+
+### Projects
+
+- **Boards stay in sync between members.** When someone changes a task, every other member's open board, backlog, timeline and task panel updates on its own, without a reload.
+- A project can be shared with any group, like a file or an album.
+- A task planned for a later sprint joins the running sprint when it reaches the board instead of disappearing, and dropping a checklist item onto another works.
+
+### Notes
+
+- The journal gets a month calendar: days with a note are marked and open in one click, and an empty day offers to create one.
+- Notes in a group folder or shared with you show up in the Notes search and open in the Notes editor.
+- A long editing session no longer fills the note's history with dozens of "Updated" entries.
+- Inline code is readable again, and "New subfolder" is offered at every depth.
+
+### Calendar
+
+- In the month view, timed events sit on a light tint of their calendar's colour and recurring events show a repeat icon. Week headers read "Mon 16".
+- Removing a poll slot tells the people who voted for it, and re-sending a poll invitation only reaches people not invited yet.
+- A newly added calendar feed shows its events right away instead of at the next periodic sync.
+
+### Photos
+
+- The timeline scrolls about twice as smoothly, without a hitch each time more photos load.
+
+### Across all modules
+
+- **A new Time format setting** under Settings, Language & region shows times in 24-hour or 12-hour format in every module. It replaces Calendar's own preference.
+- Sidebars, rows and titles share one size and density across modules, so more files and contacts fit on screen.
+
+### Reliability
+
+- Pages keep your place when the live connection reconnects: loaded mail and notes, older chat messages, the agenda's scroll position, files you selected, notifications loaded with Load more, and text you are typing in a project.
+- All your open tabs now share one live connection, and tabs in the background wait until you return to refresh, so many open tabs no longer slow things down.
+
+### API
+
+- **Every module of the REST API now follows one set of conventions**: lists, filters, paging, batches and error messages work the same way everywhere. This is a breaking change for scripts written against the previous API, so update them using the interactive documentation, now at /api/schema.
+- Scripts that call the API with a token now get your timezone and language, like the browser.
+
+### Security
+
+- Stricter permissions throughout: password-protected links no longer put their unlock code in the address, comment notifications only reach people who can still open the file, and mail accounts can no longer point the server at its own private network.
+
+### Fixes
+
+- The Usage tab in Settings shows your real counts instead of zeros.
+- PowerPoint and OpenDocument presentations have an icon again.
+- The temperature unit can be changed in the dashboard preferences without the panel closing.
+- An edited chat message no longer shows "(edited)" twice, and "Leave conversation" is no longer offered where it did nothing.
+- Saving the same mail attachment twice to a folder keeps both copies.
+- Outline buttons keep their border when hovered or selected.
+
 ## 0.46.0 - Mail & Today
 
 ### Highlights

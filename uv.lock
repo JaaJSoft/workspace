@@ -3790,7 +3790,7 @@ wheels = [
 
 [[package]]
 name = "workspace"
-version = "0.46.0"
+version = "0.47.0"
 source = { editable = "." }
 dependencies = [
     { name = "authlib" },

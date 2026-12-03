@@ -14,14 +14,20 @@ const SEARCH = '?sort=name';
 const LISTING = [[PATH + SEARCH, { target: 'folder-browser' }]];
 
 // Photos loads the share modal without folder_nav.js, on a page with no listing.
-// *cursor* is the one the listing's last loaded page ends on, when more follow.
-function loadPage({ listing = true, folderNav = true, cursor = '', body = false } = {}) {
+// *cursor* is the one the listing's last loaded page ends on, when more follow;
+// *end* the one of its last row, once every page is in.
+function loadPage({ listing = true, folderNav = true, cursor = '', end = '', body = false } = {}) {
   const listeners = {};
-  const more = cursor ? { dataset: { cursor } } : null;
+  const more = { dataset: { ...(cursor && { cursor }), ...(end && { end }) } };
   const browser = {
     id: 'folder-browser',
     dataset: {},
-    querySelector: (selector) => (selector === '#listing-more[data-cursor]' ? more : null),
+    // '#listing-more', or '#listing-more[data-x]' when it carries data-x.
+    querySelector: (selector) => {
+      const attribute = selector.match(/^#listing-more(?:\[data-(\w+)\])?$/);
+      if (!attribute) return null;
+      return !attribute[1] || attribute[1] in more.dataset ? more : null;
+    },
   };
   const elements = { 'folder-browser': browser, 'listing-body': body ? { id: 'listing-body' } : null };
   const ctx = loadScripts(
@@ -94,6 +100,13 @@ test('a refresh asks again for every page the listing had loaded', () => {
   assert.deepEqual(calls, [[`${PATH}${SEARCH}&until=abc`, { target: 'folder-browser' }]]);
 });
 
+test('a refresh once every page is in asks again for all of them', () => {
+  const browser = loadPage({ end: 'zzz' }).fileBrowser();
+  const calls = recordAjax(browser);
+  browser.refreshFolderBrowser();
+  assert.deepEqual(calls, [[`${PATH}${SEARCH}&until=zzz`, { target: 'folder-browser' }]]);
+});
+
 test('a refresh naming the nodes it changed leaves them to the listing', () => {
   const ctx = loadPage({ body: true });
   const told = [];
@@ -116,6 +129,17 @@ test('the table renders its rows again, as many as it had loaded', () => {
   table.reloadListing();
   assert.deepEqual(calls, [
     [`${PATH}${SEARCH}&until=abc`, { targets: ['listing-body', 'listing-footer'], focus: false }],
+  ]);
+});
+
+test('the table renders every row again once every page is in', () => {
+  const ctx = loadPage({ end: 'zzz' });
+  const table = ctx.fileTableControls();
+  table._root = ctx.__browser;
+  const calls = recordAjax(table);
+  table.reloadListing();
+  assert.deepEqual(calls, [
+    [`${PATH}${SEARCH}&until=zzz`, { targets: ['listing-body', 'listing-footer'], focus: false }],
   ]);
 });
 

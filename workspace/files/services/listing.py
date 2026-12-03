@@ -20,7 +20,17 @@ from functools import reduce
 from operator import or_
 
 from django.conf import settings
-from django.db.models import Case, Count, F, IntegerField, Q, Sum, Value, When
+from django.db.models import (
+    BigIntegerField,
+    Case,
+    Count,
+    F,
+    IntegerField,
+    Q,
+    Sum,
+    Value,
+    When,
+)
 from django.db.models.expressions import OrderBy
 from django.db.models.functions import Coalesce, Lower
 
@@ -153,11 +163,15 @@ class Listing:
         return f"-{self.field}" if self.descending else self.field
 
     @property
+    def filters(self):
+        """The toolbar's filters as the listing applies them, validated:
+        ``q``, ``node_type`` and ``with_tag`` lists, ``favorite`` a
+        three-state boolean."""
+        return self._filter.form.cleaned_data
+
+    @property
     def is_filtered(self):
-        return any(
-            value not in (None, "", [])
-            for value in self._filter.form.cleaned_data.values()
-        )
+        return any(value not in (None, "", []) for value in self.filters.values())
 
     def base(self):
         """Every node of the listing, before the toolbar's filters."""
@@ -268,7 +282,7 @@ class Listing:
         return Case(
             When(node_type=File.NodeType.FILE, then=Coalesce("size", Value(0))),
             default=Value(0),
-            output_field=IntegerField(),
+            output_field=BigIntegerField(),
         )
 
     def _starred(self):

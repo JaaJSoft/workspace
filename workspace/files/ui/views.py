@@ -291,12 +291,14 @@ def _open_listing(request, folder=None, is_trash_view=False):
 
 
 def _listing_url(request, **params):
-    """The listing's own URL with *params*: what a request added to read a
-    part of it (a page, a few nodes, the file the viewer shows) left out."""
+    """The listing's own URL with *params*, each replacing the value the
+    request had: what a request added to read a part of it (a page, a few
+    nodes, the file the viewer shows) left out."""
     query = request.GET.copy()
     for key in LISTING_REQUEST_PARAMS:
         query.pop(key, None)
-    query.update(params)
+    for key, value in params.items():
+        query[key] = value
     encoded = query.urlencode()
     return f"{request.path}?{encoded}" if encoded else request.path
 
@@ -304,16 +306,27 @@ def _listing_url(request, **params):
 def _rows(request, listing, nodes, limit):
     """The first *limit* rows of *nodes*, and what the listing needs to read
     the ones after them: the URL of the next page and the cursor that ends
-    this one, both empty once nothing comes after."""
+    this one, both empty once nothing comes after. Then the cursor of the
+    last row is the listing's end, which a refresh re-renders up to."""
     rows = _present_nodes(request.user, nodes, None if limit is None else limit + 1)
     if limit is None or len(rows) <= limit:
-        return {"nodes": rows, "listing_more_url": "", "listing_cursor": ""}
+        return {
+            "nodes": rows,
+            "listing_more_url": "",
+            "listing_cursor": "",
+            "listing_end": listing.cursor_of(rows[-1]) if rows else "",
+        }
     rows = rows[:limit]
     cursor = listing.cursor_of(rows[-1])
     return {
         "nodes": rows,
-        "listing_more_url": _listing_url(request, after=cursor),
+        # The order the cursor was cut in, which a change of the Default sort
+        # made meanwhile would otherwise replace.
+        "listing_more_url": _listing_url(
+            request, after=cursor, ordering=listing.ordering
+        ),
         "listing_cursor": cursor,
+        "listing_end": "",
     }
 
 
@@ -362,13 +375,15 @@ def _listing_summary(listing):
 
 
 def _listing_state(request, listing):
-    """The toolbar's controls as the listing's query string sets them."""
-    node_types = request.GET.getlist("node_type")
-    if _query_flag(request, "favorite"):
+    """The toolbar's controls as the listing applies its query string, read
+    from the validated filters so any spelling the server accepts shows."""
+    filters = listing.filters
+    node_types = set(filters.get("node_type") or [])
+    if filters.get("favorite"):
         type_filter = "favorites"
-    elif node_types == [File.NodeType.FILE]:
+    elif node_types == {File.NodeType.FILE}:
         type_filter = "files"
-    elif node_types == [File.NodeType.FOLDER]:
+    elif node_types == {File.NodeType.FOLDER}:
         type_filter = "folders"
     else:
         type_filter = "all"
@@ -376,12 +391,7 @@ def _listing_state(request, listing):
     return {
         "q": request.GET.get("q", ""),
         "type": type_filter,
-        "tags": [
-            str(uuid)
-            for value in request.GET.getlist("with_tag")
-            for uuid in [parse_uuid_or_none(part) for part in value.split(",")]
-            if uuid is not None
-        ],
+        "tags": [str(uuid) for uuid in dict.fromkeys(filters.get("with_tag") or [])],
         "sort": ordering.removeprefix("-"),
         "dir": "desc" if ordering.startswith("-") else "asc",
         "explicit_sort": bool(request.GET.get("ordering")),
@@ -488,46 +498,38 @@ def _build_context(request, folder=None, is_trash_view=False):
     VIEW_META = {
         "shared": (
             _("Shared with me"),
-            "/files?shared=1",
             _("Nothing shared with you"),
             _("Files others share with you will appear here."),
         ),
         "trash": (
             _("Trash"),
-            "/files/trash",
             _("Trash is empty"),
             _("Items you delete stay here for a while."),
         ),
         "favorites": (
             _("Favorites"),
-            "/files?favorites=1",
             _("No favorites yet"),
             _("Star files or folders to see them here."),
         ),
         "recent": (
             _("Recent"),
-            "/files?recent=1",
             _("No recent files"),
             _("Files you create or edit will show up here."),
         ),
     }
+    current_view_url = _view_url(active_tag, active_special, current_folder)
     if is_tag_view:
         page_title = active_tag.name
-        current_view_url = f"/files?tag={active_tag.uuid}"
         empty_title = _("No files with this tag")
         empty_message = _("Tag a file from its properties panel to see it here.")
     elif active_special:
-        page_title, current_view_url, empty_title, empty_message = VIEW_META[
-            active_special
-        ]
+        page_title, empty_title, empty_message = VIEW_META[active_special]
     elif current_folder:
         page_title = current_folder.name
-        current_view_url = f"/files/{current_folder.uuid}"
         empty_title = None
         empty_message = None
     else:
         page_title = _("My Files")
-        current_view_url = "/files"
         empty_title = None
         empty_message = None
 
@@ -645,18 +647,38 @@ def _browser_response(request, folder=None, is_trash_view=False):
     except InvalidListing:
         if alpine:
             return HttpResponseBadRequest()
-        return redirect(_view_url(request))
+        return redirect(
+            _view_url(
+                *_resolve_listing(request, folder=folder, is_trash_view=is_trash_view)
+            )
+        )
     if alpine:
         return render(request, "files/ui/index.html#folder-browser", context)
     return render(request, "files/ui/index.html", context)
 
 
-def _view_url(request):
-    """The listing a URL names with none of its filters, sort or paging."""
-    query = {
-        key: request.GET[key] for key in ("tag", *LISTING_VIEWS) if key in request.GET
-    }
-    return f"{request.path}?{urlencode(query)}" if query else request.path
+SPECIAL_VIEW_URLS = {
+    "shared": "/files?shared=1",
+    "trash": "/files/trash",
+    "favorites": "/files?favorites=1",
+    "recent": "/files?recent=1",
+}
+
+
+def _view_url(tag=None, special=None, folder=None):
+    """The address of the listing of *tag*, *special* or *folder* - the
+    user's root without any - with none of its filters, sort or paging.
+
+    Built from the rows the request resolved to, never from the request's
+    own path or query: it is where a link the listing cannot read redirects.
+    """
+    if tag is not None:
+        return f"/files?tag={tag.uuid}"
+    if special:
+        return SPECIAL_VIEW_URLS[special]
+    if folder is not None:
+        return f"/files/{folder.uuid}"
+    return "/files"
 
 
 @prefetchable

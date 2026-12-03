@@ -591,6 +591,55 @@ test('a page that fails to load leaves the viewer on its file', async () => {
   assert.equal(calls, 1);
 });
 
+// The sentinel's next page, held until the returned function lets it land.
+function holdNextPage(modal) {
+  const sentinel = modal._galleryMore();
+  const load = sentinel.load.bind(sentinel);
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  sentinel.load = async () => { await held; return load(); };
+  return release;
+}
+
+test('editing started while the next page loads keeps the viewer on its file', async () => {
+  const { modal, opener } = makeModal(
+    { event: 'open', gallery: 'listing' },
+    {
+      items: { listing: [{ uuid: 'a', name: 'a.png' }] },
+      more: { listing: [[{ uuid: 'b', name: 'b.png' }]] },
+    },
+  );
+  opener({ uuid: 'a', name: 'a.png' });
+  const release = holdNextPage(modal);
+
+  const stepping = modal.navigateNext();
+  modal.panelEditing = true;
+  release();
+  await stepping;
+
+  assert.equal(modal.fileUuid, 'a');
+  assert.equal(modal.panelEditing, true);
+});
+
+test('a step back while the next page loads is not undone by it', async () => {
+  const { modal, opener } = makeModal(
+    { event: 'open', gallery: 'listing' },
+    {
+      items: { listing: [{ uuid: 'a', name: 'a.png' }, { uuid: 'b', name: 'b.png' }] },
+      more: { listing: [[{ uuid: 'c', name: 'c.png' }]] },
+    },
+  );
+  opener({ uuid: 'b', name: 'b.png' });
+  const release = holdNextPage(modal);
+
+  const stepping = modal.navigateNext();
+  modal.navigatePrev();
+  release();
+  await stepping;
+
+  assert.equal(modal.fileUuid, 'a');
+});
+
 test('a modal without a gallery steps nowhere', () => {
   const { modal, opener } = makeModal({ event: 'open' });
 

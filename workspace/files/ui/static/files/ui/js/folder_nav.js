@@ -36,15 +36,17 @@ window.folderNav = {
   },
 
   // Re-render that listing in place, writing no history, with as many rows
-  // as the page had loaded (the file browser's #listing-more cursor). `ajax`
-  // is the caller's $ajax: alpine-ajax fires its ajax:* events on the element
-  // the magic was read from, and the caller's own listeners wait for them
-  // there.
+  // as the page had loaded: up to the cursor of the file browser's
+  // #listing-more while more follow, to its end once every page is in.
+  // `ajax` is the caller's $ajax: alpine-ajax fires its ajax:* events on the
+  // element the magic was read from, and the caller's own listeners wait for
+  // them there.
   refreshListing(ajax) {
     const browser = document.getElementById('folder-browser');
     if (!browser) return;
     const url = new URL(window.location.href);
-    const cursor = browser.querySelector('#listing-more[data-cursor]')?.dataset.cursor;
+    const more = browser.querySelector('#listing-more');
+    const cursor = more?.dataset.cursor || more?.dataset.end;
     if (cursor) url.searchParams.set('until', cursor);
     ajax(url.pathname + url.search, { target: 'folder-browser' });
   },

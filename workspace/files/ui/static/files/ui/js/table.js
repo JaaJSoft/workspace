@@ -588,7 +588,8 @@ window.fileTableControls = function fileTableControls() {
     // are rendered again, as many as the page had loaded, so what was
     // scrolled stays in place.
     reloadListing() {
-      const cursor = this._moreCursor();
+      const more = this._root.querySelector('#listing-more');
+      const cursor = more?.dataset.cursor || more?.dataset.end;
       this._renderBody(cursor ? { until: cursor } : {});
     },
 
@@ -603,7 +604,10 @@ window.fileTableControls = function fileTableControls() {
       }
     },
 
-    // The cursor ending the loaded rows while more come after them.
+    // The cursor ending the loaded rows while more come after them: a node
+    // changed past it waits for its page. Never the end of a listing every
+    // page of which is in, or a node sorted past its last row would be left
+    // out instead of landing after it.
     _moreCursor() {
       return this._root.querySelector('#listing-more[data-cursor]')?.dataset.cursor || '';
     },

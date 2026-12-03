@@ -1,9 +1,12 @@
 """A listing of the file browser, a page at a time (services/listing.py)."""
 
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import connection
+from django.db.backends.base.operations import BaseDatabaseOperations
 from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone
 
@@ -231,6 +234,27 @@ class ListingCursorTests(ListingFixtures, TestCase):
         ):
             with self.subTest(cursor=cursor), self.assertRaises(InvalidListing):
                 listing.after(cursor)
+
+    def test_paging_by_size_crosses_the_32_bit_boundary(self):
+        # Django refuses a comparison its integer field cannot hold: past
+        # 2**31 - 1 on PostgreSQL, past 2**63 - 1 on SQLite. The connection is
+        # given PostgreSQL's ranges, where a size key typed 32-bit stopped
+        # paging after the first file larger than 2 GiB.
+        File.objects.filter(parent=self.docs).delete()
+        for name, size in (("small", 10), ("large", 3 * 2**30), ("huge", 4 * 2**30)):
+            self.file(name, size=size)
+        listing = self.listing({"ordering": "size"})
+
+        with patch.object(
+            connection.ops,
+            "integer_field_range",
+            lambda internal_type: BaseDatabaseOperations.integer_field_ranges[
+                internal_type
+            ],
+        ):
+            self.assertEqual(
+                self.names(self.walk(listing, 1)), ["small", "large", "huge"]
+            )
 
     def test_the_predecessor_is_the_node_listed_right_before(self):
         listing = self.listing()

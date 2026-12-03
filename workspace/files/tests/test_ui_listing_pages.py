@@ -73,7 +73,23 @@ class ListingPagesTests(TestCase):
             names += self.listed(response)
 
         self.assertEqual(names, ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"])
-        self.assertContains(response, '<div id="listing-more"></div>', html=True)
+        self.assertNotContains(response, "data-url=")
+
+    def test_a_refresh_once_every_page_is_in_keeps_every_row(self):
+        response = self.client.get(self.url)
+        while url := self.more_url(response):
+            response = self.client.get(url, headers=ALPINE)
+        end = re.search(
+            r'id="listing-more" data-end="([^"]*)"', response.content.decode()
+        ).group(1)
+        self.file("f.txt")
+
+        response = self.client.get(f"{self.url}?until={end}", headers=ALPINE)
+
+        self.assertEqual(
+            self.listed(response), ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]
+        )
+        self.assertIsNotNone(self.more_url(response))
 
     def test_a_node_created_above_the_cursor_shifts_nothing(self):
         url = self.more_url(self.client.get(self.url))
@@ -82,6 +98,25 @@ class ListingPagesTests(TestCase):
         response = self.client.get(url, headers=ALPINE)
 
         self.assertEqual(self.listed(response), ["c.txt", "d.txt"])
+
+    def test_the_next_page_keeps_its_order_when_the_default_sort_changes(self):
+        url = self.more_url(self.client.get(self.url))
+        set_setting(
+            self.alice,
+            "files",
+            "preferences",
+            {"defaultSort": "name", "defaultSortDir": "desc"},
+        )
+
+        response = self.client.get(url, headers=ALPINE)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.listed(response), ["c.txt", "d.txt"])
+
+    def test_the_next_page_names_the_order_once(self):
+        url = self.more_url(self.client.get(self.url, {"ordering": "-name"}))
+
+        self.assertEqual(parse_qs(urlsplit(url).query)["ordering"], ["-name"])
 
     def test_all_reads_every_row_after_the_cursor(self):
         url = self.more_url(self.client.get(self.url))
@@ -208,6 +243,26 @@ class ListingFiltersTests(TestCase):
         )
         self.assertEqual(self.listed(response), ["Rapport été.txt"])
 
+    def test_the_toolbar_shows_the_filter_the_server_applies_however_spelled(self):
+        for query, shown in (
+            ("node_type=file&node_type=file", "files"),
+            ("node_type=folder,folder", "folders"),
+            ("favorite=on", "favorites"),
+        ):
+            with self.subTest(query=query):
+                response = self.client.get(f"{self.url}?{query}")
+
+                self.assertEqual(response.context["listing_state"]["type"], shown)
+
+    def test_the_toolbar_names_each_tag_once(self):
+        tag = Tag.objects.create(owner=self.alice, name="Work")
+
+        response = self.client.get(
+            f"{self.url}?with_tag={tag.uuid}&with_tag={tag.uuid},{tag.uuid}"
+        )
+
+        self.assertEqual(response.context["listing_state"]["tags"], [str(tag.uuid)])
+
     def test_the_default_sort_preference_applies_without_an_ordering(self):
         set_setting(
             self.alice,
@@ -251,6 +306,34 @@ class ListingFiltersTests(TestCase):
 
     def test_a_link_carrying_one_opens_the_listing_without_its_filters(self):
         response = self.client.get("/files?favorites=1&ordering=nope&q=x")
+
+        self.assertRedirects(
+            response, "/files?favorites=1", fetch_redirect_response=False
+        )
+
+    def test_a_folder_link_carrying_one_opens_the_folder(self):
+        response = self.client.get(self.url, {"ordering": "nope", "q": "x"})
+
+        self.assertRedirects(response, self.url, fetch_redirect_response=False)
+
+    def test_a_tag_link_carrying_one_opens_the_tag(self):
+        tag = Tag.objects.create(owner=self.alice, name="Work")
+
+        response = self.client.get(
+            "/files", {"tag": str(tag.uuid), "ordering": "nope", "shared": "1"}
+        )
+
+        self.assertRedirects(
+            response, f"/files?tag={tag.uuid}", fetch_redirect_response=False
+        )
+
+    def test_a_trash_link_carrying_one_opens_the_trash(self):
+        response = self.client.get("/files/trash", {"ordering": "nope"})
+
+        self.assertRedirects(response, "/files/trash", fetch_redirect_response=False)
+
+    def test_the_redirect_names_the_view_whatever_spelling_the_link_used(self):
+        response = self.client.get("/files?favorites=yes&ordering=nope&junk=1")
 
         self.assertRedirects(
             response, "/files?favorites=1", fetch_redirect_response=False

@@ -55,6 +55,9 @@ window.filePreferences = function filePreferences() {
   return {
     prefs: { ...window._filePrefsCache },
     _saveTimer: null,
+    // key -> the number of its latest change: a save that fails rolls its
+    // key back only while no newer change of it was made.
+    _versions: {},
 
     init() {
       this.prefs = { ...window._filePrefsCache };
@@ -65,6 +68,8 @@ window.filePreferences = function filePreferences() {
 
     update(key, value) {
       const previous = window._filePrefsCache[key];
+      const version = (this._versions[key] || 0) + 1;
+      this._versions[key] = version;
       this._set(key, value);
       // What the listing renders server-side - breadcrumb collapse, the
       // view mode, hidden files, the Default sort - is saved right away and
@@ -81,7 +86,7 @@ window.filePreferences = function filePreferences() {
             window.folderNav.refreshListing(this.$ajax);
             return;
           }
-          this._set(key, previous);
+          if (this._versions[key] === version) this._set(key, previous);
           window.AppAlert?.error(gettext('Could not save the preference'));
         });
         return;

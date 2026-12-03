@@ -4,10 +4,11 @@
   carries the URL of the next page, which its sentinel appends once it
   scrolls into view (fileListingSentinel in table.js), and the cursor that
   ends the loaded rows, which a refresh re-renders up to (?until=). Each page
-  ends with one of its own, which replaces this one; the last ends with an
-  empty one.
+  ends with one of its own, which replaces this one; the last ends with one
+  holding only the cursor of its last row (data-end), so a refresh once
+  every page is loaded still asks for all of them.
 
-  Context: listing_more_url and listing_cursor (views._rows).
+  Context: listing_more_url, listing_cursor and listing_end (views._rows).
 {% endcomment %}
 {% if listing_more_url %}
   <div
@@ -29,5 +30,5 @@
     </button>
   </div>
 {% else %}
-  <div id="listing-more"></div>
+  <div id="listing-more"{% if listing_end %} data-end="{{ listing_end }}"{% endif %}></div>
 {% endif %}

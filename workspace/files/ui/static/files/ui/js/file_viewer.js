@@ -151,17 +151,21 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
 
     async navigateNext() {
       if (this.panelEditing) return;
+      const from = this.fileUuid;
       let files = this._getViewableFiles();
-      let idx = files.findIndex(f => f.uuid === this.fileUuid);
+      let idx = files.findIndex(f => f.uuid === from);
       // Past the last file loaded, read the listing further until a next one
-      // comes or nothing is left.
+      // comes or nothing is left. A page takes a while: the step is dropped
+      // when the viewer moved to another file, closed or started editing
+      // meanwhile, or it would undo that.
       while (idx >= 0 && idx === files.length - 1) {
         const more = this._galleryMore();
         if (!more) return;
         await window.Alpine.$data(more).load();
+        if (this.fileUuid !== from || this.panelEditing) return;
         if (this._galleryMore() === more) return;
         files = this._getViewableFiles();
-        idx = files.findIndex(f => f.uuid === this.fileUuid);
+        idx = files.findIndex(f => f.uuid === from);
       }
       if (idx >= 0 && idx < files.length - 1) {
         const next = files[idx + 1];

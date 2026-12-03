@@ -105,6 +105,15 @@ test('a changed item is asked with the rows the page holds, the rest untouched',
   ]]);
 });
 
+test('a changed item of a listing every page of which is in is asked unbounded', () => {
+  const { table, more, requests } = makeTable({ uuids: ['a', 'b'] });
+  more.sentinel = { dataset: { end: 'last' } };
+
+  table.refreshItems(['new']);
+
+  assert.deepStrictEqual(requests.map(([url]) => url), ['/files/f?q=r&nodes=new']);
+});
+
 test('a push names only the items the listing holds', () => {
   const { table, requests } = makeTable({ uuids: ['a', 'b'] });
 

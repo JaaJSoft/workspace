@@ -121,6 +121,25 @@ class ListingPagesTests(PlaywrightTestCase):
             self.page.locator(SCROLLER).evaluate("el => el.scrollTop"), scrolled
         )
 
+    def test_a_re_render_once_every_page_is_in_keeps_every_row(self):
+        self._open()
+        while self.page.locator(MORE).count():
+            loaded = self._loaded()
+            self._scroll_to_the_end()
+            self.page.wait_for_function(
+                f"() => document.querySelectorAll({ROWS!r}).length > {loaded}"
+            )
+        self.page.evaluate(
+            "document.querySelector('#folder-browser').renderedBefore = true"
+        )
+
+        self.page.evaluate("window.dispatchEvent(new CustomEvent('sse:reconnect'))")
+        self.page.wait_for_function(
+            "() => document.querySelector('#folder-browser').renderedBefore !== true"
+        )
+
+        expect(self.page.locator(ROWS)).to_have_count(COUNT)
+
     def test_a_link_to_a_file_far_down_opens_on_the_rows_up_to_it(self):
         target = File.objects.get(name="file-090.txt")
 

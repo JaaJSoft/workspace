@@ -10,8 +10,8 @@ const { loadScript } = require('../../../common/tests/js/loader');
  * requests are resolved by the library's per-target bookkeeping. What is
  * OURS to pin here is the wiring around it: which URL and targets each load
  * asks for, the pagination state read back after a merge, the scroll
- * restore, the clear-before-load, and the two guards that stay on our side
- * (_vetoStaleMerge and _onAjaxMissing).
+ * restore, the clear-before-load, and the guards that stay on our side
+ * (_ajaxList, _vetoStaleMerge and _onAjaxMissing).
  */
 
 function node(id, dataset = {}) {
@@ -149,6 +149,60 @@ test('_refreshCurrentMessages refetches through the surface hooks, not hard-code
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, '/chat/threads/r1/messages?limit=50');
   assert.deepStrictEqual(Array.from(calls[0].options.targets), ['thread-root-message', 'thread-message-list']);
+});
+
+test('a refresh waits for an identical load still out, then asks the server itself', async () => {
+  // alpine-ajax hands a GET to a URL it is still fetching that fetch's
+  // response. The first load of a thread and the refresh after a post both
+  // ask for ?limit=50: sent while the load was out, the refresh showed the
+  // thread as it was before the post.
+  let land;
+  const { app, calls } = buildApp({
+    ajax: (url, options) => {
+      calls.push({ url, options });
+      if (calls.length > 1) return Promise.resolve([{}]);
+      return new Promise((resolve) => { land = () => resolve([{}]); });
+    },
+  });
+
+  const loading = app.loadMessages();
+  const refreshing = app._refreshCurrentMessages();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 1, 'the refresh must not ride on the load already out');
+
+  land();
+  await Promise.all([loading, refreshing]);
+  assert.deepStrictEqual(calls.map((c) => c.url), ['/chat/c1/messages?limit=50', '/chat/c1/messages?limit=50']);
+});
+
+test('a load waits for no request of another URL', async () => {
+  const { app, calls } = buildApp({
+    ajax: (url, options) => {
+      calls.push({ url, options });
+      return calls.length > 1 ? Promise.resolve([{}]) : new Promise(() => {});
+    },
+  });
+  app.loadMessages();
+  app.activeConversation = { uuid: 'c2' };
+  await app.loadMessages();
+  assert.deepStrictEqual(calls.map((c) => c.url), ['/chat/c1/messages?limit=50', '/chat/c2/messages?limit=50']);
+});
+
+test('a surface torn down while its request waited sends nothing', async () => {
+  let land;
+  const { app, calls } = buildApp({
+    ajax: (url, options) => {
+      calls.push({ url, options });
+      if (calls.length > 1) return Promise.resolve([{}]);
+      return new Promise((resolve) => { land = () => resolve([{}]); });
+    },
+  });
+  const loading = app.loadMessages();
+  const refreshing = app._refreshCurrentMessages();
+  app._surfaceGone = () => true;
+  land();
+  await Promise.all([loading, refreshing]);
+  assert.equal(calls.length, 1);
 });
 
 test('_refreshCurrentMessages never clears first, so the view cannot flash empty', async () => {

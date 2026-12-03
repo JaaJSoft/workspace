@@ -116,12 +116,15 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     // fetch's response: a refresh asked for right after a post, while the
     // first load of the same list is out, would show the list as it was
     // before the post. A request waits for an identical one still out, then
-    // goes to the server itself.
+    // goes to the server itself - unless the user left the conversation
+    // meanwhile: sent then, it would take the shared targets from the load
+    // of the conversation now open, and be refused by _vetoStaleMerge.
     async _ajaxList(url, options) {
       const out = this._listRequestsOut.get(url);
       if (out) {
+        const conversation = this.activeConversation?.uuid;
         try { await out; } catch { /* the caller of that request reports it */ }
-        if (this._surfaceGone()) return [];
+        if (this._surfaceGone() || this.activeConversation?.uuid !== conversation) return [];
       }
       const request = this.$ajax(url, options);
       this._listRequestsOut.set(url, request);

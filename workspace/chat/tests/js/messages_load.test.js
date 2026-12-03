@@ -188,6 +188,27 @@ test('a load waits for no request of another URL', async () => {
   assert.deepStrictEqual(calls.map((c) => c.url), ['/chat/c1/messages?limit=50', '/chat/c2/messages?limit=50']);
 });
 
+test('a refresh that waited past a switch of conversation sends nothing', async () => {
+  // Sent then, it would take the shared targets from the load of the
+  // conversation now open, whose answer would merge nothing, and be refused
+  // itself as another conversation's: the pane would stay empty.
+  let land;
+  const { app, calls } = buildApp({
+    ajax: (url, options) => {
+      calls.push({ url, options });
+      if (calls.length > 1) return Promise.resolve([{}]);
+      return new Promise((resolve) => { land = () => resolve([{}]); });
+    },
+  });
+  const loading = app.loadMessages();
+  const refreshing = app._refreshCurrentMessages();
+  app.activeConversation = { uuid: 'c2' };
+  const switching = app.loadMessages();
+  land();
+  await Promise.all([loading, refreshing, switching]);
+  assert.deepStrictEqual(calls.map((c) => c.url), ['/chat/c1/messages?limit=50', '/chat/c2/messages?limit=50']);
+});
+
 test('a surface torn down while its request waited sends nothing', async () => {
   let land;
   const { app, calls } = buildApp({

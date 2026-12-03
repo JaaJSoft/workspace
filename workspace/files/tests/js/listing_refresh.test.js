@@ -2,7 +2,8 @@
 
 // Every component that changed what the listing shows re-renders it in
 // place: the address bar's URL into #folder-browser, through the
-// component's own $ajax so its ajax:* listeners see the request.
+// component's own $ajax so its ajax:* listeners see the request. A listing
+// that has loaded pages past its first asks for them again (?until=).
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -13,8 +14,16 @@ const SEARCH = '?sort=name';
 const LISTING = [[PATH + SEARCH, { target: 'folder-browser' }]];
 
 // Photos loads the share modal without folder_nav.js, on a page with no listing.
-function loadPage({ listing = true, folderNav = true } = {}) {
+// *cursor* is the one the listing's last loaded page ends on, when more follow.
+function loadPage({ listing = true, folderNav = true, cursor = '', body = false } = {}) {
   const listeners = {};
+  const more = cursor ? { dataset: { cursor } } : null;
+  const browser = {
+    id: 'folder-browser',
+    dataset: {},
+    querySelector: (selector) => (selector === '#listing-more[data-cursor]' ? more : null),
+  };
+  const elements = { 'folder-browser': browser, 'listing-body': body ? { id: 'listing-body' } : null };
   const ctx = loadScripts(
     [
       'workspace/core/static/core/js/user_settings.js',
@@ -30,7 +39,7 @@ function loadPage({ listing = true, folderNav = true } = {}) {
     ],
     {
       document: {
-        getElementById: (id) => (listing && id === 'folder-browser' ? { id, dataset: {} } : null),
+        getElementById: (id) => (listing ? elements[id] || null : null),
         addEventListener: () => {},
         querySelector: () => null,
         querySelectorAll: () => [],
@@ -42,17 +51,20 @@ function loadPage({ listing = true, folderNav = true } = {}) {
       matchMedia: () => ({ matches: false, addEventListener: () => {} }),
       sidebarPreference: { initial: () => false, save: () => {} },
       navHistory: { canGoBack: () => false, canGoForward: () => false },
-      location: { pathname: PATH, search: SEARCH },
+      location: { href: `http://x${PATH}${SEARCH}`, pathname: PATH, search: SEARCH },
+      URL,
       URLSearchParams,
       getCSRFToken: () => 'token',
       fetch: async () => ({ ok: true, json: async () => ({}) }),
       setTimeout: (fn) => { fn(); return 1; },
       clearTimeout: () => {},
-      AppAlert: { success() {}, error() {} },
+      AppAlert: { success() {}, error() {}, show() {} },
       tagsMixin: () => ({}),
       propertiesPanelMixin: () => ({}),
     },
   );
+  ctx.__listeners = listeners;
+  ctx.__browser = browser;
   return ctx;
 }
 
@@ -75,11 +87,36 @@ test('the browser refreshes the listing the address bar shows', () => {
   assert.deepEqual(calls, LISTING);
 });
 
-test('the table reloads the listing the address bar shows', () => {
-  const table = loadPage().fileTableControls();
+test('a refresh asks again for every page the listing had loaded', () => {
+  const browser = loadPage({ cursor: 'abc' }).fileBrowser();
+  const calls = recordAjax(browser);
+  browser.refreshFolderBrowser();
+  assert.deepEqual(calls, [[`${PATH}${SEARCH}&until=abc`, { target: 'folder-browser' }]]);
+});
+
+test('a refresh naming the nodes it changed leaves them to the listing', () => {
+  const ctx = loadPage({ body: true });
+  const told = [];
+  ctx.addEventListener('refresh-listing', (event) => told.push(event.detail));
+  const browser = ctx.fileBrowser();
+  const calls = recordAjax(browser);
+
+  browser.refreshFolderBrowser(['n1']);
+  browser.refreshFolderBrowser();
+
+  assert.deepEqual(calls, []);
+  assert.deepEqual(JSON.parse(JSON.stringify(told)), [{ uuids: ['n1'] }, {}]);
+});
+
+test('the table renders its rows again, as many as it had loaded', () => {
+  const ctx = loadPage({ cursor: 'abc' });
+  const table = ctx.fileTableControls();
+  table._root = ctx.__browser;
   const calls = recordAjax(table);
   table.reloadListing();
-  assert.deepEqual(calls, LISTING);
+  assert.deepEqual(calls, [
+    [`${PATH}${SEARCH}&until=abc`, { targets: ['listing-body', 'listing-footer'], focus: false }],
+  ]);
 });
 
 test('switching the view mode re-renders the listing once it is saved', async () => {

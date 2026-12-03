@@ -1,7 +1,9 @@
 """A few nodes of a listing rendered on their own: ``?nodes=`` on its URL.
 
-The page swaps them in place when a push says they changed. Each comes back
-exactly as the listing renders it, and only when that listing holds it.
+The page puts them in place when a push or an action says they changed.
+Each comes back as the listing renders it, with the node listed right
+before it, and only when that listing holds it among the rows the page has
+loaded.
 """
 
 import re
@@ -10,10 +12,11 @@ import uuid
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 
 from workspace.files.models import File
 from workspace.files.services import trash, tree
+from workspace.files.services.listing import Listing, ListingView
 from workspace.files.ui.views import LISTING_NODES_LIMIT
 from workspace.users.services.settings import set_setting
 
@@ -59,6 +62,18 @@ class ListingNodesFixtures:
         )
         return match.group(0) if match else None
 
+    @staticmethod
+    def placed_after(html, node):
+        """The data-after the answer gives *node*."""
+        match = re.search(
+            rf'id="node-{node.uuid}"[^>]*?data-after="([^"]*)"', html, re.DOTALL
+        )
+        return match.group(1) if match else None
+
+    @staticmethod
+    def unplaced(element):
+        return re.sub(r'data-after="[^"]*"', "", element)
+
 
 class ListingNodesTests(ListingNodesFixtures, TestCase):
     def test_only_the_requested_nodes_come_back(self):
@@ -67,8 +82,10 @@ class ListingNodesTests(ListingNodesFixtures, TestCase):
         self.assertEqual(response.status_code, 200)
         html = response.content.decode()
         self.assertIsNotNone(self.item(html, self.report))
-        self.assertNotIn(str(self.notes.uuid), html)
-        # The nodes alone: none of the page around them.
+        self.assertIsNone(self.item(html, self.notes))
+        # The nodes and the footer they leave: none of the page around them.
+        self.assertIn('id="listing-incoming"', html)
+        self.assertIn('id="listing-footer"', html)
         self.assertNotIn('id="folder-browser"', html)
 
     def test_a_row_is_the_one_the_listing_renders(self):
@@ -84,7 +101,9 @@ class ListingNodesTests(ListingNodesFixtures, TestCase):
         html = response.content.decode()
         for node in (self.report, self.notes):
             self.assertIsNotNone(self.item(listing, node))
-            self.assertEqual(self.item(html, node), self.item(listing, node))
+            self.assertEqual(
+                self.unplaced(self.item(html, node)), self.item(listing, node)
+            )
 
     def test_a_card_is_the_one_the_mosaic_renders(self):
         set_setting(self.alice, "files", "preferences", {"defaultViewMode": "mosaic"})
@@ -96,7 +115,50 @@ class ListingNodesTests(ListingNodesFixtures, TestCase):
         self.assertNotIn("<tr", html)
         card = re.search(rf'<div\b[^>]*\bid="node-{self.report.uuid}"[^>]*>', html)
         self.assertIsNotNone(card)
-        self.assertIn(card.group(0), listing)
+        self.assertIn(self.unplaced(card.group(0)), listing)
+
+    def test_each_node_names_the_one_listed_before_it(self):
+        first = self.file(self.alice, "a.txt", parent=self.docs)
+
+        html = self.nodes(
+            f"/files/{self.docs.uuid}", first.uuid, self.report.uuid
+        ).content.decode()
+
+        # a.txt, notes.txt, report.txt: notes.txt was not asked for.
+        self.assertEqual(self.placed_after(html, first), "")
+        self.assertEqual(self.placed_after(html, self.report), str(self.notes.uuid))
+
+    def test_the_place_follows_the_order_and_the_filters_of_the_listing(self):
+        html = self.nodes(
+            f"/files/{self.docs.uuid}?ordering=-name", self.notes.uuid
+        ).content.decode()
+        filtered = self.nodes(
+            f"/files/{self.docs.uuid}?q=report", self.notes.uuid
+        ).content.decode()
+
+        self.assertEqual(self.placed_after(html, self.notes), str(self.report.uuid))
+        self.assertIsNone(self.item(filtered, self.notes))
+
+    def test_a_node_past_the_loaded_rows_is_left_out(self):
+        request = RequestFactory().get("/files")
+        request.user = self.alice
+        listing = Listing(request, ListingView(folder=self.docs))
+        cursor = listing.cursor_of(listing.nodes().get(pk=self.notes.pk))
+
+        html = self.nodes(
+            f"/files/{self.docs.uuid}?until={cursor}",
+            self.notes.uuid,
+            self.report.uuid,
+        ).content.decode()
+
+        self.assertIsNotNone(self.item(html, self.notes))
+        self.assertIsNone(self.item(html, self.report))
+
+    def test_the_footer_counts_the_whole_listing(self):
+        html = self.nodes(f"/files/{self.docs.uuid}", self.report.uuid).content.decode()
+
+        self.assertIn('data-total="2"', html)
+        self.assertIn("2 items", html)
 
     def test_the_root_listing_answers_for_its_own_nodes(self):
         at_root = self.file(self.alice, "root.txt")

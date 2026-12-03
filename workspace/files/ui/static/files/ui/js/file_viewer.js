@@ -136,10 +136,33 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
         .map((row) => this._item(row));
     },
 
-    navigateNext() {
+    // The element that reads more of the gallery while the listing it pages
+    // through holds more than the page has loaded (the file browser's
+    // #listing-more), null otherwise.
+    _galleryMore() {
+      const root = this._galleryRoot();
+      return root ? root.querySelector('[data-gallery-more]') : null;
+    },
+
+    _hasNext() {
+      const index = this._currentIndex();
+      return index >= 0 && (index < this._totalViewable() - 1 || !!this._galleryMore());
+    },
+
+    async navigateNext() {
       if (this.panelEditing) return;
-      const files = this._getViewableFiles();
-      const idx = files.findIndex(f => f.uuid === this.fileUuid);
+      let files = this._getViewableFiles();
+      let idx = files.findIndex(f => f.uuid === this.fileUuid);
+      // Past the last file loaded, read the listing further until a next one
+      // comes or nothing is left.
+      while (idx >= 0 && idx === files.length - 1) {
+        const more = this._galleryMore();
+        if (!more) return;
+        await window.Alpine.$data(more).load();
+        if (this._galleryMore() === more) return;
+        files = this._getViewableFiles();
+        idx = files.findIndex(f => f.uuid === this.fileUuid);
+      }
       if (idx >= 0 && idx < files.length - 1) {
         const next = files[idx + 1];
         this.openFile(next.uuid, next.name, next.fileType, true, next.at);

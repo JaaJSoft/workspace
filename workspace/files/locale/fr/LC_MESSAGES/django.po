@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-14 13:10+0000\n"
+"POT-Creation-Date: 2026-12-03 07:24+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -161,7 +161,7 @@ msgstr "Désactivé"
 msgid "File is locked by another user."
 msgstr "Le fichier est verrouillé par un autre utilisateur."
 
-#: serializers.py views/files.py
+#: serializers.py
 msgid "The file changed since it was loaded."
 msgstr "Le fichier a changé depuis son chargement."
 
@@ -169,7 +169,7 @@ msgstr "Le fichier a changé depuis son chargement."
 msgid "Renaming this file is not allowed."
 msgstr "Le renommage de ce fichier n’est pas autorisé."
 
-#: serializers.py views/share_links.py viewsets/content.py
+#: serializers.py views/context.py views/share_links.py
 msgid "File is quarantined."
 msgstr "Le fichier est en quarantaine."
 
@@ -193,12 +193,24 @@ msgstr ""
 "Les noms de fichiers et de dossiers ne doivent pas être « . » ou « .. »."
 
 #: serializers.py
+msgid "This cannot be changed."
+msgstr "Ne peut pas être modifié."
+
+#: serializers.py
 msgid "Move items through /api/v1/files/operations."
 msgstr "Déplacez des éléments via /api/v1/files/operations."
 
 #: serializers.py
-msgid "A shortcut has no content."
-msgstr "Un raccourci n’a pas de contenu."
+msgid "Replace the content with a PUT on the file's /content."
+msgstr "Remplacez le contenu par un PUT sur le /content du fichier."
+
+#: serializers.py
+msgid "A file is marked once it has been created."
+msgstr "Un fichier se marque une fois créé."
+
+#: serializers.py
+msgid "The group must be the parent folder's group."
+msgstr "Le groupe doit être celui du dossier parent."
 
 #: serializers.py
 msgid "Content is required to replace the existing file."
@@ -215,6 +227,10 @@ msgstr "Seul un raccourci a une cible."
 #: serializers.py
 msgid "A shortcut needs a target."
 msgstr "Un raccourci doit avoir une cible."
+
+#: serializers.py views/content.py
+msgid "A shortcut has no content."
+msgstr "Un raccourci n’a pas de contenu."
 
 #: serializers.py
 msgid "A shortcut cannot replace a file."
@@ -309,7 +325,23 @@ msgstr ""
 msgid "A tag with this name already exists."
 msgstr "Une étiquette portant ce nom existe déjà."
 
-#: services/announcements.py views/files.py
+#: serializers.py
+msgid "This cannot be changed once set."
+msgstr "Ne peut plus être modifié une fois défini."
+
+#: serializers.py
+msgid "Give exactly one of user, group and project."
+msgstr "Indiquez un seul de user, group et project."
+
+#: serializers.py
+msgid "The file is already shared with them."
+msgstr "Le fichier est déjà partagé avec ce destinataire."
+
+#: serializers.py views/image_edits.py
+msgid "This image is too large to edit."
+msgstr "Cette image est trop volumineuse pour être modifiée."
+
+#: services/announcements.py views/content.py
 #, python-format
 msgid "%(actor)s edited \"%(name)s\""
 msgstr "%(actor)s a modifié « %(name)s »"
@@ -452,7 +484,7 @@ msgstr "Le dossier racine d’un groupe ne peut pas être supprimé."
 msgid "A group's root folder cannot be moved."
 msgstr "Le dossier racine d’un groupe ne peut pas être déplacé."
 
-#: services/tree.py views/files.py
+#: services/tree.py
 msgid "You are not a member of this group."
 msgstr "Vous n’êtes pas membre de ce groupe."
 
@@ -748,24 +780,6 @@ msgid "Show pinned folders"
 msgstr "Afficher les dossiers épinglés"
 
 #: ui/templates/files/ui/partials/_preferences_content.html
-#: ui/templates/files/ui/partials/folder_content.html
-#: ui/templates/files/ui/viewers/markdown_viewer.html
-#: ui/templates/files/ui/viewers/text_viewer.html
-msgid "Modified"
-msgstr "Modifié"
-
-#: ui/templates/files/ui/partials/_preferences_content.html
-#: ui/templates/files/ui/partials/folder_content.html
-msgctxt "file date"
-msgid "Created"
-msgstr "Créé"
-
-#: ui/templates/files/ui/partials/_preferences_content.html
-#: ui/templates/files/ui/partials/folder_content.html
-msgid "Size"
-msgstr "Taille"
-
-#: ui/templates/files/ui/partials/_preferences_content.html
 msgid "Same-name files"
 msgstr "Fichiers de même nom"
 
@@ -903,10 +917,13 @@ msgstr "votre-domaine"
 
 #: ui/templates/files/ui/partials/dialogs.html
 #, python-format
-msgid "It opens on three folders: <strong>%(personal)s</strong> holds your own files, <strong>%(groups)s</strong> the folders of your groups and <strong>%(shared)s</strong> the files shared with you."
+msgid ""
+"It opens on three folders: <strong>%(personal)s</strong> holds your own "
+"files, <strong>%(groups)s</strong> the folders of your groups and "
+"<strong>%(shared)s</strong> the files shared with you."
 msgstr ""
-"Elle s’ouvre sur trois dossiers : <strong>%(personal)s</strong> contient "
-"vos fichiers, <strong>%(groups)s</strong> les dossiers de vos groupes et "
+"Elle s’ouvre sur trois dossiers : <strong>%(personal)s</strong> contient vos "
+"fichiers, <strong>%(groups)s</strong> les dossiers de vos groupes et "
 "<strong>%(shared)s</strong> les fichiers partagés avec vous."
 
 #: ui/templates/files/ui/partials/dialogs.html
@@ -984,35 +1001,44 @@ msgid "File Management"
 msgstr "Gestion des fichiers"
 
 #: ui/templates/files/ui/partials/dialogs.html
-msgid "<strong>Drag and drop</strong>: Drop files anywhere on the page to upload them to the current folder."
+msgid ""
+"<strong>Drag and drop</strong>: Drop files anywhere on the page to upload "
+"them to the current folder."
 msgstr ""
-"<strong>Glisser-déposer</strong> : déposez des fichiers n’importe où "
-"sur la page pour les téléverser dans le dossier actuel."
+"<strong>Glisser-déposer</strong> : déposez des fichiers n’importe où sur la "
+"page pour les téléverser dans le dossier actuel."
 
 #: ui/templates/files/ui/partials/dialogs.html
-msgid "<strong>Pinned folders</strong>: Drag a folder onto the sidebar \"Pinned\" area to pin it for quick access."
+msgid ""
+"<strong>Pinned folders</strong>: Drag a folder onto the sidebar \"Pinned\" "
+"area to pin it for quick access."
 msgstr ""
-"<strong>Dossiers épinglés</strong> : faites glisser un dossier vers la "
-"zone « Épinglés » de la barre latérale pour l’épingler et y accéder "
-"rapidement."
+"<strong>Dossiers épinglés</strong> : faites glisser un dossier vers la zone "
+"« Épinglés » de la barre latérale pour l’épingler et y accéder rapidement."
 
 #: ui/templates/files/ui/partials/dialogs.html
-msgid "<strong>Favorites</strong>: Right-click a file or folder and select <em>Add to favorites</em> to bookmark it."
+msgid ""
+"<strong>Favorites</strong>: Right-click a file or folder and select <em>Add "
+"to favorites</em> to bookmark it."
 msgstr ""
-"<strong>Favoris</strong> : faites un clic droit sur un fichier ou un "
-"dossier et sélectionnez <em>Ajouter aux favoris</em> pour le marquer."
+"<strong>Favoris</strong> : faites un clic droit sur un fichier ou un dossier "
+"et sélectionnez <em>Ajouter aux favoris</em> pour le marquer."
 
 #: ui/templates/files/ui/partials/dialogs.html
-msgid "<strong>Trash</strong>: Deleted items are moved to the Trash and can be restored or permanently removed."
+msgid ""
+"<strong>Trash</strong>: Deleted items are moved to the Trash and can be "
+"restored or permanently removed."
 msgstr ""
-"<strong>Corbeille</strong> : les éléments supprimés sont placés dans "
-"la corbeille, d’où ils peuvent être restaurés ou supprimés définitivement."
+"<strong>Corbeille</strong> : les éléments supprimés sont placés dans la "
+"corbeille, d’où ils peuvent être restaurés ou supprimés définitivement."
 
 #: ui/templates/files/ui/partials/dialogs.html
-msgid "<strong>Right-click menu</strong>: Right-click any item for options like rename, move, download, and more."
+msgid ""
+"<strong>Right-click menu</strong>: Right-click any item for options like "
+"rename, move, download, and more."
 msgstr ""
-"<strong>Menu contextuel</strong> : faites un clic droit sur un élément "
-"pour accéder à des options comme renommer, déplacer, télécharger, etc."
+"<strong>Menu contextuel</strong> : faites un clic droit sur un élément pour "
+"accéder à des options comme renommer, déplacer, télécharger, etc."
 
 #: ui/templates/files/ui/partials/dialogs.html
 msgid "Supported File Types"
@@ -1029,15 +1055,16 @@ msgid "PDF, Markdown (rendered)"
 msgstr "PDF, Markdown (rendu)"
 
 #: ui/templates/files/ui/partials/dialogs.html
-msgid "<strong>Text &amp; Code</strong>: Plain text, JSON, XML, YAML, HTML, CSS, JavaScript, Python, and many more (with syntax highlighting)"
+msgid ""
+"<strong>Text &amp; Code</strong>: Plain text, JSON, XML, YAML, HTML, CSS, "
+"JavaScript, Python, and many more (with syntax highlighting)"
 msgstr ""
-"<strong>Texte et code</strong> : texte brut, JSON, XML, YAML, HTML, "
-"CSS, JavaScript, Python et bien d’autres (avec coloration syntaxique)"
+"<strong>Texte et code</strong> : texte brut, JSON, XML, YAML, HTML, CSS, "
+"JavaScript, Python et bien d’autres (avec coloration syntaxique)"
 
 #: ui/templates/files/ui/partials/dialogs.html
 msgid "<strong>Media</strong>: Audio (MP3, WAV, OGG) and Video (MP4, WebM)"
-msgstr ""
-"<strong>Médias</strong> : audio (MP3, WAV, OGG) et vidéo (MP4, WebM)"
+msgstr "<strong>Médias</strong> : audio (MP3, WAV, OGG) et vidéo (MP4, WebM)"
 
 #: ui/templates/files/ui/partials/dialogs.html
 msgid "All other file types can be downloaded."
@@ -1086,7 +1113,7 @@ msgid "No files found"
 msgstr "Aucun fichier trouvé"
 
 #: ui/templates/files/ui/partials/file_picker.html
-#: ui/templates/files/ui/partials/folder_content.html
+#: ui/templates/files/ui/partials/listing_footer.html
 msgid "Empty folder"
 msgstr "Dossier vide"
 
@@ -1137,10 +1164,6 @@ msgstr "Visionneuse de fichiers"
 #: ui/templates/files/ui/partials/file_viewer_inline.html
 msgid "Time per photo"
 msgstr "Durée par photo"
-
-#: ui/templates/files/ui/partials/shared_viewer.html
-msgid "Download file"
-msgstr "Télécharger le fichier"
 
 #: ui/templates/files/ui/partials/file_viewer_inline.html
 msgid "Properties (Ctrl+I)"
@@ -1197,18 +1220,6 @@ msgid "All"
 msgstr "Tout"
 
 #: ui/templates/files/ui/partials/folder_content.html
-msgid "Sort"
-msgstr "Trier"
-
-#: ui/templates/files/ui/partials/folder_content.html
-msgid "Ascending"
-msgstr "Croissant"
-
-#: ui/templates/files/ui/partials/folder_content.html
-msgid "Descending"
-msgstr "Décroissant"
-
-#: ui/templates/files/ui/partials/folder_content.html
 msgid "Paste items here"
 msgstr "Coller les éléments ici"
 
@@ -1236,11 +1247,62 @@ msgstr "Ordre"
 msgid "Reset columns"
 msgstr "Réinitialiser les colonnes"
 
-#: ui/templates/files/ui/partials/folder_content.html
+#: ui/templates/files/ui/partials/folder_dialog.html
+msgid "Create New Folder"
+msgstr "Créer un dossier"
+
+#: ui/templates/files/ui/partials/group_folder_choices.html
+msgid "Select a group"
+msgstr "Sélectionnez un groupe"
+
+#: ui/templates/files/ui/partials/group_folder_choices.html
+msgid "The folder will be named after the group"
+msgstr "Le dossier portera le nom du groupe"
+
+#: ui/templates/files/ui/partials/group_folder_choices.html
+msgid "All your groups already have a folder."
+msgstr "Tous vos groupes ont déjà un dossier."
+
+#: ui/templates/files/ui/partials/group_folder_dialog.html
+msgid "Create Group Folder"
+msgstr "Créer un dossier de groupe"
+
+#: ui/templates/files/ui/partials/listing_body.html
+msgid "No matching items"
+msgstr "Aucun élément correspondant"
+
+#: ui/templates/files/ui/partials/listing_body.html
+msgid "Change or clear the filters to see more."
+msgstr "Modifiez ou effacez les filtres pour en voir davantage."
+
+#: ui/templates/files/ui/partials/listing_body.html
+msgid "Size"
+msgstr "Taille"
+
+#: ui/templates/files/ui/partials/listing_body.html
+msgctxt "file date"
+msgid "Created"
+msgstr "Créé"
+
+#: ui/templates/files/ui/partials/listing_body.html
 msgid "Deleted"
 msgstr "Supprimé"
 
-#: ui/templates/files/ui/partials/folder_content.html
+#: ui/templates/files/ui/partials/listing_body.html
+#: ui/templates/files/ui/viewers/markdown_viewer.html
+#: ui/templates/files/ui/viewers/text_viewer.html
+msgid "Modified"
+msgstr "Modifié"
+
+#: ui/templates/files/ui/partials/listing_footer.html
+#, python-format
+msgid "%(visible)s of %(counter)s item"
+msgid_plural "%(visible)s of %(counter)s items"
+msgstr[0] "%(visible)s sur %(counter)s élément"
+msgstr[1] "%(visible)s sur %(counter)s d’éléments"
+msgstr[2] "%(visible)s sur %(counter)s éléments"
+
+#: ui/templates/files/ui/partials/listing_footer.html
 #: ui/templates/files/ui/partials/properties_content.html
 #, python-format
 msgid "%(counter)s item"
@@ -1249,7 +1311,7 @@ msgstr[0] "%(counter)s élément"
 msgstr[1] "%(counter)s d’éléments"
 msgstr[2] "%(counter)s éléments"
 
-#: ui/templates/files/ui/partials/folder_content.html
+#: ui/templates/files/ui/partials/listing_footer.html
 #: ui/templates/files/ui/partials/storage_analysis.html
 #, python-format
 msgid "%(counter)s folder"
@@ -1258,7 +1320,7 @@ msgstr[0] "%(counter)s dossier"
 msgstr[1] "%(counter)s de dossiers"
 msgstr[2] "%(counter)s dossiers"
 
-#: ui/templates/files/ui/partials/folder_content.html
+#: ui/templates/files/ui/partials/listing_footer.html
 #: ui/templates/files/ui/partials/storage_analysis.html
 #, python-format
 msgid "%(counter)s file"
@@ -1267,7 +1329,7 @@ msgstr[0] "%(counter)s fichier"
 msgstr[1] "%(counter)s de fichiers"
 msgstr[2] "%(counter)s fichiers"
 
-#: ui/templates/files/ui/partials/folder_content.html
+#: ui/templates/files/ui/partials/listing_footer.html
 #, python-format
 msgid "%(counter)s shortcut"
 msgid_plural "%(counter)s shortcuts"
@@ -1275,29 +1337,9 @@ msgstr[0] "%(counter)s raccourci"
 msgstr[1] "%(counter)s de raccourcis"
 msgstr[2] "%(counter)s raccourcis"
 
-#: ui/templates/files/ui/partials/folder_content.html
+#: ui/templates/files/ui/partials/listing_footer.html
 msgid "Folder properties"
 msgstr "Propriétés du dossier"
-
-#: ui/templates/files/ui/partials/folder_dialog.html
-msgid "Create New Folder"
-msgstr "Créer un dossier"
-
-#: ui/templates/files/ui/partials/group_folder_dialog.html
-msgid "Create Group Folder"
-msgstr "Créer un dossier de groupe"
-
-#: ui/templates/files/ui/partials/group_folder_dialog.html
-msgid "Select a group"
-msgstr "Sélectionnez un groupe"
-
-#: ui/templates/files/ui/partials/group_folder_dialog.html
-msgid "The folder will be named after the group"
-msgstr "Le dossier portera le nom du groupe"
-
-#: ui/templates/files/ui/partials/group_folder_dialog.html
-msgid "All your groups already have a folder."
-msgstr "Tous vos groupes ont déjà un dossier."
 
 #: ui/templates/files/ui/partials/new_menu.html
 msgid "New Folder"
@@ -1680,6 +1722,22 @@ msgstr ""
 msgid "Preview not available for this file type"
 msgstr "Aperçu non disponible pour ce type de fichier"
 
+#: ui/templates/files/ui/partials/shared_viewer.html
+msgid "Download file"
+msgstr "Télécharger le fichier"
+
+#: ui/templates/files/ui/partials/sort_menu.html
+msgid "Sort"
+msgstr "Trier"
+
+#: ui/templates/files/ui/partials/sort_menu.html
+msgid "Ascending"
+msgstr "Croissant"
+
+#: ui/templates/files/ui/partials/sort_menu.html
+msgid "Descending"
+msgstr "Décroissant"
+
 #: ui/templates/files/ui/partials/storage_analysis.html
 msgid "Up one level"
 msgstr "Remonter d’un niveau"
@@ -1798,7 +1856,9 @@ msgstr "Aucun fichier."
 msgid ""
 "Files with identical content, largest waste first. Keep one copy and trash "
 "the others to reclaim the space."
-msgstr "Fichiers au contenu identique, les plus gros gaspillages d’abord. Gardez une copie et mettez les autres à la corbeille pour récupérer l’espace."
+msgstr ""
+"Fichiers au contenu identique, les plus gros gaspillages d’abord. Gardez une "
+"copie et mettez les autres à la corbeille pour récupérer l’espace."
 
 #: ui/templates/files/ui/partials/storage_analysis.html
 #, python-format
@@ -2134,11 +2194,6 @@ msgstr "Enregistrer une copie"
 msgid "Discard edits"
 msgstr "Abandonner les retouches"
 
-#: ui/templates/files/ui/viewers/markdown_viewer.html
-#: ui/templates/files/ui/viewers/text_viewer.html
-msgid "Save (Ctrl+S)"
-msgstr "Enregistrer (Ctrl+S)"
-
 #: ui/templates/files/ui/viewers/lock_banner.html
 #, python-format
 msgid "%(owner)s is editing this file"
@@ -2149,10 +2204,17 @@ msgid "Force unlock"
 msgstr "Forcer le déverrouillage"
 
 #: ui/templates/files/ui/viewers/markdown_viewer.html
+#: ui/templates/files/ui/viewers/text_viewer.html
+msgid "Save (Ctrl+S)"
+msgstr "Enregistrer (Ctrl+S)"
+
+#: ui/templates/files/ui/viewers/markdown_viewer.html
 msgid ""
 "Someone else saved this note while you were away, so your changes were not "
 "saved. Copy anything you need, then reload."
-msgstr "Quelqu’un d’autre a enregistré cette note entre-temps : vos modifications n’ont pas été enregistrées. Copiez ce dont vous avez besoin, puis rechargez."
+msgstr ""
+"Quelqu’un d’autre a enregistré cette note entre-temps : vos modifications "
+"n’ont pas été enregistrées. Copiez ce dont vous avez besoin, puis rechargez."
 
 #: ui/templates/files/ui/viewers/markdown_viewer.html
 msgid "Failed to load editor"
@@ -2160,7 +2222,9 @@ msgstr "Échec du chargement de l’éditeur"
 
 #: ui/templates/files/ui/viewers/markdown_viewer.html
 msgid "Your changes could not be saved: another user locked the file."
-msgstr "Impossible d’enregistrer vos modifications : un autre utilisateur a verrouillé le fichier."
+msgstr ""
+"Impossible d’enregistrer vos modifications : un autre utilisateur a "
+"verrouillé le fichier."
 
 #: ui/templates/files/ui/viewers/media_viewer.html
 msgid "Your browser does not support the video element."
@@ -2278,7 +2342,9 @@ msgstr "Prompt personnalisé..."
 msgid ""
 "Someone else saved this file while you were away, so your changes were not "
 "saved. Copy anything you need, then reload."
-msgstr "Quelqu’un d’autre a enregistré ce fichier entre-temps : vos modifications n’ont pas été enregistrées. Copiez ce dont vous avez besoin, puis rechargez."
+msgstr ""
+"Quelqu’un d’autre a enregistré ce fichier entre-temps : vos modifications "
+"n’ont pas été enregistrées. Copiez ce dont vous avez besoin, puis rechargez."
 
 #: ui/templates/files/ui/viewers/text_viewer.html
 msgid "Failed to save"
@@ -2425,115 +2491,11 @@ msgstr "Ce fichier est dans la corbeille."
 msgid "The malware scanner blocked this file."
 msgstr "L’analyseur antivirus a bloqué ce fichier."
 
-#: views/files.py
-msgid "This item cannot be moved to the trash."
-msgstr "Cet élément ne peut pas être mis à la corbeille."
-
-#: views/operations.py
-msgid "No such operation."
-msgstr "Cette opération n’existe pas."
-
-#: views/operations.py
-msgid "Too many operations in progress. Wait for one to finish."
-msgstr "Trop d’opérations en cours. Attendez que l’une d’elles se termine."
-
-#: views/operations.py
-msgid "The operation is still in progress."
-msgstr "L’opération est encore en cours."
-
-#: views/share_links.py
-msgid "This share link has expired."
-msgstr "Ce lien de partage a expiré."
-
-#: views/share_links.py
-msgid "Invalid or expired access token."
-msgstr "Jeton d’accès invalide ou expiré."
-
-#: views/share_links.py
-msgid "File has no content."
-msgstr "Le fichier n’a pas de contenu."
-
-#: views/share_links.py
-msgid "This file is too large for this link."
-msgstr "Ce fichier est trop volumineux pour ce lien."
-
-#: views/share_links.py
-msgid "This link is no longer accepting files."
-msgstr "Ce lien n’accepte plus de fichiers."
-
-#: views/uploads.py
-msgid "The folder this upload goes to no longer exists."
-msgstr "Le dossier de destination de ce téléversement n’existe plus."
-
-#: views/uploads.py
-msgid "The uploaded file no longer exists."
-msgstr "Le fichier téléversé n’existe plus."
-
-#: views/shares.py
-msgid "Only files can be shared."
-msgstr "Seuls les fichiers peuvent être partagés."
-
-#: views/shares.py
-#, python-format
-msgid "%(actor)s shared \"%(name)s\" with you"
-msgstr "%(actor)s a partagé « %(name)s » avec vous"
-
-#: views/shares.py
-#, python-format
-msgid "Permission updated to read & write on \"%(name)s\""
-msgstr "Autorisation passée en lecture et écriture sur « %(name)s »"
-
-#: views/shares.py
-#, python-format
-msgid "Permission updated to read only on \"%(name)s\""
-msgstr "Autorisation passée en lecture seule sur « %(name)s »"
-
-#: views/shares.py
-#, python-format
-msgid "%(actor)s revoked your access to \"%(name)s\""
-msgstr "%(actor)s a révoqué votre accès à « %(name)s »"
-
-#: views/storage.py
-msgid "Storage analysis applies to folders."
-msgstr "L’analyse du stockage ne s’applique qu’aux dossiers."
-
-#: views/storage.py
-msgid "Only folders can be synced."
-msgstr "Seuls les dossiers peuvent être synchronisés."
-
-#: serializers.py
-msgid "This cannot be changed."
-msgstr "Ne peut pas être modifié."
-
-#: serializers.py
-msgid "Replace the content with a PUT on the file's /content."
-msgstr "Remplacez le contenu par un PUT sur le /content du fichier."
-
-#: serializers.py
-msgid "A file is marked once it has been created."
-msgstr "Un fichier se marque une fois créé."
-
-#: serializers.py
-msgid "The group must be the parent folder's group."
-msgstr "Le groupe doit être celui du dossier parent."
-
-#: serializers.py
-msgid "This cannot be changed once set."
-msgstr "Ne peut plus être modifié une fois défini."
-
-#: serializers.py
-msgid "Give exactly one of user, group and project."
-msgstr "Indiquez un seul de user, group et project."
-
-#: serializers.py
-msgid "The file is already shared with them."
-msgstr "Le fichier est déjà partagé avec ce destinataire."
-
 #: views/content.py
 msgid "Only a file has content."
 msgstr "Seul un fichier a un contenu."
 
-#: views/content.py
+#: views/content.py views/image_edits.py
 msgid "This file has no content."
 msgstr "Ce fichier n’a pas de contenu."
 
@@ -2542,14 +2504,22 @@ msgid "This file has no thumbnail."
 msgstr "Ce fichier n’a pas de vignette."
 
 #: views/files.py
+msgid "The bytes of a file go in `file`."
+msgstr "Les octets d’un fichier vont dans `file`."
+
+#: views/files.py
 msgid "This file cannot be marked sensitive."
 msgstr "Ce fichier ne peut pas être marqué comme sensible."
+
+#: views/files.py
+msgid "This item cannot be moved to the trash."
+msgstr "Cet élément ne peut pas être mis à la corbeille."
 
 #: views/files.py
 msgid "One or more items cannot be marked."
 msgstr "Un ou plusieurs éléments ne peuvent pas être marqués."
 
-#: views/files.py
+#: views/files.py views/marks.py
 msgid "Only folders can be pinned."
 msgstr "Seuls les dossiers peuvent être épinglés."
 
@@ -2593,6 +2563,70 @@ msgstr "Cet élément ne peut pas être marqué."
 msgid "This folder cannot be pinned."
 msgstr "Ce dossier ne peut pas être épinglé."
 
+#: views/operations.py
+msgid "No such operation."
+msgstr "Cette opération n’existe pas."
+
+#: views/operations.py
+msgid "Too many operations in progress. Wait for one to finish."
+msgstr "Trop d’opérations en cours. Attendez que l’une d’elles se termine."
+
+#: views/operations.py
+msgid "The operation is still in progress."
+msgstr "L’opération est encore en cours."
+
+#: views/share_links.py
+msgid "This share link has expired."
+msgstr "Ce lien de partage a expiré."
+
+#: views/share_links.py
+msgid "Invalid or expired access token."
+msgstr "Jeton d’accès invalide ou expiré."
+
+#: views/share_links.py
+msgid "File has no content."
+msgstr "Le fichier n’a pas de contenu."
+
+#: views/share_links.py
+msgid "This file is too large for this link."
+msgstr "Ce fichier est trop volumineux pour ce lien."
+
+#: views/share_links.py
+msgid "This link is no longer accepting files."
+msgstr "Ce lien n’accepte plus de fichiers."
+
+#: views/shares.py
+msgid "Only files can be shared."
+msgstr "Seuls les fichiers peuvent être partagés."
+
+#: views/shares.py
+#, python-format
+msgid "%(actor)s shared \"%(name)s\" with you"
+msgstr "%(actor)s a partagé « %(name)s » avec vous"
+
+#: views/shares.py
+#, python-format
+msgid "Permission updated to read & write on \"%(name)s\""
+msgstr "Autorisation passée en lecture et écriture sur « %(name)s »"
+
+#: views/shares.py
+#, python-format
+msgid "Permission updated to read only on \"%(name)s\""
+msgstr "Autorisation passée en lecture seule sur « %(name)s »"
+
+#: views/shares.py
+#, python-format
+msgid "%(actor)s revoked your access to \"%(name)s\""
+msgstr "%(actor)s a révoqué votre accès à « %(name)s »"
+
+#: views/storage.py
+msgid "Storage analysis applies to folders."
+msgstr "L’analyse du stockage ne s’applique qu’aux dossiers."
+
+#: views/storage.py
+msgid "Only folders can be synced."
+msgstr "Seuls les dossiers peuvent être synchronisés."
+
 #: views/tags.py
 msgid "A tag cannot be merged into itself."
 msgstr "Une étiquette ne peut pas être fusionnée avec elle-même."
@@ -2601,6 +2635,10 @@ msgstr "Une étiquette ne peut pas être fusionnée avec elle-même."
 msgid "This item cannot be tagged."
 msgstr "Cet élément ne peut pas recevoir d’étiquette."
 
-#: views/files.py
-msgid "The bytes of a file go in `file`."
-msgstr "Les octets d’un fichier vont dans `file`."
+#: views/uploads.py
+msgid "The folder this upload goes to no longer exists."
+msgstr "Le dossier de destination de ce téléversement n’existe plus."
+
+#: views/uploads.py
+msgid "The uploaded file no longer exists."
+msgstr "Le fichier téléversé n’existe plus."

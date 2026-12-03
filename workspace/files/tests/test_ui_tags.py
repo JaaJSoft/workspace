@@ -100,10 +100,15 @@ class ListingTagsTests(TestCase):
         self.file = _file(self.user, "bill.txt")
         FileTag.objects.create(file=self.file, tag=self.tag)
 
-    def test_row_exposes_its_tag_uuids_for_client_side_filtering(self):
-        response = self.client.get(reverse("files_ui:index"))
+    def test_the_toolbar_filter_keeps_the_rows_holding_the_tag(self):
+        untagged = _file(self.user, "untagged.txt")
 
-        self.assertContains(response, f'data-tags="{self.tag.uuid} "')
+        response = self.client.get(
+            reverse("files_ui:index"), {"with_tag": str(self.tag.uuid)}
+        )
+
+        self.assertContains(response, f'id="node-{self.file.uuid}"')
+        self.assertNotContains(response, f'id="node-{untagged.uuid}"')
 
     def test_tag_is_rendered_as_a_chip_in_the_listing(self):
         response = self.client.get(reverse("files_ui:index"))

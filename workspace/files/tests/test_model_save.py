@@ -35,6 +35,19 @@ class FileSavePathTests(TestCase):
         self.assertEqual(self.sub.name_key, "renamed")
         self.assertEqual(self.leaf.path, "Docs/Renamed/Leaf")
 
+    def test_a_rename_keeps_the_sort_name_in_step(self):
+        self.sub.name = "Élodie Été"
+        self.sub.save(update_fields=["name"])
+
+        self.sub.refresh_from_db()
+        self.assertEqual(self.sub.sort_name, "elodie ete")
+
+    def test_a_new_row_gets_its_sort_name(self):
+        created = tree.create_folder(self.user, "ÇA VA", self.docs)
+
+        created.refresh_from_db()
+        self.assertEqual(created.sort_name, "ca va")
+
     def test_a_new_parent_rewrites_the_descendant_paths(self):
         other = tree.create_folder(self.user, "Other")
         self.sub.parent = other

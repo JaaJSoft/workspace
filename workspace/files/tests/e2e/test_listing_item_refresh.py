@@ -1,12 +1,12 @@
 """E2E: a processed file re-renders its own item, not the whole listing.
 
 A ``files.preview.generated`` or ``files.processing.settled`` push names one
-file. The page asks the listing for that node alone and alpine-ajax swaps
-its row or card in place, so the other items are the same elements as
-before and what the table painted on them (selection, hidden columns) is
-still there. The swapped item is a new element: the table has to adopt it,
-or the next sort would put the stale one back. When the swap cannot cover
-the push, the whole listing is re-rendered as before.
+file. The page asks the listing for that node alone, rendered with the node
+listed before it, and puts it right after that one; a node the listing no
+longer holds just leaves. The other items are the same elements as before,
+so what the table painted on them (selection, hidden columns) is still
+there. The swapped item is a new element the table has to adopt. When the
+answer cannot be placed, the loaded rows are rendered again.
 
 The pushes are dispatched by hand here, as the SSE client does on receipt.
 """
@@ -184,10 +184,9 @@ class ListingItemRefreshTests(PlaywrightTestCase):
         sheet.get_by_role("radio", name="Name").click()
         sheet.get_by_role("radio", name="Name").click()
 
-        names = self.page.locator("#folder-browser tbody tr[data-uuid]").evaluate_all(
-            "(rows) => rows.map((row) => row.dataset.displayName)"
-        )
-        self.assertEqual(names, ["gamma.txt", "beta.txt", "alpha.txt"])
+        rows = self.page.locator("#folder-browser tbody tr[data-uuid]")
+        for index, name in enumerate(["gamma.txt", "beta.txt", "alpha.txt"]):
+            expect(rows.nth(index)).to_have_attribute("data-display-name", name)
         expect(self._item(self.gamma).locator(SPINNER)).to_have_count(0)
         expect(self.page.locator(f"{ITEMS} {SPINNER}")).to_have_count(2)
 
@@ -209,35 +208,27 @@ class ListingItemRefreshTests(PlaywrightTestCase):
 
         self.assertEqual(self.listing_requests, [])
 
-    def test_a_row_filtered_out_re_renders_the_listing(self):
+    def test_a_row_the_filter_leaves_out_asks_for_nothing(self):
         self._open()
-        self.page.locator("#folder-browser").get_by_placeholder("Filter by name").fill(
-            "alpha"
-        )
-        expect(self.page.locator("#folder-browser tbody tr[data-uuid]")).to_have_count(
-            1
-        )
-
-        self._settle(self.gamma)
-
-        self.page.wait_for_function(
-            "() => document.querySelector('#folder-browser [data-uuid]')"
-            "?.keptSinceLoad !== true"
-        )
-        self.assertFalse(self._kept(self.alpha))
-        self.assertNotIn("nodes=", self.listing_requests[-1])
-        # The filter outlives the re-render; cleared, it shows gamma settled.
         search = self.page.locator("#folder-browser").get_by_placeholder(
             "Filter by name"
         )
-        expect(search).to_have_value("alpha")
+        search.fill("alpha")
         expect(self.page.locator("#folder-browser tbody tr[data-uuid]")).to_have_count(
             1
         )
+        asked = len(self.listing_requests)
+
+        self._settle(self.gamma)
+        # Past the grouping delay of the pushes.
+        self.page.wait_for_timeout(700)
+
+        self.assertEqual(len(self.listing_requests), asked)
+        # Cleared, the filter shows gamma settled.
         search.fill("")
         expect(self.page.locator(f"{ITEMS} {SPINNER}")).to_have_count(2)
 
-    def test_an_item_gone_from_the_listing_re_renders_it(self):
+    def test_an_item_gone_from_the_listing_leaves_it_in_place(self):
         self._open()
 
         File.objects.filter(pk=self.gamma.pk).update(deleted_at=timezone.now())
@@ -246,5 +237,6 @@ class ListingItemRefreshTests(PlaywrightTestCase):
         expect(self._item(self.gamma)).to_have_count(0)
         expect(self._item(self.alpha).locator(SPINNER)).to_have_count(0)
         expect(self.page.locator("#folder-browser")).to_contain_text("2 items")
+        self.assertTrue(self._kept(self.beta))
+        self.assertEqual(len(self.listing_requests), 1)
         self.assertIn("nodes=", self.listing_requests[0])
-        self.assertNotIn("nodes=", self.listing_requests[-1])

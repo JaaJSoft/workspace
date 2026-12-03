@@ -1,0 +1,25 @@
+{% comment %}
+  A page of a listing, read as its sentinel scrolls into view: alpine-ajax
+  appends the rows to the listing's #listing-items (x-merge="append") and
+  replaces its #listing-more with this one. The table wraps the rows only
+  so they parse as rows.
+
+  Context: nodes, listing_more_url and listing_cursor (views._rows),
+  view_mode, is_trash_view.
+{% endcomment %}
+{% if view_mode == "mosaic" %}
+  <div id="listing-items">
+    {% for node in nodes %}
+      {% include "files/ui/partials/node_card.html" %}
+    {% endfor %}
+  </div>
+{% else %}
+  <table>
+    <tbody id="listing-items">
+      {% for node in nodes %}
+        {% include "files/ui/partials/node_row.html" %}
+      {% endfor %}
+    </tbody>
+  </table>
+{% endif %}
+{% include "files/ui/partials/listing_more.html" %}

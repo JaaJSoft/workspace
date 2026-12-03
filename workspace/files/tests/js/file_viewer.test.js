@@ -359,15 +359,20 @@ test('an answer about a file the gallery left behind is dropped', async () => {
 
 // The modal presentation (fileViewerModal): its items are not Files rows, so
 // the gallery, the endpoints, the registry and the history are its options.
-function makeModal(options = {}, { items = {}, location = 'http://x/chat/c' } = {}) {
+// *more* maps a gallery id to the pages its listing still holds, each a list
+// of items: while one is left the gallery carries a [data-gallery-more]
+// element whose load() appends it, a new element each time, as a swap does.
+function makeModal(options = {}, { items = {}, more = {}, location = 'http://x/chat/c' } = {}) {
   const panel = { replaceChildren() {}, querySelector: () => null };
   const actionCalls = [];
   const history = [];
   const listeners = {};
+  const loadsMore = [];
   // id -> [{uuid, name, type}], each a gallery container holding its items.
   const containers = {};
   for (const [id, list] of Object.entries(items)) {
-    const rows = list.map((item) => ({
+    const rows = [];
+    const add = (item) => rows.push({
       offsetParent: {},
       dataset: {},
       getAttribute(attr) {
@@ -377,10 +382,26 @@ function makeModal(options = {}, { items = {}, location = 'http://x/chat/c' } = 
           'data-attachment-type': item.type,
         }[attr] ?? null;
       },
-    }));
+    });
+    list.forEach(add);
+    const pages = [...(more[id] || [])];
+    let sentinel = null;
+    const renew = () => {
+      sentinel = pages.length
+        ? {
+          async load() {
+            loadsMore.push(id);
+            pages.shift().forEach(add);
+            renew();
+          },
+        }
+        : null;
+    };
+    renew();
     containers[id] = {
       querySelectorAll: () => rows,
       querySelector(selector) {
+        if (selector === '[data-gallery-more]') return sentinel;
         const uuid = /="([^"]+)"/.exec(selector)[1];
         return rows.find((r) => r.getAttribute('data-attachment-uuid') === uuid) || null;
       },
@@ -421,6 +442,7 @@ function makeModal(options = {}, { items = {}, location = 'http://x/chat/c' } = 
         returnTo: (url) => { history.push(['returnTo', String(url)]); win.href = String(url); },
       },
       isValidUuid: () => true,
+      Alpine: { $data: (el) => el },
       URL,
       URLSearchParams,
     },
@@ -443,7 +465,7 @@ function makeModal(options = {}, { items = {}, location = 'http://x/chat/c' } = 
   modal.init();
   const opener = (detail) => listeners[options.event]({ detail });
   const restore = (href) => { win.href = href; return listeners['nav:restore'](); };
-  return { modal, dialog, loads, actionCalls, history, opener, restore, listeners };
+  return { modal, dialog, loads, loadsMore, actionCalls, history, opener, restore, listeners };
 }
 
 test('the modal opens on its own event and fills the endpoints with the uuid', () => {
@@ -517,6 +539,56 @@ test('the gallery is the element the opener names, else the default one', () => 
   opener({ uuid: 'a', name: 'a.png' });
   modal.navigateNext();
   assert.equal(modal.fileName, 'b.png');
+});
+
+test('past the last file loaded, stepping reads the listing further first', async () => {
+  const { modal, loadsMore, opener } = makeModal(
+    { event: 'open', gallery: 'listing' },
+    {
+      items: { listing: [{ uuid: 'a', name: 'a.png' }] },
+      more: { listing: [[], [{ uuid: 'b', name: 'b.png' }]] },
+    },
+  );
+
+  opener({ uuid: 'a', name: 'a.png' });
+  assert.equal(modal._hasNext(), true);
+  await modal.navigateNext();
+
+  assert.equal(modal.fileUuid, 'b');
+  assert.deepEqual(Array.from(loadsMore), ['listing', 'listing']);
+  assert.equal(modal._hasNext(), false);
+});
+
+test('the last file of a listing read whole steps nowhere and reads nothing', async () => {
+  const { modal, loadsMore, opener } = makeModal(
+    { event: 'open', gallery: 'listing' },
+    { items: { listing: [{ uuid: 'a', name: 'a.png' }, { uuid: 'b', name: 'b.png' }] } },
+  );
+
+  opener({ uuid: 'b', name: 'b.png' });
+  await modal.navigateNext();
+
+  assert.equal(modal.fileUuid, 'b');
+  assert.deepEqual(Array.from(loadsMore), []);
+});
+
+test('a page that fails to load leaves the viewer on its file', async () => {
+  const { modal, opener } = makeModal(
+    { event: 'open', gallery: 'listing' },
+    {
+      items: { listing: [{ uuid: 'a', name: 'a.png' }] },
+      more: { listing: [[{ uuid: 'b', name: 'b.png' }]] },
+    },
+  );
+  const sentinel = modal._galleryMore();
+  let calls = 0;
+  sentinel.load = async () => { calls += 1; };
+
+  opener({ uuid: 'a', name: 'a.png' });
+  await modal.navigateNext();
+
+  assert.equal(modal.fileUuid, 'a');
+  assert.equal(calls, 1);
 });
 
 test('a modal without a gallery steps nowhere', () => {

@@ -57,6 +57,60 @@ const TYPE_FILTERS = {
   favorites: { label: gettext('Favorites'), icon: 'star' },
 };
 
+// The query string a listing's toolbar writes, and what a request adds to
+// read a part of the listing (views.LISTING_REQUEST_PARAMS): neither is
+// carried from one request to the next.
+const LISTING_QUERY = ['q', 'node_type', 'favorite', 'with_tag', 'ordering'];
+const LISTING_REQUEST_PARAMS = ['after', 'all', 'until', 'nodes', 'open'];
+
+// The sentinel at the end of the rows a listing has loaded
+// (listing_more.html), which appends the next page as it scrolls into view.
+// Each page ends with its own, which replaces this one: the observer lives
+// and dies with the element it watches.
+window.fileListingSentinel = function fileListingSentinel() {
+  return {
+    loading: false,
+    _observer: null,
+    _request: null,
+
+    init() {
+      // Captured: a method run from the button sees the button as its $el.
+      this._sentinel = this.$el;
+      if (!('IntersectionObserver' in window)) return;
+      this._observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) this.load();
+        },
+        { root: this.$el.closest('[data-listing-scroll]'), rootMargin: '0px 0px 800px 0px' },
+      );
+      this._observer.observe(this.$el);
+    },
+
+    destroy() {
+      if (this._observer) this._observer.disconnect();
+    },
+
+    // `all` reads every row left instead of a page. A call while a page is
+    // on its way waits for it: the listing then ends with another sentinel,
+    // which the caller asks in turn.
+    load(all = false) {
+      if (this._request) return this._request;
+      this.loading = true;
+      const url = this._sentinel.dataset.url + (all ? '&all=1' : '');
+      this._request = this.$ajax(url, { targets: ['listing-items', 'listing-more'], focus: false })
+        .catch(() => {
+          // The button stays for a retry; the observer will not fire again
+          // while the sentinel sits still in view.
+        })
+        .finally(() => {
+          this.loading = false;
+          this._request = null;
+        });
+      return this._request;
+    },
+  };
+};
+
 window.fileTableControls = function fileTableControls() {
   // Kept out of the reactive state; a folder swap destroys the instance and destroy() drops them.
   const windowListeners = [];
@@ -69,14 +123,19 @@ window.fileTableControls = function fileTableControls() {
   return {
     ...window.fileSortMenu(),
     storageKey: 'fileTableControls:v4',
+    // The toolbar's controls, read from the listing's address on init and
+    // written back to it: the server filters and sorts (_queryChanged).
     searchQuery: '',
     typeFilter: 'all',
     tagFilter: [],
-    // A listing opens on the Default sort preference; a sort picked from the
-    // listing lasts the visit, across folders, and is not saved.
-    sortField: window._filePrefsCache.defaultSort || 'default',
-    sortDir: window._filePrefsCache.defaultSortDir || 'asc',
-    _defaultSort: (window._filePrefsCache.defaultSort || 'default') + ':' + (window._filePrefsCache.defaultSortDir || 'asc'),
+    // What the whole listing holds, beyond the rows loaded: the footer says
+    // it again with every answer (_readSummary).
+    listingTotal: 0,
+    listingHasTags: false,
+    // Whether rows come after the loaded ones, and how many are loaded: the
+    // select-all checkbox reads both.
+    hasMore: false,
+    loadedCount: 0,
     columns: [
       { id: 'select', label: pgettext('table column', 'Select'), required: false },
       { id: 'icon', label: gettext('Type'), required: true },
@@ -114,8 +173,6 @@ window.fileTableControls = function fileTableControls() {
     },
     table: null,
     tbody: null,
-    originalRows: [],
-    showHiddenFiles: window._filePrefsCache.showHiddenFiles || false,
     ready: false,
     _initializing: true,
     _saveTimer: null,
@@ -149,33 +206,32 @@ window.fileTableControls = function fileTableControls() {
     init() {
       // A listing is rendered in one view mode: rows in a <table> for the
       // list, cards in a grid for the mosaic. Both carry the same data-*
-      // attributes, so filters, counts and selection read either; only
-      // sorting and column layout are table work.
+      // attributes, so counts and selection read either; only column layout
+      // is table work.
       // Captured here: a method run from an item's own expression sees that
       // item as its `$el`, not this root.
       this._root = this.$el;
-      this.table = this._root.querySelector('table');
-      this.tbody = this.table ? this.table.querySelector('tbody') : null;
-      this.originalRows = this.tbody
-        ? Array.from(this.tbody.querySelectorAll('tr'))
-        : this.cards();
-      this.initStorageKey();
-      this.loadState();
-      this.pruneMissingColumns();
-      const kept = this._takeKeptState();
-      if (kept) this._applyKeptFilters(kept);
+      this._scroller = this._root.querySelector('[data-listing-scroll]');
+      this._readQuery();
+      this._readSummary(this._root.querySelector('#listing-footer'));
+      this._itemsByUuid = new Map();
+      this._paintedSelection = new Set();
+      this._placing = new Set();
+      this._bindBody();
       this.ready = true;
-      this.applyAll();
+      this._reindex();
+      this.applyColumns();
+      const kept = this._takeKeptState();
+      if (kept) {
+        this._applyKeptState(kept);
+        // Before the watcher below exists: painted here, once.
+        this._paintSelection();
+      }
       this._initializing = false;
 
-      this.$watch('searchQuery', () => this.applyRows());
-      this.$watch('typeFilter', () => this.applyRows());
-      this.$watch('tagFilter', () => this.applyRows());
-      this.$watch('sortField', () => this.applyRows());
-      this.$watch('sortDir', () => this.applyRows());
-      this.$watch('showHiddenFiles', () => this.applyRows());
-
-      listenOnWindow('preferences-changed', (e) => this._followPreferences(e.detail));
+      for (const key of ['searchQuery', 'typeFilter', 'tagFilter', 'sortField', 'sortDir']) {
+        this.$watch(key, () => this._queryChanged());
+      }
 
       // Clear selection after bulk actions
       listenOnWindow('clear-file-selection', () => {
@@ -188,19 +244,16 @@ window.fileTableControls = function fileTableControls() {
       });
       this.hasClipboardItems = window.fileClipboard.hasItems();
 
-      this._itemsByUuid = new Map(this.originalRows.map((el) => [el.dataset.uuid, el]));
-      this._paintedSelection = new Set();
       this.$watch('selectedUuids', () => {
         this._paintSelection();
         this._computeBulkActions();
+        this._keepState();
       });
-      if (kept) this._applyKeptSelection(kept);
-      for (const key of ['selectedUuids', 'searchQuery', 'typeFilter', 'tagFilter', 'sortField', 'sortDir']) {
-        this.$watch(key, () => this._keepState());
-      }
       this._keepState();
+      if (this._scroller) {
+        this._scroller.addEventListener('scroll', () => this._keepScroll(), { passive: true });
+      }
 
-      // Fetch actions for all visible rows
       this.fetchActions();
 
       // Keyboard shortcuts (single listener - remove previous on re-init)
@@ -243,7 +296,7 @@ window.fileTableControls = function fileTableControls() {
       const uuid = item.dataset.uuid;
       return {
         uuid,
-        name: item.dataset.displayName || item.dataset.name || '',
+        name: item.dataset.displayName || '',
         nodeType: item.dataset.nodeType || 'file',
         fileType: item.dataset.fileType || '',
         actions: this.actionsMap[uuid] || [],
@@ -450,86 +503,308 @@ window.fileTableControls = function fileTableControls() {
       if (checkbox) checkbox.checked = selected;
     },
 
-    // --- In-place refresh of a few items -----------------------------------
-    // A push names the items that changed (browser.js groups them). Each is
-    // rendered again by the server and swapped in place through its id, so
-    // the rest of the listing is neither rendered nor bound again. The swap
-    // leaves the item where it is: only for a change that moves no item and
-    // matches no filter differently.
+    // --- The listing, read from the server ----------------------------------
+    // The server filters, sorts and pages the listing. The page holds the
+    // rows it has loaded in #listing-items: a first page, then one more each
+    // time the sentinel at their end (#listing-more) scrolls into view. The
+    // toolbar writes its controls into the address and has the body rendered
+    // again; a change to the listing renders again the rows it touches.
 
-    // The whole listing is re-rendered instead when a swap cannot cover the
-    // batch: more items than one request may name, or a row a filter took
-    // out of the document, where alpine-ajax has nothing to target.
-    async refreshItems(uuids) {
-      const items = uuids.map((uuid) => this._itemsByUuid.get(uuid)).filter(Boolean);
-      if (items.length === 0) return;
-      const limit = parseInt(this._root.dataset.nodesRefreshLimit, 10);
-      if (items.length > limit || items.some((item) => !item.isConnected)) {
-        this.reloadListing();
-        return;
-      }
-      const listed = items.map((item) => item.dataset.uuid);
+    // The toolbar's controls as the address set them (views._listing_state).
+    _readQuery() {
+      const el = document.getElementById('listing-state-data');
+      let state = {};
+      try { state = el ? JSON.parse(el.textContent) : {}; } catch (e) { state = {}; }
+      this.searchQuery = state.q || '';
+      this.typeFilter = state.type || 'all';
+      this.tagFilter = Array.isArray(state.tags) ? state.tags : [];
+      this.sortField = state.sort || 'default';
+      this.sortDir = state.dir === 'desc' ? 'desc' : 'asc';
+    },
+
+    _ordering() {
+      if (this.sortField === 'default') return 'default';
+      return (this.sortDir === 'desc' ? '-' : '') + this.sortField;
+    },
+
+    // The ordering the server applies when the address names none.
+    _defaultOrdering() {
+      const prefs = window._filePrefsCache || {};
+      const field = prefs.defaultSort || 'default';
+      if (field === 'default') return 'default';
+      return (prefs.defaultSortDir === 'desc' ? '-' : '') + field;
+    },
+
+    // The address of the listing as the toolbar has it: the view's own
+    // parameters (a tag, Favorites...) and the file the viewer shows kept,
+    // the toolbar's written again.
+    _addressUrl() {
       const url = new URL(window.location.href);
-      url.searchParams.set('nodes', listed.join(','));
+      for (const key of LISTING_QUERY) url.searchParams.delete(key);
+      const query = (this.searchQuery || '').trim();
+      if (query) url.searchParams.set('q', query);
+      if (this.typeFilter === 'files') url.searchParams.set('node_type', 'file');
+      if (this.typeFilter === 'folders') url.searchParams.set('node_type', 'folder');
+      if (this.typeFilter === 'favorites') url.searchParams.set('favorite', 'true');
+      for (const tag of this.tagFilter) url.searchParams.append('with_tag', tag);
+      const ordering = this._ordering();
+      if (ordering !== this._defaultOrdering()) url.searchParams.set('ordering', ordering);
+      return url;
+    },
+
+    // The URL a request for (a part of) the listing goes to.
+    _listingUrl(params = {}) {
+      const url = new URL(window.location.href);
+      for (const key of LISTING_REQUEST_PARAMS) url.searchParams.delete(key);
+      for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+      return url.pathname + url.search;
+    },
+
+    // Several controls change in one go (Clear filters): one request.
+    _queryChanged() {
+      if (this._initializing || this._queryQueued) return;
+      this._queryQueued = true;
+      queueMicrotask(() => {
+        this._queryQueued = false;
+        const url = this._addressUrl();
+        if (url.href === window.location.href) return;
+        window.navHistory.replace(url.pathname + url.search, window.navHistory.state());
+        this._renderBody({}, { toTop: true });
+      });
+    },
+
+    // Render the listing's body and footer again from the server.
+    async _renderBody(params = {}, { toTop = false } = {}) {
       try {
-        await this.$ajax(url.pathname + url.search, { targets: items.map((item) => item.id) });
+        await this.$ajax(this._listingUrl(params), { targets: ['listing-body', 'listing-footer'], focus: false });
       } catch {
-        // Offline: the listing is re-rendered when the stream reconnects.
+        // Offline: the listing is rendered again when the stream reconnects.
         return;
       }
-      // What settled may have changed what the item allows (a quarantine).
-      this.fetchActions(listed);
+      if (toTop && this._scroller) this._scroller.scrollTop = 0;
     },
 
+    // The whole listing changed, or more of it than a few items: its rows
+    // are rendered again, as many as the page had loaded, so what was
+    // scrolled stays in place.
     reloadListing() {
-      window.folderNav.refreshListing(this.$ajax);
+      const cursor = this._moreCursor();
+      this._renderBody(cursor ? { until: cursor } : {});
     },
 
-    // alpine-ajax swapped a refreshed item for a new element (ajax:merged on
-    // the listing container). The listing keeps its items by reference and
-    // paints their state on them, so the new element takes over both.
-    adoptItem(item) {
-      const uuid = item.dataset?.uuid;
-      const previous = this._itemsByUuid.get(uuid);
-      if (!previous || previous === item) return;
-      this.originalRows[this.originalRows.indexOf(previous)] = item;
-      this._itemsByUuid.set(uuid, item);
+    // `refresh-listing`: the listing changed. With the uuids of the nodes it
+    // changed (created, renamed, starred, moved out...), only those are
+    // placed again; without, its rows are rendered again.
+    onListingChanged(detail) {
+      if (detail && Array.isArray(detail.uuids)) {
+        this.refreshItems(detail.uuids);
+      } else {
+        this.reloadListing();
+      }
+    },
+
+    // The cursor ending the loaded rows while more come after them.
+    _moreCursor() {
+      return this._root.querySelector('#listing-more[data-cursor]')?.dataset.cursor || '';
+    },
+
+    // Every row of the listing, read before selecting them all.
+    async loadAll() {
+      let more = this._root.querySelector('#listing-more[data-url]');
+      while (more) {
+        await window.Alpine.$data(more).load(true);
+        const next = this._root.querySelector('#listing-more[data-url]');
+        // A request that failed leaves the same sentinel: stop there.
+        if (next === more) return;
+        more = next;
+      }
+    },
+
+    // alpine-ajax merged part of the listing (ajax:merged on the root).
+    onListingMerged(target) {
+      switch (target?.id) {
+        case 'listing-body': {
+          this._bindBody();
+          this._rowsChanged();
+          const header = this.table?.querySelector('thead tr');
+          if (header) this.applyRowColumns(header);
+          break;
+        }
+        case 'listing-items':
+          this._rowsChanged();
+          break;
+        case 'listing-more':
+          this._readMore();
+          break;
+        case 'listing-footer':
+          this._readSummary(target);
+          break;
+        case 'listing-incoming':
+          // Once Alpine has bound what came in: a card moved before that
+          // would count as moved, never as added, and stay unbound.
+          setTimeout(() => this._placeIncoming(target));
+          break;
+      }
+    },
+
+    _bindBody() {
+      const body = this._root.querySelector('#listing-body');
+      this._items = body?.querySelector('#listing-items') || null;
+      this.table = body?.querySelector('table') || null;
+      this.tbody = this.table ? this._items : null;
+      if (this.table && !this._columnsReady) {
+        this._columnsReady = true;
+        this.initStorageKey();
+        this.loadState();
+        this.pruneMissingColumns();
+      }
+      this._readMore();
+    },
+
+    _readMore() {
+      this.hasMore = !!this._root.querySelector('#listing-more[data-url]');
+    },
+
+    // What the footer says of the whole listing (listing_footer.html).
+    _readSummary(footer) {
+      if (!footer) return;
+      this.listingTotal = parseInt(footer.dataset.total || '0', 10) || 0;
+      const hasTags = footer.dataset.hasTags === '1';
+      if (hasTags !== this.listingHasTags) {
+        this.listingHasTags = hasTags;
+        if (this.ready) this.applyColumnVisibility();
+      }
+    },
+
+    // The listing's rows changed: index them again and give the new ones
+    // the state the listing paints on its items.
+    _rowsChanged() {
+      const previous = this._itemsByUuid;
+      const fresh = this._reindex();
+      for (const item of fresh) this._adoptItem(item, previous.get(item.dataset.uuid));
+      if (fresh.length) this.fetchActions(fresh.map((item) => item.dataset.uuid));
+    },
+
+    // The rows the listing holds, by uuid. Returns the elements it did not
+    // hold before. An item twice - a page and an in-place refresh crossing -
+    // keeps its first element. The selection keeps only what is still held.
+    _reindex() {
+      const items = this._items ? Array.from(this._items.children) : [];
+      const previous = this._itemsByUuid;
+      const indexed = new Map();
+      const fresh = [];
+      for (const item of items) {
+        const uuid = item.dataset.uuid;
+        if (!uuid) continue;
+        if (indexed.has(uuid)) {
+          item.remove();
+          continue;
+        }
+        indexed.set(uuid, item);
+        if (previous.get(uuid) !== item) fresh.push(item);
+      }
+      this._itemsByUuid = indexed;
+      this.loadedCount = indexed.size;
+      const held = Array.from(this.selectedUuids).filter((uuid) => indexed.has(uuid));
+      if (held.length !== this.selectedUuids.size) {
+        this.selectedUuids = new Set(held);
+        if (!indexed.has(this.lastSelectedUuid)) this.lastSelectedUuid = null;
+      }
+      return fresh;
+    },
+
+    // An item the server rendered takes over the state the listing paints:
+    // the selection, the busy mark of an action running on it, whether it
+    // drags, and its cells in the table's order.
+    _adoptItem(item, previous) {
+      const uuid = item.dataset.uuid;
       // alpine-ajax stamps the request an element came from, and requests
       // made from inside it start there: this one is not a page.
       delete item.dataset.source;
-      this._paintItemSelection(uuid, this.selectedUuids.has(uuid));
-      item.toggleAttribute('data-busy', previous.hasAttribute('data-busy'));
-      this._paintDraggable({ [uuid]: this.actionsMap[uuid] || [] });
-      if (this.tbody) {
-        if (this._listingTagsChanged()) this.applyColumnVisibility();
-        this.applyRowColumns(item);
-      } else {
-        item.style.display = previous.style.display;
+      if (this.selectedUuids.has(uuid)) this._paintItemSelection(uuid, true);
+      if (previous) item.toggleAttribute('data-busy', previous.hasAttribute('data-busy'));
+      if (this.actionsMap[uuid]) this._paintDraggable({ [uuid]: this.actionsMap[uuid] });
+      if (this.tbody) this.applyRowColumns(item);
+    },
+
+    // --- A few items, rendered again in place ------------------------------
+    // A push or an action names the items that changed. Each is rendered
+    // again with the item listed before it (listing_nodes.html) and put
+    // right after that one, or left out when the listing no longer holds it
+    // among the loaded rows; the rest of the listing is neither rendered
+    // nor bound again. The batch that cannot be placed this way - more
+    // items than one request may name, rows the server and the page see
+    // differently - renders the listing again instead.
+
+    // Items a push says changed: only those the page holds, since a push
+    // names files of every listing.
+    refreshHeldItems(uuids) {
+      this.refreshItems(uuids.filter((uuid) => this._itemsByUuid.has(uuid)));
+    },
+
+    async refreshItems(uuids) {
+      if (!uuids || uuids.length === 0) return;
+      // Asked again with every batch until one lands: a request on its way
+      // is superseded by the next one, which alpine-ajax keeps alone.
+      for (const uuid of uuids) this._placing.add(uuid);
+      const asked = Array.from(this._placing);
+      const limit = parseInt(this._root.dataset.nodesRefreshLimit, 10);
+      if (asked.length > limit) {
+        this._placing.clear();
+        this.reloadListing();
+        return;
+      }
+      const params = { nodes: asked.join(',') };
+      const cursor = this._moreCursor();
+      if (cursor) params.until = cursor;
+      try {
+        await this.$ajax(this._listingUrl(params), { targets: ['listing-incoming', 'listing-footer'], focus: false });
+      } catch {
+        // Offline, or a cursor the server no longer reads (the sort changed
+        // under it): the listing is rendered again.
+        this._placing.clear();
+        this.reloadListing();
       }
     },
 
-    // The answer left out an item it was asked for: the listing no longer
-    // holds it (trashed, moved, out of reach). alpine-ajax would take the
-    // element out; the listing is re-rendered instead, counts included.
-    // One answer can miss several items, each announced in the same tick.
-    onItemMissing(event) {
-      const target = event.detail?.target;
-      if (!target || this._itemsByUuid.get(target.dataset?.uuid) !== target) return;
-      event.preventDefault();
-      if (this._reloadQueued) return;
-      this._reloadQueued = true;
-      queueMicrotask(() => {
-        this._reloadQueued = false;
-        this.reloadListing();
-      });
+    // Put the items an answer brought where it says (onListingMerged).
+    _placeIncoming(incoming) {
+      const asked = Array.from(this._placing);
+      this._placing.clear();
+      const arrived = Array.from(incoming.querySelectorAll('[data-uuid]'));
+      const items = this._items;
+      if (!items) {
+        if (arrived.length) this.reloadListing();
+        return;
+      }
+      // Each item asked for leaves its place: it comes back in its new one,
+      // or the listing no longer holds it.
+      for (const uuid of asked) this._itemsByUuid.get(uuid)?.remove();
+      const placed = new Map();
+      for (const item of arrived) {
+        const after = item.dataset.after;
+        item.removeAttribute('data-after');
+        if (!after) {
+          items.prepend(item);
+        } else {
+          const anchor = placed.get(after) || this._itemsByUuid.get(after);
+          if (!anchor || anchor.parentElement !== items) {
+            this.reloadListing();
+            return;
+          }
+          anchor.after(item);
+        }
+        placed.set(item.dataset.uuid, item);
+      }
+      this._rowsChanged();
+      // The empty state, or the next page, is the body's to render.
+      if (this._itemsByUuid.size === 0) this.reloadListing();
     },
 
     toggleRowSelection(uuid, shiftKey = false) {
       // Shift-click: select range from last selected to current
       if (shiftKey && this.lastSelectedUuid && this.lastSelectedUuid !== uuid) {
-        // Get all visible items in current view (filtered rows in list view, or all items in mosaic view)
-        // The range runs over what is on screen, in its current order: a
-        // filtered-out item is never swept into a selection.
+        // The range runs over the loaded items, in listing order.
         const allUuids = this.visibleItemUuids();
 
         const startIdx = allUuids.indexOf(this.lastSelectedUuid);
@@ -561,43 +836,34 @@ window.fileTableControls = function fileTableControls() {
       this.selectedUuids = new Set(this.selectedUuids);
     },
 
-    cards() {
-      return Array.from(this._root.querySelectorAll('div.grid > div[data-uuid]'));
-    },
-
-    // UUIDs of the items on screen: the rows the table currently holds, or
-    // the cards no filter has hidden.
+    // UUIDs of the loaded items, in listing order.
     visibleItemUuids() {
-      const items = this.tbody
-        ? Array.from(this.tbody.querySelectorAll('tr[data-uuid]'))
-        : this.cards().filter((card) => card.style.display !== 'none');
-      return items.map((el) => el.dataset.uuid).filter(Boolean);
+      return this._items
+        ? Array.from(this._items.children).map((el) => el.dataset.uuid).filter(Boolean)
+        : [];
     },
 
-    toggleSelectAll() {
-      const visibleUuids = this.visibleItemUuids();
-
-      const allSelected = visibleUuids.every(uuid => this.selectedUuids.has(uuid));
-
-      if (allSelected) {
-        // Deselect all visible
-        visibleUuids.forEach(uuid => this.selectedUuids.delete(uuid));
-      } else {
-        // Select all visible
-        visibleUuids.forEach(uuid => this.selectedUuids.add(uuid));
+    // Selecting everything reads every row first; the listing then holds
+    // them all. Selecting the listing by its query instead is a follow-up.
+    async toggleSelectAll() {
+      if (this.selectAllState() === 'all') {
+        this.selectedUuids = new Set();
+        return;
       }
-      // Trigger reactivity
-      this.selectedUuids = new Set(this.selectedUuids);
+      if (this.hasMore) await this.loadAll();
+      this.selectedUuids = new Set(this.visibleItemUuids());
     },
 
-    // Plain method, not an ES getter (see orderedColumns above).
+    // Plain method, not an ES getter (see orderedColumns above). All only
+    // once nothing is left to load.
     selectAllState() {
+      void this.loadedCount;
       const visibleUuids = this.visibleItemUuids();
       if (visibleUuids.length === 0) return 'none';
 
       const selectedCount = visibleUuids.filter(uuid => this.selectedUuids.has(uuid)).length;
       if (selectedCount === 0) return 'none';
-      if (selectedCount === visibleUuids.length) return 'all';
+      if (selectedCount === visibleUuids.length && !this.hasMore) return 'all';
       return 'partial';
     },
 
@@ -606,12 +872,14 @@ window.fileTableControls = function fileTableControls() {
     },
 
     // --- What a re-render of the same view keeps ---------------------------
-    // A refresh of the listing (stream reconnect, upload landing, a push the
-    // listing could not swap in place) builds this component again from the
-    // server's HTML. The selection and the filters belong to the view, not
-    // to the component: each instance keeps them under its view's URL, and
-    // the next instance takes them back when it renders that same view.
-    // Rendering another view overwrites them, so navigating starts afresh.
+    // Rendering the browser again (a view mode switch, a preference, a push
+    // the listing could not place) builds this component again from the
+    // server's HTML, with as many rows as the page had loaded. The
+    // selection and the scroll belong to the view, not to the component:
+    // each instance keeps them under its view's URL, and the next instance
+    // takes them back when it renders that same view. Rendering another
+    // view overwrites them, so navigating starts afresh. The filters and
+    // the sort are in the address.
 
     _listingView() {
       return this._root?.closest('#folder-browser')?.dataset.viewUrl || null;
@@ -622,15 +890,16 @@ window.fileTableControls = function fileTableControls() {
       if (!view) return;
       window._fileListingKept = {
         view,
+        viewMode: this._root.dataset.viewMode,
         selectedUuids: Array.from(this.selectedUuids),
         lastSelectedUuid: this.lastSelectedUuid,
-        searchQuery: this.searchQuery,
-        typeFilter: this.typeFilter,
-        tagFilter: Array.from(this.tagFilter),
-        sortField: this.sortField,
-        sortDir: this.sortDir,
-        defaultSort: this._defaultSort,
+        scrollTop: this._scroller ? this._scroller.scrollTop : 0,
       };
+    },
+
+    _keepScroll() {
+      const kept = window._fileListingKept;
+      if (kept && kept.view === this._listingView()) kept.scrollTop = this._scroller.scrollTop;
     },
 
     _takeKeptState() {
@@ -639,36 +908,16 @@ window.fileTableControls = function fileTableControls() {
       return kept && view && kept.view === view ? kept : null;
     },
 
-    _applyKeptFilters(kept) {
-      this.searchQuery = kept.searchQuery;
-      this.typeFilter = kept.typeFilter;
-      this.tagFilter = Array.from(kept.tagFilter);
-      this.sortField = kept.sortField;
-      this.sortDir = kept.sortDir;
-      this._defaultSort = kept.defaultSort;
-    },
-
-    // A new Default sort applies to the listing on screen; any other change
-    // of preferences leaves the sort the user picked alone.
-    _followPreferences(prefs) {
-      if (!prefs) return;
-      const show = prefs.showHiddenFiles;
-      if (typeof show === 'boolean' && show !== this.showHiddenFiles) {
-        this.showHiddenFiles = show;
-      }
-      const defaultSort = (prefs.defaultSort || 'default') + ':' + (prefs.defaultSortDir || 'asc');
-      if (defaultSort === this._defaultSort) return;
-      this._defaultSort = defaultSort;
-      this.sortField = prefs.defaultSort || 'default';
-      this.sortDir = prefs.defaultSortDir || 'asc';
-    },
-
     // Only the items the new listing still holds: a trashed or moved file
-    // drops out of the selection.
-    _applyKeptSelection(kept) {
+    // drops out of the selection. The scroll only in the same view mode,
+    // where an offset still points at the same rows.
+    _applyKeptState(kept) {
       const listed = (uuid) => this._itemsByUuid.has(uuid);
       this.selectedUuids = new Set(kept.selectedUuids.filter(listed));
       this.lastSelectedUuid = listed(kept.lastSelectedUuid) ? kept.lastSelectedUuid : null;
+      if (this._scroller && kept.viewMode === this._root.dataset.viewMode && kept.scrollTop) {
+        this._scroller.scrollTop = kept.scrollTop;
+      }
     },
 
     getSelectedUuids() {
@@ -684,7 +933,7 @@ window.fileTableControls = function fileTableControls() {
     itemsFromUuids(uuids) {
       const items = [];
       for (const uuid of uuids) {
-        const el = this.originalRows.find((row) => row.dataset.uuid === uuid);
+        const el = this._itemsByUuid.get(uuid);
         if (!el) continue;
         items.push({
           uuid,
@@ -745,34 +994,10 @@ window.fileTableControls = function fileTableControls() {
     },
 
     // --- Footer (status bar) helpers ---
-    totalCount() {
-      return this.originalRows.length;
-    },
-
-    visibleCount() {
-      const query = (this.searchQuery || '').trim().toLowerCase();
-      return this.originalRows.filter((row) => this.matchesFilter(row, query)).length;
-    },
-
-    footerCountText() {
-      const total = this.totalCount();
-      const visible = this.visibleCount();
-      if (visible === total) {
-        return interpolate(ngettext('%(count)s item', '%(count)s items', total), { count: total }, true);
-      }
-      return interpolate(
-        ngettext('%(visible)s of %(count)s item', '%(visible)s of %(count)s items', total),
-        { visible, count: total },
-        true,
-      );
-    },
-
     selectedSize() {
       let total = 0;
-      for (const row of this.originalRows) {
-        if (this.selectedUuids.has(row.dataset.uuid)) {
-          total += parseInt(row.dataset.size || '0', 10) || 0;
-        }
+      for (const uuid of this.selectedUuids) {
+        total += parseInt(this._itemsByUuid.get(uuid)?.dataset.size || '0', 10) || 0;
       }
       return total;
     },
@@ -789,8 +1014,8 @@ window.fileTableControls = function fileTableControls() {
     },
 
     // Fetch from the API the actions of the given items, by default every
-    // item of the listing, rows and cards alike.
-    async fetchActions(uuids = this.originalRows.map((r) => r.dataset.uuid).filter(Boolean)) {
+    // item the listing has loaded, rows and cards alike.
+    async fetchActions(uuids = Array.from(this._itemsByUuid.keys())) {
       if (uuids.length === 0) return;
 
       this.actionsLoading = true;
@@ -940,7 +1165,7 @@ window.fileTableControls = function fileTableControls() {
 
     _getRowDataByUuid(uuid) {
       if (!uuid) return null;
-      const row = this._root.querySelector(`[data-uuid="${uuid}"]`);
+      const row = this._itemsByUuid.get(uuid);
       return row ? this._itemData(row) : null;
     },
 
@@ -1234,34 +1459,15 @@ window.fileTableControls = function fileTableControls() {
       });
     },
 
-    applyAll() {
-      if (!this.ready) return;
-      this.applyColumns();
-      this.applyRows();
-    },
-
     applyColumns() {
       if (!this.ready) return;
       this.applyColumnVisibility();
       this.applyColumnOrder();
     },
 
-    // Across originalRows, filtered-out ones included: a filter must not make the column come and go.
-    _hasTaggedRow() {
-      return !!this.tbody && this.originalRows.some((row) => (row.dataset.tags || '').trim());
-    },
-
-    _listingTagsChanged() {
-      return this._hasTaggedRow() !== this._listingHasTags;
-    },
-
     applyColumnVisibility() {
       if (!this.table) return;
-      this._listingHasTags = this._hasTaggedRow();
-      // A filter detaches the rows it hides; they come back with the cells they had.
-      const rows = new Set([...this.table.querySelectorAll('tr'), ...(this.tbody ? this.originalRows : [])]);
-      rows.forEach((row) => this.applyRowColumnVisibility(row));
-      this.updateEmptyRowColspan();
+      this.table.querySelectorAll('tr').forEach((row) => this.applyRowColumnVisibility(row));
     },
 
     applyRowColumnVisibility(row) {
@@ -1285,8 +1491,7 @@ window.fileTableControls = function fileTableControls() {
         this.reorderRowCells(headerRow);
       }
       if (!this.tbody) return;
-      const rows = Array.from(this.tbody.querySelectorAll('tr')).filter((row) => !row.dataset.emptyRow);
-      rows.forEach((row) => this.reorderRowCells(row));
+      Array.from(this.tbody.children).forEach((row) => this.reorderRowCells(row));
     },
 
     reorderRowCells(row) {
@@ -1305,8 +1510,9 @@ window.fileTableControls = function fileTableControls() {
     isColumnVisible(id) {
       const column = this.columns.find((col) => col.id === id);
       if (column && column.required) return true;
-      // An empty column is width taken from the names; it comes back with the first tag.
-      if (id === 'tags' && this._listingHasTags === false) return false;
+      // An empty column is width taken from the names; it comes back with
+      // the first tag anywhere in the listing, loaded or not.
+      if (id === 'tags' && !this.listingHasTags) return false;
       return this.columnVisibility[id] !== false;
     },
 
@@ -1370,98 +1576,6 @@ window.fileTableControls = function fileTableControls() {
       return TYPE_FILTERS[this.typeFilter]?.icon || '';
     },
 
-    applyRows() {
-      if (!this.ready) return;
-      if (this.tbody) {
-        const query = (this.searchQuery || '').trim().toLowerCase();
-        const filtered = this.originalRows.filter((row) => this.matchesFilter(row, query));
-        const ordered = this.sortItems(filtered);
-
-        if (!this._inPlace(this.tbody, ordered)) {
-          const fragment = document.createDocumentFragment();
-          ordered.forEach((row) => fragment.appendChild(row));
-          this.tbody.replaceChildren();
-          this.tbody.appendChild(fragment);
-        }
-        this.updateEmptyRow(ordered.length);
-      }
-      this.applyCards();
-      this.saveState();
-    },
-
-    // Whether `parent` already holds exactly `items` in that order, the "no
-    // match" row aside: attaching an element again costs its style and layout.
-    _inPlace(parent, items) {
-      let index = 0;
-      for (const child of parent.children) {
-        if (child.dataset.emptyRow) continue;
-        if (child !== items[index]) return false;
-        index += 1;
-      }
-      return index === items.length;
-    },
-
-    // Rows and cards both start in server order (originalRows), which is
-    // what the default sort restores.
-    sortItems(items) {
-      if (this.sortField === 'default') return items;
-      const dir = this.sortDir === 'asc' ? 1 : -1;
-      return items.slice().sort((a, b) => this.compareRows(a, b, dir));
-    },
-
-    // Mosaic cards are filtered from here rather than through an `x-show`
-    // binding: the binding evaluated once at mount and never re-ran, so
-    // every filter silently applied to the list view only.
-    applyCards() {
-      if (this.tbody) return;
-      const cards = this.sortItems(this.originalRows);
-      cards.forEach((card) => {
-        card.style.display = this.shouldShowCard(card) ? '' : 'none';
-      });
-      const grid = cards[0]?.parentElement;
-      if (grid && !this._inPlace(grid, cards)) grid.append(...cards);
-    },
-
-    // Cards and rows obey the same rules and carry the same data-*
-    // attributes, so the row predicate answers for both.
-    shouldShowCard(el) {
-      if (!el || !el.dataset) return true;
-      return this.matchesFilter(el, (this.searchQuery || '').trim().toLowerCase());
-    },
-
-    matchesFilter(row, query) {
-      if (row.dataset.emptyRow) return false;
-      const name = row.dataset.name || '';
-      if (!this.showHiddenFiles && name.startsWith('.')) {
-        return false;
-      }
-      if (query) {
-        if (!name.includes(query)) {
-          return false;
-        }
-      }
-      if (this.typeFilter === 'files' && row.dataset.nodeType !== 'file') {
-        return false;
-      }
-      if (this.typeFilter === 'folders' && row.dataset.nodeType !== 'folder') {
-        return false;
-      }
-      if (this.typeFilter === 'favorites' && row.dataset.favorite !== '1') {
-        return false;
-      }
-      if (!this.matchesTagFilter(row.dataset.tags)) {
-        return false;
-      }
-      return true;
-    },
-
-    // --- Tag filter (OR across selected tags, mirroring ?tag= on the API) ---
-    matchesTagFilter(rawTags) {
-      if (!this.tagFilter.length) return true;
-      const tags = (rawTags || '').trim().split(/\s+/);
-      return this.tagFilter.some((uuid) => tags.includes(uuid));
-    },
-
     hasTagFilter(uuid) {
       return this.tagFilter.indexOf(uuid) !== -1;
     },
@@ -1471,73 +1585,6 @@ window.fileTableControls = function fileTableControls() {
         ? this.tagFilter.filter((id) => id !== uuid)
         : [...this.tagFilter, uuid];
     },
-
-    compareRows(a, b, dir) {
-      const aValue = this.getSortValue(a);
-      const bValue = this.getSortValue(b);
-      if (typeof aValue === 'string' || typeof bValue === 'string') {
-        const diff = String(aValue).localeCompare(String(bValue));
-        if (diff !== 0) return diff * dir;
-      } else {
-        if (aValue < bValue) return -1 * dir;
-        if (aValue > bValue) return 1 * dir;
-      }
-      const aName = a.dataset.name || '';
-      const bName = b.dataset.name || '';
-      return aName.localeCompare(bName) * dir;
-    },
-
-    getSortValue(row) {
-      switch (this.sortField) {
-        case 'name':
-          return row.dataset.name || '';
-        case 'size':
-          return parseInt(row.dataset.size || '0', 10);
-        case 'created':
-          return parseInt(row.dataset.created || '0', 10);
-        case 'modified':
-          return parseInt(row.dataset.updated || '0', 10);
-        case 'favorite':
-          return parseInt(row.dataset.favorite || '0', 10);
-        case 'type':
-          return row.dataset.nodeType === 'folder' ? 0 : 1;
-        default:
-          return 0;
-      }
-    },
-
-    getColumnCount() {
-      return this.headerColumnIds().length || this.columnOrder.length || 1;
-    },
-
-    updateEmptyRowColspan() {
-      if (!this.tbody) return;
-      const emptyRow = this.tbody.querySelector('[data-empty-row]');
-      if (!emptyRow) return;
-      const cell = emptyRow.querySelector('td');
-      if (!cell) return;
-      cell.setAttribute('colspan', String(this.getColumnCount()));
-    },
-
-    updateEmptyRow(visibleCount) {
-      if (!this.tbody) return;
-      let emptyRow = this.tbody.querySelector('[data-empty-row]');
-      if (visibleCount === 0) {
-        if (!emptyRow) {
-          emptyRow = document.createElement('tr');
-          emptyRow.dataset.emptyRow = 'true';
-          const cell = document.createElement('td');
-          cell.className = 'py-6 text-center text-base-content/60';
-          cell.textContent = gettext('No matching items');
-          cell.setAttribute('colspan', String(this.getColumnCount()));
-          emptyRow.appendChild(cell);
-        }
-        emptyRow.querySelector('td').setAttribute('colspan', String(this.getColumnCount()));
-        this.tbody.appendChild(emptyRow);
-      } else if (emptyRow) {
-        emptyRow.remove();
-      }
-    }
   };
 };
 

@@ -13,13 +13,15 @@ function makeContext() {
   });
 }
 
-function makeTable(ctx, view, uuids) {
+function makeTable(ctx, view, uuids, { viewMode = 'list', scrollTop = 0 } = {}) {
   const table = ctx.fileTableWithView();
   table._root = {
+    dataset: { viewMode },
     closest: (selector) => (selector === '#folder-browser' && view !== null
       ? { dataset: { viewUrl: view } }
       : null),
   };
+  table._scroller = { scrollTop };
   table._itemsByUuid = new Map(uuids.map((uuid) => [uuid, { dataset: { uuid } }]));
   return table;
 }
@@ -30,24 +32,15 @@ function select(table, uuids, last) {
   table._keepState();
 }
 
-test('the next instance of the same view takes the selection and the filters back', () => {
+test('the next instance of the same view takes the selection back', () => {
   const ctx = makeContext();
-  const before = makeTable(ctx, '/files', ['a', 'b', 'c']);
-  before.searchQuery = 'rep';
-  before.typeFilter = 'files';
-  before.tagFilter = ['t1'];
-  select(before, ['a', 'c'], 'c');
+  select(makeTable(ctx, '/files', ['a', 'b', 'c']), ['a', 'c'], 'c');
 
   const after = makeTable(ctx, '/files', ['a', 'b', 'c']);
-  const kept = after._takeKeptState();
-  after._applyKeptFilters(kept);
-  after._applyKeptSelection(kept);
+  after._applyKeptState(after._takeKeptState());
 
   assert.deepStrictEqual(Array.from(after.selectedUuids), ['a', 'c']);
   assert.equal(after.lastSelectedUuid, 'c');
-  assert.equal(after.searchQuery, 'rep');
-  assert.equal(after.typeFilter, 'files');
-  assert.deepStrictEqual(Array.from(after.tagFilter), ['t1']);
 });
 
 test('an item the new listing no longer holds drops out of the selection', () => {
@@ -55,10 +48,26 @@ test('an item the new listing no longer holds drops out of the selection', () =>
   select(makeTable(ctx, '/files', ['a', 'b']), ['a', 'b'], 'b');
 
   const after = makeTable(ctx, '/files', ['a']);
-  after._applyKeptSelection(after._takeKeptState());
+  after._applyKeptState(after._takeKeptState());
 
   assert.deepStrictEqual(Array.from(after.selectedUuids), ['a']);
   assert.equal(after.lastSelectedUuid, null);
+});
+
+test('the scroll comes back in the same view mode only', () => {
+  const ctx = makeContext();
+  const before = makeTable(ctx, '/files', ['a'], { scrollTop: 0 });
+  before._keepState();
+  before._scroller.scrollTop = 840;
+  before._keepScroll();
+
+  const list = makeTable(ctx, '/files', ['a']);
+  list._applyKeptState(list._takeKeptState());
+  const mosaic = makeTable(ctx, '/files', ['a'], { viewMode: 'mosaic' });
+  mosaic._applyKeptState(mosaic._takeKeptState());
+
+  assert.equal(list._scroller.scrollTop, 840);
+  assert.equal(mosaic._scroller.scrollTop, 0);
 });
 
 test('another view takes nothing back', () => {

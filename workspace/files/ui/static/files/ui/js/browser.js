@@ -133,9 +133,10 @@ window.fileBrowser = function fileBrowser() {
         this.refreshFolderBrowser();
       });
 
-      // Listen for folder icon changes (from properties panel)
+      // Listen for folder icon changes (from properties panel): the
+      // breadcrumbs show them too.
       window.addEventListener('folder-icons-changed', () => {
-        this.refreshFolderBrowser();
+        window.folderNav.refreshListing(this.$ajax);
       });
 
       // Listen for folder background actions (from background context menu)
@@ -245,8 +246,8 @@ window.fileBrowser = function fileBrowser() {
 
     async createFolder(name) {
       try {
-        await window.fileActions.createFolder(name, this.currentFolder || null);
-        this.refreshFolderBrowser();
+        const folder = await window.fileActions.createFolder(name, this.currentFolder || null);
+        this.refreshFolderBrowser([folder.uuid]);
       } catch (error) {
         window.AppAlert.error(error.message || gettext('Failed to create folder'));
       }
@@ -308,7 +309,7 @@ window.fileBrowser = function fileBrowser() {
         });
         if (response.ok) {
           document.getElementById('create-file-dialog').close();
-          this.refreshFolderBrowser();
+          this.refreshFolderBrowser([(await response.json()).uuid]);
         } else {
           window.AppAlert.error(await window.apiErrorFrom(response, gettext('Failed to create file')));
         }
@@ -613,7 +614,7 @@ window.fileBrowser = function fileBrowser() {
       try {
         await window.fileActions.renameItem(uuid, newName);
         window.dispatchEvent(new CustomEvent('pinned-folders-changed'));
-        this.refreshFolderBrowser();
+        this.refreshFolderBrowser([uuid]);
       } catch (error) {
         window.AppAlert.error(error.message || gettext('Failed to rename'));
       } finally {
@@ -727,7 +728,7 @@ window.fileBrowser = function fileBrowser() {
       } finally {
         this._stopLoading(...uuids);
       }
-      if (changed) this.refreshFolderBrowser();
+      if (changed) this.refreshFolderBrowser(uuids);
     },
 
     async togglePin(uuid, isPinned) {
@@ -801,7 +802,7 @@ window.fileBrowser = function fileBrowser() {
       }
       if (done) {
         window.dispatchEvent(new CustomEvent('pinned-folders-changed'));
-        this.refreshFolderBrowser();
+        this.refreshFolderBrowser(uuids);
       }
       return done;
     },
@@ -1040,7 +1041,7 @@ window.fileBrowser = function fileBrowser() {
         ));
         // Root is null on both sides: the picker's root and an empty dataset.
         if ((folder.uuid || null) === (this.currentFolder || null)) {
-          this.refreshFolderBrowser();
+          this.refreshFolderBrowser([(await resp.json()).uuid]);
         }
       } catch (e) {
         window.AppAlert.error(gettext('Failed to create shortcut'));
@@ -1081,12 +1082,21 @@ window.fileBrowser = function fileBrowser() {
         console.warn('Folder sync failed:', error);
       }
 
-      this.refreshFolderBrowser();
+      // Asked for by the user: the whole browser, under its loading veil.
+      window.folderNav.refreshListing(this.$ajax);
       window.dispatchEvent(new CustomEvent('pinned-folders-changed'));
     },
 
-    refreshFolderBrowser() {
-      window.folderNav.refreshListing(this.$ajax);
+    // The listing changed: the rows of *uuids* are placed again when the
+    // caller knows which nodes it changed, every loaded row is rendered
+    // again otherwise (table.js). A page with no listing on screen renders
+    // the browser again.
+    refreshFolderBrowser(uuids) {
+      if (!document.getElementById('listing-body')) {
+        window.folderNav.refreshListing(this.$ajax);
+        return;
+      }
+      window.dispatchEvent(new CustomEvent('refresh-listing', { detail: uuids ? { uuids } : {} }));
     },
 
     // --- Tag navigation (the contract the shared tag partials call) ---
@@ -1148,11 +1158,14 @@ window.fileBrowser = function fileBrowser() {
 
       // Catch up on changes made elsewhere while the stream was down
       // (resumed tab, or a bfcache restore after a mobile back). The listing
-      // is server-rendered, so re-render it rather than patching state; the
-      // selection and the filters outlive the re-render (table.js).
+      // is server-rendered, so its loaded rows are rendered again rather than
+      // patched; the selection outlives it (table.js).
+      // Anything may have changed while the stream was down, the folder's
+      // own name and the tags the toolbar offers included: the whole
+      // browser is rendered again, its loaded rows kept.
       window.addEventListener('sse:reconnect', () => {
         this.loadTags();
-        this.refreshFolderBrowser();
+        window.folderNav.refreshListing(this.$ajax);
       });
 
       // A file still being scanned and previewed shows a spinner rendered
@@ -1161,7 +1174,7 @@ window.fileBrowser = function fileBrowser() {
       // once the pipeline settles, so the spinner goes. A batch upload
       // settles one file after another, so the files are grouped, without
       // waiting for the end of the batch. The listing on screen refreshes
-      // the ones it holds (refreshItems in table.js) and ignores the rest.
+      // the ones it holds (refreshHeldItems in table.js) and ignores the rest.
       const processed = new Set();
       const refreshProcessed = window.coalesceCalls(() => {
         const uuids = Array.from(processed);
@@ -1221,7 +1234,8 @@ window.fileBrowser = function fileBrowser() {
               return;
             }
           }
-          this.refreshFolderBrowser();
+          // The filter's tag list and chips are part of the toolbar.
+          window.folderNav.refreshListing(this.$ajax);
         }, 400);
       });
 
@@ -1236,7 +1250,7 @@ window.fileBrowser = function fileBrowser() {
       this.receiveIncomingFiles();
       // Starred from the viewer: the listing's star column and the panel follow.
       window.addEventListener('file-favorite-changed', (e) => {
-        this.refreshFolderBrowser();
+        this.refreshFolderBrowser([e.detail.uuid]);
         if (this.propertiesUuid === e.detail.uuid) this.reloadPropertiesPanel();
       });
 

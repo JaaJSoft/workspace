@@ -31,7 +31,8 @@ function loadPage({ reply = { ok: true } } = {}) {
       CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
       matchMedia: () => ({ matches: false, addEventListener: () => {} }),
       sidebarPreference: { initial: () => false, save: () => {} },
-      location: { pathname: '/files', search: '' },
+      location: { href: 'http://x/files', pathname: '/files', search: '' },
+      URL,
       getCSRFToken: () => 'token',
       fetch: async (url, options) => {
         saved.push(JSON.parse(options.body).value);

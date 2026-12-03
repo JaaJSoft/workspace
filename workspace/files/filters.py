@@ -10,6 +10,7 @@ from workspace.common.filters import (
     KeyFilter,
     MultiValueFilter,
     OrderingFilter,
+    TextSearchFilter,
     without_none,
 )
 from workspace.common.search import apply_fulltext
@@ -106,7 +107,30 @@ class NodeFilter(filters.FilterSet):
         return queryset.filter(group_id__in=self._groups(_named(values)))
 
 
-class FileFilter(NodeFilter):
+class _CallerMarks:
+    """The filters on what the caller put on a node: their tags, their star."""
+
+    def _tagged(self, queryset, tags):
+        # A subquery rather than a join: a file carrying two of the tags
+        # would otherwise come back twice.
+        held = FileTag.objects.filter(tag__in=tags)
+        return queryset.filter(pk__in=held.values("file_id"))
+
+    def tagged(self, queryset, name, values):
+        own = Tag.objects.filter(owner=self.request.user, pk__in=values)
+        return self._tagged(queryset, own)
+
+    def tagged_named(self, queryset, name, values):
+        own = Tag.objects.filter(_named(values), owner=self.request.user)
+        return self._tagged(queryset, own)
+
+    def favorites(self, queryset, name, value):
+        starred = FileFavorite.objects.filter(owner=self.request.user)
+        condition = Q(pk__in=starred.values("file_id"))
+        return queryset.filter(condition if value else ~condition)
+
+
+class FileFilter(_CallerMarks, NodeFilter):
     scope = filters.ChoiceFilter(
         choices=[(scope, scope) for scope in SCOPES],
         method="in_scope",
@@ -175,25 +199,6 @@ class FileFilter(NodeFilter):
             return queryset
         return queryset.exclude(folder._descendant_filter())
 
-    def _tagged(self, queryset, tags):
-        # A subquery rather than a join: a file carrying two of the tags
-        # would otherwise come back twice.
-        held = FileTag.objects.filter(tag__in=tags)
-        return queryset.filter(pk__in=held.values("file_id"))
-
-    def tagged(self, queryset, name, values):
-        own = Tag.objects.filter(owner=self.request.user, pk__in=values)
-        return self._tagged(queryset, own)
-
-    def tagged_named(self, queryset, name, values):
-        own = Tag.objects.filter(_named(values), owner=self.request.user)
-        return self._tagged(queryset, own)
-
-    def favorites(self, queryset, name, value):
-        starred = FileFavorite.objects.filter(owner=self.request.user)
-        condition = Q(pk__in=starred.values("file_id"))
-        return queryset.filter(condition if value else ~condition)
-
 
 def listed_nodes(request):
     """The live nodes a list request reads from, before its filters apply.
@@ -238,3 +243,22 @@ class TrashFilter(NodeFilter):
         field_name="parent_id", child=forms.UUIDField(), allow_none=True
     )
     ordering = OrderingFilter(fields={**SORTABLE, "deleted_at": "deleted_at"})
+
+
+class ListingFilter(_CallerMarks, filters.FilterSet):
+    """What the file browser's toolbar narrows a listing by.
+
+    The page's own query string, read next to the listing it narrows (a
+    folder, a tag, favorites...): ``q`` is a fragment of the name, as typed in
+    the toolbar, never the content search of the API's ``q``. ``tag`` already
+    names the tag a listing shows, so the toolbar's tags are ``with_tag``.
+    """
+
+    q = TextSearchFilter(fields=("name",))
+    node_type = MultiValueFilter(child=forms.ChoiceField(choices=File.NodeType.choices))
+    favorite = BooleanFilter(method="favorites")
+    with_tag = MultiValueFilter(child=forms.UUIDField(), method="tagged")
+
+    class Meta:
+        model = File
+        fields = []

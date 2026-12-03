@@ -1,0 +1,27 @@
+{% comment %}
+  A few nodes of a listing, each rendered as the listing renders it with
+  data-after naming the node listed right before it (empty for the first),
+  and the footer they leave. alpine-ajax puts them in the listing's hidden
+  #listing-incoming, and the table component moves each to its place
+  (placeIncoming in table.js). The table wraps the rows only so they parse
+  as rows.
+
+  Context: nodes (each with listed_after), view_mode, is_trash_view,
+  current_folder, and views._listing_summary for the footer.
+{% endcomment %}
+{% if view_mode == "mosaic" %}
+  <div id="listing-incoming" hidden>
+    {% for node in nodes %}
+      {% include "files/ui/partials/node_card.html" with placing=True %}
+    {% endfor %}
+  </div>
+{% else %}
+  <table id="listing-incoming" hidden>
+    <tbody>
+      {% for node in nodes %}
+        {% include "files/ui/partials/node_row.html" with placing=True %}
+      {% endfor %}
+    </tbody>
+  </table>
+{% endif %}
+{% include "files/ui/partials/listing_footer.html" %}

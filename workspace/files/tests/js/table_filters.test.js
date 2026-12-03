@@ -4,48 +4,46 @@ const assert = require('node:assert');
 const { test } = require('node:test');
 const { loadScript } = require('../../../common/tests/js/loader');
 
-function makeTable() {
+// The toolbar's controls are the listing's address: the server filters and
+// sorts, the table writes them into the query string and has the body
+// rendered again.
+
+function makeTable({ href = 'http://x/files', prefs = {}, state = null } = {}) {
+  const replaced = [];
+  const location = { href };
   const ctx = loadScript('workspace/files/ui/static/files/ui/js/table.js', {
-    _filePrefsCache: {},
-    document: { createDocumentFragment: () => ({ appendChild() {} }) },
+    _filePrefsCache: prefs,
+    document: {
+      createDocumentFragment: () => ({ appendChild() {} }),
+      getElementById: (id) => (id === 'listing-state-data' && state
+        ? { textContent: JSON.stringify(state) }
+        : null),
+    },
+    location,
+    URL,
+    queueMicrotask,
+    navHistory: {
+      state: () => ({ kept: true }),
+      replace: (url, entry) => {
+        replaced.push([String(url), { ...entry }]);
+        location.href = new URL(url, location.href).href;
+      },
+    },
   });
-  return ctx.fileTableWithView();
-}
-
-function makeCard(dataset) {
-  return { dataset, style: {} };
-}
-
-// A parent that holds its children in order and counts how often they were
-// attached again.
-function makeGrid() {
-  return {
-    children: [],
-    appends: 0,
-    get order() { return this.children.map((node) => node.dataset.name); },
-    append(...nodes) { this.appends += 1; this.children = nodes; },
+  const table = ctx.fileTableWithView();
+  const requests = [];
+  table.$ajax = (url, options) => {
+    requests.push([url, JSON.parse(JSON.stringify(options))]);
+    return Promise.resolve();
   };
+  table._initializing = false;
+  return { table, replaced, requests };
 }
 
-test('no tag filter keeps every row', () => {
-  const table = makeTable();
-  assert.equal(table.matchesTagFilter(''), true);
-  assert.equal(table.matchesTagFilter('tag-a tag-b'), true);
-});
-
-test('tag filter matches any of the selected tags', () => {
-  const table = makeTable();
-  table.tagFilter = ['tag-a', 'tag-c'];
-
-  assert.equal(table.matchesTagFilter('tag-a '), true);
-  assert.equal(table.matchesTagFilter('tag-b tag-c '), true);
-  assert.equal(table.matchesTagFilter('tag-b '), false);
-  assert.equal(table.matchesTagFilter(''), false);
-  assert.equal(table.matchesTagFilter(undefined), false);
-});
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test('toggleTagFilter adds then removes', () => {
-  const table = makeTable();
+  const { table } = makeTable();
 
   table.toggleTagFilter('tag-a');
   assert.deepStrictEqual(Array.from(table.tagFilter), ['tag-a']);
@@ -58,150 +56,8 @@ test('toggleTagFilter adds then removes', () => {
   assert.deepStrictEqual(Array.from(table.tagFilter), ['tag-b']);
 });
 
-test('rows and mosaic cards agree on every filter', () => {
-  const table = makeTable();
-  const tagged = makeCard({ name: 'report.txt', nodeType: 'file', tags: 'tag-a ' });
-  const untagged = makeCard({ name: 'notes.txt', nodeType: 'file', tags: ' ' });
-  table.tagFilter = ['tag-a'];
-
-  assert.equal(table.shouldShowCard(tagged), table.matchesFilter(tagged, ''));
-  assert.equal(table.shouldShowCard(tagged), true);
-  assert.equal(table.shouldShowCard(untagged), table.matchesFilter(untagged, ''));
-  assert.equal(table.shouldShowCard(untagged), false);
-});
-
-test('applyCards hides the cards that do not match', () => {
-  /* Regression: mosaic cards were filtered by an `x-show` binding that only
-     ever ran at mount, so search/type/tag filters silently applied to the
-     list view alone. Visibility is now driven from applyCards(). */
-  const table = makeTable();
-  const cards = [
-    makeCard({ name: 'report.txt', nodeType: 'file', tags: 'tag-a ' }),
-    makeCard({ name: 'notes.txt', nodeType: 'file', tags: 'tag-b ' }),
-    makeCard({ name: 'Archive', nodeType: 'folder', tags: ' ' }),
-  ];
-  table.originalRows = cards;
-
-  table.tagFilter = ['tag-b'];
-  table.applyCards();
-  assert.deepStrictEqual(
-    cards.map((c) => c.style.display),
-    ['none', '', 'none']
-  );
-
-  table.tagFilter = [];
-  table.typeFilter = 'folders';
-  table.applyCards();
-  assert.deepStrictEqual(
-    cards.map((c) => c.style.display),
-    ['none', 'none', '']
-  );
-});
-
-test('applyCards orders the mosaic grid by the picked sort', () => {
-  /* Regression: the sort only reordered the list view's <tbody>, so the
-     mosaic stayed in server order whatever the sort menu said. */
-  const table = makeTable();
-  const grid = makeGrid();
-  const card = (name, size) => ({ ...makeCard({ name, nodeType: 'file', size: String(size) }), parentElement: grid });
-  table.originalRows = [card('b.txt', 30), card('c.txt', 10), card('a.txt', 20)];
-  grid.children = table.originalRows.slice();
-
-  table.sortField = 'name';
-  table.sortDir = 'asc';
-  table.applyCards();
-  assert.deepStrictEqual(grid.order, ['a.txt', 'b.txt', 'c.txt']);
-
-  table.sortField = 'size';
-  table.sortDir = 'desc';
-  table.applyCards();
-  assert.deepStrictEqual(grid.order, ['b.txt', 'a.txt', 'c.txt']);
-
-  table.sortField = 'default';
-  table.applyCards();
-  assert.deepStrictEqual(grid.order, ['b.txt', 'c.txt', 'a.txt']);
-});
-
-test('applyCards attaches no card again while their order stands', () => {
-  // Attaching 5,000 cards again costs the browser their style and layout: a
-  // filter only hides cards, it moves none.
-  const table = makeTable();
-  const grid = makeGrid();
-  const card = (name) => ({ ...makeCard({ name, nodeType: 'file' }), parentElement: grid });
-  table.originalRows = [card('b.txt'), card('c.txt'), card('a.txt')];
-  grid.children = table.originalRows.slice();
-
-  table.applyCards();
-  table.searchQuery = 'a';
-  table.applyCards();
-
-  assert.equal(grid.appends, 0);
-  assert.deepStrictEqual(table.originalRows.map((c) => c.style.display), ['none', 'none', '']);
-
-  table.sortField = 'name';
-  table.applyCards();
-  assert.equal(grid.appends, 1);
-  assert.deepStrictEqual(grid.order, ['a.txt', 'b.txt', 'c.txt']);
-});
-
-// A <tbody> that holds its rows in order and counts how often it was rebuilt.
-function makeBody(rows) {
-  return {
-    children: rows.slice(),
-    rebuilds: 0,
-    replaceChildren() { this.rebuilds += 1; this.children = []; },
-    appendChild(fragment) { this.children = fragment.rows; },
-    querySelector: () => null,
-  };
-}
-
-function makeListTable(rows) {
-  const ctx = loadScript('workspace/files/ui/static/files/ui/js/table.js', {
-    _filePrefsCache: {},
-    localStorage: { setItem() {} },
-    document: {
-      createDocumentFragment: () => ({ rows: [], appendChild(row) { this.rows.push(row); } }),
-      createElement: () => ({ dataset: {}, appendChild() {}, setAttribute() {}, querySelector() { return this; } }),
-    },
-  });
-  const table = ctx.fileTableWithView();
-  table.originalRows = rows;
-  table.tbody = makeBody(rows);
-  table.ready = true;
-  table._initializing = true;
-  return table;
-}
-
-test('applyRows rebuilds the table only when its rows change or move', () => {
-  const row = (name) => makeCard({ name, nodeType: 'file' });
-  const rows = [row('b.txt'), row('c.txt'), row('a.txt')];
-  const table = makeListTable(rows);
-
-  // As rendered by the server: default sort, no filter.
-  table.applyRows();
-  assert.equal(table.tbody.rebuilds, 0);
-
-  table.searchQuery = 'a';
-  table.applyRows();
-  assert.equal(table.tbody.rebuilds, 1);
-  assert.deepStrictEqual(table.tbody.children.map((r) => r.dataset.name), ['a.txt']);
-
-  // The same filter again holds the same rows: nothing to rebuild.
-  table.applyRows();
-  assert.equal(table.tbody.rebuilds, 1);
-
-  table.searchQuery = '';
-  table.sortField = 'name';
-  table.applyRows();
-  assert.equal(table.tbody.rebuilds, 2);
-  assert.deepStrictEqual(
-    table.tbody.children.map((r) => r.dataset.name),
-    ['a.txt', 'b.txt', 'c.txt'],
-  );
-});
-
 test('reorderRowCells moves no cell of a row already in the column order', () => {
-  const table = makeTable();
+  const { table } = makeTable();
   const cell = (col) => ({ dataset: { col } });
   const cells = ['select', 'icon', 'name', 'size'].map(cell);
   const row = {
@@ -223,7 +79,7 @@ test('reorderRowCells moves no cell of a row already in the column order', () =>
 });
 
 test('the filter badge counts the type and each tag, not the name query', () => {
-  const table = makeTable();
+  const { table } = makeTable();
   assert.equal(table.activeFilterCount(), 0);
   assert.equal(table.hasActiveFilters(), false);
 
@@ -239,7 +95,7 @@ test('the filter badge counts the type and each tag, not the name query', () => 
 });
 
 test('clearFilters drops the query, the type and the tags but keeps the sort', () => {
-  const table = makeTable();
+  const { table } = makeTable();
   table.searchQuery = 'report';
   table.typeFilter = 'favorites';
   table.tagFilter = ['tag-a'];
@@ -257,7 +113,7 @@ test('clearFilters drops the query, the type and the tags but keeps the sort', (
 });
 
 test('picking the sort field in use flips the direction', () => {
-  const table = makeTable();
+  const { table } = makeTable();
   table.sortField = 'default';
   table.sortDir = 'asc';
   assert.equal(table.sortButtonLabel(), 'Sort');
@@ -281,47 +137,91 @@ test('picking the sort field in use flips the direction', () => {
 });
 
 test('the trash offers no favorite sort', () => {
-  const table = makeTable();
+  const { table } = makeTable();
   const ids = (withFavorite) => Array.from(table.sortOptions(withFavorite), (option) => option.id);
   assert.ok(ids(true).includes('favorite'));
   assert.ok(!ids(false).includes('favorite'));
   assert.deepStrictEqual(ids(false), ['default', 'name', 'size', 'created', 'modified', 'type']);
 });
 
-function makeTableWithPrefs(prefs, saved) {
-  const stored = JSON.stringify(saved);
-  const ctx = loadScript('workspace/files/ui/static/files/ui/js/table.js', {
-    _filePrefsCache: prefs,
-    _tableControlsCache: saved,
-    localStorage: { getItem: () => stored, setItem() {} },
-    document: { createDocumentFragment: () => ({ appendChild() {} }) },
+test('the toolbar starts from the controls the server read off the address', () => {
+  const { table } = makeTable({
+    state: { q: 'rep', type: 'folders', tags: ['t1'], sort: 'size', dir: 'desc', explicit_sort: true },
   });
-  return ctx.fileTableWithView();
-}
 
-test('a listing opens on the Default sort, whatever the table saved', () => {
-  const table = makeTableWithPrefs(
-    { defaultSort: 'name', defaultSortDir: 'desc' },
-    { sortField: 'size', sortDir: 'asc', columnOrder: ['name', 'size'] },
-  );
-  table.loadState();
-  assert.equal(table.sortField, 'name');
-  assert.equal(table.sortDir, 'desc');
-  assert.equal('sortField' in table._getStatePayload(), false);
-});
+  table._readQuery();
 
-test('a new Default sort applies to the listing on screen', () => {
-  const table = makeTableWithPrefs({}, null);
-  table.pickSort('size');
-  table._followPreferences({ defaultSort: 'modified', defaultSortDir: 'desc' });
-  assert.equal(table.sortField, 'modified');
-  assert.equal(table.sortDir, 'desc');
-});
-
-test('another preference change keeps the sort picked from the listing', () => {
-  const table = makeTableWithPrefs({ defaultSort: 'name' }, null);
-  table.pickSort('size');
-  table._followPreferences({ defaultSort: 'name', showHiddenFiles: true });
+  assert.equal(table.searchQuery, 'rep');
+  assert.equal(table.typeFilter, 'folders');
+  assert.deepStrictEqual(Array.from(table.tagFilter), ['t1']);
   assert.equal(table.sortField, 'size');
-  assert.equal(table.showHiddenFiles, true);
+  assert.equal(table.sortDir, 'desc');
+});
+
+test('the address carries every control, and the view and the open file it had', () => {
+  const { table } = makeTable({ href: 'http://x/files?tag=T&q=old&ordering=name&open=U' });
+  table.searchQuery = '  rep ';
+  table.typeFilter = 'folders';
+  table.tagFilter = ['t1', 't2'];
+  table.sortField = 'size';
+  table.sortDir = 'desc';
+
+  assert.equal(
+    table._addressUrl().search,
+    '?tag=T&open=U&q=rep&node_type=folder&with_tag=t1&with_tag=t2&ordering=-size',
+  );
+
+  table.typeFilter = 'favorites';
+  assert.ok(table._addressUrl().searchParams.get('favorite') === 'true');
+});
+
+test('the address names the sort only where it is not the Default sort', () => {
+  const { table } = makeTable({ prefs: { defaultSort: 'size', defaultSortDir: 'desc' } });
+  table.sortField = 'size';
+  table.sortDir = 'desc';
+  assert.equal(table._addressUrl().searchParams.get('ordering'), null);
+
+  table.sortField = 'default';
+  assert.equal(table._addressUrl().searchParams.get('ordering'), 'default');
+});
+
+test('controls changed together rewrite the address and render the body once', async () => {
+  const { table, replaced, requests } = makeTable({ href: 'http://x/files?favorites=1&q=rep&node_type=file' });
+  table.searchQuery = 'rep';
+  table.typeFilter = 'files';
+  table.tagFilter = ['t1'];
+
+  // What the watchers on the three controls do when Clear filters runs.
+  table.clearFilters();
+  table._queryChanged();
+  table._queryChanged();
+  table._queryChanged();
+  await settle();
+
+  assert.deepStrictEqual(replaced, [['/files?favorites=1', { kept: true }]]);
+  assert.deepStrictEqual(requests, [
+    ['/files?favorites=1', { targets: ['listing-body', 'listing-footer'], focus: false }],
+  ]);
+});
+
+test('a control set back to what the address says asks nothing', async () => {
+  const { table, replaced, requests } = makeTable({ href: 'http://x/files?q=rep' });
+  table.searchQuery = 'rep';
+
+  table._queryChanged();
+  await settle();
+
+  assert.deepStrictEqual(replaced, []);
+  assert.deepStrictEqual(requests, []);
+});
+
+test('the controls the server set on a render ask nothing', async () => {
+  const { table, requests } = makeTable();
+  table._initializing = true;
+  table.searchQuery = 'rep';
+
+  table._queryChanged();
+  await settle();
+
+  assert.deepStrictEqual(requests, []);
 });

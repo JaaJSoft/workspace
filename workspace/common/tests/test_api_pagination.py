@@ -13,9 +13,12 @@ class ListPaginationTests(TestCase):
         self.rows = ContentType.objects.order_by("pk")
         self.pks = list(self.rows.values_list("pk", flat=True))
 
-    def _page(self, **params):
+    def _page(self, default_offset=None, **params):
         request = Request(APIRequestFactory().get("/", params))
-        return [row.pk for row in self.paginator.paginate_queryset(self.rows, request)]
+        page = self.paginator.paginate_queryset(
+            self.rows, request, default_offset=default_offset
+        )
+        return [row.pk for row in page]
 
     def test_no_limit_answers_the_default_page(self):
         self.paginator.default_limit = 3
@@ -38,6 +41,24 @@ class ListPaginationTests(TestCase):
     def test_an_offset_past_the_end_is_an_empty_page(self):
         self.assertEqual(self._page(offset=str(len(self.pks) + 5)), [])
         self.assertFalse(self.paginator.has_more)
+
+    def test_a_default_offset_places_a_request_that_names_none(self):
+        last_page = self._page(
+            default_offset=lambda limit: len(self.pks) - limit, limit="3"
+        )
+        self.assertEqual(last_page, self.pks[-3:])
+        self.assertEqual(self.paginator.offset, len(self.pks) - 3)
+        self.assertFalse(self.paginator.has_more)
+
+    def test_an_offset_in_the_request_wins_over_the_default(self):
+        def default_offset(limit):
+            raise AssertionError("not called when the request names an offset")
+
+        self.assertEqual(
+            self._page(default_offset=default_offset, limit="3", offset="2"),
+            self.pks[2:5],
+        )
+        self.assertEqual(self.paginator.offset, 2)
 
     def test_invalid_values_name_their_parameter(self):
         for params in (

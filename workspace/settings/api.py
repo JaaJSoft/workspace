@@ -109,6 +109,16 @@ SPECTACULAR_SETTINGS = {
             ("manage", "manage"),
         ],
         "SharePermissionEnum": "workspace.files.models.FileShare.Permission",
+        "FileOperationKindEnum": "workspace.files.models.FileOperation.Kind",
+        "UploadOnConflictEnum": "workspace.files.models.UploadSession.OnConflict",
+        "EventInvitationStatusEnum": "workspace.calendar.models.EventMember.Status",
+        "PollStatusEnum": "workspace.calendar.models.Poll.Status",
+        "PresenceStatusEnum": "workspace.users.serializers.PRESENCE_STATUSES",
+        "MediaTypeEnum": "workspace.photos.models.MediaItem.MediaType",
+        "AIRequestTypeEnum": "workspace.ai.services.task_requests.STARTABLE_TYPES",
+        "VaultEntryTypeEnum": "workspace.vault.models.EntryType",
+        # An email and a postal address are filed under the same three.
+        "EmailOrAddressTypeEnum": "workspace.people.models.EMAIL_TYPES",
         # The actions the batches of two modules share.
         "BatchDeleteActionEnum": [("delete", "delete")],
         "BatchEditActionEnum": [("edit", "edit")],

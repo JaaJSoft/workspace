@@ -448,6 +448,8 @@ class SettingsModuleView(APIView):
 
     @extend_schema(
         summary="Get all settings in a module",
+        # The read of one setting, a segment deeper, is generated the same id.
+        operation_id="api_v1_settings_module_retrieve",
         responses={200: MODULE_SETTINGS_SCHEMA},
     )
     def get(self, request, module):

@@ -136,6 +136,23 @@ class MessageListPagingTests(TestCase):
         self.assertEqual(_bodies(response)[0], "001")
         self.assertEqual(_state(response)["data-offset"], "0")
 
+    def test_a_page_opens_without_naming_a_limit(self):
+        response = self.get()
+        self.assertEqual(len(_bodies(response)), PAGE_SIZE)
+        self.assertEqual(_bodies(response), _bodies(self.get(limit=PAGE_SIZE)))
+
+    def test_a_limit_or_an_offset_that_cannot_be_read_answers_400(self):
+        """The paginator refuses them, and a page has no API view to turn
+        that refusal into its answer."""
+        for params in (
+            {"limit": "many"},
+            {"limit": 0},
+            {"limit": 1001},
+            {"limit": PAGE_SIZE, "offset": -1},
+        ):
+            with self.subTest(params=params):
+                self.assertEqual(self.get(**params).status_code, 400)
+
     def test_an_offset_wins_over_a_link(self):
         response = self.get(limit=10, offset=0, message=self.messages[99].uuid)
         self.assertEqual(_bodies(response)[0], "001")

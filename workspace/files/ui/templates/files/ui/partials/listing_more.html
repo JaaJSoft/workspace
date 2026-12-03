@@ -29,6 +29,8 @@
       {% translate "Load more" %}
     </button>
   </div>
+{% elif listing_end %}
+  <div id="listing-more" data-end="{{ listing_end }}"></div>
 {% else %}
-  <div id="listing-more"{% if listing_end %} data-end="{{ listing_end }}"{% endif %}></div>
+  <div id="listing-more"></div>
 {% endif %}

@@ -4,7 +4,8 @@
  * A copy, not a bundle: identical bytes are what let a *_bundle.test.js check
  * an artifact against the digest the published build carries. Libraries that
  * ship a self-contained global build (FullCalendar, luxon, Cropper, Lucide, heic-to,
- * Leaflet, Supercluster), libraw-wasm's module and worker, and plain data files go through here; everything else is an esbuild entry.
+ * Leaflet, Supercluster), libraw-wasm's module and worker, jxl-oxide-wasm's
+ * module, and plain data files go through here; everything else is an esbuild entry.
  *
  * The one edit is a trailing sourceMappingURL comment. collectstatic's
  * manifest storage resolves that reference at deploy time and fails the whole
@@ -61,6 +62,13 @@ const SETS = {
   libraw: ['index.js', 'worker.js', 'libraw.js', 'libraw.wasm'].map((file) => [
     `node_modules/libraw-wasm/dist/${file}`,
     `${WORKSPACE}/files/ui/static/files/ui/js/vendor/libraw-wasm/${file}`,
+  ]),
+  // JPEG XL decoder (jxl-oxide in WASM) for the browsers that show no JPEG XL.
+  // An ES module that fetches its WASM from its own URL: the two files stay
+  // side by side.
+  jxl: ['jxl_oxide_wasm.js', 'jxl_oxide_wasm_bg.wasm'].map((file) => [
+    `node_modules/jxl-oxide-wasm/${file}`,
+    `${WORKSPACE}/files/ui/static/files/ui/js/vendor/jxl-oxide-wasm/${file}`,
   ]),
   // The map of a photo's location in the properties panel. leaflet.css points
   // at its images by relative url(), which collectstatic resolves: they must

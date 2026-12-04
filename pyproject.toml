@@ -39,6 +39,10 @@ dependencies = [
     "pi-heif-decoder>=1.7.0.post4",
     # Camera RAW photos (LibRaw): their embedded preview and its EXIF
     "rawpy>=0.28.0",
+    # JPEG XL decoding (libjxl). The one binding with wheels for every platform
+    # the image builds: pylibjxl ships no Linux arm64 wheel, pillow-jxl-plugin
+    # is GPL-3.0. Its wheels carry many other codecs, all permissive.
+    "imagecodecs>=2026.11.11",
     "cairosvg>=2.9.1",
     # mail
     # IMAP client (pure Python): parsed responses, modified UTF-7 folder names

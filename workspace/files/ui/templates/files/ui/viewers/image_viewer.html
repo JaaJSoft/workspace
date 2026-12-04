@@ -431,10 +431,10 @@
     const fileName = '{{ file_name|escapejs }}';
 
     const contentUrl = '{{ content_url|escapejs }}';
-    const fileType = '{{ file.type|escapejs }}';
+    const fallbackDecoder = '{{ fallback_decoder|escapejs }}';
     const heicDecoderUrl = '{% static "files/ui/js/vendor/heic-to/heic-to.js" %}';
     const rawDecoderUrl = '{% static "files/ui/js/vendor/libraw-wasm/index.js" %}';
-    const rawPhoto = {{ raw_photo|yesno:"true,false" }};
+    const jxlDecoderUrl = '{% static "files/ui/js/vendor/jxl-oxide-wasm/jxl_oxide_wasm.js" %}';
     const imageEditAvailable = {{ image_edit_available|yesno:"true,false" }};
     const openInEditMode = {{ start_editing|yesno:"true,false" }};
     const editedDownloadUrl = '{{ edited_download_url|escapejs }}';
@@ -501,6 +501,39 @@
         });
       } finally {
         raw.dispose();
+      }
+    }
+
+    // jxl-oxide is ~600 KB gzipped: imported on the first JPEG XL the browser
+    // cannot show, then shared by every viewer the page opens. Its WASM sits
+    // next to the module, which fetches it on init.
+    function loadJxlDecoder() {
+      if (!window.jxlDecoder) {
+        window.jxlDecoder = import(jxlDecoderUrl).then(async function(module) {
+          await module.default();
+          return module.JxlImage;
+        }).catch(function(err) {
+          window.jxlDecoder = null;
+          throw err;
+        });
+      }
+      return window.jxlDecoder;
+    }
+
+    // The first frame of the JPEG XL in *blob* as a PNG, turned upright by
+    // the decoder, or null when the bytes are no JPEG XL.
+    async function jxlToPng(blob) {
+      const JxlImage = await loadJxlDecoder();
+      const image = new JxlImage();
+      try {
+        image.feedBytes(new Uint8Array(await blob.arrayBuffer()));
+        if (!image.tryInit()) return null;
+        // encodeToPng() consumes the render result: nothing is left to free.
+        return new Blob([image.render().encodeToPng()], {
+          type: 'image/png'
+        });
+      } finally {
+        image.free();
       }
     }
 
@@ -804,10 +837,11 @@
       },
 
       // Only formats the browser cannot decode get here: a HEIC anywhere but
-      // Safari, and a camera RAW everywhere. Once browsers read HEIC natively
-      // the HEIC path never runs, and the vendored decoder can go.
+      // Safari, a JPEG XL in a browser without its decoder, and a camera RAW
+      // everywhere. Once browsers read a format natively its path never runs,
+      // and its decoder can go.
       async convertUnsupported() {
-        if ((fileType !== 'heif' && !rawPhoto) || this.convertedSrc || this.converting) return;
+        if (!fallbackDecoder || this.convertedSrc || this.converting) return;
         this.converting = true;
         try {
           const resp = await fetch(contentUrl, {
@@ -815,19 +849,21 @@
           });
           if (!resp.ok) return;
           const blob = await resp.blob();
-          let jpeg;
-          if (rawPhoto) {
-            jpeg = await rawPreview(blob);
-            if (!jpeg) return;
+          let converted;
+          if (fallbackDecoder === 'raw') {
+            converted = await rawPreview(blob);
+          } else if (fallbackDecoder === 'jxl') {
+            converted = await jxlToPng(blob);
           } else {
             const heicTo = await loadHeicDecoder();
-            jpeg = await heicTo({
+            converted = await heicTo({
               blob: blob,
               type: 'image/jpeg',
               quality: 0.92
             });
           }
-          this.convertedSrc = URL.createObjectURL(jpeg);
+          if (!converted) return;
+          this.convertedSrc = URL.createObjectURL(converted);
         } catch (err) {
           console.warn('Could not convert the image for display', err);
         } finally {

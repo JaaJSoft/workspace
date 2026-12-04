@@ -30,6 +30,57 @@ def avif_bytes(*, size=(64, 48), color=(200, 60, 40)):
     return buf.getvalue()
 
 
+def jxl_bytes(*, size=(64, 48), color=(200, 60, 40), container=False, frames=1):
+    """A JPEG XL libjxl encoded from pixels, the way an editor exports one: a
+    bare codestream, or the same in an ISO BMFF container. *frames* > 1 makes
+    an animation whose later frames are black."""
+    import imagecodecs
+    import numpy
+
+    pixels = numpy.zeros((frames, size[1], size[0], 3), numpy.uint8)
+    pixels[0] = color
+    return imagecodecs.jpegxl_encode(
+        pixels if frames > 1 else pixels[0], distance=1.0, usecontainer=container
+    )
+
+
+def jxl_from_jpeg(jpeg):
+    """*jpeg* recompressed losslessly to JPEG XL by libjxl, which moves its
+    EXIF into a Brotli-compressed box."""
+    import imagecodecs
+
+    return imagecodecs.jpegxl_encode_jpeg(jpeg)
+
+
+def box(box_type, payload, *, large=False):
+    """An ISO BMFF box; *large* writes its size on 64 bits."""
+    if large:
+        return (
+            b"\x00\x00\x00\x01"
+            + box_type
+            + (16 + len(payload)).to_bytes(8, "big")
+            + payload
+        )
+    return (8 + len(payload)).to_bytes(4, "big") + box_type + payload
+
+
+def jxl_container(codestream, *boxes):
+    """*codestream* in a JPEG XL container, after its signature and ftyp
+    boxes and *boxes*: for the box layouts libjxl's encoder never writes."""
+    return (
+        box(b"JXL ", b"\r\n\x87\n")
+        + box(b"ftyp", b"jxl \x00\x00\x00\x00jxl ")
+        + b"".join(boxes)
+        + box(b"jxlc", codestream)
+    )
+
+
+def exif_box(exif):
+    """The uncompressed Exif box of *exif*, an ``Image.Exif``: the offset of
+    its TIFF header, then the block (``tobytes()`` opens on ``Exif\\0\\0``)."""
+    return box(b"Exif", b"\x00\x00\x00\x00" + exif.tobytes()[6:])
+
+
 def ftyp_box(major, *compatible):
     """The ftyp box an ISO base media file opens on, for brand-only tests."""
     body = major + b"\x00\x00\x00\x00" + b"".join(compatible)

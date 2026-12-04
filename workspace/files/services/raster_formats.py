@@ -7,6 +7,7 @@ without knowing where the decoder came from. A new format is one entry in
 ``_PLUGINS``.
 """
 
+from .jpeg_xl import register_jpeg_xl_opener
 from .raw_images import RAW_LABELS, register_raw_opener
 
 # What Pillow's own wheels decode.
@@ -22,6 +23,7 @@ def _register_heif():
 # Label -> the call that registers its Pillow opener.
 _PLUGINS = {
     "heif": _register_heif,
+    "jxl": register_jpeg_xl_opener,
     **dict.fromkeys(RAW_LABELS, register_raw_opener),
 }
 

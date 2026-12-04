@@ -53,7 +53,7 @@ class NewTabUrlTests(TestCase):
                 )
 
     def test_an_image_the_viewer_decodes_itself_offers_no_tab(self):
-        for file_type in ("heif", "dng", "cr3"):
+        for file_type in ("heif", "jxl", "dng", "cr3"):
             with self.subTest(type=file_type):
                 self.assertIsNone(_viewer(ImageViewer, file_type).new_tab_url(CONTENT))
 

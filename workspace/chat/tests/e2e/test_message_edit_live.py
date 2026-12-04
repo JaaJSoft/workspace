@@ -18,6 +18,7 @@ from workspace.chat.models import Conversation, ConversationMember
 from workspace.chat.services.posting import post_message
 from workspace.chat.services.rendering import render_message_body
 from workspace.chat.sse_provider import SLUG
+from workspace.chat.tests.stream import queue_position
 from workspace.common.tests.e2e.base import PlaywrightTestCase
 from workspace.core.sse_registry import read_user_events
 
@@ -40,7 +41,7 @@ class MessageEditedElsewhereTests(PlaywrightTestCase):
             "first wording",
             body_html=render_message_body("first wording"),
         )
-        _entries, self._cursor = read_user_events(SLUG, self.reader.id, None)
+        self._cursor = queue_position(self.reader.id)
 
     def _deliver(self):
         """Hand the browser what the reader's log holds, as the SSE client does."""

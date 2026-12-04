@@ -65,14 +65,44 @@ window.chatToolCall = (function chatToolCallHelpers() {
   function keepDigits(key, value, context) {
     const written = context && context.source;
     if (typeof value !== 'number' || written === undefined || String(value) === written) return value;
-    return typeof JSON.rawJSON === 'function' ? JSON.rawJSON(written) : value;
+    return JSON.rawJSON(written);
+  }
+
+  // Whether this browser hands a reviver the text of each value and can
+  // put it back as it was written (Chrome 114, Firefox 135, Safari 18.4).
+  function keepsDigits() {
+    let handed = false;
+    try {
+      JSON.parse('1', (key, value, context) => {
+        handed = Boolean(context && context.source === '1');
+        return value;
+      });
+    } catch (e) {
+      return false;
+    }
+    return handed && typeof JSON.rawJSON === 'function';
+  }
+
+  const exact = keepsDigits();
+
+  // The strings and the numbers of a JSON text, in turn: a string is
+  // matched whole, so that digits inside one are not taken for a number.
+  const JSON_SCALARS = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+
+  function roundsAnInteger(text) {
+    return (text.match(JSON_SCALARS) || []).some(
+      (token) => /^-?\d+$/.test(token) && !Number.isSafeInteger(Number(token)),
+    );
   }
 
   // The arguments as an object, null when the text is not the JSON of one.
+  // Where a browser cannot keep the digits of a number it would round, the
+  // arguments are null too: the row then shows them as they stand.
   function parseArguments(text) {
     if (!text) return {};
+    if (!exact && roundsAnInteger(text)) return null;
     try {
-      const parsed = JSON.parse(text, keepDigits);
+      const parsed = exact ? JSON.parse(text, keepDigits) : JSON.parse(text);
       return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
     } catch (e) {
       return null;

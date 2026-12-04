@@ -14,14 +14,22 @@ const BADGES = {
   list_files: { icon: '📁', label: 'Listed files', running_label: 'Listing files', detail_key: null },
 };
 
-function load(embedded = JSON.stringify(BADGES)) {
+function load(embedded = JSON.stringify(BADGES), extraGlobals = {}) {
   const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/tool_call.js', {
     document: {
       getElementById: (id) => (id === 'chat-tool-badges-data' && embedded !== null ? { textContent: embedded } : null),
     },
+    ...extraGlobals,
   });
   return ctx.chatToolCall;
 }
+
+// JSON as a browser from before a reviver was handed the text of a value:
+// it gets the key and the value alone, and there is no JSON.rawJSON.
+const OLDER_JSON = {
+  parse: (text, reviver) => JSON.parse(text, reviver ? (key, value) => reviver(key, value) : undefined),
+  stringify: JSON.stringify,
+};
 
 test('a call is shown from the badge of its tool', () => {
   const shown = load().attributesFor('get_weather', '{"location":"Lyon"}');
@@ -78,6 +86,27 @@ test('a number too large for a double keeps the digits it was written with', () 
   assert.equal(asText(parsed.ids), '[9007199254740993,7]');
   assert.equal(detailOf(parsed, 'ids'), '9007199254740993, 7');
   assert.equal(parsed.small, 7, 'a number a double holds stays a number');
+});
+
+test('a browser that would round a number shows the arguments as they stand', () => {
+  const { parseArguments } = load(undefined, { JSON: OLDER_JSON });
+
+  assert.equal(parseArguments('{"id":9007199254740993}'), null);
+  assert.equal(parseArguments('{"ids":[1,-9007199254740993]}'), null);
+});
+
+test('a browser that cannot keep digits still reads what it does not round', () => {
+  const { parseArguments } = load(undefined, { JSON: OLDER_JSON });
+
+  assert.deepStrictEqual({ ...parseArguments('{"id":9007199254740991,"ratio":0.5}') }, {
+    id: 9007199254740991,
+    ratio: 0.5,
+  });
+  // Digits inside a text are no number.
+  assert.deepStrictEqual({ ...parseArguments('{"phone":"9007199254740993","note":"say \\"12345678901234567890\\""}') }, {
+    phone: '9007199254740993',
+    note: 'say "12345678901234567890"',
+  });
 });
 
 test('the detail of a row is the one argument its tool names', () => {

@@ -28,6 +28,8 @@ window.chatSseMixin = function chatSseMixin() {
     _sseRefreshPins: false,
     _sseRefreshConv: null,
     _conversationReloadTimers: {},
+    // The latest read asked of each edited message.
+    _messageEditSeq: {},
     // The latest reload asked of each conversation: an answer that comes
     // back after a later one is dropped.
     _conversationReloadSeq: {},
@@ -59,20 +61,20 @@ window.chatSseMixin = function chatSseMixin() {
     },
 
     async handleSSEMessage(detail) {
-      if (detail.message.kind === 'system') return this._followSystemLine(detail);
+      if (detail.kind === 'system') return this._followSystemLine(detail);
       const isViewing = this.activeConversation && detail.conversation === this.activeConversation.uuid;
       // Only the bot's own message ends a generation; a human writing while
       // the bot works must not clear the announcement.
-      if (this.isBotMessage(detail.message)) {
+      if (this.isBotMessage(detail)) {
         this.generatingConversations.delete(detail.conversation);
       }
       // Whoever was typing it has sent it.
-      this._typingStopped(detail.conversation, detail.message.author?.id);
+      this._typingStopped(detail.conversation, detail.author?.id);
 
       // One's own message reaches every page of its author. The one that
       // sent it shows it already; another one catches up. Nothing in it is
       // unread, and reading it marks nothing.
-      const author = detail.message.author?.id;
+      const author = detail.author?.id;
       if (author != null && author === this.currentUserId) return this._followOwnMessage(detail);
 
       // Where this message belongs. A thread reply skips the main flow unless
@@ -93,7 +95,7 @@ window.chatSseMixin = function chatSseMixin() {
           this.markThreadRead(route.bumpRoot);
           window.dispatchEvent(
             new CustomEvent('thread-reply-received', {
-              detail: { root: route.bumpRoot, uuid: detail.message.uuid },
+              detail: { root: route.bumpRoot, uuid: detail.uuid },
             }),
           );
         } else {
@@ -103,11 +105,11 @@ window.chatSseMixin = function chatSseMixin() {
 
       if (isViewing && route.mainFlow) {
         // Hide bot typing indicator if the incoming message is from a bot
-        if (this.botTyping && this.isBotMessage(detail.message)) {
+        if (this.botTyping && this.isBotMessage(detail)) {
           this.botTyping = false;
           this.clearBotStep();
         }
-        if (!document.getElementById(`${this._messageIdPrefix()}-${detail.message.uuid}`)) {
+        if (!document.getElementById(`${this._messageIdPrefix()}-${detail.uuid}`)) {
           if (this.hasNewerMessages) {
             // Away from the present the message lands past the end of what
             // is on screen; the newer pages bring it in when the reader gets
@@ -116,7 +118,7 @@ window.chatSseMixin = function chatSseMixin() {
           } else {
             const wasAtBottom = this._isNearBottom();
             await this._refreshCurrentMessages();
-            this._animateMessageEntry(detail.message.uuid);
+            this._animateMessageEntry(detail.uuid);
             if (wasAtBottom) this.scrollToBottom();
           }
           if (this._pageIsWatched()) {
@@ -141,7 +143,7 @@ window.chatSseMixin = function chatSseMixin() {
     // nobody's message: it shows, counts as unread for no one and leaves the
     // conversation where it is in the list.
     async _followSystemLine(detail) {
-      const shown = document.getElementById(`${this._messageIdPrefix()}-${detail.message.uuid}`);
+      const shown = document.getElementById(`${this._messageIdPrefix()}-${detail.uuid}`);
       if (this._isOpenConversation(detail) && !shown) {
         if (this.hasNewerMessages) this._missedLive = true;
         else await this._refreshMessagesPreservingScroll();
@@ -155,7 +157,7 @@ window.chatSseMixin = function chatSseMixin() {
       // A bubble still pending is a send of this page under way: the event
       // often beats the answer to the request, which shows the message.
       const sending = !!document.querySelector('chat-message-group[pending]');
-      if (isViewing && !sending && !this._messageEls(detail.message.uuid).length) {
+      if (isViewing && !sending && !this._messageEls(detail.uuid).length) {
         const route = window.chatThreadRouteTargets(detail, {
           openThreadRoot: this.openThreadRoot,
           showInline: !!this.chatPrefs?.showThreadRepliesInline,
@@ -163,7 +165,7 @@ window.chatSseMixin = function chatSseMixin() {
         if (route.panel) {
           window.dispatchEvent(
             new CustomEvent('thread-reply-received', {
-              detail: { root: route.bumpRoot, uuid: detail.message.uuid },
+              detail: { root: route.bumpRoot, uuid: detail.uuid },
             }),
           );
         }
@@ -175,22 +177,37 @@ window.chatSseMixin = function chatSseMixin() {
       this.refreshConversationItems([detail.conversation]);
     },
 
-    handleSSEMessageEdited(detail) {
-      if (this.activeConversation && detail.conversation === this.activeConversation.uuid) {
-        // Every copy: the message can be rendered in the main flow and in the
-        // thread panel at the same time.
-        this._messageEls(detail.uuid).forEach((el) => {
-          const bodyEl = el.querySelector('.msg-body');
-          if (bodyEl) bodyEl.innerHTML = detail.body_html;
-          if (!el.querySelector('.edited-indicator')) {
-            const indicator = document.createElement('span');
-            indicator.className = 'text-[0.65rem] opacity-50 italic ml-1 edited-indicator';
-            indicator.textContent = gettext('(edited)');
-            el.appendChild(indicator);
-          }
-          el.dataset.body = detail.body;
-        });
+    // The event says a message was edited, not what it says now: that is
+    // read from the server, for a message on screen only.
+    async handleSSEMessageEdited(detail) {
+      if (!this._isOpenConversation(detail) || !this._messageEls(detail.uuid).length) return;
+      const asked = (this._messageEditSeq[detail.uuid] || 0) + 1;
+      this._messageEditSeq[detail.uuid] = asked;
+      let message;
+      try {
+        const resp = await fetch(`/api/v1/chat/messages/${detail.uuid}`, { credentials: 'same-origin' });
+        if (!resp.ok) return;
+        message = await resp.json();
+      } catch (e) {
+        // The next load of the conversation shows the edit.
+        return;
       }
+      // A later edit asked again: its answer is the one to show.
+      if (this._messageEditSeq[detail.uuid] !== asked) return;
+      delete this._messageEditSeq[detail.uuid];
+      // Every copy: the message can be rendered in the main flow and in the
+      // thread panel at the same time.
+      this._messageEls(detail.uuid).forEach((el) => {
+        const bodyEl = el.querySelector('.msg-body');
+        if (bodyEl) bodyEl.innerHTML = message.body_html;
+        if (!el.querySelector('.edited-indicator')) {
+          const indicator = document.createElement('span');
+          indicator.className = 'text-[0.65rem] opacity-50 italic ml-1 edited-indicator';
+          indicator.textContent = gettext('(edited)');
+          el.appendChild(indicator);
+        }
+        el.dataset.body = message.body;
+      });
     },
 
     // A refresh for an SSE event (reactions, edits, link previews, pins,

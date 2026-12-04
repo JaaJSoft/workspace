@@ -378,7 +378,7 @@ test('a human message does not end a reply under way', async () => {
   await app.handleSSEMessage({
     uuid: 'm1',
     conversation: 'conv-1',
-    message: { uuid: 'm1', author: { id: 1 } },
+    author: { id: 1 },
   });
 
   assert.ok(app.generatingConversations.has('conv-1'));
@@ -386,7 +386,7 @@ test('a human message does not end a reply under way', async () => {
   await app.handleSSEMessage({
     uuid: 'm2',
     conversation: 'conv-1',
-    message: { uuid: 'm2', author: { id: 7 } },
+    author: { id: 7 },
   });
 
   assert.equal(app.generatingConversations.has('conv-1'), false);

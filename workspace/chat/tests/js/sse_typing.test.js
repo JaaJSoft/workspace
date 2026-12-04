@@ -88,7 +88,7 @@ test('a message arriving ends its author\'s typing at once', async () => {
   await app.handleSSEMessage({
     uuid: 'm-1',
     conversation: 'conv-1',
-    message: { uuid: 'm-1', author: { id: 7 } },
+    author: { id: 7 },
   });
 
   assert.deepStrictEqual(typing('conv-1'), [8]);

@@ -318,7 +318,7 @@ class MessageApiTests(ChatTestMixin, APITestCase):
             response = request()
         return response, [told(user.pk) for user in (self.creator, self.member)]
 
-    def test_an_edit_is_told_with_the_new_text(self, _push):
+    def test_an_edit_is_told_without_its_text(self, _push):
         sent = self._send().json()
 
         response, (others, own) = self._told_by(
@@ -333,8 +333,6 @@ class MessageApiTests(ChatTestMixin, APITestCase):
             {
                 "uuid": sent["uuid"],
                 "conversation": str(self.group.uuid),
-                "body": "bye",
-                "body_html": edited["body_html"],
                 "edited_at": edited["edited_at"],
             },
         )

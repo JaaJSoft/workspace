@@ -55,7 +55,7 @@ class SSELastEventIDCrossConversationTests(ChatTestMixin, TestCase):
             patch("workspace.notifications.tasks.send_push_notification.delay"),
             self.captureOnCommitCallbacks(execute=True),
         ):
-            post_message(self.group, self.member, "already on the page")
+            posted = post_message(self.group, self.member, "already on the page")
 
         self.client.force_login(self.creator)
 
@@ -64,11 +64,11 @@ class SSELastEventIDCrossConversationTests(ChatTestMixin, TestCase):
                 "/api/v1/stream/snapshot", {"last_event_id": last_event_id}
             )
             return [
-                event["data"]["message"]["body"]
+                event["data"]["uuid"]
                 for event in answer.json()["events"]
                 if event["type"] == "chat.message.created"
             ]
 
         self.assertEqual(messages_told(str(foreign_msg.pk)), [])
         # Where a real place in the log has what was queued replayed.
-        self.assertEqual(messages_told(START), ["already on the page"])
+        self.assertEqual(messages_told(START), [str(posted.pk)])

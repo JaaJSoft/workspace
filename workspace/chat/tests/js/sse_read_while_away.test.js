@@ -37,7 +37,7 @@ function buildApp({ attended = true, readSucceeds = true } = {}) {
   return { app, calls, page };
 }
 
-const incoming = { uuid: 'm-1', conversation: 'conv-1', message: { uuid: 'm-1' } };
+const incoming = { uuid: 'm-1', conversation: 'conv-1' };
 
 test('a message in the open conversation is marked read while the page is watched', async () => {
   const { app, calls } = buildApp();

@@ -49,7 +49,7 @@ function buildApp({ rendered = false, sending = false, open = 'conv-1', panel = 
 }
 
 function mine(conversation = 'conv-1') {
-  return { uuid: 'm-1', conversation, message: { uuid: 'm-1', author: { id: ME } } };
+  return { uuid: 'm-1', conversation, author: { id: ME } };
 }
 
 test('a message sent from another page shows in the open conversation', async () => {
@@ -116,7 +116,7 @@ test('a message with no author is someone else\'s', async () => {
   const { app, calls } = buildApp();
   app.currentUserId = undefined;
 
-  await app.handleSSEMessage({ uuid: 'm-1', conversation: 'conv-2', message: { uuid: 'm-1' } });
+  await app.handleSSEMessage({ uuid: 'm-1', conversation: 'conv-2' });
 
   assert.equal(app.conversations[1].unread_count, 1);
   assert.deepStrictEqual(calls.rows, [['conv-2']]);

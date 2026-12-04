@@ -148,7 +148,7 @@ An end-to-end encrypted password manager: logins, passwords, authenticator codes
 | **Sync**           | WebDAV (files), CalDAV (calendars), CardDAV (contacts)       |
 | **Mail**           | IMAP and SMTP, OAuth2 sign-in for Gmail and Microsoft 365    |
 | **AI**             | Any OpenAI-compatible API (OpenAI, Ollama, LM Studio...), SearXNG for web search |
-| **Media**          | Pillow, libheif (HEIC), LibRaw (camera RAW), CairoSVG, ffmpeg; ONNX Runtime and FastEmbed for faces and photo search |
+| **Media**          | Pillow, libheif (HEIC), LibRaw (camera RAW), libjxl (JPEG XL), CairoSVG, ffmpeg; ONNX Runtime and FastEmbed for faces and photo search |
 | **Documents**      | Magika (file type detection), Apache Tika (text extraction), optional ClamAV scanning |
 | **Auth**           | Session login, API tokens, OpenID Connect                    |
 | **Monitoring**     | Prometheus metrics, Kubernetes health probes                 |

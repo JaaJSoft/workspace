@@ -12,7 +12,14 @@ from PIL.TiffImagePlugin import IFDRational
 from workspace.files.models import File, FileScan
 from workspace.files.services import trash, tree
 from workspace.files.services.content_writes import update_content
-from workspace.files.tests.rasters import dng_bytes, heic_bytes
+from workspace.files.tests.rasters import (
+    dng_bytes,
+    exif_box,
+    heic_bytes,
+    jxl_bytes,
+    jxl_container,
+    jxl_from_jpeg,
+)
 from workspace.files.tests.videos import clip_bytes, requires_ffmpeg
 from workspace.photos.models import MediaItem
 from workspace.photos.services.analysis import (
@@ -103,6 +110,31 @@ class AnalyzePhotoTests(TestCase):
         self.assertEqual(photo.taken_at, datetime(2024, 7, 14, 16, 32, 5, tzinfo=UTC))
         self.assertEqual((photo.width, photo.height), (48, 64))
         self.assertEqual(photo.camera_make, "Apple")
+
+    def test_reads_a_jpeg_xl_recompressed_from_a_phone_jpeg(self):
+        f = upload(self.user, "IMG_0001.jxl", jxl_from_jpeg(_shot_jpeg()))
+
+        photo = analyze_media(f)
+
+        self.assertEqual(f.type, "jxl")
+        self.assertEqual(photo.media_type, MediaItem.MediaType.PHOTO)
+        self.assertEqual(photo.taken_at, datetime(2024, 7, 14, 18, 32, 5, tzinfo=UTC))
+        self.assertEqual(photo.camera_model, "iPhone 15 Pro")
+        self.assertAlmostEqual(photo.latitude, 48.8584, places=4)
+        self.assertAlmostEqual(photo.longitude, 2.2945, places=4)
+
+    def test_reads_a_jpeg_xl_exported_from_an_editor(self):
+        exif = Image.Exif()
+        exif.get_ifd(ExifTags.IFD.Exif)[ExifTags.Base.DateTimeOriginal] = (
+            "2023:01:02 03:04:05"
+        )
+        data = jxl_container(jxl_bytes(size=(64, 48)), exif_box(exif))
+        f = upload(self.user, "export.jxl", data)
+
+        photo = analyze_media(f)
+
+        self.assertEqual(photo.taken_at, datetime(2023, 1, 2, 3, 4, 5, tzinfo=UTC))
+        self.assertEqual((photo.width, photo.height), (64, 48))
 
     def test_reads_a_camera_raw(self):
         f = upload(self.user, "IMG_0001.DNG", dng_bytes(orientation=8))
@@ -517,9 +549,18 @@ class LibraryExtensionsTests(TestCase):
     def test_every_format_the_library_reads_and_nothing_else(self):
         extensions = library_extensions()
 
-        for extension in ("jpg", "heic", "avif", "nef", "dng", "cr3", "mov", "mp4"):
+        for extension in (
+            "jpg",
+            "heic",
+            "avif",
+            "jxl",
+            "nef",
+            "dng",
+            "cr3",
+            "mov",
+            "mp4",
+        ):
             with self.subTest(extension):
                 self.assertIn(extension, extensions)
-        # A vector drawing has no capture date; JPEG XL no decoder here.
+        # A vector drawing has no capture date.
         self.assertNotIn("svg", extensions)
-        self.assertNotIn("jxl", extensions)

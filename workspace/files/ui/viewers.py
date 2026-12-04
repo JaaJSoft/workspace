@@ -456,7 +456,6 @@ class ImageViewer(BaseViewer):
         from django.conf import settings
 
         from workspace.common.booleans import is_truthy
-        from workspace.files.services.raw_images import RAW_LABELS
 
         context = super().get_context(request)
         parent_id = getattr(self.file, "parent_id", None)
@@ -467,7 +466,7 @@ class ImageViewer(BaseViewer):
         context["file_parent"] = str(parent_id) if parent_id else ""
         context["file_name"] = self.file.name
         context["image_edit"] = getattr(self.file, "image_edit", None)
-        context["raw_photo"] = self.file.type in RAW_LABELS
+        context["fallback_decoder"] = self._fallback_decoder()
         context["image_edit_available"] = self._image_edit_available(request)
         context["start_editing"] = context["image_edit_available"] and is_truthy(
             request.GET.get("edit")
@@ -484,11 +483,18 @@ class ImageViewer(BaseViewer):
         )
         return context
 
-    def new_tab_url(self, content_url) -> str | None:
+    def _fallback_decoder(self) -> str:
+        """The vendored decoder the viewer converts the file with when the
+        browser cannot draw it ("heif", "jxl" or "raw"), or ''."""
         from workspace.files.services.raw_images import RAW_LABELS
 
-        # The two formats the viewer decodes itself: a tab would download them.
-        if self.file.type == "heif" or self.file.type in RAW_LABELS:
+        if self.file.type in RAW_LABELS:
+            return "raw"
+        return self.file.type if self.file.type in ("heif", "jxl") else ""
+
+    def new_tab_url(self, content_url) -> str | None:
+        # A browser without the decoder would download the file in a tab.
+        if self._fallback_decoder():
             return None
         return content_url
 

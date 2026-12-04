@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from importlib.util import find_spec
 
 from .ebooks import EBOOK_FORMATS, ebook_label
+from .jpeg_xl import is_jpeg_xl
 from .raw_images import RAW_FORMATS, is_camera_raw, label_for_name
 
 # Located without importing magika: the package pulls in onnxruntime and
@@ -114,7 +115,12 @@ def _image_label_from_ftyp(head):
 def _result(magika_result, head):
     label = magika_result.output.label
     mime_type = magika_result.output.mime_type
-    if label in _ISOBMFF_LABELS:
+    # Magika's knowledge base has a jxl label its model never predicts: it
+    # reads a JPEG XL as unknown, or a container as an ACE archive.
+    if is_jpeg_xl(head):
+        label = "jxl"
+        mime_type = _KB[label]["mime_type"]
+    elif label in _ISOBMFF_LABELS:
         image_label = _image_label_from_ftyp(head)
         if image_label and image_label != label:
             label = image_label

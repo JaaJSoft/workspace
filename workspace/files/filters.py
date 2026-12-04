@@ -262,3 +262,20 @@ class ListingFilter(_CallerMarks, filters.FilterSet):
     class Meta:
         model = File
         fields = []
+
+
+def listing_filters(*, q="", node_type=(), favorite=None, with_tag=(), ordering=""):
+    """The query string a listing reads for these values, for one named in a
+    body rather than in an address: ``ListingFilter``'s, and its order."""
+    query = {}
+    if ordering:
+        query["ordering"] = ordering
+    if q:
+        query["q"] = q
+    if node_type:
+        query["node_type"] = ",".join(node_type)
+    if favorite is not None:
+        query["favorite"] = "true" if favorite else "false"
+    if with_tag:
+        query["with_tag"] = ",".join(str(tag) for tag in with_tag)
+    return query

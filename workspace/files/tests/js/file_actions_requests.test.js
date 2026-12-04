@@ -233,3 +233,69 @@ test('an archive of a selection is asked from the download route', async () => {
 
   assert.deepEqual(alerts, ['POST /api/v1/files/download {"uuids":["a","b"]}', 'Unknown file.']);
 });
+
+// ── a whole listing, named by its query ─────────────────
+
+const LISTING = { folder: 'f', q: 'report', exclude: ['x'] };
+
+test('a mark on a whole listing is one batch naming its query', async () => {
+  const { actions, requests } = load(async () => reply(204, null));
+
+  const done = await actions.setFavorite({ query: LISTING, count: 31250 }, true);
+  await actions.setSensitive({ query: LISTING }, false);
+
+  assert.deepEqual(Array.from(done), []);
+  assert.ok(requests.every((r) => r.method === 'POST' && r.url === '/api/v1/files/batch'));
+  assert.deepEqual(requests.map(sentJson), [
+    { action: 'favorite', query: LISTING },
+    { action: 'edit', query: LISTING, data: { is_sensitive: false } },
+  ]);
+});
+
+test('a refused batch on a listing rejects with the reason, and nothing done', async () => {
+  const { actions } = load(async () => reply(400, { query: ['Only folders can be pinned.'] }));
+
+  const error = await actions.setPinned({ query: LISTING }, true).then(() => null, (refusal) => refusal);
+
+  assert.equal(error.message, 'Only folders can be pinned.');
+  assert.deepEqual(Array.from(error.done), []);
+});
+
+test('what a batch may do is asked for a listing or for rows', async () => {
+  const answer = { count: 31250, actions: [{ id: 'delete' }] };
+  const { actions, requests } = load(async () => reply(200, answer));
+
+  assert.deepEqual(await actions.fetchBatchActions({ uuids: ['a'], count: 31250, query: LISTING }), answer);
+  await actions.fetchBatchActions({ uuids: ['a', 'b'], count: 2 });
+
+  assert.ok(requests.every((r) => r.method === 'POST' && r.url === '/api/v1/files/batch/available-actions'));
+  assert.deepEqual(requests.map(sentJson), [{ query: LISTING }, { uuids: ['a', 'b'] }]);
+});
+
+test('a refused or lost question about a batch answers nothing', async () => {
+  const refused = load(async () => reply(400, { query: { folder: ['Out of reach.'] } }));
+  assert.equal(await refused.actions.fetchBatchActions({ query: LISTING }), null);
+
+  const offline = load(async () => { throw new TypeError('Failed to fetch'); });
+  assert.equal(await offline.actions.fetchBatchActions({ query: LISTING }), null);
+});
+
+test('an archive of a whole listing names its query', async () => {
+  const sent = [];
+  const ctx = loadScripts(FILE_ACTIONS, {
+    document: { getElementById: () => null },
+    getCSRFToken: () => 'token',
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    AppAlert: { error: (message) => sent.push(message) },
+    fetch: async (url, options) => {
+      sent.push(`${options.method} ${url} ${options.body}`);
+      return reply(400, { query: { folder: ['Out of reach.'] } });
+    },
+  });
+
+  await ctx.fileActions.downloadArchive({ query: { folder: 'f' }, count: 1200 });
+  await ctx.fileActions.downloadArchive({ query: { folder: 'f' }, count: 0 });
+
+  assert.deepEqual(sent, ['POST /api/v1/files/download {"query":{"folder":"f"}}', 'Out of reach.']);
+});

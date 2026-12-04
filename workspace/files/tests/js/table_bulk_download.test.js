@@ -22,6 +22,7 @@ test('the bulk bar download dispatches a bulk-action event with the selection', 
   });
   const table = ctx.fileTableWithView();
   table.selectedUuids = new Set(['uuid-1', 'uuid-2']);
+  table.bulkActions = [{ id: 'download' }];
 
   table.executeBulkAction({ id: 'download' });
 
@@ -29,4 +30,25 @@ test('the bulk bar download dispatches a bulk-action event with the selection', 
   assert.equal(dispatched[0].type, 'bulk-action');
   assert.equal(dispatched[0].detail.action, 'download');
   assert.deepEqual(Array.from(dispatched[0].detail.uuids), ['uuid-1', 'uuid-2']);
+  assert.equal(dispatched[0].detail.count, 2);
+});
+
+test('an action the selection does not take is not sent', () => {
+  const dispatched = [];
+  const ctx = loadScripts([
+    'workspace/files/ui/static/files/ui/js/file_actions.js',
+    'workspace/files/ui/static/files/ui/js/table.js',
+  ], {
+    _filePrefsCache: {},
+    document: { createDocumentFragment: () => ({ appendChild() {} }), getElementById: () => null },
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
+    dispatchEvent: (event) => dispatched.push(event),
+  });
+  const table = ctx.fileTableWithView();
+  table.selectedUuids = new Set(['uuid-1', 'uuid-2']);
+  table.bulkActions = [{ id: 'download' }];
+
+  table.executeBulkAction({ id: 'delete' });
+
+  assert.equal(dispatched.length, 0);
 });

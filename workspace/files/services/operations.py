@@ -113,6 +113,12 @@ def create_operation(user, kind, items, target_uuid=None):
     )
 
 
+def items_of(uuids, on_conflict=None):
+    """The items of an operation on *uuids*, all under one conflict choice."""
+    choice = {"on_conflict": on_conflict} if on_conflict else {}
+    return [{"uuid": uuid, **choice} for uuid in uuids]
+
+
 def _stored_item(item, default_on_conflict):
     stored = {"uuid": str(item["uuid"])}
     if default_on_conflict is not None:

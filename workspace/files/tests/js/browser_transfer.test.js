@@ -8,6 +8,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadScripts } = require('../../../common/tests/js/loader');
+const { API_ERROR_SCRIPTS } = require('./api');
 
 const OPERATIONS = '/api/v1/files/operations';
 
@@ -20,11 +21,12 @@ function finished(kind, counts, errors = []) {
   };
 }
 
-function makeBrowser({ currentFolder = '', clipboard = {}, report }) {
+function makeBrowser({ currentFolder = '', clipboard = {}, report, refusal = null, prefs = { nameCollision: 'keep_both' } }) {
   const alerts = [];
   const requests = [];
   const events = [];
   const ctx = loadScripts([
+    ...API_ERROR_SCRIPTS,
     'workspace/files/ui/static/files/ui/js/file_operations.js',
     'workspace/files/ui/static/files/ui/js/file_actions.js',
     'workspace/files/ui/static/files/ui/js/browser.js',
@@ -41,7 +43,7 @@ function makeBrowser({ currentFolder = '', clipboard = {}, report }) {
     location: { pathname: '/files', search: '' },
     getCSRFToken: () => 'token',
     // Collisions are resolved without asking, so no sibling listing is fetched.
-    getFilePrefs: () => ({ nameCollision: 'keep_both' }),
+    getFilePrefs: () => prefs,
     addEventListener: () => {},
     dispatchEvent: (event) => { events.push(event.type); return true; },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
@@ -49,6 +51,7 @@ function makeBrowser({ currentFolder = '', clipboard = {}, report }) {
   const store = ctx.createFileOperations({
     request: async (url, { method, body }) => {
       requests.push([method, url, body === undefined ? null : JSON.parse(JSON.stringify(body))]);
+      if (method === 'POST' && refusal) return { ok: false, status: refusal.status, body: refusal.body };
       return method === 'POST' ? { ok: true, status: 202, body: report } : { ok: true, status: 204, body: null };
     },
     notify: (type) => events.push(type),
@@ -62,11 +65,11 @@ function makeBrowser({ currentFolder = '', clipboard = {}, report }) {
   };
   ctx.fileClipboard = {
     cut: () => {}, copy: () => {}, clear: () => { events.push('clipboard-cleared'); },
-    getItems: () => [], isCopy: () => false, ...clipboard,
+    getItems: () => [], getListing: () => null, isCopy: () => false, ...clipboard,
   };
   const browser = ctx.fileBrowser();
   const posted = () => requests.filter(([method]) => method === 'POST').map(([, url, body]) => [url, body]);
-  return { browser, alerts, posted, events };
+  return { ctx, browser, alerts, posted, events };
 }
 
 test('pasting cut items moves them all in one operation into the current folder', async () => {
@@ -184,4 +187,164 @@ test('emptying the trash names no items', async () => {
 
   assert.deepEqual(posted(), [[OPERATIONS, { kind: 'empty_trash' }]]);
   assert.equal(browser.cleaningTrash, false);
+});
+
+// --- A whole listing, named by its query -------------------------------------
+
+const LISTING = { folder: 'src', q: 'report', include_hidden: false };
+const WHOLE = { uuids: ['a', 'b'], count: 1200, query: LISTING };
+
+test('a bulk trash of a whole listing names its query, not its rows', async () => {
+  const { browser, alerts, posted, events } = makeBrowser({ report: finished('trash', { done: 1200 }) });
+
+  await browser.bulkDeleteItems(WHOLE);
+
+  assert.deepEqual(posted(), [[OPERATIONS, { kind: 'trash', query: LISTING }]]);
+  assert.deepEqual(Array.from(alerts), [['success', 'Deleted 1200 items']]);
+  assert.ok(events.includes('clear-file-selection'));
+});
+
+test('restoring and purging a whole listing name its query', async () => {
+  for (const [kind, act] of [['restore', 'bulkRestoreItems'], ['purge', 'bulkPurgeItems']]) {
+    const { ctx, browser, posted } = makeBrowser({ report: finished(kind, { done: 1200 }) });
+    ctx.AppDialog = { confirm: async () => true };
+
+    await browser[act]({ uuids: [], count: 1200, query: { view: 'trash', include_hidden: false } });
+
+    assert.deepEqual(posted(), [[OPERATIONS, { kind, query: { view: 'trash', include_hidden: false } }]]);
+  }
+});
+
+test('a deletion to confirm says how many items the listing counts', async () => {
+  const asked = [];
+  const { ctx, browser, posted } = makeBrowser({
+    report: finished('trash', { done: 1200 }),
+    prefs: { confirmBeforeDelete: true },
+  });
+  ctx.AppDialog = { confirm: async (options) => { asked.push(options.title); return false; } };
+
+  await browser.bulkDeleteItems(WHOLE);
+
+  assert.deepEqual(asked, ['Delete 1200 items?']);
+  assert.deepEqual(posted(), []);
+});
+
+test('cutting a whole listing puts its query on the clipboard, with where it came from', () => {
+  const clipped = [];
+  const { browser, alerts } = makeBrowser({
+    currentFolder: 'src',
+    clipboard: { cut: (items, listing) => clipped.push([Array.from(items), listing]) },
+  });
+
+  browser.bulkCutToClipboard(WHOLE);
+
+  assert.deepEqual(JSON.parse(JSON.stringify(clipped)), [[[], { query: LISTING, count: 1200, sourceFolder: 'src' }]]);
+  assert.deepEqual(Array.from(alerts), [['info', '1200 items cut to clipboard']]);
+});
+
+test('a listing that is no folder says nothing of where its items come from', () => {
+  const clipped = [];
+  const { browser } = makeBrowser({ clipboard: { copy: (items, listing) => clipped.push(listing) } });
+
+  browser.bulkCopyToClipboard({ uuids: [], count: 300, query: { view: 'favorites', include_hidden: false } });
+
+  assert.equal('sourceFolder' in clipped[0], true);
+  assert.equal(clipped[0].sourceFolder, undefined);
+});
+
+test('pasting a cut listing moves it in one operation, under one conflict choice', async () => {
+  const { browser, alerts, posted, events } = makeBrowser({
+    currentFolder: 'target',
+    clipboard: { getListing: () => ({ query: LISTING, count: 1200, sourceFolder: 'src' }), isCopy: () => false },
+    report: finished('move', { done: 1190, renamed: 10 }),
+  });
+
+  await browser.pasteFromClipboard();
+
+  assert.deepEqual(posted(), [[OPERATIONS, {
+    kind: 'move', query: LISTING, on_conflict: 'rename', target: 'target',
+  }]]);
+  assert.deepEqual(Array.from(alerts), [['success', 'Moved 1190 items, kept 10 under a new name']]);
+  assert.ok(events.includes('clipboard-cleared'));
+});
+
+test('a listing copied back into its own folder asks about no conflict', async () => {
+  const { ctx, browser, posted } = makeBrowser({
+    currentFolder: 'src',
+    clipboard: { getListing: () => ({ query: LISTING, count: 1200, sourceFolder: 'src' }), isCopy: () => true },
+    report: finished('copy', { done: 1200 }),
+    prefs: { nameCollision: 'ask' },
+  });
+  ctx.AppDialog = { select: () => assert.fail('a duplicate collides with nothing') };
+
+  await browser.pasteFromClipboard();
+
+  assert.deepEqual(posted(), [[OPERATIONS, { kind: 'copy', query: LISTING, target: 'src' }]]);
+});
+
+test('a preference to ask is asked once for the whole listing', async () => {
+  const asked = [];
+  const { ctx, browser, posted } = makeBrowser({
+    currentFolder: 'target',
+    clipboard: { getListing: () => ({ query: LISTING, count: 1200, sourceFolder: 'src' }), isCopy: () => true },
+    report: finished('copy', { done: 1200 }),
+    prefs: { nameCollision: 'ask' },
+  });
+  ctx.AppDialog = { select: async (options) => { asked.push(options.options.map((o) => o.value)); return 'skip'; } };
+
+  await browser.pasteFromClipboard();
+
+  assert.deepEqual(JSON.parse(JSON.stringify(asked)), [['rename', 'replace', 'skip']]);
+  assert.deepEqual(posted(), [[OPERATIONS, {
+    kind: 'copy', query: LISTING, on_conflict: 'skip', target: 'target',
+  }]]);
+});
+
+test('closing that question starts nothing and keeps the clipboard', async () => {
+  const { ctx, browser, posted, events } = makeBrowser({
+    currentFolder: 'target',
+    clipboard: { getListing: () => ({ query: LISTING, count: 1200, sourceFolder: 'src' }), isCopy: () => false },
+    report: finished('move', { done: 1200 }),
+    prefs: { nameCollision: 'ask' },
+  });
+  ctx.AppDialog = { select: async () => null };
+
+  await browser.pasteFromClipboard();
+
+  assert.deepEqual(posted(), []);
+  assert.ok(!events.includes('clipboard-cleared'));
+});
+
+test('a dropped listing moves by its query into the target folder', async () => {
+  const { browser, posted, events } = makeBrowser({ report: finished('move', { done: 1200 }) });
+
+  await browser.moveItemsTo([{ uuid: 'a' }], 'dest', { query: LISTING, count: 1200, sourceFolder: 'src' });
+
+  assert.deepEqual(posted(), [[OPERATIONS, {
+    kind: 'move', query: LISTING, on_conflict: 'rename', target: 'dest',
+  }]]);
+  assert.ok(events.includes('clear-file-selection'));
+});
+
+const TOO_MANY = { status: 429, body: { detail: 'Too many operations in progress. Wait for one to finish.' } };
+
+test('a paste the server refuses keeps the cut listing on the clipboard', async () => {
+  const { browser, alerts, events } = makeBrowser({
+    currentFolder: 'target',
+    clipboard: { getListing: () => ({ query: LISTING, count: 1200, sourceFolder: 'src' }), isCopy: () => false },
+    refusal: TOO_MANY,
+  });
+
+  await browser.pasteFromClipboard();
+
+  assert.deepEqual(Array.from(alerts), [['error', TOO_MANY.body.detail]]);
+  assert.ok(!events.includes('clipboard-cleared'));
+});
+
+test('a drop the server refuses keeps the listing selected', async () => {
+  const { browser, events } = makeBrowser({ refusal: TOO_MANY });
+
+  await browser.moveItemsTo([], 'dest', { query: LISTING, count: 1200, sourceFolder: 'src' });
+
+  assert.ok(!events.includes('clear-file-selection'));
 });

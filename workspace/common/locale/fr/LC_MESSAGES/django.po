@@ -71,6 +71,10 @@ msgstr "L’état actuel ne le permet pas."
 msgid "The same uuid is listed twice."
 msgstr "Le même uuid est listé deux fois."
 
+#: serializers.py
+msgid "Name the rows one by one or by a query, not both."
+msgstr "Désignez les lignes une à une ou par une requête, pas les deux."
+
 #: templates/ui/partials/attachment_menu.html
 msgid "Attach files"
 msgstr "Joindre des fichiers"

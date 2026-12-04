@@ -40,7 +40,7 @@ window.fileDragMove = (function () {
   // folder (favorites, recent, a tag): every item then has its own parent
   // and the server is the one to say.
   function canDrop(drag, folderId) {
-    if (!drag || !drag.items.length) return false;
+    if (!drag || !(drag.items.length || drag.query)) return false;
     if (drag.items.some((item) => item.uuid === folderId)) return false;
     if (drag.sourceFolder !== undefined && drag.sourceFolder === folderId) return false;
     return true;
@@ -95,12 +95,16 @@ window.fileDragMove = (function () {
 
   // items: [{uuid, name, nodeType}]. Sets the payload only - the caller
   // owns effectAllowed, since a folder drag also carries the pin gesture.
-  function start(dataTransfer, items, { sourceFolder, sources = [] } = {}) {
+  // A whole listing drags as its query and its count: the items are then
+  // only the rows the page holds of it.
+  function start(dataTransfer, items, { sourceFolder, sources = [], query, count } = {}) {
     current = { items, sourceFolder };
+    if (query) Object.assign(current, { query, count });
     dataTransfer.setData(MIME, JSON.stringify(current));
     sourceElements = Array.from(sources);
     for (const el of sourceElements) el.classList.add(SOURCE_CLASS);
-    if (items.length > 1) setDragImage(dataTransfer, items.length);
+    const dragged = query ? count : items.length;
+    if (dragged > 1) setDragImage(dataTransfer, dragged);
   }
 
   function end() {
@@ -140,6 +144,9 @@ window.fileDragMove = (function () {
       new CustomEvent(EVENT, {
         detail: {
           items: drag.items.map((item) => ({ ...item, sourceFolder: drag.sourceFolder })),
+          listing: drag.query
+            ? { query: drag.query, count: drag.count, sourceFolder: drag.sourceFolder }
+            : null,
           targetFolderId: folderId,
           targetName: target.dataset.dropFolderName || '',
         },

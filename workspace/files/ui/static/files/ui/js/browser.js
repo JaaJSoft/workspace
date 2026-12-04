@@ -120,7 +120,7 @@ window.fileBrowser = function fileBrowser() {
 
       // A drop on a folder, from the listing, the breadcrumbs or the sidebar
       window.addEventListener('file-move-request', (e) => {
-        this.moveItemsTo(e.detail.items, e.detail.targetFolderId);
+        this.moveItemsTo(e.detail.items, e.detail.targetFolderId, e.detail.listing);
       });
 
       // Each file the upload queue puts on the server (or discards again) is
@@ -173,41 +173,61 @@ window.fileBrowser = function fileBrowser() {
       });
 
       // Listen for bulk actions
+      // Listen for bulk actions. The event names its selection flat: the
+      // uuids of the rows the page holds, and for a whole listing the
+      // query that names it and how many items it counts.
       window.addEventListener('bulk-action', (e) => {
-        const { action, uuids, add } = e.detail;
+        const { action, add } = e.detail;
+        const selection = e.detail;
         switch (action) {
           case 'delete':
-            this.bulkDeleteItems(uuids);
+            this.bulkDeleteItems(selection);
             break;
           case 'favorite':
-            this.bulkToggleFavorite(uuids, add);
+            this.bulkToggleFavorite(selection, add);
             break;
           case 'cut':
-            this.bulkCutToClipboard(uuids);
+            this.bulkCutToClipboard(selection);
             break;
           case 'copy':
-            this.bulkCopyToClipboard(uuids);
+            this.bulkCopyToClipboard(selection);
             break;
           case 'paste':
             this.pasteFromClipboard();
             break;
           case 'restore':
-            this.bulkRestoreItems(uuids);
+            this.bulkRestoreItems(selection);
             break;
           case 'purge':
-            this.bulkPurgeItems(uuids);
+            this.bulkPurgeItems(selection);
             break;
           case 'pin':
-            this.bulkTogglePin(uuids, add);
+            this.bulkTogglePin(selection, add);
             break;
           case 'sensitive':
-            this.markSensitive(uuids, add);
+            this.markSensitive(selection, add);
             break;
           case 'download':
-            this.bulkDownload(uuids);
+            this.bulkDownload(selection);
             break;
         }
       });
+    },
+
+    // The selection a bulk action is handed, in one shape: `uuids` for the
+    // rows the page holds, `count` for how many items it is, and `query`
+    // when it is a whole listing, which the server then reads in place of
+    // the uuids. A bare array of uuids is a selection of those.
+    _selection(rows) {
+      if (Array.isArray(rows)) return { uuids: rows, count: rows.length };
+      const uuids = (rows && rows.uuids) || [];
+      const query = (rows && rows.query) || null;
+      return { uuids, query, count: query ? rows.count || 0 : uuids.length };
+    },
+
+    // What the helpers of file_actions.js take for *selection*.
+    _rowsOf(selection) {
+      return selection.query ? { query: selection.query, count: selection.count } : selection.uuids;
     },
 
     showCreateFolderDialog() {
@@ -704,13 +724,16 @@ window.fileBrowser = function fileBrowser() {
 
     // Runs a batch operation on *uuids*, greying their rows while it goes,
     // and tells how it ended. *items* replaces the bare uuids when each one
-    // carries a conflict choice; *summary* words a success worth announcing.
-    // The listing refreshes on `file-operation-finished`, wherever the
-    // operation was started. Returns the report, or null when refused.
-    async _runOperation(kind, uuids, { target, items, summary } = {}) {
+    // carries a conflict choice; *query* names a whole listing in their
+    // place, under the one *onConflict* choice; *summary* words a success
+    // worth announcing. The listing refreshes on `file-operation-finished`,
+    // wherever the operation was started. Returns the report, or null when
+    // refused.
+    async _runOperation(kind, uuids, { target, items, query, onConflict, summary } = {}) {
       this._startLoading(...uuids);
       try {
         const options = target === undefined ? {} : { target };
+        if (query) Object.assign(options, { query, onConflict });
         const report = await window.fileOperations.run(kind, items || uuids, options);
         window.fileOperations.announce(report, { summary });
         return report;
@@ -729,20 +752,22 @@ window.fileBrowser = function fileBrowser() {
     },
 
 
-    async markSensitive(uuids, sensitive) {
-      if (!uuids.length) return;
+    async markSensitive(rows, sensitive) {
+      const selection = this._selection(rows);
+      if (!selection.count) return;
+      const uuids = selection.uuids;
       this._startLoading(...uuids);
       // Part of a long selection may have gone through before a refusal.
       let changed = true;
       try {
-        await window.fileActions.setSensitive(uuids, sensitive);
+        await window.fileActions.setSensitive(this._rowsOf(selection), sensitive);
       } catch (error) {
         window.AppAlert.error(error.message || gettext('Failed to update the files'));
         changed = Boolean(error.done && error.done.length);
       } finally {
         this._stopLoading(...uuids);
       }
-      if (changed) this.refreshFolderBrowser(uuids);
+      if (changed) this.refreshFolderBrowser(selection.query ? undefined : uuids);
     },
 
     async togglePin(uuid, isPinned) {
@@ -752,11 +777,12 @@ window.fileBrowser = function fileBrowser() {
 
 
     // Bulk actions
-    async bulkDeleteItems(uuids) {
-      if (!uuids || uuids.length === 0) return;
+    async bulkDeleteItems(rows) {
+      const selection = this._selection(rows);
+      if (!selection.count) return;
 
       if (window.getFilePrefs().confirmBeforeDelete) {
-        const count = uuids.length;
+        const count = selection.count;
         const confirmed = await AppDialog.confirm({
           title: interpolate(ngettext('Delete %(count)s item?', 'Delete %(count)s items?', count), { count }, true),
           message: interpolate(
@@ -776,7 +802,8 @@ window.fileBrowser = function fileBrowser() {
         if (!confirmed) return;
       }
 
-      await this._runOperation('trash', uuids, {
+      await this._runOperation('trash', selection.uuids, {
+        query: selection.query,
         summary: (report) => interpolate(
           ngettext('Deleted %(count)s item', 'Deleted %(count)s items', report.counts.done || 0),
           { count: report.counts.done || 0 },
@@ -786,12 +813,12 @@ window.fileBrowser = function fileBrowser() {
       window.dispatchEvent(new CustomEvent('clear-file-selection'));
     },
 
-    async bulkToggleFavorite(uuids, add) {
-      if (!uuids || uuids.length === 0) return;
-      const done = await this._mark(window.fileActions.setFavorite, uuids, add, gettext('Failed to update favorites'));
-      if (done) {
-        const success = done.length;
-        this._announceMarks(success, uuids.length - success, add
+    async bulkToggleFavorite(rows, add) {
+      const selection = this._selection(rows);
+      if (!selection.count) return;
+      const success = await this._mark(window.fileActions.setFavorite, selection, add, gettext('Failed to update favorites'));
+      if (success !== null) {
+        this._announceMarks(success, selection.count - success, add
           ? { done: ngettext('Added to favorites: %(count)s item', 'Added to favorites: %(count)s items', success),
               partial: gettext('Added to favorites: %(success)s succeeded, %(failed)s failed') }
           : { done: ngettext('Removed from favorites: %(count)s item', 'Removed from favorites: %(count)s items', success),
@@ -800,25 +827,28 @@ window.fileBrowser = function fileBrowser() {
       window.dispatchEvent(new CustomEvent('clear-file-selection'));
     },
 
-    // Mark or unmark *uuids*, greying their rows meanwhile. Resolves to the
-    // uuids now as asked: fewer than *uuids* when the server refused part of
-    // a long selection, null when it changed none. A refusal is announced.
-    async _mark(setter, uuids, value, failure) {
+    // Mark or unmark *rows* - uuids, or a selection - greying their rows
+    // meanwhile. Resolves to how many items are now as asked: fewer than the
+    // selection when the server refused part of a long one, null when it
+    // changed none. A whole listing changes whole or not at all. A refusal
+    // is announced.
+    async _mark(setter, rows, value, failure) {
+      const selection = this._selection(rows);
+      const uuids = selection.uuids;
       this._startLoading(...uuids);
       let done = null;
       try {
-        done = await setter(uuids, value);
+        done = await setter(this._rowsOf(selection), value);
       } catch (error) {
         window.AppAlert.error(error.message || failure);
         if (error.done && error.done.length) done = error.done;
       } finally {
         this._stopLoading(...uuids);
       }
-      if (done) {
-        window.dispatchEvent(new CustomEvent('pinned-folders-changed'));
-        this.refreshFolderBrowser(uuids);
-      }
-      return done;
+      if (!done) return null;
+      window.dispatchEvent(new CustomEvent('pinned-folders-changed'));
+      this.refreshFolderBrowser(selection.query ? undefined : uuids);
+      return selection.query ? selection.count : done.length;
     },
 
     _announceMarks(success, failed, { done, partial }) {
@@ -830,10 +860,11 @@ window.fileBrowser = function fileBrowser() {
     },
 
 
-    async bulkRestoreItems(uuids) {
-      if (!uuids || uuids.length === 0) return;
+    async bulkRestoreItems(rows) {
+      const selection = this._selection(rows);
+      if (!selection.count) return;
 
-      const count = uuids.length;
+      const count = selection.count;
       const confirmed = await AppDialog.confirm({
         title: gettext('Restore items?'),
         message: interpolate(ngettext('Restore %(count)s item from trash?', 'Restore %(count)s items from trash?', count), { count }, true),
@@ -844,7 +875,8 @@ window.fileBrowser = function fileBrowser() {
       });
       if (!confirmed) return;
 
-      await this._runOperation('restore', uuids, {
+      await this._runOperation('restore', selection.uuids, {
+        query: selection.query,
         summary: (report) => interpolate(
           ngettext('Restored %(count)s item', 'Restored %(count)s items', report.counts.done || 0),
           { count: report.counts.done || 0 },
@@ -854,10 +886,11 @@ window.fileBrowser = function fileBrowser() {
       window.dispatchEvent(new CustomEvent('clear-file-selection'));
     },
 
-    async bulkPurgeItems(uuids) {
-      if (!uuids || uuids.length === 0) return;
+    async bulkPurgeItems(rows) {
+      const selection = this._selection(rows);
+      if (!selection.count) return;
 
-      const count = uuids.length;
+      const count = selection.count;
       const confirmed = await AppDialog.confirm({
         title: gettext('Delete permanently?'),
         message: interpolate(
@@ -876,7 +909,8 @@ window.fileBrowser = function fileBrowser() {
       });
       if (!confirmed) return;
 
-      await this._runOperation('purge', uuids, {
+      await this._runOperation('purge', selection.uuids, {
+        query: selection.query,
         summary: (report) => interpolate(
           ngettext(
             'Permanently deleted %(count)s item',
@@ -890,16 +924,16 @@ window.fileBrowser = function fileBrowser() {
       window.dispatchEvent(new CustomEvent('clear-file-selection'));
     },
 
-    bulkDownload(uuids) {
-      return window.fileActions.downloadArchive(uuids);
+    bulkDownload(rows) {
+      return window.fileActions.downloadArchive(this._rowsOf(this._selection(rows)));
     },
 
-    async bulkTogglePin(uuids, add) {
-      if (!uuids || uuids.length === 0) return;
-      const done = await this._mark(window.fileActions.setPinned, uuids, add, gettext('Failed to update pin'));
-      if (done) {
-        const success = done.length;
-        this._announceMarks(success, uuids.length - success, add
+    async bulkTogglePin(rows, add) {
+      const selection = this._selection(rows);
+      if (!selection.count) return;
+      const success = await this._mark(window.fileActions.setPinned, selection, add, gettext('Failed to update pin'));
+      if (success !== null) {
+        this._announceMarks(success, selection.count - success, add
           ? { done: ngettext('Pinned %(count)s item', 'Pinned %(count)s items', success),
               partial: gettext('Pinned %(success)s items, %(failed)s failed') }
           : { done: ngettext('Unpinned %(count)s item', 'Unpinned %(count)s items', success),
@@ -909,11 +943,12 @@ window.fileBrowser = function fileBrowser() {
     },
 
 
-    // Clipboard operations
-    cutToClipboard(items) {
-      if (!items || items.length === 0) return;
-      window.fileClipboard.cut(this._tagSourceFolder(items));
-      const count = items.length;
+    // Clipboard operations. *listing* is a whole listing taken in place of
+    // items: its query and its count.
+    cutToClipboard(items, listing = null) {
+      if (!listing && (!items || items.length === 0)) return;
+      window.fileClipboard.cut(listing ? [] : this._tagSourceFolder(items), this._tagListingSource(listing));
+      const count = listing ? listing.count : items.length;
       window.AppAlert.info(interpolate(
         ngettext('%(count)s item cut to clipboard', '%(count)s items cut to clipboard', count),
         { count },
@@ -921,10 +956,10 @@ window.fileBrowser = function fileBrowser() {
       ));
     },
 
-    copyToClipboard(items) {
-      if (!items || items.length === 0) return;
-      window.fileClipboard.copy(this._tagSourceFolder(items));
-      const count = items.length;
+    copyToClipboard(items, listing = null) {
+      if (!listing && (!items || items.length === 0)) return;
+      window.fileClipboard.copy(listing ? [] : this._tagSourceFolder(items), this._tagListingSource(listing));
+      const count = listing ? listing.count : items.length;
       window.AppAlert.info(interpolate(
         ngettext('%(count)s item copied to clipboard', '%(count)s items copied to clipboard', count),
         { count },
@@ -932,18 +967,30 @@ window.fileBrowser = function fileBrowser() {
       ));
     },
 
-    bulkCutToClipboard(uuids) {
-      if (!uuids || uuids.length === 0) return;
-      const items = this._getItemsFromUuids(uuids);
-      this.cutToClipboard(items);
+    bulkCutToClipboard(rows) {
+      const selection = this._selection(rows);
+      if (!selection.count) return;
+      this.cutToClipboard(this._getItemsFromUuids(selection.uuids), this._listingOf(selection));
       window.dispatchEvent(new CustomEvent('clear-file-selection'));
     },
 
-    bulkCopyToClipboard(uuids) {
-      if (!uuids || uuids.length === 0) return;
-      const items = this._getItemsFromUuids(uuids);
-      this.copyToClipboard(items);
+    bulkCopyToClipboard(rows) {
+      const selection = this._selection(rows);
+      if (!selection.count) return;
+      this.copyToClipboard(this._getItemsFromUuids(selection.uuids), this._listingOf(selection));
       window.dispatchEvent(new CustomEvent('clear-file-selection'));
+    },
+
+    _listingOf(selection) {
+      return selection.query ? { query: selection.query, count: selection.count } : null;
+    },
+
+    // Where a whole listing was taken from, as _tagSourceFolder says it of
+    // items: undefined when the listing is not a folder.
+    _tagListingSource(listing) {
+      if (!listing) return null;
+      const named = listing.query.tag || listing.query.view;
+      return { ...listing, sourceFolder: named ? undefined : listing.query.folder || null };
     },
 
     // Paste needs to know where an item came from: pasting a copy back into
@@ -967,13 +1014,20 @@ window.fileBrowser = function fileBrowser() {
 
     async pasteFromClipboard() {
       const items = window.fileClipboard.getItems();
-      if (!items || items.length === 0) {
+      const listing = window.fileClipboard.getListing();
+      if (!listing && (!items || items.length === 0)) {
         window.AppAlert.warning(gettext('Clipboard is empty'));
         return;
       }
 
       const isCopy = window.fileClipboard.isCopy();
-      await this._transferItems(items, this.currentFolder || null, { isCopy });
+      const target = this.currentFolder || null;
+      if (listing) {
+        // Kept on the clipboard when nothing started.
+        if (!await this._transferListing(listing, target, { isCopy })) return;
+      } else {
+        await this._transferItems(items, target, { isCopy });
+      }
 
       // Only clear clipboard on cut (move), keep it for copy
       if (!isCopy) {
@@ -983,10 +1037,60 @@ window.fileBrowser = function fileBrowser() {
 
     // A drop on a folder (listing, breadcrumb or sidebar entry) - see
     // drag_move.js for the gesture, this is where the move happens.
-    async moveItemsTo(items, targetFolderId) {
-      if (!items || items.length === 0) return;
-      await this._transferItems(items, targetFolderId, { isCopy: false });
+    async moveItemsTo(items, targetFolderId, listing = null) {
+      if (listing) {
+        if (!await this._transferListing(listing, targetFolderId, { isCopy: false })) return;
+      } else {
+        if (!items || items.length === 0) return;
+        await this._transferItems(items, targetFolderId, { isCopy: false });
+      }
       window.dispatchEvent(new CustomEvent('clear-file-selection'));
+    },
+
+    // Moves (or copies) every item of a whole listing into targetFolderId.
+    // The page holds a part of its rows, so name collisions cannot be asked
+    // about one by one: one choice goes for them all, the user's preference
+    // or, when it says to ask, a single question. Returns false when that
+    // question is closed or the server refuses the operation: nothing
+    // started, and what was cut or selected is still there to try again.
+    async _transferListing(listing, targetFolderId, { isCopy }) {
+      let onConflict;
+      // Back into its own folder, a copy is a duplicate the server suffixes
+      // and a move has nothing to move: neither collides.
+      const staying = listing.sourceFolder !== undefined && (listing.sourceFolder || null) === targetFolderId;
+      if (!staying) {
+        onConflict = await this._decideListingCollisions();
+        if (!onConflict) return false;
+      }
+      const report = await this._runOperation(isCopy ? 'copy' : 'move', [], {
+        target: targetFolderId,
+        query: listing.query,
+        onConflict,
+        summary: (report) => this._pasteSummary(isCopy, report.counts),
+      });
+      return report !== null;
+    },
+
+    // What every name collision of a whole listing does: 'replace',
+    // 'rename' or 'skip', null when the user closed the question.
+    async _decideListingCollisions() {
+      const mode = window.getFilePrefs().nameCollision || 'ask';
+      const decided = { replace: 'replace', keep_both: 'rename', skip: 'skip' }[mode];
+      if (decided) return decided;
+      const answer = await AppDialog.select({
+        title: gettext('Files with the same name'),
+        message: gettext('Some of these files may already exist in the destination. What should happen to a file whose name is taken?'),
+        options: [
+          { value: 'rename', label: gettext('Keep both (rename the new file)') },
+          { value: 'replace', label: gettext('Replace the existing file') },
+          { value: 'skip', label: gettext('Skip this file') },
+        ],
+        value: 'rename',
+        okLabel: gettext('Continue'),
+        icon: 'files',
+        iconClass: 'bg-module/15 text-module',
+      });
+      return answer || null;
     },
 
     // Moves (or copies) every item into targetFolderId, resolving name

@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from workspace.files.services import operations
+from workspace.files.services.listing import queried_nodes
 
 from ..models import FileOperation
 from ..serializers import FileOperationCreateSerializer, FileOperationSerializer
@@ -46,7 +47,9 @@ class FileOperationListView(APIView):
         description=(
             "Move, copy, trash, restore, purge or extract the given items, "
             "or empty the caller's trash. This is the only way to do any of "
-            "these. The request only records the batch: a worker goes "
+            "these. The items are named one by one in 'items', or by "
+            "'query': a listing, whose every node at the time of the request "
+            "is an item. The request only records the batch: a worker goes "
             "through it one item at a time, and progress reaches the caller "
             "as 'operation' events on the files event stream. An item that "
             "cannot go through - out of reach, locked, name taken - is "
@@ -60,12 +63,21 @@ class FileOperationListView(APIView):
         },
     )
     def post(self, request):
-        serializer = FileOperationCreateSerializer(data=request.data)
+        serializer = FileOperationCreateSerializer(
+            data=request.data, context={"request": request}
+        )
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        if "query" in data:
+            listed = queried_nodes(request, data["query"], ordered=True)
+            items = operations.items_of(
+                listed.values_list("pk", flat=True), data.get("on_conflict")
+            )
+        else:
+            items = data["items"]
         try:
             operation = operations.create_operation(
-                request.user, data["kind"], data["items"], data.get("target")
+                request.user, data["kind"], items, data.get("target")
             )
         except operations.TargetUnavailable as error:
             # Same answer whether the folder is missing or out of reach.

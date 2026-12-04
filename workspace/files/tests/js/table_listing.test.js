@@ -1,8 +1,8 @@
 'use strict';
 
-// The rows a listing holds are the server's: pages appended at the end, the
-// items a change touches rendered again and put where the server says, and
-// everything read before selecting it all (table.js).
+// The rows a listing holds are the server's: pages appended at the end, and
+// the items a change touches rendered again and put where the server says
+// (table.js).
 
 const assert = require('node:assert');
 const { test } = require('node:test');
@@ -254,7 +254,7 @@ test('an item twice, a page crossing a refresh, keeps its first element', () => 
   assert.equal(table.loadedCount, 3);
 });
 
-// --- Pages, and selecting them all -----------------------------------------
+// --- Pages ------------------------------------------------------------------
 
 test('the box reads partial while rows remain to load, all once none do', () => {
   const { table } = makeTable({ uuids: ['a', 'b'] });
@@ -267,41 +267,15 @@ test('the box reads partial while rows remain to load, all once none do', () => 
   assert.equal(table.selectAllState(), 'all');
 });
 
-test('selecting all reads every row left, then selects them', async () => {
-  const { ctx, table, items, more } = makeTable({ uuids: ['a'], cursor: 'c1' });
-  const pages = [['b'], ['c']];
-  const loads = [];
-  ctx.Alpine = {
-    $data: (sentinel) => ({
-      async load(all) {
-        loads.push([sentinel.dataset.cursor, all]);
-        pages.shift().forEach((uuid) => items.append(makeItem(uuid)));
-        more.sentinel = pages.length ? { dataset: { cursor: 'c2', url: '/files/f?after=c2' } } : null;
-        table._rowsChanged();
-        table.hasMore = !!more.sentinel;
-      },
-    }),
-  };
-  table.hasMore = true;
+test('selecting all of a listing loaded whole selects its rows', () => {
+  const { table, requests } = makeTable({ uuids: ['a', 'b'] });
 
-  await table.toggleSelectAll();
+  table.toggleSelectAll();
 
-  assert.deepStrictEqual(loads, [['c1', true], ['c2', true]]);
-  assert.deepStrictEqual(Array.from(table.selectedUuids), ['a', 'b', 'c']);
+  assert.equal(table.wholeListing, false);
+  assert.deepStrictEqual(Array.from(table.selectedUuids), ['a', 'b']);
   assert.equal(table.selectAllState(), 'all');
-});
-
-test('selecting all stops at a page that fails to load', async () => {
-  const { ctx, table } = makeTable({ uuids: ['a'], cursor: 'c1' });
-  let loads = 0;
-  ctx.Alpine = { $data: () => ({ async load() { loads += 1; } }) };
-  table.hasMore = true;
-
-  await table.toggleSelectAll();
-
-  assert.equal(loads, 1);
-  assert.deepStrictEqual(Array.from(table.selectedUuids), ['a']);
-  assert.equal(table.selectAllState(), 'partial');
+  assert.deepStrictEqual(requests, []);
 });
 
 test('the footer and the sentinel an answer brings update what the toolbar reads', () => {
@@ -340,7 +314,7 @@ test('the sentinel appends the next page, once however often it is asked', async
   const { sentinel, requests } = makeSentinel(() => new Promise((resolve) => { land = resolve; }));
 
   const first = sentinel.load();
-  const second = sentinel.load(true);
+  const second = sentinel.load();
   assert.ok(first === second);
   assert.equal(sentinel.loading, true);
   land();
@@ -351,14 +325,6 @@ test('the sentinel appends the next page, once however often it is asked', async
     { targets: ['listing-items', 'listing-more'], focus: false },
   ]]);
   assert.equal(sentinel.loading, false);
-});
-
-test('the sentinel reads every row left when asked for all', async () => {
-  const { sentinel, requests } = makeSentinel(() => Promise.resolve());
-
-  await sentinel.load(true);
-
-  assert.equal(requests[0][0], '/files/f?q=r&after=c1&all=1');
 });
 
 test('a page that fails leaves the sentinel ready for a retry', async () => {

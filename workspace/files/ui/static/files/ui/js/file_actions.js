@@ -72,32 +72,66 @@ window.fileActions = {
         });
     },
 
-    // ── Favorites, pins and sensitive files ──────────────
-
-    // Each resolves to the uuids, all as asked, and rejects when the server
-    // refused: with its reason as the message, empty when it gave none, and
-    // in `done` the uuids of the slices that went through before.
-    setFavorite: function(uuids, favorite) {
-        return window.fileActions._batch(favorite ? 'favorite' : 'unfavorite', uuids);
+    // What a batch may do to a selection: POST
+    // /api/v1/files/batch/available-actions answers how many items it holds
+    // and the bulk actions every one of them takes. `selection` names its
+    // rows one by one (`uuids`) or by the listing that holds them (`query`).
+    // Resolves to { count, actions }, or null when the server refused.
+    fetchBatchActions: async function(selection) {
+        const named = selection.query ? { query: selection.query } : { uuids: selection.uuids };
+        const resp = await window.fileActions._send('/api/v1/files/batch/available-actions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
+            body: JSON.stringify(named),
+        });
+        return resp && resp.ok ? resp.json() : null;
     },
 
-    setPinned: function(uuids, pinned) {
-        return window.fileActions._batch(pinned ? 'pin' : 'unpin', uuids);
+    // ── Favorites, pins and sensitive files ──────────────
+
+    // `rows` is an array of uuids, or { query } for a whole listing, which
+    // the server reads itself. Each resolves to the uuids now as asked - an
+    // empty array for a listing, changed whole - and rejects when the server
+    // refused: with its reason as the message, empty when it gave none, and
+    // in `done` the uuids of the slices that went through before.
+    setFavorite: function(rows, favorite) {
+        return window.fileActions._batch(favorite ? 'favorite' : 'unfavorite', rows);
+    },
+
+    setPinned: function(rows, pinned) {
+        return window.fileActions._batch(pinned ? 'pin' : 'unpin', rows);
     },
 
     // Blurs the previews of the files for everyone who can open them, or
     // stops blurring them.
-    setSensitive: function(uuids, sensitive) {
-        return window.fileActions._batch('edit', uuids, { is_sensitive: sensitive });
+    setSensitive: function(rows, sensitive) {
+        return window.fileActions._batch('edit', rows, { is_sensitive: sensitive });
     },
 
     // POST /api/v1/files/batch changes every row it is sent or none, and
     // takes REQUEST_LIMIT uuids: a larger selection goes in slices. A slice
     // refused after another went through rejects like any refusal, so a
     // caller that only handles success never takes half a selection for all
-    // of it; `error.done` says how far it got.
-    _batch: async function(action, uuids, data) {
+    // of it; `error.done` says how far it got. A listing is one request,
+    // whatever it holds.
+    _batch: async function(action, rows, data) {
         const done = [];
+        if (!Array.isArray(rows)) {
+            const payload = { action: action, query: rows.query };
+            if (data) payload.data = data;
+            const resp = await window.fileActions._send('/api/v1/files/batch', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
+                body: JSON.stringify(payload),
+            });
+            if (!resp || !resp.ok) {
+                const error = new Error(await window.apiErrorFrom(resp, ''));
+                error.done = done;
+                throw error;
+            }
+            return done;
+        }
+        const uuids = rows;
         for (let start = 0; start < uuids.length; start += window.fileActions.REQUEST_LIMIT) {
             const slice = uuids.slice(start, start + window.fileActions.REQUEST_LIMIT);
             const payload = { action: action, uuids: slice };
@@ -253,19 +287,22 @@ window.fileActions = {
         });
     },
 
-    // Saves the files as one ZIP archive. Nothing shows until the whole
+    // Saves the files as one ZIP archive: `rows` is an array of uuids, or
+    // { query, count } for a whole listing. Nothing shows until the whole
     // archive has arrived, which takes a while for a large selection: the
     // notice waits a moment so a small one does not flash it.
-    downloadArchive: async function(uuids, filename = 'download.zip') {
-        if (!uuids || uuids.length === 0) return;
+    downloadArchive: async function(rows, filename = 'download.zip') {
+        const named = Array.isArray(rows) ? { uuids: rows } : { query: rows && rows.query };
+        const count = Array.isArray(rows) ? rows.length : (rows && rows.count) || 0;
+        if (!count) return;
         let noticeEl = null;
         const noticeTimer = setTimeout(function() {
             noticeEl = window.AppAlert.show({
                 message: interpolate(ngettext(
                     'Preparing an archive of %(count)s item...',
                     'Preparing an archive of %(count)s items...',
-                    uuids.length,
-                ), { count: uuids.length }, true),
+                    count,
+                ), { count: count }, true),
                 type: 'info',
                 duration: 0,
                 dismissible: false,
@@ -275,7 +312,7 @@ window.fileActions = {
             const resp = await fetch('/api/v1/files/download', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-                body: JSON.stringify({ uuids: uuids }),
+                body: JSON.stringify(named),
             });
             if (!resp.ok) {
                 window.AppAlert.error(await window.apiErrorFrom(resp, gettext('Failed to download selected files')));

@@ -304,6 +304,10 @@ SPECTACULAR_SETTINGS = {
             "description": "Per-user, per-module key-value settings.",
         },
         {
+            "name": "Stream",
+            "description": "What happens in the workspace, as server-sent events.",
+        },
+        {
             "name": "Users",
             "description": "User profiles, avatars, passwords, and presence status.",
         },

@@ -275,12 +275,12 @@ class IncomingCursorTests(TestCase):
 
     def test_a_reopened_stream_may_pass_its_cursor_in_the_query_string(self):
         """A page-driven reconnect is a new EventSource - it sends no header."""
-        request = RequestFactory().get("/api/v1/stream", {"last_event_id": "12-3"})
+        request = RequestFactory().get("/api/v1/stream", {"cursor": "12-3"})
         self.assertEqual(sse._incoming_cursor(request), "12-3")
 
     def test_the_header_wins_over_the_query_string(self):
         request = RequestFactory().get(
-            "/api/v1/stream", {"last_event_id": "1-0"}, HTTP_LAST_EVENT_ID="12-3"
+            "/api/v1/stream", {"cursor": "1-0"}, HTTP_LAST_EVENT_ID="12-3"
         )
         self.assertEqual(sse._incoming_cursor(request), "12-3")
 
@@ -293,7 +293,7 @@ class IncomingCursorTests(TestCase):
         """A truncated header, an id minted before the log, a made-up value."""
         for raw in ["", "12", "not-a-position", "eyJjaGF0IjoiMTIifQ", "*" * 600]:
             with self.subTest(raw=raw):
-                request = RequestFactory().get("/api/v1/stream", {"last_event_id": raw})
+                request = RequestFactory().get("/api/v1/stream", {"cursor": raw})
                 self.assertIsNone(sse._incoming_cursor(request))
 
 
@@ -802,7 +802,7 @@ class StreamSnapshotTests(TestCase):
             patch.object(sse, "read_events", side_effect=ConnectionError("down")),
             self.assertLogs("workspace.core.views.sse", level="ERROR"),
         ):
-            response = self.client.get(self.URL, {"last_event_id": START})
+            response = self.client.get(self.URL, {"cursor": START})
 
         self.assertIs(response.json()["complete"], False)
 
@@ -847,7 +847,7 @@ class StreamSnapshotTests(TestCase):
         # A page that has just rendered already reflects it.
         self.assertNotIn("files.lock.released", types(self.client.get(self.URL)))
 
-        back = self.client.get(self.URL, {"last_event_id": START})
+        back = self.client.get(self.URL, {"cursor": START})
         self.assertIn(
             {"type": "files.lock.released", "data": released},
             back.json()["events"],
@@ -859,7 +859,7 @@ class StreamSnapshotTests(TestCase):
         self.client.force_login(self.user)
 
         def queued():
-            answer = self.client.get(self.URL, {"last_event_id": START}).json()
+            answer = self.client.get(self.URL, {"cursor": START}).json()
             return [
                 event
                 for event in answer["events"]

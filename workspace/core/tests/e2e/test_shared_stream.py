@@ -105,7 +105,7 @@ class StreamStandIn:
         self.connections = []
         self.stopped = threading.Event()
 
-    def __call__(self, request):
+    def __call__(self, request, wanted=None):
         connection = Connection(request)
         self.connections.append(connection)
         try:
@@ -283,7 +283,7 @@ class SharedStreamTests(PlaywrightTestCase):
         # is told to re-sync once that stream is open.
         resumed = self._connection(2, tab)
         self.assertTrue(resumed.from_worker)
-        self.assertIn("last_event_id=cursor-1", resumed.path)
+        self.assertIn("cursor=cursor-1", resumed.path)
         tab.wait_for_function("() => window.__reconnects === 1")
         self.assertEqual(self.snapshots, [])
 
@@ -312,7 +312,7 @@ class SharedStreamTests(PlaywrightTestCase):
         with second.expect_response(SNAPSHOT) as asked:
             second.evaluate(BROUGHT_BACK)
 
-        self.assertIn("last_event_id=cursor-1", asked.value.url)
+        self.assertIn("cursor=cursor-1", asked.value.url)
         self._wait_unread(second, 9)
         self.assertEqual(second.evaluate(RECONNECTS), 1)
         self.assertEqual(len(self.stream.connections), 1)
@@ -368,7 +368,7 @@ class SharedStreamTests(PlaywrightTestCase):
 
         resumed = self._connection(2, tab)
         self.assertTrue(resumed.from_worker)
-        self.assertIn("last_event_id=cursor-1", resumed.path)
+        self.assertIn("cursor=cursor-1", resumed.path)
         tab.wait_for_function("() => window.__reconnects === 1")
         self.assertEqual(self.snapshots, [])
 

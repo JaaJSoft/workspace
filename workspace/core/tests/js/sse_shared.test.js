@@ -24,7 +24,7 @@ const STREAM = '/api/v1/stream?user=7';
 const SNAPSHOT = '/api/v1/stream/snapshot?user=7';
 
 function from(url, cursor) {
-  return `${url}&last_event_id=${cursor}`;
+  return `${url}&cursor=${cursor}`;
 }
 
 /** Tabs opened one after the other, each one settled before the next. */

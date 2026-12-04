@@ -61,15 +61,15 @@ class MessagesUIMessageParamTests(ChatTestMixin, APITestCase):
 class SSELastEventIDTests(ChatTestMixin, APITestCase):
     """The stream must not crash on a malformed Last-Event-ID."""
 
-    def test_malformed_last_event_id_does_not_crash(self):
+    def test_malformed_cursor_does_not_crash(self):
         """A Last-Event-ID that is no place in the log is read as 'no cursor'."""
         self.client.force_login(self.creator)
         fresh = self.client.get("/api/v1/stream/snapshot").json()
 
-        for last_event_id in ("not-a-uuid", "", "1.5", str(self.group.uuid)):
-            with self.subTest(last_event_id=last_event_id):
+        for cursor in ("not-a-uuid", "", "1.5", str(self.group.uuid)):
+            with self.subTest(cursor=cursor):
                 response = self.client.get(
-                    "/api/v1/stream/snapshot", {"last_event_id": last_event_id}
+                    "/api/v1/stream/snapshot", {"cursor": cursor}
                 )
                 # Did not fail, and answers what a page that just loaded gets.
                 self.assertEqual(response.status_code, status.HTTP_200_OK)

@@ -7,11 +7,20 @@ from django.db import close_old_connections
 from django.http import HttpResponse, StreamingHttpResponse
 from django.utils import timezone, translation
 from django.views.decorators.http import require_GET
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
+from rest_framework.authentication import SessionAuthentication
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.renderers import BaseRenderer, JSONRenderer
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from workspace.common.metrics import safe_counter, safe_gauge, safe_histogram
 
 from ..event_log import parse_position
+from ..events import event_registry, matches
 from ..module_guard import is_hidden_from
+from ..serializers import StreamQuerySerializer
 from ..services.stream_access import access_stands
 from ..sse_hub import get_hub
 from ..sse_registry import log_head, read_events, sse_registry
@@ -101,25 +110,100 @@ def _shows_another_user(request):
     return shown is not None and shown != str(request.user.pk)
 
 
-def global_stream(request):
-    """Global SSE endpoint that aggregates events from all registered providers."""
-    # Ahead of any answer: PresenceMiddleware reads it after the view, and a
-    # refusal a worker keeps running into is no more someone's activity than
-    # the stream is.
-    request._is_sse_stream = True
+class EventStreamRenderer(BaseRenderer):
+    """What lets a client ask for ``text/event-stream``. Nothing goes through
+    it: the body of a stream is written as it comes."""
 
-    if not request.user.is_authenticated or _shows_another_user(request):
-        return StreamingHttpResponse("", status=403)
+    media_type = "text/event-stream"
+    format = "event-stream"
+    charset = None
 
-    response = StreamingHttpResponse(
-        _event_stream(request),
-        content_type="text/event-stream",
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        return data
+
+
+def _reads(request, patterns):
+    """Which of its user's events a stream sends, by type. None for all.
+
+    The types asked for, and nothing ephemeral to a reader other than a page:
+    a typing ping or a WebRTC signal is for whoever has the conversation on
+    screen.
+    """
+    for_a_page = isinstance(request.successful_authenticator, SessionAuthentication)
+    if for_a_page and not patterns:
+        return None
+
+    def wanted(event_type):
+        if patterns and not any(matches(pattern, event_type) for pattern in patterns):
+            return False
+        if for_a_page:
+            return True
+        event_cls = event_registry.get(event_type)
+        return event_cls is None or not event_cls.ephemeral
+
+    return wanted
+
+
+@extend_schema(tags=["Stream"])
+class StreamView(APIView):
+    """The stream of what happens, for a page and for any other client."""
+
+    renderer_classes = [EventStreamRenderer]
+
+    def perform_content_negotiation(self, request, force=False):
+        # A stream is all this answers, whatever the client says it accepts:
+        # a script that asks for JSON by habit is not turned away.
+        renderer = self.get_renderers()[0]
+        return renderer, renderer.media_type
+
+    def dispatch(self, request, *args, **kwargs):
+        # Ahead of any answer: PresenceMiddleware reads it after the view, and
+        # a refusal a worker keeps running into is no more someone's activity
+        # than the stream is.
+        request._is_sse_stream = True
+        return super().dispatch(request, *args, **kwargs)
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        # A refusal is JSON, whatever the client asked the stream in.
+        if isinstance(response, Response):
+            request.accepted_renderer = JSONRenderer()
+            request.accepted_media_type = JSONRenderer.media_type
+        return super().finalize_response(request, response, *args, **kwargs)
+
+    @extend_schema(
+        summary="Follow what happens, as server-sent events",
+        description=(
+            "Every event told to the caller, as it happens: one `event: sse` "
+            "message each, whose `data` is the event (`type`, `subject`, "
+            "`time`, `actor`, `data`) and whose `id` is the place to resume "
+            "from. A comment line keeps the connection alive every 15 "
+            "seconds.\n\n"
+            "The server ends a stream after 30 minutes, and within a minute "
+            "of its session, its token or its account no longer letting it "
+            "in. Open it again with the last `id` received: what was queued "
+            "meanwhile is sent, for up to 5 minutes and 500 events.\n\n"
+            "A page is also sent the signals of the moment (someone typing, a "
+            "call being set up); a token or a password is not."
+        ),
+        parameters=[StreamQuerySerializer],
+        responses={(200, "text/event-stream"): OpenApiTypes.STR},
     )
-    response["Cache-Control"] = "no-cache, no-transform"
-    response["X-Accel-Buffering"] = "no"
-    response.streaming = True
-    response["Content-Encoding"] = "identity"
-    return response
+    def get(self, request):
+        asked = StreamQuerySerializer(data=request.query_params)
+        asked.is_valid(raise_exception=True)
+        if _shows_another_user(request):
+            raise PermissionDenied
+
+        wanted = _reads(request, asked.validated_data.get("type"))
+        response = StreamingHttpResponse(
+            _event_stream(request, wanted),
+            content_type="text/event-stream",
+        )
+        response["Cache-Control"] = "no-cache, no-transform"
+        response["X-Accel-Buffering"] = "no"
+        response.streaming = True
+        response["Content-Encoding"] = "identity"
+        return response
 
 
 def _incoming_cursor(request):
@@ -134,7 +218,7 @@ def _incoming_cursor(request):
     the log, a hand-crafted query parameter - starts the stream afresh rather
     than failing the connection.
     """
-    raw = request.META.get("HTTP_LAST_EVENT_ID") or request.GET.get("last_event_id")
+    raw = request.META.get("HTTP_LAST_EVENT_ID") or request.GET.get("cursor")
     position = parse_position(raw)
     if position is None:
         return None
@@ -144,17 +228,22 @@ def _incoming_cursor(request):
     return f"{milliseconds}-{sequence}"
 
 
-def _init_providers(user, resumed, failed=None):
+def _init_providers(user, resumed, failed=None, wanted=None):
     """Instantiate one provider per registered app the user may see.
 
     The stream is served here, in core, so the preview-module guard never
     judges it: a provider whose module is hidden from the user is skipped, and
-    with it the events queued under its slug. ``failed`` collects the slugs
-    of the providers that could not start.
+    with it the events queued under its slug. So is one that carries none of
+    the types the stream sends (``wanted``): it would count and poll for
+    nothing. ``failed`` collects the slugs of the providers that could not
+    start.
     """
     providers = {}
     for slug, info in sse_registry.get_all().items():
         if is_hidden_from(user, info.provider_cls.__module__):
+            continue
+        carried = event_registry.types_of(slug)
+        if wanted is not None and carried and not any(map(wanted, carried)):
             continue
         try:
             providers[slug] = info.provider_cls(user, resumed)
@@ -175,8 +264,10 @@ class UserStream:
     provider made.
     """
 
-    def __init__(self, user, cursor=None):
+    def __init__(self, user, cursor=None, wanted=None):
         self.user = user
+        # Says of a type whether the connection is sent it. None: all of them.
+        self._wanted = wanted
         self.resumed = cursor is not None
         # Read before the providers describe the state: what is queued from
         # here on is news to them.
@@ -187,7 +278,7 @@ class UserStream:
         self.cursor = cursor if self.resumed else head
         # Slugs of what could not be read: the answer is short of it.
         self.failed = []
-        self.providers = _init_providers(user, self.resumed, self.failed)
+        self.providers = _init_providers(user, self.resumed, self.failed, wanted)
 
     def open(self):
         """The events a connection starts with: the state as each provider
@@ -210,7 +301,7 @@ class UserStream:
         except Exception:
             logger.exception("Failed to read the events of user %s", self.user.id)
             self.failed.append(_LOG)
-        return events
+        return self._kept(events)
 
     def advance(self, notified=None, *, tick=False):
         """What happened since the last look.
@@ -241,7 +332,12 @@ class UserStream:
                 )
                 continue
             events.extend((slug, event, self.cursor) for event in made)
-        return events
+        return self._kept(events)
+
+    def _kept(self, events):
+        if self._wanted is None:
+            return events
+        return [entry for entry in events if self._wanted(entry[1]["type"])]
 
     def _relay(self):
         """The events queued past the cursor, for the providers that run."""
@@ -268,7 +364,7 @@ class UserStream:
         return events
 
 
-def _open_stream(request):
+def _open_stream(request, wanted=None):
     """The stream of the request's user, None when where their log ends
     cannot be read.
 
@@ -276,7 +372,7 @@ def _open_stream(request):
     what it sends: the page is told to ask again rather than handed a part.
     """
     try:
-        return UserStream(request.user, _incoming_cursor(request))
+        return UserStream(request.user, _incoming_cursor(request), wanted)
     except Exception:
         logger.exception(
             "Failed to read where the log of user %s ends", request.user.id
@@ -340,11 +436,11 @@ def stream_snapshot(request):
     return response
 
 
-def _event_stream(request):
+def _event_stream(request, wanted=None):
     """The body of a stream: what it opens with, then each event as it comes."""
     hub = get_hub()
     user = request.user
-    stream = _open_stream(request)
+    stream = _open_stream(request, wanted)
     if stream is None:
         # An empty body: the browser opens the stream again by itself.
         return

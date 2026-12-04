@@ -29,7 +29,7 @@
   function withQuery(url, user, cursor) {
     const query = [];
     if (user) query.push('user=' + encodeURIComponent(user));
-    if (cursor) query.push('last_event_id=' + encodeURIComponent(cursor));
+    if (cursor) query.push('cursor=' + encodeURIComponent(cursor));
     return query.length ? url + '?' + query.join('&') : url;
   }
 

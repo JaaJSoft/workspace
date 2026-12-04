@@ -243,6 +243,7 @@ def _init_providers(user, resumed, failed=None, wanted=None):
         if is_hidden_from(user, info.provider_cls.__module__):
             continue
         carried = event_registry.types_of(slug)
+        # A provider that declares no type is started: what it sends is unknown.
         if wanted is not None and carried and not any(map(wanted, carried)):
             continue
         try:

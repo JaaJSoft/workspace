@@ -15,8 +15,12 @@ def fts_messages(qs, query):
 
     Returns qs filtered to matches and annotated with `search_rank`.
     Caller applies order_by.
+
+    A system line is found by nobody: its stored words name the people of a
+    change, and every search for one of them would bring it up.
     """
-    return apply_fulltext(qs, query, index=CHAT_FTS)
+    written = qs.filter(kind=Message.Kind.USER)
+    return apply_fulltext(written, query, index=CHAT_FTS)
 
 
 def search_messages_qs(user, query, *, conversation_id=None):

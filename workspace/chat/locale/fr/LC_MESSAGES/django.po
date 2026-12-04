@@ -96,6 +96,72 @@ msgstr "Vous devez appartenir à au moins un de ces groupes."
 msgid "%(author)s in %(conversation)s"
 msgstr "%(author)s dans %(conversation)s"
 
+#: services/system_messages.py
+#, python-format
+msgid "%(count)s person joined the group"
+msgid_plural "%(count)s people joined the group"
+msgstr[0] "%(count)s personne a rejoint le groupe"
+msgstr[1] "%(count)s de personnes ont rejoint le groupe"
+msgstr[2] "%(count)s personnes ont rejoint le groupe"
+
+#: services/system_messages.py
+#, python-format
+msgid "%(actor)s added %(user)s"
+msgstr "%(actor)s a ajouté %(user)s"
+
+#: services/system_messages.py
+#, python-format
+msgid "%(user)s joined the group"
+msgstr "%(user)s a rejoint le groupe"
+
+#: services/system_messages.py
+#, python-format
+msgid "%(count)s person is no longer in the group"
+msgid_plural "%(count)s people are no longer in the group"
+msgstr[0] "%(count)s personne n’est plus dans le groupe"
+msgstr[1] "%(count)s de personnes ne sont plus dans le groupe"
+msgstr[2] "%(count)s personnes ne sont plus dans le groupe"
+
+#: services/system_messages.py
+#, python-format
+msgid "%(actor)s removed %(user)s"
+msgstr "%(actor)s a retiré %(user)s"
+
+#: services/system_messages.py
+#, python-format
+msgid "%(user)s is no longer in the group"
+msgstr "%(user)s n’est plus dans le groupe"
+
+#: services/system_messages.py
+#, python-format
+msgid "%(user)s left the group"
+msgstr "%(user)s a quitté le groupe"
+
+#: services/system_messages.py
+#, python-format
+msgid "%(actor)s made %(user)s an admin"
+msgstr "%(actor)s a nommé %(user)s admin"
+
+#: services/system_messages.py
+#, python-format
+msgid "%(user)s is now an admin"
+msgstr "%(user)s est maintenant admin"
+
+#: services/system_messages.py
+#, python-format
+msgid "%(actor)s removed the admin role from %(user)s"
+msgstr "%(actor)s a retiré les droits d’admin à %(user)s"
+
+#: services/system_messages.py
+#, python-format
+msgid "%(user)s is no longer an admin"
+msgstr "%(user)s n’est plus admin"
+
+#: services/system_messages.py
+#, python-format
+msgid "%(actor)s renamed the group to %(title)s"
+msgstr "%(actor)s a renommé le groupe en %(title)s"
+
 #: ui/templates/chat/ui/index.html
 msgid "New AI Chat"
 msgstr "Nouvelle discussion IA"
@@ -1299,6 +1365,10 @@ msgstr "Seul l’auteur peut modifier ce message."
 #: views/messages.py
 msgid "Only the author can delete this message."
 msgstr "Seul l’auteur peut supprimer ce message."
+
+#: views/messages.py
+msgid "A system message cannot be changed."
+msgstr "Un message système ne peut pas être modifié."
 
 #: views/scheduled.py
 msgid "Only the person who scheduled this message can change it."

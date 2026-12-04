@@ -193,17 +193,27 @@ window.chatMembersMixin = function chatMembersMixin() {
             credentials: 'same-origin',
           },
         );
-        if (resp.ok) {
-          this.conversations = this.conversations.filter(c => c.uuid !== this.activeConversation.uuid);
-          // Cleared first so closing saves no draft for a conversation left for good.
-          this.activeConversation = null;
-          this.showInfoPanel = false;
-          this.closeConversation();
-          this.refreshConversationList();
-        }
+        if (resp.ok) this._dropConversation(this.activeConversation.uuid);
       } catch (e) {
         console.error('Failed to leave conversation', e);
       }
+    },
+
+    // Take a conversation this user is no longer in off the page. False
+    // when it was not there.
+    _dropConversation(uuid) {
+      if (!this.conversations.some(c => c.uuid === uuid) && this.activeConversation?.uuid !== uuid) {
+        return false;
+      }
+      this.conversations = this.conversations.filter(c => c.uuid !== uuid);
+      if (this.activeConversation?.uuid === uuid) {
+        // Cleared first so closing saves no draft for a conversation left for good.
+        this.activeConversation = null;
+        this.showInfoPanel = false;
+        this.closeConversation();
+      }
+      this.refreshConversationList();
+      return true;
     },
 
     // ── Member management (group only) ────────────────────────

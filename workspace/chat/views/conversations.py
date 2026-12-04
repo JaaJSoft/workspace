@@ -24,7 +24,7 @@ from workspace.common.views import LinkView, ReorderView
 from workspace.core.events import emit
 from workspace.users.queries import nameable_groups
 
-from ..events import ConversationUpdated, TypingStarted
+from ..events import TypingStarted
 from ..filters import ConversationFilter
 from ..models import Conversation, ConversationMember, Message, Reaction
 from ..serializers import (
@@ -53,6 +53,7 @@ from ..services.conversations import (
     is_bot_conversation,
     set_member_role,
     start_conversation,
+    update_conversation,
 )
 from ..services.group_sync import create_group_conversation, is_group_linked
 from ..services.members import add_member
@@ -198,12 +199,7 @@ class ConversationDetailView(ConversationMixin, RetrieveUpdateAPIView):
                 raise ValidationError(
                     {"title": [_("Only group conversations can be renamed.")]}
                 )
-        if changes:
-            for field, value in changes.items():
-                setattr(conversation, field, value)
-            conversation.save(update_fields=list(changes))
-            if "title" in changes:
-                emit(ConversationUpdated, conversation, actor=request.user)
+        update_conversation(conversation, changes, by=request.user)
         return Response(self.get_serializer(self.get_object()).data)
 
 
@@ -214,8 +210,12 @@ class ConversationStatsView(ConversationMixin, APIView):
         responses=ConversationStatsSerializer,
     )
     def get(self, request, conversation_uuid):
+        # What its people wrote: a line the conversation keeps of a call or
+        # of a member coming in is nobody's message.
         messages = Message.objects.filter(
-            conversation_id=conversation_uuid, deleted_at__isnull=True
+            conversation_id=conversation_uuid,
+            deleted_at__isnull=True,
+            kind=Message.Kind.USER,
         )
         stats = messages.aggregate(
             message_count=Count("uuid"),
@@ -280,7 +280,7 @@ class MemberListView(ConversationMixin, ListCreateAPIView):
             raise unreachable("user")
         if not can_join_group([user]):
             raise ValidationError({"user": [BOTS_ONLY_IN_DIRECT_CONVERSATIONS]})
-        member, added = add_member(conversation, user)
+        member, added = add_member(conversation, user, by=request.user)
         return Response(
             self.get_serializer(self.get_queryset().get(pk=member.pk)).data,
             status=status.HTTP_201_CREATED if added else status.HTTP_200_OK,
@@ -333,7 +333,9 @@ class MemberDetailView(ConversationMixin, GenericAPIView):
                 )
             member.notification_level = changes["notification_level"]
             member.save(update_fields=["notification_level"])
-        if "role" in changes and not set_member_role(member, changes["role"]):
+        if "role" in changes and not set_member_role(
+            member, changes["role"], by=request.user
+        ):
             raise Conflict(_("A group needs at least one admin."))
         return Response(self.get_serializer(self._member(user_id)).data)
 
@@ -351,7 +353,7 @@ class MemberDetailView(ConversationMixin, GenericAPIView):
             self._require_group_admin()
         if is_group_linked(conversation_uuid):
             raise PermissionDenied(FOLLOWS_ITS_GROUPS)
-        end_membership(self._member(user_id))
+        end_membership(self._member(user_id), by=request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

@@ -168,8 +168,16 @@ class MessageDetailView(MessageMixin, RetrieveUpdateDestroyAPIView):
     def get_object(self):
         return _serialized(self.message.pk)
 
-    def update(self, request, *args, **kwargs):
+    def _written_message(self):
+        """The message, refused when it is a line the conversation keeps of
+        what happened to it: nobody wrote it, its author included."""
         message = self.live_message()
+        if message.kind == Message.Kind.SYSTEM:
+            raise wrong_kind(_("A system message cannot be changed."))
+        return message
+
+    def update(self, request, *args, **kwargs):
+        message = self._written_message()
         if message.author_id != request.user.id:
             raise PermissionDenied(_("Only the author can edit this message."))
         body = MessageEditSerializer(data=request.data)
@@ -184,7 +192,7 @@ class MessageDetailView(MessageMixin, RetrieveUpdateDestroyAPIView):
     def destroy(self, request, *args, **kwargs):
         # A second delete answers 404: running the unread accounting twice
         # would corrupt the counts.
-        message = self.live_message()
+        message = self._written_message()
         is_author = message.author_id == request.user.id
         if not is_author and not hasattr(message.author, "bot_profile"):
             raise PermissionDenied(_("Only the author can delete this message."))

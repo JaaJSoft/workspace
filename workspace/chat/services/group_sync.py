@@ -4,20 +4,27 @@ from django.utils import timezone
 from django.utils.translation import gettext
 from rest_framework.exceptions import PermissionDenied
 
+from workspace.core.events import emit
+
+from ..events import ConversationCreated
 from .conversations import ensure_group_admin, lock_conversation
 from .pins import forget_pins
 from .threads import mark_conversation_threads_read
 
 
 @transaction.atomic
-def resync_conversation_members(conversation):
+def resync_conversation_members(conversation, announce=True):
     """Reconcile member rows with the union of the attached groups' active users.
 
     Idempotent: creates missing rows, reactivates previously-left covered users
     (history preserved, unread reset), soft-deactivates rows no longer covered
     by any attached group, and promotes an admin if the group is left without one.
+
+    Who came and who went is announced, unless the conversation is only being
+    made (``announce=False``): its making is what its people are told.
     """
     from ..models import ConversationMember
+    from .group_changes import members_synced, role_changed
 
     lock_conversation(conversation.pk)
 
@@ -78,7 +85,11 @@ def resync_conversation_members(conversation):
 
     # Unconditional: a conversation everyone left had nobody to promote, so the
     # first member back must become its admin.
-    ensure_group_admin(conversation.pk)
+    promoted = ensure_group_admin(conversation.pk)
+    if announce:
+        members_synced(conversation, [*to_create, *to_reactivate], to_deactivate)
+        if promoted is not None:
+            role_changed(promoted)
 
 
 def is_group_linked(conversation_id):
@@ -114,5 +125,6 @@ def create_group_conversation(user, groups, title=""):
         conversation=conversation, user=user, role=ConversationMember.Role.ADMIN
     )
     conversation.groups.set(groups)
-    resync_conversation_members(conversation)
+    resync_conversation_members(conversation, announce=False)
+    emit(ConversationCreated, conversation, actor=user)
     return conversation

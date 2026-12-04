@@ -171,14 +171,22 @@ class InteractionSSETests(StreamTestCase):
 
         self.assertEqual(
             self._events(provider, "chat.conversation.updated"),
-            [{"uuid": str(self.conv.uuid), "title": "Fresh title"}],
+            [{"uuid": str(self.conv.uuid), "title": "Fresh title", "description": ""}],
         )
         # Idempotence: a second poll should not re-emit
         self.assertEqual(self._events(provider, "chat.conversation.updated"), [])
 
-    def test_no_conversation_updated_when_title_unchanged(self):
+    def test_emits_conversation_updated_on_description_change(self):
         provider = OpenStream(self.user, SLUG)
         self._rename(description="What we talk about")
+
+        (updated,) = self._events(provider, "chat.conversation.updated")
+        self.assertEqual(updated["description"], "What we talk about")
+
+    def test_no_conversation_updated_when_nothing_changed(self):
+        self._rename(title="Fresh title")
+        provider = OpenStream(self.user, SLUG)
+        self._rename(title="Fresh title", description="")
 
         self.assertEqual(self._events(provider, "chat.conversation.updated"), [])
 

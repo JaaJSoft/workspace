@@ -424,6 +424,10 @@ msgstr "L’accès au micro a été refusé."
 msgid "Recording could not start."
 msgstr "Impossible de démarrer l’enregistrement."
 
+#: ui/static/chat/ui/js/sse.js
+msgid "You are no longer in this conversation."
+msgstr "Vous ne faites plus partie de cette conversation."
+
 #: ui/static/chat/ui/js/threads.js
 msgid "%(count)s reply"
 msgid_plural "%(count)s replies"

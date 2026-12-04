@@ -92,7 +92,7 @@ class ChatActivityProvider(ActivityProvider):
             conv_qs = conv_qs.filter(conversation_id__in=visible_convs)
         conv_count = conv_qs.count()
 
-        msg_qs = Message.objects.filter(deleted_at__isnull=True)
+        msg_qs = Message.objects.filter(deleted_at__isnull=True, kind=Message.Kind.USER)
         if user_id is not None:
             msg_qs = msg_qs.filter(author_id=user_id)
         if visible_convs is not None:

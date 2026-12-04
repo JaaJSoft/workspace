@@ -157,7 +157,7 @@ class InteractionSSETests(StreamTestCase):
 
         reopened = OpenStream(self.user, SLUG, cursor=left_at)
         replayed = [
-            data["message"]["uuid"]
+            data["uuid"]
             for name, data in reopened.open()
             if name == "chat.message.created"
         ]
@@ -215,8 +215,8 @@ class RelayedEventsTests(StreamTestCase):
         delivered = self._events(self.provider, "chat.message.created")
 
         self.assertEqual(
-            [(data["uuid"], data["message"]["body"]) for data in delivered],
-            [(str(message.uuid), "One more")],
+            [(data["uuid"], data["author"]["id"]) for data in delivered],
+            [(str(message.uuid), self.other.id)],
         )
 
     def test_new_reaction(self):

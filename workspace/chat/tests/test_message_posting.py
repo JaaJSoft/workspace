@@ -27,6 +27,7 @@ from workspace.chat.models import (
 )
 from workspace.chat.services.posting import post_message
 from workspace.chat.tests.stream import envelopes, told
+from workspace.core.events import user_summary
 from workspace.notifications.models import Notification
 
 User = get_user_model()
@@ -66,9 +67,9 @@ class MessagePostingMixin:
         return Conversation.objects.get(pk=self.conv.pk).updated_at
 
     def _created(self, user):
-        """The messages *user*'s pages were told of, as their events carry them."""
+        """What *user*'s pages were told of each message posted."""
         return [
-            data["message"]
+            data
             for event_type, data in told(user.pk)
             if event_type == "chat.message.created"
         ]
@@ -123,8 +124,16 @@ class PostMessageTests(MessagePostingMixin, TestCase):
         self.assertEqual(self._unread(self.author), 0)
         self.assertGreater(self._updated_at(), before)
         (created,) = self._created(self.alice)
-        self.assertEqual(created["uuid"], str(message.uuid))
-        self.assertEqual(created["body"], "hello")
+        self.assertEqual(
+            created,
+            {
+                "uuid": str(message.uuid),
+                "conversation": str(self.conv.uuid),
+                "kind": "user",
+                "author": user_summary(self.author),
+                "thread_root": None,
+            },
+        )
         self.assertEqual(self._notified(), {self.alice.id, self.bob.id})
         self.assertEqual(mock_push.call_count, 2)
 
@@ -376,7 +385,7 @@ class InteractionAnswerTests(MessagePostingMixin, APITestCase):
         for user in (self.alice, self.bob, self.author):
             (created,) = self._created(user)
             self.assertEqual(created["uuid"], resp.json()["uuid"])
-            self.assertEqual(created["body"], "Formal")
+            self.assertEqual(created["author"]["id"], self.author.id)
         self.assertEqual(told(self.bot.pk), [])
 
     def test_tells_the_question_was_answered(self, _push):

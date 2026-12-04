@@ -245,12 +245,13 @@ class LinesTests(GroupChangeTestCase):
         self._as(self.creator, "post", self.members_url, {"user": self.extra_user.id})
 
         [line] = [
-            data["message"]
+            data
             for event_type, data in told(self.member.id)
             if event_type == "chat.message.created"
         ]
         self.assertEqual(line["kind"], "system")
-        self.assertEqual(line["tool_data"]["type"], "member_added")
+        stored = Message.objects.get(pk=line["uuid"])
+        self.assertEqual(stored.tool_data["type"], "member_added")
 
     def test_a_line_is_nobodys_unread_message(self):
         before = Conversation.objects.get(pk=self.group.pk).updated_at

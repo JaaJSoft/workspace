@@ -25,7 +25,7 @@ function load(extra = {}) {
 
 test('a plain message goes to the main flow and bumps nothing', () => {
   const out = load().chatThreadRouteTargets(
-    { message: { uuid: 'm1', thread_root: null } },
+    { uuid: 'm1', thread_root: null },
     { openThreadRoot: null, showInline: false },
   );
   assert.deepStrictEqual({ ...out }, { mainFlow: true, panel: false, bumpRoot: null });
@@ -33,7 +33,7 @@ test('a plain message goes to the main flow and bumps nothing', () => {
 
 test('a thread reply stays out of the main flow by default', () => {
   const out = load().chatThreadRouteTargets(
-    { message: { uuid: 'm2', thread_root: 'r1' } },
+    { uuid: 'm2', thread_root: 'r1' },
     { openThreadRoot: null, showInline: false },
   );
   assert.deepStrictEqual({ ...out }, { mainFlow: false, panel: false, bumpRoot: 'r1' });
@@ -41,7 +41,7 @@ test('a thread reply stays out of the main flow by default', () => {
 
 test('the inline preference puts a thread reply back in the main flow', () => {
   const out = load().chatThreadRouteTargets(
-    { message: { uuid: 'm3', thread_root: 'r1' } },
+    { uuid: 'm3', thread_root: 'r1' },
     { openThreadRoot: null, showInline: true },
   );
   assert.deepStrictEqual({ ...out }, { mainFlow: true, panel: false, bumpRoot: 'r1' });
@@ -50,11 +50,11 @@ test('the inline preference puts a thread reply back in the main flow', () => {
 test('a reply reaches an open panel only when the panel is on its thread', () => {
   const ctx = load();
   const onIt = ctx.chatThreadRouteTargets(
-    { message: { uuid: 'm4', thread_root: 'r1' } },
+    { uuid: 'm4', thread_root: 'r1' },
     { openThreadRoot: 'r1', showInline: false },
   );
   const elsewhere = ctx.chatThreadRouteTargets(
-    { message: { uuid: 'm5', thread_root: 'r2' } },
+    { uuid: 'm5', thread_root: 'r2' },
     { openThreadRoot: 'r1', showInline: false },
   );
   assert.equal(onIt.panel, true);
@@ -288,7 +288,7 @@ function buildSseApp({ openThreadRoot = null, showInline = false } = {}) {
 const reply = (threadRoot) => ({
   uuid: 'm9',
   conversation: 'c1',
-  message: { uuid: 'm9', thread_root: threadRoot },
+  thread_root: threadRoot,
 });
 
 test('a live thread reply does not disturb the main flow', async () => {

@@ -191,7 +191,7 @@ class LifecycleTests(TestCase):
         updated = news["chat.message.updated"]
         self.assertEqual(updated["uuid"], str(ended.system_message.pk))
         self.assertEqual(updated["conversation"], str(self.conv.uuid))
-        self.assertEqual(updated["body"], ended.system_message.body)
+        self.assertIsNotNone(updated["edited_at"])
 
     def test_rejoin_reactivates_left_participant(self):
         session, _, _ = calls.start_or_join_call(self.a, self.conv.uuid)

@@ -18,7 +18,7 @@
  * @returns {{mainFlow: boolean, panel: boolean, bumpRoot: string|null}}
  */
 function chatThreadRouteTargets(detail, state) {
-  const root = detail?.message?.thread_root || null;
+  const root = detail?.thread_root || null;
   if (!root) {
     return { mainFlow: true, panel: false, bumpRoot: null };
   }

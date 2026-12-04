@@ -34,7 +34,9 @@ function buildApp(fetched) {
 const message = (conversation) => ({
   uuid: 'm-1',
   conversation,
-  message: { uuid: 'm-1', author: { id: 2 }, body: 'hi', created_at: '2026-02-01T00:00:00Z' },
+  kind: 'user',
+  author: { id: 2 },
+  thread_root: null,
 });
 
 test('the first message of a new conversation lists it as unread', async () => {

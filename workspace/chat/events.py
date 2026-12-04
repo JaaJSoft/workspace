@@ -24,23 +24,26 @@ class _AboutAMessage(Event):
 
 
 class MessageCreated(_AboutAMessage):
+    """What tells a reader where the message goes and whose it is. Its
+    content is read through the API."""
+
     type = "chat.message.created"
 
-    message = serializers.SerializerMethodField()
+    # ``system`` for a line the conversation keeps of what happened to it.
+    kind = serializers.CharField()
+    author = serializers.SerializerMethodField()
+    # The message a thread hangs from, null outside one.
+    thread_root = serializers.UUIDField(source="thread_root_id", allow_null=True)
 
-    def get_message(self, message) -> dict:
-        from .models import Message
-        from .serializers import MessageSerializer, with_message_relations
-
-        loaded = with_message_relations(Message.objects.filter(pk=message.pk)).first()
-        return MessageSerializer(loaded or message).data
+    def get_author(self, message) -> dict:
+        return user_summary(message.author)
 
 
 class MessageUpdated(_AboutAMessage):
+    """The message was edited: what it now says is read through the API."""
+
     type = "chat.message.updated"
 
-    body = serializers.CharField()
-    body_html = serializers.CharField()
     edited_at = InstantField()
 
 

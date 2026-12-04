@@ -11,7 +11,6 @@ from workspace.chat.services.system_messages import (
     ROLE_CHANGED,
     system_message_label,
 )
-from workspace.chat.services.tool_calls import display_args
 
 register = template.Library()
 
@@ -30,6 +29,15 @@ def call_duration(tool_data):
     if not isinstance(tool_data, dict):
         return ""
     return call_duration_label(tool_data)
+
+
+@register.simple_tag
+def tool_badges():
+    """How each tool a bot can run is shown, by name, for a page that is
+    told a call by the name of its tool alone."""
+    from workspace.ai.tool_registry import tool_registry
+
+    return tool_registry.badges()
 
 
 @register.filter
@@ -274,16 +282,9 @@ def render_ai_steps(message):
             function = tc.get("function") or {}
             name = function.get("name") or ""
             raw_args = function.get("arguments") or ""
-            try:
-                parsed = json.loads(raw_args) if raw_args else {}
-            except json.JSONDecodeError, TypeError:
-                parsed = None
+            if not isinstance(raw_args, str):
+                raw_args = json.dumps(raw_args, ensure_ascii=False)
             badge = tool_registry.get_badge(name)
-            detail = (
-                tool_registry.get_detail(name, parsed)
-                if isinstance(parsed, dict)
-                else ""
-            )
             stored = results_by_id.get(tc.get("id"), {})
             result = stored.get("content")
             if not isinstance(result, str):
@@ -294,9 +295,8 @@ def render_ai_steps(message):
                     "type": "tool",
                     "icon": badge["icon"],
                     "label": badge["label"],
-                    "detail": detail,
-                    "args": display_args(parsed),
-                    "args_raw": raw_args if parsed is None else "",
+                    "detail_key": badge["detail_key"] or "",
+                    "arguments": raw_args,
                     "result": _pretty_result(result) if reason is None else reason,
                     "is_error": reason is not None,
                 }

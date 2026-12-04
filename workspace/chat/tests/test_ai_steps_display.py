@@ -69,40 +69,32 @@ class RenderAiStepsTagTests(SimpleTestCase):
         call = tool_steps(ctx)[0]
         self.assertEqual(call["icon"], "⚡")
         self.assertEqual(call["label"], "nope_tool")
-        self.assertEqual(call["detail"], "")
+        self.assertEqual(call["detail_key"], "")
 
-    def test_registry_badge_and_detail_are_used(self):
-        with (
-            patch.object(
-                tool_registry,
-                "get_badge",
-                return_value={"icon": "🔍", "label": "Searched the web"},
-            ),
-            patch.object(tool_registry, "get_detail", return_value="hello"),
-        ):
+    def test_registry_badge_is_used(self):
+        badge = {
+            "icon": "🔍",
+            "label": "Searched the web",
+            "running_label": "Searching the web",
+            "detail_key": "query",
+        }
+        with patch.object(tool_registry, "get_badge", return_value=badge):
             ctx = render_ai_steps(FakeMessage([make_round()]))
         call = tool_steps(ctx)[0]
         self.assertEqual(call["icon"], "🔍")
         self.assertEqual(call["label"], "Searched the web")
-        self.assertEqual(call["detail"], "hello")
-        self.assertEqual(call["args"], [("query", "hello")])
-        self.assertEqual(call["args_raw"], "")
+        self.assertEqual(call["detail_key"], "query")
+        self.assertEqual(call["arguments"], '{"query": "hello"}')
 
-    def test_invalid_arguments_json_kept_raw(self):
+    def test_arguments_are_handed_over_as_they_were_stored(self):
+        # What they hold, and whether they are the JSON of an object at all,
+        # is the row's to read (<chat-tool-call>).
         ctx = render_ai_steps(FakeMessage([make_round(arguments="{not json")]))
-        call = tool_steps(ctx)[0]
-        self.assertEqual(call["args"], [])
-        self.assertEqual(call["args_raw"], "{not json")
-        self.assertEqual(call["detail"], "")
+        self.assertEqual(tool_steps(ctx)[0]["arguments"], "{not json")
 
-    def test_non_string_arg_values_are_json_encoded(self):
-        ctx = render_ai_steps(
-            FakeMessage([make_round(arguments='{"count": 3, "tags": ["a", "b"]}')])
-        )
-        self.assertEqual(
-            tool_steps(ctx)[0]["args"],
-            [("count", "3"), ("tags", '["a", "b"]')],
-        )
+    def test_arguments_stored_as_an_object_become_its_json_text(self):
+        ctx = render_ai_steps(FakeMessage([make_round(arguments={"count": 3})]))
+        self.assertEqual(tool_steps(ctx)[0]["arguments"], '{"count": 3}')
 
     def test_missing_result_shows_empty_not_error(self):
         rnd = make_round()
@@ -232,14 +224,16 @@ class AiStepsPartialTests(SimpleTestCase):
         rounds = [make_round(name=f"tool_{i}", call_id=f"call_{i}") for i in range(3)]
         html = render_partial(rounds)
         self.assertNotIn("Used 3 tools", html)
-        self.assertEqual(html.count("<details"), 3)
+        self.assertEqual(html.count("<chat-tool-call"), 3)
+        self.assertNotIn("<details", html)
 
     def test_more_than_three_tools_collapse_behind_summary(self):
         rounds = [make_round(name=f"tool_{i}", call_id=f"call_{i}") for i in range(4)]
         html = render_partial(rounds)
         self.assertIn("Used 4 tools", html)
-        # 1 outer wrapper + 4 per-call rows
-        self.assertEqual(html.count("<details"), 5)
+        # One wrapper around the four rows.
+        self.assertEqual(html.count("<details"), 1)
+        self.assertEqual(html.count("<chat-tool-call"), 4)
 
     def test_reasoning_collapses_behind_reasoned_summary(self):
         rnd = make_round()
@@ -247,8 +241,9 @@ class AiStepsPartialTests(SimpleTestCase):
         html = render_partial([rnd, make_thinking_round("final thought")])
         self.assertIn("Reasoned", html)
         self.assertIn("used 1 tool", html)
-        # Outer wrapper + 1 tool row + 2 thinking rows, all <details>
-        self.assertEqual(html.count("<details"), 4)
+        # Outer wrapper + 2 thinking rows, around 1 tool row.
+        self.assertEqual(html.count("<details"), 3)
+        self.assertEqual(html.count("<chat-tool-call"), 1)
         self.assertIn("let me look", html)
         self.assertIn("final thought", html)
 
@@ -271,30 +266,27 @@ class AiStepsPartialTests(SimpleTestCase):
             arguments=json.dumps({"query": "<script>alert(1)</script>"}),
             result_content="<img src=x onerror=alert(1)>",
         )
-        with patch.object(
-            tool_registry, "get_detail", return_value="<script>alert(1)</script>"
-        ):
-            html = render_partial([rnd])
+        html = render_partial([rnd])
         self.assertNotIn("<script>alert(1)</script>", html)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
         self.assertNotIn("<img src=x", html)
 
     def test_error_result_gets_error_styling(self):
         html = render_partial([make_round(result_content="boom", failed=True)])
-        self.assertIn("text-error", html)
+        self.assertRegex(html, r"<chat-tool-call[^>]*\berror\b")
+        self.assertNotRegex(
+            render_partial([make_round()]), r"<chat-tool-call[^>]*\berror\b"
+        )
 
-    def test_finished_timeline_renders_the_past_tense_alone(self):
-        # Every call in a stored message has already run: the present-tense
-        # span belongs to the live steps only.
-        html = render_partial([make_round()])
-        self.assertIn("ai-step-label-done", html)
-        self.assertNotIn("ai-step-label-running", html)
+    def test_a_finished_call_is_never_written_as_running(self):
+        # Every call in a stored message has already run: the present tense
+        # belongs to the live steps only.
+        self.assertNotIn("running", render_partial([make_round()]))
 
-    def test_args_and_result_shown_in_expanded_content(self):
+    def test_the_row_is_handed_the_arguments_and_the_result(self):
         html = render_partial([make_round()])
-        self.assertIn("query", html)
-        self.assertIn("hello", html)
-        self.assertIn("ok", html)
+        self.assertIn('arguments="{&quot;query&quot;: &quot;hello&quot;}"', html)
+        self.assertIn('result="&quot;ok&quot;"', html)
 
 
 BADGE_BLOCK = (

@@ -14,16 +14,18 @@ Skipped unless E2E=1 is set.
 from __future__ import annotations
 
 import os
+import re
 
 from playwright.sync_api import expect
 
 from workspace.ai.events import STREAM
+from workspace.ai.models import BotProfile
 from workspace.ai.services.stream_steps import (
     notify_tool_step,
     notify_tool_step_done,
 )
 from workspace.ai.tests.agents import call
-from workspace.chat.models import Conversation, ConversationMember
+from workspace.chat.models import Conversation, ConversationMember, Message
 from workspace.common.tests.e2e.base import PlaywrightTestCase
 from workspace.core.sse_registry import read_user_events
 
@@ -108,6 +110,27 @@ class BotStepRowTests(PlaywrightTestCase):
         expect(self.page.locator(".ai-thinking-dots")).to_be_visible()
         self._shoot("steps-all-done")
 
+    def test_a_row_names_its_call_and_opens_on_what_it_was_called_with(self):
+        self._open_conversation()
+
+        notify_tool_step([self.user.id], self.conversation.pk, self.weather_call)
+        self._deliver()
+
+        # The event named the tool and its arguments; the row is drawn here.
+        row = self.page.locator("chat-tool-call")
+        expect(row).to_contain_text("Checking the weather")
+        expect(row.get_by_text("Lyon", exact=True)).to_be_visible()
+        expect(row.get_by_text("location")).to_be_hidden()
+
+        row.locator("summary").click()
+        expect(row.get_by_text("location")).to_be_visible()
+
+        # Ending the call redraws the row in place: the reader keeps it open.
+        notify_tool_step_done([self.user.id], self.conversation.pk, self.weather_call)
+        self._deliver()
+        expect(row).to_contain_text("Checked the weather")
+        expect(row.get_by_text("location")).to_be_visible()
+
     def test_rows_survive_a_narrow_pane(self):
         # The detail truncates at this width; the label and its marker are
         # what the row is for and must stay readable.
@@ -132,6 +155,97 @@ class BotStepRowTests(PlaywrightTestCase):
         self._deliver()
 
         # Exactly one row reads as finished: the second, whose call ended.
-        expect(self.page.locator(".ai-step-label-done:visible")).to_have_count(1)
+        expect(self.page.locator("chat-tool-call:not([running])")).to_have_count(1)
         expect(self.page.get_by_text("Checked the weather")).to_be_visible()
         expect(self.page.get_by_text("Looking up profile")).to_be_visible()
+
+
+class ToolTimelineTests(PlaywrightTestCase):
+    """The tools of a finished reply are the same rows, with what each one
+    answered."""
+
+    def setUp(self):
+        super().setUp()
+        self.user = self.create_user(username="reader", password="pass12345")
+        self.bot = self.create_user(username="helper-bot")
+        BotProfile.objects.create(user=self.bot)
+        self.conversation = Conversation.objects.create(
+            kind=Conversation.Kind.DM, created_by=self.user
+        )
+        for member in (self.user, self.bot):
+            ConversationMember.objects.create(
+                conversation=self.conversation, user=member
+            )
+
+    def _reply(self, *calls):
+        """A reply of the bot that ran *calls*: ``(name, arguments, result,
+        failed)`` each."""
+        Message.objects.create(
+            conversation=self.conversation,
+            author=self.bot,
+            body="Here you go.",
+            body_html="<p>Here you go.</p>",
+            tool_data=[
+                {
+                    "assistant_content": "",
+                    "tool_calls": [
+                        {
+                            "id": f"call_{index}",
+                            "type": "function",
+                            "function": {"name": name, "arguments": arguments},
+                        }
+                        for index, (name, arguments, _result, _failed) in enumerate(
+                            calls
+                        )
+                    ],
+                    "results": [
+                        {
+                            "tool_call_id": f"call_{index}",
+                            "content": result,
+                            **({"outcome": "failed"} if failed else {}),
+                        }
+                        for index, (_name, _arguments, result, failed) in enumerate(
+                            calls
+                        )
+                    ],
+                }
+            ],
+        )
+        self.login_as(self.user)
+        self.page.goto(f"{self.live_server_url}/chat/{self.conversation.pk}")
+        messages = self.page.locator("#messages-container")
+        expect(messages.get_by_text("Here you go.")).to_be_visible()
+
+    def test_a_finished_call_shows_its_label_and_opens_on_its_result(self):
+        self._reply(("get_weather", '{"location": "Lyon", "days": 2}', "12 C", False))
+
+        row = self.page.locator("chat-tool-call")
+        expect(row).to_contain_text("Checked the weather")
+        expect(row.get_by_text("Lyon", exact=True)).to_be_visible()
+        expect(row.get_by_text("12 C")).to_be_hidden()
+
+        row.locator("summary").click()
+        expect(row.get_by_text("12 C")).to_be_visible()
+        # A value that is not text shows as the JSON it was written in.
+        expect(row.get_by_text("days")).to_be_visible()
+        expect(row).to_contain_text(": 2")
+        if SHOTS:
+            self.page.screenshot(path=f"{SHOTS}/timeline-open.png", full_page=False)
+
+    def test_a_failed_call_reads_as_one(self):
+        self._reply(("get_weather", '{"location": "Lyon"}', "no such place", True))
+
+        row = self.page.locator("chat-tool-call")
+        expect(row.locator("summary")).to_have_class(re.compile(r"text-error"))
+
+    def test_arguments_that_are_no_object_show_as_they_stand(self):
+        self._reply(("get_weather", "{not json", "", False))
+
+        row = self.page.locator("chat-tool-call")
+        row.locator("summary").click()
+        expect(row.get_by_text("{not json")).to_be_visible()
+
+    def test_a_tool_no_longer_registered_shows_under_its_name(self):
+        self._reply(("retired_tool", "{}", "", False))
+
+        expect(self.page.locator("chat-tool-call")).to_contain_text("retired_tool")

@@ -50,7 +50,9 @@ class _AboutAToolCall(Event):
 class ToolCallStarted(_AboutAToolCall):
     type = "ai.tool_call.started"
 
-    html = serializers.CharField()
+    tool = serializers.CharField()
+    # What the tool was called with, as the JSON text of an object.
+    arguments = serializers.CharField(allow_blank=True)
 
 
 class ToolCallFinished(_AboutAToolCall):

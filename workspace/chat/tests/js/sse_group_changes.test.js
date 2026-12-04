@@ -65,7 +65,9 @@ function buildApp({ fetched = null, fetchOk = true, shown = [], answer = null } 
 const line = (conversation) => ({
   uuid: 'line-1',
   conversation,
-  message: { uuid: 'line-1', kind: 'system', author: { id: 2 }, tool_data: { type: 'member_added' } },
+  kind: 'system',
+  author: { id: 2 },
+  thread_root: null,
 });
 
 test('a system line counts as unread for nobody and leaves its conversation in place', async () => {

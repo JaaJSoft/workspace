@@ -433,7 +433,7 @@ The app announces what happens as events: one class per type, one call to say it
 {"specversion": "1.0", "id": "0193...", "type": "chat.message.updated", "source": "/chat",
  "subject": "8a41...", "time": "2026-12-01T10:02:11.482Z",
  "actor": {"id": 4, "username": "alice", "first_name": "Alice", "last_name": "", "avatar_url": "..."},
- "data": {"uuid": "8a41...", "conversation": "7f3c...", "body": "..."}}
+ "data": {"uuid": "8a41...", "conversation": "7f3c...", "edited_at": "2026-12-01T10:02:11.482Z"}}
 ```
 
 - The attribute names are those of CloudEvents. `id` is unique per event and the same for everyone told, `source` is the module (`/chat`), `time` is when it was made.
@@ -453,7 +453,7 @@ The app announces what happens as events: one class per type, one call to say it
 
 - The words of the API standard: the event's own resource is `uuid`, a relation is its bare name holding the identifier (`conversation`, `file`, `call`), a user is the `users` summary object under the name of their role (`user`, `sender`, `pinned_by`), an instant is UTC. Never a `type` key: the envelope has it.
 - An event about something with no identifier of its own names what it belongs to: `files.lock.released` carries `file`, not `uuid`.
-- Thin by default: identifiers, and the reader gets the rest through the API. A new event carries no HTML and no translated text: an event is built once for everyone told, in the instance's language. `ai.tool_call.started` and `chat.message.updated` still carry HTML from before the standard.
+- Thin by default: identifiers, and the reader gets the rest through the API. An event carries no HTML and no translated text: it is built once for everyone told, in the instance's language. `chat.message.created` says which message, where and whose, and `chat.message.updated` that it was edited: a page reads the content again. What has no resource to read back carries its facts (`ai.tool_call.started`: the tool and its arguments), and the page draws them (`<chat-tool-call>`, the element the finished reply's timeline is made of).
 
 **In the code**
 

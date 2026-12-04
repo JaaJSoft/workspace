@@ -16,6 +16,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from workspace.core.events import emit
+from workspace.core.tests.streams import OpenStream
 from workspace.files.events import FileUpdated
 from workspace.files.models import File, FileEvent, FileShare
 from workspace.files.queries import (
@@ -28,7 +29,7 @@ from workspace.files.queries import (
 from workspace.files.services import trash, tree
 from workspace.files.services.comments import mentionable_users
 from workspace.files.services.sharing import share_file, unshare_file
-from workspace.files.sse_provider import FilesSSEProvider
+from workspace.files.sse_provider import SLUG
 from workspace.files.tests.operations import outcome_of, run_operation
 from workspace.notifications.models import Notification
 from workspace.users.models import GroupVisibility
@@ -465,12 +466,12 @@ class GroupShareFanOutTests(GroupShareFixtures, TestCase):
 
     def test_sse_event_reaches_group_members(self):
         self._share_with_team()
-        member_stream = FilesSSEProvider(self.member, None)
-        outsider_stream = FilesSSEProvider(self.outsider, None)
+        member_stream = OpenStream(self.member, SLUG)
+        outsider_stream = OpenStream(self.outsider, SLUG)
         with self.captureOnCommitCallbacks(execute=True):
             emit(FileUpdated, self.file, actor=self.owner)
-        self.assertEqual(len(member_stream.poll("dirty")), 1)
-        self.assertEqual(outsider_stream.poll("dirty"), [])
+        self.assertEqual(len(member_stream.wake()), 1)
+        self.assertEqual(outsider_stream.wake(), [])
 
     def test_group_members_are_mentionable(self):
         self._share_with_team()

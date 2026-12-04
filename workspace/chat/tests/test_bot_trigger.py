@@ -69,22 +69,16 @@ class BotReplyDispatchTests(APITestCase):
     ):
         self._send()
 
-        events = AIStreamSSEProvider(self.user, None).get_initial_events()
+        events = AIStreamSSEProvider(self.user).get_initial_events()
 
         self.assertEqual(
-            [(event["type"], event["data"], resume) for event, resume in events],
-            [
-                (
-                    "ai.generation.started",
-                    {"conversation": str(self.conversation.uuid)},
-                    None,
-                )
-            ],
+            [(event["type"], event["data"]) for event in events],
+            [("ai.generation.started", {"conversation": str(self.conversation.uuid)})],
         )
 
     def _generations_told(self):
-        entries, _cursor = read_user_events(STREAM, self.user.pk, 0)
-        return [(event["type"], event["data"]) for _seq, event in entries]
+        entries, _position = read_user_events(STREAM, self.user.pk)
+        return [(event["type"], event["data"]) for _position, event in entries]
 
     def test_the_sender_is_told_the_reply_started(self, _delay, _push):
         with self.captureOnCommitCallbacks(execute=True):

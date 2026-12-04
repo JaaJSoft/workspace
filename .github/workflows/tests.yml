@@ -85,6 +85,7 @@ jobs:
       vectors: ${{ steps.filter.outputs.vectors }}
       storage: ${{ steps.filter.outputs.storage }}
       mail: ${{ steps.filter.outputs.mail }}
+      stream: ${{ steps.filter.outputs.stream }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -218,6 +219,25 @@ jobs:
               - 'workspace/settings/**'
               - 'workspace/*.py'
               - 'manage.py'
+              - 'pyproject.toml'
+              - 'uv.lock'
+              - '.github/workflows/tests.yml'
+            # The per-user event log, what queues into it and what reads it
+            # for a stream, the files event its live test emits end to end,
+            # plus the dependency manifests.
+            stream:
+              - 'workspace/core/event_log.py'
+              - 'workspace/core/events.py'
+              - 'workspace/core/sse_hub.py'
+              - 'workspace/core/sse_registry.py'
+              - 'workspace/core/views/sse.py'
+              - 'workspace/core/tests/streams.py'
+              - 'workspace/core/tests/test_event_log.py'
+              - 'workspace/core/tests/test_stream_redis.py'
+              - 'workspace/files/events.py'
+              - 'workspace/files/sse_provider.py'
+              - 'workspace/files/services/tree.py'
+              - 'workspace/settings/**'
               - 'pyproject.toml'
               - 'uv.lock'
               - '.github/workflows/tests.yml'
@@ -709,6 +729,45 @@ jobs:
           WORKSPACE_S3_SECRET_ACCESS_KEY: ci-s3-password-7d1e
           PYTHONWARNINGS: default
         run: uv run python manage.py test workspace.files -v 2
+
+  # Every other job keeps its event logs in memory and wakes its streams in
+  # the same process, so this is the one place the Redis half runs: the log as
+  # Redis streams, held to the contract the in-memory one passes, and an event
+  # going from an announcement to a waiting stream over Pub/Sub.
+  redis-live:
+    runs-on: ubuntu-latest
+    name: Stream (live Redis)
+    needs: changes
+    if: needs.changes.outputs.stream == 'true'
+    services:
+      redis:
+        # Pulled through mirror.gcr.io, see the nextcloud service above. The
+        # version the deployment files ship.
+        image: mirror.gcr.io/library/redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up the Python environment
+        uses: ./.github/actions/python-env
+
+      - name: Run the stream tests against the Redis server
+        env:
+          # Named apart from REDIS_URL on purpose: the cache and the sessions
+          # of the run stay in memory, only these tests talk to the server.
+          WORKSPACE_TEST_REDIS_URL: redis://localhost:6379/0
+          PYTHONWARNINGS: default
+        run: |
+          uv run python manage.py test workspace.core.tests.test_event_log workspace.core.tests.test_stream_redis -v 2
 
   # The Django matrix runs on SQLite, so the pgvector backend of the vector
   # index (common.vectors) only runs here per commit, against a server that

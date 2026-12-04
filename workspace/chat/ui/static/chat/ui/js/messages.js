@@ -1,6 +1,18 @@
 // Message lifecycle: load, paginate, send (with optimistic UI), edit,
 // delete, reply, reactions, mark-as-read, scroll, pin / unpin messages,
 // "edit last own message" shortcut.
+
+// When a message was edited, in microseconds, 0 for no date. The server
+// tells it that finely, and Date.parse stops at the millisecond, where two
+// edits a script makes in a row can meet.
+function chatEditedMicros(instant) {
+  const milliseconds = Date.parse(instant);
+  if (Number.isNaN(milliseconds)) return 0;
+  const fraction = /\.(\d+)/.exec(instant);
+  const micros = fraction ? Number(fraction[1].padEnd(6, '0').slice(3, 6)) : 0;
+  return milliseconds * 1000 + micros;
+}
+
 window.chatMessagesMixin = function chatMessagesMixin() {
   // How long the view keeps following the end of the list once it stops
   // growing, and how far above the end a scroll has to land to mean the
@@ -758,9 +770,9 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     // and a conversation opened again was rendered after the read that is
     // only now answered.
     _showEdit(message) {
-      const editedAt = Date.parse(message.edited_at) || 0;
+      const editedAt = chatEditedMicros(message.edited_at);
       this._messageEls(message.uuid).forEach((el) => {
-        if ((Date.parse(el.dataset.editedAt) || 0) > editedAt) return;
+        if (chatEditedMicros(el.dataset.editedAt) > editedAt) return;
         const bodyEl = el.querySelector('.msg-body');
         if (bodyEl) bodyEl.innerHTML = message.body_html;
         // data-body too, not just the rendered HTML: startEdit reads it

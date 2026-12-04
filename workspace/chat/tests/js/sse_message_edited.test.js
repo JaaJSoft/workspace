@@ -103,6 +103,27 @@ test('two edits read out of order leave the later one on screen', async () => {
   assert.equal(shown.dataset.body, 'second edit');
 });
 
+test('two edits within one millisecond are still told apart', async () => {
+  // A script edits twice in a row: the dates differ past the millisecond,
+  // in the server's form and in the one a rendered copy carries.
+  const shown = bubble('m1', 'before');
+  const { app, landings } = buildApp([shown]);
+
+  const first = app.handleSSEMessageEdited(edited);
+  const second = app.handleSSEMessageEdited(edited);
+  landings[1]('second edit', '2026-12-04T10:00:00.123900Z');
+  await second;
+  landings[0]('first edit', '2026-12-04T10:00:00.123100Z');
+  await first;
+  assert.equal(shown._children['.msg-body'].innerHTML, '<p>second edit</p>');
+
+  shown.dataset.editedAt = '2026-12-04T11:00:00.123950+01:00';
+  const third = app.handleSSEMessageEdited(edited);
+  landings[2]('older than the copy', '2026-12-04T10:00:00.123900Z');
+  await third;
+  assert.equal(shown._children['.msg-body'].innerHTML, '<p>second edit</p>');
+});
+
 test('a slow read lands between two later ones without undoing them', async () => {
   // The first read is the slowest. It lands once the second was painted
   // and while a third is under way: nothing in flight tells it apart from

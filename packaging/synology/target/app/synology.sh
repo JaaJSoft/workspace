@@ -76,6 +76,21 @@ write_settings() {
     chmod 0644 "$SETTINGS_FILE"
 }
 
+# Whether an account of that name exists, whatever its password: the share
+# may hold the database of an earlier install.
+admin_exists() {
+    ADMIN_USERNAME="$1" as_app_user python manage.py shell -c '
+import os, sys
+from django.contrib.auth import get_user_model
+User = get_user_model()
+lookup = {f"{User.USERNAME_FIELD}__iexact": os.environ["ADMIN_USERNAME"]}
+sys.exit(0 if User._default_manager.filter(**lookup).exists() else 1)
+'
+}
+
+# The bootstrap file goes once the account exists. When it could not be
+# created, the file stays for the next start to try again, and Workspace starts
+# all the same: an error that lasts would otherwise keep it down for good.
 create_admin() {
     [ -e "$ADMIN_BOOTSTRAP" ] || return 0
     username='' email='' password=''
@@ -84,15 +99,21 @@ create_admin() {
         IFS= read -r email || true
         IFS= read -r password || true
     } < "$ADMIN_BOOTSTRAP"
-    if [ -n "$username" ] && [ -n "$password" ]; then
-        echo "synology: creating the administrator account '$username'"
-        if ! DJANGO_SUPERUSER_PASSWORD="$password" as_app_user \
-            python manage.py createsuperuser --noinput \
-            --username "$username" --email "${email:-$username@localhost}"; then
-            echo "synology: the account was not created (it may already exist)" >&2
-        fi
+    if [ -z "$username" ] || [ -z "$password" ]; then
+        rm -f "$ADMIN_BOOTSTRAP"
+        return 0
     fi
-    rm -f "$ADMIN_BOOTSTRAP"
+    echo "synology: creating the administrator account '$username'"
+    if DJANGO_SUPERUSER_PASSWORD="$password" as_app_user \
+        python manage.py createsuperuser --noinput \
+        --username "$username" --email "${email:-$username@localhost}"; then
+        rm -f "$ADMIN_BOOTSTRAP"
+    elif admin_exists "$username"; then
+        echo "synology: the account '$username' already exists, left as it is"
+        rm -f "$ADMIN_BOOTSTRAP"
+    else
+        echo "synology: the account was not created, the next start tries again" >&2
+    fi
 }
 
 case "${1:-run}" in

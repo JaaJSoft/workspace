@@ -70,7 +70,8 @@ then **stop** and **run** the package again in Package Center. The file lists
 the common settings, commented out; every variable is documented in
 [Deployment](../README.md) and [Docker Compose](../docker-compose/README.md#configuration).
 It is a shell file: `KEY=value`, one per line, a value holding a space or a
-special character between single quotes.
+special character between single quotes. A single quote inside such a value is
+written `'\''`: `METRICS_PASSWORD='it'\''s'` holds `it's`.
 
 ## HTTPS
 
@@ -97,6 +98,11 @@ writes through a journal next to the database, so a copy taken while Workspace
 runs may miss the last writes: stop the package for the backup, or rely on a
 Btrfs snapshot, which captures the database and its journal at the same instant.
 
+The sessions and the background tasks still waiting live in Redis, in the
+`redis-data` volume of the Container Manager project, outside the shared
+folder. A restore of the shared folder alone signs everyone out and drops those
+tasks; the periodic ones run again on their next schedule.
+
 Leave the shared folder out of the indexed folders of Synology Photos and
 Universal Search: indexing writes `@eaDir` folders among the user files.
 
@@ -122,8 +128,10 @@ for it.
 ## Building the package
 
 The [Synology package workflow](../../../.github/workflows/synology.yml) attaches
-the package to the GitHub release of every `v*` tag, and builds it as a workflow
-artifact for a change to `packaging/synology/`. To build it by hand:
+the package to the GitHub release of every `v*` tag, once the
+[Docker workflow](../../../.github/workflows/docker.yml) has published the image
+of that tag, and builds it as a workflow artifact for a change to
+`packaging/synology/`. To build it by hand:
 
 ```bash
 uv run --no-project --with pillow python packaging/synology/build.py \

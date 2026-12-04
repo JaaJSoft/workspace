@@ -10,8 +10,12 @@ if [ -n "${wizard_admin_username:-}" ] && [ -n "${wizard_admin_password:-}" ]; t
         exit 1
     fi
     umask 077
-    printf '%s\n%s\n%s\n' \
+    if ! printf '%s\n%s\n%s\n' \
         "$wizard_admin_username" "${wizard_admin_email:-}" "$wizard_admin_password" \
-        > "$SHARE/.admin-bootstrap"
+        > "$SHARE/.admin-bootstrap"; then
+        rm -f "$SHARE/.admin-bootstrap"
+        echo "The administrator account could not be written to the workspace shared folder." > "$SYNOPKG_TEMP_LOGFILE"
+        exit 1
+    fi
 fi
 exit 0

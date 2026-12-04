@@ -2,11 +2,13 @@ name: Synology package
 
 # Builds the Synology package (packaging/synology), a Container Manager
 # project that pulls the image the Docker workflow publishes. A release tag
-# attaches it to the GitHub release of that tag; a change to the package
-# sources builds it as a workflow artifact, to install on a test NAS.
+# runs it from the Docker workflow once the image of that tag is published,
+# and attaches it to the GitHub release of that tag: a package never ships
+# before the image it pulls, nor when the image failed to publish. A change
+# to the package sources builds it as a workflow artifact, to install on a
+# test NAS.
 on:
-  push:
-    tags: ['v*']
+  workflow_call:
   pull_request:
     paths:
       - 'packaging/synology/**'
@@ -14,8 +16,10 @@ on:
       - '.github/workflows/synology.yml'
   workflow_dispatch:
 
+# Called from the Docker workflow, github.workflow names the caller: a group
+# of its own keeps this run from waiting on the run that called it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: synology-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

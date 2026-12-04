@@ -1,15 +1,18 @@
+import html as html_lib
 import re
 from datetime import UTC, datetime
+from urllib.parse import parse_qs, urlsplit
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
-from workspace.files.models import MediaInfo
+from workspace.files.models import FileScan, MediaInfo
 from workspace.files.services import tree
 from workspace.files.services.sharing import share_file
-from workspace.photos.models import MediaItem
+from workspace.photos.models import HiddenFile, MediaItem
 from workspace.photos.services.details import photo_details
 from workspace.users.services.settings import set_setting
 
@@ -22,6 +25,15 @@ def _detail_text(html, detail):
     """The visible text of one line of the Photo section, whitespace folded."""
     match = re.search(rf'data-photo-detail="{detail}"\s*>(.*?)</div>', html, re.DOTALL)
     return " ".join(re.sub(r"<[^>]+>", " ", match[1]).split())
+
+
+def _library_link(html):
+    """Where the panel's Show in Photos link leads, as (path, query), or None."""
+    match = re.search(r'<a\s+href="([^"]*)"[^>]*data-show-in-photos', html)
+    if match is None:
+        return None
+    url = urlsplit(html_lib.unescape(match[1]))
+    return url.path, {key: values[0] for key, values in parse_qs(url.query).items()}
 
 
 def _details(**fields):
@@ -226,6 +238,92 @@ class PhotoPropertiesSectionTests(TestCase):
         self.client.force_login(bob)
 
         self.assertIn('data-properties-section="photo"', self._panel(f))
+
+
+class ShowInPhotosLinkTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="alice", password="p")
+        self.client.force_login(self.user)
+
+    def tearDown(self):
+        cache.clear()
+
+    def _link(self, file_obj):
+        response = self.client.get(
+            reverse("files_ui:properties", kwargs={"uuid": file_obj.uuid})
+        )
+        self.assertEqual(response.status_code, 200)
+        return _library_link(response.content.decode())
+
+    def test_opens_the_photo_on_the_day_it_was_taken(self):
+        f = make_photo(self.user, "a.jpg", datetime(2024, 7, 14, 16, 32, tzinfo=UTC))
+
+        self.assertEqual(
+            self._link(f),
+            (
+                "/photos",
+                {
+                    "scope": "all",
+                    "type": "all",
+                    "date": "2024-07-14",
+                    "open": str(f.uuid),
+                },
+            ),
+        )
+
+    def test_the_day_is_the_viewers(self):
+        set_setting(self.user, "core", "timezone", "Asia/Tokyo")
+        f = make_photo(self.user, "a.jpg", datetime(2024, 7, 14, 16, 32, tzinfo=UTC))
+
+        self.assertEqual(self._link(f)[1]["date"], "2024-07-15")
+
+    def test_an_undated_photo_opens_the_undated_bucket(self):
+        f = make_photo(self.user, "a.jpg", None, iso=100)
+
+        self.assertEqual(self._link(f)[1]["date"], "undated")
+
+    def test_a_hidden_photo_opens_the_hidden_view(self):
+        f = make_photo(self.user, "a.jpg", datetime(2024, 7, 14, tzinfo=UTC))
+        HiddenFile.objects.create(owner=self.user, file=f)
+
+        query = self._link(f)[1]
+
+        self.assertEqual(query["hidden"], "1")
+        self.assertNotIn("scope", query)
+
+    def test_hidden_for_someone_else_stays_in_the_timeline(self):
+        bob = User.objects.create_user(username="bob", password="p")
+        f = make_photo(self.user, "a.jpg", datetime(2024, 7, 14, tzinfo=UTC))
+        share_file(f, target_user=bob, permission="ro", acting_user=self.user)
+        HiddenFile.objects.create(owner=self.user, file=f)
+        self.client.force_login(bob)
+
+        self.assertEqual(self._link(f)[1]["scope"], "all")
+
+    def test_a_video(self):
+        f = make_video(
+            self.user, "clip.webm", datetime(2024, 7, 14, tzinfo=UTC), width=320
+        )
+
+        self.assertEqual(self._link(f)[1]["open"], str(f.uuid))
+
+    def test_none_for_a_video_the_library_has_not_analyzed(self):
+        f = make_video(self.user, "clip.webm", None, width=320)
+        MediaItem.objects.filter(file=f).delete()
+
+        self.assertIsNone(self._link(f))
+
+    @override_settings(FILES_MALWARE_SCAN_ENABLED=True)
+    def test_none_for_a_photo_out_of_the_library(self):
+        f = make_photo(self.user, "a.jpg", datetime(2024, 7, 14, tzinfo=UTC), iso=100)
+        FileScan.objects.create(
+            file=f,
+            status=FileScan.Status.INFECTED,
+            content_hash=f.content_hash,
+            scanned_at=timezone.now(),
+        )
+
+        self.assertIsNone(self._link(f))
 
 
 class VideoPropertiesSectionTests(TestCase):

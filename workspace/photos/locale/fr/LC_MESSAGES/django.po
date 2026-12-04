@@ -1278,6 +1278,10 @@ msgstr "Ouvrir dans OpenStreetMap"
 msgid "See nearby photos"
 msgstr "Voir les photos à proximité"
 
+#: ui/templates/photos/ui/partials/show_in_photos_link.html
+msgid "Show in Photos"
+msgstr "Afficher dans Photos"
+
 #: ui/templates/photos/ui/partials/properties_section.html
 msgid "Hide the map"
 msgstr "Masquer la carte"

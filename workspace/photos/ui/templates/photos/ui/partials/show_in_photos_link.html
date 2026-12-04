@@ -1,0 +1,18 @@
+{% load i18n %}
+{% comment %}
+The way from a Photo or Video section of the Files properties panel to the
+same file in the Photos timeline. Photos hosts the same panel and hides it
+there (#properties-sidebar in photos/ui/base.html).
+
+Context: library_url, from photos.services.details.library_url.
+{% endcomment %}
+{% if library_url %}
+  <a
+    href="{{ library_url }}"
+    class="link link-hover text-xs inline-flex items-center gap-1 text-base-content/60 hover:text-module"
+    data-show-in-photos
+  >
+    <i data-lucide="images" class="w-3.5 h-3.5"></i>
+    {% translate "Show in Photos" %}
+  </a>
+{% endif %}

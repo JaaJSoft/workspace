@@ -8,13 +8,19 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import urlencode
 
+from django.urls import reverse
+from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from workspace.files.services.details import current_media_info
 from workspace.files.services.thumbnails.generation import VIDEO_LABELS
+from workspace.users.services.settings import get_user_timezone
 
 from ..models import MediaItem
+from ..queries import ALL, media_among
 from .location_map import location_map
+from .preferences import ALL_TYPES
+from .timeline import UNDATED
 
 # Below this, a shutter speed reads as a fraction of a second ("1/4 s",
 # "1/120 s"); from it up, as a decimal ("0.3 s", "2 s"), the way cameras
@@ -202,6 +208,29 @@ def _location(item):
     return location
 
 
+def library_url(user, file_obj, item):
+    """The Photos timeline opened on *file_obj*, at the day it was taken, or
+    "" when it is not in *user*'s library.
+
+    Scope and type are both "all", so the user's default filters cannot leave
+    it out of the timeline; what they hid is only listed by the hidden view.
+    """
+    if item is None:
+        return ""
+    is_hidden = (
+        media_among(user, [file_obj.uuid]).values_list("is_hidden", flat=True).first()
+    )
+    if is_hidden is None:
+        return ""
+    if item.taken_at is None:
+        day = UNDATED
+    else:
+        day = timezone.localdate(item.taken_at, get_user_timezone(user)).isoformat()
+    params = {"hidden": "1"} if is_hidden else {"scope": ALL}
+    params |= {"type": ALL_TYPES, "date": day, "open": file_obj.uuid}
+    return f"{reverse('photos_ui:index')}?{urlencode(params)}"
+
+
 def is_section_visible(user, file_obj):
     item = current_photo_item(file_obj)
     return item is not None and bool(photo_details(item))
@@ -209,7 +238,11 @@ def is_section_visible(user, file_obj):
 
 def section_context(user, file_obj):
     item = current_photo_item(file_obj)
-    return {"photo": photo_details(item), "map": location_map(user, item)}
+    return {
+        "photo": photo_details(item),
+        "map": location_map(user, item),
+        "library_url": library_url(user, file_obj, item),
+    }
 
 
 def is_video_section_visible(user, file_obj):
@@ -217,4 +250,8 @@ def is_video_section_visible(user, file_obj):
 
 
 def video_section_context(user, file_obj):
-    return {"video": video_details(file_obj)}
+    item = _current_item(file_obj, MediaItem.MediaType.VIDEO)
+    return {
+        "video": video_details(file_obj),
+        "library_url": library_url(user, file_obj, item),
+    }

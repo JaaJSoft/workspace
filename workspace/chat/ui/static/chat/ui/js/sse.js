@@ -31,8 +31,9 @@ window.chatSseMixin = function chatSseMixin() {
     // The latest reload asked of each conversation: an answer that comes
     // back after a later one is dropped.
     _conversationReloadSeq: {},
-    // Conversations this user was brought into, while they are being read.
-    _enteringConversations: new Set(),
+    // How many times this user went out of each conversation: one read
+    // from before a departure is not listed when its answer lands.
+    _departures: {},
 
     // An open tab is not someone reading: marking a message read clears its
     // notification, and the push task drops read notifications, so a tab left
@@ -336,8 +337,7 @@ window.chatSseMixin = function chatSseMixin() {
         this._scheduleConversationReload(detail.conversation);
         return false;
       }
-      // One still being read after an arrival is not listed when it lands.
-      this._enteringConversations.delete(detail.conversation);
+      this._departures[detail.conversation] = (this._departures[detail.conversation] || 0) + 1;
       return this._dropConversation(detail.conversation);
     },
 
@@ -347,9 +347,8 @@ window.chatSseMixin = function chatSseMixin() {
 
     async _enteredConversation(uuid) {
       if (this.conversations.some(c => c.uuid === uuid)) return;
-      this._enteringConversations.add(uuid);
-      await this._listConversation(uuid, () => this._enteringConversations.has(uuid));
-      if (this._enteringConversations.delete(uuid)) this.refreshConversationList();
+      await this._listConversation(uuid);
+      if (this.conversations.some(c => c.uuid === uuid)) this.refreshConversationList();
     },
 
     // `row` also redraws the row of the list, for a change the caller has
@@ -505,15 +504,17 @@ window.chatSseMixin = function chatSseMixin() {
 
     // A conversation started while the page is open is missing from the list
     // the page was served with, and its row reads its unread dot from there.
-    // `stillWanted` is asked once the conversation was read: its user may
-    // have been taken out of it meanwhile.
-    async _listConversation(convId, stillWanted = () => true) {
+    async _listConversation(convId) {
       if (this.conversations.some(c => c.uuid === convId)) return;
+      const departures = this._departures[convId] || 0;
       try {
         const resp = await fetch(`/api/v1/chat/conversations/${convId}`, { credentials: 'same-origin' });
         if (!resp.ok) return;
         const conv = await resp.json();
-        if (!stillWanted()) return;
+        // Its user went out of it while it was being read. Whichever event
+        // started this read, an arrival or a message, the answer is from
+        // before, and a later arrival reads it again.
+        if ((this._departures[convId] || 0) !== departures) return;
         if (!this.conversations.some(c => c.uuid === conv.uuid)) this.conversations.unshift(conv);
       } catch (e) {
         // The row still shows; only its dot waits for the next page load.

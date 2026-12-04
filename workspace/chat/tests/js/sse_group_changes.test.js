@@ -221,6 +221,49 @@ test('a group left again before it was read does not come back', async () => {
   assert.deepStrictEqual(app.conversations.map((c) => c.uuid), ['group', 'other']);
 });
 
+// Each request waits until the test lets it land, in the order it chooses.
+function heldRequests() {
+  const landings = [];
+  const answer = () => new Promise((resolve) => {
+    landings.push((fresh) => resolve({ ok: true, json: async () => fresh }));
+  });
+  return { landings, answer };
+}
+
+test('the line of an arrival does not bring back a group left since', async () => {
+  const { landings, answer } = heldRequests();
+  const { app, runTimers } = buildApp({ answer });
+
+  // Being brought in is told twice: the arrival, and the line the group
+  // keeps of it. Each one reads the group.
+  const entering = app.handleSSEMemberAdded({ conversation: 'new', user: { id: ME } });
+  const following = app.handleSSEMessage(line('new'));
+  app.handleSSEMemberRemoved({ conversation: 'new', user: { id: ME } });
+  for (const land of landings) land({ uuid: 'new', unread_count: 0 });
+  await Promise.all([entering, following]);
+  await runTimers();
+
+  assert.equal(landings.length, 2);
+  assert.deepStrictEqual(app.conversations.map((c) => c.uuid), ['group', 'other']);
+});
+
+test('a group left and come back to is listed from the read of the return', async () => {
+  const { landings, answer } = heldRequests();
+  const { app, calls } = buildApp({ answer });
+
+  const first = app.handleSSEMemberAdded({ conversation: 'new', user: { id: ME } });
+  app.handleSSEMemberRemoved({ conversation: 'new', user: { id: ME } });
+  const second = app.handleSSEMemberAdded({ conversation: 'new', user: { id: ME } });
+  landings[0]({ uuid: 'new', unread_count: 0, title: 'From before' });
+  await first;
+  assert.ok(!app.conversations.some((c) => c.uuid === 'new'), 'the read from before the departure');
+  landings[1]({ uuid: 'new', unread_count: 0, title: 'From the return' });
+  await second;
+
+  assert.equal(app.conversations.find((c) => c.uuid === 'new').title, 'From the return');
+  assert.equal(calls.listRefreshes, 1);
+});
+
 test('members read twice keep the later answer, whichever comes back first', async () => {
   const landings = [];
   const { app } = buildApp({

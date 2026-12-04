@@ -124,7 +124,13 @@ def _incoming_cursor(request):
     than failing the connection.
     """
     raw = request.META.get("HTTP_LAST_EVENT_ID") or request.GET.get("last_event_id")
-    return raw if parse_position(raw) is not None else None
+    position = parse_position(raw)
+    if position is None:
+        return None
+    # Rebuilt from the numbers: the stream writes it back in its ``id:``
+    # lines, which never echo the request's own text.
+    milliseconds, sequence = position
+    return f"{milliseconds}-{sequence}"
 
 
 def _init_providers(user, resumed, failed=None):

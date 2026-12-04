@@ -100,7 +100,11 @@ window.chatToolCall = (function chatToolCallHelpers() {
       if (token[0] === '"') return false;
       if (/^-?\d+$/.test(token)) return !Number.isSafeInteger(Number(token));
       const digits = token.replace(/[eE].*$/, '').replace(/[-.]/g, '').replace(/^0+/, '');
-      return digits.length > SURE_DIGITS;
+      // Out of a double's range as well: read, it would be no number at
+      // all, or nothing where the text names a quantity.
+      const value = Number(token);
+      const vanished = value === 0 && digits.length > 0;
+      return digits.length > SURE_DIGITS || !Number.isFinite(value) || vanished;
     });
   }
 

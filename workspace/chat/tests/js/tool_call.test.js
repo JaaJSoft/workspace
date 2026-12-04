@@ -97,15 +97,20 @@ test('a browser that would round a number shows the arguments as they stand', ()
   assert.equal(parseArguments('{"id":9007199254740993e0}'), null);
   assert.equal(parseArguments('{"id":9.007199254740993E15}'), null);
   assert.equal(parseArguments('{"ratio":0.12345678901234567890}'), null);
+  // Or one too large or too small to be a double at all.
+  assert.equal(parseArguments('{"id":1e400}'), null);
+  assert.equal(parseArguments('{"id":-1E+400}'), null);
+  assert.equal(parseArguments('{"id":1e-400}'), null);
 });
 
 test('a browser that cannot keep digits still reads what it does not round', () => {
   const { parseArguments } = load(undefined, { JSON: OLDER_JSON });
 
-  assert.deepStrictEqual({ ...parseArguments('{"id":9007199254740991,"ratio":0.5,"speed":-1.5e3}') }, {
+  assert.deepStrictEqual({ ...parseArguments('{"id":9007199254740991,"ratio":0.5,"speed":-1.5e3,"none":0.0}') }, {
     id: 9007199254740991,
     ratio: 0.5,
     speed: -1500,
+    none: 0,
   });
   // Digits inside a text are no number.
   assert.deepStrictEqual({ ...parseArguments('{"phone":"9007199254740993","note":"say \\"12345678901234567890\\""}') }, {

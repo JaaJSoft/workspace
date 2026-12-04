@@ -635,9 +635,10 @@ test('a re-render of the same view keeps the listing selected, and its unticked 
   assert.equal(next.getSelectedCount(), 1199);
 });
 
-test('a re-render naming another listing takes no whole selection back', () => {
+test('a re-render naming another listing takes nothing of a whole selection back', () => {
   const { ctx, table } = makeTable();
   table.toggleSelectAll();
+  table.lastSelectedUuid = 'a';
   table._keepState();
 
   const next = ctx.fileTableWithView();
@@ -650,6 +651,8 @@ test('a re-render naming another listing takes no whole selection back', () => {
   next._readSummary(footer({ query: { ...QUERY, q: 'other' } }));
   next._applyKeptState(next._takeKeptState());
 
+  // Not even its loaded rows: nobody picked those one by one.
   assert.equal(next.wholeListing, false);
-  assert.deepEqual(selected(next), ['a', 'b']);
+  assert.deepEqual(selected(next), []);
+  assert.equal(next.lastSelectedUuid, null);
 });

@@ -1012,20 +1012,24 @@ window.fileTableControls = function fileTableControls() {
     },
 
     // Only the items the new listing still holds: a trashed or moved file
-    // drops out of the selection. The scroll only in the same view mode,
+    // drops out of the selection. A whole listing comes back whole when the
+    // new footer still names it, and not at all otherwise: its loaded rows
+    // were never picked one by one. The scroll only in the same view mode,
     // where an offset still points at the same rows.
     _applyKeptState(kept) {
       const listed = (uuid) => this._itemsByUuid.has(uuid);
-      if (kept.wholeListing && kept.wholeListingOf === JSON.stringify(this.listingQuery)) {
+      const sameListing = kept.wholeListingOf === JSON.stringify(this.listingQuery);
+      if (!kept.wholeListing) {
+        this.selectedUuids = new Set(kept.selectedUuids.filter(listed));
+      } else if (sameListing) {
         const excluded = new Set(kept.excludedUuids || []);
         this.wholeListing = true;
         this._wholeListingOf = kept.wholeListingOf;
         this._excluded = excluded;
         this.selectedUuids = new Set(this.visibleItemUuids().filter((uuid) => !excluded.has(uuid)));
-      } else {
-        this.selectedUuids = new Set(kept.selectedUuids.filter(listed));
       }
-      this.lastSelectedUuid = listed(kept.lastSelectedUuid) ? kept.lastSelectedUuid : null;
+      const selecting = !kept.wholeListing || sameListing;
+      this.lastSelectedUuid = selecting && listed(kept.lastSelectedUuid) ? kept.lastSelectedUuid : null;
       if (this._scroller && kept.viewMode === this._root.dataset.viewMode && kept.scrollTop) {
         this._scroller.scrollTop = kept.scrollTop;
       }

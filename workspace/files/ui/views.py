@@ -22,7 +22,6 @@ from workspace.common.uuids import parse_uuid_or_none
 from workspace.files.properties_sections import render_properties_sections
 from workspace.files.queries import (
     FilePermission,
-    accessible_files_q,
     can_access,
     get_permission,
     reads_full_path,
@@ -101,9 +100,9 @@ SHARED_FOLDER_PAGE_SIZE = 200
 # listing is re-rendered instead, and the list has to fit in a request line.
 LISTING_NODES_LIMIT = 50
 # What a request adds to a listing's URL to read a part of it, never part
-# of the listing it names: a page (after, all), the rows a re-render keeps
+# of the listing it names: a page (after), the rows a re-render keeps
 # (until), a few nodes (nodes), the file the viewer shows (open).
-LISTING_REQUEST_PARAMS = ("after", "all", "until", "nodes", "open")
+LISTING_REQUEST_PARAMS = ("after", "until", "nodes", "open")
 # The listings a flag of the query string names, the user's root otherwise.
 LISTING_VIEWS = ("shared", "favorites", "recent")
 
@@ -208,12 +207,7 @@ def _resolve_listing(request, folder=None, is_trash_view=False):
             return None, special, None
     if not folder:
         return None, None, None
-    current_folder = File.objects.filter(
-        accessible_files_q(request.user),
-        uuid=folder,
-        node_type=File.NodeType.FOLDER,
-        deleted_at__isnull=True,
-    ).first()
+    current_folder = listing_service.listable_folder(request.user, folder)
     if not current_folder:
         raise Http404
     return None, None, current_folder
@@ -308,8 +302,8 @@ def _rows(request, listing, nodes, limit):
     the ones after them: the URL of the next page and the cursor that ends
     this one, both empty once nothing comes after. Then the cursor of the
     last row is the listing's end, which a refresh re-renders up to."""
-    rows = _present_nodes(request.user, nodes, None if limit is None else limit + 1)
-    if limit is None or len(rows) <= limit:
+    rows = _present_nodes(request.user, nodes, limit + 1)
+    if len(rows) <= limit:
         return {
             "nodes": rows,
             "listing_more_url": "",
@@ -354,6 +348,30 @@ def _first_rows(request, listing):
     return _rows(request, listing, nodes, limit)
 
 
+def _listing_query(listing):
+    """The listing as a request names it in its body (``query``), for what
+    acts on every node it holds: ``ListingQuerySerializer`` reads it back."""
+    view = listing.view
+    query = {}
+    if view.tag is not None:
+        query["tag"] = str(view.tag.pk)
+    elif view.special:
+        query["view"] = view.special
+    elif view.folder is not None:
+        query["folder"] = str(view.folder.pk)
+    filters = listing.filters
+    if filters.get("q"):
+        query["q"] = filters["q"]
+    if filters.get("node_type"):
+        query["node_type"] = list(dict.fromkeys(filters["node_type"]))
+    if filters.get("favorite") is not None:
+        query["favorite"] = filters["favorite"]
+    if filters.get("with_tag"):
+        query["with_tag"] = [str(tag) for tag in dict.fromkeys(filters["with_tag"])]
+    query["include_hidden"] = listing.show_hidden
+    return query
+
+
 def _listing_summary(listing):
     """What the footer and the toolbar say of the whole listing."""
     folder_stats = listing.totals()
@@ -369,6 +387,7 @@ def _listing_summary(listing):
         "listing_total": total,
         "is_filtered": is_filtered,
         "filtered_count": listing.filtered_count() if is_filtered and total else total,
+        "listing_query": _listing_query(listing),
         "listing_tags": tags,
         "is_trash_view": listing.in_trash,
     }
@@ -399,19 +418,17 @@ def _listing_state(request, listing):
 
 
 def _listing_page_response(request, folder=None, is_trash_view=False):
-    """The page that comes after ``?after=``, or every row after it with
-    ``all=1``: what the listing appends as it scrolls, or before it selects
-    everything."""
+    """The page that comes after ``?after=``: what the listing appends as it
+    scrolls."""
     listing, _settings, file_prefs = _open_listing(
         request, folder=folder, is_trash_view=is_trash_view
     )
     nodes = listing.nodes().filter(listing.after(request.GET["after"]))
-    limit = None if _query_flag(request, "all") else PAGE_SIZE
     return render(
         request,
         "files/ui/partials/listing_page.html",
         {
-            **_rows(request, listing, nodes, limit),
+            **_rows(request, listing, nodes, PAGE_SIZE),
             "view_mode": _listing_view_mode(file_prefs),
             "is_trash_view": is_trash_view,
         },

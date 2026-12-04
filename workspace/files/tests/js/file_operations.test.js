@@ -72,6 +72,19 @@ test('a run posts the items and the destination as the API takes them', async ()
   ]);
 });
 
+test('a run on a whole listing posts its query in place of the items', async () => {
+  const { store, requests } = makeClient(() => [202, operation({ status: 'completed', counts: { done: 9 } })]);
+  const query = { folder: 'f', exclude: ['x'] };
+
+  await store.run('trash', ['a', 'b'], { query });
+  await store.run('copy', [], { query, onConflict: 'skip', target: null });
+
+  assert.deepEqual(plain(requests.filter(([method]) => method === 'POST').map(([, , body]) => body)), [
+    { kind: 'trash', query },
+    { kind: 'copy', query, on_conflict: 'skip', target: null },
+  ]);
+});
+
 test('emptying the trash names no items', async () => {
   const { store, requests } = makeClient(() => [202, operation({ kind: 'empty_trash', status: 'completed' })]);
 

@@ -17,6 +17,7 @@
 {% translate "Move %(column)s down" as move_column_down_label %}
 {% translate "%(count)s item selected" as one_item_selected_label %}
 {% translate "%(count)s items selected" as many_items_selected_label %}
+{% translate "All %(count)s items selected" as all_items_selected_label %}
 
 <div
   class="border-base-300 flex flex-col flex-1 min-h-0"
@@ -46,7 +47,7 @@
     >
       <div
         class="flex items-center gap-2"
-        x-show="selectedUuids.size === 0"
+        x-show="!hasSelection()"
         data-testid="listing-filter-bar"
       >
         <label
@@ -356,7 +357,7 @@
 
       <div
         class="flex items-center gap-1.5 overflow-x-auto no-scrollbar scroll-fade-end pt-2"
-        x-show="selectedUuids.size === 0 && activeFilterCount() > 0"
+        x-show="!hasSelection() && activeFilterCount() > 0"
         x-cloak
         data-testid="active-filters"
       >
@@ -377,11 +378,7 @@
         </button>
       </div>
 
-      <div
-        class="flex items-center gap-1"
-        x-show="selectedUuids.size > 0"
-        x-cloak
-      >
+      <div class="flex items-center gap-1" x-show="hasSelection()" x-cloak>
         <button
           type="button"
           @click="clearSelection()"
@@ -393,7 +390,7 @@
         </button>
         <span
           class="text-sm font-medium whitespace-nowrap mr-2"
-          x-text="interpolate(selectedUuids.size === 1 ? '{{ one_item_selected_label|escapejs }}' : '{{ many_items_selected_label|escapejs }}', { count: selectedUuids.size }, true)"
+          x-text="selectionLabel('{{ one_item_selected_label|escapejs }}', '{{ many_items_selected_label|escapejs }}', '{{ all_items_selected_label|escapejs }}')"
         ></span>
         <div
           class="flex items-center gap-1 flex-1 min-w-0 overflow-x-auto no-scrollbar scroll-fade-end"
@@ -405,6 +402,7 @@
               :class="action.css_class"
               :title="action.label"
               :aria-label="action.label"
+              :disabled="bulkActionsLoading"
               @click="executeBulkAction(action)"
             >
               <i :data-lucide="action.icon" class="w-4 h-4"></i>

@@ -8,7 +8,6 @@ bytes of a file are at its ``/content``.
 
 import json
 
-from django.db.models import Exists, OuterRef
 from django.db.models.functions import Lower
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
@@ -27,7 +26,7 @@ from workspace.common.views import BatchView
 
 from ..actions import ActionRegistry
 from ..filters import FileFilter, TrashFilter, listed_nodes
-from ..models import File, FileFavorite, FileTag, PinnedFolder
+from ..models import File, FileTag
 from ..queries import (
     FilePermission,
     accessible_files_q,
@@ -41,17 +40,22 @@ from ..queries import (
 from ..sensitivity import mark_sensitive, with_sensitivity
 from ..serializers import (
     FILE_ACTIONS_SCHEMA,
+    FileBatchActionsSerializer,
+    FileBatchSelectionSerializer,
     FileContentStale,
     FileLocked,
     FileMarkingSerializer,
     FileSerializer,
     FileTaggingSerializer,
+    ListingQuerySerializer,
     locked_payload,
 )
 from ..services.announcements import announce_replaced
+from ..services.batch_actions import shared_actions
 from ..services.content_hash import find_duplicates
+from ..services.listing import queried_nodes
 from ..services.locking import precondition_hash
-from ..services.marks import set_favorite, set_pinned
+from ..services.marks import set_favorite, set_pinned, with_marks
 from ..services.refusals import Refusal, Refused
 from ..services.scanning.policy import with_scan
 from ..services.shortcuts import attach_resolutions
@@ -247,11 +251,15 @@ class FileBatchView(BatchView):
     `favorite` and `unfavorite`, `pin` and `unpin` (folders), `tag` and
     `untag` with the tag in `data`, and `edit` to mark files sensitive or not.
     Nothing changes when one of the rows refuses it.
+
+    The selection is named one by one in `uuids`, or by `query`: a listing,
+    whose every node is changed, and the answer is then a 204.
     """
 
     queryset = File.objects.none()
     serializer_class = FileSerializer
     batch_name = "File"
+    batch_query = ListingQuerySerializer
     batch_actions = {
         "favorite": None,
         "unfavorite": None,
@@ -265,7 +273,12 @@ class FileBatchView(BatchView):
     def get_rows(self, uuids):
         return named_nodes(self.request.user, uuids)
 
+    def get_queried_rows(self, query):
+        return list(queried_nodes(self.request, query))
+
     def _answer(self, rows):
+        if self.by_query:
+            return None
         found = answered_nodes(self.request.user, [row.pk for row in rows]).in_bulk()
         return [found[row.pk] for row in rows]
 
@@ -296,7 +309,8 @@ class FileBatchView(BatchView):
 
     def _require_folders(self, rows):
         if any(row.node_type != File.NodeType.FOLDER for row in rows):
-            raise ValidationError({"uuids": [_("Only folders can be pinned.")]})
+            named = "query" if self.by_query else "uuids"
+            raise ValidationError({named: [_("Only folders can be pinned.")]})
 
     def perform_pin(self, rows, data):
         self._require_folders(rows)
@@ -358,23 +372,9 @@ class FileAvailableActionsView(GenericAPIView):
         body.is_valid(raise_exception=True)
         uuids = body.validated_data["uuids"]
         user = request.user
+        reachable = File.objects.filter(accessible_files_q(user), pk__in=uuids)
         nodes = list(
-            with_scan(
-                with_sensitivity(
-                    File.objects.filter(accessible_files_q(user), pk__in=uuids)
-                )
-                .annotate(
-                    is_favorite=Exists(
-                        FileFavorite.objects.filter(owner=user, file_id=OuterRef("pk"))
-                    ),
-                    is_pinned=Exists(
-                        PinnedFolder.objects.filter(
-                            owner=user, folder_id=OuterRef("pk")
-                        )
-                    ),
-                )
-                .distinct()
-            )
+            with_scan(with_marks(with_sensitivity(reachable), user).distinct())
         )
         permissions = trash_permissions_bulk(user, nodes)
         # What open_target reads: the shortcuts' targets, under the caller's
@@ -407,3 +407,40 @@ class FileAvailableActionsView(GenericAPIView):
                     keys_by_payload[payload] = key
                 keys.append(key)
         return Response({"actions": catalogue, "files": files})
+
+
+@extend_schema(tags=["Files"])
+class FileBatchAvailableActionsView(GenericAPIView):
+    """What a batch may do to a selection of files and folders.
+
+    The selection is named one by one in `uuids`, or by `query`: a listing,
+    read when the request is served. A read, sent as a POST for the same
+    reason as the actions of each node. A uuid the caller cannot reach leaves
+    the selection no action, like one that does not exist.
+    """
+
+    serializer_class = FileBatchSelectionSerializer
+
+    @extend_schema(
+        summary="Get the actions a batch may take on a selection",
+        responses={200: FileBatchActionsSerializer},
+    )
+    def post(self, request):
+        body = self.get_serializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        user = request.user
+        if "query" in body.validated_data:
+            nodes = queried_nodes(request, body.validated_data["query"])
+            count = nodes.count()
+            actions = shared_actions(user, nodes)
+        else:
+            uuids = body.validated_data["uuids"]
+            nodes = File.objects.filter(
+                pk__in=File.objects.filter(
+                    accessible_files_q(user), pk__in=uuids
+                ).values("pk")
+            )
+            count = len(uuids)
+            actions = shared_actions(user, nodes, expected=count)
+        answer = FileBatchActionsSerializer({"count": count, "actions": actions})
+        return Response(answer.data)

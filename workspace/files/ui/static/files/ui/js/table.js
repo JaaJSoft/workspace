@@ -61,7 +61,17 @@ const TYPE_FILTERS = {
 // read a part of the listing (views.LISTING_REQUEST_PARAMS): neither is
 // carried from one request to the next.
 const LISTING_QUERY = ['q', 'node_type', 'favorite', 'with_tag', 'ordering'];
-const LISTING_REQUEST_PARAMS = ['after', 'all', 'until', 'nodes', 'open'];
+const LISTING_REQUEST_PARAMS = ['after', 'until', 'nodes', 'open'];
+
+// The toggles of the action registry: the bulk action each one sends, and
+// the key of its state that says the mark is set.
+const BULK_TOGGLES = {
+  toggle_favorite: ['favorite', 'is_favorite'],
+  toggle_pin: ['pin', 'is_pinned'],
+  toggle_sensitive: ['sensitive', 'is_sensitive'],
+};
+const BULK_PLAIN_ACTIONS = ['download', 'cut', 'copy', 'delete', 'restore', 'purge'];
+const BULK_CATEGORY_ORDER = ['transfer', 'organize', 'edit', 'danger', 'trash'];
 
 // The sentinel at the end of the rows a listing has loaded
 // (listing_more.html), which appends the next page as it scrolls into view.
@@ -90,14 +100,11 @@ window.fileListingSentinel = function fileListingSentinel() {
       if (this._observer) this._observer.disconnect();
     },
 
-    // `all` reads every row left instead of a page. A call while a page is
-    // on its way waits for it: the listing then ends with another sentinel,
-    // which the caller asks in turn.
-    load(all = false) {
+    // A call while a page is on its way waits for it.
+    load() {
       if (this._request) return this._request;
       this.loading = true;
-      const url = this._sentinel.dataset.url + (all ? '&all=1' : '');
-      this._request = this.$ajax(url, { targets: ['listing-items', 'listing-more'], focus: false })
+      this._request = this.$ajax(this._sentinel.dataset.url, { targets: ['listing-items', 'listing-more'], focus: false })
         .catch(() => {
           // The button stays for a retry; the observer will not fire again
           // while the sentinel sits still in view.
@@ -129,8 +136,12 @@ window.fileTableControls = function fileTableControls() {
     typeFilter: 'all',
     tagFilter: [],
     // What the whole listing holds, beyond the rows loaded: the footer says
-    // it again with every answer (_readSummary).
+    // it again with every answer (_readSummary). listingCount is what is
+    // left of listingTotal once the toolbar's filters apply, and
+    // listingQuery names the listing for a request acting on all of it.
     listingTotal: 0,
+    listingCount: 0,
+    listingQuery: null,
     listingHasTags: false,
     // Whether rows come after the loaded ones, and how many are loaded: the
     // select-all checkbox reads both.
@@ -177,8 +188,12 @@ window.fileTableControls = function fileTableControls() {
     _initializing: true,
     _saveTimer: null,
 
-    // Selection state
+    // Selection state. selectedUuids holds the selected rows among the
+    // loaded ones. With wholeListing the selection is the listing itself,
+    // named by its query: every row it holds, loaded or not, but the loaded
+    // ones unticked since. The server reads the rows, the page never does.
     selectedUuids: new Set(),
+    wholeListing: false,
     lastSelectedUuid: null, // Track last selected item for shift-click range selection
 
     // Hovered row (for shortcuts when nothing is selected)
@@ -191,8 +206,12 @@ window.fileTableControls = function fileTableControls() {
     actionsMap: {},
     actionsLoading: false,
 
-    // Bulk actions (computed from actionsMap intersection)
+    // Bulk actions: the intersection of actionsMap over the selected rows,
+    // or what the server answers for a whole listing.
     bulkActions: [],
+    bulkActionsLoading: false,
+    _bulkActionsAsked: 0,
+    _bulkActionsQuery: null,
 
     // Plain method, not an ES getter: fileTableWithView() merges its mixins
     // with object spread, which invokes getters once at spread time and
@@ -244,17 +263,16 @@ window.fileTableControls = function fileTableControls() {
       });
       this.hasClipboardItems = window.fileClipboard.hasItems();
 
-      this.$watch('selectedUuids', () => {
-        this._paintSelection();
-        this._computeBulkActions();
-        this._keepState();
-      });
+      this.$watch('selectedUuids', () => this._selectionChanged());
       this._keepState();
       if (this._scroller) {
         this._scroller.addEventListener('scroll', () => this._keepScroll(), { passive: true });
       }
 
       this.fetchActions();
+      // A whole listing taken back from the previous instance: its actions
+      // are the server's to say again, not its rows'.
+      if (this.wholeListing) this._computeBulkActions();
 
       // Keyboard shortcuts (single listener - remove previous on re-init)
       if (window._fileShortcutHandler) {
@@ -333,7 +351,7 @@ window.fileTableControls = function fileTableControls() {
       }
       // With a selection under way, a click extends it instead of opening,
       // whether or not the item could be opened.
-      if (this.selectedUuids.size > 0) {
+      if (this.hasSelection()) {
         this.toggleRowSelection(uuid, event.shiftKey);
         return;
       }
@@ -405,20 +423,17 @@ window.fileTableControls = function fileTableControls() {
 
       // Selection-aware dispatch:
       //   - right-clicked file IS in a multi-selection -> menu acts on the
-      //     whole selection (replace actions with the bulk-action intersection
-      //     and attach selectionUuids so the menu dispatches bulk events).
+      //     whole selection (replace actions with the bulk actions and
+      //     attach the selection so the menu dispatches bulk events).
       //   - right-clicked file is NOT in the current selection -> standard OS
       //     behavior: replace the selection with just that one file.
       if (this.selectedUuids.has(nodeData.uuid)) {
-        if (this.selectedUuids.size > 1) {
-          const uuids = this.getSelectedUuids();
-          nodeData = {
-            ...nodeData,
-            selectionUuids: uuids,
-            actions: this._buildSelectionActions(uuids),
-          };
+        const selection = this.selection();
+        if (selection.count > 1) {
+          nodeData = { ...nodeData, selection, actions: this._buildSelectionActions() };
         }
-      } else if (this.selectedUuids.size > 0) {
+      } else if (this.hasSelection()) {
+        this.wholeListing = false;
         this.selectedUuids = new Set([nodeData.uuid]);
         this.lastSelectedUuid = nodeData.uuid;
       }
@@ -428,42 +443,25 @@ window.fileTableControls = function fileTableControls() {
       }));
     },
 
-    // Intersection of bulk-capable actions across all selected files,
-    // sorted in the same category order the bulk toolbar uses. Toggle
-    // actions get an extra `_bulkAdd` flag baked in so the context menu
-    // can dispatch the right direction without re-reading actionsMap.
-    _buildSelectionActions(uuids) {
-      const lists = uuids.map(uuid => this.actionsMap[uuid] || []);
-      if (lists.some(l => l.length === 0)) return [];
+    // The bulk actions of the selection, as the context menu lists them.
+    // Toggle actions get an extra `_bulkAdd` flag baked in so the menu can
+    // dispatch the right direction without asking the listing again.
+    _buildSelectionActions() {
+      if (this.bulkActionsLoading) return [];
+      return this.bulkActions.map((action) => (
+        BULK_TOGGLES[action.id] ? { ...action, _bulkAdd: !this._selectionMarked(action) } : action
+      ));
+    },
 
-      let common = lists[0].filter(a => a.bulk);
-      for (let i = 1; i < lists.length; i++) {
-        const ids = new Set(lists[i].filter(a => a.bulk).map(a => a.id));
-        common = common.filter(a => ids.has(a.id));
-        if (common.length === 0) break;
-      }
-
-      const catOrder = ['transfer', 'organize', 'edit', 'danger', 'trash'];
-      const sorted = common.slice().sort(
-        (a, b) => catOrder.indexOf(a.category) - catOrder.indexOf(b.category)
-      );
-
-      const allHaveState = (actionId, key) => uuids.every(uuid => {
-        const a = (this.actionsMap[uuid] || []).find(x => x.id === actionId);
-        return a && a.state && a.state[key];
-      });
-
-      return sorted.map(action => {
-        if (action.id === 'toggle_favorite') {
-          return { ...action, _bulkAdd: !allHaveState('toggle_favorite', 'is_favorite') };
-        }
-        if (action.id === 'toggle_pin') {
-          return { ...action, _bulkAdd: !allHaveState('toggle_pin', 'is_pinned') };
-        }
-        if (action.id === 'toggle_sensitive') {
-          return { ...action, _bulkAdd: !allHaveState('toggle_sensitive', 'is_sensitive') };
-        }
-        return action;
+    // Whether every item of the selection carries the mark the toggle
+    // *action* sets: the action then takes it off, and puts it otherwise.
+    _selectionMarked(action) {
+      const key = BULK_TOGGLES[action.id][1];
+      // The server already says it of a whole listing.
+      if (this.wholeListing) return Boolean(action.state && action.state[key]);
+      return this.getSelectedUuids().every((uuid) => {
+        const own = (this.actionsMap[uuid] || []).find((a) => a.id === action.id);
+        return own && own.state && own.state[key];
       });
     },
 
@@ -477,6 +475,14 @@ window.fileTableControls = function fileTableControls() {
       window.dispatchEvent(new CustomEvent('open-background-context-menu', {
         detail: { event }
       }));
+    },
+
+    _selectionChanged() {
+      // A whole listing with every row unticked is no selection.
+      if (this.wholeListing && this.getSelectedCount() === 0) this.wholeListing = false;
+      this._paintSelection();
+      this._computeBulkActions();
+      this._keepState();
     },
 
     // Selection methods
@@ -562,7 +568,10 @@ window.fileTableControls = function fileTableControls() {
 
     // Several controls change in one go (Clear filters): one request.
     _queryChanged() {
-      if (this._initializing || this._queryQueued) return;
+      if (this._initializing) return;
+      // Another query names another listing: the selection of this one ends.
+      if (this.wholeListing) this.clearSelection();
+      if (this._queryQueued) return;
       this._queryQueued = true;
       queueMicrotask(() => {
         this._queryQueued = false;
@@ -610,18 +619,6 @@ window.fileTableControls = function fileTableControls() {
     // out instead of landing after it.
     _moreCursor() {
       return this._root.querySelector('#listing-more[data-cursor]')?.dataset.cursor || '';
-    },
-
-    // Every row of the listing, read before selecting them all.
-    async loadAll() {
-      let more = this._root.querySelector('#listing-more[data-url]');
-      while (more) {
-        await window.Alpine.$data(more).load(true);
-        const next = this._root.querySelector('#listing-more[data-url]');
-        // A request that failed leaves the same sentinel: stop there.
-        if (next === more) return;
-        more = next;
-      }
     },
 
     // alpine-ajax merged part of the listing (ajax:merged on the root).
@@ -673,6 +670,16 @@ window.fileTableControls = function fileTableControls() {
     _readSummary(footer) {
       if (!footer) return;
       this.listingTotal = parseInt(footer.dataset.total || '0', 10) || 0;
+      this.listingCount = parseInt(footer.dataset.filtered || '0', 10) || 0;
+      const named = footer.querySelector ? footer.querySelector('#listing-query-data') : null;
+      try {
+        this.listingQuery = named ? JSON.parse(named.textContent) : null;
+      } catch (e) {
+        this.listingQuery = null;
+      }
+      // The listing changed under a selection of all of it: what it takes
+      // may have changed too.
+      if (this.wholeListing) this._computeBulkActions({ again: true });
       const hasTags = footer.dataset.hasTags === '1';
       if (hasTags !== this.listingHasTags) {
         this.listingHasTags = hasTags;
@@ -691,7 +698,9 @@ window.fileTableControls = function fileTableControls() {
 
     // The rows the listing holds, by uuid. Returns the elements it did not
     // hold before. An item twice - a page and an in-place refresh crossing -
-    // keeps its first element. The selection keeps only what is still held.
+    // keeps its first element. The selection keeps only what is still held,
+    // and a whole listing takes in the rows that arrive: its next pages, a
+    // file just uploaded.
     _reindex() {
       const items = this._items ? Array.from(this._items.children) : [];
       const previous = this._itemsByUuid;
@@ -710,7 +719,15 @@ window.fileTableControls = function fileTableControls() {
       this._itemsByUuid = indexed;
       this.loadedCount = indexed.size;
       const held = Array.from(this.selectedUuids).filter((uuid) => indexed.has(uuid));
-      if (held.length !== this.selectedUuids.size) {
+      let arrived = 0;
+      if (this.wholeListing) {
+        for (const uuid of indexed.keys()) {
+          if (previous.has(uuid)) continue;
+          held.push(uuid);
+          arrived += 1;
+        }
+      }
+      if (arrived || held.length !== this.selectedUuids.size) {
         this.selectedUuids = new Set(held);
         if (!indexed.has(this.lastSelectedUuid)) this.lastSelectedUuid = null;
       }
@@ -857,32 +874,63 @@ window.fileTableControls = function fileTableControls() {
         : [];
     },
 
-    // Selecting everything reads every row first; the listing then holds
-    // them all. Selecting the listing by its query instead is a follow-up.
-    async toggleSelectAll() {
+    // Selecting everything loads nothing: while rows are left to load, the
+    // selection is the listing itself, by the query the footer names it with.
+    toggleSelectAll() {
       if (this.selectAllState() === 'all') {
-        this.selectedUuids = new Set();
+        this.clearSelection();
         return;
       }
-      if (this.hasMore) await this.loadAll();
+      this.wholeListing = this.hasMore && Boolean(this.listingQuery);
       this.selectedUuids = new Set(this.visibleItemUuids());
     },
 
-    // Plain method, not an ES getter (see orderedColumns above). All only
-    // once nothing is left to load.
+    // Plain method, not an ES getter (see orderedColumns above). All once
+    // nothing is left to load, or once the listing itself is selected.
     selectAllState() {
       void this.loadedCount;
       const visibleUuids = this.visibleItemUuids();
       if (visibleUuids.length === 0) return 'none';
 
       const selectedCount = visibleUuids.filter(uuid => this.selectedUuids.has(uuid)).length;
+      if (this.wholeListing) return selectedCount === visibleUuids.length ? 'all' : 'partial';
       if (selectedCount === 0) return 'none';
       if (selectedCount === visibleUuids.length && !this.hasMore) return 'all';
       return 'partial';
     },
 
     clearSelection() {
+      this.wholeListing = false;
       this.selectedUuids = new Set();
+    },
+
+    // The loaded rows a whole-listing selection leaves out.
+    _excludedUuids() {
+      return this.visibleItemUuids().filter((uuid) => !this.selectedUuids.has(uuid));
+    },
+
+    hasSelection() {
+      return this.getSelectedCount() > 0;
+    },
+
+    // What a bulk action receives: the selected rows the page holds, how
+    // many items the selection counts, and for a whole listing the query
+    // that names it, which the server reads in place of the uuids.
+    selection() {
+      const uuids = this.getSelectedUuids();
+      const selection = { uuids, count: this.getSelectedCount() };
+      if (this.wholeListing) {
+        const exclude = this._excludedUuids();
+        selection.query = exclude.length ? { ...this.listingQuery, exclude } : { ...this.listingQuery };
+      }
+      return selection;
+    },
+
+    selectionLabel(one, many, all) {
+      const count = this.getSelectedCount();
+      let text = count === 1 ? one : many;
+      if (this.wholeListing && count === this.listingCount) text = all;
+      return interpolate(text, { count }, true);
     },
 
     // --- What a re-render of the same view keeps ---------------------------
@@ -906,6 +954,8 @@ window.fileTableControls = function fileTableControls() {
         view,
         viewMode: this._root.dataset.viewMode,
         selectedUuids: Array.from(this.selectedUuids),
+        wholeListing: this.wholeListing,
+        excludedUuids: this.wholeListing ? this._excludedUuids() : [],
         lastSelectedUuid: this.lastSelectedUuid,
         scrollTop: this._scroller ? this._scroller.scrollTop : 0,
       };
@@ -927,7 +977,13 @@ window.fileTableControls = function fileTableControls() {
     // where an offset still points at the same rows.
     _applyKeptState(kept) {
       const listed = (uuid) => this._itemsByUuid.has(uuid);
-      this.selectedUuids = new Set(kept.selectedUuids.filter(listed));
+      if (kept.wholeListing && this.listingQuery) {
+        const excluded = new Set(kept.excludedUuids || []);
+        this.wholeListing = true;
+        this.selectedUuids = new Set(this.visibleItemUuids().filter((uuid) => !excluded.has(uuid)));
+      } else {
+        this.selectedUuids = new Set(kept.selectedUuids.filter(listed));
+      }
       this.lastSelectedUuid = listed(kept.lastSelectedUuid) ? kept.lastSelectedUuid : null;
       if (this._scroller && kept.viewMode === this._root.dataset.viewMode && kept.scrollTop) {
         this._scroller.scrollTop = kept.scrollTop;
@@ -976,9 +1032,14 @@ window.fileTableControls = function fileTableControls() {
       if (nodeType === 'folder') {
         dt.setData('application/x-pin-folder', JSON.stringify({ uuid, name }));
       }
-      const uuids = this.selectedUuids.has(uuid) ? this.getSelectedUuids() : [uuid];
+      const grabbed = this.selectedUuids.has(uuid);
+      const uuids = grabbed ? this.getSelectedUuids() : [uuid];
       const items = this.itemsFromUuids(uuids);
-      const movable = items.length > 0 && items.every((item) => this.hasAction(item.uuid, 'cut'));
+      // A whole listing goes by its query; the server said whether it moves.
+      const listing = grabbed && this.wholeListing ? this.selection() : null;
+      const movable = listing
+        ? this._bulkOffers('cut')
+        : items.length > 0 && items.every((item) => this.hasAction(item.uuid, 'cut'));
       if (!movable && nodeType !== 'folder') {
         event.preventDefault();
         return;
@@ -990,7 +1051,12 @@ window.fileTableControls = function fileTableControls() {
         window.fileDragMove.start(
           dt,
           items.map(({ uuid, name, nodeType }) => ({ uuid, name, nodeType })),
-          { sourceFolder: this.listingFolder(), sources: items.map((item) => item.element) }
+          {
+            sourceFolder: this.listingFolder(),
+            sources: items.map((item) => item.element),
+            query: listing ? listing.query : undefined,
+            count: listing ? listing.count : undefined,
+          }
         );
         // The files of the drag also embed into a note they are dropped on,
         // which asks for the 'copy' declared above.
@@ -1003,8 +1069,11 @@ window.fileTableControls = function fileTableControls() {
       }
     },
 
+    // How many items the selection counts: for a whole listing, what the
+    // footer says it holds, less the rows unticked.
     getSelectedCount() {
-      return this.selectedUuids.size;
+      if (!this.wholeListing) return this.selectedUuids.size;
+      return Math.max(0, this.listingCount - this._excludedUuids().length);
     },
 
     // --- Footer (status bar) helpers ---
@@ -1017,9 +1086,10 @@ window.fileTableControls = function fileTableControls() {
     },
 
     selectionSummaryText() {
-      const count = this.selectedUuids.size;
+      const count = this.getSelectedCount();
       let text = interpolate(ngettext('%(count)s selected', '%(count)s selected', count), { count }, true);
-      const size = this.selectedSize();
+      // The rows of a whole listing are not all here to be weighed.
+      const size = this.wholeListing ? 0 : this.selectedSize();
       if (size > 0) {
         // formatFileSize is the shared global from common/static/ui/js/filesize.js
         text += ` - ${formatFileSize(size)}`;
@@ -1050,7 +1120,8 @@ window.fileTableControls = function fileTableControls() {
           // the first ones are usable while the rest are still answered.
           Object.assign(this.actionsMap, part);
           this._paintDraggable(part);
-          this._computeBulkActions();
+          // What a whole listing takes does not come from its rows' actions.
+          if (!this.wholeListing) this._computeBulkActions();
           if (window.fileDragMove) window.fileDragMove.rememberActions(part);
         }));
       } catch (e) {
@@ -1061,7 +1132,15 @@ window.fileTableControls = function fileTableControls() {
     },
 
     // Compute bulk actions: intersection of actions for all selected UUIDs, filtered to bulk-capable
-    _computeBulkActions() {
+    _computeBulkActions({ again = false } = {}) {
+      if (this.wholeListing) {
+        this._askBulkActions({ again });
+        return;
+      }
+      // An answer still on its way is about a selection that is gone.
+      this._bulkActionsAsked += 1;
+      this._bulkActionsQuery = null;
+      this.bulkActionsLoading = false;
       const uuids = this.getSelectedUuids();
       if (uuids.length === 0) {
         this.bulkActions = [];
@@ -1082,75 +1161,55 @@ window.fileTableControls = function fileTableControls() {
         if (common.length === 0) break;
       }
 
-      const catOrder = ['transfer', 'organize', 'edit', 'danger', 'trash'];
-      this.bulkActions = common.sort((a, b) => catOrder.indexOf(a.category) - catOrder.indexOf(b.category));
+      this.bulkActions = this._sortBulkActions(common);
+    },
+
+    _sortBulkActions(actions) {
+      return actions.slice().sort(
+        (a, b) => BULK_CATEGORY_ORDER.indexOf(a.category) - BULK_CATEGORY_ORDER.indexOf(b.category)
+      );
+    },
+
+    // What a whole listing takes is the server's to say: the page holds a
+    // part of its rows. The actions shown stay, disabled, until the answer
+    // lands; an answer overtaken by a newer question is dropped.
+    // A page of rows arriving leaves the query as it was: asked once.
+    async _askBulkActions({ again = false } = {}) {
+      const selection = this.selection();
+      const query = JSON.stringify(selection.query);
+      if (!again && query === this._bulkActionsQuery) return;
+      this._bulkActionsQuery = query;
+      const asked = ++this._bulkActionsAsked;
+      this.bulkActionsLoading = true;
+      let answer = null;
+      try {
+        answer = await window.fileActions.fetchBatchActions(selection);
+      } catch (e) {
+        answer = null;
+      }
+      if (asked !== this._bulkActionsAsked) return;
+      this.bulkActions = this._sortBulkActions((answer && answer.actions) || []);
+      this.bulkActionsLoading = false;
+    },
+
+    _bulkOffers(actionId) {
+      return !this.bulkActionsLoading && this.bulkActions.some((action) => action.id === actionId);
+    },
+
+    // `bulk-action` carries the selection flat: uuids and count, and query
+    // for a whole listing.
+    _dispatchBulk(action, extra = {}) {
+      window.dispatchEvent(new CustomEvent('bulk-action', {
+        detail: { action, ...this.selection(), ...extra }
+      }));
     },
 
     executeBulkAction(action) {
-      const uuids = this.getSelectedUuids();
-      if (uuids.length === 0) return;
-
-      switch (action.id) {
-        case 'toggle_favorite': {
-          const allFav = uuids.every(uuid => {
-            const a = (this.actionsMap[uuid] || []).find(x => x.id === 'toggle_favorite');
-            return a && a.state && a.state.is_favorite;
-          });
-          window.dispatchEvent(new CustomEvent('bulk-action', {
-            detail: { action: 'favorite', uuids, add: !allFav }
-          }));
-          break;
-        }
-        case 'toggle_pin': {
-          const allPinned = uuids.every(uuid => {
-            const a = (this.actionsMap[uuid] || []).find(x => x.id === 'toggle_pin');
-            return a && a.state && a.state.is_pinned;
-          });
-          window.dispatchEvent(new CustomEvent('bulk-action', {
-            detail: { action: 'pin', uuids, add: !allPinned }
-          }));
-          break;
-        }
-        case 'toggle_sensitive': {
-          const allSensitive = uuids.every(uuid => {
-            const a = (this.actionsMap[uuid] || []).find(x => x.id === 'toggle_sensitive');
-            return a && a.state && a.state.is_sensitive;
-          });
-          window.dispatchEvent(new CustomEvent('bulk-action', {
-            detail: { action: 'sensitive', uuids, add: !allSensitive }
-          }));
-          break;
-        }
-        case 'download':
-          window.dispatchEvent(new CustomEvent('bulk-action', {
-            detail: { action: 'download', uuids }
-          }));
-          break;
-        case 'cut':
-          window.dispatchEvent(new CustomEvent('bulk-action', {
-            detail: { action: 'cut', uuids }
-          }));
-          break;
-        case 'copy':
-          window.dispatchEvent(new CustomEvent('bulk-action', {
-            detail: { action: 'copy', uuids }
-          }));
-          break;
-        case 'delete':
-          window.dispatchEvent(new CustomEvent('bulk-action', {
-            detail: { action: 'delete', uuids }
-          }));
-          break;
-        case 'restore':
-          window.dispatchEvent(new CustomEvent('bulk-action', {
-            detail: { action: 'restore', uuids }
-          }));
-          break;
-        case 'purge':
-          window.dispatchEvent(new CustomEvent('bulk-action', {
-            detail: { action: 'purge', uuids }
-          }));
-          break;
+      if (!this.hasSelection() || !this._bulkOffers(action.id)) return;
+      if (BULK_TOGGLES[action.id]) {
+        this._dispatchBulk(BULK_TOGGLES[action.id][0], { add: !this._selectionMarked(action) });
+      } else if (BULK_PLAIN_ACTIONS.includes(action.id)) {
+        this._dispatchBulk(action.id);
       }
     },
 
@@ -1235,39 +1294,30 @@ window.fileTableControls = function fileTableControls() {
       // No target at all - nothing to act on
       if (count === 0 && !useHover) return;
 
-      // --- Multi-selection shortcuts (selected items only) ---
+      // --- Multi-selection shortcuts: the whole selection, as the bulk
+      // bar offers it ---
       if (count > 1) {
-        const uuids = this.getSelectedUuids();
-
-        if (key === 'Delete') {
+        if (key === 'Delete' && this._bulkOffers('delete')) {
           e.preventDefault();
-          window.dispatchEvent(new CustomEvent('bulk-action', {
-            detail: { action: 'delete', uuids }
-          }));
+          this._dispatchBulk('delete');
           return;
         }
 
-        if (ctrl && key === 'x') {
+        if (ctrl && key === 'x' && this._bulkOffers('cut')) {
           e.preventDefault();
-          window.dispatchEvent(new CustomEvent('bulk-action', {
-            detail: { action: 'cut', uuids }
-          }));
+          this._dispatchBulk('cut');
           return;
         }
 
-        if (ctrl && key === 'c') {
+        if (ctrl && key === 'c' && this._bulkOffers('copy')) {
           e.preventDefault();
-          window.dispatchEvent(new CustomEvent('bulk-action', {
-            detail: { action: 'copy', uuids }
-          }));
+          this._dispatchBulk('copy');
           return;
         }
 
-        if ((key === 'f' || key === 'F') && !ctrl) {
+        if ((key === 'f' || key === 'F') && !ctrl && this._bulkOffers('toggle_favorite')) {
           e.preventDefault();
-          window.dispatchEvent(new CustomEvent('bulk-action', {
-            detail: { action: 'favorite', uuids, add: true }
-          }));
+          this._dispatchBulk('favorite', { add: true });
           return;
         }
 

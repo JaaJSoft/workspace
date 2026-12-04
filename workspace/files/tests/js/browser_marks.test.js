@@ -144,3 +144,23 @@ test('a refresh that names no row waits for nothing', () => {
 
   assert.deepEqual(events, [['refresh-listing']]);
 });
+
+// --- A whole listing ---------------------------------------------------------
+
+test('a star on a whole listing renders its loaded rows again, naming none', async () => {
+  const { browser, events, alerts } = makeBrowser(reply(204, null));
+
+  await browser.bulkToggleFavorite({ uuids: ['f1'], count: 1200, query: { folder: 'f' } }, true);
+
+  assert.deepEqual(events, [SIDEBAR, ['refresh-listing'], ['clear-file-selection']]);
+  assert.deepEqual(alerts, []);
+});
+
+test('a whole listing the server refuses to mark changes nothing', async () => {
+  const { browser, events, alerts } = makeBrowser(reply(403, { detail: 'One or more items cannot be marked.' }));
+
+  await browser.bulkToggleFavorite({ uuids: ['f1'], count: 1200, query: { folder: 'f' } }, true);
+
+  assert.deepEqual(alerts, ['One or more items cannot be marked.']);
+  assert.deepEqual(events, [['clear-file-selection']]);
+});

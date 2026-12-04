@@ -2,9 +2,10 @@
 
 The server renders the first page of the listing and a sentinel at its end;
 scrolling it into view appends the next page in place. The toolbar's search
-is the address's ``q``, filtered by the server. Selecting everything reads
-the pages left first, and a re-render asks again for every page the listing
-had loaded, so the rows the user scrolled to are still there.
+is the address's ``q``, filtered by the server. A re-render asks again for
+every page the listing had loaded, so the rows the user scrolled to are still
+there. Selecting everything loads none of them: see
+``test_whole_listing_selection.py``.
 """
 
 from __future__ import annotations
@@ -87,16 +88,6 @@ class ListingPagesTests(PlaywrightTestCase):
         self.assertEqual(self._names(), self.names[90:])
         self.assertIn("q=FILE-09", self.page.url)
         expect(self.page.locator("#listing-footer")).to_contain_text("10 of 100 items")
-
-    def test_selecting_all_reads_every_page_first(self):
-        self._open()
-        self.assertLess(self._loaded(), COUNT)
-
-        self.page.locator("#folder-browser thead input[type=checkbox]").click()
-
-        expect(self.page.locator(ROWS)).to_have_count(COUNT)
-        expect(self.page.locator(f"{ROWS}[data-selected]")).to_have_count(COUNT)
-        expect(self.page.locator(MORE)).to_have_count(0)
 
     def test_a_re_render_keeps_the_rows_and_the_scroll(self):
         self._open()

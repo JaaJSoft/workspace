@@ -183,6 +183,7 @@ test('the drop hands the items and the destination to the browser component', ()
   assert.deepEqual({ ...dispatched[0].detail, items: dispatched[0].detail.items.map((i) => ({ ...i })) }, {
     // Each item carries where it came from, as the clipboard's items do.
     items: items.map((item) => ({ ...item, sourceFolder: 'src' })),
+    listing: null,
     targetFolderId: 'dest',
     targetName: 'Reports',
   });
@@ -212,4 +213,33 @@ test('isOverTarget tells the pin zone to step back only during a move drag', () 
   dnd.start(dt, [{ uuid: 'a', nodeType: 'file' }], { sourceFolder: 'src' });
   assert.equal(dnd.isOverTarget(dragEvent(folder, dt)), true);
   assert.equal(dnd.isOverTarget(dragEvent(new FakeElement({}), dt)), false);
+});
+
+// --- A whole listing ----------------------------------------------------------
+
+test('a whole listing is dropped as its query, with the rows the page held of it', () => {
+  const { dnd, dispatched } = load();
+  dnd.rememberActions({ dest: PASTE });
+  const folder = new FakeElement({ dropFolder: 'dest' });
+  const dt = dataTransfer();
+  const query = { folder: 'src', q: 'report' };
+  dnd.start(dt, [{ uuid: 'a', name: 'a.txt', nodeType: 'file' }], { sourceFolder: 'src', query, count: 1200 });
+
+  dnd.onDrop(dragEvent(folder, dt));
+
+  assert.deepEqual({ ...dispatched[0].detail.listing }, { query, count: 1200, sourceFolder: 'src' });
+  assert.equal(dispatched[0].detail.targetFolderId, 'dest');
+});
+
+test('a whole listing none of whose rows is selected here can still be dropped', () => {
+  const { dnd } = load();
+  dnd.rememberActions({ dest: PASTE });
+  const dt = dataTransfer();
+  dnd.start(dt, [], { sourceFolder: 'src', query: { folder: 'src' }, count: 900 });
+
+  const event = dragEvent(new FakeElement({ dropFolder: 'dest' }), dt);
+  dnd.onDragOver(event);
+
+  assert.equal(event.prevented, true);
+  assert.equal(event.dataTransfer.dropEffect, 'move');
 });

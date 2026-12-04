@@ -56,7 +56,13 @@ from ..services.image_edits import downloads_edited
 from ..services.locking import precondition_hash
 from ..services.scanning.policy import exclude_blocked
 from ..services.thumbnails.generation import thumbnail_variant_path
-from .context import NodeMixin, answered_node, named_nodes, refuse_quarantined
+from .context import (
+    NodeMixin,
+    answered_node,
+    named_nodes,
+    queried_live_nodes,
+    refuse_quarantined,
+)
 
 PRIVATE = "private, no-cache"
 
@@ -344,14 +350,18 @@ class SelectionDownloadView(GenericAPIView):
         summary="Download a selection as one archive",
         description=(
             "A ZIP of the files named and of everything below the folders "
-            "named. A file the malware policy blocks is left out."
+            "named: one by one in `uuids`, or by `query`, a listing whose "
+            "every node goes in. A file the malware policy blocks is left out."
         ),
         responses={(200, "application/zip"): OpenApiTypes.BINARY},
     )
     def post(self, request):
         body = self.get_serializer(data=request.data)
         body.is_valid(raise_exception=True)
-        nodes = named_nodes(request.user, body.validated_data["uuids"])
+        if "query" in body.validated_data:
+            nodes = queried_live_nodes(request, body.validated_data["query"])
+        else:
+            nodes = named_nodes(request.user, body.validated_data["uuids"])
         allowed = set(
             exclude_blocked(
                 File.objects.filter(pk__in=[n.pk for n in nodes])

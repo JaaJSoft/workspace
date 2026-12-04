@@ -111,6 +111,7 @@ SPECTACULAR_SETTINGS = {
         "SharePermissionEnum": "workspace.files.models.FileShare.Permission",
         "FileOperationKindEnum": "workspace.files.models.FileOperation.Kind",
         "UploadOnConflictEnum": "workspace.files.models.UploadSession.OnConflict",
+        "TransferOnConflictEnum": "workspace.files.serializers.TRANSFER_CONFLICT_CHOICES",
         "EventInvitationStatusEnum": "workspace.calendar.models.EventMember.Status",
         "PollStatusEnum": "workspace.calendar.models.Poll.Status",
         "PresenceStatusEnum": "workspace.users.serializers.PRESENCE_STATUSES",

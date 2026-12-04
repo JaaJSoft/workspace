@@ -5,6 +5,10 @@
  *
  *   const report = await window.fileOperations.run('trash', uuids);
  *   const report = await window.fileOperations.run('move', [{ uuid, on_conflict }], { target });
+ *   const report = await window.fileOperations.run('trash', [], { query });
+ *
+ * With `query` the items are every node of the listing it names, read by the
+ * server, and `onConflict` is the one choice a move or a copy applies to all.
  *
  * run() resolves with the finished report - counts per outcome and the errors,
  * worded for the reader - once the operation is over. It rejects with a
@@ -169,9 +173,12 @@ window.createFileOperations = function createFileOperations({
       return gettext('Operations finished');
     },
 
-    async run(kind, items = [], { target } = {}) {
+    async run(kind, items = [], { target, query, onConflict } = {}) {
       const body = { kind };
-      if (kind !== 'empty_trash') {
+      if (query) {
+        body.query = query;
+        if (onConflict) body.on_conflict = onConflict;
+      } else if (kind !== 'empty_trash') {
         body.items = items.map((item) => (typeof item === 'string' ? { uuid: item } : item));
       }
       if (target !== undefined) body.target = target;

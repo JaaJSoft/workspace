@@ -29,6 +29,11 @@ urlpatterns = [
     path(FILES, files.FileListView.as_view(), name="file-list"),
     path(f"{FILES}/batch", files.FileBatchView.as_view(), name="file-batch"),
     path(
+        f"{FILES}/batch/available-actions",
+        files.FileBatchAvailableActionsView.as_view(),
+        name="file-batch-available-actions",
+    ),
+    path(
         f"{FILES}/available-actions",
         files.FileAvailableActionsView.as_view(),
         name="file-available-actions",

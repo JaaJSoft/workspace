@@ -5,10 +5,23 @@ may not mark - out of reach, trashed, a file to pin - is left out of the
 answer exactly like an item that does not exist.
 """
 
-from django.db.models import Max
+from django.db.models import Exists, Max, OuterRef
 
 from ..models import File, FileFavorite, PinnedFolder
 from ..queries import get_permissions_bulk
+
+
+def with_marks(nodes, user):
+    """*nodes* annotated with ``is_favorite`` and ``is_pinned``, as *user*
+    marked them: what the toggles of the action registry read."""
+    return nodes.annotate(
+        is_favorite=Exists(
+            FileFavorite.objects.filter(owner=user, file_id=OuterRef("pk"))
+        ),
+        is_pinned=Exists(
+            PinnedFolder.objects.filter(owner=user, folder_id=OuterRef("pk"))
+        ),
+    )
 
 
 def set_favorite(user, uuids, favorite):

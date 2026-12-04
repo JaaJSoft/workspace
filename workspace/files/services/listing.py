@@ -14,7 +14,7 @@ import base64
 import binascii
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from functools import reduce
 from operator import or_
@@ -38,6 +38,7 @@ from ..filters import ListingFilter
 from ..models import File, FileFavorite, FileTag, Tag
 from ..queries import (
     accessible_file_ids,
+    accessible_files_q,
     owned_files_qs,
     restorable_files_qs,
     shared_files_qs,
@@ -53,6 +54,7 @@ SHARED = "shared"
 FAVORITES = "favorites"
 RECENT = "recent"
 TRASH = "trash"
+SPECIALS = (SHARED, FAVORITES, RECENT, TRASH)
 
 _KEY = "listing_key_{}"
 
@@ -68,6 +70,28 @@ class ListingView:
     tag: Tag | None = None
     special: str | None = None
     folder: File | None = None
+
+
+@dataclass(frozen=True)
+class ListingQuery:
+    """A listing named in the body of a request, for what acts on all of it:
+    its view, the toolbar's filters as a query string spells them, and the
+    nodes left out of it one by one."""
+
+    view: ListingView = ListingView()
+    filters: dict = field(default_factory=dict)
+    include_hidden: bool = False
+    exclude: tuple = ()
+
+
+def listable_folder(user, uuid):
+    """The live folder *uuid* whose listing *user* can open, or None."""
+    return File.objects.filter(
+        accessible_files_q(user),
+        uuid=uuid,
+        node_type=File.NodeType.FOLDER,
+        deleted_at__isnull=True,
+    ).first()
 
 
 def view_nodes(user, view):
@@ -125,18 +149,29 @@ class _Key:
 class Listing:
     """One listing as a request reads it: its view, its filters, its sort.
 
-    The query string names the filters and the ``ordering`` (``name``,
-    ``-size``, ``default``...); *default_ordering* applies without one: the
-    user's Default sort preference, which falls back to the view's own order
-    where it does not apply. Raises ``InvalidListing`` on a filter or an
-    ordering the listing cannot read.
+    *query* names the filters and the ``ordering`` (``name``, ``-size``,
+    ``default``...): the request's query string unless another is given.
+    *default_ordering* applies without one: the user's Default sort
+    preference, which falls back to the view's own order where it does not
+    apply. Raises ``InvalidListing`` on a filter or an ordering the listing
+    cannot read.
     """
 
-    def __init__(self, request, view, *, default_ordering=DEFAULT, show_hidden=False):
+    def __init__(
+        self,
+        request,
+        view,
+        *,
+        query=None,
+        default_ordering=DEFAULT,
+        show_hidden=False,
+    ):
         self.user = request.user
         self.view = view
         self.show_hidden = show_hidden
-        ordering = request.GET.get("ordering")
+        if query is None:
+            query = request.GET
+        ordering = query.get("ordering")
         if ordering:
             self.field, self.descending = self._parse_ordering(ordering)
         else:
@@ -144,7 +179,7 @@ class Listing:
                 self.field, self.descending = self._parse_ordering(default_ordering)
             except InvalidListing:
                 self.field, self.descending = DEFAULT, False
-        self._filter = ListingFilter(request.GET, queryset=self.base(), request=request)
+        self._filter = ListingFilter(query, queryset=self.base(), request=request)
         if not self._filter.is_valid():
             raise InvalidListing(next(iter(self._filter.errors)))
         self._keys = self._build_keys()
@@ -180,9 +215,13 @@ class Listing:
             nodes = nodes.exclude(name__startswith=".")
         return nodes
 
+    def matching(self):
+        """The filtered nodes, in no order."""
+        return self._filter.qs
+
     def nodes(self):
         """The filtered nodes, in listing order, each carrying its key."""
-        keyed = self._filter.qs.annotate(
+        keyed = self.matching().annotate(
             **{_KEY.format(i): key.expression for i, key in enumerate(self._keys)}
         )
         return keyed.order_by(*self._order_by())
@@ -228,7 +267,7 @@ class Listing:
         )
 
     def filtered_count(self):
-        return self._filter.qs.count()
+        return self.matching().count()
 
     def tags(self):
         """The user's tags on a node of the listing, the filtered-out ones
@@ -326,6 +365,18 @@ class Listing:
             _load(value, key.kind)
             for key, value in zip(self._keys, payload[1:], strict=True)
         ]
+
+
+def queried_nodes(request, query, *, ordered=False):
+    """The nodes *query* names, a ``ListingQuery``: what its listing holds
+    for the caller now, without the ones it leaves out. In listing order
+    when *ordered*. Raises ``InvalidListing`` as ``Listing`` does.
+    """
+    listing = Listing(
+        request, query.view, query=query.filters, show_hidden=query.include_hidden
+    )
+    nodes = listing.nodes() if ordered else listing.matching()
+    return nodes.exclude(pk__in=query.exclude) if query.exclude else nodes
 
 
 def _dump(value, kind):

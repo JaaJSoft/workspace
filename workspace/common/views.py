@@ -20,7 +20,12 @@ from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
 
-from .serializers import UNREACHABLE_ROW, ActionSerializer, UuidListSerializer
+from .serializers import (
+    UNREACHABLE_ROW,
+    ActionSerializer,
+    UuidListSerializer,
+    UuidsOrQuerySerializer,
+)
 
 
 @contextmanager
@@ -126,6 +131,13 @@ class BatchView(GenericAPIView):
     them is the point (a review of faces), has more to say than the rows it
     changed: it names the serializer of its answer in ``batch_answer``, and
     its ``perform_`` methods return what that serializer reads.
+
+    A batch that also acts on a whole listing names the serializer of that
+    listing in ``batch_query``: the body then carries ``query`` in place of
+    ``uuids``, and ``get_queried_rows(query)`` reads the rows it lists for
+    the caller. Such a batch answers 204 whatever ``perform_`` returns - its
+    rows are the ones the query lists, however many - and ``self.by_query``
+    tells a view not to build an answer nobody reads.
     """
 
     # The component the schema names the request after: "Task" gives TaskBatch.
@@ -135,17 +147,25 @@ class BatchView(GenericAPIView):
     pagination_class = None
     atomic = True
     batch_answer = None
+    batch_query = None
+    by_query = False
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
         if not cls.batch_actions:
             return
+        rows = UuidListSerializer if cls.batch_query is None else UuidsOrQuerySerializer
         cls.batch_requests = {
             action: type(
                 f"{cls.batch_name}{action.title().replace('_', '')}Batch",
-                (UuidListSerializer,),
+                (rows,),
                 {
                     "action": serializers.ChoiceField(choices=[action]),
+                    **(
+                        {"query": cls.batch_query(required=False)}
+                        if cls.batch_query
+                        else {}
+                    ),
                     **({"data": data()} if data else {}),
                 },
             )
@@ -172,6 +192,10 @@ class BatchView(GenericAPIView):
         """
         return rows_in_order(self.get_queryset(), uuids)
 
+    def get_queried_rows(self, query):
+        """The rows the listing *query* names holds for the caller."""
+        raise NotImplementedError
+
     def post(self, request, *args, **kwargs):
         action = request.data.get("action") if isinstance(request.data, dict) else None
         # A list or an object for an action cannot even be looked up.
@@ -182,12 +206,16 @@ class BatchView(GenericAPIView):
             data=request.data, context=self.get_serializer_context()
         )
         body.is_valid(raise_exception=True)
+        self.by_query = "query" in body.validated_data
         with transaction.atomic() if self.atomic else nullcontext():
-            rows = self.get_rows(body.validated_data["uuids"])
+            if self.by_query:
+                rows = self.get_queried_rows(body.validated_data["query"])
+            else:
+                rows = self.get_rows(body.validated_data["uuids"])
             changed = getattr(self, f"perform_{action}")(
                 rows, body.validated_data.get("data", {})
             )
-        if changed is None:
+        if changed is None or self.by_query:
             return Response(status=status.HTTP_204_NO_CONTENT)
         if self.batch_answer is not None:
             answer = self.batch_answer(changed, context=self.get_serializer_context())

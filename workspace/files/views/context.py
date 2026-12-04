@@ -9,9 +9,11 @@ from ..models import File
 from ..queries import (
     annotate_for_serializer,
     get_permission,
+    get_permissions_bulk,
     reachable_among,
     trash_permission,
 )
+from ..services.listing import queried_nodes
 from ..services.scanning.policy import blocked_reason
 
 
@@ -32,6 +34,17 @@ def named_nodes(user, uuids):
     exactly like one that does not exist.
     """
     return named_rows(reachable_among(user, uuids), uuids)
+
+
+def queried_live_nodes(request, query):
+    """The live nodes the listing *query* names, in listing order: what
+    ``named_nodes`` answers for a selection named by its listing. Each is
+    asked again whether the caller can open it, as a node named by its uuid is.
+    """
+    listed = queried_nodes(request, query, ordered=True)
+    live = [node for node in listed if node.deleted_at is None]
+    permissions = get_permissions_bulk(request.user, live)
+    return [node for node in live if permissions[node.pk] is not None]
 
 
 def reachable_node(user, uuid, *, include_trashed=False):

@@ -87,6 +87,18 @@ msgid "Skip this file"
 msgstr "Ignorer ce fichier"
 
 #: ui/static/files/ui/js/browser.js
+msgid "Files with the same name"
+msgstr "Fichiers de même nom"
+
+#: ui/static/files/ui/js/browser.js
+msgid ""
+"Some of these files may already exist in the destination. What should happen "
+"to a file whose name is taken?"
+msgstr ""
+"Certains de ces fichiers existent peut-être déjà dans la destination. Que "
+"faire d’un fichier dont le nom est pris ?"
+
+#: ui/static/files/ui/js/browser.js
 msgid "Do the same for the %(count)s other conflict"
 msgid_plural "Do the same for the %(count)s other conflicts"
 msgstr[0] "Faire de même pour %(count)s autre conflit"

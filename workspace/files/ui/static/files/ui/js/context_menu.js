@@ -11,9 +11,7 @@ window.contextMenu = function contextMenu() {
     hasClipboardItems: false,
 
     get isBulkSelection() {
-      return !!(this.nodeData
-        && Array.isArray(this.nodeData.selectionUuids)
-        && this.nodeData.selectionUuids.length > 1);
+      return !!(this.nodeData && this.nodeData.selection && this.nodeData.selection.count > 1);
     },
 
     init() {
@@ -121,17 +119,19 @@ window.contextMenu = function contextMenu() {
       // chosen action applies to every selected file, not just the one
       // under the cursor.
       if (this.isBulkSelection) {
-        const uuids = nd.selectionUuids;
+        // Flat, as the bulk bar sends it: uuids and count, and query for a
+        // whole listing.
+        const selection = nd.selection;
         let detail = null;
         switch (action.id) {
           case 'toggle_favorite':
-            detail = { action: 'favorite', uuids, add: !!action._bulkAdd };
+            detail = { action: 'favorite', ...selection, add: !!action._bulkAdd };
             break;
           case 'toggle_pin':
-            detail = { action: 'pin', uuids, add: !!action._bulkAdd };
+            detail = { action: 'pin', ...selection, add: !!action._bulkAdd };
             break;
           case 'toggle_sensitive':
-            detail = { action: 'sensitive', uuids, add: !!action._bulkAdd };
+            detail = { action: 'sensitive', ...selection, add: !!action._bulkAdd };
             break;
           case 'delete':
           case 'restore':
@@ -139,7 +139,7 @@ window.contextMenu = function contextMenu() {
           case 'cut':
           case 'copy':
           case 'download':
-            detail = { action: action.id, uuids };
+            detail = { action: action.id, ...selection };
             break;
         }
         if (detail) {

@@ -118,14 +118,6 @@ class ListingPagesTests(TestCase):
 
         self.assertEqual(parse_qs(urlsplit(url).query)["ordering"], ["-name"])
 
-    def test_all_reads_every_row_after_the_cursor(self):
-        url = self.more_url(self.client.get(self.url))
-
-        response = self.client.get(f"{url}&all=1", headers=ALPINE)
-
-        self.assertEqual(self.listed(response), ["c.txt", "d.txt", "e.txt"])
-        self.assertIsNone(self.more_url(response))
-
     def test_a_refresh_keeps_the_rows_the_page_had_loaded(self):
         page = self.client.get(self.more_url(self.client.get(self.url)), headers=ALPINE)
         cursor = re.search(r'data-cursor="([^"]*)"', page.content.decode()).group(1)

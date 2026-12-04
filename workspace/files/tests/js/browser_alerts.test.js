@@ -32,7 +32,7 @@ function makeBrowser({ clipboard = {} } = {}) {
     document: { getElementById: () => null },
   });
   ctx.AppAlert = alertSpy(calls);
-  ctx.fileClipboard = { cut: () => {}, copy: () => {}, getItems: () => [], ...clipboard };
+  ctx.fileClipboard = { cut: () => {}, copy: () => {}, getItems: () => [], getListing: () => null, ...clipboard };
   return { browser: ctx.fileBrowser(), calls, ctx };
 }
 

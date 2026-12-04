@@ -322,6 +322,14 @@ msgstr ""
 "Seuls un déplacement ou une copie acceptent un choix en cas de conflit."
 
 #: serializers.py
+msgid "Each item carries its own conflict choice."
+msgstr "Chaque élément porte son propre choix en cas de conflit."
+
+#: serializers.py
+msgid "A listing is one folder, one tag or one view."
+msgstr "Une liste est un dossier, une étiquette ou une vue, un seul des trois."
+
+#: serializers.py
 msgid "A tag with this name already exists."
 msgstr "Une étiquette portant ce nom existe déjà."
 
@@ -1214,6 +1222,11 @@ msgstr "%%(count)s élément sélectionné"
 #, python-format
 msgid "%%(count)s items selected"
 msgstr "%%(count)s éléments sélectionnés"
+
+#: ui/templates/files/ui/partials/folder_content.html
+#, python-format
+msgid "All %%(count)s items selected"
+msgstr "Les %%(count)s éléments sélectionnés"
 
 #: ui/templates/files/ui/partials/folder_content.html
 msgid "All"

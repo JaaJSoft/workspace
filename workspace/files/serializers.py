@@ -24,8 +24,9 @@ from workspace.common.serializers import (
     ApiModelSerializer,
     InstantField,
     SummaryField,
-    UuidListSerializer,
+    UuidsOrQuerySerializer,
     ValuesField,
+    named_one_way,
     unreachable,
 )
 from workspace.common.services.mentions import render_comment_body
@@ -45,6 +46,12 @@ from workspace.files.services.image_edits import (
     ROTATIONS,
     edit_problem,
     normalize_edit,
+)
+from workspace.files.services.listing import (
+    SPECIALS,
+    ListingQuery,
+    ListingView,
+    listable_folder,
 )
 from workspace.files.services.locking import (
     LockConflict,
@@ -84,6 +91,7 @@ from workspace.projects.serializers import ProjectSummarySerializer
 from workspace.users.queries import nameable_groups
 from workspace.users.serializers import GroupSummarySerializer, UserSummarySerializer
 
+from .filters import listing_filters
 from .models import (
     File,
     FileComment,
@@ -1125,6 +1133,93 @@ class UploadSessionSerializer(serializers.ModelSerializer):
         return obj.completed_at is not None
 
 
+# --- a listing, named in a body ----------------------------------------------------
+
+
+class ListingQuerySerializer(serializers.Serializer):
+    """A listing of the file browser, for what acts on every node it holds:
+    which one, the toolbar's filters, and the nodes left out one by one.
+
+    Validates into a ``ListingQuery`` (services/listing.py).
+    """
+
+    folder = serializers.UUIDField(
+        required=False,
+        help_text=(
+            "A folder: the nodes it holds. Without `folder`, `tag` or `view`, "
+            "the listing is the caller's root."
+        ),
+    )
+    tag = serializers.UUIDField(
+        required=False,
+        help_text="One of the caller's tags: their files and folders carrying it.",
+    )
+    view = serializers.ChoiceField(
+        choices=SPECIALS,
+        required=False,
+        help_text=(
+            "`favorites`, `recent`, `shared` for what others shared with the "
+            "caller, or `trash`."
+        ),
+    )
+    q = serializers.CharField(
+        required=False, allow_blank=True, help_text="A fragment of the name."
+    )
+    node_type = serializers.ListField(
+        child=serializers.ChoiceField(choices=File.NodeType.choices), required=False
+    )
+    favorite = serializers.BooleanField(required=False)
+    with_tag = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        help_text="The caller's tags: the nodes carrying one of them.",
+    )
+    include_hidden = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Also the nodes whose name starts with a dot.",
+    )
+    exclude = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        max_length=1000,
+        help_text="Nodes of the listing to leave out.",
+    )
+
+    def validate_folder(self, uuid):
+        folder = listable_folder(self.context["request"].user, uuid)
+        if folder is None:
+            raise unreachable()
+        return folder
+
+    def validate_tag(self, uuid):
+        tag = Tag.objects.filter(owner=self.context["request"].user, pk=uuid).first()
+        if tag is None:
+            raise unreachable()
+        return tag
+
+    def validate(self, attrs):
+        named = [name for name in ("folder", "tag", "view") if name in attrs]
+        if len(named) > 1:
+            message = gettext("A listing is one folder, one tag or one view.")
+            raise serializers.ValidationError({name: [message] for name in named[1:]})
+        return ListingQuery(
+            view=ListingView(
+                tag=attrs.get("tag"),
+                special=attrs.get("view"),
+                folder=attrs.get("folder"),
+            ),
+            filters=listing_filters(
+                q=attrs.get("q", ""),
+                node_type=attrs.get("node_type", ()),
+                favorite=attrs.get("favorite"),
+                with_tag=attrs.get("with_tag", ()),
+            ),
+            include_hidden=attrs["include_hidden"],
+            exclude=tuple(attrs.get("exclude", ())),
+        )
+
+
 OPERATION_ERROR_MESSAGES = {
     "not_found": gettext_lazy("This item no longer exists."),
     "timeout": gettext_lazy("This item took too long and was left as it was."),
@@ -1150,10 +1245,13 @@ OPERATION_ERROR_MESSAGES = {
 }
 
 
+TRANSFER_CONFLICT_CHOICES = [(choice.value, choice.value) for choice in OnConflict]
+
+
 class FileOperationItemSerializer(serializers.Serializer):
     uuid = serializers.UUIDField(help_text="File or folder to act on.")
     on_conflict = serializers.ChoiceField(
-        choices=[(choice.value, choice.value) for choice in OnConflict],
+        choices=TRANSFER_CONFLICT_CHOICES,
         required=False,
         help_text=(
             "What to do when the destination already holds the name: 'rename', "
@@ -1182,11 +1280,32 @@ class FileOperationCreateSerializer(serializers.Serializer):
             "it acts on the caller's whole trash."
         ),
     )
+    query = ListingQuerySerializer(
+        required=False,
+        help_text=(
+            "In place of `items`: a listing, to act on every node it holds "
+            "when the request is served, however many."
+        ),
+    )
+    on_conflict = serializers.ChoiceField(
+        choices=TRANSFER_CONFLICT_CHOICES,
+        required=False,
+        help_text=(
+            "With `query`, the conflict choice of every node it lists; each "
+            "item of `items` carries its own."
+        ),
+    )
 
     def validate(self, attrs):
         kind = attrs["kind"]
         items = attrs.get("items", [])
         errors = {}
+        if "query" in attrs:
+            return self._validate_query(attrs)
+        if "on_conflict" in attrs:
+            raise serializers.ValidationError(
+                {"on_conflict": [gettext("Each item carries its own conflict choice.")]}
+            )
         if kind in TARGETED_KINDS:
             # A client that forgot the destination must not have its files
             # sent to the root.
@@ -1214,6 +1333,27 @@ class FileOperationCreateSerializer(serializers.Serializer):
         if errors:
             raise serializers.ValidationError(errors)
         attrs["items"] = items
+        return attrs
+
+    def _validate_query(self, attrs):
+        kind = attrs["kind"]
+        named_one_way(self, attrs, rows="items")
+        errors = {}
+        if kind in TARGETED_KINDS:
+            if "target" not in attrs:
+                errors["target"] = [self.fields["target"].error_messages["required"]]
+        elif attrs.get("target") is not None:
+            errors["target"] = [gettext("This kind of operation has no destination.")]
+        if kind == FileOperation.Kind.EMPTY_TRASH:
+            errors["query"] = [
+                gettext("Emptying the trash does not take a list of items.")
+            ]
+        if kind not in TRANSFER_KINDS and "on_conflict" in attrs:
+            errors["on_conflict"] = [
+                gettext("Only a move or a copy takes a conflict choice.")
+            ]
+        if errors:
+            raise serializers.ValidationError(errors)
         return attrs
 
 
@@ -1585,11 +1725,37 @@ class AIEditSerializer(serializers.Serializer):
 # --- bytes -------------------------------------------------------------------------
 
 
-class FileSelectionSerializer(UuidListSerializer):
+class FileSelectionSerializer(UuidsOrQuerySerializer):
     """The nodes of an archive, however many: a batch can be sent in slices,
-    an archive cannot."""
+    an archive cannot. Named one by one, or by the listing that holds them."""
 
-    uuids = serializers.ListField(child=serializers.UUIDField(), allow_empty=False)
+    uuids = serializers.ListField(
+        child=serializers.UUIDField(), allow_empty=False, required=False
+    )
+    query = ListingQuerySerializer(required=False)
+
+
+class FileBatchSelectionSerializer(UuidsOrQuerySerializer):
+    query = ListingQuerySerializer(required=False)
+
+
+class FileBatchActionSerializer(ActionSerializer):
+    shortcut = serializers.CharField(allow_null=True)
+    state = serializers.DictField(
+        child=serializers.BooleanField(),
+        help_text=(
+            "Of a toggle, the mark it sets: true once every node of the "
+            "selection carries it, so the action would take it off."
+        ),
+    )
+
+
+class FileBatchActionsSerializer(serializers.Serializer):
+    """What a batch may do to a selection: how many nodes it holds, and the
+    actions every one of them takes."""
+
+    count = serializers.IntegerField()
+    actions = FileBatchActionSerializer(many=True)
 
 
 class ThumbnailQuerySerializer(serializers.Serializer):

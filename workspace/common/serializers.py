@@ -282,6 +282,37 @@ class UuidListSerializer(serializers.Serializer):
         return uuids
 
 
+def named_one_way(serializer, attrs, rows="uuids"):
+    """Refuse a body that names its rows twice or not at all: one by one
+    under *rows*, or all at once by the ``query`` that lists them."""
+    if "query" in attrs:
+        if rows in attrs:
+            raise serializers.ValidationError(
+                {"query": [_("Name the rows one by one or by a query, not both.")]}
+            )
+    elif rows not in attrs:
+        required = serializer.fields[rows].error_messages["required"]
+        raise serializers.ValidationError({rows: [required]})
+
+
+# The rows a request acts on, named one by one or by the query that lists
+# them. A subclass declares ``query``, not required, with the serializer of
+# its module's listing: a selection no page holds whole (every row of a long
+# list) is said in one object, and the server reads the rows itself. No
+# docstring, for the reason UuidListSerializer has none.
+class UuidsOrQuerySerializer(UuidListSerializer):
+    uuids = serializers.ListField(
+        child=serializers.UUIDField(),
+        allow_empty=False,
+        max_length=1000,
+        required=False,
+    )
+
+    def validate(self, attrs):
+        named_one_way(self, attrs)
+        return attrs
+
+
 AVATAR_MAX_SIZE = 10 * 1024 * 1024
 
 

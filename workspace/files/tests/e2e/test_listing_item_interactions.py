@@ -54,7 +54,9 @@ class _ListingItemInteractions:
     def item(self, file_obj):
         if self.VIEW_MODE == "mosaic":
             return self.page.locator(f'div.grid > div[data-uuid="{file_obj.uuid}"]')
-        return self.page.locator(f'tr[data-uuid="{file_obj.uuid}"]')
+        # A row the server just sent waits in the hidden #listing-incoming
+        # until it is placed: from the page, it would be found twice.
+        return self.page.locator(f'#listing-items tr[data-uuid="{file_obj.uuid}"]')
 
     def plain_spot(self, file_obj):
         """A part of the item that is neither a link, a button nor a checkbox."""

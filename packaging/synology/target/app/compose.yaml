@@ -25,17 +25,23 @@ x-app: &app
     # them back on once the NAS reverse proxy serves HTTPS.
     SESSION_COOKIE_SECURE: "0"
     CSRF_COOKIE_SECURE: "0"
+    CELERY_BEAT_SCHEDULE_FILENAME: /app/data/celerybeat-schedule
   restart: unless-stopped
 
 services:
   redis:
     image: __REDIS_IMAGE__
     container_name: workspace-redis
-    # Sessions live in Redis: a snapshot keeps people signed in across a
-    # restart of the NAS.
-    command: ["redis-server", "--save", "60", "1", "--appendonly", "no"]
+    # Holds the task queue and the sessions: the append-only file keeps the
+    # tasks still waiting and everyone signed in across a restart of the NAS.
+    command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     restart: unless-stopped
 
   # One-shot: hands the shared folder to the image's user, writes
@@ -48,7 +54,8 @@ services:
     command: ["prepare"]
     restart: "no"
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
 
   web:
     <<: *app
@@ -64,7 +71,7 @@ services:
       prepare:
         condition: service_completed_successfully
       redis:
-        condition: service_started
+        condition: service_healthy
 
   worker:
     <<: *app
@@ -74,25 +81,14 @@ services:
       <<: *app-environment
       PROCESS_TYPE: worker
       CELERY_WORKER_CONCURRENCY: "2"
+      # A single node: the worker runs the scheduler too, which spares the
+      # NAS the memory of a beat container.
+      CELERY_WORKER_BEAT: "1"
     depends_on:
       prepare:
         condition: service_completed_successfully
       redis:
-        condition: service_started
-
-  beat:
-    <<: *app
-    container_name: workspace-beat
-    command: ["run"]
-    environment:
-      <<: *app-environment
-      PROCESS_TYPE: beat
-      CELERY_BEAT_SCHEDULE_FILENAME: /app/data/celerybeat-schedule
-    depends_on:
-      prepare:
-        condition: service_completed_successfully
-      redis:
-        condition: service_started
+        condition: service_healthy
 
 volumes:
   redis-data:

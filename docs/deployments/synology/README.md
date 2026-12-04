@@ -9,23 +9,22 @@ on `ghcr.io` and runs it with SQLite, the same way the
 ## Architecture
 
 ```
-┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐
-│ prepare  │ │   web    │ │  worker  │ │   beat   │ │  redis   │
-│ one-shot │ │ gunicorn │ │  celery  │ │ schedule │ │ broker,  │
-│ at start │ │ :8765    │ │          │ │          │ │ sessions │
-└────┬─────┘ └────┬─────┘ └────┬─────┘ └────┬─────┘ └──────────┘
-     └────────────┴─────┬──────┴────────────┘
-                        │
-            shared folder "workspace"
-       (SQLite, user files, workspace.env)
+┌──────────┐ ┌──────────┐ ┌───────────┐ ┌──────────┐
+│ prepare  │ │   web    │ │  worker   │ │  redis   │
+│ one-shot │ │ gunicorn │ │  celery,  │ │  queue,  │
+│ at start │ │ :8765    │ │ scheduler │ │ sessions │
+└────┬─────┘ └────┬─────┘ └─────┬─────┘ └──────────┘
+     └────────────┼─────────────┘
+                  │
+      shared folder "workspace"
+ (SQLite, user files, workspace.env)
 ```
 
 | Container           | Role |
 |---------------------|------|
 | `workspace-prepare` | Runs at every start, then exits: gives the shared folder to the application's user, writes the settings files on first run, applies the database migrations and creates the administrator typed in the install wizard |
 | `workspace-web`     | The web application, published on port **8765** of the NAS |
-| `workspace-worker`  | Background tasks (thumbnails, mail sync, photo analysis...) |
-| `workspace-beat`    | Schedules the periodic tasks |
+| `workspace-worker`  | Background tasks (thumbnails, mail sync, photo analysis...), and the scheduler of the periodic ones |
 | `workspace-redis`   | Task queue, cache and sessions |
 
 ## Requirements
@@ -115,7 +114,7 @@ Uninstalling removes the containers and the Container Manager project. The
 
 ## Troubleshooting
 
-**Container Manager > Project > workspace** lists the five containers and their
+**Container Manager > Project > workspace** lists the four containers and their
 logs. When the package fails to start, the log of `workspace-prepare` is the one
 to read first: a migration that failed stops it, and the other containers wait
 for it.

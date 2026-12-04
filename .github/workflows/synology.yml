@@ -106,7 +106,10 @@ jobs:
 
   release:
     name: Attach to the release
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Called from the Docker workflow, github.event_name is the caller's push
+    # of the tag. A manual run on a tag builds the package without attaching
+    # it: only that push vouches for the image being published.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [build]
     runs-on: ubuntu-latest
     permissions:

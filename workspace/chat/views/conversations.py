@@ -229,6 +229,7 @@ class ConversationStatsView(ConversationMixin, APIView):
         stats["reaction_count"] = Reaction.objects.filter(
             message__conversation_id=conversation_uuid,
             message__deleted_at__isnull=True,
+            message__kind=Message.Kind.USER,
         ).count()
         stats["messages_per_member"] = sorted(
             (

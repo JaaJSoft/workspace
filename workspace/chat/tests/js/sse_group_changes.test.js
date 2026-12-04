@@ -11,17 +11,27 @@ const { loadScripts } = require('../../../common/tests/js/loader');
 const JS = 'workspace/chat/ui/static/chat/ui/js/';
 const ME = 7;
 
-function buildApp({ fetched = null, fetchOk = true, shown = [] } = {}) {
-  const calls = { requests: [], listRefreshes: 0, rowRefreshes: [], messageRefreshes: 0, closed: 0, said: [] };
+// `answer(url, options)` stands in for the server when a test decides what
+// each request gets, and when.
+function buildApp({ fetched = null, fetchOk = true, shown = [], answer = null } = {}) {
+  const calls = {
+    requests: [], listRefreshes: 0, rowRefreshes: [], messageRefreshes: 0, closed: 0, said: [], errors: [],
+  };
   const timers = [];
   const ctx = loadScripts([`${JS}members.js`, `${JS}sse.js`], {
     clearTimeout: (id) => { timers[id] = null; },
     setTimeout: (fn) => timers.push(fn) - 1,
     gettext: (text) => text,
+    pgettext: (_context, text) => text,
+    getCSRFToken: () => 'token',
+    console: { error: (...args) => calls.errors.push(args) },
     document: { getElementById: (id) => (shown.includes(id) ? {} : null) },
     AppAlert: { info: (text) => calls.said.push(text) },
-    fetch: async (url) => {
+    // The confirmation dialog says yes.
+    AppDialog: { confirm: async () => true },
+    fetch: async (url, options) => {
       calls.requests.push(url);
+      if (answer) return answer(url, options);
       return { ok: fetchOk, json: async () => fetched };
     },
   });
@@ -127,7 +137,7 @@ test('a conversation this user is taken out of leaves the page, and says so when
   const { app, calls } = buildApp();
   app.activeConversation = app.conversations[0];
 
-  app.handleSSEMemberGone({ conversation: 'group', user: { id: ME } });
+  app.handleSSEMemberRemoved({ conversation: 'group', user: { id: ME } });
 
   assert.deepStrictEqual(app.conversations.map((c) => c.uuid), ['other']);
   assert.equal(app.activeConversation, null);
@@ -141,7 +151,7 @@ test('a conversation taken away while another one is open goes quietly', () => {
   const { app, calls } = buildApp();
   app.activeConversation = app.conversations[1];
 
-  app.handleSSEMemberGone({ conversation: 'group', user: { id: ME } });
+  app.handleSSEMemberRemoved({ conversation: 'group', user: { id: ME } });
 
   assert.deepStrictEqual(app.conversations.map((c) => c.uuid), ['other']);
   assert.equal(app.activeConversation.uuid, 'other');
@@ -153,17 +163,87 @@ test('the echo of leaving finds nothing left to drop', () => {
   const { app, calls } = buildApp();
   app.conversations = [app.conversations[1]];
 
-  app.handleSSEMemberGone({ conversation: 'group', user: { id: ME } });
+  app.handleSSEMemberLeft({ conversation: 'group', user: { id: ME } });
 
   assert.equal(calls.listRefreshes, 0);
   assert.deepStrictEqual(calls.said, []);
+});
+
+test('leaving from another page closes the conversation here without a word', () => {
+  const { app, calls } = buildApp();
+  app.activeConversation = app.conversations[0];
+
+  app.handleSSEMemberLeft({ conversation: 'group', user: { id: ME } });
+
+  assert.deepStrictEqual(app.conversations.map((c) => c.uuid), ['other']);
+  assert.equal(app.activeConversation, null);
+  assert.deepStrictEqual(calls.said, []);
+});
+
+test('the echo of leaving may come before the answer to the request', async () => {
+  let app;
+  const built = buildApp({
+    answer: (_url, options) => {
+      // The stream is ahead of the request that made it speak, and the
+      // reader has opened another conversation by the time it is answered.
+      if (options.method === 'DELETE') {
+        app.handleSSEMemberLeft({ conversation: 'group', user: { id: ME } });
+        app.activeConversation = app.conversations.find((c) => c.uuid === 'other');
+      }
+      return { ok: true, status: 204 };
+    },
+  });
+  app = built.app;
+  app.activeConversation = Object.assign(app.conversations[0], { kind: 'group', groups: [] });
+
+  await app.leaveConversation();
+
+  assert.deepStrictEqual(built.calls.errors, []);
+  assert.deepStrictEqual(app.conversations.map((c) => c.uuid), ['other']);
+  assert.equal(app.activeConversation.uuid, 'other');
+  assert.deepStrictEqual(built.calls.said, []);
+});
+
+test('a group left again before it was read does not come back', async () => {
+  let land;
+  const { app, runTimers } = buildApp({
+    answer: () => new Promise((resolve) => {
+      land = () => resolve({ ok: true, json: async () => ({ uuid: 'new', unread_count: 0 }) });
+    }),
+  });
+
+  const entering = app.handleSSEMemberAdded({ conversation: 'new', user: { id: ME } });
+  app.handleSSEMemberRemoved({ conversation: 'new', user: { id: ME } });
+  land();
+  await entering;
+  await runTimers();
+
+  assert.deepStrictEqual(app.conversations.map((c) => c.uuid), ['group', 'other']);
+});
+
+test('members read twice keep the later answer, whichever comes back first', async () => {
+  const landings = [];
+  const { app } = buildApp({
+    answer: () => new Promise((resolve) => {
+      landings.push((fresh) => resolve({ ok: true, json: async () => fresh }));
+    }),
+  });
+
+  const first = app._reloadConversation('group');
+  const second = app._reloadConversation('group');
+  landings[1]({ uuid: 'group', my_role: 'admin', members: [], avatar_initial: 'G' });
+  await second;
+  landings[0]({ uuid: 'group', my_role: 'member', members: [], avatar_initial: 'G' });
+
+  assert.equal(await first, false);
+  assert.equal(app.conversations[0].my_role, 'admin');
 });
 
 test('someone else going has the members read again', async () => {
   const fresh = { uuid: 'group', my_role: 'member', members: [{ user: { id: ME } }] };
   const { app, calls, runTimers } = buildApp({ fetched: fresh });
 
-  app.handleSSEMemberGone({ conversation: 'group', user: { id: 9 } });
+  app.handleSSEMemberLeft({ conversation: 'group', user: { id: 9 } });
   await runTimers();
 
   assert.deepStrictEqual(calls.requests, ['/api/v1/chat/conversations/group']);

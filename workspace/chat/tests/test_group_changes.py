@@ -16,7 +16,8 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from workspace.chat.activity import ChatActivityProvider
-from workspace.chat.models import Conversation, ConversationMember, Message
+from workspace.chat.models import Conversation, ConversationMember, Message, Reaction
+from workspace.chat.services.conversations import update_conversation
 from workspace.chat.services.group_sync import create_group_conversation
 from workspace.chat.services.system_messages import system_message_label
 from workspace.chat.ui.views import _last_message_preview
@@ -174,6 +175,18 @@ class RenamingTests(GroupChangeTestCase):
         self.assertEqual(_told_of_the_group(self.member), [])
         self.assertEqual(_lines(self.group), [])
 
+    def test_a_name_is_judged_against_what_is_stored_now(self):
+        # Loaded before someone else renamed the group, as a request does.
+        stale = Conversation.objects.get(pk=self.group.pk)
+        Conversation.objects.filter(pk=self.group.pk).update(title="Trip")
+
+        with self.captureOnCommitCallbacks(execute=True):
+            update_conversation(stale, {"title": "Test Group"}, by=self.creator)
+
+        self.assertEqual(Conversation.objects.get(pk=self.group.pk).title, "Test Group")
+        [(_event_type, data)] = _told_of_the_group(self.member)
+        self.assertEqual(data["title"], "Test Group")
+
     def test_a_new_description_is_told_and_keeps_no_line(self):
         self._as(self.creator, "patch", self.url, {"description": "Where we plan"})
 
@@ -326,6 +339,16 @@ class LinesAreNobodysMessagesTests(GroupChangeTestCase):
 
         self.assertEqual(stats["message_count"], 0)
         self.assertEqual(stats["messages_per_member"], [])
+
+    def test_a_reaction_to_a_line_counts_in_no_statistic(self):
+        line = Message.objects.get(conversation=self.group, kind=Message.Kind.SYSTEM)
+        Reaction.objects.create(message=line, user=self.member, emoji="👍")
+
+        stats = self.client.get(
+            f"/api/v1/chat/conversations/{self.group.uuid}/stats"
+        ).data
+
+        self.assertEqual(stats["reaction_count"], 0)
 
     def test_a_search_finds_no_line(self):
         found = self.client.get(

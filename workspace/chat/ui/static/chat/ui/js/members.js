@@ -183,17 +183,20 @@ window.chatMembersMixin = function chatMembersMixin() {
       });
       if (!ok) return;
 
+      // Kept from before the request: its echo on the stream can close the
+      // conversation ahead of the answer, and another may be open by then.
+      const uuid = this.activeConversation.uuid;
       try {
         // Leaving is taking oneself off the members.
         const resp = await fetch(
-          `/api/v1/chat/conversations/${this.activeConversation.uuid}/members/${this.currentUserId}`,
+          `/api/v1/chat/conversations/${uuid}/members/${this.currentUserId}`,
           {
             method: 'DELETE',
             headers: { 'X-CSRFToken': getCSRFToken() },
             credentials: 'same-origin',
           },
         );
-        if (resp.ok) this._dropConversation(this.activeConversation.uuid);
+        if (resp.ok) this._dropConversation(uuid);
       } catch (e) {
         console.error('Failed to leave conversation', e);
       }

@@ -302,13 +302,17 @@ def update_conversation(conversation, changes, by=None):
     from workspace.core.events import emit
 
     from ..events import ConversationUpdated
+    from ..models import Conversation
     from .group_changes import renamed
 
-    changed = [
-        field
-        for field, value in changes.items()
-        if getattr(conversation, field) != value
-    ]
+    if not changes:
+        return
+    # Against the row as it is now, read under the lock: *conversation* was
+    # loaded when the request began, and may be asking for what someone else
+    # has changed since.
+    lock_conversation(conversation.pk)
+    stored = Conversation.objects.values(*changes).get(pk=conversation.pk)
+    changed = [field for field, value in changes.items() if stored[field] != value]
     if not changed:
         return
     for field in changed:

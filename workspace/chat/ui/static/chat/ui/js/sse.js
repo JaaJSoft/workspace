@@ -28,6 +28,11 @@ window.chatSseMixin = function chatSseMixin() {
     _sseRefreshPins: false,
     _sseRefreshConv: null,
     _conversationReloadTimers: {},
+    // The latest reload asked of each conversation: an answer that comes
+    // back after a later one is dropped.
+    _conversationReloadSeq: {},
+    // Conversations this user was brought into, while they are being read.
+    _enteringConversations: new Set(),
 
     // An open tab is not someone reading: marking a message read clears its
     // notification, and the push task drops read notifications, so a tab left
@@ -310,15 +315,30 @@ window.chatSseMixin = function chatSseMixin() {
       this._scheduleConversationReload(detail.conversation);
     },
 
-    // Someone left a conversation or was taken out of it. For this user the
-    // conversation is gone, the one on screen included.
-    handleSSEMemberGone(detail) {
-      if (detail.user.id !== this.currentUserId) return this._scheduleConversationReload(detail.conversation);
+    // Someone was taken out of a conversation. For this user it is gone,
+    // and the page says why when it closes under them.
+    handleSSEMemberRemoved(detail) {
       const wasOpen = this.activeConversation?.uuid === detail.conversation;
-      if (!this._dropConversation(detail.conversation)) return;
-      // Said only when it closes under the reader: a page that leaves by
-      // itself has dropped the conversation before its echo arrives.
-      if (wasOpen) window.AppAlert.info(gettext('You are no longer in this conversation.'));
+      if (this._memberGone(detail) && wasOpen) {
+        window.AppAlert.info(gettext('You are no longer in this conversation.'));
+      }
+    },
+
+    // Someone left a conversation. This user leaving, from this page or
+    // another of theirs, needs no telling.
+    handleSSEMemberLeft(detail) {
+      this._memberGone(detail);
+    },
+
+    // True when this user's conversation was taken off the page.
+    _memberGone(detail) {
+      if (detail.user.id !== this.currentUserId) {
+        this._scheduleConversationReload(detail.conversation);
+        return false;
+      }
+      // One still being read after an arrival is not listed when it lands.
+      this._enteringConversations.delete(detail.conversation);
+      return this._dropConversation(detail.conversation);
     },
 
     handleSSEMemberUpdated(detail) {
@@ -327,8 +347,9 @@ window.chatSseMixin = function chatSseMixin() {
 
     async _enteredConversation(uuid) {
       if (this.conversations.some(c => c.uuid === uuid)) return;
-      await this._listConversation(uuid);
-      this.refreshConversationList();
+      this._enteringConversations.add(uuid);
+      await this._listConversation(uuid, () => this._enteringConversations.has(uuid));
+      if (this._enteringConversations.delete(uuid)) this.refreshConversationList();
     },
 
     // `row` also redraws the row of the list, for a change the caller has
@@ -352,11 +373,14 @@ window.chatSseMixin = function chatSseMixin() {
         this.activeConversation?.uuid === uuid ? this.activeConversation : null,
       ].filter(Boolean);
       if (!shown().length) return false;
+      const asked = (this._conversationReloadSeq[uuid] || 0) + 1;
+      this._conversationReloadSeq[uuid] = asked;
       try {
         const resp = await fetch(`/api/v1/chat/conversations/${uuid}`, { credentials: 'same-origin' });
         // Gone meanwhile: the event that says so takes it off the page.
         if (!resp.ok) return false;
         const fresh = await resp.json();
+        if (this._conversationReloadSeq[uuid] !== asked) return false;
         for (const conv of shown()) {
           conv.members = fresh.members;
           conv.my_role = fresh.my_role;
@@ -481,12 +505,15 @@ window.chatSseMixin = function chatSseMixin() {
 
     // A conversation started while the page is open is missing from the list
     // the page was served with, and its row reads its unread dot from there.
-    async _listConversation(convId) {
+    // `stillWanted` is asked once the conversation was read: its user may
+    // have been taken out of it meanwhile.
+    async _listConversation(convId, stillWanted = () => true) {
       if (this.conversations.some(c => c.uuid === convId)) return;
       try {
         const resp = await fetch(`/api/v1/chat/conversations/${convId}`, { credentials: 'same-origin' });
         if (!resp.ok) return;
         const conv = await resp.json();
+        if (!stillWanted()) return;
         if (!this.conversations.some(c => c.uuid === conv.uuid)) this.conversations.unshift(conv);
       } catch (e) {
         // The row still shows; only its dot waits for the next page load.

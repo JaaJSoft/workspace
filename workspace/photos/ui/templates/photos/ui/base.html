@@ -180,7 +180,7 @@
     x-transition:leave="max-md:transition-opacity max-md:duration-100 md:transition-[width] md:ease-in md:duration-150"
     x-transition:leave-start="max-md:opacity-100 md:w-80!"
     x-transition:leave-end="max-md:opacity-0 md:w-0!"
-    class="max-md:absolute max-md:inset-0 max-md:z-30 md:w-80 shrink-0 border-l border-base-300 bg-base-100 flex flex-col overflow-hidden"
+    class="max-md:absolute max-md:inset-0 max-md:z-30 md:w-80 shrink-0 border-l border-base-300 bg-base-100 flex flex-col overflow-hidden [&_[data-show-in-photos]]:hidden"
   >
     <div class="md:w-80 flex-1 overflow-y-auto">{% include "files/ui/partials/properties_panel.html" %}</div>
   </div>

@@ -12,9 +12,10 @@ class CoreConfig(AppConfig):
 
         from django.core.checks import register
 
-        from workspace.core.checks import check_task_broker
+        from workspace.core.checks import check_event_subscribers, check_task_broker
 
         register(check_task_broker)
+        register(check_event_subscribers)
 
         from django.db.models.signals import post_migrate
 

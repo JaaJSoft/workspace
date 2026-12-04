@@ -1,4 +1,5 @@
-"""Celery tasks for database and storage maintenance."""
+"""Celery tasks of the app itself: database and storage maintenance, and
+the subscribers of its events."""
 
 import logging
 import os
@@ -7,7 +8,11 @@ import time
 from celery import shared_task
 from django.conf import settings
 
-from workspace.common.task_priority import BACKGROUND_PRIORITY, LOW_PRIORITY
+from workspace.common.task_priority import (
+    BACKGROUND_PRIORITY,
+    LOW_PRIORITY,
+    NORMAL_PRIORITY,
+)
 from workspace.core.services.sqlite_maintenance import is_sqlite, run_maintenance
 
 logger = logging.getLogger(__name__)
@@ -89,3 +94,12 @@ def purge_stale_uploads():
     if removed:
         logger.info("Removed %d stale upload spool files", removed)
     return removed
+
+
+# Each subscriber is queued at its own priority, which overrides this one.
+@shared_task(name="core.run_event_subscriber", priority=NORMAL_PRIORITY)
+def run_event_subscriber(name, event):
+    """Hand an emitted event to one of its subscribers (off-request)."""
+    from workspace.core.events import run_subscriber
+
+    run_subscriber(name, event)

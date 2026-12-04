@@ -752,6 +752,31 @@ window.chatMessagesMixin = function chatMessagesMixin() {
       this.messageBody = '';
     },
 
+    // Paint what an edited message says now on every copy of it: the main
+    // flow and the thread panel can both show it. A copy that shows a later
+    // edit keeps it. The answers to two reads can come back out of order,
+    // and a conversation opened again was rendered after the read that is
+    // only now answered.
+    _showEdit(message) {
+      const editedAt = Date.parse(message.edited_at) || 0;
+      this._messageEls(message.uuid).forEach((el) => {
+        if ((Date.parse(el.dataset.editedAt) || 0) > editedAt) return;
+        const bodyEl = el.querySelector('.msg-body');
+        if (bodyEl) bodyEl.innerHTML = message.body_html;
+        // data-body too, not just the rendered HTML: startEdit reads it
+        // back to prefill the composer, so leaving it stale makes the next
+        // edit start from the pre-edit text.
+        el.dataset.body = message.body;
+        if (message.edited_at) el.dataset.editedAt = message.edited_at;
+        if (!el.querySelector('.edited-indicator')) {
+          const indicator = document.createElement('span');
+          indicator.className = 'text-[0.65rem] opacity-50 italic ml-1 edited-indicator';
+          indicator.textContent = gettext('(edited)');
+          el.appendChild(indicator);
+        }
+      });
+    },
+
     async saveEdit() {
       const body = this.messageBody.trim();
       if (!body || !this.editingMessageUuid) return;
@@ -771,24 +796,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
         );
 
         if (resp.ok) {
-          const updated = await resp.json();
-          // Update every rendered copy, not just the first: the message can be
-          // on screen in both the main flow and the thread panel.
-          this._messageEls(updated.uuid).forEach((el) => {
-            const bodyEl = el.querySelector('.msg-body');
-            if (bodyEl) bodyEl.innerHTML = updated.body_html;
-            // data-body too, not just the rendered HTML: startEdit reads it
-            // back to prefill the composer, so leaving it stale makes the next
-            // edit start from the pre-edit text.
-            el.dataset.body = updated.body;
-            // Add edited indicator if not already present
-            if (!el.querySelector('.edited-indicator')) {
-              const indicator = document.createElement('span');
-              indicator.className = 'text-[0.65rem] opacity-50 italic ml-1 edited-indicator';
-              indicator.textContent = gettext('(edited)');
-              el.appendChild(indicator);
-            }
-          });
+          this._showEdit(await resp.json());
         }
       } catch (e) {
         console.error('Failed to edit message', e);

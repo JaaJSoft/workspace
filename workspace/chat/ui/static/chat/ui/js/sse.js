@@ -28,8 +28,6 @@ window.chatSseMixin = function chatSseMixin() {
     _sseRefreshPins: false,
     _sseRefreshConv: null,
     _conversationReloadTimers: {},
-    // The latest read asked of each edited message.
-    _messageEditSeq: {},
     // The latest reload asked of each conversation: an answer that comes
     // back after a later one is dropped.
     _conversationReloadSeq: {},
@@ -181,8 +179,6 @@ window.chatSseMixin = function chatSseMixin() {
     // read from the server, for a message on screen only.
     async handleSSEMessageEdited(detail) {
       if (!this._isOpenConversation(detail) || !this._messageEls(detail.uuid).length) return;
-      const asked = (this._messageEditSeq[detail.uuid] || 0) + 1;
-      this._messageEditSeq[detail.uuid] = asked;
       let message;
       try {
         const resp = await fetch(`/api/v1/chat/messages/${detail.uuid}`, { credentials: 'same-origin' });
@@ -192,22 +188,9 @@ window.chatSseMixin = function chatSseMixin() {
         // The next load of the conversation shows the edit.
         return;
       }
-      // A later edit asked again: its answer is the one to show.
-      if (this._messageEditSeq[detail.uuid] !== asked) return;
-      delete this._messageEditSeq[detail.uuid];
-      // Every copy: the message can be rendered in the main flow and in the
-      // thread panel at the same time.
-      this._messageEls(detail.uuid).forEach((el) => {
-        const bodyEl = el.querySelector('.msg-body');
-        if (bodyEl) bodyEl.innerHTML = message.body_html;
-        if (!el.querySelector('.edited-indicator')) {
-          const indicator = document.createElement('span');
-          indicator.className = 'text-[0.65rem] opacity-50 italic ml-1 edited-indicator';
-          indicator.textContent = gettext('(edited)');
-          el.appendChild(indicator);
-        }
-        el.dataset.body = message.body;
-      });
+      // Whatever came and went while it was read: a copy that shows a later
+      // edit by now keeps it (_showEdit).
+      this._showEdit(message);
     },
 
     // A refresh for an SSE event (reactions, edits, link previews, pins,

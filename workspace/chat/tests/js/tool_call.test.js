@@ -69,6 +69,17 @@ test('arguments that are not the JSON of an object are told apart', () => {
   }
 });
 
+test('a number too large for a double keeps the digits it was written with', () => {
+  const { parseArguments, asText, detailOf } = load();
+  const parsed = parseArguments('{"id":9007199254740993,"ids":[9007199254740993,7],"small":7}');
+
+  assert.equal(asText(parsed.id), '9007199254740993');
+  assert.equal(detailOf(parsed, 'id'), '9007199254740993');
+  assert.equal(asText(parsed.ids), '[9007199254740993,7]');
+  assert.equal(detailOf(parsed, 'ids'), '9007199254740993, 7');
+  assert.equal(parsed.small, 7, 'a number a double holds stays a number');
+});
+
 test('the detail of a row is the one argument its tool names', () => {
   const { detailOf } = load();
 

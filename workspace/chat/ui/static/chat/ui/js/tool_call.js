@@ -60,11 +60,19 @@ window.chatToolCall = (function chatToolCallHelpers() {
     };
   }
 
+  // A number a double cannot hold (an identifier past 2^53) keeps the
+  // digits it was written with: shown rounded, it would name something else.
+  function keepDigits(key, value, context) {
+    const written = context && context.source;
+    if (typeof value !== 'number' || written === undefined || String(value) === written) return value;
+    return typeof JSON.rawJSON === 'function' ? JSON.rawJSON(written) : value;
+  }
+
   // The arguments as an object, null when the text is not the JSON of one.
   function parseArguments(text) {
     if (!text) return {};
     try {
-      const parsed = JSON.parse(text);
+      const parsed = JSON.parse(text, keepDigits);
       return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
     } catch (e) {
       return null;
@@ -80,7 +88,7 @@ window.chatToolCall = (function chatToolCallHelpers() {
   function detailOf(parsed, key) {
     if (!parsed || !key || parsed[key] == null) return '';
     const value = parsed[key];
-    return Array.isArray(value) ? value.map(String).join(', ') : String(value);
+    return Array.isArray(value) ? value.map(asText).join(', ') : asText(value);
   }
 
   return { attributesFor, parseArguments, asText, detailOf };

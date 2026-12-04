@@ -39,9 +39,10 @@ function buildApp(bubbles) {
     fetch: (url) => {
       requests.push(url);
       return new Promise((resolve) => {
-        landings.push((body) => resolve({
+        // What the message said, and since when, as the server read it.
+        landings.push((body, editedAt = '2026-12-04T10:00:00Z') => resolve({
           ok: body !== null,
-          json: async () => ({ uuid: 'm1', body, body_html: `<p>${body}</p>` }),
+          json: async () => ({ uuid: 'm1', body, body_html: `<p>${body}</p>`, edited_at: editedAt }),
         }));
       });
     },
@@ -93,13 +94,51 @@ test('two edits read out of order leave the later one on screen', async () => {
 
   const first = app.handleSSEMessageEdited(edited);
   const second = app.handleSSEMessageEdited(edited);
-  landings[1]('second edit');
+  landings[1]('second edit', '2026-12-04T10:00:02Z');
   await second;
-  landings[0]('first edit');
+  landings[0]('first edit', '2026-12-04T10:00:01Z');
   await first;
 
   assert.equal(shown._children['.msg-body'].innerHTML, '<p>second edit</p>');
   assert.equal(shown.dataset.body, 'second edit');
+});
+
+test('a slow read lands between two later ones without undoing them', async () => {
+  // The first read is the slowest. It lands once the second was painted
+  // and while a third is under way: nothing in flight tells it apart from
+  // the latest any more, only what the message says it was edited at.
+  const shown = bubble('m1', 'before');
+  const { app, landings } = buildApp([shown]);
+
+  const first = app.handleSSEMessageEdited(edited);
+  const second = app.handleSSEMessageEdited(edited);
+  landings[1]('second edit', '2026-12-04T10:00:02Z');
+  await second;
+  const third = app.handleSSEMessageEdited(edited);
+  landings[0]('first edit', '2026-12-04T10:00:01Z');
+  await first;
+  assert.equal(shown._children['.msg-body'].innerHTML, '<p>second edit</p>');
+  landings[2]('third edit', '2026-12-04T10:00:03Z');
+  await third;
+
+  assert.equal(shown._children['.msg-body'].innerHTML, '<p>third edit</p>');
+});
+
+test('a read answered after its conversation was opened again leaves the newer copy', async () => {
+  const shown = bubble('m1', 'before');
+  const { app, landings } = buildApp([shown]);
+
+  const reading = app.handleSSEMessageEdited(edited);
+  // Left and opened again meanwhile: the server rendered the copy afresh,
+  // with an edit made while the conversation was closed.
+  shown._children['.msg-body'].innerHTML = '<p>edited while away</p>';
+  shown.dataset.body = 'edited while away';
+  shown.dataset.editedAt = '2026-12-04T11:00:00+01:00';
+  landings[0]('first edit', '2026-12-04T09:59:00Z');
+  await reading;
+
+  assert.equal(shown._children['.msg-body'].innerHTML, '<p>edited while away</p>');
+  assert.equal(shown.dataset.body, 'edited while away');
 });
 
 test('a message that cannot be read again keeps what it shows', async () => {

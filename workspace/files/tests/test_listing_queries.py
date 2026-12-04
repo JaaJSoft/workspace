@@ -171,6 +171,22 @@ class QueriedRowsTests(QueryFixture):
                 query = page.context["listing_query"]
                 self.assertEqual(self.starred_by(query), expected)
 
+    def test_the_page_names_the_sort_it_shows(self):
+        self.client.force_login(self.alice)
+        url = f"/files/{self.docs.pk}"
+        sorted_page = self.client.get(f"{url}?ordering=-size")
+        self.assertEqual(sorted_page.context["listing_query"]["ordering"], "-size")
+        self.assertNotIn("ordering", self.client.get(url).context["listing_query"])
+
+        set_setting(
+            self.alice,
+            "files",
+            "preferences",
+            {"defaultSort": "name", "defaultSortDir": "desc"},
+        )
+        preferred = self.client.get(url)
+        self.assertEqual(preferred.context["listing_query"]["ordering"], "-name")
+
     def test_every_answer_that_renders_the_footer_names_the_listing(self):
         self.client.force_login(self.alice)
         url = f"/files/{self.docs.pk}"
@@ -234,6 +250,7 @@ class QueryRequestTests(QueryFixture):
             ("with_tag", ["nope"]),
             ("view", "everything"),
             ("exclude", ["nope"]),
+            ("ordering", "weight"),
         ):
             with self.subTest(field=field):
                 response = self.batch("favorite", self.in_docs(**{field: value}))
@@ -383,6 +400,26 @@ class QueryOperationTests(QueryFixture):
             [item["uuid"] for item in operation.items],
             [str(self.sub.pk), str(self.budget.pk), str(self.report.pk)],
         )
+
+    def test_the_items_follow_the_sort_the_query_names(self):
+        with patch.object(run_file_operation, "delay"):
+            response = self.client.post(
+                OPERATIONS,
+                {"kind": "trash", "query": self.in_docs(ordering="-name")},
+                format="json",
+            )
+        operation = FileOperation.objects.get(pk=response.json()["uuid"])
+        self.assertEqual(
+            [item["uuid"] for item in operation.items],
+            [str(self.sub.pk), str(self.report.pk), str(self.budget.pk)],
+        )
+
+    def test_a_sort_the_view_does_not_have_is_refused_under_its_name(self):
+        trash.trash_item(self.alice, self.report)
+        response = self.operate("purge", {"view": "trash", "ordering": "favorite"})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()["query"]), ["ordering"])
+        self.assertFalse(FileOperation.objects.exists())
 
     def test_a_copy_takes_one_conflict_choice_for_every_node(self):
         target = tree.create_folder(self.alice, "Target")

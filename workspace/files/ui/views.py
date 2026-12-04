@@ -368,6 +368,8 @@ def _listing_query(listing):
         query["favorite"] = filters["favorite"]
     if filters.get("with_tag"):
         query["with_tag"] = [str(tag) for tag in dict.fromkeys(filters["with_tag"])]
+    if listing.ordering != listing_service.DEFAULT:
+        query["ordering"] = listing.ordering
     query["include_hidden"] = listing.show_hidden
     return query
 

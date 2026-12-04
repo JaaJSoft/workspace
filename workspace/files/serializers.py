@@ -48,10 +48,13 @@ from workspace.files.services.image_edits import (
     normalize_edit,
 )
 from workspace.files.services.listing import (
+    ORDERINGS,
     SPECIALS,
+    InvalidListing,
     ListingQuery,
     ListingView,
     listable_folder,
+    queried_nodes,
 )
 from workspace.files.services.locking import (
     LockConflict,
@@ -1185,6 +1188,16 @@ class ListingQuerySerializer(serializers.Serializer):
         max_length=1000,
         help_text="Nodes of the listing to leave out.",
     )
+    ordering = serializers.ChoiceField(
+        choices=ORDERINGS,
+        required=False,
+        help_text=(
+            "The order its nodes are taken in, where one matters (the items "
+            "of an operation, the entries of an archive): a sort of the "
+            "listing, `-` first for the other way. The listing's own order "
+            "without it."
+        ),
+    )
 
     def validate_folder(self, uuid):
         folder = listable_folder(self.context["request"].user, uuid)
@@ -1203,7 +1216,7 @@ class ListingQuerySerializer(serializers.Serializer):
         if len(named) > 1:
             message = gettext("A listing is one folder, one tag or one view.")
             raise serializers.ValidationError({name: [message] for name in named[1:]})
-        return ListingQuery(
+        query = ListingQuery(
             view=ListingView(
                 tag=attrs.get("tag"),
                 special=attrs.get("view"),
@@ -1214,10 +1227,21 @@ class ListingQuerySerializer(serializers.Serializer):
                 node_type=attrs.get("node_type", ()),
                 favorite=attrs.get("favorite"),
                 with_tag=attrs.get("with_tag", ()),
+                ordering=attrs.get("ordering", ""),
             ),
             include_hidden=attrs["include_hidden"],
             exclude=tuple(attrs.get("exclude", ())),
         )
+        try:
+            queried_nodes(self.context["request"], query)
+        except InvalidListing as refused:
+            # The one refusal left to the listing itself: a sort its view
+            # does not have (nothing in the trash is starred).
+            invalid = self.fields["ordering"].error_messages["invalid_choice"]
+            raise serializers.ValidationError(
+                {"ordering": [invalid.format(input=attrs.get("ordering"))]}
+            ) from refused
+        return query
 
 
 OPERATION_ERROR_MESSAGES = {

@@ -190,10 +190,18 @@ window.fileTableControls = function fileTableControls() {
 
     // Selection state. selectedUuids holds the selected rows among the
     // loaded ones. With wholeListing the selection is the listing itself,
-    // named by its query: every row it holds, loaded or not, but the loaded
-    // ones unticked since. The server reads the rows, the page never does.
+    // named by its query: every row it holds, loaded or not, but the ones
+    // unticked since. The server reads the rows, the page never does.
     selectedUuids: new Set(),
     wholeListing: false,
+    // What a whole-listing selection leaves out, kept when an unticked row
+    // leaves the loaded ones: a row renamed past them is still left out.
+    _excluded: new Set(),
+    // The query the listing had when it was selected whole. A selection
+    // never follows the page to another listing.
+    _wholeListingOf: null,
+    // How many items the server counted for it, null until it answers.
+    _wholeCount: null,
     lastSelectedUuid: null, // Track last selected item for shift-click range selection
 
     // Hovered row (for shortcuts when nothing is selected)
@@ -433,7 +441,7 @@ window.fileTableControls = function fileTableControls() {
           nodeData = { ...nodeData, selection, actions: this._buildSelectionActions() };
         }
       } else if (this.hasSelection()) {
-        this.wholeListing = false;
+        this._endWholeListing();
         this.selectedUuids = new Set([nodeData.uuid]);
         this.lastSelectedUuid = nodeData.uuid;
       }
@@ -479,7 +487,7 @@ window.fileTableControls = function fileTableControls() {
 
     _selectionChanged() {
       // A whole listing with every row unticked is no selection.
-      if (this.wholeListing && this.getSelectedCount() === 0) this.wholeListing = false;
+      if (this.wholeListing && this.getSelectedCount() === 0) this._endWholeListing();
       this._paintSelection();
       this._computeBulkActions();
       this._keepState();
@@ -677,14 +685,23 @@ window.fileTableControls = function fileTableControls() {
       } catch (e) {
         this.listingQuery = null;
       }
-      // The listing changed under a selection of all of it: what it takes
-      // may have changed too.
-      if (this.wholeListing) this._computeBulkActions({ again: true });
       const hasTags = footer.dataset.hasTags === '1';
       if (hasTags !== this.listingHasTags) {
         this.listingHasTags = hasTags;
         if (this.ready) this.applyColumnVisibility();
       }
+      if (this.wholeListing) this._followListing();
+    },
+
+    // The footer came again under a selection of the whole listing.
+    _followListing() {
+      if (JSON.stringify(this.listingQuery) !== this._wholeListingOf) {
+        // Ticked on the listing of another query, while this one rendered.
+        this.clearSelection();
+        return;
+      }
+      // What it takes and how many it counts may have changed.
+      this._computeBulkActions({ again: true });
     },
 
     // The listing's rows changed: index them again and give the new ones
@@ -722,7 +739,7 @@ window.fileTableControls = function fileTableControls() {
       let arrived = 0;
       if (this.wholeListing) {
         for (const uuid of indexed.keys()) {
-          if (previous.has(uuid)) continue;
+          if (previous.has(uuid) || this._excluded.has(uuid)) continue;
           held.push(uuid);
           arrived += 1;
         }
@@ -847,6 +864,7 @@ window.fileTableControls = function fileTableControls() {
             this.selectedUuids.add(allUuids[i]);
           }
           this.lastSelectedUuid = uuid;
+          this._noteExclusions();
           this.selectedUuids = new Set(this.selectedUuids);
           return;
         }
@@ -863,8 +881,22 @@ window.fileTableControls = function fileTableControls() {
         this.selectedUuids.add(uuid);
         this.lastSelectedUuid = uuid;
       }
+      this._noteExclusions();
       // Trigger reactivity
       this.selectedUuids = new Set(this.selectedUuids);
+    },
+
+    // After the user ticked or unticked loaded rows of a whole listing:
+    // those rows say which of them are left out, and a row left out that the
+    // page no longer holds stays so.
+    _noteExclusions() {
+      if (!this.wholeListing) return;
+      const excluded = new Set(this._excluded);
+      for (const uuid of this.visibleItemUuids()) {
+        if (this.selectedUuids.has(uuid)) excluded.delete(uuid);
+        else excluded.add(uuid);
+      }
+      this._excluded = excluded;
     },
 
     // UUIDs of the loaded items, in listing order.
@@ -881,7 +913,11 @@ window.fileTableControls = function fileTableControls() {
         this.clearSelection();
         return;
       }
-      this.wholeListing = this.hasMore && Boolean(this.listingQuery);
+      this._endWholeListing();
+      if (this.hasMore && this.listingQuery) {
+        this.wholeListing = true;
+        this._wholeListingOf = JSON.stringify(this.listingQuery);
+      }
       this.selectedUuids = new Set(this.visibleItemUuids());
     },
 
@@ -892,21 +928,23 @@ window.fileTableControls = function fileTableControls() {
       const visibleUuids = this.visibleItemUuids();
       if (visibleUuids.length === 0) return 'none';
 
+      if (this.wholeListing) return this._excluded.size === 0 ? 'all' : 'partial';
       const selectedCount = visibleUuids.filter(uuid => this.selectedUuids.has(uuid)).length;
-      if (this.wholeListing) return selectedCount === visibleUuids.length ? 'all' : 'partial';
       if (selectedCount === 0) return 'none';
       if (selectedCount === visibleUuids.length && !this.hasMore) return 'all';
       return 'partial';
     },
 
     clearSelection() {
-      this.wholeListing = false;
+      this._endWholeListing();
       this.selectedUuids = new Set();
     },
 
-    // The loaded rows a whole-listing selection leaves out.
-    _excludedUuids() {
-      return this.visibleItemUuids().filter((uuid) => !this.selectedUuids.has(uuid));
+    _endWholeListing() {
+      this.wholeListing = false;
+      this._excluded = new Set();
+      this._wholeListingOf = null;
+      this._wholeCount = null;
     },
 
     hasSelection() {
@@ -920,7 +958,7 @@ window.fileTableControls = function fileTableControls() {
       const uuids = this.getSelectedUuids();
       const selection = { uuids, count: this.getSelectedCount() };
       if (this.wholeListing) {
-        const exclude = this._excludedUuids();
+        const exclude = Array.from(this._excluded);
         selection.query = exclude.length ? { ...this.listingQuery, exclude } : { ...this.listingQuery };
       }
       return selection;
@@ -929,7 +967,7 @@ window.fileTableControls = function fileTableControls() {
     selectionLabel(one, many, all) {
       const count = this.getSelectedCount();
       let text = count === 1 ? one : many;
-      if (this.wholeListing && count === this.listingCount) text = all;
+      if (this.wholeListing && this._excluded.size === 0) text = all;
       return interpolate(text, { count }, true);
     },
 
@@ -955,7 +993,8 @@ window.fileTableControls = function fileTableControls() {
         viewMode: this._root.dataset.viewMode,
         selectedUuids: Array.from(this.selectedUuids),
         wholeListing: this.wholeListing,
-        excludedUuids: this.wholeListing ? this._excludedUuids() : [],
+        wholeListingOf: this._wholeListingOf,
+        excludedUuids: Array.from(this._excluded),
         lastSelectedUuid: this.lastSelectedUuid,
         scrollTop: this._scroller ? this._scroller.scrollTop : 0,
       };
@@ -977,9 +1016,11 @@ window.fileTableControls = function fileTableControls() {
     // where an offset still points at the same rows.
     _applyKeptState(kept) {
       const listed = (uuid) => this._itemsByUuid.has(uuid);
-      if (kept.wholeListing && this.listingQuery) {
+      if (kept.wholeListing && kept.wholeListingOf === JSON.stringify(this.listingQuery)) {
         const excluded = new Set(kept.excludedUuids || []);
         this.wholeListing = true;
+        this._wholeListingOf = kept.wholeListingOf;
+        this._excluded = excluded;
         this.selectedUuids = new Set(this.visibleItemUuids().filter((uuid) => !excluded.has(uuid)));
       } else {
         this.selectedUuids = new Set(kept.selectedUuids.filter(listed));
@@ -1069,11 +1110,13 @@ window.fileTableControls = function fileTableControls() {
       }
     },
 
-    // How many items the selection counts: for a whole listing, what the
-    // footer says it holds, less the rows unticked.
+    // How many items the selection counts. For a whole listing, what the
+    // server counted for it; until it answers, what the footer says the
+    // listing holds, less the rows unticked.
     getSelectedCount() {
       if (!this.wholeListing) return this.selectedUuids.size;
-      return Math.max(0, this.listingCount - this._excludedUuids().length);
+      if (this._wholeCount !== null) return this._wholeCount;
+      return Math.max(0, this.listingCount - this._excluded.size);
     },
 
     // --- Footer (status bar) helpers ---
@@ -1180,6 +1223,19 @@ window.fileTableControls = function fileTableControls() {
       if (!again && query === this._bulkActionsQuery) return;
       this._bulkActionsQuery = query;
       const asked = ++this._bulkActionsAsked;
+      this._wholeCount = null;
+      const limit = window.fileActions.REQUEST_LIMIT;
+      if (this._excluded.size > limit) {
+        // The server would refuse the request without a word the user reads.
+        this.bulkActions = [];
+        this.bulkActionsLoading = false;
+        window.AppAlert.warning(interpolate(
+          gettext('A selection of the whole listing can leave out %(count)s items at most. Tick some of them again.'),
+          { count: limit },
+          true
+        ));
+        return;
+      }
       this.bulkActionsLoading = true;
       let answer = null;
       try {
@@ -1188,6 +1244,9 @@ window.fileTableControls = function fileTableControls() {
         answer = null;
       }
       if (asked !== this._bulkActionsAsked) return;
+      // A lookup that failed is asked again by the next change.
+      if (!answer) this._bulkActionsQuery = null;
+      this._wholeCount = answer ? answer.count : null;
       this.bulkActions = this._sortBulkActions((answer && answer.actions) || []);
       this.bulkActionsLoading = false;
     },

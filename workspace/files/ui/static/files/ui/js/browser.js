@@ -1023,7 +1023,7 @@ window.fileBrowser = function fileBrowser() {
       const isCopy = window.fileClipboard.isCopy();
       const target = this.currentFolder || null;
       if (listing) {
-        // Kept on the clipboard when the question about conflicts is closed.
+        // Kept on the clipboard when nothing started.
         if (!await this._transferListing(listing, target, { isCopy })) return;
       } else {
         await this._transferItems(items, target, { isCopy });
@@ -1051,7 +1051,8 @@ window.fileBrowser = function fileBrowser() {
     // The page holds a part of its rows, so name collisions cannot be asked
     // about one by one: one choice goes for them all, the user's preference
     // or, when it says to ask, a single question. Returns false when that
-    // question is closed, and nothing started.
+    // question is closed or the server refuses the operation: nothing
+    // started, and what was cut or selected is still there to try again.
     async _transferListing(listing, targetFolderId, { isCopy }) {
       let onConflict;
       // Back into its own folder, a copy is a duplicate the server suffixes
@@ -1061,13 +1062,13 @@ window.fileBrowser = function fileBrowser() {
         onConflict = await this._decideListingCollisions();
         if (!onConflict) return false;
       }
-      await this._runOperation(isCopy ? 'copy' : 'move', [], {
+      const report = await this._runOperation(isCopy ? 'copy' : 'move', [], {
         target: targetFolderId,
         query: listing.query,
         onConflict,
         summary: (report) => this._pasteSummary(isCopy, report.counts),
       });
-      return true;
+      return report !== null;
     },
 
     // What every name collision of a whole listing does: 'replace',

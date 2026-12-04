@@ -49,6 +49,8 @@ PAGE_SIZE = 200
 
 DEFAULT = "default"
 SORTS = ("name", "size", "created", "modified", "favorite", "type")
+# Every value ``ordering`` takes: a sort, or a sort the other way.
+ORDERINGS = (DEFAULT, *SORTS, *(f"-{name}" for name in SORTS))
 
 SHARED = "shared"
 FAVORITES = "favorites"

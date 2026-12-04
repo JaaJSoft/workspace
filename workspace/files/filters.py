@@ -264,10 +264,12 @@ class ListingFilter(_CallerMarks, filters.FilterSet):
         fields = []
 
 
-def listing_filters(*, q="", node_type=(), favorite=None, with_tag=()):
-    """The query string ``ListingFilter`` reads for these values, for a
-    listing named in a body rather than in an address."""
+def listing_filters(*, q="", node_type=(), favorite=None, with_tag=(), ordering=""):
+    """The query string a listing reads for these values, for one named in a
+    body rather than in an address: ``ListingFilter``'s, and its order."""
     query = {}
+    if ordering:
+        query["ordering"] = ordering
     if q:
         query["q"] = q
     if node_type:

@@ -8,6 +8,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadScripts } = require('../../../common/tests/js/loader');
+const { API_ERROR_SCRIPTS } = require('./api');
 
 const OPERATIONS = '/api/v1/files/operations';
 
@@ -20,11 +21,12 @@ function finished(kind, counts, errors = []) {
   };
 }
 
-function makeBrowser({ currentFolder = '', clipboard = {}, report, prefs = { nameCollision: 'keep_both' } }) {
+function makeBrowser({ currentFolder = '', clipboard = {}, report, refusal = null, prefs = { nameCollision: 'keep_both' } }) {
   const alerts = [];
   const requests = [];
   const events = [];
   const ctx = loadScripts([
+    ...API_ERROR_SCRIPTS,
     'workspace/files/ui/static/files/ui/js/file_operations.js',
     'workspace/files/ui/static/files/ui/js/file_actions.js',
     'workspace/files/ui/static/files/ui/js/browser.js',
@@ -49,6 +51,7 @@ function makeBrowser({ currentFolder = '', clipboard = {}, report, prefs = { nam
   const store = ctx.createFileOperations({
     request: async (url, { method, body }) => {
       requests.push([method, url, body === undefined ? null : JSON.parse(JSON.stringify(body))]);
+      if (method === 'POST' && refusal) return { ok: false, status: refusal.status, body: refusal.body };
       return method === 'POST' ? { ok: true, status: 202, body: report } : { ok: true, status: 204, body: null };
     },
     notify: (type) => events.push(type),
@@ -321,4 +324,27 @@ test('a dropped listing moves by its query into the target folder', async () => 
     kind: 'move', query: LISTING, on_conflict: 'rename', target: 'dest',
   }]]);
   assert.ok(events.includes('clear-file-selection'));
+});
+
+const TOO_MANY = { status: 429, body: { detail: 'Too many operations in progress. Wait for one to finish.' } };
+
+test('a paste the server refuses keeps the cut listing on the clipboard', async () => {
+  const { browser, alerts, events } = makeBrowser({
+    currentFolder: 'target',
+    clipboard: { getListing: () => ({ query: LISTING, count: 1200, sourceFolder: 'src' }), isCopy: () => false },
+    refusal: TOO_MANY,
+  });
+
+  await browser.pasteFromClipboard();
+
+  assert.deepEqual(Array.from(alerts), [['error', TOO_MANY.body.detail]]);
+  assert.ok(!events.includes('clipboard-cleared'));
+});
+
+test('a drop the server refuses keeps the listing selected', async () => {
+  const { browser, events } = makeBrowser({ refusal: TOO_MANY });
+
+  await browser.moveItemsTo([], 'dest', { query: LISTING, count: 1200, sourceFolder: 'src' });
+
+  assert.ok(!events.includes('clear-file-selection'));
 });

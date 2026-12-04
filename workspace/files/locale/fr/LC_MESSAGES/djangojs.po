@@ -637,6 +637,14 @@ msgstr[1] "%(count)s de sélectionnés"
 msgstr[2] "%(count)s sélectionnés"
 
 #: ui/static/files/ui/js/table.js
+msgid ""
+"A selection of the whole listing can leave out %(count)s items at most. Tick "
+"some of them again."
+msgstr ""
+"Une sélection de toute la liste peut laisser de côté %(count)s éléments au "
+"plus. Cochez-en quelques-uns de nouveau."
+
+#: ui/static/files/ui/js/table.js
 msgid "Could not switch the view"
 msgstr "Impossible de changer de vue"
 

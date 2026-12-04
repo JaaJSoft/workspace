@@ -13,13 +13,13 @@ from workspace.core.views.incoming import incoming
 from workspace.core.views.modules import CommandListView, ModulesView
 from workspace.core.views.offline import offline_page
 from workspace.core.views.search import UnifiedSearchView
-from workspace.core.views.sse import global_stream, stream_snapshot
+from workspace.core.views.sse import StreamView, stream_snapshot
 
 urlpatterns = [
     path("api/v1/modules", ModulesView.as_view(), name="modules-list"),
     path("api/v1/commands", CommandListView.as_view(), name="commands-list"),
     path("api/v1/search", UnifiedSearchView.as_view(), name="unified-search"),
-    path("api/v1/stream", global_stream, name="global-sse-stream"),
+    path("api/v1/stream", StreamView.as_view(), name="global-sse-stream"),
     path("api/v1/stream/snapshot", stream_snapshot, name="sse-stream-snapshot"),
     path(
         "api/v1/activity/events",

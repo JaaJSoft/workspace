@@ -57,9 +57,7 @@ class ChatWakeUpTests(TestCase):
         """One pass of Bob's stream loop, as the SSE lines it writes."""
         hub = MagicMock()
         hub.subscribe.return_value = self.bobs_tab
-        request = RequestFactory().get(
-            "/api/v1/stream", {"last_event_id": self.bobs_place}
-        )
+        request = RequestFactory().get("/api/v1/stream", {"cursor": self.bobs_place})
         request.user = self.bob
         # The pass is over at once, long before the stream asks again
         # whether it may run: that look has a query of its own.

@@ -7,6 +7,7 @@ from rest_framework import serializers
 from workspace.common.serializers import CallerOrIdField, InstantField, ValuesField
 from workspace.users.serializers import UserSummarySerializer
 
+from .events import event_registry, matches
 from .module_registry import SearchScope, registry
 from .services import search as search_service
 from .services.activity import allowed_activity_sources
@@ -19,6 +20,45 @@ def _unknown_choices(values, known):
         if value not in known:
             message = serializers.ChoiceField.default_error_messages["invalid_choice"]
             raise serializers.ValidationError(message.format(input=value))
+
+
+class StreamQuerySerializer(serializers.Serializer):
+    type = ValuesField(
+        child=serializers.CharField(),
+        required=False,
+        help_text=(
+            "The events to receive: a type (`chat.message.created`), or every "
+            "type under a prefix (`chat.*`, `chat.message.*`). Every type by "
+            "default."
+        ),
+    )
+    cursor = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "The `id` of the last event received, to be sent what was queued "
+            "since. The `Last-Event-ID` header says the same, and wins. An id "
+            "the stream cannot use starts it from now."
+        ),
+    )
+    # Text, not a number: whatever is not the caller's id is refused alike.
+    user = serializers.CharField(
+        required=False,
+        help_text=(
+            "For a page: the id of the user it was rendered for. The stream "
+            "is refused when someone else is signed in by now."
+        ),
+    )
+
+    def validate_type(self, patterns):
+        declared = event_registry.types()
+        for pattern in patterns:
+            if not any(matches(pattern, event_type) for event_type in declared):
+                message = serializers.ChoiceField.default_error_messages[
+                    "invalid_choice"
+                ]
+                raise serializers.ValidationError(message.format(input=pattern))
+        return patterns
 
 
 class ModuleSummarySerializer(serializers.Serializer):

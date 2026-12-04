@@ -140,6 +140,10 @@ class EventRegistry:
     def get(self, event_type):
         return self._events.get(event_type)
 
+    def types(self):
+        """The ``type`` of every event the app declares."""
+        return list(self._events)
+
     def all(self):
         return list(self._events.values())
 
@@ -153,6 +157,15 @@ class EventRegistry:
 
 
 event_registry = EventRegistry()
+
+
+def matches(pattern, event_type):
+    """Whether *event_type* is *pattern*, or under it when it ends in ``.*``:
+    ``chat.*`` is every type of the chat, ``chat.message.*`` every type about
+    a message."""
+    if pattern.endswith(".*"):
+        return event_type.startswith(pattern[:-1])
+    return event_type == pattern
 
 
 def envelope(event_cls, data, *, actor=None):

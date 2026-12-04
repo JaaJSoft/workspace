@@ -81,7 +81,7 @@ test('a page-driven reconnect carries the last event id it received', () => {
 
   assert.equal(
     instances[1].url,
-    '/api/v1/stream?last_event_id=cursor-7',
+    '/api/v1/stream?cursor=cursor-7',
     'the reopened stream must resume where the frozen one stopped'
   );
 });
@@ -96,7 +96,7 @@ test('the cursor advances with every id-carrying event', () => {
   instances[0].readyState = 2; // CLOSED, so visibilitychange reconnects
   documentHandlers.visibilitychange();
 
-  assert.equal(instances[1].url, '/api/v1/stream?last_event_id=cursor-9');
+  assert.equal(instances[1].url, '/api/v1/stream?cursor=cursor-9');
 });
 
 test('an id needing escaping does not break the query string', () => {
@@ -105,5 +105,5 @@ test('an id needing escaping does not break the query string', () => {
   instances[0].deliver({ type: 'files.file.updated', data: {} }, 'a&b=c d');
   windowHandlers.pageshow({ persisted: true });
 
-  assert.equal(instances[1].url, '/api/v1/stream?last_event_id=a%26b%3Dc%20d');
+  assert.equal(instances[1].url, '/api/v1/stream?cursor=a%26b%3Dc%20d');
 });

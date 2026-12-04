@@ -29,7 +29,7 @@ class SSELastEventIDCrossConversationTests(ChatTestMixin, TestCase):
     def tearDown(self):
         cache.clear()
 
-    def test_foreign_last_event_id_falls_back_to_the_head(self):
+    def test_foreign_cursor_falls_back_to_the_head(self):
         # Foreign conversation creator is NOT a member of, with one message
         # whose created_at is far in the past so the assertion is unambiguous.
         foreign_conv = Conversation.objects.create(
@@ -59,10 +59,8 @@ class SSELastEventIDCrossConversationTests(ChatTestMixin, TestCase):
 
         self.client.force_login(self.creator)
 
-        def messages_told(last_event_id):
-            answer = self.client.get(
-                "/api/v1/stream/snapshot", {"last_event_id": last_event_id}
-            )
+        def messages_told(cursor):
+            answer = self.client.get("/api/v1/stream/snapshot", {"cursor": cursor})
             return [
                 event["data"]["uuid"]
                 for event in answer.json()["events"]

@@ -461,10 +461,10 @@ window.chatSseMixin = function chatSseMixin() {
     // failsafe timer hides everything again if the generation is cancelled
     // server-side and no completion message ever lands.
     //
-    // Two events arrive per call: its start, carrying its server-rendered
-    // summary line (same partial as the final timeline row), and its end,
-    // carrying its id alone. A round runs independent tools together, so
-    // the one that ends is not necessarily the last one shown.
+    // Two events arrive per call: its start, naming the tool and what it
+    // was called with, and its end, carrying its id alone. A round runs
+    // independent tools together, so the one that ends is not necessarily
+    // the last one shown.
     handleSSEToolCallStarted(detail) {
       this._generationHeardAt[detail.conversation] = Date.now();
       if (!this._isOpenConversation(detail)) return;
@@ -473,7 +473,11 @@ window.chatSseMixin = function chatSseMixin() {
       // handed the queued steps, and gets the stream's copy of one queued
       // at that moment.
       if (!this.botSteps.some(s => s.id === detail.uuid)) {
-        this.botSteps.push({ id: detail.uuid, html: detail.html, running: true });
+        this.botSteps.push({
+          id: detail.uuid,
+          running: true,
+          ...window.chatToolCall.attributesFor(detail.tool, detail.arguments),
+        });
         if (this.botSteps.length > 30) this.botSteps.shift();
       }
       this._armBotStepFailsafe();

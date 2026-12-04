@@ -111,10 +111,6 @@ class StepTestCase(TestCase):
                 recipient_ids, conversation, tool_call or make_tool_call()
             )
 
-    def _html(self, user_id=1):
-        ((_type, step),) = told(user_id)
-        return step["html"]
-
 
 class NotifyToolStepTests(StepTestCase):
     def test_tells_each_recipient_and_wakes_their_stream(self):
@@ -122,13 +118,21 @@ class NotifyToolStepTests(StepTestCase):
             self._started([1, 2])
 
         for user_id in (1, 2):
-            ((event_type, step),) = told(user_id)
-            self.assertEqual(event_type, TOOL_CALL_STARTED)
-            self.assertEqual(set(step), {"uuid", "conversation", "html"})
-            self.assertEqual(step["conversation"], CONVERSATION)
-            # Unregistered tool -> default badge, no detail
-            self.assertIn("⚡", step["html"])
-            self.assertIn("search_web", step["html"])
+            # The facts of the call and nothing drawn: a page makes the row.
+            self.assertEqual(
+                told(user_id),
+                [
+                    (
+                        TOOL_CALL_STARTED,
+                        {
+                            "uuid": "call_1",
+                            "conversation": CONVERSATION,
+                            "tool": "search_web",
+                            "arguments": make_tool_call().args_as_json_str(),
+                        },
+                    )
+                ],
+            )
         # Nothing changed in the database: the streams wake clean.
         publish.assert_called_once_with(STREAM, [1, 2], dirty=False)
 
@@ -139,81 +143,6 @@ class NotifyToolStepTests(StepTestCase):
 
         ((_type, step),) = told(1)
         self.assertEqual(step["conversation"], str(conversation))
-
-    def test_uses_registry_badge_and_detail(self):
-        badge = {
-            "icon": "🔍",
-            "label": "Web Search",
-            "running_label": "Searching the web",
-        }
-        with (
-            patch(
-                "workspace.ai.tool_registry.tool_registry.get_badge",
-                return_value=badge,
-            ),
-            patch(
-                "workspace.ai.tool_registry.tool_registry.get_detail",
-                return_value="meteo paris",
-            ),
-        ):
-            self._started([1])
-        html = self._html()
-        self.assertIn("🔍", html)
-        self.assertIn("Web Search", html)
-        self.assertIn("meteo paris", html)
-
-    def test_step_carries_both_tenses(self):
-        # The step is pushed before the tool runs, so the row must read
-        # "Looking up profile"; the completion that follows carries no HTML,
-        # so the same row has to be able to read "Looked up profile" without
-        # being re-rendered. Which one shows is CSS, so both labels ship.
-        self._started([1], make_tool_call(name="get_current_user_info", arguments="{}"))
-
-        html = self._html()
-        self.assertRegex(
-            html,
-            r'class="ai-step-label-running shrink-0"\s*>\s*Looking up profile',
-        )
-        self.assertRegex(
-            html, r'class="ai-step-label-done shrink-0"\s*>\s*Looked up profile'
-        )
-
-    def test_detail_is_escaped(self):
-        # The step HTML is injected client-side via x-html and the detail
-        # comes from LLM-generated tool arguments: markup must not survive.
-        with patch(
-            "workspace.ai.tool_registry.tool_registry.get_detail",
-            return_value='<script>alert("x")</script>',
-        ):
-            self._started([1])
-        html = self._html()
-        self.assertNotIn("<script>", html)
-        self.assertIn("&lt;script&gt;", html)
-
-    def test_detail_is_truncated(self):
-        with patch(
-            "workspace.ai.tool_registry.tool_registry.get_detail",
-            return_value="x" * 500,
-        ):
-            self._started([1])
-        html = self._html()
-        self.assertIn("x" * stream_steps.MAX_DETAIL_LEN, html)
-        self.assertNotIn("x" * (stream_steps.MAX_DETAIL_LEN + 1), html)
-
-    def test_invalid_arguments_json_falls_back_to_the_raw_string(self):
-        self._started([1], make_tool_call(arguments="not json{"))
-        html = self._html()
-        self.assertIn("search_web", html)
-        self.assertIn("not json{", html)
-
-    def test_row_is_expandable_on_its_arguments_and_has_no_result(self):
-        self._started([1], make_tool_call(arguments='{"query": "meteo paris"}'))
-        html = self._html()
-        self.assertIn("<details", html)
-        self.assertIn("query", html)
-        self.assertIn("meteo paris", html)
-        # The step is pushed before the tool runs, so there is no result block.
-        self.assertNotIn("<pre", html)
 
     def test_step_names_the_call_it_announces(self):
         # The row it opens is ended by call id, not by position: a round's
@@ -237,15 +166,17 @@ class NotifyToolStepTests(StepTestCase):
         ):
             self._started([1])
 
-    def test_never_raises_on_a_row_that_cannot_be_rendered(self):
+    def test_never_raises_on_a_call_that_cannot_be_read(self):
+        unreadable = make_tool_call()
         with (
-            patch(
-                "workspace.ai.tool_registry.tool_registry.get_badge",
-                side_effect=RuntimeError("registry broken"),
+            patch.object(
+                type(unreadable),
+                "args_as_json_str",
+                side_effect=RuntimeError("arguments broken"),
             ),
             self.assertLogs("workspace.ai.services.stream_steps", level="ERROR"),
         ):
-            self._started([1])
+            self._started([1], unreadable)
 
         self.assertEqual(told(1), [])
 
@@ -256,7 +187,7 @@ class NotifyToolStepDoneTests(StepTestCase):
             self._done([1, 2])
 
         for user_id in (1, 2):
-            # The row is already on screen with both tenses in it, so ending
+            # The row is already on screen, so ending
             # it names it - there is nothing to render again.
             self.assertEqual(
                 told(user_id),
@@ -362,11 +293,16 @@ class StreamTestCase(TestCase):
             input_data={"conversation_id": str(conversation.pk)},
         )
 
-    def _step(self, conversation, html="<b>Web Search</b>", call_id="c1"):
+    def _step(self, conversation, tool="search_web", call_id="c1"):
         with self.captureOnCommitCallbacks(execute=True):
             emit(
                 ToolCallStarted,
-                {"uuid": call_id, "conversation": str(conversation), "html": html},
+                {
+                    "uuid": call_id,
+                    "conversation": str(conversation),
+                    "tool": tool,
+                    "arguments": "",
+                },
                 to=self.user,
             )
 
@@ -515,7 +451,7 @@ class AIStreamSSEProviderTests(StreamTestCase):
             [event_type for event_type, _data in events],
             [GENERATION_STARTED, TOOL_CALL_STARTED],
         )
-        self.assertEqual(events[1][1]["html"], "<b>Web Search</b>")
+        self.assertEqual(events[1][1]["tool"], "search_web")
         # The stream stands at the end of the log: the step shown again is no
         # place to resume from, and the first look does not send it twice.
         self.assertEqual(
@@ -529,7 +465,7 @@ class AIStreamSSEProviderTests(StreamTestCase):
         running = self._conversation()
         done = self._conversation()
         self._start_generation(running)
-        self._step(done.pk, html="<b>stale</b>")
+        self._step(done.pk, tool="stale")
 
         _stream, events = open_stream(self.user)
 
@@ -544,28 +480,26 @@ class AIStreamSSEProviderTests(StreamTestCase):
             seconds=stream_steps.STEP_REPLAY_SECONDS + 1
         )
         with patch("workspace.core.events.timezone.now", return_value=long_ago):
-            self._step(conversation.pk, html="<b>old</b>", call_id="c0")
-        self._step(conversation.pk, html="<b>recent</b>", call_id="c1")
+            self._step(conversation.pk, tool="old", call_id="c0")
+        self._step(conversation.pk, tool="recent", call_id="c1")
 
         _stream, events = open_stream(self.user)
 
-        self.assertEqual(
-            [data.get("html") for _type, data in events], [None, "<b>recent</b>"]
-        )
+        self.assertEqual([data.get("tool") for _type, data in events], [None, "recent"])
 
     def test_a_resumed_connection_is_handed_only_the_steps_it_missed(self):
         """It says where it stood: what came before is already on its page."""
         conversation = self._conversation()
         self._start_generation(conversation)
-        self._step(conversation.pk, html="<b>seen</b>", call_id="c0")
+        self._step(conversation.pk, tool="seen", call_id="c0")
         seen_at = OpenStream(self.user, STREAM).cursor
-        self._step(conversation.pk, html="<b>missed</b>", call_id="c1")
+        self._step(conversation.pk, tool="missed", call_id="c1")
 
         stream, events = open_stream(self.user, cursor=seen_at)
 
         self.assertEqual(
-            [(event_type, data.get("html")) for event_type, data in events],
-            [(GENERATION_STARTED, None), (TOOL_CALL_STARTED, "<b>missed</b>")],
+            [(event_type, data.get("tool")) for event_type, data in events],
+            [(GENERATION_STARTED, None), (TOOL_CALL_STARTED, "missed")],
         )
         # The start is the stream's own and names where the page stood, the
         # step its own place in the log.
@@ -595,23 +529,23 @@ class AIStreamSSEProviderTests(StreamTestCase):
         """
         tab_a, _opening = open_stream(self.user)
         tab_b, _opening = open_stream(self.user)
-        self._step(CONVERSATION, html="<b>1</b>")
+        self._step(CONVERSATION, tool="1")
 
         events_a = tab_a.wake(dirty=False)
         events_b = tab_b.wake(dirty=False)
 
-        self.assertEqual([data["html"] for _type, data in events_a], ["<b>1</b>"])
-        self.assertEqual([data["html"] for _type, data in events_b], ["<b>1</b>"])
+        self.assertEqual([data["tool"] for _type, data in events_a], ["1"])
+        self.assertEqual([data["tool"] for _type, data in events_b], ["1"])
 
     def test_a_step_goes_out_with_the_place_to_resume_from(self):
         stream, _opening = open_stream(self.user)
-        self._step(CONVERSATION, html="<span>Web Search</span>")
+        self._step(CONVERSATION, tool="search_web")
 
         events = stream.wake(dirty=False)
 
         self.assertEqual(
-            [(event_type, data["html"]) for event_type, data in events],
-            [(TOOL_CALL_STARTED, "<span>Web Search</span>")],
+            [(event_type, data["tool"]) for event_type, data in events],
+            [(TOOL_CALL_STARTED, "search_web")],
         )
         ((_slug, _event, position),) = stream.sent
         self.assertEqual(position, stream.cursor)
@@ -619,7 +553,7 @@ class AIStreamSSEProviderTests(StreamTestCase):
         self.assertEqual(stream.tick(), [])
 
     def test_steps_queued_before_the_connection_are_not_replayed(self):
-        self._step(CONVERSATION, html="old")
+        self._step(CONVERSATION, tool="old")
 
         stream, events = open_stream(self.user)
 

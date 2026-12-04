@@ -1,0 +1,182 @@
+/**
+ * <chat-tool-call> - one tool a bot ran, or is running: a summary line (icon,
+ * label, the argument that tells which call this was) that opens on the
+ * arguments and the result.
+ *
+ * One implementation for both rendering paths. The timeline of a finished
+ * reply writes the element from Django (_tool_call_row.html); the steps of a
+ * reply under way bind it from the events (conversation_pane.html), which
+ * name a call by its tool and its arguments alone:
+ *
+ *   <chat-tool-call icon="🌤" label="Checked the weather" detail-key="location"
+ *     arguments='{"location": "Lyon"}' result="12 °C"></chat-tool-call>
+ *
+ * Attributes:
+ *   - icon           the tool's emoji.
+ *   - label          past tense, for a call that is over.
+ *   - running-label  present participle, shown while `running` is set.
+ *   - detail-key     the argument shown beside the label.
+ *   - arguments      what the model called the tool with, as it wrote it:
+ *                    the JSON text of an object, shown as it stands when it
+ *                    is not one.
+ *   - result         what the tool answered; nothing while it runs.
+ *   - running        boolean attribute - the call is still in flight.
+ *   - error          boolean attribute - the call failed.
+ *
+ * Every attribute may change after the element is in the page: Alpine binds
+ * them once the node is inserted, and `running` goes when the call ends. The
+ * row is redrawn in place, so one the reader opened stays open.
+ */
+
+// What a page shows of a call it is only told the tool and the arguments of:
+// the tool's badge, from the catalogue the page embeds
+// (#chat-tool-badges-data), in the shape the element takes.
+window.chatToolCall = (function chatToolCallHelpers() {
+  const UNKNOWN_ICON = '⚡';
+  let badges = null;
+
+  function catalogue() {
+    if (badges) return badges;
+    badges = {};
+    try {
+      const embedded = document.getElementById('chat-tool-badges-data');
+      if (embedded) badges = JSON.parse(embedded.textContent) || {};
+    } catch (e) {
+      // Calls then show under the name of their tool.
+    }
+    return badges;
+  }
+
+  // A tool the catalogue does not know (registered since the page loaded)
+  // shows under its own name.
+  function attributesFor(tool, argumentsText) {
+    const badge = catalogue()[tool] || {};
+    return {
+      icon: badge.icon || UNKNOWN_ICON,
+      label: badge.label || tool,
+      runningLabel: badge.running_label || badge.label || tool,
+      detailKey: badge.detail_key || '',
+      arguments: argumentsText || '',
+    };
+  }
+
+  // The arguments as an object, null when the text is not the JSON of one.
+  function parseArguments(text) {
+    if (!text) return {};
+    try {
+      const parsed = JSON.parse(text);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function asText(value) {
+    return typeof value === 'string' ? value : JSON.stringify(value);
+  }
+
+  // The one argument that tells a reader which call this was. A list is
+  // read out: the line is short, and its repr would fill it with brackets.
+  function detailOf(parsed, key) {
+    if (!parsed || !key || parsed[key] == null) return '';
+    const value = parsed[key];
+    return Array.isArray(value) ? value.map(String).join(', ') : String(value);
+  }
+
+  return { attributesFor, parseArguments, asText, detailOf };
+})();
+
+(function defineChatToolCall() {
+  if (typeof HTMLElement === 'undefined' || typeof customElements === 'undefined') return;
+
+  const OBSERVED = ['icon', 'label', 'running-label', 'detail-key', 'arguments', 'result', 'running', 'error'];
+  const { parseArguments, asText, detailOf } = window.chatToolCall;
+
+  function make(tag, className, text) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text != null) el.textContent = text;
+    return el;
+  }
+
+  class ChatToolCall extends HTMLElement {
+    static get observedAttributes() {
+      return OBSERVED;
+    }
+
+    connectedCallback() {
+      // Built once: a re-insertion (reparenting, an alpine-ajax move) keeps
+      // the tree, and with it a row the reader opened.
+      if (!this._parts) this._build();
+      this._draw();
+    }
+
+    attributeChangedCallback() {
+      if (this._parts) this._draw();
+    }
+
+    _build() {
+      this.classList.add('block', 'min-w-0');
+      const summary = make(
+        'summary',
+        'flex items-center gap-1 cursor-pointer list-none select-none min-w-0 hover:text-base-content/60 transition-colors',
+      );
+      const icon = make('span', 'shrink-0');
+      const label = make('span', 'shrink-0');
+      const detail = make('span', 'truncate min-w-0 opacity-80');
+      const chevron = make('i', 'w-3 h-3 shrink-0 transition-transform group-open/call:rotate-180');
+      chevron.setAttribute('data-lucide', 'chevron-down');
+      summary.append(icon, label, detail, chevron);
+
+      const body = make('div', 'mt-1 mb-1.5 ml-5 flex flex-col gap-1 min-w-0');
+      const details = make('details', 'group/call min-w-0');
+      details.append(summary, body);
+      this._parts = { summary, icon, label, detail, body };
+      this.replaceChildren(details);
+
+      // Belt and braces with the page's icon observer: a row inside an
+      // Alpine x-for clone must not depend on the observer having seen it.
+      if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons({ root: this });
+    }
+
+    _draw() {
+      const { summary, icon, label, detail, body } = this._parts;
+      const text = (name) => this.getAttribute(name) || '';
+      const failed = this.hasAttribute('error');
+      const parsed = parseArguments(text('arguments'));
+
+      summary.classList.toggle('text-error/70', failed);
+      icon.textContent = text('icon');
+      label.textContent = (this.hasAttribute('running') && text('running-label')) || text('label');
+      detail.textContent = detailOf(parsed, text('detail-key'));
+      detail.hidden = !detail.textContent;
+
+      const blocks = [];
+      if (parsed === null) {
+        blocks.push(make('pre', 'whitespace-pre-wrap wrap-break-word font-mono text-[0.7rem]', text('arguments')));
+      } else if (Object.keys(parsed).length) {
+        const list = make('div', 'flex flex-col gap-0.5');
+        for (const [key, value] of Object.entries(parsed)) {
+          const row = make('div', 'wrap-break-word');
+          row.append(make('span', 'font-medium', key), `: ${asText(value)}`);
+          list.append(row);
+        }
+        blocks.push(list);
+      }
+      if (text('result')) {
+        const result = make(
+          'pre',
+          'max-h-60 overflow-y-auto whitespace-pre-wrap wrap-break-word rounded-lg bg-base-300/40 p-2 font-mono text-[0.7rem]',
+          text('result'),
+        );
+        result.classList.toggle('text-error', failed);
+        blocks.push(result);
+      }
+      body.replaceChildren(...blocks);
+    }
+  }
+
+  if (!customElements.get('chat-tool-call')) {
+    customElements.define('chat-tool-call', ChatToolCall);
+  }
+})();

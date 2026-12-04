@@ -244,20 +244,35 @@ class ToolRegistry:
     # -- display ------------------------------------------------------------
 
     def get_badge(self, name: str) -> dict:
-        """Return ``{'icon', 'label', 'running_label'}`` for a tool name.
+        """How a call of tool *name* is shown: ``{'icon', 'label',
+        'running_label', 'detail_key'}``.
 
         ``label`` is past tense (the call is over), ``running_label`` the
-        present participle shown while it is still in flight.
+        present participle shown while it is still in flight, ``detail_key``
+        the argument shown beside them (None for none).
         """
         registered = self._tools.get(name)
         if not registered:
-            return {"icon": "⚡", "label": name, "running_label": name}
+            return {
+                "icon": "⚡",
+                "label": name,
+                "running_label": name,
+                "detail_key": None,
+            }
         meta = registered.metadata
         return {
             "icon": meta["badge_icon"],
             "label": meta["badge_label"],
             "running_label": meta["badge_running_label"],
+            "detail_key": meta["detail_key"],
         }
+
+    def badges(self) -> dict:
+        """The badge of every registered tool, by name: what a page needs to
+        show a call it is only told the tool of."""
+        with self._lock:
+            names = list(self._tools)
+        return {name: self.get_badge(name) for name in names}
 
     def get_detail(self, name: str, args: dict) -> str:
         """Extract the detail string shown next to the badge label.

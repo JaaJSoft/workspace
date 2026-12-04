@@ -1,0 +1,96 @@
+'use strict';
+
+// What <chat-tool-call> reads of a call before it draws it. The drawing
+// itself needs a real DOM: chat/tests/e2e/test_bot_steps.py.
+
+const test = require('node:test');
+const assert = require('node:assert');
+const { loadScript } = require('../../../common/tests/js/loader');
+
+const BADGES = {
+  get_weather: {
+    icon: '🌤️', label: 'Checked the weather', running_label: 'Checking the weather', detail_key: 'location',
+  },
+  list_files: { icon: '📁', label: 'Listed files', running_label: 'Listing files', detail_key: null },
+};
+
+function load(embedded = JSON.stringify(BADGES)) {
+  const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/tool_call.js', {
+    document: {
+      getElementById: (id) => (id === 'chat-tool-badges-data' && embedded !== null ? { textContent: embedded } : null),
+    },
+  });
+  return ctx.chatToolCall;
+}
+
+test('a call is shown from the badge of its tool', () => {
+  const shown = load().attributesFor('get_weather', '{"location":"Lyon"}');
+
+  assert.deepStrictEqual({ ...shown }, {
+    icon: '🌤️',
+    label: 'Checked the weather',
+    runningLabel: 'Checking the weather',
+    detailKey: 'location',
+    arguments: '{"location":"Lyon"}',
+  });
+});
+
+test('a tool with no argument to show has no detail key', () => {
+  assert.equal(load().attributesFor('list_files', '{}').detailKey, '');
+});
+
+test('a tool the page does not know shows under its own name', () => {
+  const shown = load().attributesFor('brand_new_tool', '');
+
+  assert.equal(shown.label, 'brand_new_tool');
+  assert.equal(shown.runningLabel, 'brand_new_tool');
+  assert.equal(shown.icon, '⚡');
+  assert.equal(shown.arguments, '');
+});
+
+test('a page that embeds no badge, or a broken one, still shows calls', () => {
+  for (const embedded of [null, 'not json', 'null']) {
+    assert.equal(load(embedded).attributesFor('get_weather', '').label, 'get_weather');
+  }
+});
+
+test('arguments are read as the object they are the JSON of', () => {
+  const { parseArguments } = load();
+
+  assert.deepStrictEqual({ ...parseArguments('{"location":"Lyon","days":2}') }, { location: 'Lyon', days: 2 });
+  assert.deepStrictEqual({ ...parseArguments('') }, {}, 'a call without arguments');
+});
+
+test('arguments that are not the JSON of an object are told apart', () => {
+  const { parseArguments } = load();
+
+  for (const text of ['{not json', '[1, 2]', '"text"', '3', 'null']) {
+    assert.equal(parseArguments(text), null, text);
+  }
+});
+
+test('the detail of a row is the one argument its tool names', () => {
+  const { detailOf } = load();
+
+  assert.equal(detailOf({ location: 'Lyon', days: 2 }, 'location'), 'Lyon');
+  assert.equal(detailOf({ days: 2 }, 'days'), '2');
+  assert.equal(detailOf({ paths: ['a.txt', 'b.txt'] }, 'paths'), 'a.txt, b.txt', 'a list is read out');
+});
+
+test('a row has no detail when there is nothing to show', () => {
+  const { detailOf } = load();
+
+  assert.equal(detailOf({ location: 'Lyon' }, ''), '', 'the tool names no argument');
+  assert.equal(detailOf({ days: 2 }, 'location'), '', 'the call did not pass it');
+  assert.equal(detailOf({ location: null }, 'location'), '');
+  assert.equal(detailOf(null, 'location'), '', 'the arguments could not be read');
+});
+
+test('an argument that is not text shows as the JSON it was written in', () => {
+  const { asText } = load();
+
+  assert.equal(asText('Lyon'), 'Lyon');
+  assert.equal(asText(2), '2');
+  assert.equal(asText(['a', 'b']), '["a","b"]');
+  assert.equal(asText({ deep: true }), '{"deep":true}');
+});

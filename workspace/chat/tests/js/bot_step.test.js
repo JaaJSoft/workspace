@@ -6,15 +6,25 @@ const { loadScript, loadScripts } = require('../../../common/tests/js/loader');
 
 // Composes the sse + bot mixins the way chatApp() does, with controllable
 // timers so the failsafe hide can be triggered synchronously.
+// What the page embeds of the tools a bot can run. A call is told by the
+// name of its tool, and shown from here.
+const BADGES = {
+  web_search: { icon: '🔍', label: 'Searched the web', running_label: 'Searching the web', detail_key: 'query' },
+};
+
 function buildApp() {
   const timers = { fns: [], cleared: 0 };
   const stubs = {
     setTimeout: (fn) => { timers.fns.push(fn); return timers.fns.length; },
     clearTimeout: (id) => { if (id) timers.cleared++; },
+    document: {
+      getElementById: (id) => (id === 'chat-tool-badges-data' ? { textContent: JSON.stringify(BADGES) } : null),
+    },
   };
   const sseCtx = loadScripts(
     [
       'workspace/chat/ui/static/chat/ui/js/threads.js',
+      'workspace/chat/ui/static/chat/ui/js/tool_call.js',
       'workspace/chat/ui/static/chat/ui/js/sse.js',
     ],
     stubs,
@@ -31,12 +41,23 @@ function buildApp() {
 test('a tool call that starts raises the typing indicator and is stored as running', () => {
   const { app } = buildApp();
 
-  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Web Search</span>' });
+  app.handleSSEToolCallStarted({
+    uuid: 'c1', conversation: 'conv-1', tool: 'web_search', arguments: '{"query":"paris"}',
+  });
 
   assert.equal(app.botTyping, true);
+  // The event names the tool; how it shows comes from what the page embeds.
   assert.deepStrictEqual(
     Array.from(app.botSteps, s => ({ ...s })),
-    [{ id: 'c1', html: '<span>Web Search</span>', running: true }],
+    [{
+      id: 'c1',
+      running: true,
+      icon: '🔍',
+      label: 'Searched the web',
+      runningLabel: 'Searching the web',
+      detailKey: 'query',
+      arguments: '{"query":"paris"}',
+    }],
   );
   assert.equal(app.botStepsRunning(), true);
 });
@@ -45,8 +66,8 @@ test('a completion ends its own row, not the last one', () => {
   // A round dispatches independent tools together: the call that ends
   // first is rarely the one shown last.
   const { app } = buildApp();
-  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Read A</span>' });
-  app.handleSSEToolCallStarted({ uuid: 'c2', conversation: 'conv-1', html: '<span>Read B</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'read_a', arguments: '{}' });
+  app.handleSSEToolCallStarted({ uuid: 'c2', conversation: 'conv-1', tool: 'read_b', arguments: '{}' });
 
   app.handleSSEToolCallFinished({ uuid: 'c1', conversation: 'conv-1' });
 
@@ -60,7 +81,7 @@ test('a completion ends its own row, not the last one', () => {
 test('the rows stay in call order whatever order the calls end in', () => {
   const { app } = buildApp();
   ['c1', 'c2', 'c3'].forEach(id =>
-    app.handleSSEToolCallStarted({ uuid: id, conversation: 'conv-1', html: `<span>${id}</span>` }),
+    app.handleSSEToolCallStarted({ uuid: id, conversation: 'conv-1', tool: id, arguments: '{}' }),
   );
 
   ['c3', 'c1', 'c2'].forEach(id =>
@@ -75,7 +96,7 @@ test('a completion whose opening step is unknown is ignored', () => {
   // Its step can have fallen out of the capped mailbox, or been queued
   // before this connection opened.
   const { app } = buildApp();
-  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Read A</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'read_a', arguments: '{}' });
 
   app.handleSSEToolCallFinished({ uuid: 'gone', conversation: 'conv-1' });
 
@@ -90,7 +111,7 @@ test('a tool that returns after its reply was cancelled raises nothing', () => {
   // comes after, and nothing would lower the indicator a second time.
   const { app } = buildApp();
   app.handleSSEGenerationStarted({ conversation: 'conv-1' });
-  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Read A</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'read_a', arguments: '{}' });
   app.handleSSEGenerationFinished({ conversation: 'conv-1' });
   assert.equal(app.botTyping, false);
 
@@ -104,20 +125,20 @@ test('a step delivered twice is shown once', () => {
   // server, and a step queued at that very moment reaches it through the
   // stream as well.
   const { app } = buildApp();
-  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Read A</span>' });
-  app.handleSSEToolCallStarted({ uuid: 'c2', conversation: 'conv-1', html: '<span>Read B</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'read_a', arguments: '{}' });
+  app.handleSSEToolCallStarted({ uuid: 'c2', conversation: 'conv-1', tool: 'read_b', arguments: '{}' });
 
-  app.handleSSEToolCallStarted({ uuid: 'c2', conversation: 'conv-1', html: '<span>Read B</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c2', conversation: 'conv-1', tool: 'read_b', arguments: '{}' });
 
   assert.deepStrictEqual(Array.from(app.botSteps, s => s.id), ['c1', 'c2']);
 });
 
 test('a step delivered again after it ended stays ended', () => {
   const { app } = buildApp();
-  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Read A</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'read_a', arguments: '{}' });
   app.handleSSEToolCallFinished({ uuid: 'c1', conversation: 'conv-1' });
 
-  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Read A</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'read_a', arguments: '{}' });
 
   assert.deepStrictEqual(Array.from(app.botSteps, s => [s.id, s.running]), [['c1', false]]);
 });
@@ -131,7 +152,7 @@ test('no step at all counts as nothing running', () => {
 test('a tool call of another conversation is ignored', () => {
   const { app } = buildApp();
 
-  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-2', html: '<span>Web Search</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-2', tool: 'web_search', arguments: '{}' });
 
   assert.equal(app.botTyping, false);
   assert.equal(app.botSteps.length, 0);
@@ -141,7 +162,7 @@ test('a tool call with no active conversation is ignored', () => {
   const { app } = buildApp();
   app.activeConversation = null;
 
-  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Web Search</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'web_search', arguments: '{}' });
 
   assert.equal(app.botTyping, false);
   assert.equal(app.botSteps.length, 0);
@@ -150,12 +171,12 @@ test('a tool call with no active conversation is ignored', () => {
 test('later steps accumulate in order and re-arm the failsafe', () => {
   const { app, timers } = buildApp();
 
-  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Web Search</span>' });
-  app.handleSSEToolCallStarted({ uuid: 'c2', conversation: 'conv-1', html: '<span>Calendar</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'web_search', arguments: '{}' });
+  app.handleSSEToolCallStarted({ uuid: 'c2', conversation: 'conv-1', tool: 'calendar', arguments: '{}' });
 
   assert.deepStrictEqual(
-    Array.from(app.botSteps, s => s.html),
-    ['<span>Web Search</span>', '<span>Calendar</span>'],
+    Array.from(app.botSteps, s => s.label),
+    ['Searched the web', 'calendar'],
   );
   assert.equal(timers.fns.length, 2, 'each step arms a fresh failsafe timer');
   assert.equal(timers.cleared, 1, 'the previous timer is cancelled');
@@ -165,17 +186,17 @@ test('the step list is capped', () => {
   const { app } = buildApp();
 
   for (let i = 0; i < 40; i++) {
-    app.handleSSEToolCallStarted({ uuid: `c${i}`, conversation: 'conv-1', html: `<span>${i}</span>` });
+    app.handleSSEToolCallStarted({ uuid: `c${i}`, conversation: 'conv-1', tool: `tool_${i}`, arguments: '{}' });
   }
 
   assert.equal(app.botSteps.length, 30);
-  assert.equal(app.botSteps[app.botSteps.length - 1].html, '<span>39</span>');
+  assert.equal(app.botSteps[app.botSteps.length - 1].label, 'tool_39');
 });
 
 test('the failsafe timer hides both the steps and the typing indicator', () => {
   const { app, timers } = buildApp();
 
-  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Web Search</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'web_search', arguments: '{}' });
   timers.fns[timers.fns.length - 1]();
 
   assert.equal(app.botTyping, false);
@@ -185,7 +206,7 @@ test('the failsafe timer hides both the steps and the typing indicator', () => {
 test('clearBotStep cancels the timer and drops the steps', () => {
   const { app, timers } = buildApp();
 
-  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Web Search</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'web_search', arguments: '{}' });
   app.clearBotStep();
 
   assert.equal(app.botSteps.length, 0);
@@ -214,7 +235,7 @@ test('a reply that finishes lowers the indicator and drops its steps', () => {
   // A cancelled reply ends without a message to lower the bubble.
   const { app, timers } = buildApp();
   app.handleSSEGenerationStarted({ conversation: 'conv-1' });
-  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Web Search</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'web_search', arguments: '{}' });
 
   app.handleSSEGenerationFinished({ conversation: 'conv-1' });
 
@@ -253,7 +274,7 @@ test('a reopened stream lowers the indicator of a reply not heard of for long', 
   // away, past what the server keeps to replay.
   const { app } = buildApp();
   app.handleSSEGenerationStarted({ conversation: 'conv-1' });
-  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Web Search</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'web_search', arguments: '{}' });
   app._generationHeardAt['conv-1'] = Date.now() - 10 * 60 * 1000;
 
   app.dropSilentGenerations();
@@ -268,7 +289,7 @@ test('a reopened stream keeps the indicator of a reply heard of a moment ago', (
   // page too.
   const { app } = buildApp();
   app.handleSSEGenerationStarted({ conversation: 'conv-1' });
-  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', html: '<span>Web Search</span>' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'web_search', arguments: '{}' });
 
   app.dropSilentGenerations();
 

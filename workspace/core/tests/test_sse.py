@@ -283,6 +283,11 @@ class IncomingCursorTests(TestCase):
         )
         self.assertEqual(sse._incoming_cursor(request), "12-3")
 
+    def test_the_cursor_is_rebuilt_from_the_position_it_names(self):
+        """The stream writes it back in its ``id:`` lines, never the raw text."""
+        request = RequestFactory().get("/api/v1/stream", HTTP_LAST_EVENT_ID="0012-03")
+        self.assertEqual(sse._incoming_cursor(request), "12-3")
+
     def test_an_unusable_cursor_starts_the_stream_afresh(self):
         """A truncated header, an id minted before the log, a made-up value."""
         for raw in ["", "12", "not-a-position", "eyJjaGF0IjoiMTIifQ", "*" * 600]:

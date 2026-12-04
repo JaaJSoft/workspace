@@ -89,10 +89,19 @@ window.chatToolCall = (function chatToolCallHelpers() {
   // matched whole, so that digits inside one are not taken for a number.
   const JSON_SCALARS = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
 
-  function roundsAnInteger(text) {
-    return (text.match(JSON_SCALARS) || []).some(
-      (token) => /^-?\d+$/.test(token) && !Number.isSafeInteger(Number(token)),
-    );
+  // The most digits a double is sure to hold, whatever the number.
+  const SURE_DIGITS = 15;
+
+  // Whether the text holds a number a double may not hold as written. An
+  // integer is judged exactly. Any other form (a fraction, an exponent) by
+  // its digits: a number called lossy by excess only shows as it was written.
+  function roundsANumber(text) {
+    return (text.match(JSON_SCALARS) || []).some((token) => {
+      if (token[0] === '"') return false;
+      if (/^-?\d+$/.test(token)) return !Number.isSafeInteger(Number(token));
+      const digits = token.replace(/[eE].*$/, '').replace(/[-.]/g, '').replace(/^0+/, '');
+      return digits.length > SURE_DIGITS;
+    });
   }
 
   // The arguments as an object, null when the text is not the JSON of one.
@@ -100,7 +109,7 @@ window.chatToolCall = (function chatToolCallHelpers() {
   // arguments are null too: the row then shows them as they stand.
   function parseArguments(text) {
     if (!text) return {};
-    if (!exact && roundsAnInteger(text)) return null;
+    if (!exact && roundsANumber(text)) return null;
     try {
       const parsed = exact ? JSON.parse(text, keepDigits) : JSON.parse(text);
       return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;

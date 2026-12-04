@@ -536,8 +536,8 @@ class GroupFileEventTests(TestCase):
         The read is non-destructive, so asserting on one user's mailbox leaves
         the others intact and the order of the assertions carries no meaning.
         """
-        entries, _cursor = read_user_events(SLUG, user.pk, 0)
-        return [event["type"] for _seq, event in entries]
+        entries, _position = read_user_events(SLUG, user.pk)
+        return [event["type"] for _position, event in entries]
 
     def test_group_members_receive_the_event(self):
         with self.captureOnCommitCallbacks(execute=True):

@@ -1,4 +1,3 @@
-import base64
 import logging
 import time
 
@@ -11,9 +10,10 @@ from django.views.decorators.http import require_GET
 
 from workspace.common.metrics import safe_counter, safe_gauge, safe_histogram
 
+from ..event_log import parse_position
 from ..module_guard import is_hidden_from
 from ..sse_hub import get_hub
-from ..sse_registry import sse_registry
+from ..sse_registry import log_head, read_events, sse_registry
 
 logger = logging.getLogger(__name__)
 
@@ -46,8 +46,8 @@ SSE_FORCED_RECONNECTS = safe_counter(
 
 SSE_PUBSUB_MESSAGES = safe_counter(
     f"{_P}_pubsub_messages_total",
-    "Provider notifications from Redis Pub/Sub acted on by a stream, "
-    "several for one provider counting once",
+    "Provider notifications acted on by a stream, several for one provider "
+    "counting once",
 )
 
 # Ends a stream on purpose: the next request is authenticated again, its
@@ -55,8 +55,13 @@ SSE_PUBSUB_MESSAGES = safe_counter(
 # No proxy read timeout bounds it: a keepalive is written every 15 seconds.
 _MAX_CONNECTION_SECONDS = 1800
 
-# Upper bound on an incoming Last-Event-Id before it is ignored outright.
-_MAX_CURSOR_CHARS = 512
+# Seconds a stream waits for a notification before it looks by itself: what
+# the timers of its providers are checked on, and the most a notification that
+# got lost delays an event.
+_TICK_SECONDS = 5
+
+# What a failed read of the log is named in ``UserStream.failed``.
+_LOG = "log"
 
 
 def _format_sse(event, event_id=None):
@@ -106,124 +111,172 @@ def global_stream(request):
     return response
 
 
-def encode_stream_cursor(cursors):
-    """Pack the per-provider resume points into one opaque SSE event id.
-
-    The stream multiplexes every provider onto a single ``id:`` field, but the
-    browser only ever replays the last one it saw - so an id naming a single
-    provider's position would lose every other provider's. The id carries the
-    whole map instead, and each provider is handed its own entry back.
-    """
-    packed = base64.urlsafe_b64encode(orjson.dumps(cursors)).decode()
-    return packed.rstrip("=")
-
-
-def decode_stream_cursor(raw):
-    """Unpack a cursor produced by :func:`encode_stream_cursor`.
-
-    Anything else - a truncated header, an id minted before this encoding, a
-    hand-crafted query parameter - yields an empty map, which starts every
-    provider from scratch rather than failing the connection.
-    """
-    if not raw or len(raw) > _MAX_CURSOR_CHARS:
-        return {}
-    try:
-        padded = raw + "=" * (-len(raw) % 4)
-        cursors = orjson.loads(base64.urlsafe_b64decode(padded))
-    except Exception:
-        return {}
-    if not isinstance(cursors, dict):
-        return {}
-    return {
-        str(slug): str(value)
-        for slug, value in cursors.items()
-        if isinstance(value, str | int)
-    }
-
-
-def _incoming_cursors(request):
-    """Resume points the client sent, by provider slug.
+def _incoming_cursor(request):
+    """The position in the user's log the client says it stood at, or None.
 
     ``EventSource`` replays the last id in a header on its own reconnects, but
     a stream the page reopens itself (visibility change, bfcache restore)
     starts a brand new ``EventSource`` with no header at all - so sse.js passes
     the same value as a query parameter. The header wins when both are there.
+
+    Anything that is not a position - a truncated header, an id minted before
+    the log, a hand-crafted query parameter - starts the stream afresh rather
+    than failing the connection.
     """
     raw = request.META.get("HTTP_LAST_EVENT_ID") or request.GET.get("last_event_id")
-    return decode_stream_cursor(raw)
+    position = parse_position(raw)
+    if position is None:
+        return None
+    # Rebuilt from the numbers: the stream writes it back in its ``id:``
+    # lines, which never echo the request's own text.
+    milliseconds, sequence = position
+    return f"{milliseconds}-{sequence}"
 
 
-def _init_providers(user, cursors, failed=None):
+def _init_providers(user, resumed, failed=None):
     """Instantiate one provider per registered app the user may see.
 
     The stream is served here, in core, so the preview-module guard never
-    judges it: a provider whose module is hidden from the user is skipped.
-    ``failed`` collects the slugs of the providers that could not start.
-
-    ``cursors`` hands each provider its resume point and is given back where
-    each one starts, so that every id the stream sends names them all.
+    judges it: a provider whose module is hidden from the user is skipped, and
+    with it the events queued under its slug. ``failed`` collects the slugs
+    of the providers that could not start.
     """
-    providers_info = sse_registry.get_all()
     providers = {}
-    for slug, info in providers_info.items():
+    for slug, info in sse_registry.get_all().items():
         if is_hidden_from(user, info.provider_cls.__module__):
             continue
         try:
-            provider = info.provider_cls(user, cursors.get(slug))
-            resume_point = provider.resume_point()
+            providers[slug] = info.provider_cls(user, resumed)
         except Exception:
             logger.exception("Failed to instantiate SSE provider '%s'", slug)
             if failed is not None:
                 failed.append(slug)
-            continue
-        providers[slug] = provider
-        if resume_point is not None:
-            cursors[slug] = resume_point
     return providers
 
 
-def _emit(slug, event, event_id, cursors):
-    """Format one provider event, advancing the stream cursor it resumes from."""
-    SSE_EVENTS_EMITTED.labels(provider=slug, event=event["type"]).inc()
-    stream_id = None
-    if event_id:
-        cursors[slug] = str(event_id)
-        stream_id = encode_stream_cursor(cursors)
-    return _format_sse(event, stream_id)
+class UserStream:
+    """What one connection reads: the user's log from where the page stood,
+    and what each provider adds to it.
 
-
-def _initial_events(providers, user_id, render, failed=None):
-    """Yield ``render(slug, event, event_id)`` for every initial event.
-
-    A provider that fails, or an event that does not render, costs that
-    provider the rest of its events and the others nothing. ``failed``
-    collects its slug.
+    Every event comes out as ``(slug, event, position)``. The position is the
+    place in the log a page that applied the event resumes from: the event's
+    own for one read from the log, where the stream has read up to for one a
+    provider made.
     """
-    for slug, provider in providers.items():
+
+    def __init__(self, user, cursor=None):
+        self.user = user
+        self.resumed = cursor is not None
+        # Read before the providers describe the state: what is queued from
+        # here on is news to them.
+        head = log_head(user.id)
+        self._opened_at = parse_position(head)
+        # A page that has just rendered from the database already reflects
+        # everything queued before it opened the stream.
+        self.cursor = cursor if self.resumed else head
+        # Slugs of what could not be read: the answer is short of it.
+        self.failed = []
+        self.providers = _init_providers(user, self.resumed, self.failed)
+
+    def open(self):
+        """The events a connection starts with: the state as each provider
+        describes it, then what the log holds past the page's position."""
+        events = []
+        for slug, provider in self.providers.items():
+            try:
+                made = list(provider.get_initial_events())
+            except Exception:
+                logger.exception(
+                    "Failed to get initial events from SSE provider '%s' for user %s",
+                    slug,
+                    self.user.id,
+                )
+                self.failed.append(slug)
+                continue
+            events.extend((slug, event, self.cursor) for event in made)
         try:
-            for event, event_id in provider.get_initial_events():
-                yield render(slug, event, event_id)
+            events.extend(self._relay())
         except Exception:
-            logger.exception(
-                "Failed to get initial events from SSE provider '%s' for user %s",
-                slug,
-                user_id,
-            )
-            if failed is not None:
-                failed.append(slug)
+            logger.exception("Failed to read the events of user %s", self.user.id)
+            self.failed.append(_LOG)
+        return events
+
+    def advance(self, notified=None, *, tick=False):
+        """What happened since the last look.
+
+        ``notified`` is ``{slug: dirty}`` for the providers a notification
+        named. On a ``tick``, and whenever none was named, every other
+        provider is polled too, clean.
+        """
+        try:
+            events = self._relay()
+        except Exception:
+            # The cursor has not moved: the next look reads the same events.
+            logger.exception("Failed to read the events of user %s", self.user.id)
+            events = []
+        polled = notified or {}
+        if tick or not polled:
+            polled = dict.fromkeys(self.providers, False) | polled
+        for slug, dirty in polled.items():
+            provider = self.providers.get(slug)
+            if provider is None:
+                continue
+            try:
+                with SSE_PROVIDER_POLL_DURATION.labels(provider=slug).time():
+                    made = list(provider.poll(dirty))
+            except Exception:
+                logger.exception(
+                    "SSE provider '%s' poll failed for user %s", slug, self.user.id
+                )
+                continue
+            events.extend((slug, event, self.cursor) for event in made)
+        return events
+
+    def _relay(self):
+        """The events queued past the cursor, for the providers that run."""
+        entries, position = read_events(self.user.id, self.cursor)
+        events = []
+        for at, slug, event in entries:
+            provider = self.providers.get(slug)
+            if provider is None:
+                continue
+            replayed = parse_position(at) <= self._opened_at
+            try:
+                wanted = provider.relay(event, replayed=replayed)
+            except Exception:
+                # A provider holds an event back by saying so. One that fails
+                # to look at it has not: the event goes out, or the page
+                # would miss it for good, the cursor moving past it.
+                logger.exception(
+                    "SSE provider '%s' could not look at %s", slug, event.get("type")
+                )
+                wanted = True
+            if wanted:
+                events.append((slug, event, at))
+        self.cursor = position
+        return events
 
 
-def _emit_initial_events(providers, user_id, cursors):
-    """Yield initial SSE events from all providers."""
+def _open_stream(request):
+    """The stream of the request's user, None when where their log ends
+    cannot be read.
 
-    def render(slug, event, event_id):
-        return _emit(slug, event, event_id, cursors)
+    A stream that does not know where it starts can promise nothing about
+    what it sends: the page is told to ask again rather than handed a part.
+    """
+    try:
+        return UserStream(request.user, _incoming_cursor(request))
+    except Exception:
+        logger.exception(
+            "Failed to read where the log of user %s ends", request.user.id
+        )
+        return None
 
-    yield from _initial_events(providers, user_id, render)
 
-
-def _snapshot_event(slug, event, event_id):
-    return event
+def _emit(slug, event, position):
+    """Format one event of provider *slug*, naming where a page resumes."""
+    SSE_EVENTS_EMITTED.labels(provider=slug, event=event["type"]).inc()
+    return _format_sse(event, position)
 
 
 @require_GET
@@ -237,9 +290,10 @@ def stream_snapshot(request):
     frozen tab) sends the cursor it stopped at and is given what was queued
     since, as a stream of its own reopened there would have given it.
 
-    ``complete`` is false when a provider failed. The page then keeps its
-    cursor and asks again: taking the stream's position for its own would skip
-    what that provider had for it.
+    ``complete`` is false when a provider or the log could not be read, with
+    no event at all when it is where the log ends that could not be. The
+    page then keeps its cursor and asks again: taking the stream's position
+    for its own would skip what was not read.
     """
     if not request.user.is_authenticated or _shows_another_user(request):
         return HttpResponse(status=403)
@@ -247,160 +301,70 @@ def stream_snapshot(request):
     # A stream builds its events once the middlewares have left: in UTC and in
     # the instance's language. The same here, or a tab joining late would read
     # other values than the stream sent the others.
+    events, complete = [], False
     with timezone.override(None), translation.override(settings.LANGUAGE_CODE):
-        failed = []
-        providers = _init_providers(request.user, _incoming_cursors(request), failed)
-        events = list(
-            _initial_events(providers, request.user.id, _snapshot_event, failed)
-        )
+        stream = _open_stream(request)
+        if stream is not None:
+            events = [event for _slug, event, _position in stream.open()]
+            complete = not stream.failed
 
     response = HttpResponse(
-        orjson.dumps({"events": events, "complete": not failed}),
+        orjson.dumps({"events": events, "complete": complete}),
         content_type="application/json",
     )
     response["Cache-Control"] = "private, no-cache"
     return response
 
 
-def _poll_provider(slug, provider, cache_value, user_id, cursors):
-    """Poll a single provider and yield any SSE events."""
-    try:
-        # Force-evaluate inside the timer so we measure the actual work even if
-        # the provider returns a generator.
-        with SSE_PROVIDER_POLL_DURATION.labels(provider=slug).time():
-            events = list(provider.poll(cache_value))
-        for event, event_id in events:
-            yield _emit(slug, event, event_id, cursors)
-    except Exception:
-        logger.exception(
-            "SSE provider '%s' poll failed for user %s",
-            slug,
-            user_id,
-        )
-
-
 def _event_stream(request):
-    """Router: use Redis Pub/Sub when available, fall back to cache polling."""
+    """The body of a stream: what it opens with, then each event as it comes."""
     hub = get_hub()
-    if hub is not None:
-        yield from _event_stream_pubsub(request, hub)
-    else:
-        yield from _event_stream_polling(request)
-
-
-def _event_stream_pubsub(request, hub):
-    """Pub/Sub-based SSE generator for near-instant event delivery."""
     user = request.user
-    user_id = user.id
-    cursors = _incoming_cursors(request)
-
-    providers = _init_providers(user, cursors)
+    stream = _open_stream(request)
+    if stream is None:
+        # An empty body: the browser opens the stream again by itself.
+        return
 
     # Subscribed before the initial events are built: a notification sent
-    # meanwhile is then polled right after them instead of being missed.
-    subscription = hub.subscribe(user_id)
+    # meanwhile is then looked at right after them instead of being missed.
+    subscription = hub.subscribe(user.id)
     SSE_CONNECTIONS.inc()
     try:
-        yield from _emit_initial_events(providers, user_id, cursors)
+        for slug, event, position in stream.open():
+            yield _emit(slug, event, position)
 
         start_time = time.monotonic()
         last_keepalive = start_time
+        next_tick = start_time + _TICK_SECONDS
 
         while True:
-            if time.monotonic() - start_time > _MAX_CONNECTION_SECONDS:
-                SSE_FORCED_RECONNECTS.labels(transport="pubsub").inc()
+            now = time.monotonic()
+            if now - start_time > _MAX_CONNECTION_SECONDS:
+                SSE_FORCED_RECONNECTS.labels(transport=hub.transport).inc()
                 return
 
             # A stream spends most of its life waiting here: its database
             # connection goes back to the pool first, or a handful of open
             # tabs would hold every connection of the worker.
             close_old_connections()
-            # Block up to 5s waiting for a notification (gevent-friendly)
-            notified = subscription.wait(timeout=5)
+            # Blocks until a notification comes (gevent-friendly).
+            notified = subscription.wait(timeout=max(0.0, next_tick - now))
             now = time.monotonic()
 
             if now - last_keepalive >= 15:
                 yield ":keepalive\n\n"
                 last_keepalive = now
 
-            if not notified:
-                # Timeout: poll all providers with None (timer-based checks)
-                for slug, provider in providers.items():
-                    yield from _poll_provider(slug, provider, None, user_id, cursors)
-            for slug, dirty in notified.items():
-                SSE_PUBSUB_MESSAGES.inc()
-                # Targeted: only poll the providers that published
-                if slug in providers:
-                    yield from _poll_provider(
-                        slug, providers[slug], now if dirty else None, user_id, cursors
-                    )
+            # A tick is due on its own time, however often notifications
+            # come: a busy conversation would otherwise keep the providers
+            # that follow the clock (presence) from ever being looked at.
+            tick = not notified or now >= next_tick
+            if tick:
+                next_tick = now + _TICK_SECONDS
+
+            SSE_PUBSUB_MESSAGES.inc(len(notified))
+            for slug, event, position in stream.advance(notified, tick=tick):
+                yield _emit(slug, event, position)
     finally:
         subscription.close()
-        SSE_CONNECTIONS.dec()
-
-
-def _event_stream_polling(request):
-    """Cache-polling fallback SSE generator for local dev without Redis."""
-    from django.core.cache import cache
-
-    user = request.user
-    user_id = user.id
-    cursors = _incoming_cursors(request)
-
-    providers = _init_providers(user, cursors)
-
-    last_cache_values = {slug: None for slug in providers}
-
-    start_time = time.time()
-    last_check = time.time()
-    last_keepalive = time.time()
-
-    yield from _emit_initial_events(providers, user_id, cursors)
-
-    SSE_CONNECTIONS.inc()
-    try:
-        while True:
-            elapsed = time.time() - start_time
-            if elapsed > _MAX_CONNECTION_SECONDS:
-                SSE_FORCED_RECONNECTS.labels(transport="polling").inc()
-                return
-
-            now = time.time()
-
-            if now - last_keepalive >= 15:
-                yield ":keepalive\n\n"
-                last_keepalive = now
-
-            if now - last_check >= 2:
-                last_check = now
-
-                for slug, provider in providers.items():
-                    try:
-                        cache_key = f"sse:{slug}:last_event:{user_id}"
-                        cache_value = cache.get(cache_key)
-
-                        # Determine if dirty (cache value changed)
-                        changed_value = None
-                        if cache_value and cache_value != last_cache_values[slug]:
-                            last_cache_values[slug] = cache_value
-                            changed_value = cache_value
-
-                        yield from _poll_provider(
-                            slug,
-                            provider,
-                            changed_value,
-                            user_id,
-                            cursors,
-                        )
-                    except Exception:
-                        logger.exception(
-                            "SSE provider '%s' cache check failed for user %s",
-                            slug,
-                            user_id,
-                        )
-
-            # Never wait holding a database connection, as in the Pub/Sub loop.
-            close_old_connections()
-            time.sleep(1)
-    finally:
         SSE_CONNECTIONS.dec()

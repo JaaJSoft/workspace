@@ -3,8 +3,9 @@ from django.test import TestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from workspace.chat.sse_provider import SLUG
 from workspace.chat.tests.call_events import call_events
-from workspace.chat.tests.stream import sent
+from workspace.core.tests.streams import OpenStream
 
 User = get_user_model()
 
@@ -52,12 +53,10 @@ class CallDiagnosticSignalTests(TestCase):
         self.assertEqual(call_events(self.other.id), [])
 
     def test_signal_delivered_through_chat_sse_poll(self):
-        # Evidence: the echo enqueued by the endpoint must be re-emitted by the
-        # same user's ChatSSEProvider.poll() as a diagnostic signal event.
-        from workspace.chat.sse_provider import ChatSSEProvider
-
+        # Evidence: the echo queued by the endpoint must come out of the same
+        # user's stream as a diagnostic signal event.
         self.client.force_authenticate(self.user)
-        provider = ChatSSEProvider(self.user, None)
+        stream = OpenStream(self.user, SLUG)
         signal = {"type": "offer", "sdp": "v=0..."}
         with self.captureOnCommitCallbacks(execute=True):
             resp = self.client.post(
@@ -67,7 +66,7 @@ class CallDiagnosticSignalTests(TestCase):
             )
         self.assertEqual(resp.status_code, 204)
 
-        events = sent(provider.poll(None))
+        events = stream.tick()
         names = [name for name, _data in events]
         self.assertIn("chat.call_diagnostic_signal.sent", names)
         env = next(d for n, d in events if n == "chat.call_diagnostic_signal.sent")

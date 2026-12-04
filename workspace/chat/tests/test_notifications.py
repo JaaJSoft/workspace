@@ -5,6 +5,7 @@ from django.test import TestCase
 
 from workspace.chat.models import Conversation, ConversationMember, Message
 from workspace.chat.services import pins
+from workspace.core.sse_hub import get_hub
 
 User = get_user_model()
 
@@ -22,20 +23,20 @@ class MembersAreToldOnCommitTests(TestCase):
             conversation=self.conv, author=self.bob, body="pin me"
         )
 
-    @patch("workspace.core.sse_registry.notify_sse")
-    def test_members_are_woken_once_the_write_commits(self, notify_sse):
+    def test_members_are_woken_once_the_write_commits(self):
         """A page woken before the commit reads the old rows; a write rolled
         back wakes nobody."""
-        with self.captureOnCommitCallbacks() as callbacks:
-            pins.pin_message(self.message, self.alice)
-            notify_sse.assert_not_called()
-        for callback in callbacks:
-            callback()
+        with patch.object(get_hub(), "publish") as publish:
+            with self.captureOnCommitCallbacks() as callbacks:
+                pins.pin_message(self.message, self.alice)
+                publish.assert_not_called()
+            for callback in callbacks:
+                callback()
+
+        ((slug, woken), options) = publish.call_args
+        publish.assert_called_once()
         # Whoever did it is woken too: their other pages follow.
-        self.assertCountEqual(
-            [(call.args, call.kwargs) for call in notify_sse.call_args_list],
-            [
-                (("chat", self.alice.id), {"dirty": True}),
-                (("chat", self.bob.id), {"dirty": True}),
-            ],
+        self.assertEqual(
+            (slug, set(woken), options),
+            ("chat", {self.alice.id, self.bob.id}, {"dirty": True}),
         )

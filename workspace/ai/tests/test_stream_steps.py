@@ -23,10 +23,12 @@ from workspace.ai.models import AITask, BotProfile
 from workspace.ai.services import stream_steps
 from workspace.ai.services.ai_task import close_task
 from workspace.ai.services.chat_generations import announce_finished, announce_started
-from workspace.ai.sse_provider import GENERATING_HEARTBEAT_SECONDS, AIStreamSSEProvider
+from workspace.ai.sse_provider import GENERATING_HEARTBEAT_SECONDS
 from workspace.chat.models import Conversation, ConversationMember
 from workspace.core.events import emit
+from workspace.core.sse_hub import get_hub
 from workspace.core.sse_registry import read_user_events
+from workspace.core.tests.streams import OpenStream
 from workspace.users.serializers import UserSummarySerializer
 
 from .agents import call
@@ -47,13 +49,14 @@ def make_tool_call(name="search_web", arguments='{"query": "meteo paris"}'):
 
 def told(user_id):
     """``(type, data)`` of every event queued for *user_id* on the bot stream."""
-    entries, _cursor = read_user_events(STREAM, user_id, 0)
-    return [(event["type"], event["data"]) for _seq, event in entries]
+    entries, _position = read_user_events(STREAM, user_id)
+    return [(event["type"], event["data"]) for _position, event in entries]
 
 
-def sent(events):
-    """``(type, data)`` of each event a provider returned."""
-    return [(event["type"], event["data"]) for event, _resume_point in events]
+def open_stream(user, cursor=None):
+    """The bot stream of *user*, and what it opens with."""
+    stream = OpenStream(user, STREAM, cursor=cursor)
+    return stream, stream.open()
 
 
 class StepRecipientsTests(TestCase):
@@ -115,7 +118,7 @@ class StepTestCase(TestCase):
 
 class NotifyToolStepTests(StepTestCase):
     def test_tells_each_recipient_and_wakes_their_stream(self):
-        with patch("workspace.core.sse_registry.notify_sse") as mock_notify:
+        with patch.object(get_hub(), "publish") as publish:
             self._started([1, 2])
 
         for user_id in (1, 2):
@@ -126,10 +129,8 @@ class NotifyToolStepTests(StepTestCase):
             # Unregistered tool -> default badge, no detail
             self.assertIn("⚡", step["html"])
             self.assertIn("search_web", step["html"])
-        self.assertEqual(mock_notify.call_count, 2)
-        # Nothing changed in the database: the stream wakes clean.
-        mock_notify.assert_any_call(STREAM, 1, dirty=False)
-        mock_notify.assert_any_call(STREAM, 2, dirty=False)
+        # Nothing changed in the database: the streams wake clean.
+        publish.assert_called_once_with(STREAM, [1, 2], dirty=False)
 
     def test_a_conversation_named_by_its_row_key_is_told_as_text(self):
         conversation = uuid.uuid4()
@@ -230,10 +231,7 @@ class NotifyToolStepTests(StepTestCase):
 
     def test_never_raises_on_a_stream_that_cannot_be_woken(self):
         with (
-            patch(
-                "workspace.core.sse_registry.notify_sse",
-                side_effect=RuntimeError("redis down"),
-            ),
+            patch.object(get_hub(), "publish", side_effect=RuntimeError("redis down")),
             # The test runner logs what the database wrapper would.
             self.assertLogs("django.test", level="ERROR"),
         ):
@@ -254,7 +252,7 @@ class NotifyToolStepTests(StepTestCase):
 
 class NotifyToolStepDoneTests(StepTestCase):
     def test_tells_each_recipient_and_wakes_their_stream(self):
-        with patch("workspace.core.sse_registry.notify_sse") as mock_notify:
+        with patch.object(get_hub(), "publish") as publish:
             self._done([1, 2])
 
         for user_id in (1, 2):
@@ -269,9 +267,7 @@ class NotifyToolStepDoneTests(StepTestCase):
                     )
                 ],
             )
-        self.assertEqual(mock_notify.call_count, 2)
-        mock_notify.assert_any_call(STREAM, 1, dirty=False)
-        mock_notify.assert_any_call(STREAM, 2, dirty=False)
+        publish.assert_called_once_with(STREAM, [1, 2], dirty=False)
 
     def test_a_call_opens_then_closes_one_row(self):
         tool_call = make_tool_call()
@@ -293,10 +289,7 @@ class NotifyToolStepDoneTests(StepTestCase):
 
     def test_never_raises_on_a_stream_that_cannot_be_woken(self):
         with (
-            patch(
-                "workspace.core.sse_registry.notify_sse",
-                side_effect=RuntimeError("redis down"),
-            ),
+            patch.object(get_hub(), "publish", side_effect=RuntimeError("redis down")),
             self.assertLogs("django.test", level="ERROR"),
         ):
             self._done([1])
@@ -415,8 +408,8 @@ class GenerationAnnouncementTests(StreamTestCase):
 
         self._announce(announce_started, task)
 
-        entries, _cursor = read_user_events(STREAM, self.user.pk, 0)
-        ((_seq, event),) = entries
+        entries, _position = read_user_events(STREAM, self.user.pk)
+        ((_position, event),) = entries
         self.assertEqual(event["actor"], dict(UserSummarySerializer(self.bot).data))
         self.assertIsNone(event["subject"])
 
@@ -477,8 +470,8 @@ class AIStreamSSEProviderTests(StreamTestCase):
     def test_a_stream_opening_with_nothing_under_way_says_nothing(self):
         # A page that held an indicator up while its stream was closed lowers
         # it by itself once it has heard nothing of the reply for a while.
-        provider = AIStreamSSEProvider(self.user, None)
-        self.assertEqual(provider.get_initial_events(), [])
+        _stream, events = open_stream(self.user)
+        self.assertEqual(events, [])
 
     def test_a_fresh_connection_learns_which_conversations_are_generating(self):
         # A reload lands with no state: without this the bubble stays down
@@ -486,12 +479,11 @@ class AIStreamSSEProviderTests(StreamTestCase):
         conversation = self._conversation()
         self._start_generation(conversation)
 
-        events = AIStreamSSEProvider(self.user, None).get_initial_events()
+        _stream, events = open_stream(self.user)
 
-        ((event, resume_point),) = events
-        self.assertEqual(event["type"], GENERATION_STARTED)
-        self.assertEqual(event["data"], {"conversation": str(conversation.pk)})
-        self.assertIsNone(resume_point)
+        self.assertEqual(
+            events, [(GENERATION_STARTED, {"conversation": str(conversation.pk)})]
+        )
 
     def test_generations_in_other_peoples_conversations_are_not_announced(self):
         stranger = User.objects.create_user(
@@ -500,7 +492,7 @@ class AIStreamSSEProviderTests(StreamTestCase):
         conversation = self._conversation(member=False, creator=stranger)
         self._start_generation(conversation)
 
-        self.assertEqual(AIStreamSSEProvider(self.user, None).get_initial_events(), [])
+        self.assertEqual(open_stream(self.user)[1], [])
 
     def test_a_finished_generation_is_not_announced(self):
         # The response landed while the user was away: the connection they
@@ -510,26 +502,26 @@ class AIStreamSSEProviderTests(StreamTestCase):
         task.status = AITask.Status.COMPLETED
         task.save(update_fields=["status"])
 
-        self.assertEqual(AIStreamSSEProvider(self.user, None).get_initial_events(), [])
+        self.assertEqual(open_stream(self.user)[1], [])
 
     def test_queued_steps_are_replayed_for_a_running_generation(self):
         conversation = self._conversation()
         self._start_generation(conversation)
         self._step(conversation.pk)
 
-        provider = AIStreamSSEProvider(self.user, None)
-        events = provider.get_initial_events()
+        stream, events = open_stream(self.user)
 
         self.assertEqual(
-            [event["type"] for event, _resume_point in events],
+            [event_type for event_type, _data in events],
             [GENERATION_STARTED, TOOL_CALL_STARTED],
         )
-        step, resume_point = events[1]
-        self.assertEqual(step["data"]["html"], "<b>Web Search</b>")
-        # A replay is no place to resume from: the stream stands at the head.
-        self.assertIsNone(resume_point)
-        # The first poll does not send them twice.
-        self.assertEqual(provider.poll(None), [])
+        self.assertEqual(events[1][1]["html"], "<b>Web Search</b>")
+        # The stream stands at the end of the log: the step shown again is no
+        # place to resume from, and the first look does not send it twice.
+        self.assertEqual(
+            {position for _slug, _event, position in stream.sent}, {stream.cursor}
+        )
+        self.assertEqual(stream.tick(), [])
 
     def test_steps_of_a_finished_generation_are_not_replayed(self):
         # The mailbox outlives a generation by its TTL. Replaying those would
@@ -539,10 +531,10 @@ class AIStreamSSEProviderTests(StreamTestCase):
         self._start_generation(running)
         self._step(done.pk, html="<b>stale</b>")
 
-        events = AIStreamSSEProvider(self.user, None).get_initial_events()
+        _stream, events = open_stream(self.user)
 
         self.assertEqual(
-            sent(events), [(GENERATION_STARTED, {"conversation": str(running.pk)})]
+            events, [(GENERATION_STARTED, {"conversation": str(running.pk)})]
         )
 
     def test_steps_older_than_the_replay_window_are_not_replayed(self):
@@ -555,11 +547,10 @@ class AIStreamSSEProviderTests(StreamTestCase):
             self._step(conversation.pk, html="<b>old</b>", call_id="c0")
         self._step(conversation.pk, html="<b>recent</b>", call_id="c1")
 
-        events = AIStreamSSEProvider(self.user, None).get_initial_events()
+        _stream, events = open_stream(self.user)
 
         self.assertEqual(
-            [event["data"].get("html") for event, _resume_point in events],
-            [None, "<b>recent</b>"],
+            [data.get("html") for _type, data in events], [None, "<b>recent</b>"]
         )
 
     def test_a_resumed_connection_is_handed_only_the_steps_it_missed(self):
@@ -567,32 +558,33 @@ class AIStreamSSEProviderTests(StreamTestCase):
         conversation = self._conversation()
         self._start_generation(conversation)
         self._step(conversation.pk, html="<b>seen</b>", call_id="c0")
+        seen_at = OpenStream(self.user, STREAM).cursor
         self._step(conversation.pk, html="<b>missed</b>", call_id="c1")
 
-        events = AIStreamSSEProvider(self.user, "1").get_initial_events()
+        stream, events = open_stream(self.user, cursor=seen_at)
 
         self.assertEqual(
-            [
-                (event["type"], event["data"].get("html"), resume_point)
-                for event, resume_point in events
-            ],
-            [
-                (GENERATION_STARTED, None, None),
-                (TOOL_CALL_STARTED, "<b>missed</b>", "2"),
-            ],
+            [(event_type, data.get("html")) for event_type, data in events],
+            [(GENERATION_STARTED, None), (TOOL_CALL_STARTED, "<b>missed</b>")],
+        )
+        # The start is the stream's own and names where the page stood, the
+        # step its own place in the log.
+        self.assertEqual(
+            [position for _slug, _event, position in stream.sent],
+            [seen_at, stream.cursor],
         )
 
     def test_a_resumed_connection_learns_of_the_end_it_missed(self):
         conversation = self._conversation()
         task = self._start_generation(conversation)
+        left_at = OpenStream(self.user, STREAM).cursor
         with self.captureOnCommitCallbacks(execute=True):
             close_task(task, AITask.Status.COMPLETED)
 
-        events = AIStreamSSEProvider(self.user, "0").get_initial_events()
+        _stream, events = open_stream(self.user, cursor=left_at)
 
         self.assertEqual(
-            sent(events),
-            [(GENERATION_FINISHED, {"conversation": str(conversation.pk)})],
+            events, [(GENERATION_FINISHED, {"conversation": str(conversation.pk)})]
         )
 
     def test_every_connection_of_a_user_receives_each_step(self):
@@ -601,37 +593,38 @@ class AIStreamSSEProviderTests(StreamTestCase):
         A step is a broadcast, not a work item: reading it on one connection
         must not hide it from the others.
         """
-        tab_a = AIStreamSSEProvider(self.user, None)
-        tab_b = AIStreamSSEProvider(self.user, None)
+        tab_a, _opening = open_stream(self.user)
+        tab_b, _opening = open_stream(self.user)
         self._step(CONVERSATION, html="<b>1</b>")
 
-        events_a = tab_a.poll(None)
-        events_b = tab_b.poll(None)
+        events_a = tab_a.wake(dirty=False)
+        events_b = tab_b.wake(dirty=False)
 
-        self.assertEqual([e["data"]["html"] for e, _ in events_a], ["<b>1</b>"])
-        self.assertEqual([e["data"]["html"] for e, _ in events_b], ["<b>1</b>"])
+        self.assertEqual([data["html"] for _type, data in events_a], ["<b>1</b>"])
+        self.assertEqual([data["html"] for _type, data in events_b], ["<b>1</b>"])
 
-    def test_poll_streams_steps_with_the_place_to_resume_from(self):
-        provider = AIStreamSSEProvider(self.user, None)
+    def test_a_step_goes_out_with_the_place_to_resume_from(self):
+        stream, _opening = open_stream(self.user)
         self._step(CONVERSATION, html="<span>Web Search</span>")
 
-        events = provider.poll(None)
+        events = stream.wake(dirty=False)
 
-        self.assertEqual(len(events), 1)
-        event, resume_point = events[0]
-        self.assertEqual(event["type"], TOOL_CALL_STARTED)
-        self.assertEqual(event["data"]["html"], "<span>Web Search</span>")
-        self.assertEqual(resume_point, "1")
-        # Cursor advanced: the same step is not re-sent.
-        self.assertEqual(provider.poll(None), [])
+        self.assertEqual(
+            [(event_type, data["html"]) for event_type, data in events],
+            [(TOOL_CALL_STARTED, "<span>Web Search</span>")],
+        )
+        ((_slug, _event, position),) = stream.sent
+        self.assertEqual(position, stream.cursor)
+        # The position moved: the same step is not sent again.
+        self.assertEqual(stream.tick(), [])
 
     def test_steps_queued_before_the_connection_are_not_replayed(self):
         self._step(CONVERSATION, html="old")
 
-        provider = AIStreamSSEProvider(self.user, None)
+        stream, events = open_stream(self.user)
 
-        self.assertEqual(provider.get_initial_events(), [])
-        self.assertEqual(provider.poll(None), [])
+        self.assertEqual(events, [])
+        self.assertEqual(stream.tick(), [])
 
 
 class GeneratingHeartbeatTests(StreamTestCase):
@@ -654,15 +647,14 @@ class GeneratingHeartbeatTests(StreamTestCase):
 
     def _generations(self, events):
         return [
-            (event["type"], event["data"]["conversation"])
-            for event, _resume_point in events
-            if event["type"] in (GENERATION_STARTED, GENERATION_FINISHED)
+            (event_type, data["conversation"])
+            for event_type, data in events
+            if event_type in (GENERATION_STARTED, GENERATION_FINISHED)
         ]
 
     def _connect(self):
-        provider = AIStreamSSEProvider(self.user, None)
-        provider.get_initial_events()
-        return provider
+        stream, _opening = open_stream(self.user)
+        return stream
 
     def _started(self):
         return [(GENERATION_STARTED, str(self.conversation.pk))]
@@ -672,67 +664,67 @@ class GeneratingHeartbeatTests(StreamTestCase):
 
     def test_a_running_generation_is_announced_again_every_heartbeat(self):
         self._start_generation(self.conversation)
-        provider = self._connect()
+        stream = self._connect()
 
         for _ in range(5):
             self.clock += GENERATING_HEARTBEAT_SECONDS
-            self.assertEqual(self._generations(provider.poll(None)), self._started())
+            self.assertEqual(self._generations(stream.tick()), self._started())
 
     def test_nothing_is_announced_between_heartbeats(self):
         self._start_generation(self.conversation)
-        provider = self._connect()
+        stream = self._connect()
 
         self.clock += GENERATING_HEARTBEAT_SECONDS - 1
 
-        self.assertEqual(provider.poll(None), [])
+        self.assertEqual(stream.tick(), [])
 
     def test_a_generation_that_ends_silently_is_announced_once_as_over(self):
         # A worker killed at its time limit closes nothing: the stream is
         # what lowers the bubble, and saying so once is enough.
         task = self._start_generation(self.conversation)
-        provider = self._connect()
+        stream = self._connect()
         task.status = AITask.Status.FAILED
         task.save(update_fields=["status"])
 
         self.clock += GENERATING_HEARTBEAT_SECONDS
-        self.assertEqual(self._generations(provider.poll(None)), self._finished())
+        self.assertEqual(self._generations(stream.tick()), self._finished())
         self.clock += GENERATING_HEARTBEAT_SECONDS
-        self.assertEqual(provider.poll(None), [])
+        self.assertEqual(stream.tick(), [])
 
     def test_an_end_told_by_the_service_is_not_told_again(self):
         task = self._start_generation(self.conversation)
-        provider = self._connect()
+        stream = self._connect()
         with self.captureOnCommitCallbacks(execute=True):
             close_task(task, AITask.Status.COMPLETED)
 
-        self.assertEqual(self._generations(provider.poll(None)), self._finished())
+        self.assertEqual(self._generations(stream.tick()), self._finished())
         self.clock += GENERATING_HEARTBEAT_SECONDS
-        self.assertEqual(provider.poll(None), [])
+        self.assertEqual(stream.tick(), [])
 
     def test_a_start_told_by_the_service_is_ended_when_its_worker_dies(self):
-        provider = self._connect()
+        stream = self._connect()
         task = self._start_generation(self.conversation)
         with self.captureOnCommitCallbacks(execute=True):
             announce_started(task)
-        self.assertEqual(self._generations(provider.poll(None)), self._started())
+        self.assertEqual(self._generations(stream.tick()), self._started())
 
         task.status = AITask.Status.FAILED
         task.save(update_fields=["status"])
         self.clock += GENERATING_HEARTBEAT_SECONDS
 
-        self.assertEqual(self._generations(provider.poll(None)), self._finished())
+        self.assertEqual(self._generations(stream.tick()), self._finished())
 
     def test_an_idle_connection_stays_quiet(self):
-        provider = self._connect()
+        stream = self._connect()
 
         self.clock += GENERATING_HEARTBEAT_SECONDS
         with self.assertNumQueries(1):
-            self.assertEqual(provider.poll(None), [])
+            self.assertEqual(stream.tick(), [])
 
     def test_a_generation_started_after_the_connection_is_announced(self):
-        provider = self._connect()
+        stream = self._connect()
         self._start_generation(self.conversation)
 
         self.clock += GENERATING_HEARTBEAT_SECONDS
 
-        self.assertEqual(self._generations(provider.poll(None)), self._started())
+        self.assertEqual(self._generations(stream.tick()), self._started())

@@ -12,6 +12,7 @@ from django.core.files.base import ContentFile
 from django.test import TestCase
 from django.utils import timezone
 
+from workspace.core.tests.streams import OpenStream
 from workspace.files.events import OperationProgressed
 from workspace.files.models import File, FileOperation, FileShare
 from workspace.files.services import extract as extract_module
@@ -27,7 +28,7 @@ from workspace.files.services.operations import (
     run_slice,
 )
 from workspace.files.services.transfers import move_item
-from workspace.files.sse_provider import FilesSSEProvider
+from workspace.files.sse_provider import SLUG
 from workspace.files.tasks import run_file_operation, sweep_file_operations
 
 User = get_user_model()
@@ -532,9 +533,7 @@ class CancelTests(OperationFixture):
 class ProgressEventTests(OperationFixture):
     def progress(self, stream):
         return [
-            event["data"]
-            for event, _resume_point in stream.poll("dirty")
-            if event["type"] == "files.operation.progressed"
+            data for name, data in stream.wake() if name == "files.operation.progressed"
         ]
 
     def run_and_announce(self, operation):
@@ -542,8 +541,8 @@ class ProgressEventTests(OperationFixture):
             return self.run_to_end(operation)
 
     def test_the_owner_is_told_how_it_ended_and_nobody_else(self):
-        mine = FilesSSEProvider(self.alice, None)
-        theirs = FilesSSEProvider(self.bob, None)
+        mine = OpenStream(self.alice, SLUG)
+        theirs = OpenStream(self.bob, SLUG)
         _file(self.alice, "b.txt", self.dst)
         operation = self.start(MOVE, self.files, self.dst)
 
@@ -566,7 +565,7 @@ class ProgressEventTests(OperationFixture):
         self.assertEqual(self.progress(theirs), [])
 
     def test_a_stream_only_reads_the_latest_progress_of_an_operation(self):
-        mine = FilesSSEProvider(self.alice, None)
+        mine = OpenStream(self.alice, SLUG)
         operation = self.start(MOVE, self.files, self.dst)
 
         with patch.object(operations, "_PROGRESS_INTERVAL", 0):
@@ -609,7 +608,7 @@ class RecoveryTests(OperationFixture):
             - operations.stale_after()
             + timedelta(seconds=5),
         )
-        stream = FilesSSEProvider(self.alice, None)
+        stream = OpenStream(self.alice, SLUG)
 
         with self.captureOnCommitCallbacks(execute=True):
             self.assertEqual(fail_stale_operations(), 1)
@@ -620,10 +619,7 @@ class RecoveryTests(OperationFixture):
         alive.refresh_from_db()
         self.assertEqual(alive.status, Status.RUNNING)
         self.assertEqual(
-            {
-                (event["data"]["uuid"], event["data"]["status"])
-                for event, _resume_point in stream.poll("dirty")
-            },
+            {(data["uuid"], data["status"]) for _name, data in stream.wake()},
             {(str(lost.pk), "failed")},
         )
         self.assertEqual(self.run_to_end(lost), Slice.FINISHED)

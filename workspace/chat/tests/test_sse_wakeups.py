@@ -1,12 +1,10 @@
 """What a chat wake-up costs the stream of each recipient, end to end.
 
-A notification goes through the real ``notify_sse`` and the real process hub
-into the Pub/Sub stream loop of the recipient, which polls a real
-``ChatSSEProvider``. Only Redis is faked: a publish is dispatched to the hub
-in the same thread.
+An event goes through the real log and the real hub of a process into the
+stream loop of the recipient, which polls a real ``ChatSSEProvider``. The hub
+is the one of a process without Redis: whoever announces wakes its streams.
 """
 
-import threading
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
@@ -20,7 +18,9 @@ from workspace.chat.models import Conversation, ConversationMember
 from workspace.chat.services.call_signaling import send_signal
 from workspace.chat.services.posting import post_message
 from workspace.chat.sse_provider import ChatSSEProvider
+from workspace.core import sse_hub
 from workspace.core.sse_hub import SSEHub
+from workspace.core.sse_registry import log_head
 from workspace.core.views import sse
 
 User = get_user_model()
@@ -37,23 +37,17 @@ class ChatWakeUpTests(TestCase):
         for user in (self.alice, self.bob):
             ConversationMember.objects.create(conversation=self.conv, user=user)
 
-        # Dispatch is driven by the fake publish: no listener thread.
-        patcher = patch.object(threading.Thread, "start")
+        self.hub = SSEHub()
+        patcher = patch.object(sse_hub, "_hub", self.hub)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.hub = SSEHub(redis_factory=None)
+        # Bob's page is open before anything happens: his stream waits, and
+        # stands at the end of his log.
         self.bobs_tab = self.hub.subscribe(self.bob.id)
-
-        redis = MagicMock()
-        redis.publish.side_effect = lambda channel, data: self.hub._dispatch(
-            {"channel": channel.encode(), "data": data}
-        )
-        patcher = patch("workspace.core.sse_registry._get_redis", return_value=redis)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.bobs_place = log_head(self.bob.id)
 
         # Built ahead: opening a stream costs queries of its own.
-        self.provider = ChatSSEProvider(self.bob, None)
+        self.provider = ChatSSEProvider(self.bob)
         self.provider.get_initial_events = list
 
     def tearDown(self):
@@ -63,15 +57,22 @@ class ChatWakeUpTests(TestCase):
         """One pass of Bob's stream loop, as the SSE lines it writes."""
         hub = MagicMock()
         hub.subscribe.return_value = self.bobs_tab
-        request = RequestFactory().get("/api/v1/events")
+        request = RequestFactory().get(
+            "/api/v1/stream", {"last_event_id": self.bobs_place}
+        )
         request.user = self.bob
         clock = iter([0.0, 0.0])
         with (
             patch.object(sse, "_MAX_CONNECTION_SECONDS", 1),
+            patch.object(sse, "get_hub", return_value=hub),
             patch.object(sse, "_init_providers", return_value={"chat": self.provider}),
             patch.object(sse.time, "monotonic", lambda: next(clock, 999.0)),
+            # A stream hands its connection back before it waits. On a server
+            # with a pool that is the test's own, taken from under its
+            # transaction: the tests of the stream body hold that contract.
+            patch.object(sse, "close_old_connections"),
         ):
-            return "".join(sse._event_stream_pubsub(request, hub))
+            return "".join(sse._event_stream(request))
 
     def test_a_typing_ping_reaches_the_other_member_without_the_chat_queries(self):
         client = APIClient()

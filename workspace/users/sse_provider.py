@@ -1,7 +1,7 @@
 import time
 
 from workspace.core.events import envelope
-from workspace.core.sse_registry import MailboxSSEProvider, mailbox_head
+from workspace.core.sse_registry import SSEProvider
 from workspace.users.events import PresenceChanged
 from workspace.users.services import presence_stream
 
@@ -10,7 +10,7 @@ from workspace.users.services import presence_stream
 POLL_INTERVAL = 10  # seconds
 
 
-class PresenceSSEProvider(MailboxSSEProvider):
+class PresenceSSEProvider(SSEProvider):
     """Streams the presence of the users the viewer watches.
 
     Every event is a map of user id to status. The one sent on connect names
@@ -20,8 +20,8 @@ class PresenceSSEProvider(MailboxSSEProvider):
 
     slug = PresenceChanged.stream
 
-    def __init__(self, user, last_event_id):
-        super().__init__(user, last_event_id)
+    def __init__(self, user, resumed=False):
+        super().__init__(user, resumed)
         self._watched = set()
         self._sent = {}
         self._last_check = 0
@@ -30,16 +30,12 @@ class PresenceSSEProvider(MailboxSSEProvider):
 
     @staticmethod
     def _event(statuses):
-        return (envelope(PresenceChanged, presence_stream.as_payload(statuses)), None)
+        return envelope(PresenceChanged, presence_stream.as_payload(statuses))
 
     def get_initial_events(self):
         # Not left to the pages: a hidden one holds back the re-sync it would
         # send its ids again on.
         presence_stream.keep_watching(self.user.id)
-        # The statuses read below are the news: what was chosen while the
-        # stream was closed is in them, and replaying it on top would bring
-        # back a status the clock has changed since.
-        self._cursor = mailbox_head(self.slug, self.user.id)
         self._watched = presence_stream.watched_user_ids(self.user.id)
         self._sent = presence_stream.statuses_of(self._watched)
         self._last_check = time.monotonic()
@@ -59,15 +55,21 @@ class PresenceSSEProvider(MailboxSSEProvider):
                 current[uid] = status
         return current
 
-    def poll(self, cache_value):
-        events = super().poll(cache_value)
+    def relay(self, event, *, replayed=False):
+        # The statuses a stream opens on are the news: what was chosen while
+        # it was closed is in them, and replaying it on top would bring back
+        # a status the clock has changed since.
+        if replayed:
+            return False
         trusted_until = time.monotonic() + presence_stream.INSTANCE_STATUSES_TTL
-        for event, _resume_point in events:
-            for user_id, status in event["data"].items():
-                self._sent[int(user_id)] = status
-                self._chosen[int(user_id)] = (status, trusted_until)
+        for user_id, status in event["data"].items():
+            self._sent[int(user_id)] = status
+            self._chosen[int(user_id)] = (status, trusted_until)
+        return True
 
-        if cache_value is not None:
+    def poll(self, dirty):
+        events = []
+        if dirty:
             # The viewer's pages watched new ids: answer for them right away.
             self._watched = presence_stream.watched_user_ids(self.user.id)
         elif time.monotonic() - self._last_check < POLL_INTERVAL:

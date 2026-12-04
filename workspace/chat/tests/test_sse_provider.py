@@ -1,4 +1,5 @@
-"""What a member's chat stream carries: what the services emit, as they emit it."""
+"""What a member's chat stream carries: what the services emit, as they emit
+it, and the unread counts the stream recounts."""
 
 from unittest.mock import patch
 
@@ -18,11 +19,10 @@ from workspace.chat.models import (
 from workspace.chat.services import pins
 from workspace.chat.services.posting import post_message
 from workspace.chat.services.reactions import set_reaction
-from workspace.chat.sse_provider import ChatSSEProvider
+from workspace.chat.sse_provider import SLUG
 from workspace.chat.tasks import fetch_link_previews
+from workspace.core.tests.streams import OpenStream
 from workspace.users.serializers import UserSummarySerializer
-
-from .stream import sent
 
 User = get_user_model()
 
@@ -45,12 +45,9 @@ class StreamTestCase(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             return action(*args, **kwargs)
 
-    def _events(self, provider, event_type, cache_value="dirty"):
-        return [
-            data
-            for name, data in sent(provider.poll(cache_value))
-            if name == event_type
-        ]
+    def _events(self, stream, event_type):
+        """The *event_type* events a notification has *stream* send."""
+        return [data for name, data in stream.wake() if name == event_type]
 
 
 class InteractionSSETests(StreamTestCase):
@@ -117,7 +114,7 @@ class InteractionSSETests(StreamTestCase):
         self.assertEqual(response.status_code, 200)
 
     def test_emits_event_when_other_user_answers(self):
-        provider = ChatSSEProvider(self.user, last_event_id=None)
+        provider = OpenStream(self.user, SLUG)
 
         interaction, answer_uuid = self._answer(self.other)
 
@@ -134,7 +131,7 @@ class InteractionSSETests(StreamTestCase):
 
     def test_whoever_answered_is_told_too(self):
         """Their other pages lock the question as well."""
-        provider = ChatSSEProvider(self.user, last_event_id=None)
+        provider = OpenStream(self.user, SLUG)
 
         interaction, _answer_uuid = self._answer(self.user)
 
@@ -147,20 +144,21 @@ class InteractionSSETests(StreamTestCase):
         )
 
     def test_a_stream_opened_again_resumes_after_the_last_message_it_sent(self):
-        provider = ChatSSEProvider(self.user, last_event_id=None)
+        provider = OpenStream(self.user, SLUG)
         self._committed(post_message, self.conv, self.bot, "one")
-        ((_event, resume_point),) = [
-            (event, resume_point)
-            for event, resume_point in provider.poll("dirty")
+        provider.wake()
+        (left_at,) = [
+            position
+            for _slug, event, position in provider.sent
             if event["type"] == "chat.message.created"
         ]
         # The stream drops here, and the conversation goes on.
         second = self._committed(post_message, self.conv, self.bot, "two")
 
-        reopened = ChatSSEProvider(self.user, last_event_id=resume_point)
+        reopened = OpenStream(self.user, SLUG, cursor=left_at)
         replayed = [
             data["message"]["uuid"]
-            for name, data in sent(reopened.get_initial_events())
+            for name, data in reopened.open()
             if name == "chat.message.created"
         ]
 
@@ -168,7 +166,7 @@ class InteractionSSETests(StreamTestCase):
         self.assertEqual(self._events(reopened, "chat.message.created"), [])
 
     def test_emits_conversation_updated_on_title_change(self):
-        provider = ChatSSEProvider(self.user, last_event_id=None)
+        provider = OpenStream(self.user, SLUG)
         self._rename(title="Fresh title")
 
         self.assertEqual(
@@ -179,7 +177,7 @@ class InteractionSSETests(StreamTestCase):
         self.assertEqual(self._events(provider, "chat.conversation.updated"), [])
 
     def test_no_conversation_updated_when_title_unchanged(self):
-        provider = ChatSSEProvider(self.user, last_event_id=None)
+        provider = OpenStream(self.user, SLUG)
         self._rename(description="What we talk about")
 
         self.assertEqual(self._events(provider, "chat.conversation.updated"), [])
@@ -201,7 +199,7 @@ class RelayedEventsTests(StreamTestCase):
         self.own_message = Message.objects.create(
             conversation=self.conv, author=self.user, body="Mine"
         )
-        self.provider = ChatSSEProvider(self.user, last_event_id=None)
+        self.provider = OpenStream(self.user, SLUG)
 
     def test_new_message(self):
         message = self._committed(post_message, self.conv, self.other, "One more")
@@ -281,68 +279,82 @@ class UnreadCountsTests(StreamTestCase):
     def _post(self):
         return self._committed(post_message, self.conv, self.other, "hello")
 
+    def _open(self):
+        stream = OpenStream(self.user, SLUG)
+        return stream, stream.open()
+
     def _totals(self, events):
-        return [
-            data["total"]
-            for name, data in sent(events)
-            if name == "chat.unread.changed"
-        ]
+        return [data["total"] for name, data in events if name == "chat.unread.changed"]
 
     def test_a_stream_opens_on_the_counts(self):
         self._post()
 
-        events = ChatSSEProvider(self.user, None).get_initial_events()
+        stream, events = self._open()
 
-        ((event, resume_point),) = events
-        self.assertEqual(event["type"], "chat.unread.changed")
         self.assertEqual(
-            event["data"], {"total": 1, "conversations": {str(self.conv.uuid): 1}}
+            events,
+            [
+                (
+                    "chat.unread.changed",
+                    {"total": 1, "conversations": {str(self.conv.uuid): 1}},
+                )
+            ],
         )
+        ((_slug, event, _position),) = stream.sent
         self.assertIsNone(event["actor"])
-        self.assertIsNone(resume_point)
+
+    def test_counts_that_could_not_be_read_on_opening_follow_by_themselves(self):
+        """Nothing else would ask for them again: a tick recounts nothing
+        that is not owed, and the next message may be an hour away."""
+        self._post()
+        stream = OpenStream(self.user, SLUG)
+        with (
+            patch.object(
+                sse_provider, "get_unread_counts", side_effect=RuntimeError("down")
+            ),
+            self.assertLogs("workspace.core.views.sse", level="ERROR"),
+        ):
+            self.assertEqual(self._totals(stream.open()), [])
+
+        self.assertEqual(self._totals(stream.tick()), [1])
+        self.assertEqual(self._totals(stream.tick()), [])
 
     def test_a_dirty_wake_up_recounts(self):
-        provider = ChatSSEProvider(self.user, None)
-        provider.get_initial_events()
+        stream, _opening = self._open()
         self._post()
         self.clock += sse_provider._UNREAD_INTERVAL
 
-        self.assertEqual(self._totals(provider.poll("dirty")), [1])
+        self.assertEqual(self._totals(stream.wake()), [1])
 
     def test_a_clean_wake_up_recounts_nothing(self):
-        provider = ChatSSEProvider(self.user, None)
-        provider.get_initial_events()
+        stream, _opening = self._open()
         self._post()
         self.clock += sse_provider._UNREAD_INTERVAL
 
         with self.assertNumQueries(0):
-            events = provider.poll(None)
+            events = stream.wake(dirty=False)
 
-        self.assertEqual(
-            [name for name, _data in sent(events)], ["chat.message.created"]
-        )
+        self.assertEqual([name for name, _data in events], ["chat.message.created"])
 
     def test_a_recount_held_back_by_the_interval_is_owed(self):
         """Or the counts of a burst would stop at its first message."""
-        provider = ChatSSEProvider(self.user, None)
-        provider.get_initial_events()
+        stream, _opening = self._open()
         self._post()
         self.clock += sse_provider._UNREAD_INTERVAL
-        self.assertEqual(self._totals(provider.poll("dirty")), [1])
+        self.assertEqual(self._totals(stream.wake()), [1])
 
         self._post()
-        self.assertEqual(self._totals(provider.poll("dirty")), [])
+        self.assertEqual(self._totals(stream.wake()), [])
         self.clock += sse_provider._UNREAD_INTERVAL - 1
-        self.assertEqual(self._totals(provider.poll(None)), [])
+        self.assertEqual(self._totals(stream.tick()), [])
         self.clock += 1
-        self.assertEqual(self._totals(provider.poll(None)), [2])
-        self.assertEqual(self._totals(provider.poll(None)), [])
+        self.assertEqual(self._totals(stream.tick()), [2])
+        self.assertEqual(self._totals(stream.tick()), [])
 
     def test_a_recount_that_fails_keeps_the_events_read_with_it(self):
-        """The cursor has moved past them: lost here, they are lost for the
+        """The stream has read past them: lost here, they are lost for the
         connection. The counts follow once the database answers again."""
-        provider = ChatSSEProvider(self.user, None)
-        provider.get_initial_events()
+        stream, _opening = self._open()
         self._post()
         self.clock += sse_provider._UNREAD_INTERVAL
 
@@ -352,10 +364,8 @@ class UnreadCountsTests(StreamTestCase):
             ),
             self.assertLogs(sse_provider.logger, level="ERROR"),
         ):
-            events = provider.poll("dirty")
+            events = stream.wake()
 
-        self.assertEqual(
-            [name for name, _data in sent(events)], ["chat.message.created"]
-        )
+        self.assertEqual([name for name, _data in events], ["chat.message.created"])
         self.clock += sse_provider._UNREAD_INTERVAL
-        self.assertEqual(self._totals(provider.poll(None)), [1])
+        self.assertEqual(self._totals(stream.tick()), [1])

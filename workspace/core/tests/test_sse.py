@@ -1,23 +1,24 @@
-"""Tests for workspace.core.sse global SSE stream generators.
+"""Tests for the global SSE stream: what a connection reads, and its body.
 
-Validates that both the Pub/Sub and polling generators honor the
-_MAX_CONNECTION_SECONDS budget - they must return cleanly so the browser
-can auto-reconnect, and the finally blocks must run (pubsub cleanup,
-Prometheus gauge decrement).
+``UserStream`` is the reading - the user's log from where the page stood, and
+what each provider adds. The body around it honours the connection budget
+(``_MAX_CONNECTION_SECONDS``): it must return cleanly so the browser can
+reconnect, and its ``finally`` block must run (the subscription closed, the
+Prometheus gauge decremented).
 """
 
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import orjson
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone, translation
 from prometheus_client import REGISTRY
 
-from workspace.core.sse_registry import push_user_event
+from workspace.core.event_log import START
+from workspace.core.sse_registry import log_head, push_user_event
 from workspace.core.views import sse
+from workspace.core.views.sse import UserStream
 from workspace.imports.sse_provider import ImportsSSEProvider
 from workspace.users.services import presence_stream
 from workspace.users.services.settings import set_setting
@@ -38,12 +39,264 @@ def _sample(name, labels=None):
 def _fake_hub(*notifications):
     """A hub whose subscription hands out *notifications*, then nothing."""
     hub = MagicMock()
+    hub.transport = "pubsub"
     remaining = iter(notifications)
     hub.subscribe.return_value.wait.side_effect = lambda timeout: next(remaining, {})
     return hub
 
 
-class StreamMaxDurationTests(TestCase):
+def _provider(initial=(), polled=()):
+    """A provider that says *initial* on connect and *polled* at each poll."""
+    provider = MagicMock()
+    provider.get_initial_events.return_value = list(initial)
+    provider.poll.return_value = list(polled)
+    provider.relay.return_value = True
+    return provider
+
+
+def _types(events):
+    return [event["type"] for _slug, event, _position in events]
+
+
+class UserStreamTests(TestCase):
+    """What a connection reads. The providers are stand-ins under slugs
+    nobody registered, so the log takes any type for them."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = User.objects.create_user(username="sse-reader", password="p")
+
+    def _stream(self, cursor=None, **providers):
+        with patch.object(sse, "_init_providers", return_value=providers):
+            return UserStream(self.user, cursor)
+
+    def _push(self, slug, event_type, **options):
+        push_user_event(slug, self.user.id, _event(event_type), **options)
+        return log_head(self.user.id)
+
+    def test_a_page_that_just_loaded_is_not_sent_what_came_before(self):
+        """It rendered from the database: it already reflects it."""
+        self._push("x", "old")
+        stream = self._stream(x=_provider())
+
+        self.assertEqual(stream.open(), [])
+        new = self._push("x", "new")
+
+        self.assertEqual(stream.advance(), [("x", _event("new"), new)])
+        self.assertEqual(stream.advance(), [])
+
+    def test_a_stream_opened_again_resumes_from_where_the_page_stood(self):
+        first = self._push("x", "a")
+        second = self._push("x", "b")
+
+        stream = self._stream(first, x=_provider())
+
+        self.assertEqual(stream.open(), [("x", _event("b"), second)])
+        self.assertIs(stream.resumed, True)
+
+    def test_a_provider_is_told_whether_the_page_resumes(self):
+        with patch.object(sse, "_init_providers", return_value={}) as start:
+            UserStream(self.user)
+            UserStream(self.user, START)
+
+        self.assertEqual([call.args[1] for call in start.call_args_list], [False, True])
+
+    def test_what_a_provider_says_on_connect_comes_before_the_replay(self):
+        self._push("x", "queued")
+        stream = self._stream(START, x=_provider(initial=[_event("state")]))
+
+        self.assertEqual(_types(stream.open()), ["state", "queued"])
+
+    def test_an_event_from_the_log_names_its_own_position(self):
+        stream = self._stream(x=_provider())
+        first = self._push("x", "a")
+        second = self._push("x", "b")
+
+        self.assertEqual(
+            [position for _slug, _event, position in stream.advance()],
+            [first, second],
+        )
+
+    def test_an_event_a_provider_made_names_where_the_stream_has_read_to(self):
+        """A page takes the position of the last event it applied for its
+        cursor, whoever sent it: a count that named none would leave the page
+        on an older one, and one that named the head would skip the log."""
+        stream = self._stream(x=_provider(polled=[_event("count")]))
+        head = self._push("x", "a")
+
+        events = stream.advance()
+
+        self.assertEqual(events[-1], ("x", _event("count"), head))
+
+    def test_a_stream_that_read_nothing_yet_still_names_where_it_stands(self):
+        """Its first events are the state the providers describe. A page that
+        loses the stream right after resumes from there, not from wherever the
+        log has got to since."""
+        at_connect = self._push("x", "before")
+        stream = self._stream(x=_provider(initial=[_event("state")]))
+
+        self.assertEqual(stream.open(), [("x", _event("state"), at_connect)])
+
+        missed = self._push("x", "missed")
+        reopened = self._stream(at_connect, x=_provider())
+        self.assertEqual(reopened.open(), [("x", _event("missed"), missed)])
+
+    def test_the_events_of_a_provider_that_does_not_run_are_passed_over(self):
+        """A module hidden from the user: its events stay in the log, and the
+        stream goes on past them."""
+        stream = self._stream(x=_provider())
+        self._push("hidden", "secret")
+        shown = self._push("x", "shown")
+
+        self.assertEqual(stream.advance(), [("x", _event("shown"), shown)])
+
+        self._push("hidden", "more")
+        self.assertEqual(stream.advance(), [])
+        self.assertEqual(stream.cursor, log_head(self.user.id))
+
+    def test_a_provider_sees_each_event_of_its_own_and_may_hold_it_back(self):
+        quiet = _provider()
+        quiet.relay.return_value = False
+        stream = self._stream(x=_provider(), quiet=quiet)
+        self._push("quiet", "held")
+        self._push("x", "sent")
+
+        self.assertEqual(_types(stream.advance()), ["sent"])
+        quiet.relay.assert_called_once_with(_event("held"), replayed=False)
+
+    def test_an_event_queued_before_the_connection_is_said_replayed(self):
+        cursor = log_head(self.user.id)
+        self._push("x", "during the gap")
+        provider = _provider()
+        stream = self._stream(cursor, x=provider)
+
+        stream.open()
+        self._push("x", "live")
+        stream.advance()
+
+        self.assertEqual(
+            [call.kwargs["replayed"] for call in provider.relay.call_args_list],
+            [True, False],
+        )
+
+    def test_an_event_its_provider_fails_to_look_at_still_goes_out(self):
+        """Only a provider that says so holds an event back. Dropped on a
+        failure, it would be lost for good: the cursor moves past it."""
+        broken = _provider()
+        broken.relay.side_effect = RuntimeError("down")
+        stream = self._stream(x=_provider(), broken=broken)
+        self._push("broken", "kept")
+        self._push("x", "sent")
+
+        with self.assertLogs("workspace.core.views.sse", level="ERROR"):
+            events = stream.advance()
+
+        self.assertEqual(_types(events), ["kept", "sent"])
+        self.assertEqual(stream.cursor, log_head(self.user.id))
+
+    def test_a_timer_tick_polls_every_provider_clean(self):
+        first, second = _provider(), _provider()
+        stream = self._stream(first=first, second=second)
+
+        stream.advance()
+
+        first.poll.assert_called_once_with(False)
+        second.poll.assert_called_once_with(False)
+
+    def test_a_notification_polls_the_providers_it_names(self):
+        named, clean, other = _provider(), _provider(), _provider()
+        stream = self._stream(named=named, clean=clean, other=other)
+
+        stream.advance({"named": True, "clean": False, "gone": True})
+
+        named.poll.assert_called_once_with(True)
+        clean.poll.assert_called_once_with(False)
+        other.poll.assert_not_called()
+
+    def test_a_tick_polls_the_providers_no_notification_named_too(self):
+        named, other = _provider(), _provider()
+        stream = self._stream(named=named, other=other)
+
+        stream.advance({"named": True}, tick=True)
+
+        named.poll.assert_called_once_with(True)
+        other.poll.assert_called_once_with(False)
+
+    def test_a_notification_for_one_provider_still_reads_the_whole_log(self):
+        """One wake-up is all the user's streams get when two events land
+        together."""
+        stream = self._stream(x=_provider(), y=_provider())
+        self._push("x", "a")
+        self._push("y", "b")
+
+        self.assertEqual(_types(stream.advance({"x": True})), ["a", "b"])
+
+    def test_a_provider_that_fails_to_poll_costs_the_others_nothing(self):
+        broken = _provider()
+        broken.poll.side_effect = RuntimeError("down")
+        stream = self._stream(broken=broken, x=_provider(polled=[_event("count")]))
+
+        with self.assertLogs("workspace.core.views.sse", level="ERROR"):
+            events = stream.advance()
+
+        self.assertEqual(_types(events), ["count"])
+
+    def test_a_log_that_cannot_be_read_is_read_again_from_the_same_place(self):
+        stream = self._stream(x=_provider(polled=[_event("count")]))
+        missed = self._push("x", "a")
+
+        with (
+            patch.object(sse, "read_events", side_effect=ConnectionError("down")),
+            self.assertLogs("workspace.core.views.sse", level="ERROR"),
+        ):
+            # The providers still answer.
+            self.assertEqual(_types(stream.advance()), ["count"])
+
+        self.assertEqual(stream.advance()[0], ("x", _event("a"), missed))
+
+    def test_a_log_that_cannot_be_read_leaves_the_opening_short(self):
+        stream = self._stream(START, x=_provider(initial=[_event("state")]))
+
+        with (
+            patch.object(sse, "read_events", side_effect=ConnectionError("down")),
+            self.assertLogs("workspace.core.views.sse", level="ERROR"),
+        ):
+            events = stream.open()
+
+        self.assertEqual(_types(events), ["state"])
+        self.assertEqual(stream.failed, ["log"])
+
+
+class IncomingCursorTests(TestCase):
+    def test_the_browser_replays_the_last_id_in_a_header(self):
+        request = RequestFactory().get("/api/v1/stream", HTTP_LAST_EVENT_ID="12-3")
+        self.assertEqual(sse._incoming_cursor(request), "12-3")
+
+    def test_a_reopened_stream_may_pass_its_cursor_in_the_query_string(self):
+        """A page-driven reconnect is a new EventSource - it sends no header."""
+        request = RequestFactory().get("/api/v1/stream", {"last_event_id": "12-3"})
+        self.assertEqual(sse._incoming_cursor(request), "12-3")
+
+    def test_the_header_wins_over_the_query_string(self):
+        request = RequestFactory().get(
+            "/api/v1/stream", {"last_event_id": "1-0"}, HTTP_LAST_EVENT_ID="12-3"
+        )
+        self.assertEqual(sse._incoming_cursor(request), "12-3")
+
+    def test_the_cursor_is_rebuilt_from_the_position_it_names(self):
+        """The stream writes it back in its ``id:`` lines, never the raw text."""
+        request = RequestFactory().get("/api/v1/stream", HTTP_LAST_EVENT_ID="0012-03")
+        self.assertEqual(sse._incoming_cursor(request), "12-3")
+
+    def test_an_unusable_cursor_starts_the_stream_afresh(self):
+        """A truncated header, an id minted before the log, a made-up value."""
+        for raw in ["", "12", "not-a-position", "eyJjaGF0IjoiMTIifQ", "*" * 600]:
+            with self.subTest(raw=raw):
+                request = RequestFactory().get("/api/v1/stream", {"last_event_id": raw})
+                self.assertIsNone(sse._incoming_cursor(request))
+
+
+class StreamBodyTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.user = User.objects.create_user(username="sse-user", password="p")
@@ -52,32 +305,37 @@ class StreamMaxDurationTests(TestCase):
         self.request = RequestFactory().get("/api/v1/stream")
         self.request.user = self.user
 
-    def test_polling_stream_returns_when_max_duration_reached(self):
-        with (
-            patch.object(sse, "_MAX_CONNECTION_SECONDS", -1),
-            patch.object(sse, "_init_providers", return_value={}),
-            patch("workspace.core.views.sse.time.sleep"),
-        ):
-            chunks = list(sse._event_stream_polling(self.request))
+    def _run(self, hub, providers=None, budget=-1, clock=None):
+        """The chunks of a stream over *hub*, cut by its connection budget."""
+        patches = [
+            patch.object(sse, "_MAX_CONNECTION_SECONDS", budget),
+            patch.object(sse, "_init_providers", return_value=providers or {}),
+            patch.object(sse, "get_hub", return_value=hub),
+        ]
+        if clock is not None:
+            times = iter(clock)
+            patches.append(
+                patch(
+                    "workspace.core.views.sse.time.monotonic",
+                    side_effect=lambda: next(times),
+                )
+            )
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return list(sse._event_stream(self.request))
 
-        # No providers -> no initial events; budget exhausted -> exit before any keepalive/poll.
-        self.assertEqual(chunks, [])
-
-    def test_pubsub_stream_returns_and_cleans_up_when_max_duration_reached(self):
+    def test_returns_and_cleans_up_when_max_duration_reached(self):
         hub = _fake_hub()
 
-        with (
-            patch.object(sse, "_MAX_CONNECTION_SECONDS", -1),
-            patch.object(sse, "_init_providers", return_value={}),
-        ):
-            chunks = list(sse._event_stream_pubsub(self.request, hub))
+        chunks = self._run(hub)
 
         self.assertEqual(chunks, [])
         # finally block must run: the subscription is closed as it was opened.
         hub.subscribe.assert_called_once_with(self.user.id)
         hub.subscribe.return_value.close.assert_called_once()
 
-    def test_pubsub_stream_subscribes_before_building_its_initial_events(self):
+    def test_subscribes_before_building_its_initial_events(self):
         """A notification sent while the initial events are built must not
         fall between them and the subscription."""
         order = []
@@ -86,16 +344,95 @@ class StreamMaxDurationTests(TestCase):
         hub.subscribe.side_effect = lambda user_id: (
             order.append("subscribe") or subscription
         )
-        provider = MagicMock()
+        provider = _provider()
         provider.get_initial_events.side_effect = lambda: order.append("initial") or []
 
-        with (
-            patch.object(sse, "_MAX_CONNECTION_SECONDS", -1),
-            patch.object(sse, "_init_providers", return_value={"chat": provider}),
-        ):
-            list(sse._event_stream_pubsub(self.request, hub))
+        self._run(hub, {"chat": provider})
 
         self.assertEqual(order, ["subscribe", "initial"])
+
+    def test_an_event_goes_out_with_the_position_to_resume_from(self):
+        position = log_head(self.user.id)
+        provider = _provider(initial=[_event("chat.unread.changed", {"total": 2})])
+
+        (chunk,) = self._run(_fake_hub(), {"chat": provider})
+
+        self.assertEqual(
+            chunk,
+            "event: sse\n"
+            f"id: {position}\n"
+            'data: {"type":"chat.unread.changed","data":{"total":2}}\n\n',
+        )
+
+    def test_an_event_queued_while_the_stream_waits_goes_out_on_its_wake_up(self):
+        hub = _fake_hub({"x": False})
+        hub.subscribe.return_value.wait.side_effect = lambda timeout: (
+            push_user_event("x", self.user.id, _event("x.thing.happened"))
+            or {"x": False}
+        )
+
+        chunks = self._run(hub, {"x": _provider()}, budget=1, clock=[0, 0, 0, 999])
+
+        self.assertEqual(
+            [event["type"] for event in _payloads(chunks)], ["x.thing.happened"]
+        )
+
+    def test_a_tick_comes_due_however_often_notifications_arrive(self):
+        """A busy conversation wakes the stream before each wait runs out.
+        The providers that follow the clock (presence) must still be looked
+        at, on the time a quiet stream would have looked at them."""
+        hub = _fake_hub({"chat": True}, {"chat": True})
+        chat, presence = _provider(), _provider()
+
+        # Woken at 1 s, then at 6 s: past the tick due at 5 s. Then the budget.
+        self._run(
+            hub,
+            {"chat": chat, "presence": presence},
+            budget=100,
+            clock=[0.0, 0.0, 1.0, 1.0, 6.0, 999.0],
+        )
+
+        self.assertEqual(
+            [call.args for call in chat.poll.call_args_list], [(True,), (True,)]
+        )
+        presence.poll.assert_called_once_with(False)
+        waits = hub.subscribe.return_value.wait.call_args_list
+        self.assertEqual([call.kwargs["timeout"] for call in waits], [5.0, 4.0])
+
+    def test_a_stream_that_cannot_tell_where_it_starts_ends_at_once(self):
+        """The browser opens it again by itself, and the page re-syncs."""
+        hub = _fake_hub()
+
+        with (
+            patch.object(sse, "log_head", side_effect=ConnectionError("down")),
+            self.assertLogs("workspace.core.views.sse", level="ERROR"),
+        ):
+            chunks = self._run(hub, {"chat": _provider(initial=[_event("state")])})
+
+        self.assertEqual(chunks, [])
+        hub.subscribe.assert_not_called()
+
+    def test_releases_the_connection_before_each_wait(self):
+        """A stream spends most of its half hour waiting, and must not hold a
+        database connection meanwhile: on PostgreSQL the pool gives each
+        process four, so a handful of open tabs would leave none for any other
+        request. The pool cannot be reproduced on the SQLite test database, so
+        the contract is checked where it is kept."""
+        calls = []
+        hub = _fake_hub()
+        hub.subscribe.return_value.wait.side_effect = lambda timeout: (
+            calls.append("wait") or {}
+        )
+        release = patch.object(
+            sse, "close_old_connections", side_effect=lambda: calls.append("release")
+        )
+        release.start()
+        self.addCleanup(release.stop)
+
+        # Two rounds, then the budget ends the stream.
+        self._run(hub, budget=1, clock=[0.0, 0.0, 0.0, 0.0, 0.0, 999.0])
+
+        self.assertEqual(calls, ["release", "wait", "release", "wait"])
 
 
 class MetricsTests(TestCase):
@@ -109,172 +446,82 @@ class MetricsTests(TestCase):
         self.request = RequestFactory().get("/api/v1/stream")
         self.request.user = self.user
 
-    def test_emit_initial_events_increments_events_emitted(self):
-        provider = MagicMock()
-        provider.get_initial_events.return_value = [
-            (_event("chat.message.created", {"uuid": "m-1"}), "evt-1"),
-            (_event("chat.message.created", {"uuid": "m-2"}), "evt-2"),
-        ]
+    def _run(self, hub, providers, budget=-1, clock=None):
+        with (
+            patch.object(sse, "_MAX_CONNECTION_SECONDS", budget),
+            patch.object(sse, "_init_providers", return_value=providers),
+            patch.object(sse, "get_hub", return_value=hub),
+        ):
+            if clock is None:
+                return list(sse._event_stream(self.request))
+            times = iter(clock)
+            with patch(
+                "workspace.core.views.sse.time.monotonic",
+                side_effect=lambda: next(times),
+            ):
+                return list(sse._event_stream(self.request))
+
+    def test_each_event_sent_is_counted_under_its_provider_and_type(self):
+        provider = _provider(
+            initial=[
+                _event("chat.message.created", {"uuid": "m-1"}),
+                _event("chat.message.created", {"uuid": "m-2"}),
+            ]
+        )
         labels = {"provider": "chat", "event": "chat.message.created"}
         before = _sample("sse_events_emitted_total", labels)
 
-        chunks = list(sse._emit_initial_events({"chat": provider}, self.user.id, {}))
+        chunks = self._run(_fake_hub(), {"chat": provider})
 
         self.assertEqual(len(chunks), 2)
         self.assertEqual(_sample("sse_events_emitted_total", labels) - before, 2)
 
-    def test_poll_provider_observes_duration_and_increments_events(self):
-        provider = MagicMock()
-        provider.poll.return_value = [(_event("calendar.event.updated"), "evt-3")]
-        ev_labels = {"provider": "calendar", "event": "calendar.event.updated"}
-        before_count = _sample(
-            "sse_provider_poll_duration_seconds_count",
-            {"provider": "calendar"},
-        )
-        before_events = _sample("sse_events_emitted_total", ev_labels)
+    def test_a_poll_is_timed_under_its_provider(self):
+        provider = _provider(polled=[_event("calendar.event.updated")])
+        duration = "sse_provider_poll_duration_seconds_count"
+        before = _sample(duration, {"provider": "calendar"})
+        with patch.object(sse, "_init_providers", return_value={"calendar": provider}):
+            stream = UserStream(self.user)
 
-        chunks = list(sse._poll_provider("calendar", provider, None, self.user.id, {}))
+        events = stream.advance()
 
-        self.assertEqual(len(chunks), 1)
-        after_count = _sample(
-            "sse_provider_poll_duration_seconds_count",
-            {"provider": "calendar"},
-        )
-        self.assertEqual(after_count - before_count, 1)
-        self.assertEqual(
-            _sample("sse_events_emitted_total", ev_labels) - before_events, 1
-        )
+        self.assertEqual(len(events), 1)
+        self.assertEqual(_sample(duration, {"provider": "calendar"}) - before, 1)
 
-    def test_polling_stream_increments_forced_reconnect_when_budget_exhausted(self):
-        before = _sample("sse_forced_reconnects_total", {"transport": "polling"})
-        with (
-            patch.object(sse, "_MAX_CONNECTION_SECONDS", -1),
-            patch.object(sse, "_init_providers", return_value={}),
-            patch("workspace.core.views.sse.time.sleep"),
-        ):
-            list(sse._event_stream_polling(self.request))
-        after = _sample("sse_forced_reconnects_total", {"transport": "polling"})
-        self.assertEqual(after - before, 1)
-
-    def test_pubsub_stream_increments_forced_reconnect_when_budget_exhausted(self):
+    def test_a_stream_cut_by_its_budget_is_counted_under_its_transport(self):
         before = _sample("sse_forced_reconnects_total", {"transport": "pubsub"})
-        with (
-            patch.object(sse, "_MAX_CONNECTION_SECONDS", -1),
-            patch.object(sse, "_init_providers", return_value={}),
-        ):
-            list(sse._event_stream_pubsub(self.request, _fake_hub()))
+
+        self._run(_fake_hub(), {})
+
         after = _sample("sse_forced_reconnects_total", {"transport": "pubsub"})
         self.assertEqual(after - before, 1)
 
-    def test_pubsub_stream_increments_pubsub_messages_on_real_message(self):
-        # One notification, then nothing; budget cuts the loop on the 2nd iter.
-        provider = MagicMock()
-        provider.poll.return_value = []
-        hub = _fake_hub({"chat": True})
-
+    def test_a_notification_acted_on_is_counted(self):
+        # One notification, then the budget cuts the loop on the second round.
+        provider = _provider()
         before = _sample("sse_pubsub_messages_total")
 
-        # Use a tiny but positive budget so the first iteration runs, then we cut.
-        # We patch monotonic to advance past the budget after the first message.
-        times = iter([0.0, 0.0, 999.0, 999.0, 999.0])
-        with (
-            patch.object(sse, "_MAX_CONNECTION_SECONDS", 1),
-            patch.object(sse, "_init_providers", return_value={"chat": provider}),
-            patch(
-                "workspace.core.views.sse.time.monotonic",
-                side_effect=lambda: next(times),
-            ),
-        ):
-            list(sse._event_stream_pubsub(self.request, hub))
-
-        after = _sample("sse_pubsub_messages_total")
-        self.assertEqual(after - before, 1)
-        # Polled for the notification, with a dirty value rather than None.
-        provider.poll.assert_called_once()
-        self.assertIsNotNone(provider.poll.call_args.args[0])
-
-    def test_pubsub_stream_polls_a_clean_wake_up_like_a_timer_tick(self):
-        provider = MagicMock()
-        provider.poll.return_value = []
-        times = iter([0.0, 0.0, 999.0, 999.0, 999.0])
-        with (
-            patch.object(sse, "_MAX_CONNECTION_SECONDS", 1),
-            patch.object(sse, "_init_providers", return_value={"chat": provider}),
-            patch(
-                "workspace.core.views.sse.time.monotonic",
-                side_effect=lambda: next(times),
-            ),
-        ):
-            list(sse._event_stream_pubsub(self.request, _fake_hub({"chat": False})))
-
-        provider.poll.assert_called_once_with(None)
-
-
-class StreamDatabaseConnectionTests(TestCase):
-    """A stream spends most of its half hour waiting, and must not hold a
-    database connection meanwhile: on PostgreSQL the pool gives each process
-    four, so a handful of open tabs would leave none for any other request.
-
-    The pool cannot be reproduced on the SQLite test database, so the contract
-    is checked where it is kept: the connection is handed back before every
-    wait.
-    """
-
-    @classmethod
-    def setUpTestData(cls):
-        cls.user = User.objects.create_user(username="sse-db", password="p")
-
-    def setUp(self):
-        self.request = RequestFactory().get("/api/v1/stream")
-        self.request.user = self.user
-
-    def test_pubsub_stream_releases_the_connection_before_each_wait(self):
-        calls = []
-        hub = MagicMock()
-        hub.subscribe.return_value.wait.side_effect = lambda timeout: (
-            calls.append("wait") or {}
+        self._run(
+            _fake_hub({"chat": True}),
+            {"chat": provider},
+            budget=1,
+            clock=[0.0, 0.0, 0.0, 999.0, 999.0],
         )
-        # Two rounds, then the budget ends the stream.
-        times = iter([0.0, 0.0, 0.0, 0.0, 0.0, 999.0])
-        with (
-            patch.object(sse, "_MAX_CONNECTION_SECONDS", 1),
-            patch.object(sse, "_init_providers", return_value={}),
-            patch.object(
-                sse,
-                "close_old_connections",
-                side_effect=lambda: calls.append("release"),
-            ),
-            patch(
-                "workspace.core.views.sse.time.monotonic",
-                side_effect=lambda: next(times),
-            ),
-        ):
-            list(sse._event_stream_pubsub(self.request, hub))
 
-        self.assertEqual(calls, ["release", "wait", "release", "wait"])
+        self.assertEqual(_sample("sse_pubsub_messages_total") - before, 1)
+        provider.poll.assert_called_once_with(True)
 
-    def test_polling_stream_releases_the_connection_before_each_wait(self):
-        calls = []
-        times = iter([0.0, 0.0, 0.0, 0.0, 999.0, 999.0])
-        # The stream's clock alone: patching time.time itself would also feed
-        # this script to prometheus_client, which reads it when it creates a
-        # labelled metric for the first time in the process.
-        clock = SimpleNamespace(
-            time=lambda: next(times), sleep=lambda seconds: calls.append("wait")
+    def test_a_clean_wake_up_polls_like_a_timer_tick(self):
+        provider = _provider()
+
+        self._run(
+            _fake_hub({"chat": False}),
+            {"chat": provider},
+            budget=1,
+            clock=[0.0, 0.0, 0.0, 999.0, 999.0],
         )
-        with (
-            patch.object(sse, "_MAX_CONNECTION_SECONDS", 1),
-            patch.object(sse, "_init_providers", return_value={}),
-            patch.object(
-                sse,
-                "close_old_connections",
-                side_effect=lambda: calls.append("release"),
-            ),
-            patch.object(sse, "time", clock),
-        ):
-            list(sse._event_stream_polling(self.request))
 
-        self.assertEqual(calls, ["release", "wait"])
+        provider.poll.assert_called_once_with(False)
 
 
 class StreamConstantTests(TestCase):
@@ -287,106 +534,6 @@ class StreamConstantTests(TestCase):
         # Anything under a minute is sub-calibrated: forces too many reconnects
         # which re-emit all initial snapshots and re-init providers.
         self.assertGreaterEqual(sse._MAX_CONNECTION_SECONDS, 60)
-
-
-class StreamCursorTests(TestCase):
-    """The single SSE id field has to carry every provider's resume point.
-
-    A stream multiplexes all providers onto one ``id:``; the browser replays
-    only the last one it saw, so an id naming a single provider would strand
-    every other provider's position on a reconnect.
-    """
-
-    def test_cursor_round_trips_through_the_event_id(self):
-        cursors = {"chat": "b0a1", "files": "42"}
-        encoded = sse.encode_stream_cursor(cursors)
-        self.assertNotIn("=", encoded)
-        self.assertEqual(sse.decode_stream_cursor(encoded), cursors)
-
-    def test_an_unusable_cursor_decodes_to_an_empty_map(self):
-        for raw in ["", None, "not-base64!!", "*" * 600, sse.encode_stream_cursor([1])]:
-            with self.subTest(raw=raw):
-                self.assertEqual(sse.decode_stream_cursor(raw), {})
-
-    def test_emitting_an_event_advances_only_its_own_provider(self):
-        cursors = {"chat": "old-message"}
-        chunk = sse._emit(
-            "files", _event("files.lock.released", {"a": 1}), "7", cursors
-        )
-
-        self.assertEqual(cursors, {"chat": "old-message", "files": "7"})
-        event_id = next(
-            line[4:] for line in chunk.split("\n") if line.startswith("id: ")
-        )
-        self.assertEqual(
-            sse.decode_stream_cursor(event_id),
-            {"chat": "old-message", "files": "7"},
-        )
-
-    def test_an_event_without_an_id_leaves_the_cursor_alone(self):
-        cursors = {"files": "7"}
-        chunk = sse._emit("chat", _event("chat.typing.started"), None, cursors)
-
-        self.assertEqual(cursors, {"files": "7"})
-        self.assertNotIn("id: ", chunk)
-
-    def test_providers_are_handed_their_own_resume_point(self):
-        raw = sse.encode_stream_cursor({"chat": "msg-uuid", "files": "12"})
-        request = RequestFactory().get("/api/v1/stream", HTTP_LAST_EVENT_ID=raw)
-        self.assertEqual(
-            sse._incoming_cursors(request), {"chat": "msg-uuid", "files": "12"}
-        )
-
-    def test_a_reopened_stream_may_pass_its_cursor_in_the_query_string(self):
-        """A page-driven reconnect is a new EventSource - it sends no header."""
-        raw = sse.encode_stream_cursor({"files": "12"})
-        request = RequestFactory().get("/api/v1/stream", {"last_event_id": raw})
-        self.assertEqual(sse._incoming_cursors(request), {"files": "12"})
-
-
-class ResumePointTests(TestCase):
-    """An id names every provider that keeps a place, not only the ones that
-    have sent an event: a page takes the id of the last event it applied for
-    its cursor, whichever provider sent it."""
-
-    @classmethod
-    def setUpTestData(cls):
-        cls.user = User.objects.create_user(username="sse-resume", password="p")
-
-    def tearDown(self):
-        cache.clear()
-
-    def _id_of_an_event_from_another_provider(self, cursors):
-        chunk = sse._emit("ai_stream", _event("ai.tool_call.started"), "t-1", cursors)
-        return next(line[4:] for line in chunk.split("\n") if line.startswith("id: "))
-
-    def test_a_stream_resumed_from_another_provider_s_id_skips_nothing(self):
-        """Were files missing from that id, the stream resumed from it would
-        start files at the head, after the lock release queued meanwhile."""
-        push_user_event("files", self.user.id, _event("files.operation.progressed"))
-        cursors = {}
-        sse._init_providers(self.user, cursors)
-        event_id = self._id_of_an_event_from_another_provider(cursors)
-
-        push_user_event("files", self.user.id, _event("files.lock.released"))
-        resumed = sse._init_providers(self.user, sse.decode_stream_cursor(event_id))
-
-        self.assertEqual(
-            [event["type"] for event, _ in resumed["files"].get_initial_events()],
-            ["files.lock.released"],
-        )
-
-    def test_a_resume_point_handed_in_is_the_one_given_back(self):
-        push_user_event("files", self.user.id, _event("files.operation.progressed"))
-        cursors = {"files": "0"}
-        sse._init_providers(self.user, cursors)
-        self.assertEqual(cursors["files"], "0")
-
-    def test_every_provider_started_is_named(self):
-        cursors = {}
-        providers = sse._init_providers(self.user, cursors)
-        self.assertTrue(providers)
-        self.assertEqual(set(cursors), set(providers))
 
 
 def _payloads(chunks):
@@ -409,9 +556,6 @@ class StreamSnapshotTests(TestCase):
     def setUpTestData(cls):
         cls.user = User.objects.create_user(username="sse-snapshot", password="p")
 
-    def tearDown(self):
-        cache.clear()
-
     def test_anonymous_is_refused_like_on_the_stream(self):
         self.assertEqual(self.client.get(self.URL).status_code, 403)
         self.assertEqual(self.client.get("/api/v1/stream").status_code, 403)
@@ -422,9 +566,7 @@ class StreamSnapshotTests(TestCase):
 
     def test_answers_what_a_stream_opens_with(self):
         """Compared on the registered providers: a new one is covered as it comes."""
-        providers = sse._init_providers(self.user, {})
-        self.assertTrue(providers)
-        opening = _payloads(sse._emit_initial_events(providers, self.user.id, {}))
+        opening = [event for _slug, event, _position in UserStream(self.user).open()]
         self.assertTrue(opening)
 
         self.client.force_login(self.user)
@@ -466,7 +608,7 @@ class StreamSnapshotTests(TestCase):
         broken.get_initial_events.side_effect = RuntimeError("down")
         working = MagicMock()
         working.get_initial_events.return_value = [
-            (_event("notifications.unread.changed", {"count": 4}), "evt-1")
+            _event("notifications.unread.changed", {"count": 4})
         ]
         self.client.force_login(self.user)
 
@@ -507,6 +649,29 @@ class StreamSnapshotTests(TestCase):
             ):
                 self.assertIs(self.client.get(self.URL).json()["complete"], False)
 
+    def test_a_log_that_cannot_be_read_leaves_the_answer_incomplete(self):
+        self.client.force_login(self.user)
+        with (
+            patch.object(sse, "read_events", side_effect=ConnectionError("down")),
+            self.assertLogs("workspace.core.views.sse", level="ERROR"),
+        ):
+            response = self.client.get(self.URL, {"last_event_id": START})
+
+        self.assertIs(response.json()["complete"], False)
+
+    def test_an_end_of_log_that_cannot_be_read_leaves_the_answer_incomplete(self):
+        """Where the stream starts is unknown: nothing is answered that the
+        page could take for the whole."""
+        self.client.force_login(self.user)
+        with (
+            patch.object(sse, "log_head", side_effect=ConnectionError("down")),
+            self.assertLogs("workspace.core.views.sse", level="ERROR"),
+        ):
+            response = self.client.get(self.URL)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"events": [], "complete": False})
+
     def test_a_provider_that_cannot_start_leaves_the_answer_incomplete(self):
         self.client.force_login(self.user)
         with (
@@ -535,8 +700,7 @@ class StreamSnapshotTests(TestCase):
         # A page that has just rendered already reflects it.
         self.assertNotIn("files.lock.released", types(self.client.get(self.URL)))
 
-        cursor = sse.encode_stream_cursor({"files": "0"})
-        back = self.client.get(self.URL, {"last_event_id": cursor})
+        back = self.client.get(self.URL, {"last_event_id": START})
         self.assertIn(
             {"type": "files.lock.released", "data": released},
             back.json()["events"],
@@ -545,11 +709,10 @@ class StreamSnapshotTests(TestCase):
     def test_reading_consumes_nothing(self):
         """The stream must still find what a snapshot read."""
         push_user_event("files", self.user.id, _event("files.lock.released"))
-        cursor = sse.encode_stream_cursor({"files": "0"})
         self.client.force_login(self.user)
 
         def queued():
-            answer = self.client.get(self.URL, {"last_event_id": cursor}).json()
+            answer = self.client.get(self.URL, {"last_event_id": START}).json()
             return [
                 event
                 for event in answer["events"]
@@ -559,8 +722,8 @@ class StreamSnapshotTests(TestCase):
         self.assertEqual(len(queued()), 1)
         self.assertEqual(queued(), queued())
 
-        provider = sse._init_providers(self.user, {"files": "0"})["files"]
-        self.assertEqual(len(provider.get_initial_events()), 1)
+        opening = UserStream(self.user, START).open()
+        self.assertIn("files.lock.released", _types(opening))
 
     def test_built_in_the_zone_and_language_a_stream_runs_in(self):
         """A stream body runs once the middlewares have left, in UTC and in the
@@ -645,11 +808,11 @@ class StreamModuleVisibilityTests(TestCase):
 
     def test_a_hidden_module_provides_no_events(self):
         regular = User.objects.create_user(username="regular", password="p")
-        self.assertNotIn("imports", sse._init_providers(regular, {}))
+        self.assertNotIn("imports", sse._init_providers(regular, False))
 
     def test_the_audience_gets_them(self):
         staff = User.objects.create_user(username="staff", password="p", is_staff=True)
-        self.assertIn("imports", sse._init_providers(staff, {}))
+        self.assertIn("imports", sse._init_providers(staff, False))
 
     def test_a_snapshot_leaves_a_hidden_module_out_too(self):
         regular = User.objects.create_user(username="regular", password="p")
@@ -664,7 +827,7 @@ class StreamModuleVisibilityTests(TestCase):
         with patch.object(
             ImportsSSEProvider,
             "get_initial_events",
-            return_value=[(_event("imports.job.progressed", job), None)],
+            return_value=[_event("imports.job.progressed", job)],
         ):
             self.assertIn("imports.job.progressed", types(staff))
             self.assertNotIn("imports.job.progressed", types(regular))

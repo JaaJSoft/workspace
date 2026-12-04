@@ -8,13 +8,14 @@ from django.test import TestCase
 
 from workspace.chat.models import Conversation
 from workspace.core.sse_registry import read_user_events
+from workspace.core.tests.streams import OpenStream
 from workspace.notifications.models import Notification
 from workspace.notifications.services.notifications import (
     notify,
     notify_many,
     notify_stream,
 )
-from workspace.notifications.sse_provider import SLUG, NotificationsSSEProvider
+from workspace.notifications.sse_provider import SLUG
 from workspace.users.serializers import UserSummarySerializer
 
 User = get_user_model()
@@ -24,12 +25,8 @@ UNREAD = "notifications.unread.changed"
 
 
 def told(user):
-    entries, _cursor = read_user_events(SLUG, user.pk, 0)
-    return [event for _seq, event in entries]
-
-
-def sent(events):
-    return [(event["type"], event["data"]) for event, _resume_point in events]
+    entries, _position = read_user_events(SLUG, user.pk)
+    return [event for _position, event in entries]
 
 
 class StreamTestCase(TestCase):
@@ -129,54 +126,54 @@ class NotificationsSSEProviderTests(StreamTestCase):
     def _notify(self, user, title="Shared"):
         return self._committed(notify, recipient=user, origin="files", title=title)
 
+    def _open(self, user, cursor=None):
+        stream = OpenStream(user, SLUG, cursor=cursor)
+        return stream, stream.open()
+
     def test_a_stream_opens_on_the_unread_count(self):
         self._notify(self.alice)
         self._notify(self.alice)
         self._notify(self.bob)
 
-        events = NotificationsSSEProvider(self.alice, None).get_initial_events()
+        stream, events = self._open(self.alice)
 
-        ((event, resume_point),) = events
-        self.assertEqual((event["type"], event["data"]), (UNREAD, {"count": 2}))
+        self.assertEqual(events, [(UNREAD, {"count": 2})])
+        ((_slug, event, _position),) = stream.sent
         self.assertIsNone(event["actor"])
-        self.assertIsNone(resume_point)
 
-    def test_a_dirty_wake_up_relays_the_notification_then_recounts(self):
-        provider = NotificationsSSEProvider(self.alice, None)
-        provider.get_initial_events()
+    def test_a_dirty_wake_up_tells_the_notification_then_recounts(self):
+        stream, _opening = self._open(self.alice)
         notif = self._notify(self.alice)
 
-        events = provider.poll("dirty")
+        events = stream.wake()
 
         self.assertEqual(
-            sent(events), [(CREATED, {"uuid": str(notif.pk)}), (UNREAD, {"count": 1})]
+            events, [(CREATED, {"uuid": str(notif.pk)}), (UNREAD, {"count": 1})]
         )
-        self.assertEqual([resume for _event, resume in events], ["1", None])
 
-    def test_a_clean_wake_up_relays_without_recounting(self):
-        provider = NotificationsSSEProvider(self.alice, None)
-        provider.get_initial_events()
+    def test_a_clean_wake_up_tells_it_without_recounting(self):
+        stream, _opening = self._open(self.alice)
         notif = self._notify(self.alice)
 
         with self.assertNumQueries(0):
-            events = provider.poll(None)
+            events = stream.wake(dirty=False)
 
-        self.assertEqual(sent(events), [(CREATED, {"uuid": str(notif.pk)})])
-        self.assertEqual(provider.poll(None), [])
+        self.assertEqual(events, [(CREATED, {"uuid": str(notif.pk)})])
+        self.assertEqual(stream.tick(), [])
 
     def test_a_stream_opened_again_replays_what_it_missed(self):
         self._notify(self.alice, "seen")
+        seen_at = OpenStream(self.alice, SLUG).cursor
         missed = self._notify(self.alice, "missed")
 
-        events = NotificationsSSEProvider(self.alice, "1").get_initial_events()
+        _stream, events = self._open(self.alice, cursor=seen_at)
 
         self.assertEqual(
-            sent(events), [(UNREAD, {"count": 2}), (CREATED, {"uuid": str(missed.pk)})]
+            events, [(UNREAD, {"count": 2}), (CREATED, {"uuid": str(missed.pk)})]
         )
 
-    def test_a_recount_that_fails_keeps_what_was_relayed(self):
-        provider = NotificationsSSEProvider(self.alice, None)
-        provider.get_initial_events()
+    def test_a_recount_that_fails_keeps_what_was_told(self):
+        stream, _opening = self._open(self.alice)
         notif = self._notify(self.alice)
 
         with (
@@ -184,8 +181,25 @@ class NotificationsSSEProviderTests(StreamTestCase):
                 "workspace.notifications.sse_provider.get_unread_count",
                 side_effect=RuntimeError("database is locked"),
             ),
-            self.assertLogs("workspace.notifications.sse_provider", level="ERROR"),
+            self.assertLogs("workspace.core.views.sse", level="ERROR"),
         ):
-            events = provider.poll("dirty")
+            events = stream.wake()
 
-        self.assertEqual(sent(events), [(CREATED, {"uuid": str(notif.pk)})])
+        self.assertEqual(events, [(CREATED, {"uuid": str(notif.pk)})])
+        # The count is owed: it follows as soon as it can be read.
+        self.assertEqual(stream.tick(), [(UNREAD, {"count": 1})])
+        self.assertEqual(stream.tick(), [])
+
+    def test_a_count_that_could_not_be_read_on_opening_follows_by_itself(self):
+        self._notify(self.alice)
+        stream = OpenStream(self.alice, SLUG)
+        with (
+            patch(
+                "workspace.notifications.sse_provider.get_unread_count",
+                side_effect=RuntimeError("database is locked"),
+            ),
+            self.assertLogs("workspace.core.views.sse", level="ERROR"),
+        ):
+            self.assertEqual(stream.open(), [])
+
+        self.assertEqual(stream.tick(), [(UNREAD, {"count": 1})])

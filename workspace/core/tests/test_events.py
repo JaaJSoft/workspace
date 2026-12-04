@@ -11,8 +11,10 @@ from django.test import TestCase
 from rest_framework import serializers
 
 from workspace.core import events
+from workspace.core.event_log import get_event_log
 from workspace.core.events import ActorField, Event, EventRegistry, emit, envelope
-from workspace.core.sse_registry import mailbox_head, read_user_events
+from workspace.core.sse_hub import get_hub
+from workspace.core.sse_registry import read_user_events
 
 User = get_user_model()
 
@@ -63,8 +65,8 @@ class NoteProgressed(Event):
 
 
 def queued(user):
-    entries, _cursor = read_user_events(STREAM, user.pk, 0)
-    return [event for _seq, event in entries]
+    entries, _position = read_user_events(STREAM, user.pk)
+    return [event for _position, event in entries]
 
 
 class EmitTests(TestCase):
@@ -206,12 +208,12 @@ class EmitTests(TestCase):
             emit(NoteSaved, self.note, actor=self.alice)
 
     def test_an_event_marks_its_stream_dirty_unless_ephemeral(self):
-        with patch("workspace.core.sse_registry.notify_sse") as notify:
+        with patch.object(get_hub(), "publish") as publish:
             self._emit(NoteSaved, self.note, to=self.bob)
             self._emit(CursorMoved, self.note, to=self.bob)
 
         self.assertEqual(
-            [call.kwargs["dirty"] for call in notify.call_args_list], [True, False]
+            [call.kwargs["dirty"] for call in publish.call_args_list], [True, False]
         )
 
     def test_a_type_says_how_long_it_is_worth_telling(self):
@@ -238,7 +240,8 @@ class EmitTests(TestCase):
             [(e["data"]["uuid"], e["data"]["progress"]) for e in queued(self.alice)],
             [("x-1", 0.5), ("x-2", 0.2)],
         )
-        self.assertEqual(mailbox_head(STREAM, self.alice.pk), 3)
+        # Collapsed when read: the log itself holds the three.
+        self.assertEqual(len(get_event_log().read(self.alice.pk)), 3)
 
 
 class EnvelopeTests(TestCase):

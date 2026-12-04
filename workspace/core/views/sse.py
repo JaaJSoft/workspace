@@ -12,6 +12,7 @@ from workspace.common.metrics import safe_counter, safe_gauge, safe_histogram
 
 from ..event_log import parse_position
 from ..module_guard import is_hidden_from
+from ..services.stream_access import access_stands
 from ..sse_hub import get_hub
 from ..sse_registry import log_head, read_events, sse_registry
 
@@ -44,6 +45,12 @@ SSE_FORCED_RECONNECTS = safe_counter(
     ["transport"],
 )
 
+SSE_ACCESS_ENDED = safe_counter(
+    f"{_P}_access_ended_total",
+    "Streams closed because the session or the account they were opened with "
+    "no longer lets them in, or because that could not be told",
+)
+
 SSE_PUBSUB_MESSAGES = safe_counter(
     f"{_P}_pubsub_messages_total",
     "Provider notifications acted on by a stream, several for one provider "
@@ -59,6 +66,10 @@ _MAX_CONNECTION_SECONDS = 1800
 # the timers of its providers are checked on, and the most a notification that
 # got lost delays an event.
 _TICK_SECONDS = 5
+
+# Seconds between two looks at whether a stream may still run: the longest
+# a sign-out or a disabled account goes on being sent events.
+_ACCESS_CHECK_SECONDS = 60
 
 # What a failed read of the log is named in ``UserStream.failed``.
 _LOG = "log"
@@ -273,6 +284,19 @@ def _open_stream(request):
         return None
 
 
+def _may_go_on(request):
+    """Whether the stream of *request* would still be let in, a failure
+    to tell counting as no: the browser opens the stream again, and that
+    request is judged like any other."""
+    try:
+        return access_stands(request)
+    except Exception:
+        logger.exception(
+            "Could not tell whether the stream of user %s may go on", request.user.pk
+        )
+        return False
+
+
 def _emit(slug, event, position):
     """Format one event of provider *slug*, naming where a page resumes."""
     SSE_EVENTS_EMITTED.labels(provider=slug, event=event["type"]).inc()
@@ -336,6 +360,7 @@ def _event_stream(request):
         start_time = time.monotonic()
         last_keepalive = start_time
         next_tick = start_time + _TICK_SECONDS
+        next_access_check = start_time + _ACCESS_CHECK_SECONDS
 
         while True:
             now = time.monotonic()
@@ -348,8 +373,17 @@ def _event_stream(request):
             # tabs would hold every connection of the worker.
             close_old_connections()
             # Blocks until a notification comes (gevent-friendly).
-            notified = subscription.wait(timeout=max(0.0, next_tick - now))
+            wake_by = min(next_tick, next_access_check)
+            notified = subscription.wait(timeout=max(0.0, wake_by - now))
             now = time.monotonic()
+
+            # Before anything more is sent: a stream outlives the sign-out or
+            # the disabling of its account by a minute at most.
+            if now >= next_access_check:
+                if not _may_go_on(request):
+                    SSE_ACCESS_ENDED.inc()
+                    return
+                next_access_check = now + _ACCESS_CHECK_SECONDS
 
             if now - last_keepalive >= 15:
                 yield ":keepalive\n\n"

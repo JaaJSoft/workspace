@@ -108,6 +108,7 @@ Beyond the standard `django_prometheus` series (HTTP requests by view, method an
 | `sse_events_emitted_total`                    | counter   | `provider`, `event`   | SSE events pushed to clients                     |
 | `sse_provider_poll_duration_seconds`          | histogram | `provider`            | Time spent inside one provider poll              |
 | `sse_forced_reconnects_total`                 | counter   | `transport`           | Streams closed on the connection budget (`pubsub` with Redis, `memory` without) |
+| `sse_access_ended_total`                      | counter   | -                     | Streams closed because the session or the account they were opened with no longer lets them in, or because that could not be told |
 | `sse_pubsub_messages_total`                   | counter   | -                     | Provider notifications a stream acted on, several for one provider counting once |
 
 `celery_queue_length` requires Redis as the broker; it reports nothing with the in-memory broker.

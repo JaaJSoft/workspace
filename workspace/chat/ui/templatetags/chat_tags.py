@@ -3,9 +3,25 @@ import json
 from django import template
 
 from workspace.chat.services.calls import call_duration_label
+from workspace.chat.services.system_messages import (
+    MEMBER_ADDED,
+    MEMBER_LEFT,
+    MEMBER_REMOVED,
+    RENAMED,
+    ROLE_CHANGED,
+    system_message_label,
+)
 from workspace.chat.services.tool_calls import display_args
 
 register = template.Library()
+
+_SYSTEM_ICONS = {
+    MEMBER_ADDED: "user-plus",
+    MEMBER_REMOVED: "user-minus",
+    MEMBER_LEFT: "log-out",
+    ROLE_CHANGED: "shield",
+    RENAMED: "pencil",
+}
 
 
 @register.filter
@@ -14,6 +30,19 @@ def call_duration(tool_data):
     if not isinstance(tool_data, dict):
         return ""
     return call_duration_label(tool_data)
+
+
+@register.filter
+def system_label(tool_data):
+    """What the line of a group change says, in the reader's language."""
+    return system_message_label(tool_data)
+
+
+@register.filter
+def system_icon(tool_data):
+    """The icon of a system line, by the kind of what it tells."""
+    kind = tool_data.get("type") if isinstance(tool_data, dict) else None
+    return _SYSTEM_ICONS.get(kind, "info")
 
 
 @register.filter

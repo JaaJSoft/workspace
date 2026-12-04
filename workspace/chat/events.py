@@ -119,10 +119,18 @@ class _AboutAConversation(Event):
         return member_user_ids(conversation.pk)
 
 
+class ConversationCreated(_AboutAConversation):
+    """A group was made: its people find it in their list before anyone
+    writes in it."""
+
+    type = "chat.conversation.created"
+
+
 class ConversationUpdated(_AboutAConversation):
     type = "chat.conversation.updated"
 
     title = serializers.CharField()
+    description = serializers.CharField()
 
 
 class ConversationRead(_AboutAConversation):
@@ -135,6 +143,43 @@ class ConversationCleared(_AboutAConversation):
     """Every message of the conversation is gone."""
 
     type = "chat.conversation.cleared"
+
+
+class _AboutAMember(Event):
+    """Told to the people of the conversation and to the member concerned,
+    who is no longer one of them once taken out."""
+
+    conversation = serializers.UUIDField(source="conversation_id")
+    user = serializers.SerializerMethodField()
+
+    def get_user(self, membership) -> dict:
+        return user_summary(membership.user)
+
+    @staticmethod
+    def recipients(membership, context):
+        return {*member_user_ids(membership.conversation_id), membership.user_id}
+
+
+class MemberAdded(_AboutAMember):
+    type = "chat.member.added"
+
+
+class MemberRemoved(_AboutAMember):
+    """Taken out by someone else, or by the groups the conversation follows."""
+
+    type = "chat.member.removed"
+
+
+class MemberLeft(_AboutAMember):
+    type = "chat.member.left"
+
+
+class MemberUpdated(_AboutAMember):
+    """The member's role changed."""
+
+    type = "chat.member.updated"
+
+    role = serializers.CharField()
 
 
 class TypingStarted(Event):

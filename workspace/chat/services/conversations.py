@@ -245,13 +245,15 @@ def ensure_group_admin(conversation_id):
 
 
 @transaction.atomic
-def end_membership(membership):
-    """Take *membership* out of its conversation, by leaving or by removal.
+def end_membership(membership, by=None):
+    """Take *membership* out of its conversation. *by* is who does it: the
+    member leaving, or someone removing them.
 
     A last admin going hands the group to its oldest remaining member rather
     than leaving it with nobody able to manage it.
     """
     from ..models import ConversationMember
+    from .group_changes import member_gone, role_changed
     from .pins import forget_pins
 
     lock_conversation(membership.conversation_id)
@@ -259,13 +261,17 @@ def end_membership(membership):
     membership.role = ConversationMember.Role.MEMBER
     membership.save(update_fields=["left_at", "role"])
     forget_pins(membership.conversation_id, [membership.user_id])
-    ensure_group_admin(membership.conversation_id)
+    member_gone(membership, by)
+    promoted = ensure_group_admin(membership.conversation_id)
+    if promoted is not None:
+        role_changed(promoted)
 
 
 @transaction.atomic
-def set_member_role(membership, role):
+def set_member_role(membership, role, by=None):
     """Make *membership* an admin or a member. False if it would leave no admin."""
     from ..models import ConversationMember
+    from .group_changes import role_changed
 
     lock_conversation(membership.conversation_id)
     if role == ConversationMember.Role.MEMBER:
@@ -276,12 +282,45 @@ def set_member_role(membership, role):
         ).exclude(pk=membership.pk)
         if not other_admins.exists():
             return False
-    # Conditional: a member who left since *membership* was read keeps no role.
-    ConversationMember.objects.filter(pk=membership.pk, left_at__isnull=True).update(
-        role=role
+    # Conditional: a member who left since *membership* was read keeps no role,
+    # and a role asked for again changes nothing.
+    changed = (
+        ConversationMember.objects.filter(pk=membership.pk, left_at__isnull=True)
+        .exclude(role=role)
+        .update(role=role)
     )
     membership.role = role
+    if changed:
+        role_changed(membership, by)
     return True
+
+
+@transaction.atomic
+def update_conversation(conversation, changes, by=None):
+    """Give *conversation* the title or the description of *changes*, and
+    say so. What is already as asked changes nothing."""
+    from workspace.core.events import emit
+
+    from ..events import ConversationUpdated
+    from ..models import Conversation
+    from .group_changes import renamed
+
+    if not changes:
+        return
+    # Against the row as it is now, read under the lock: *conversation* was
+    # loaded when the request began, and may be asking for what someone else
+    # has changed since.
+    lock_conversation(conversation.pk)
+    stored = Conversation.objects.values(*changes).get(pk=conversation.pk)
+    changed = [field for field, value in changes.items() if stored[field] != value]
+    if not changed:
+        return
+    for field in changed:
+        setattr(conversation, field, changes[field])
+    conversation.save(update_fields=changed)
+    emit(ConversationUpdated, conversation, actor=by)
+    if "title" in changed:
+        renamed(conversation, by)
 
 
 def is_active_member(user_id, conversation_id):
@@ -469,6 +508,9 @@ def start_conversation(user, others, title=""):
     have one; a bot always gets a new one. Several make a group *user* is the
     admin of.
     """
+    from workspace.core.events import emit
+
+    from ..events import ConversationCreated
     from ..models import Conversation, ConversationMember
 
     if len(others) == 1:
@@ -502,4 +544,5 @@ def start_conversation(user, others, title=""):
         )
         for member in members
     )
+    emit(ConversationCreated, conversation, actor=user)
     return conversation, True

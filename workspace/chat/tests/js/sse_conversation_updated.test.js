@@ -7,6 +7,8 @@ const { loadScript } = require('../../../common/tests/js/loader');
 function buildSseApp() {
   const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/sse.js', {
     clearTimeout: () => {},
+    // The reload of what follows from the title: sse_group_changes.test.js.
+    setTimeout: () => 0,
   });
   const calls = { refresh: [] };
   const app = ctx.chatSseMixin();

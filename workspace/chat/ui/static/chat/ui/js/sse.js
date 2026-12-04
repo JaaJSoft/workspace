@@ -6,6 +6,9 @@ const TYPING_SHOWN_MS = 5000;
 // A reply under way is announced again every minute. One not heard of for
 // longer than this when the stream reopens ended while it was closed.
 const GENERATION_SILENCE_MS = 90000;
+// Members coming and going in a burst (a group attached to a conversation)
+// share one reload of it.
+const CONVERSATION_RELOAD_MS = 300;
 
 window.chatSseMixin = function chatSseMixin() {
   return {
@@ -24,6 +27,13 @@ window.chatSseMixin = function chatSseMixin() {
     _sseRefreshTimer: null,
     _sseRefreshPins: false,
     _sseRefreshConv: null,
+    _conversationReloadTimers: {},
+    // The latest reload asked of each conversation: an answer that comes
+    // back after a later one is dropped.
+    _conversationReloadSeq: {},
+    // How many times this user went out of each conversation: one read
+    // from before a departure is not listed when its answer lands.
+    _departures: {},
 
     // An open tab is not someone reading: marking a message read clears its
     // notification, and the push task drops read notifications, so a tab left
@@ -49,6 +59,7 @@ window.chatSseMixin = function chatSseMixin() {
     },
 
     async handleSSEMessage(detail) {
+      if (detail.message.kind === 'system') return this._followSystemLine(detail);
       const isViewing = this.activeConversation && detail.conversation === this.activeConversation.uuid;
       // Only the bot's own message ends a generation; a human writing while
       // the bot works must not clear the announcement.
@@ -124,6 +135,19 @@ window.chatSseMixin = function chatSseMixin() {
         this._bumpConversationUnread(detail.conversation);
       }
       this.refreshConversationItems([detail.conversation]);
+    },
+
+    // The line a conversation keeps of a call or of a change to a group is
+    // nobody's message: it shows, counts as unread for no one and leaves the
+    // conversation where it is in the list.
+    async _followSystemLine(detail) {
+      const shown = document.getElementById(`${this._messageIdPrefix()}-${detail.message.uuid}`);
+      if (this._isOpenConversation(detail) && !shown) {
+        if (this.hasNewerMessages) this._missedLive = true;
+        else await this._refreshMessagesPreservingScroll();
+      }
+      await this._listConversation(detail.conversation);
+      this.refreshConversationItems([detail.conversation], { bump: false });
     },
 
     async _followOwnMessage(detail) {
@@ -262,16 +286,109 @@ window.chatSseMixin = function chatSseMixin() {
     // and re-render the sidebar row in place (no bump to the top - the
     // conversation didn't receive a new message).
     handleSSEConversationUpdated(detail) {
-      const conv = this.conversations.find(c => c.uuid === detail.uuid);
-      if (conv) conv.title = detail.title;
-      if (this.activeConversation && this.activeConversation.uuid === detail.uuid) {
-        this.activeConversation.title = detail.title;
+      const listed = this.conversations.find(c => c.uuid === detail.uuid);
+      const open = this.activeConversation?.uuid === detail.uuid ? this.activeConversation : null;
+      for (const conv of [listed, open]) {
+        if (!conv) continue;
+        conv.title = detail.title;
+        conv.description = detail.description;
       }
       if (this.titleRegeneratingUuid === detail.uuid) {
         clearTimeout(this._titleRegenTimer);
         this.titleRegeneratingUuid = null;
       }
       this.refreshConversationItems([detail.uuid], { bump: false });
+      // The initials of its avatar follow from the title, and are the
+      // server's to work out.
+      this._scheduleConversationReload(detail.uuid, { row: false });
+    },
+
+    // A group was made with this user in it, by someone else or from
+    // another page: it joins the list before anyone writes in it.
+    handleSSEConversationCreated(detail) {
+      return this._enteredConversation(detail.uuid);
+    },
+
+    // Someone was brought into a conversation. For this user it is a
+    // conversation that appears; for the others, a member more.
+    handleSSEMemberAdded(detail) {
+      if (detail.user.id === this.currentUserId) return this._enteredConversation(detail.conversation);
+      this._scheduleConversationReload(detail.conversation);
+    },
+
+    // Someone was taken out of a conversation. For this user it is gone,
+    // and the page says why when it closes under them.
+    handleSSEMemberRemoved(detail) {
+      const wasOpen = this.activeConversation?.uuid === detail.conversation;
+      if (this._memberGone(detail) && wasOpen) {
+        window.AppAlert.info(gettext('You are no longer in this conversation.'));
+      }
+    },
+
+    // Someone left a conversation. This user leaving, from this page or
+    // another of theirs, needs no telling.
+    handleSSEMemberLeft(detail) {
+      this._memberGone(detail);
+    },
+
+    // True when this user's conversation was taken off the page.
+    _memberGone(detail) {
+      if (detail.user.id !== this.currentUserId) {
+        this._scheduleConversationReload(detail.conversation);
+        return false;
+      }
+      this._departures[detail.conversation] = (this._departures[detail.conversation] || 0) + 1;
+      return this._dropConversation(detail.conversation);
+    },
+
+    handleSSEMemberUpdated(detail) {
+      this._scheduleConversationReload(detail.conversation);
+    },
+
+    async _enteredConversation(uuid) {
+      if (this.conversations.some(c => c.uuid === uuid)) return;
+      await this._listConversation(uuid);
+      if (this.conversations.some(c => c.uuid === uuid)) this.refreshConversationList();
+    },
+
+    // `row` also redraws the row of the list, for a change the caller has
+    // not redrawn it for.
+    _scheduleConversationReload(uuid, { row = true } = {}) {
+      clearTimeout(this._conversationReloadTimers[uuid]);
+      this._conversationReloadTimers[uuid] = setTimeout(async () => {
+        delete this._conversationReloadTimers[uuid];
+        const reloaded = await this._reloadConversation(uuid);
+        if (reloaded && row) this.refreshConversationItems([uuid], { bump: false });
+      }, CONVERSATION_RELOAD_MS);
+    },
+
+    // What the server works out for a conversation, asked again: who is in
+    // it, what this user may do there, the initials of its avatar. The
+    // member panel, the admin controls and the header read them. False when
+    // nothing could be read.
+    async _reloadConversation(uuid) {
+      const shown = () => [
+        this.conversations.find(c => c.uuid === uuid),
+        this.activeConversation?.uuid === uuid ? this.activeConversation : null,
+      ].filter(Boolean);
+      if (!shown().length) return false;
+      const asked = (this._conversationReloadSeq[uuid] || 0) + 1;
+      this._conversationReloadSeq[uuid] = asked;
+      try {
+        const resp = await fetch(`/api/v1/chat/conversations/${uuid}`, { credentials: 'same-origin' });
+        // Gone meanwhile: the event that says so takes it off the page.
+        if (!resp.ok) return false;
+        const fresh = await resp.json();
+        if (this._conversationReloadSeq[uuid] !== asked) return false;
+        for (const conv of shown()) {
+          conv.members = fresh.members;
+          conv.my_role = fresh.my_role;
+          conv.avatar_initial = fresh.avatar_initial;
+        }
+      } catch (e) {
+        return false;
+      }
+      return true;
     },
 
     // A bot started a reply. Said when it starts, to a page that arrives
@@ -389,10 +506,15 @@ window.chatSseMixin = function chatSseMixin() {
     // the page was served with, and its row reads its unread dot from there.
     async _listConversation(convId) {
       if (this.conversations.some(c => c.uuid === convId)) return;
+      const departures = this._departures[convId] || 0;
       try {
         const resp = await fetch(`/api/v1/chat/conversations/${convId}`, { credentials: 'same-origin' });
         if (!resp.ok) return;
         const conv = await resp.json();
+        // Its user went out of it while it was being read. Whichever event
+        // started this read, an arrival or a message, the answer is from
+        // before, and a later arrival reads it again.
+        if ((this._departures[convId] || 0) !== departures) return;
         if (!this.conversations.some(c => c.uuid === conv.uuid)) this.conversations.unshift(conv);
       } catch (e) {
         // The row still shows; only its dot waits for the next page load.

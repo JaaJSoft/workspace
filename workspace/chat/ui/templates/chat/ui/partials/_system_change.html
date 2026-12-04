@@ -1,0 +1,17 @@
+{% load chat_tags %}
+{% comment %}
+Centered system row for a change to a group: a member coming or going, a role,
+a new name. Worded from message.tool_data in the reader's language; the stored
+body stands in for facts of a kind this version does not know.
+{% endcomment %}
+<div class="flex justify-center my-3" id="msg-{{ message.uuid }}">
+  <div
+    class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-base-200 text-xs text-base-content/70 max-w-full"
+  >
+    <i
+      data-lucide="{{ message.tool_data|system_icon }}"
+      class="w-3.5 h-3.5 shrink-0 text-module"
+    ></i>
+    <span class="min-w-0 break-words">{{ message.tool_data|system_label|default:message.body }}</span>
+  </div>
+</div>

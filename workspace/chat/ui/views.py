@@ -21,7 +21,6 @@ from workspace.chat.models import (
 )
 from workspace.chat.serializers import ConversationSerializer
 from workspace.chat.services.avatar import avatar_initial_for
-from workspace.chat.services.calls import system_call_label
 from workspace.chat.services.conversation_rows import conversation_row
 from workspace.chat.services.conversations import (
     active_members_queryset,
@@ -33,6 +32,7 @@ from workspace.chat.services.conversations import (
 )
 from workspace.chat.services.message_lists import find_message, page_messages
 from workspace.chat.services.reactions import quick_reactions_for
+from workspace.chat.services.system_messages import CALL, system_message_label
 from workspace.chat.services.threads import show_thread_replies_inline
 from workspace.common.dates import time_ago
 from workspace.common.prefetch import prefetchable
@@ -64,7 +64,10 @@ def _display(user):
 def _last_message_preview(message):
     """The "Alice: hello" line under a conversation in the sidebar."""
     if message.kind == Message.Kind.SYSTEM and isinstance(message.tool_data, dict):
-        text = system_call_label(message.tool_data)
+        text = system_message_label(message.tool_data)
+        # The line of a group change names its people itself.
+        if message.tool_data.get("type") != CALL:
+            return text
     elif body := message.body:
         text = body[:30] + "\u2026" if len(body) > 30 else body
     elif count := len(message.attachments.all()):

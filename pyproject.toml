@@ -91,7 +91,7 @@ dependencies = [
     # it. Run scripts/agent_evals.py before and after a bump.
     "pydantic-ai-slim>=2.77.0",
     # web search & scraping
-    "httpx2>=2.16.2",
+    "httpx2>=2.17.0",
     "trafilatura>=2.4.0",
     # Apache Tika compiled ahead of time to a native library: text and
     # metadata out of PDFs, Office and OpenDocument files without a JVM, a

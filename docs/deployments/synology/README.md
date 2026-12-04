@@ -100,8 +100,12 @@ Btrfs snapshot, which captures the database and its journal at the same instant.
 
 The sessions and the background tasks still waiting live in Redis, in the
 `redis-data` volume of the Container Manager project, outside the shared
-folder. A restore of the shared folder alone signs everyone out and drops those
-tasks; the periodic ones run again on their next schedule.
+folder, and a restore of the shared folder leaves them as they are: tasks queued
+after the backup may name rows the restore took away. After a restore, empty
+Redis: in **Container Manager > Container**, open a terminal on
+`workspace-redis`, run `redis-cli FLUSHALL`, then stop and run the package
+again. Everyone signs in again, and the periodic tasks run again on their next
+schedule.
 
 Leave the shared folder out of the indexed folders of Synology Photos and
 Universal Search: indexing writes `@eaDir` folders among the user files.

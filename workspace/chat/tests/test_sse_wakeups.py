@@ -61,7 +61,9 @@ class ChatWakeUpTests(TestCase):
             "/api/v1/stream", {"last_event_id": self.bobs_place}
         )
         request.user = self.bob
-        clock = iter([0.0, 0.0])
+        # The pass is over at once, long before the stream asks again
+        # whether it may run: that look has a query of its own.
+        clock = iter([0.0, 0.0, 0.0])
         with (
             patch.object(sse, "_MAX_CONNECTION_SECONDS", 1),
             patch.object(sse, "get_hub", return_value=hub),

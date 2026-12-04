@@ -3,9 +3,11 @@ import time
 
 import orjson
 from django.conf import settings
+from django.contrib.auth import HASH_SESSION_KEY, SESSION_KEY, get_user_model
 from django.db import close_old_connections
 from django.http import HttpResponse, StreamingHttpResponse
 from django.utils import timezone, translation
+from django.utils.crypto import constant_time_compare
 from django.views.decorators.http import require_GET
 
 from workspace.common.metrics import safe_counter, safe_gauge, safe_histogram
@@ -44,6 +46,12 @@ SSE_FORCED_RECONNECTS = safe_counter(
     ["transport"],
 )
 
+SSE_ACCESS_ENDED = safe_counter(
+    f"{_P}_access_ended_total",
+    "Streams closed because the session or the account they were opened with "
+    "no longer lets them in",
+)
+
 SSE_PUBSUB_MESSAGES = safe_counter(
     f"{_P}_pubsub_messages_total",
     "Provider notifications acted on by a stream, several for one provider "
@@ -59,6 +67,10 @@ _MAX_CONNECTION_SECONDS = 1800
 # the timers of its providers are checked on, and the most a notification that
 # got lost delays an event.
 _TICK_SECONDS = 5
+
+# Seconds between two looks at whether a stream may still run: the longest
+# a sign-out or a disabled account goes on being sent events.
+_ACCESS_CHECK_SECONDS = 60
 
 # What a failed read of the log is named in ``UserStream.failed``.
 _LOG = "log"
@@ -273,6 +285,51 @@ def _open_stream(request):
         return None
 
 
+def _access_stands(request):
+    """Whether whoever opened this stream would still be let in.
+
+    Access is checked when a stream opens, and a stream runs for half an
+    hour: what vouched for its user is asked again, read afresh. The account
+    must still be active, and the session must still exist and still be this
+    user's, as Django judges it on each request: gone on a sign-out, void
+    once the password changes.
+
+    Read only. ``django.contrib.auth.get_user`` flushes a session it refuses
+    and re-keys one signed with a former secret, which is a request's to do,
+    with a response to carry the new cookie.
+    """
+    user = get_user_model().objects.filter(pk=request.user.pk, is_active=True).first()
+    if user is None:
+        return False
+    session = getattr(request, "session", None)
+    if session is None or not session.session_key:
+        # Nothing but the account vouched for this request.
+        return True
+    stored = type(session)(session.session_key)
+    if stored.get(SESSION_KEY) != str(user.pk):
+        return False
+    signed = stored.get(HASH_SESSION_KEY)
+    return bool(signed) and any(
+        constant_time_compare(signed, valid)
+        for valid in (
+            user.get_session_auth_hash(),
+            *user.get_session_auth_fallback_hash(),
+        )
+    )
+
+
+def _may_go_on(request):
+    """``_access_stands``, a failure to tell counting as no: the browser
+    opens the stream again, and that request is judged like any other."""
+    try:
+        return _access_stands(request)
+    except Exception:
+        logger.exception(
+            "Could not tell whether the stream of user %s may go on", request.user.pk
+        )
+        return False
+
+
 def _emit(slug, event, position):
     """Format one event of provider *slug*, naming where a page resumes."""
     SSE_EVENTS_EMITTED.labels(provider=slug, event=event["type"]).inc()
@@ -336,6 +393,7 @@ def _event_stream(request):
         start_time = time.monotonic()
         last_keepalive = start_time
         next_tick = start_time + _TICK_SECONDS
+        next_access_check = start_time + _ACCESS_CHECK_SECONDS
 
         while True:
             now = time.monotonic()
@@ -350,6 +408,14 @@ def _event_stream(request):
             # Blocks until a notification comes (gevent-friendly).
             notified = subscription.wait(timeout=max(0.0, next_tick - now))
             now = time.monotonic()
+
+            # Before anything more is sent: a stream outlives the sign-out or
+            # the disabling of its account by a minute at most.
+            if now >= next_access_check:
+                if not _may_go_on(request):
+                    SSE_ACCESS_ENDED.inc()
+                    return
+                next_access_check = now + _ACCESS_CHECK_SECONDS
 
             if now - last_keepalive >= 15:
                 yield ":keepalive\n\n"

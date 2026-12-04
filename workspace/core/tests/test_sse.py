@@ -4,13 +4,15 @@
 what each provider adds. The body around it honours the connection budget
 (``_MAX_CONNECTION_SECONDS``): it must return cleanly so the browser can
 reconnect, and its ``finally`` block must run (the subscription closed, the
-Prometheus gauge decremented).
+Prometheus gauge decremented). It also ends once the access it was opened
+with is gone (``_access_stands``).
 """
 
 from unittest.mock import MagicMock, patch
 
 import orjson
 from django.contrib.auth import get_user_model
+from django.contrib.sessions.models import Session
 from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone, translation
 from prometheus_client import REGISTRY
@@ -433,6 +435,209 @@ class StreamBodyTests(TestCase):
         self._run(hub, budget=1, clock=[0.0, 0.0, 0.0, 0.0, 0.0, 999.0])
 
         self.assertEqual(calls, ["release", "wait", "release", "wait"])
+
+
+class AccessStandsTests(TestCase):
+    """What vouched for a stream when it opened, asked again while it runs."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="reader", password="first-pass")
+        self.client.force_login(self.user)
+        self.request = RequestFactory().get("/api/v1/stream")
+        self.request.user = self.user
+        # The session of the request that opened the stream, as it stood then.
+        self.request.session = self.client.session
+
+    def test_a_session_and_an_account_left_alone_still_stand(self):
+        self.assertTrue(sse._access_stands(self.request))
+
+    def test_a_sign_out_ends_it(self):
+        self.client.logout()
+
+        self.assertFalse(sse._access_stands(self.request))
+
+    def test_a_disabled_account_ends_it(self):
+        User.objects.filter(pk=self.user.pk).update(is_active=False)
+
+        self.assertFalse(sse._access_stands(self.request))
+
+    def test_a_deleted_account_ends_it(self):
+        User.objects.filter(pk=self.user.pk).delete()
+
+        self.assertFalse(sse._access_stands(self.request))
+
+    def test_a_password_changed_from_another_device_ends_it(self):
+        elsewhere = User.objects.get(pk=self.user.pk)
+        elsewhere.set_password("second-pass")
+        elsewhere.save()
+
+        self.assertFalse(sse._access_stands(self.request))
+
+    def test_a_session_that_became_someone_elses_ends_it(self):
+        other = User.objects.create_user(username="other", password="p")
+        store = self.client.session
+        store["_auth_user_id"] = str(other.pk)
+        store.save()
+
+        self.assertFalse(sse._access_stands(self.request))
+
+    def test_the_look_changes_nothing(self):
+        """A request refuses a session that no longer holds and drops it, with
+        a response to say so. A stream has none: it only reads."""
+        key = self.request.session.session_key
+        elsewhere = User.objects.get(pk=self.user.pk)
+        elsewhere.set_password("second-pass")
+        elsewhere.save()
+
+        # The account, then the session.
+        with self.assertNumQueries(2):
+            sse._access_stands(self.request)
+
+        self.assertTrue(Session.objects.filter(session_key=key).exists())
+        self.assertEqual(self.request.session.session_key, key)
+
+    def test_a_request_no_session_vouched_for_stands_on_its_account(self):
+        del self.request.session
+
+        self.assertTrue(sse._access_stands(self.request))
+
+        User.objects.filter(pk=self.user.pk).update(is_active=False)
+        self.assertFalse(sse._access_stands(self.request))
+
+
+class StreamAccessTests(TestCase):
+    """The body of a stream looks again every minute, and ends when the
+    answer is no."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = User.objects.create_user(username="sse-access", password="p")
+
+    def setUp(self):
+        self.request = RequestFactory().get("/api/v1/stream")
+        self.request.user = self.user
+
+    def _run(self, hub, providers, clock, stands):
+        """The chunks of a stream whose access answers *stands* in turn."""
+        times = iter(clock)
+        with (
+            patch.object(sse, "_MAX_CONNECTION_SECONDS", 1000),
+            patch.object(sse, "_init_providers", return_value=providers),
+            patch.object(sse, "get_hub", return_value=hub),
+            patch(
+                "workspace.core.views.sse.time.monotonic",
+                side_effect=lambda: next(times),
+            ),
+            patch.object(sse, "_access_stands", side_effect=stands) as look,
+        ):
+            chunks = list(sse._event_stream(self.request))
+        return chunks, look
+
+    def test_a_stream_whose_access_is_gone_ends_before_it_sends_anything_more(self):
+        hub = _fake_hub({"chat": True})
+        chat = _provider(polled=[_event("chat.unread.changed", {"total": 1})])
+        ended = "sse_access_ended_total"
+        before = _sample(ended)
+
+        # Woken a minute in: the look comes due, and says no.
+        chunks, look = self._run(hub, {"chat": chat}, [0.0, 0.0, 60.0], [False])
+
+        self.assertEqual(chunks, [])
+        look.assert_called_once_with(self.request)
+        chat.poll.assert_not_called()
+        hub.subscribe.return_value.close.assert_called_once()
+        self.assertEqual(_sample(ended) - before, 1)
+
+    def test_a_stream_is_not_asked_before_a_minute_has_passed(self):
+        hub = _fake_hub({"chat": True})
+        chat = _provider(polled=[_event("chat.unread.changed", {"total": 1})])
+
+        chunks, look = self._run(hub, {"chat": chat}, [0.0, 0.0, 59.0, 9999.0], [False])
+
+        look.assert_not_called()
+        self.assertEqual(len(_payloads(chunks)), 1)
+
+    def test_a_stream_whose_access_stands_goes_on_and_is_asked_again_a_minute_on(
+        self,
+    ):
+        hub = _fake_hub({"chat": True}, {"chat": True}, {"chat": True})
+        chat = _provider(polled=[_event("chat.unread.changed", {"total": 1})])
+
+        # Asked at 60 s (yes), not at 90 s, asked at 121 s (no).
+        chunks, look = self._run(
+            hub,
+            {"chat": chat},
+            [0.0, 0.0, 60.0, 60.0, 90.0, 90.0, 121.0],
+            [True, False],
+        )
+
+        self.assertEqual(look.call_count, 2)
+        self.assertEqual(len(_payloads(chunks)), 2)
+
+    def test_a_stream_that_cannot_tell_ends(self):
+        """The browser opens it again, and that request is judged like any
+        other: a store that is down refuses it there."""
+        hub = _fake_hub({})
+
+        with self.assertLogs("workspace.core.views.sse", level="ERROR"):
+            chunks, _look = self._run(
+                hub, {}, [0.0, 0.0, 60.0], ConnectionError("session store down")
+            )
+
+        self.assertEqual(chunks, [])
+        hub.subscribe.return_value.close.assert_called_once()
+
+
+class StreamOfASignedInPageTests(TestCase):
+    """The stream a browser opens, through the view and its session: what is
+    queued for its user stops reaching it once it would no longer be let in."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="left-open", password="p")
+        self.client.force_login(self.user)
+
+    def _stream(self, meanwhile):
+        """The events of a stream that waits twice, a minute each time. An
+        event is queued during each wait, after *meanwhile* ran in the first."""
+        clock = {"now": 0.0, "waits": 0}
+        hub = _fake_hub()
+
+        def a_minute_passes(timeout):
+            if not clock["waits"]:
+                meanwhile()
+            clock["waits"] += 1
+            clock["now"] += 60
+            push_user_event("x", self.user.id, _event("x.thing.happened"))
+            return {"x": False}
+
+        hub.subscribe.return_value.wait.side_effect = a_minute_passes
+        with (
+            patch.object(sse, "_MAX_CONNECTION_SECONDS", 100),
+            patch.object(sse, "_init_providers", return_value={"x": _provider()}),
+            patch.object(sse, "get_hub", return_value=hub),
+            patch(
+                "workspace.core.views.sse.time.monotonic",
+                side_effect=lambda: clock["now"],
+            ),
+        ):
+            response = self.client.get("/api/v1/stream")
+            self.assertEqual(response.status_code, 200)
+            chunks = [chunk.decode() for chunk in response.streaming_content]
+        return [event["type"] for event in _payloads(chunks)]
+
+    def test_a_page_still_signed_in_is_sent_what_happens(self):
+        self.assertEqual(
+            self._stream(lambda: None), ["x.thing.happened", "x.thing.happened"]
+        )
+
+    def test_a_sign_out_from_another_tab_ends_the_stream(self):
+        self.assertEqual(self._stream(self.client.logout), [])
+
+    def test_a_disabled_account_ends_the_stream(self):
+        def disabled():
+            User.objects.filter(pk=self.user.pk).update(is_active=False)
+
+        self.assertEqual(self._stream(disabled), [])
 
 
 class MetricsTests(TestCase):

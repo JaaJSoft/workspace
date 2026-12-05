@@ -592,14 +592,22 @@ class FollowUpPriorityTests(ImporterTestCase):
             sent, [(PIPELINE, LOW_PRIORITY)] * 5 + [(INDEX, LOW_PRIORITY)] * 5
         )
 
-    def test_an_import_tells_no_stream_file_by_file(self):
+    def test_an_import_announces_every_file_and_folder_it_makes(self):
+        """Like any other write: a reader of the stream is never handed a
+        file changed or trashed that it was not told existed."""
         # Held: the pipeline that follows a file announces events of its own.
-        with held_subscribers() as held, self.captureOnCommitCallbacks(execute=True):
+        with held_subscribers(), self.captureOnCommitCallbacks(execute=True):
             self.assertIs(self._run(self._job()), Outcome.DONE)
 
         entries, _position = read_user_events("files", self.user.pk)
-        self.assertEqual(entries, [])
-        self.assertTrue(held)
+        made = [
+            event for _at, event in entries if event["type"] == "files.file.created"
+        ]
+        self.assertEqual(
+            {event["subject"] for event in made},
+            {str(pk) for pk in File.objects.values_list("pk", flat=True)},
+        )
+        self.assertEqual(len(made), 6)
 
     def test_an_imported_file_is_still_processed_and_indexed(self):
         self._files_tasks(self._job(), run={PIPELINE, INDEX})

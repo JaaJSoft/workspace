@@ -157,6 +157,24 @@ def _arm(branch, include_deleted):
     return shares.order_by().values_list("file_id", flat=True)
 
 
+def tree_readers(file_obj):
+    """Ids of the users who reach *file_obj* through the tree it is in: its
+    owner, or the members of its group.
+
+    Every node of that tree is theirs to reach. A share says it of one node
+    alone: its reader sees nothing of what the node holds or sits in.
+    """
+    from django.contrib.auth import get_user_model
+
+    if not file_obj.group_id:
+        return {file_obj.owner_id}
+    return set(
+        get_user_model()
+        .objects.filter(groups=file_obj.group_id)
+        .values_list("pk", flat=True)
+    )
+
+
 def users_reaching(file_obj):
     """Ids of the users who can reach *file_obj*: who is told what happens to it.
 

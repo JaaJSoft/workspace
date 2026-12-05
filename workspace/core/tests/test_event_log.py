@@ -128,7 +128,9 @@ class EventLogContract:
 
         self.assertEqual(self.log.read(ALICE), [])
 
-    def test_a_log_keeps_the_newest_records_only(self):
+    def test_a_flood_costs_a_log_its_oldest_records(self):
+        """The fuse: a log is kept by the age of its records, and holds no
+        more than this many."""
         with patch.object(event_log, "MAX_ENTRIES", 20):
             log = self.make_log()
             for n in range(400):
@@ -167,6 +169,21 @@ class MemoryEventLogTests(EventLogContract, SimpleTestCase):
 
         first, second = (parse_position(at) for at, _record in self.log.read(ALICE))
         self.assertLess(first, second)
+
+    def test_a_log_drops_the_records_it_no_longer_keeps(self):
+        """By their age, not their number: a log somebody keeps adding to
+        never expires as a whole."""
+        with patch.object(event_log.time, "time", return_value=1000.0):
+            self.log.append([ALICE], {"n": 0})
+        still_kept = 1000.0 + event_log.RETENTION_SECONDS - 1
+        with patch.object(event_log.time, "time", return_value=still_kept):
+            self.log.append([ALICE], {"n": 1})
+        self.assertEqual(self._records(ALICE), [{"n": 0}, {"n": 1}])
+
+        with patch.object(event_log.time, "time", return_value=still_kept + 2):
+            self.log.append([ALICE], {"n": 2})
+
+        self.assertEqual(self._records(ALICE), [{"n": 1}, {"n": 2}])
 
     def test_a_log_nobody_adds_to_is_forgotten_once_it_is_no_longer_kept(self):
         """As Redis expires it: a process that runs for weeks must not hold
@@ -207,18 +224,38 @@ class RedisAppendTests(SimpleTestCase):
     def test_a_record_lost_with_a_log_that_ran_out_is_written_again(self):
         """A log expires between XADD and EXPIRE: the entry went with it, and
         EXPIRE says it found no key."""
-        log, (first, again) = self._log(["5-0", True, "5-0", False], ["6-0", True])
+        log, (first, again) = self._log(
+            ["5-0", 0, True, "5-0", 0, False], ["6-0", 0, True]
+        )
 
-        log.append([ALICE, BOB], {"n": 0})
+        with patch.object(event_log.time, "time", return_value=1000.0):
+            log.append([ALICE, BOB], {"n": 0})
 
         self.assertEqual(first.xadd.call_count, 2)
         again.xadd.assert_called_once_with(
-            log._key(BOB), {"record": b'{"n":0}'}, maxlen=event_log.MAX_ENTRIES
+            log._key(BOB), {"record": b'{"n":0}'}, minid=self._oldest_kept_at(1000.0)
         )
+        again.xtrim.assert_called_once_with(log._key(BOB), maxlen=event_log.MAX_ENTRIES)
         again.expire.assert_called_once_with(log._key(BOB), event_log.RETENTION_SECONDS)
 
+    @staticmethod
+    def _oldest_kept_at(now):
+        kept_for = event_log.RETENTION_SECONDS + event_log._CLOCK_SLACK_SECONDS
+        return f"{int((now - kept_for) * 1000)}-0"
+
+    def test_a_log_is_trimmed_to_what_it_keeps_a_little_late(self):
+        """Its positions are the server's clock, the trim this process's:
+        what is barely too old stays, and the reader leaves it out."""
+        log, (pipeline,) = self._log(["5-0", 0, True])
+
+        with patch.object(event_log.time, "time", return_value=5000.0):
+            log.append([ALICE], {"n": 0})
+
+        oldest_kept = pipeline.xadd.call_args.kwargs["minid"]
+        self.assertEqual(oldest_kept, "4640000-0")
+
     def test_a_record_that_cannot_be_kept_is_not_said_added(self):
-        log, _pipelines = self._log(["5-0", False], ["6-0", False])
+        log, _pipelines = self._log(["5-0", 0, False], ["6-0", 0, False])
 
         with self.assertRaises(RuntimeError):
             log.append([ALICE], {"n": 0})
@@ -252,6 +289,22 @@ class RedisEventLogTests(EventLogContract, SimpleTestCase):
         # and written to again within the millisecond of that record, it
         # would give the same position twice: let the server's clock move on.
         time.sleep(0.005)
+
+    def test_a_log_drops_the_records_it_no_longer_keeps(self):
+        """By their age, not their number: a log somebody keeps adding to
+        never expires as a whole."""
+        key = self.log._key(ALICE)
+        long_ago = int((time.time() - 2 * event_log.RETENTION_SECONDS) * 1000)
+        for n in range(300):
+            self.redis.xadd(key, {"record": b'{"old":true}'}, id=f"{long_ago}-{n + 1}")
+
+        self.log.append([ALICE], {"n": 0})
+
+        records = self._records(ALICE)
+        # Redis trims a stream a whole node at a time: most of the old ones
+        # are gone, and the new one is there.
+        self.assertLess(len(records), 150)
+        self.assertEqual(records[-1], {"n": 0})
 
     def test_a_log_nobody_adds_to_expires(self):
         self.log.append([ALICE], {"n": 0})

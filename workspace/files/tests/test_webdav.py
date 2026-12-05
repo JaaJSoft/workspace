@@ -2272,7 +2272,7 @@ class WebDAVIntegrationTests(TestCase):
         temp = File.objects.get(owner=self.user, name=".report.odt.tmp")
 
         with patch(
-            "workspace.files.services.content_writes.hard_delete_tree",
+            "workspace.files.services.content_writes.delete_for_good",
             side_effect=OSError("disk"),
         ):
             code, _, _ = self._request(

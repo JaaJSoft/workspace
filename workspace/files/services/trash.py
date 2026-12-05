@@ -16,15 +16,17 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext
 
+from workspace.core.events import emit
 from workspace.notifications.services.notifications import notify_many
 from workspace.users.services.settings import in_recipient_languages
 
+from ..events import FileRestored, FileTrashed
 from ..models import File, FileEvent
 from ..storage_layout import live_path
 from . import names, storage_ops
-from .events import record_event
+from .events import announce_apart, reached_apart, record_event
 from .folder_dates import touch_folders
-from .hard_delete import hard_delete_tree
+from .hard_delete import delete_for_good
 from .refusals import refusals, require_action, require_unlocked
 from .trash_paths import trash_root_of
 from .tree import GroupRootFolder, is_group_root
@@ -48,7 +50,7 @@ def restore_item(user, node):
 def purge_item(user, node):
     """Delete a trashed *node* and its subtree for good."""
     require_action("purge", user, node, in_trash=True)
-    hard_delete_tree(node)
+    delete_for_good(node, acting_user=user)
 
 
 def _notify_trashed(user, node):
@@ -108,6 +110,8 @@ def trash_group_files(group):
 
 
 def _trash_and_record(file_obj, acting_user, deleted_at, details):
+    # Read while they are live: who reaches something in it and not the node.
+    apart = reached_apart(file_obj)
     count = trash_subtree(file_obj, deleted_at=deleted_at)
     record_event(
         file_obj,
@@ -115,11 +119,13 @@ def _trash_and_record(file_obj, acting_user, deleted_at, details):
         FileEvent.Action.DELETED,
         {"cascade_count": count, **(details or {})},
     )
+    announce_apart(FileTrashed, apart, file_obj, acting_user)
     return count
 
 
 def restore(file_obj, *, acting_user=None):
     """Restore a soft-deleted file or folder from trash."""
+    above = _trashed_above(file_obj)
     count = restore_subtree(file_obj)
     record_event(
         file_obj,
@@ -129,7 +135,26 @@ def restore(file_obj, *, acting_user=None):
             "cascade_count": count,
         },
     )
+    # The folders it sat in come back for it alone: what else they held
+    # stays in the trash.
+    for folder in above:
+        emit(FileRestored, folder, actor=acting_user, recursive=False)
+    announce_apart(FileRestored, reached_apart(file_obj), file_obj, acting_user)
     return count
+
+
+def _trashed_above(node):
+    """The trashed folders above *node*, nearest first: restoring it brings
+    them back (``_restore_parents``)."""
+    above = []
+    parent_id = node.parent_id
+    while parent_id:
+        parent = File.objects.filter(pk=parent_id).first()
+        if parent is None or parent.deleted_at is None:
+            break
+        above.append(parent)
+        parent_id = parent.parent_id
+    return above
 
 
 @transaction.atomic

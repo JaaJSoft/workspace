@@ -174,7 +174,7 @@ def sweep_file_operations():
 def purge_trash():
     """Hard-delete files that have been in trash longer than TRASH_RETENTION_DAYS."""
     from workspace.files.models import File
-    from workspace.files.services.hard_delete import hard_delete_in_batches
+    from workspace.files.services.hard_delete import delete_for_good_in_batches
 
     retention_days = settings.TRASH_RETENTION_DAYS
     cutoff = timezone.now() - timedelta(days=retention_days)
@@ -204,7 +204,7 @@ def purge_trash():
         folders_count,
         retention_days,
     )
-    hard_delete_in_batches(qs)
+    delete_for_good_in_batches(qs)
 
     logger.info("Trash purge complete.")
     return {

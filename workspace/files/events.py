@@ -9,11 +9,17 @@ from .queries import users_reaching
 
 
 class _AboutAFile(Event):
-    """Told to everyone who can reach the file."""
+    """Told to everyone who can reach the file.
+
+    Less those who reach ``apart_from``, a folder above it handed to
+    ``emit()``: its own event speaks for the file to them.
+    """
 
     @staticmethod
     def recipients(file, context):
-        return users_reaching(file)
+        reaching = users_reaching(file)
+        folder = context.get("apart_from")
+        return reaching - users_reaching(folder) if folder is not None else reaching
 
 
 class _AboutPartOfAFile(_AboutAFile):
@@ -60,10 +66,35 @@ class FileMoved(_AboutTheFileItself):
     type = "files.file.moved"
 
 
+class FileTrashed(_AboutTheFileItself):
+    """Moved to the trash. A folder speaks for all it holds to who reaches
+    it; who reaches a file in it and not the folder is told of that file."""
+
+    type = "files.file.trashed"
+
+
 class FileRestored(_AboutTheFileItself):
-    """Back from the trash; a folder speaks for all it holds."""
+    """Back from the trash, with what was trashed along with it."""
 
     type = "files.file.restored"
+
+    # False for a folder that came back alone, because something it holds was
+    # restored (``recursive``, handed to ``emit()``): the rest of what was
+    # trashed with it stays in the trash.
+    is_recursive = serializers.SerializerMethodField()
+
+    def get_is_recursive(self, file) -> bool:
+        return self.context.get("recursive", True)
+
+
+class FileDeleted(_AboutTheFileItself):
+    """Gone for good. A folder speaks for all it held, as for the trash.
+
+    Always handed its recipients (``to``): the rows that say who reached the
+    file are gone with it by the time the event goes out.
+    """
+
+    type = "files.file.deleted"
 
 
 class LockReleased(_AboutPartOfAFile):

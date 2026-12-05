@@ -44,6 +44,7 @@ class AnnouncementTests(TestCase):
             (Action.CONTENT_REPLACED, "files.file.updated"),
             (Action.RENAMED, "files.file.renamed"),
             (Action.MOVED, "files.file.moved"),
+            (Action.DELETED, "files.file.trashed"),
             (Action.RESTORED, "files.file.restored"),
         ):
             with self.subTest(action=action):
@@ -53,11 +54,18 @@ class AnnouncementTests(TestCase):
                 self.assertEqual(told["type"], event_type)
                 self.assertEqual(told["subject"], str(self.file.pk))
                 self.assertEqual(told["actor"]["username"], "bob")
-                self.assertTrue(held)
-                self.assertEqual({task.event["id"] for task in held}, {told["id"]})
+                # The same event for the stream and for the server code.
+                self.assertLessEqual({task.event["id"] for task in held}, {told["id"]})
 
-    def test_an_action_nothing_follows_only_makes_history(self):
-        for action in (Action.SHARED, Action.DELETED, Action.LINK_CREATED):
+    def test_what_follows_a_file_hears_of_it(self):
+        for action in (Action.CREATED, Action.CONTENT_REPLACED, Action.RENAMED):
+            with self.subTest(action=action):
+                _row, held = self._record(action)
+
+                self.assertTrue(held)
+
+    def test_who_a_file_is_shared_with_only_makes_history(self):
+        for action in (Action.SHARED, Action.UNSHARED, Action.LINK_CREATED):
             with self.subTest(action=action):
                 row, held = self._record(action)
 
@@ -78,10 +86,11 @@ class AnnouncementTests(TestCase):
         self.assertEqual({task.options["priority"] for task in held}, {NORMAL_PRIORITY})
         self.assertFalse(any("countdown" in task.options for task in held))
 
-    def test_a_bulk_event_tells_no_stream_and_is_followed_at_low_priority(self):
+    def test_a_bulk_event_is_announced_and_followed_at_low_priority(self):
         _row, held = self._record(Action.CREATED, bulk=True)
 
-        self.assertEqual(self._told(self.owner), [])
+        (told,) = self._told(self.owner)
+        self.assertEqual(told["type"], "files.file.created")
         self.assertTrue(held)
         self.assertEqual({task.options["priority"] for task in held}, {LOW_PRIORITY})
 

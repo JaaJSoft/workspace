@@ -8,7 +8,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from workspace.files.models import File
-from workspace.files.services.hard_delete import hard_delete_in_batches
+from workspace.files.services.hard_delete import delete_for_good_in_batches
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ class Command(BaseCommand):
         if dry_run:
             return
 
-        hard_delete_in_batches(qs)
+        delete_for_good_in_batches(qs)
         self.stdout.write(
             self.style.SUCCESS(
                 f"Purged {files_count} files and {folders_count} folders."

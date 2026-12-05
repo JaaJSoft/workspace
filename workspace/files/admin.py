@@ -25,7 +25,7 @@ from .models import (
     ProcessingFailure,
     UserStorageQuota,
 )
-from .services.hard_delete import hard_delete_in_batches, hard_delete_tree
+from .services.hard_delete import delete_for_good, delete_for_good_in_batches
 from .services.processing_failures import retry_failures
 from .services.quota import (
     group_usage,
@@ -118,10 +118,10 @@ class FileAdmin(ModelAdmin):
         return False
 
     def delete_model(self, request, obj):
-        hard_delete_tree(obj)
+        delete_for_good(obj, acting_user=request.user)
 
     def delete_queryset(self, request, queryset):
-        hard_delete_in_batches(queryset)
+        delete_for_good_in_batches(queryset, acting_user=request.user)
 
 
 @admin.register(FileFavorite)

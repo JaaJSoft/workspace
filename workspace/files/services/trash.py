@@ -24,7 +24,7 @@ from ..storage_layout import live_path
 from . import names, storage_ops
 from .events import record_event
 from .folder_dates import touch_folders
-from .hard_delete import hard_delete_tree
+from .hard_delete import delete_for_good
 from .refusals import refusals, require_action, require_unlocked
 from .trash_paths import trash_root_of
 from .tree import GroupRootFolder, is_group_root
@@ -48,7 +48,7 @@ def restore_item(user, node):
 def purge_item(user, node):
     """Delete a trashed *node* and its subtree for good."""
     require_action("purge", user, node, in_trash=True)
-    hard_delete_tree(node)
+    delete_for_good(node, acting_user=user)
 
 
 def _notify_trashed(user, node):

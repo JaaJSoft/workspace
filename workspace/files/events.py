@@ -60,10 +60,26 @@ class FileMoved(_AboutTheFileItself):
     type = "files.file.moved"
 
 
+class FileTrashed(_AboutTheFileItself):
+    """Moved to the trash; a folder speaks for all it holds."""
+
+    type = "files.file.trashed"
+
+
 class FileRestored(_AboutTheFileItself):
     """Back from the trash; a folder speaks for all it holds."""
 
     type = "files.file.restored"
+
+
+class FileDeleted(_AboutTheFileItself):
+    """Gone for good; a folder speaks for all it held.
+
+    Always handed its recipients (``to``): the rows that say who reached the
+    file are gone with it by the time the event goes out.
+    """
+
+    type = "files.file.deleted"
 
 
 class LockReleased(_AboutPartOfAFile):

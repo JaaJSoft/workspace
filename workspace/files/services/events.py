@@ -15,7 +15,14 @@ from django.utils import timezone
 from workspace.common.task_priority import LOW_PRIORITY
 from workspace.core.events import emit
 
-from ..events import FileCreated, FileMoved, FileRenamed, FileRestored, FileUpdated
+from ..events import (
+    FileCreated,
+    FileMoved,
+    FileRenamed,
+    FileRestored,
+    FileTrashed,
+    FileUpdated,
+)
 from ..models import File, FileEvent
 from ..queries import FilePermission, access_arms, accessible_file_ids
 
@@ -32,14 +39,17 @@ _COALESCED_ACTIONS = frozenset({FileEvent.Action.CONTENT_REPLACED})
 # so a whole writing session reaches its subscribers once, after its last save.
 SETTLE_SECONDS = 60
 
-# The actions that are announced as events, for the open pages and for the
-# server code following a file (the upload pipeline, the search index, the
-# photo library). The others only make history.
+# What happens to the file itself is announced as an event, for whoever
+# reads the stream and for the server code following a file (the upload
+# pipeline, the search index, the photo library). Its end is too, by the code
+# that deletes it for good (services/hard_delete.py): nothing is left to keep
+# a history of. Who it is shared with only makes history.
 _ANNOUNCED = {
     FileEvent.Action.CREATED: FileCreated,
     FileEvent.Action.CONTENT_REPLACED: FileUpdated,
     FileEvent.Action.RENAMED: FileRenamed,
     FileEvent.Action.MOVED: FileMoved,
+    FileEvent.Action.DELETED: FileTrashed,
     FileEvent.Action.RESTORED: FileRestored,
 }
 
@@ -56,8 +66,8 @@ def record_event(file, actor, action, metadata=None, *, bulk=False, settle=False
 
     ``bulk=True`` marks the event as one of many from a long job nobody
     waits on file by file (an import): what follows the file runs at low
-    priority, behind what follows the files people are uploading, and no
-    stream is told file by file.
+    priority, behind what follows the files people are uploading. It is
+    announced like any other: a reader of the stream sees every file made.
 
     ``settle=True`` holds what follows the file back until its content has
     not changed for ``SETTLE_SECONDS``: each write is followed late, with
@@ -114,7 +124,6 @@ def _announce(event, *, bulk, settle):
         event_cls,
         event.file,
         actor=event.actor,
-        to=[] if bulk else None,
         priority=LOW_PRIORITY if bulk else None,
         delay=SETTLE_SECONDS if settle else None,
         saved_at=event.created_at,

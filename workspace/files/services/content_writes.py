@@ -27,7 +27,7 @@ from .content_hash import upload_hash
 from .events import record_event
 from .filetype import pin_viewer_for_upload
 from .folder_dates import touch_folders
-from .hard_delete import hard_delete_tree
+from .hard_delete import delete_for_good
 from .processing_failures import clear_failures
 from .quota import check_write_allowed
 from .scanning.policy import check_copy_allowed
@@ -364,7 +364,7 @@ def move_content_from(target, source, *, acting_user=None):
             storage.move(source_path, storage_path)
             moved = True
             # The blob has moved, so the row's storage cleanup finds nothing.
-            hard_delete_tree(source)
+            delete_for_good(source, acting_user=acting_user)
             touch_folders(source.parent_id)
     except BaseException:
         _put_back_blobs(

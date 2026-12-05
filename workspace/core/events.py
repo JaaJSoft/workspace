@@ -329,8 +329,8 @@ def emit(
 
     *to* names the recipients - a user, an id, or several - for an event
     meant for someone in particular (a WebRTC signal for one peer). Without
-    it the type says who is told. An empty one tells no stream: the event of
-    a long job that would bury what each reader's log holds.
+    it the type says who is told. An empty one tells no stream, and the
+    subscribers still hear of it.
 
     *priority* and *delay* are about the subscribers alone, and no part of
     the event. *priority* is for an event of something nobody waits on (a

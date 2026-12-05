@@ -418,6 +418,8 @@ function buildAppWithConversations() {
     setTimeout: (fn) => { timers.fns.push(fn); return timers.fns.length; },
     clearTimeout: (id) => { if (id) timers.cleared++; },
     localStorage: { getItem: () => '', setItem: () => {}, removeItem: () => {} },
+    setInterval: () => 1,
+    clearInterval: () => {},
     // No #message-list in this harness: the server-rendered flag is absent,
     // so only the announced set can raise the indicator.
     document: { getElementById: () => null },
@@ -440,6 +442,7 @@ function buildAppWithConversations() {
     {
       activeConversation: null,
       pendingFiles: [],
+      $refs: {},
       $nextTick: async () => {},
       _isNearBottom: () => true,
       loadMessages: async () => {},
@@ -605,4 +608,42 @@ test('a reader further up stays put when a round starts', () => {
 
   assert.equal(scroll.container.scrollTop, 200);
   assert.equal(app.botStatus.round, 1);
+});
+
+test('a conversation selected mid-reply shows the round it is on', async () => {
+  const { app } = buildAppWithConversations();
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
+  app.handleSSEGenerationProgressed(progressed(2, { text: 'Comparing offers.' }));
+
+  await app.selectConversation({ uuid: 'conv-1' }, false);
+
+  assert.equal(app.botStatus.round, 2);
+  assert.equal(app.botStatusText(), 'Comparing offers.');
+});
+
+test('coming back to a conversation brings its latest round back', async () => {
+  const { app } = buildAppWithConversations();
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
+  await app.selectConversation({ uuid: 'conv-1' }, false);
+  app.handleSSEGenerationProgressed(progressed(1));
+  await app.selectConversation({ uuid: 'conv-2' }, false);
+  app.handleSSEGenerationProgressed(progressed(3));
+
+  await app.selectConversation({ uuid: 'conv-1' }, false);
+
+  assert.equal(app.botStatus.round, 3);
+});
+
+test('a reply that ended leaves no round to bring back', async () => {
+  const { app } = buildAppWithConversations();
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
+  app.handleSSEGenerationProgressed(progressed(6));
+  app.handleSSEGenerationFinished({ conversation: 'conv-1' });
+  // The next reply has not reached its first round yet.
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
+
+  await app.selectConversation({ uuid: 'conv-1' }, false);
+
+  assert.equal(app.botTyping, true);
+  assert.equal(app.botStatus, null);
 });

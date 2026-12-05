@@ -18,6 +18,9 @@ window.chatSseMixin = function chatSseMixin() {
     generatingConversations: new Set(),
     // When each one was last heard of (a start, its repetition, a tool).
     _generationHeardAt: {},
+    // The latest round of each, so that selecting the conversation shows
+    // its status line without waiting for the next round.
+    _generationRounds: {},
     // Who is typing, per conversation.
     typingUsers: {},
     _typingTimers: {},
@@ -64,7 +67,7 @@ window.chatSseMixin = function chatSseMixin() {
       // Only the bot's own message ends a generation; a human writing while
       // the bot works must not clear the announcement.
       if (this.isBotMessage(detail)) {
-        this.generatingConversations.delete(detail.conversation);
+        this._endGeneration(detail.conversation);
       }
       // Whoever was typing it has sent it.
       this._typingStopped(detail.conversation, detail.author?.id);
@@ -422,10 +425,22 @@ window.chatSseMixin = function chatSseMixin() {
       });
     },
 
+    // Selecting a conversation whose reply is under way: its status line
+    // comes back with the indicator.
+    restoreBotStatus(conversation) {
+      const latest = this._generationRounds[conversation];
+      if (latest) this.setBotStatus(latest);
+    },
+
+    _endGeneration(conversation) {
+      this.generatingConversations.delete(conversation);
+      delete this._generationRounds[conversation];
+    },
+
     // The reply is over, posted or not: a cancelled one ends without a
     // message to lower the indicator.
     handleSSEGenerationFinished(detail) {
-      this.generatingConversations.delete(detail.conversation);
+      this._endGeneration(detail.conversation);
       if (!this._isOpenConversation(detail) || !this.botTyping) return;
       this.botTyping = false;
       this.clearBotStep();
@@ -439,7 +454,7 @@ window.chatSseMixin = function chatSseMixin() {
       const cutoff = Date.now() - GENERATION_SILENCE_MS;
       const silent = (conversation) => (this._generationHeardAt[conversation] || 0) < cutoff;
       for (const conversation of [...this.generatingConversations]) {
-        if (silent(conversation)) this.generatingConversations.delete(conversation);
+        if (silent(conversation)) this._endGeneration(conversation);
       }
       const open = this.activeConversation?.uuid;
       if (open && this.botTyping && silent(open)) {
@@ -462,6 +477,8 @@ window.chatSseMixin = function chatSseMixin() {
     // which may be older than one already shown.
     handleSSEGenerationProgressed(detail) {
       this._generationHeardAt[detail.conversation] = Date.now();
+      const known = this._generationRounds[detail.conversation];
+      if (!known || detail.round >= known.round) this._generationRounds[detail.conversation] = detail;
       if (!this._isOpenConversation(detail)) return;
       this._followBotWork(() => {
         this.botTyping = true;

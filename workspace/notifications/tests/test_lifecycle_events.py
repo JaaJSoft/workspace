@@ -129,6 +129,30 @@ class ReadTests(LifecycleTestCase):
         self.assertEqual(self.told(self.alice), [(READ, str(hers.pk), None)])
         self.assertEqual(self.told(self.bob), [(READ, str(his.pk), None)])
 
+    def test_one_raised_past_the_ceiling_meanwhile_stays_unread(self):
+        """Found under the ceiling a settle was given, then a mention raised
+        its priority before the write: a mention is not settled."""
+        settled = Conversation.objects.create(created_by=self.bob)
+        mentioned = self.make(conversation=settled)
+        plain = self.make(recipient=self.bob, conversation=settled)
+        now = timezone.now()
+
+        def mention_first():
+            Notification.objects.filter(pk=mentioned.pk).update(priority="high")
+            return now
+
+        with (
+            patch.object(notifications.timezone, "now", mention_first),
+            self.announced(),
+        ):
+            marked = notifications.settle_sources([settled], max_priority="normal")
+
+        self.assertEqual(marked, 1)
+        mentioned.refresh_from_db()
+        self.assertIsNone(mentioned.read_at)
+        self.assertEqual(self.told(self.alice), [])
+        self.assertEqual(self.told(self.bob), [(READ, str(plain.pk), None)])
+
     def test_one_read_by_another_request_meanwhile_is_said_once(self):
         """Found unread, then read from another tab before the write: that
         tab said it, this call says the other one."""
@@ -235,15 +259,22 @@ class DeletedTests(LifecycleTestCase):
         Alice was told of it: she is still there to tell."""
         conversation = Conversation.objects.create(created_by=self.bob)
         notif = self.make(conversation=conversation)
-        for delete in (
-            lambda: self.bob.delete(),
-            lambda: User.objects.filter(pk=self.bob.pk).delete(),
+        # Read now: deleting the instance takes its identifier off it.
+        bob = self.bob.pk
+        for said_so_far, delete in enumerate(
+            (
+                lambda: self.bob.delete(),
+                lambda: User.objects.filter(pk=bob).delete(),
+            )
         ):
             with self.subTest(delete=delete):
                 sid = transaction.savepoint()
                 with self.announced():
                     delete()
+                # The log is no part of the transaction: it keeps what the
+                # case before said.
                 self.assertEqual(
-                    self.told(self.alice)[-1], (DELETED, str(notif.pk), None)
+                    self.told(self.alice),
+                    [(DELETED, str(notif.pk), None)] * (said_so_far + 1),
                 )
                 transaction.savepoint_rollback(sid)

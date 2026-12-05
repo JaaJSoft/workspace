@@ -305,19 +305,23 @@ def _read(unread, *, actor=None):
     found = list(unread.filter(read_at__isnull=True).only("recipient_id"))
     if not found:
         return 0
+    pks = [notif.pk for notif in found]
     now = timezone.now()
-    marked = Notification.objects.filter(
-        pk__in=[notif.pk for notif in found], read_at__isnull=True
-    ).update(read_at=now)
-    if marked != len(found):
-        # Some were read or deleted since they were found: the rows carrying
-        # this very instant are the ones this call marked.
-        mine = set(
-            Notification.objects.filter(
-                pk__in=[notif.pk for notif in found], read_at=now
-            ).values_list("pk", flat=True)
-        )
-        found = [notif for notif in found if notif.pk in mine]
+    # One transaction: the rows it marks are its own until it has read them
+    # back, and no other request puts one back unread in between.
+    with transaction.atomic():
+        # Through *unread* again, not by identifier alone: a row that left it
+        # since it was found (a mention raised it past a settle's ceiling)
+        # stays unread.
+        marked = unread.filter(pk__in=pks, read_at__isnull=True).update(read_at=now)
+        if marked != len(found):
+            # The rows carrying this very instant are the ones it marked.
+            mine = set(
+                Notification.objects.filter(pk__in=pks, read_at=now).values_list(
+                    "pk", flat=True
+                )
+            )
+            found = [notif for notif in found if notif.pk in mine]
     _announce(notif.recipient_id for notif in found)
     for notif in found:
         emit(NotificationRead, notif, actor=actor)

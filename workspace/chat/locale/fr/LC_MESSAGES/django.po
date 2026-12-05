@@ -259,11 +259,11 @@ msgstr "Durée"
 
 #: ui/templates/chat/ui/partials/_ai_usage.html
 msgid ""
-"Tokens of the final model call over its whole duration, prompt reading "
-"included"
+"Throughput: output tokens of the final model call over its whole duration, "
+"prompt reading included."
 msgstr ""
-"Jetons du dernier appel divisés par toute sa durée, lecture du prompt "
-"comprise"
+"Débit : jetons de sortie du dernier appel sur toute sa durée, lecture du "
+"prompt comprise."
 
 #: ui/templates/chat/ui/partials/_ai_usage.html
 msgctxt "AI tokens per second"

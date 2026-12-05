@@ -4,6 +4,7 @@ from rest_framework.permissions import SAFE_METHODS
 
 from workspace.common.views import ReorderView
 
+from .. import events
 from ..models import Subtask
 from ..serializers import SubtaskSerializer
 from ..services.subtasks import create_subtask, reorder_subtasks
@@ -33,6 +34,7 @@ class _ChecklistMixin(TaskRowsMixin):
     ),
 )
 class SubtaskListView(_ChecklistMixin, ListCreateAPIView):
+    announces = {"POST": events.SubtaskCreated}
     serializer_class = SubtaskSerializer
     # A task's checklist, listed whole.
     pagination_class = None
@@ -50,6 +52,8 @@ class SubtaskListView(_ChecklistMixin, ListCreateAPIView):
     description="Items the request leaves out keep their order after the ones it lists.",
 )
 class SubtaskReorderView(_ChecklistMixin, ReorderView):
+    announces = {"POST": events.SubtaskReordered}
+
     def perform_reorder(self, subtasks, data):
         reorder_subtasks(self.task, [subtask.uuid for subtask in subtasks])
 
@@ -61,6 +65,7 @@ class SubtaskReorderView(_ChecklistMixin, ReorderView):
     delete=extend_schema(summary="Delete a checklist item"),
 )
 class SubtaskDetailView(ProjectRowMixin, RetrieveUpdateDestroyAPIView):
+    announces = {"PATCH": events.SubtaskUpdated, "DELETE": events.SubtaskDeleted}
     queryset = Subtask.objects.none()
     serializer_class = SubtaskSerializer
     http_method_names = ["get", "patch", "delete", "head", "options"]

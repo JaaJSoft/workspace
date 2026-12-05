@@ -19,6 +19,7 @@ from workspace.common.views import (
     unknown_rows,
 )
 
+from .. import events
 from ..filters import AllTasksFilter, TaskListFilter
 from ..models import Task, TaskEvent
 from ..queries import visible_tasks
@@ -30,6 +31,7 @@ from ..serializers import (
     TaskSerializer,
     TaskWatchSerializer,
 )
+from ..services.announcements import announce
 from ..services.assignments import notify_assigned
 from ..services.bulk import UNSET, bulk_update_tasks, delete_tasks
 from ..services.estimates import format_estimate
@@ -92,6 +94,7 @@ class TaskContextMixin(ProjectContextMixin):
     post=extend_schema(summary="Create a task"),
 )
 class TaskListView(ProjectContextMixin, ListCreateAPIView):
+    announces = {"POST": events.TaskCreated}
     queryset = Task.objects.none()
     serializer_class = TaskSerializer
     filterset_class = TaskListFilter
@@ -139,6 +142,7 @@ class AllTasksView(ListAPIView):
     delete=extend_schema(summary="Delete a task"),
 )
 class TaskDetailView(TaskContextMixin, RetrieveUpdateDestroyAPIView):
+    announces = {"PATCH": events.TaskUpdated, "DELETE": events.TaskDeleted}
     queryset = Task.objects.none()
     serializer_class = TaskSerializer
     http_method_names = ["get", "patch", "delete", "head", "options"]
@@ -265,6 +269,17 @@ class TaskBatchView(TaskLotMixin, ProjectContextMixin, BatchView):
     }
     queryset = Task.objects.none()
     serializer_class = TaskSerializer
+    announces = {"POST": events.TaskUpdated}
+
+    def announce(self, event_cls, response):
+        deleted = response.data is None
+        super().announce(events.TaskDeleted if deleted else event_cls, response)
+
+    def written(self, response):
+        if response.data is None:
+            # A delete answers nothing: every task it named is gone.
+            return self.request.data["uuids"]
+        return super().written(response)
 
     def _changed(self, tasks, changed):
         """The tasks the service changed, as stored, in the order asked."""
@@ -364,6 +379,15 @@ class TaskBatchView(TaskLotMixin, ProjectContextMixin, BatchView):
 class TaskReorderView(TaskLotMixin, ProjectContextMixin, ReorderView):
     queryset = Task.objects.none()
     serializer_class = TaskReorderSerializer
+    announces = {"POST": events.TaskReordered}
+
+    def announce(self, event_cls, response):
+        announce(
+            event_cls,
+            self.project,
+            actor=self.request.user,
+            status=self.request.data["status"],
+        )
 
     def perform_reorder(self, tasks, data):
         self._require_action("move")
@@ -389,6 +413,8 @@ class TaskWatchView(TaskContextMixin, LinkView):
 
     queryset = Task.objects.none()
     serializer_class = TaskWatchSerializer
+    # Who watches a task shows on it.
+    announces = {"PUT": events.TaskUpdated, "DELETE": events.TaskUpdated}
 
     def perform_link(self, task, data):
         set_watch_state(task, self.request.user, muted=data["state"] == "muted")

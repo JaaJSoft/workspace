@@ -10,6 +10,7 @@ from rest_framework.response import Response
 
 from workspace.files.queries import resolve_accessible_files
 
+from .. import events
 from ..models import TaskFileLink, TaskLink
 from ..queries import project_roles
 from ..serializers import (
@@ -36,6 +37,7 @@ from .context import ProjectContextMixin, ProjectRowMixin, TaskRowsMixin
     post=extend_schema(summary="Link a task to another"),
 )
 class TaskLinkListView(TaskRowsMixin, GenericAPIView):
+    announces = {"POST": events.LinkCreated}
     queryset = TaskLink.objects.none()
     serializer_class = TaskLinkSerializer
     pagination_class = None
@@ -73,6 +75,7 @@ class TaskLinkListView(TaskRowsMixin, GenericAPIView):
     responses={204: None},
 )
 class TaskLinkDetailView(ProjectContextMixin, GenericAPIView):
+    announces = {"DELETE": events.LinkDeleted}
     queryset = TaskLink.objects.none()
 
     def resolve_project(self, uuid, **kwargs):
@@ -122,6 +125,7 @@ class TaskLinkDetailView(ProjectContextMixin, GenericAPIView):
     ),
 )
 class FileLinkListView(TaskRowsMixin, ListCreateAPIView):
+    announces = {"POST": events.FileLinkCreated}
     queryset = TaskFileLink.objects.none()
     serializer_class = TaskFileLinkSerializer
     # A task's linked files, listed whole.
@@ -157,6 +161,7 @@ class FileLinkListView(TaskRowsMixin, ListCreateAPIView):
     description="A share the link created goes with its last link.",
 )
 class FileLinkDetailView(ProjectRowMixin, DestroyAPIView):
+    announces = {"DELETE": events.FileLinkDeleted}
     queryset = TaskFileLink.objects.none()
     serializer_class = TaskFileLinkSerializer
     project_path = "task__project"

@@ -7,6 +7,7 @@ from rest_framework.permissions import SAFE_METHODS
 
 from workspace.notifications.services.notifications import mark_source_read
 
+from .. import events
 from ..models import TaskComment
 from ..queries import project_users
 from ..serializers import TaskCommentSerializer
@@ -41,6 +42,8 @@ class _MentionsMixin:
     post=extend_schema(summary="Comment on a task"),
 )
 class CommentListView(_MentionsMixin, TaskRowsMixin, ListCreateAPIView):
+    announces = {"POST": events.CommentCreated}
+
     def get_queryset(self):
         return (
             self.task.comments.filter(deleted_at__isnull=True)
@@ -71,6 +74,7 @@ class CommentListView(_MentionsMixin, TaskRowsMixin, ListCreateAPIView):
     ),
 )
 class CommentDetailView(_MentionsMixin, ProjectRowMixin, RetrieveUpdateDestroyAPIView):
+    announces = {"PATCH": events.CommentUpdated, "DELETE": events.CommentDeleted}
     http_method_names = ["get", "patch", "delete", "head", "options"]
     project_path = "task__project"
 

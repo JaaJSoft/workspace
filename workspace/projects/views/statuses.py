@@ -5,6 +5,7 @@ from rest_framework.generics import ListCreateAPIView, RetrieveUpdateDestroyAPIV
 
 from workspace.common.views import ReorderView, taken_value_refused
 
+from .. import events
 from ..models import Project, TaskStatus
 from ..serializers import StatusDeleteQuerySerializer, TaskStatusSerializer
 from ..services.statuses import create_status, delete_status, reorder_statuses
@@ -39,6 +40,7 @@ class _StatusWrites(_BoardSetupMixin, NamedRowWritesMixin):
     ),
 )
 class StatusListView(_StatusWrites, ProjectContextMixin, ListCreateAPIView):
+    announces = {"POST": events.StatusCreated}
     # A project's columns, listed whole.
     pagination_class = None
 
@@ -69,6 +71,7 @@ class StatusListView(_StatusWrites, ProjectContextMixin, ListCreateAPIView):
     ),
 )
 class StatusDetailView(_StatusWrites, ProjectRowMixin, RetrieveUpdateDestroyAPIView):
+    announces = {"PATCH": events.StatusUpdated, "DELETE": events.StatusDeleted}
     http_method_names = ["get", "patch", "delete", "head", "options"]
 
     def perform_destroy(self, instance):
@@ -87,6 +90,8 @@ class StatusDetailView(_StatusWrites, ProjectRowMixin, RetrieveUpdateDestroyAPIV
     description="Columns the request leaves out keep their order after the ones it lists.",
 )
 class StatusReorderView(_BoardSetupMixin, ProjectContextMixin, ReorderView):
+    announces = {"POST": events.StatusReordered}
+
     def get_queryset(self):
         return self.project.statuses.all()
 

@@ -10,12 +10,14 @@ from rest_framework.response import Response
 
 from workspace.users.serializers import UserSummarySerializer
 
+from .. import events
 from ..models import ProjectMember
 from ..queries import project_users
 from ..serializers import (
     MemberSerializer,
     ProjectMemberRoleSerializer,
 )
+from ..services.announcements import announce, project_readers
 from ..services.members import add_member, change_member_role, remove_member
 from .context import ProjectContextMixin, ProjectRowMixin
 
@@ -38,6 +40,7 @@ def _active_members():
     ),
 )
 class MemberListView(ProjectContextMixin, ListCreateAPIView):
+    announces = {"POST": events.MemberAdded}
     queryset = ProjectMember.objects.none()
     serializer_class = MemberSerializer
     # A project's team, listed whole.
@@ -75,9 +78,20 @@ class MemberDetailView(ProjectRowMixin, RetrieveUpdateDestroyAPIView):
     queryset = ProjectMember.objects.none()
     serializer_class = MemberSerializer
     http_method_names = ["get", "patch", "delete", "head", "options"]
+    announces = {"PATCH": events.MemberUpdated, "DELETE": events.MemberRemoved}
 
     def rows(self):
         return _active_members()
+
+    def announce(self, event_cls, response):
+        announce(
+            event_cls,
+            self.project,
+            actor=self.request.user,
+            # The member too: taken out, they are no longer among the readers.
+            to={*project_readers(self.project), self.row.user_id},
+            uuid=self.row.pk,
+        )
 
     def update(self, request, *args, **kwargs):
         self._require_action("manage_members", self.project)

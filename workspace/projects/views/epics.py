@@ -3,6 +3,7 @@ from django.utils.translation import gettext_lazy
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework.generics import ListCreateAPIView, RetrieveUpdateDestroyAPIView
 
+from .. import events
 from ..models import Epic
 from ..serializers import EpicSerializer
 from ..services.epics import epics_with_progress
@@ -30,6 +31,7 @@ class _EpicWrites(ManagedRowsMixin, NamedRowWritesMixin):
     post=extend_schema(summary="Create an epic"),
 )
 class EpicListView(_EpicWrites, ProjectContextMixin, ListCreateAPIView):
+    announces = {"POST": events.EpicCreated}
     # A project's epics, listed whole.
     pagination_class = None
 
@@ -41,6 +43,7 @@ class EpicListView(_EpicWrites, ProjectContextMixin, ListCreateAPIView):
     delete=extend_schema(summary="Delete an epic"),
 )
 class EpicDetailView(_EpicWrites, ProjectRowMixin, RetrieveUpdateDestroyAPIView):
+    announces = {"PATCH": events.EpicUpdated, "DELETE": events.EpicDeleted}
     http_method_names = ["get", "patch", "delete", "head", "options"]
 
     def get_object(self):

@@ -10,8 +10,8 @@ from pydantic_ai import RunContext
 
 from workspace.ai.tool_registry import ToolDeps, ToolError, ToolProvider, tool
 from workspace.common.logging import scrub
-from workspace.core.events import emit
-from workspace.projects.events import ProjectChanged
+from workspace.projects.events import CommentCreated, TaskCreated, TaskUpdated
+from workspace.projects.services.announcements import announce
 
 logger = logging.getLogger(__name__)
 
@@ -366,7 +366,7 @@ project's backlog column."""
             due_date=due_date,
             assignees=assignees,
         )
-        emit(ProjectChanged, project, actor=user, task=task.uuid)
+        announce(TaskCreated, project, actor=user, uuid=task.uuid)
         logger.info(
             "AI created task %s in project %s for %s",
             scrub(task.reference),
@@ -422,7 +422,7 @@ list_my_tasks or search_tasks first."""
         old_status = change_task_status(task, target, actor=user)
         if old_status is None:
             return f'Task {task.reference} is already in "{target.name}".'
-        emit(ProjectChanged, task.project, actor=user, task=task.uuid)
+        announce(TaskUpdated, task.project, actor=user, uuid=task.uuid)
         logger.info(
             "AI moved task %s to %s for %s",
             scrub(task.reference),
@@ -499,7 +499,7 @@ first."""
                 notify_assigned(task, user, [member])
                 changes.append(f"assigned to {member.username}")
 
-        emit(ProjectChanged, task.project, actor=user, task=task.uuid)
+        announce(TaskUpdated, task.project, actor=user, uuid=task.uuid)
         logger.info(
             "AI updated task %s for %s", scrub(task.reference), scrub(user.username)
         )
@@ -530,8 +530,14 @@ search_tasks first."""
         if not body:
             raise ToolError("body is required")
 
-        add_comment(task, user, body)
-        emit(ProjectChanged, task.project, actor=user, task=task.uuid)
+        comment = add_comment(task, user, body)
+        announce(
+            CommentCreated,
+            task.project,
+            actor=user,
+            uuid=comment.uuid,
+            task=task.uuid,
+        )
         logger.info(
             "AI commented on task %s for %s",
             scrub(task.reference),

@@ -1,4 +1,4 @@
-// Live updates of the project pages: sse:projects.project.changed re-renders
+// Live updates of the project pages: an sse:projects.* event re-renders
 // what is behind, never what already shows the change, and never under
 // someone busy.
 const assert = require('node:assert');
@@ -103,8 +103,14 @@ function makeBoard({ content = 10, panel = 10, view = 'board' } = {}) {
   return board;
 }
 
-function changed(revision, task = null, project = PROJECT) {
-  return { uuid: project, task, revision };
+// A change as the stream announces it: one to a task when it names one,
+// otherwise a reorder of the columns, which names none.
+function tell(board, revision, task = null, project = PROJECT) {
+  if (task) {
+    board.onProjectEvent('projects.task.updated', { uuid: task, project, revision });
+  } else {
+    board.onProjectEvent('projects.status.reordered', { project, revision });
+  }
 }
 
 function settle() {
@@ -117,23 +123,23 @@ afterEach(() => mock.timers.reset());
 test('a change the page already shows is not fetched again', () => {
   // The tab that made the change refreshed on its own and shows revision 10.
   const board = makeBoard({ content: 10 });
-  board.onProjectChanged(changed(10));
+  tell(board, 10);
   settle();
   assert.deepStrictEqual(board.requests, []);
 });
 
 test('a burst of newer changes re-renders the content once', () => {
   const board = makeBoard({ content: 10 });
-  board.onProjectChanged(changed(11));
-  board.onProjectChanged(changed(12));
-  board.onProjectChanged(changed(13));
+  tell(board, 11);
+  tell(board, 12);
+  tell(board, 13);
   settle();
   assert.deepStrictEqual(board.requests, ['/projects/p/board -> project-content']);
 });
 
 test('a change to another project is ignored', () => {
   const board = makeBoard({ content: 10 });
-  board.onProjectChanged(changed(50, null, OTHER_PROJECT));
+  tell(board, 50, null, OTHER_PROJECT);
   settle();
   assert.deepStrictEqual(board.requests, []);
 });
@@ -141,7 +147,7 @@ test('a change to another project is ignored', () => {
 test('a change waits for the card being dragged, then lands', () => {
   const board = makeBoard({ content: 10 });
   board.dragging = 'u1';
-  board.onProjectChanged(changed(11));
+  tell(board, 11);
   settle();
   assert.deepStrictEqual(board.requests, []);
 
@@ -153,7 +159,7 @@ test('a change waits for the card being dragged, then lands', () => {
 test('a change waits for a field being typed in, then lands once focus leaves', () => {
   const board = makeBoard({ content: 10 });
   ctx.document.activeElement = focused('project-content', { field: true });
-  board.onProjectChanged(changed(11));
+  tell(board, 11);
   settle();
   assert.deepStrictEqual(board.requests, []);
 
@@ -166,7 +172,7 @@ test('a change waits for a field being typed in, then lands once focus leaves', 
 test('a focused button does not hold a change back', () => {
   const board = makeBoard({ content: 10 });
   ctx.document.activeElement = focused('project-content');
-  board.onProjectChanged(changed(11));
+  tell(board, 11);
   settle();
   assert.equal(board.requests.length, 1);
 });
@@ -174,7 +180,7 @@ test('a focused button does not hold a change back', () => {
 test('an unsaved settings form holds the change back until it is saved', async () => {
   const board = makeBoard({ content: 10, view: 'settings' });
   drafts['project-content'] = true;
-  board.onProjectChanged(changed(11));
+  tell(board, 11);
   settle();
   assert.deepStrictEqual(board.requests, []);
 
@@ -187,7 +193,7 @@ test('an unsaved settings form holds the change back until it is saved', async (
 test('a hidden tab catches up when it is shown again', () => {
   const board = makeBoard({ content: 10 });
   ctx.document.hidden = true;
-  board.onProjectChanged(changed(11));
+  tell(board, 11);
   settle();
   assert.deepStrictEqual(board.requests, []);
 
@@ -199,13 +205,13 @@ test('a hidden tab catches up when it is shown again', () => {
 
 test('a change announced while a refresh loads is caught up once it lands', () => {
   const board = makeBoard({ content: 10 });
-  board.onProjectChanged(changed(11));
+  tell(board, 11);
   settle();
   assert.equal(board.requests.length, 1);
 
   // Revision 12 arrives while the swap is in flight.
   dom.content.attributes['aria-busy'] = 'true';
-  board.onProjectChanged(changed(12));
+  tell(board, 12);
   settle();
   assert.equal(board.requests.length, 1);
 
@@ -220,19 +226,48 @@ test('the open task reloads for a change to it, not for one to another task', ()
   const board = makeBoard({ content: 100, panel: 10 });
   board.panelTaskUuid = 't1';
 
-  board.onProjectChanged(changed(11, 't2'));
+  tell(board, 11, 't2');
   settle();
   assert.deepStrictEqual(board.requests, []);
 
-  board.onProjectChanged(changed(12, 't1'));
+  tell(board, 12, 't1');
   settle();
   assert.deepStrictEqual(board.requests, ['/projects/p/tasks/t1/panel -> task-panel']);
+});
+
+test('a change to a part of the open task reloads it', () => {
+  const board = makeBoard({ content: 100, panel: 10 });
+  board.panelTaskUuid = 't1';
+
+  board.onProjectEvent('projects.comment.created', {
+    uuid: 'c2', task: 't2', project: PROJECT, revision: 11,
+  });
+  settle();
+  assert.deepStrictEqual(board.requests, []);
+
+  board.onProjectEvent('projects.comment.created', {
+    uuid: 'c1', task: 't1', project: PROJECT, revision: 12,
+  });
+  settle();
+  assert.deepStrictEqual(board.requests, ['/projects/p/tasks/t1/panel -> task-panel']);
+});
+
+test('a change to the project itself names it as its own uuid', () => {
+  const board = makeBoard({ content: 10 });
+
+  board.onProjectEvent('projects.project.updated', { uuid: OTHER_PROJECT, revision: 50 });
+  settle();
+  assert.deepStrictEqual(board.requests, []);
+
+  board.onProjectEvent('projects.project.updated', { uuid: PROJECT, revision: 11 });
+  settle();
+  assert.deepStrictEqual(board.requests, ['/projects/p/board -> project-content']);
 });
 
 test('a change naming no task reloads the open one', () => {
   const board = makeBoard({ content: 100, panel: 10 });
   board.panelTaskUuid = 't1';
-  board.onProjectChanged(changed(11));
+  tell(board, 11);
   settle();
   assert.deepStrictEqual(board.requests, ['/projects/p/tasks/t1/panel -> task-panel']);
 });
@@ -241,7 +276,7 @@ test('an unsent comment keeps the open task as it is until it is sent', async ()
   const board = makeBoard({ content: 100, panel: 10 });
   board.panelTaskUuid = 't1';
   drafts['task-panel'] = true;
-  board.onProjectChanged(changed(11, 't1'));
+  tell(board, 11, 't1');
   settle();
   assert.deepStrictEqual(board.requests, []);
 
@@ -255,7 +290,7 @@ test('the open task is left to a save of it in flight', () => {
   const board = makeBoard({ content: 100, panel: 10 });
   board.panelTaskUuid = 't1';
   board._panelSaves = 1;
-  board.onProjectChanged(changed(11, 't1'));
+  tell(board, 11, 't1');
   settle();
   assert.deepStrictEqual(board.requests, []);
 });

@@ -10,12 +10,11 @@ from rest_framework.permissions import SAFE_METHODS
 
 from workspace.common.exceptions import Conflict
 from workspace.common.views import taken_value_refused
-from workspace.core.events import emit
 
 from ..actions import ProjectActionRegistry
-from ..events import ProjectChanged
 from ..models import Project, ProjectMember, Task
 from ..queries import get_project_role
+from ..services.announcements import announce, project_readers
 from ..services.members import ProjectRuleError
 
 
@@ -40,12 +39,13 @@ class ProjectContextMixin(RuleErrorsMixin):
     access, so existence is never leaked. Mutating endpoints must call
     _require_admin/_require_writable explicitly on top.
 
-    Every write that succeeds is announced to the project's open pages
-    (ProjectChanged); an endpoint whose writes change nothing they
-    show turns ``broadcasts_changes`` off.
+    A write that succeeds is announced to whoever can open the project:
+    ``announces`` names the event of each write the view takes, by its HTTP
+    method, and None for a write that changes nothing anyone else is shown
+    (the caller's own notification level).
     """
 
-    broadcasts_changes = True
+    announces = {}
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
@@ -73,20 +73,41 @@ class ProjectContextMixin(RuleErrorsMixin):
 
     def finalize_response(self, request, response, *args, **kwargs):
         response = super().finalize_response(request, response, *args, **kwargs)
-        project = getattr(self, "project", None)
+        event_cls = self.announces.get(request.method)
         if (
-            self.broadcasts_changes
-            and project is not None
-            and request.method not in SAFE_METHODS
+            event_cls is not None
+            and getattr(self, "project", None) is not None
             and succeeded(response)
         ):
-            emit(
-                ProjectChanged,
-                project,
-                actor=request.user,
+            self.announce(event_cls, response)
+        return response
+
+    def announce(self, event_cls, response):
+        """Say *event_cls* of each row the request wrote."""
+        rows = self.written(response)
+        # Who is told is read as an event goes out: once for a whole batch,
+        # not once per row.
+        told = project_readers(self.project) if len(rows) > 1 else None
+        for uuid in rows:
+            announce(
+                event_cls,
+                self.project,
+                actor=self.request.user,
+                to=told,
+                uuid=uuid,
                 task=self.changed_task_uuid(),
             )
-        return response
+
+    def written(self, response):
+        """The rows the request wrote: those it answers with, or the one its
+        path names when it answers nothing. A write to a collection as a
+        whole (a reorder) names none."""
+        answered = response.data
+        if isinstance(answered, list):
+            return [row["uuid"] for row in answered]
+        if isinstance(answered, dict) and "uuid" in answered:
+            return [answered["uuid"]]
+        return [self.kwargs.get("uuid")]
 
     def get_serializer_context(self):
         context = super().get_serializer_context()

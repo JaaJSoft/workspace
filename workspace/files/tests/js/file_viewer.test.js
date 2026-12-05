@@ -831,13 +831,22 @@ test('news of the open file loads its panel again, news of another does not', ()
   assert.equal(loads.length, 3);
 });
 
-test('a panel that follows its file by itself is not loaded again on news of it', () => {
+test('a panel that follows its file by itself is not loaded again on new content', () => {
   const { modal, loads, opener, listeners } = makeModal({ event: 'open' });
   opener({ uuid: 'a', name: 'a.docx', type: 'docx' });
   modal.panelLive = true;
 
   listeners['sse:files.file.updated']({ detail: { uuid: 'a' } });
-  listeners['sse:files.lock.released']({ detail: { file: 'a' } });
 
   assert.equal(loads.length, 1);
+});
+
+test('a lock let go loads even such a panel again: opened read-only, it can now edit', () => {
+  const { modal, loads, opener, listeners } = makeModal({ event: 'open' });
+  opener({ uuid: 'a', name: 'a.docx', type: 'docx' });
+  modal.panelLive = true;
+
+  listeners['sse:files.lock.released']({ detail: { file: 'a' } });
+
+  assert.equal(loads.length, 2);
 });

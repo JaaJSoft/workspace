@@ -49,9 +49,9 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
     // than the HTTP status: loadViewerPanel goes through $ajax, which
     // does not expose it.
     viewerBlocked: false,
-    // The panel follows its file by itself ([data-viewer-live], the office
-    // editor): reloading it on news of the file would throw its session out,
-    // every time a co-editor's work is saved.
+    // The panel follows its file's content by itself ([data-viewer-live],
+    // the office editor): reloading it on new content would throw its
+    // session out, every time a co-editor's work is saved.
     panelLive: false,
     // An image being rotated and cropped holds the viewer (the image
     // viewer dispatches viewer-editing): an arrow key or a swipe would
@@ -484,11 +484,15 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
       // one its lock belongs to (files.lock.released).
       const reloadCurrent = (e) => {
         const uuid = e.detail && (e.detail.uuid || e.detail.file);
-        if (this.open && this.fileUuid && uuid === this.fileUuid && !this.panelLive) {
+        if (this.open && this.fileUuid && uuid === this.fileUuid) {
           this.openFile(this.fileUuid, this.fileName, this.fileType, false);
         }
       };
-      this._on(window, 'sse:files.file.updated', reloadCurrent);
+      this._on(window, 'sse:files.file.updated', (e) => {
+        if (!this.panelLive) reloadCurrent(e);
+      });
+      // A live panel too: one opened read-only under someone's lock only
+      // becomes editable by loading again.
       this._on(window, 'sse:files.lock.released', reloadCurrent);
 
       this._listeners.push(window.attachSwipeNavigation(swipeEl, {

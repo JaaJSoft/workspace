@@ -104,7 +104,8 @@ class AIStreamSSEProvider(SSEProvider):
         A page load lands with no memory of what came before it: without
         these the bubble would stay bare until the next tool starts, a minute
         away on an image. Nothing from before the reply under way started is
-        replayed, so a reload never shows work that is done. A round is kept
+        replayed, nor anything while the next reply waits in the queue, so a
+        reload never shows work that is done. A round is kept
         however old, as long as the log has it: it is the status line, and a
         round of slow tools outlasts the steps' window.
         """
@@ -118,8 +119,10 @@ class AIStreamSSEProvider(SSEProvider):
             conversation = event["data"].get("conversation")
             if conversation not in running:
                 continue
+            # A conversation whose next reply waits in the queue has
+            # nothing of its own to show yet.
             at = datetime.fromisoformat(event["time"])
-            if conversation in starts and at < starts[conversation]:
+            if conversation not in starts or at < starts[conversation]:
                 continue
             if event["type"] == GenerationProgressed.type:
                 rounds[conversation] = event

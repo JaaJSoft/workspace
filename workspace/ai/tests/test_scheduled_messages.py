@@ -373,6 +373,9 @@ class GenerateScheduledResponseTests(TestCase):
         ).first()
         self.assertIsNotNone(bot_msg)
         self.assertEqual(bot_msg.body, "Hello!")
+        # Started like a claimed task: the stream tells this reply's work
+        # from the one before by it.
+        self.assertIsNotNone(AITask.objects.get(owner=self.bot_user).started_at)
 
         # Schedule was deactivated
         schedule.refresh_from_db()

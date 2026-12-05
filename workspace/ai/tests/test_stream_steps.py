@@ -619,6 +619,29 @@ class AIStreamSSEProviderTests(StreamTestCase):
             events, [(GENERATION_STARTED, {"conversation": str(conversation.pk)})]
         )
 
+    def test_nothing_is_replayed_while_the_next_reply_waits_in_the_queue(self):
+        # The second reply was queued while the first ran, and the page opens
+        # once the first is done but before a worker takes the second.
+        conversation = self._conversation()
+        earlier = self._start_generation(
+            conversation, started_at=timezone.now() - timedelta(seconds=30)
+        )
+        AITask.objects.create(
+            owner=self.bot,
+            task_type=AITask.TaskType.CHAT,
+            status=AITask.Status.PENDING,
+            input_data={"conversation_id": str(conversation.pk)},
+        )
+        self._round(conversation.pk, 7)
+        self._step(conversation.pk, tool="earlier", call_id="c0")
+        close_task(earlier, AITask.Status.COMPLETED)
+
+        _stream, events = open_stream(self.user)
+
+        self.assertEqual(
+            events, [(GENERATION_STARTED, {"conversation": str(conversation.pk)})]
+        )
+
     def test_rounds_of_a_finished_generation_are_not_replayed(self):
         running = self._conversation()
         done = self._conversation()

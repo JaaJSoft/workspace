@@ -258,8 +258,17 @@ msgid "Time"
 msgstr "Durée"
 
 #: ui/templates/chat/ui/partials/_ai_usage.html
-msgid "Speed"
-msgstr "Vitesse"
+msgid ""
+"Tokens of the final model call over its whole duration, prompt reading "
+"included"
+msgstr ""
+"Jetons du dernier appel divisés par toute sa durée, lecture du prompt "
+"comprise"
+
+#: ui/templates/chat/ui/partials/_ai_usage.html
+msgctxt "AI tokens per second"
+msgid "Throughput"
+msgstr "Débit"
 
 #: ui/templates/chat/ui/partials/_ai_usage.html
 #, python-format

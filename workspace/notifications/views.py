@@ -64,16 +64,16 @@ class NotificationDetailView(RetrieveUpdateDestroyAPIView):
         is_read = serializer.validated_data.get("is_read")
         try:
             if is_read is True:
-                mark_read(serializer.instance)
+                mark_read(serializer.instance, actor=self.request.user)
             elif is_read is False:
-                mark_unread(serializer.instance)
+                mark_unread(serializer.instance, actor=self.request.user)
         except Notification.DoesNotExist:
             # Deleted since it was found: the 404 a request sent now gets.
             self.get_object()
             raise
 
     def perform_destroy(self, instance):
-        delete_notification(instance)
+        delete_notification(instance, actor=self.request.user)
 
 
 @extend_schema(tags=["Notifications"])

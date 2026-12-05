@@ -400,8 +400,17 @@ window.chatSseMixin = function chatSseMixin() {
       this.generatingConversations.add(detail.conversation);
       this._generationHeardAt[detail.conversation] = Date.now();
       if (!this._isOpenConversation(detail)) return;
-      this.botTyping = true;
+      this._followBotWork(() => { this.botTyping = true; });
       this._armBotStepFailsafe();
+    },
+
+    // The bubble a reply's tool calls stack in sits at the end of the
+    // conversation, so a reader there follows it the way they follow a
+    // message that arrives. One further up, or on an older page, stays put.
+    _followBotWork(change) {
+      const following = !this.hasNewerMessages && this._isNearBottom();
+      change();
+      if (following) this.$nextTick(() => this.scrollToBottom());
     },
 
     // The reply is over, posted or not: a cancelled one ends without a
@@ -451,18 +460,20 @@ window.chatSseMixin = function chatSseMixin() {
     handleSSEToolCallStarted(detail) {
       this._generationHeardAt[detail.conversation] = Date.now();
       if (!this._isOpenConversation(detail)) return;
-      this.botTyping = true;
-      // A step can arrive twice: a tab joining a stream already open is
-      // handed the queued steps, and gets the stream's copy of one queued
-      // at that moment.
-      if (!this.botSteps.some(s => s.id === detail.uuid)) {
-        this.botSteps.push({
-          id: detail.uuid,
-          running: true,
-          ...window.chatToolCall.attributesFor(detail.tool, detail.arguments),
-        });
-        if (this.botSteps.length > 30) this.botSteps.shift();
-      }
+      this._followBotWork(() => {
+        this.botTyping = true;
+        // A step can arrive twice: a tab joining a stream already open is
+        // handed the queued steps, and gets the stream's copy of one queued
+        // at that moment.
+        if (!this.botSteps.some(s => s.id === detail.uuid)) {
+          this.botSteps.push({
+            id: detail.uuid,
+            running: true,
+            ...window.chatToolCall.attributesFor(detail.tool, detail.arguments),
+          });
+          if (this.botSteps.length > 30) this.botSteps.shift();
+        }
+      });
       this._armBotStepFailsafe();
     },
 
@@ -474,8 +485,9 @@ window.chatSseMixin = function chatSseMixin() {
       if (!this._isOpenConversation(detail)) return;
       // Its start may have fallen out of the capped mailbox, or been queued
       // before this connection opened: there is then no row to end.
+      // The last one to end brings back the thinking dots below the rows.
       const step = this.botSteps.find(s => s.id === detail.uuid);
-      if (step) step.running = false;
+      if (step) this._followBotWork(() => { step.running = false; });
     },
 
     // Someone is typing. Nobody says when they stop: they read as typing

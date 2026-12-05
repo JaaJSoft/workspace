@@ -451,9 +451,23 @@ window.chatSseMixin = function chatSseMixin() {
     _armBotStepFailsafe() {
       clearTimeout(this._botStepTimer);
       this._botStepTimer = setTimeout(() => {
-        this.botSteps = [];
+        this.clearBotStep();
         this.botTyping = false;
       }, 180000);
+    },
+
+    // The reply starts another round of tools: its number, when the reply
+    // started, and what the model said or thought as it asked for them.
+    // Rounds arrive in order, except the one a stream replays when it opens,
+    // which may be older than one already shown.
+    handleSSEGenerationProgressed(detail) {
+      this._generationHeardAt[detail.conversation] = Date.now();
+      if (!this._isOpenConversation(detail)) return;
+      this.botTyping = true;
+      if (!this.botStatus || detail.round >= this.botStatus.round) {
+        this.setBotStatus(detail);
+      }
+      this._armBotStepFailsafe();
     },
 
     // A bot generation progress step (tool execution) arrived. Steps also

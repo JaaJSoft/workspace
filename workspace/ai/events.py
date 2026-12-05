@@ -3,6 +3,7 @@
 from rest_framework import serializers
 
 from workspace.chat.services.conversations import member_user_ids
+from workspace.common.serializers import InstantField
 from workspace.core.events import Event
 
 STREAM = "ai_stream"
@@ -32,6 +33,20 @@ class GenerationStarted(_AboutAGeneration):
 
 class GenerationFinished(_AboutAGeneration):
     type = "ai.generation.finished"
+
+
+class GenerationProgressed(_AboutAGeneration):
+    """The reply starts another round of tools: how far it has come, and what
+    the model said or thought as it asked for them, cut to a status line."""
+
+    type = "ai.generation.progressed"
+    ephemeral = True
+
+    round = serializers.IntegerField()
+    # When the reply started running, for a page to count how long it has.
+    started = InstantField()
+    text = serializers.CharField(allow_blank=True)
+    thinking = serializers.CharField(allow_blank=True)
 
 
 class _AboutAToolCall(Event):

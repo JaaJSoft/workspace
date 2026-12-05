@@ -13,10 +13,12 @@ const BADGES = {
 };
 
 function buildApp() {
-  const timers = { fns: [], cleared: 0 };
+  const timers = { fns: [], cleared: 0, ticks: [], stopped: 0 };
   const stubs = {
     setTimeout: (fn) => { timers.fns.push(fn); return timers.fns.length; },
     clearTimeout: (id) => { if (id) timers.cleared++; },
+    setInterval: (fn) => { timers.ticks.push(fn); return timers.ticks.length; },
+    clearInterval: (id) => { if (id) timers.stopped++; },
     document: {
       getElementById: (id) => (id === 'chat-tool-badges-data' ? { textContent: JSON.stringify(BADGES) } : null),
     },
@@ -502,4 +504,83 @@ test('a human message does not end a reply under way', async () => {
   });
 
   assert.equal(app.generatingConversations.has('conv-1'), false);
+});
+
+function progressed(round, extra = {}) {
+  return {
+    conversation: 'conv-1',
+    round,
+    started: new Date(Date.now() - 247 * 1000).toISOString(),
+    text: '',
+    thinking: '',
+    ...extra,
+  };
+}
+
+test('a round raises the indicator and shows how far the reply has come', () => {
+  const { app, timers } = buildApp();
+
+  app.handleSSEGenerationProgressed(progressed(3, { text: 'Reading the changelog.' }));
+
+  assert.equal(app.botTyping, true);
+  assert.equal(app.botStatusHeading(), 'Round 3 · 4:07');
+  assert.equal(app.botStatusText(), 'Reading the changelog.');
+  assert.equal(timers.ticks.length, 1, 'the elapsed time keeps counting');
+});
+
+test('a round asked for in silence shows the end of its reasoning', () => {
+  const { app } = buildApp();
+
+  app.handleSSEGenerationProgressed(progressed(1, { thinking: '…then search the docs.' }));
+
+  assert.equal(app.botStatusText(), '…then search the docs.');
+});
+
+test('a reply running for hours counts them', () => {
+  const { app } = buildApp();
+  const started = new Date(Date.now() - (2 * 3600 + 5 * 60 + 9) * 1000).toISOString();
+
+  app.handleSSEGenerationProgressed(progressed(12, { started }));
+
+  assert.equal(app.botStatusHeading(), 'Round 12 · 2:05:09');
+});
+
+test('a round replayed when the stream opens does not undo a later one', () => {
+  const { app, timers } = buildApp();
+  app.handleSSEGenerationProgressed(progressed(4, { text: 'latest' }));
+
+  app.handleSSEGenerationProgressed(progressed(3, { text: 'replayed' }));
+
+  assert.equal(app.botStatusText(), 'latest');
+  assert.equal(timers.ticks.length, 1, 'one clock, however many rounds');
+});
+
+test('a round of another conversation is ignored', () => {
+  const { app } = buildApp();
+
+  app.handleSSEGenerationProgressed({ ...progressed(2), conversation: 'conv-2' });
+
+  assert.equal(app.botStatus, null);
+  assert.equal(app.botTyping, false);
+});
+
+test('a reply that finishes drops its status and stops the clock', () => {
+  const { app, timers } = buildApp();
+  app.handleSSEGenerationProgressed(progressed(2, { text: 'busy' }));
+
+  app.handleSSEGenerationFinished({ conversation: 'conv-1' });
+
+  assert.equal(app.botStatus, null);
+  assert.equal(app.botStatusHeading(), '');
+  assert.equal(timers.stopped, 1);
+});
+
+test('the failsafe drops the status with the steps', () => {
+  const { app, timers } = buildApp();
+  app.handleSSEGenerationProgressed(progressed(2));
+
+  timers.fns[timers.fns.length - 1]();
+
+  assert.equal(app.botStatus, null);
+  assert.equal(app.botTyping, false);
 });

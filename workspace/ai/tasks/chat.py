@@ -18,7 +18,11 @@ from workspace.ai.services.bot_runs import StopReason, run_bot
 from workspace.ai.services.chat_summary import maybe_dispatch_summary_update
 from workspace.ai.services.conversation_history import build_conversation_history
 from workspace.ai.services.llm import run_prompt
-from workspace.ai.services.responses import handle_generation_error, post_bot_message
+from workspace.ai.services.responses import (
+    handle_generation_error,
+    post_bot_message,
+    timed_out_body,
+)
 from workspace.common.logging import scrub
 from workspace.common.task_priority import (
     INTERACTIVE_PRIORITY,
@@ -124,7 +128,10 @@ def generate_chat_response(self, ai_task_id: str):
             )
             return {"status": "cancelled"}
 
-        posted = post_bot_message(conversation, bot_user, run, ai_task)
+        body = None
+        if run.stop is StopReason.TIMED_OUT:
+            body = timed_out_body(human_user)
+        posted = post_bot_message(conversation, bot_user, run, ai_task, body=body)
         if posted is None:
             logger.info(
                 "Bot response cancelled: conversation=%s", scrub(conversation_id)

@@ -46,6 +46,27 @@ msgstr ""
 "Désolé, une erreur s’est produite pendant la génération de la réponse. "
 "Veuillez réessayer."
 
+#: services/responses.py
+#, python-format
+msgid ""
+"I had to stop: this reply was taking more than %(minutes)d minute. The steps "
+"I finished are above; ask me to continue and I will pick up from there."
+msgid_plural ""
+"I had to stop: this reply was taking more than %(minutes)d minutes. The "
+"steps I finished are above; ask me to continue and I will pick up from there."
+msgstr[0] ""
+"J’ai dû m’arrêter : cette réponse prenait plus de %(minutes)d minute. Les "
+"étapes terminées sont au-dessus ; demandez-moi de continuer et je reprendrai "
+"là où j’en étais."
+msgstr[1] ""
+"J’ai dû m’arrêter : cette réponse prenait plus de %(minutes)d de minutes. Les "
+"étapes terminées sont au-dessus ; demandez-moi de continuer et je reprendrai "
+"là où j’en étais."
+msgstr[2] ""
+"J’ai dû m’arrêter : cette réponse prenait plus de %(minutes)d minutes. Les "
+"étapes terminées sont au-dessus ; demandez-moi de continuer et je reprendrai "
+"là où j’en étais."
+
 #: tasks/calendar.py
 msgid "No messages to extract from"
 msgstr "Aucun message à analyser"

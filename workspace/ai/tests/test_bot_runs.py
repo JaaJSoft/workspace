@@ -646,6 +646,112 @@ class StepTests(BotRunCase):
         started.assert_not_called()
 
 
+class RoundTests(BotRunCase):
+    """Each round is shown as it starts: the status line of the reply."""
+
+    def run_watched(self, *replies, **options):
+        with (
+            patch("workspace.ai.services.bot_runs.step_recipients", return_value=[7]),
+            patch("workspace.ai.services.bot_runs.notify_round") as announced,
+        ):
+            run = self.run_bot(*replies, conversation_id="conv-1", **options)
+        return run, announced.call_args_list
+
+    def test_each_round_is_announced_with_its_number_and_what_the_model_said(self):
+        run, rounds = self.run_watched(
+            reply("Looking it up.", _read("c1"), thinking="Need the page."),
+            reply("", _write("w1")),
+            reply("done"),
+        )
+
+        self.assertEqual(
+            [(c.args[2], c.args[4].text, c.args[4].thinking) for c in rounds],
+            [(1, "Looking it up.", "Need the page."), (2, None, None)],
+        )
+        # Every round counts from the start of the reply.
+        self.assertEqual({c.args[3] for c in rounds}, {rounds[0].args[3]})
+        self.assertEqual(run.output, "done")
+
+    def test_an_answer_with_no_tools_announces_no_round(self):
+        _run, rounds = self.run_watched(reply("hello"))
+
+        self.assertEqual(rounds, [])
+
+    @override_settings(AI_MAX_TOOL_ROUNDS=1, AI_MAX_IDENTICAL_TOOL_CALLS=10)
+    def test_a_round_past_the_cap_is_not_announced(self):
+        # Its calls are refused and the model told to answer: no round runs.
+        _run, rounds = self.run_watched(
+            reply("", _write("c1")), reply("", _write("c2")), reply("done")
+        )
+
+        self.assertEqual([c.args[2] for c in rounds], [1])
+
+    def test_a_round_that_cannot_be_shown_never_fails_the_reply(self):
+        with (
+            patch("workspace.ai.services.bot_runs.step_recipients", return_value=[7]),
+            patch(
+                "workspace.ai.services.bot_runs.notify_round",
+                side_effect=RuntimeError("database is locked"),
+            ),
+            self.assertLogs("workspace.ai.services.bot_runs", level="ERROR"),
+        ):
+            run = self.run_bot(
+                reply("", _write("w1")), reply("ok"), conversation_id="conv-1"
+            )
+
+        self.assertEqual(run.output, "ok")
+
+
+class TimeoutTests(BotRunCase):
+    """Past ``AI_RUN_TIMEOUT`` the reply ends on the rounds it had finished."""
+
+    @override_settings(AI_RUN_TIMEOUT=0.5)
+    def test_a_round_still_running_at_the_deadline_is_dropped(self):
+        self.tools.gate = lambda call_id: call_id == "w2" and time.sleep(1.5)
+
+        run = self.run_bot(
+            reply("", _write("w1", "a")),
+            reply("Next page.", _write("w2", "b")),
+            reply("done"),
+        )
+
+        self.assertIs(run.stop, StopReason.TIMED_OUT)
+        self.assertEqual(run.output, "")
+        # The model was not asked again once the time was up.
+        self.assertEqual(len(self.script.requests), 2)
+        (round_,) = run.tool_data
+        self.assertEqual(round_["tool_calls"][0]["id"], "w1")
+        self.assertEqual([r["tool_call_id"] for r in round_["results"]], ["w1"])
+
+    @override_settings(AI_RUN_TIMEOUT=0.5)
+    def test_a_model_still_answering_at_the_deadline_keeps_the_rounds_before(self):
+        def slow(messages, tools):
+            time.sleep(1.5)
+            return reply("too late")
+
+        run = self.run_bot(reply("", _read("c1")), slow)
+
+        self.assertIs(run.stop, StopReason.TIMED_OUT)
+        self.assertEqual(run.output, "")
+        (round_,) = run.tool_data
+        self.assertEqual([r["tool_call_id"] for r in round_["results"]], ["c1"])
+        self.assertEqual(run.raw_messages["stop"], "timed_out")
+
+    @override_settings(AI_RUN_TIMEOUT=0.5)
+    def test_a_timeout_raised_inside_the_run_is_no_deadline(self):
+        def model(messages, tools):
+            raise TimeoutError("the backend timed out")
+
+        with self.assertRaises(TimeoutError):
+            self.run_bot(model)
+
+    def test_a_reply_within_the_deadline_is_not_cut_short(self):
+        run = self.run_bot(reply("", _write("w1")), reply("done"))
+
+        self.assertIs(run.stop, StopReason.ANSWERED)
+        self.assertEqual(run.output, "done")
+
+
 @override_settings(AI_API_KEY="test-key", CELERY_TASK_ALWAYS_EAGER=True)
 class ChatReplyTests(TestCase):
     """The chat task end to end, with the registered tools."""
@@ -713,3 +819,31 @@ class ChatReplyTests(TestCase):
         (request,) = script.sent
         self.assertIn("You are a test bot.", request.parts[0].content)
         self.assertIn("My name is Pierre", [part.content for part in request.parts])
+
+    @override_settings(AI_RUN_TIMEOUT=0.5)
+    def test_a_reply_past_its_deadline_posts_the_steps_it_finished(self):
+        set_setting(self.user, "core", "language", "fr")
+
+        def slow(messages, tools):
+            time.sleep(1.5)
+            return reply("too late")
+
+        with scripted(
+            reply(
+                "",
+                call("save_memory", {"key": "name", "content": "Pierre"}, "call_abc"),
+            ),
+            slow,
+        ):
+            result = generate_chat_response(
+                queue_chat_task(self.conversation, self.message, self.bot_user)
+            )
+
+        self.assertEqual(result["status"], "ok", result)
+        bot_message = Message.objects.get(author=self.bot_user)
+        self.assertTrue(bot_message.body.startswith("⏱️ J’ai dû m’arrêter"))
+        self.assertNotIn("too late", bot_message.body)
+        (round_,) = bot_message.tool_data
+        self.assertEqual(round_["results"][0]["tool_call_id"], "call_abc")
+        task = AITask.objects.get(chat_message=bot_message)
+        self.assertEqual(task.raw_messages["stop"], "timed_out")

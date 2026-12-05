@@ -3,7 +3,7 @@ import logging
 from django.conf import settings
 from django.db import transaction
 from django.utils import translation
-from django.utils.translation import gettext
+from django.utils.translation import gettext, ngettext
 from pydantic_ai.messages import ModelResponse
 
 from workspace.ai.models import AITask
@@ -180,6 +180,27 @@ def post_bot_message(conversation, bot_user, run, ai_task, *, body=None):
     ai_task.save(update_fields=["chat_message"])
 
     return body, bot_message
+
+
+def timed_out_body(human_user):
+    """The message a reply cut short by ``AI_RUN_TIMEOUT`` is posted with.
+
+    The steps the run finished ride along with it, as the timeline of the
+    message, and the next turn's history is rebuilt from them: asked to go
+    on, the bot starts from what it found.
+    """
+    minutes = max(1, settings.AI_RUN_TIMEOUT // 60)
+    language = get_user_language(human_user) if human_user else settings.LANGUAGE_CODE
+    with translation.override(language):
+        return "⏱️ " + ngettext(
+            "I had to stop: this reply was taking more than %(minutes)d minute. "
+            "The steps I finished are above; ask me to continue and I will pick "
+            "up from there.",
+            "I had to stop: this reply was taking more than %(minutes)d minutes. "
+            "The steps I finished are above; ask me to continue and I will pick "
+            "up from there.",
+            minutes,
+        ) % {"minutes": minutes}
 
 
 @transaction.atomic

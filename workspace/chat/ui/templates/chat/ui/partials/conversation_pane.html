@@ -270,9 +270,23 @@
                      running/done marker is added here, around it. -->
                 <div
                   class="ai-thinking-bubble rounded-2xl min-w-0 max-w-full"
-                  :class="botSteps.length ? 'px-3 py-2' : 'px-8 py-3.5 min-w-36'"
+                  :class="botSteps.length || botStatus ? 'px-3 py-2' : 'px-8 py-3.5 min-w-36'"
                 >
                   <div class="flex flex-col gap-1 min-w-0">
+                    <!-- Status line: the round the reply is on, how long it has
+                         run, and what the model said it is doing. -->
+                    <div
+                      x-show="botStatus"
+                      x-cloak
+                      class="flex flex-col gap-0.5 min-w-0 text-xs pb-1 mb-0.5 border-b border-base-content/10"
+                    >
+                      <span class="text-base-content/50 tabular-nums" x-text="botStatusHeading()"></span>
+                      <span
+                        x-show="botStatusText()"
+                        class="italic text-base-content/70 line-clamp-2 wrap-break-word"
+                        x-text="botStatusText()"
+                      ></span>
+                    </div>
                     <div
                       x-show="botSteps.length"
                       x-cloak

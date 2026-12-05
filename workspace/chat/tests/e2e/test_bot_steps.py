@@ -203,6 +203,7 @@ class BotStepScrollTests(_BotStepCase):
 
         rows = self.page.locator("chat-tool-call")
         expect(rows).to_have_count(4)
+        self._shoot("steps-follow-end")
         expect(rows.last).to_be_in_viewport()
         self.assertLess(self._distance_from_end(), 8)
 

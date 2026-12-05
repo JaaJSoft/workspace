@@ -1266,6 +1266,7 @@ OPERATION_ERROR_MESSAGES = {
         "The archive holds too many entries to extract."
     ),
     Refusal.ARCHIVE_INVALID: gettext_lazy("The archive cannot be read."),
+    Refusal.NOT_CONVERTIBLE: gettext_lazy("This file cannot be converted."),
 }
 
 

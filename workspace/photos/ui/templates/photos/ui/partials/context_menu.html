@@ -73,6 +73,9 @@ the album allows (through the album), and the album rows.
       <template x-if="ctxShows('edit_details')">
         {% include "ui/partials/context_menu_item.html" with li_class_expr="ctxRule('edit_details')" icon="calendar-clock" label=_("Edit date & location") click="closeCtxMenu(); openCaptureDialog([ctxMenu.photo.uuid])" only %}
       </template>
+      <template x-if="ctxShows('optimize')">
+        {% include "ui/partials/context_menu_item.html" with li_class_expr="ctxRule('optimize')" icon="shrink" label=_("Optimize") click="runCtxAction(ctxAction('optimize'))" only %}
+      </template>
       <template x-if="ctxShows('properties')">
         {% include "ui/partials/context_menu_item.html" with li_class_expr="ctxRule('properties')" icon="info" label=_("Properties") click="runCtxAction(ctxAction('properties'))" only %}
       </template>

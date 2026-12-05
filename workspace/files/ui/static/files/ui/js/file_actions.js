@@ -334,4 +334,32 @@ window.fileActions = {
             if (noticeEl) window.AppAlert.dismiss(noticeEl);
         }
     },
+
+    // Asks before converting `count` files to a smaller format: their bytes
+    // and their extension change, and the originals go to the trash.
+    confirmOptimize: function(count) {
+        // The bare global: dialogs.js declares it with `const`, off window.
+        return AppDialog.confirm({
+            title: ngettext('Optimize this file?', 'Optimize these files?', count),
+            message: interpolate(ngettext(
+                'Convert %(count)s file to JPEG XL without any loss of quality: it takes about a sixth less space and its name ends in .jxl. The original goes to the trash, where you can restore it; the space is freed once the trash is emptied.',
+                'Convert %(count)s files to JPEG XL without any loss of quality: they take about a sixth less space and their names end in .jxl. The originals go to the trash, where you can restore them; the space is freed once the trash is emptied.',
+                count,
+            ), { count: count }, true),
+            okLabel: gettext('Optimize'),
+            okClass: 'btn-module',
+            icon: 'shrink',
+            iconClass: 'bg-module/15 text-module',
+        });
+    },
+
+    // The toast of a finished optimization.
+    optimizeSummary: function(report) {
+        const done = (report.counts && report.counts.done) || 0;
+        return interpolate(
+            ngettext('Optimized %(count)s file', 'Optimized %(count)s files', done),
+            { count: done },
+            true,
+        );
+    },
 };

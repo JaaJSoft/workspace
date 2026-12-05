@@ -115,6 +115,7 @@ def update_content(
     check_quota=True,
     bulk=False,
     edit=False,
+    same_picture=False,
 ):
     """Replace a file's content, updating size, MIME type and hash.
 
@@ -149,6 +150,9 @@ def update_content(
     version of itself. A Markdown note saved that way keeps its type without
     content detection, and its processing waits for the editing to settle
     (``record_event``'s ``settle``) instead of running after every autosave.
+
+    ``same_picture`` marks new bytes showing exactly the image the old ones
+    did (a lossless conversion): the rotation and crop the user set stay.
     """
     if check_quota:
         check_write_allowed(
@@ -196,6 +200,8 @@ def update_content(
         ),
         processing_status=File.ProcessingStatus.PENDING,
     )
+    if same_picture:
+        del fields["image_edit"]
     with transaction.atomic():
         _write_content_row(file_obj, acting_user, expected_hash, fields)
         # The path comes from the row as claimed, not from the instance

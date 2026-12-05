@@ -11,6 +11,10 @@
   actions open from a right-click on a selected tile (selection_menu.html).
   On an album the album decides the download (selectionDownloadable), and
   a photo only the album serves takes Add to album and Hide away.
+  Optimize takes the selected photos a conversion takes, as soon as one does
+  (selectionOptimizes): a library mixes formats.
+
+  A phone is narrower than every button: the bar scrolls sideways.
 {% endcomment %}
 {% load i18n %}
 {% translate "Add to favorites" as add_favorites_label %}
@@ -23,7 +27,7 @@
   data-selection-bar
 >
   <div
-    class="pointer-events-auto flex items-center gap-1 sm:gap-2 rounded-full shadow-xl bg-base-100 border border-base-300 pl-2 pr-2 py-1.5 max-w-full"
+    class="pointer-events-auto flex items-center gap-1 sm:gap-2 rounded-full shadow-xl bg-base-100 border border-base-300 pl-2 pr-2 py-1.5 max-w-full overflow-x-auto no-scrollbar"
     role="toolbar"
     aria-label="{% translate 'Selected photos' %}"
   >
@@ -110,6 +114,18 @@
       data-testid="photos-edit-details-selection"
     >
       <i data-lucide="calendar-clock" class="w-4 h-4"></i>
+    </button>
+    <button
+      type="button"
+      class="btn btn-ghost btn-sm btn-circle"
+      title="{% translate 'Optimize' %}"
+      aria-label="{% translate 'Optimize' %}"
+      x-show="!selectionAlbumScoped()"
+      :disabled="!selectionOptimizes()"
+      @click="optimizeSelection()"
+      data-testid="photos-optimize-selection"
+    >
+      <i data-lucide="shrink" class="w-4 h-4"></i>
     </button>
     <button
       type="button"

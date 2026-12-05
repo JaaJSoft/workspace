@@ -109,6 +109,9 @@ window.fileBrowser = function fileBrowser() {
           case 'extract':
             this.extractArchive(uuid, name);
             break;
+          case 'optimize':
+            this.optimizeItems([uuid]);
+            break;
           case 'manage_tags':
             this.openTagPicker(uuid, name);
             break;
@@ -209,6 +212,9 @@ window.fileBrowser = function fileBrowser() {
             break;
           case 'download':
             this.bulkDownload(selection);
+            break;
+          case 'optimize':
+            this.optimizeItems(selection);
             break;
         }
       });
@@ -920,6 +926,18 @@ window.fileBrowser = function fileBrowser() {
           { count: report.counts.done || 0 },
           true
         ),
+      });
+      window.dispatchEvent(new CustomEvent('clear-file-selection'));
+    },
+
+    async optimizeItems(rows) {
+      const selection = this._selection(rows);
+      if (!selection.count) return;
+      if (!(await window.fileActions.confirmOptimize(selection.count))) return;
+
+      await this._runOperation('optimize', selection.uuids, {
+        query: selection.query,
+        summary: (report) => window.fileActions.optimizeSummary(report),
       });
       window.dispatchEvent(new CustomEvent('clear-file-selection'));
     },

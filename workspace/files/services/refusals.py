@@ -32,6 +32,7 @@ class Refusal(StrEnum):
     ARCHIVE_TOO_LARGE = "archive_too_large"
     ARCHIVE_TOO_MANY_ENTRIES = "archive_too_many_entries"
     ARCHIVE_INVALID = "archive_invalid"
+    NOT_CONVERTIBLE = "not_convertible"
 
 
 class Refused(Exception):

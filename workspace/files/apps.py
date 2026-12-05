@@ -190,6 +190,7 @@ class FilesConfig(AppConfig):
             "organize",
             "edit",
             "extract",
+            "optimize",
             "info",
             "danger",
             "trash",

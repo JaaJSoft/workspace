@@ -2655,3 +2655,11 @@ msgstr "Le dossier de destination de ce téléversement n’existe plus."
 #: views/uploads.py
 msgid "The uploaded file no longer exists."
 msgstr "Le fichier téléversé n’existe plus."
+
+#: actions/optimize.py
+msgid "Optimize"
+msgstr "Optimiser"
+
+#: serializers.py
+msgid "This file cannot be converted."
+msgstr "Ce fichier ne peut pas être converti."

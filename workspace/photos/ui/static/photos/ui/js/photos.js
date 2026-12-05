@@ -925,18 +925,19 @@ window.photosApp = function photosApp() {
       return !refused;
     },
 
+    _showTileName(tile, name) {
+      tile.dataset.displayName = name;
+      tile.querySelectorAll('[data-name-title]').forEach((el) => { el.title = name; });
+      tile.querySelectorAll('img[alt]').forEach((el) => { el.alt = name; });
+      const menuButton = tile.querySelector('[aria-haspopup="menu"]');
+      if (menuButton) menuButton.setAttribute('aria-label', interpolate(gettext('More actions for %(name)s'), { name }, true));
+    },
+
     async renamePhoto(uuid, name) {
       try {
         const file = await window.fileActions.renameItem(uuid, name);
         const tile = this._tile(uuid);
-        if (tile) {
-          const newName = (file && file.name) || name;
-          tile.dataset.displayName = newName;
-          tile.querySelectorAll('[data-name-title]').forEach((el) => { el.title = newName; });
-          tile.querySelectorAll('img[alt]').forEach((el) => { el.alt = newName; });
-          const menuButton = tile.querySelector('[aria-haspopup="menu"]');
-          if (menuButton) menuButton.setAttribute('aria-label', interpolate(gettext('More actions for %(name)s'), { name: newName }, true));
-        }
+        if (tile) this._showTileName(tile, (file && file.name) || name);
         this.reloadPropertiesPanel();
       } catch (err) {
         window.AppAlert.error(err.message || gettext('Failed to rename'));
@@ -1320,26 +1321,53 @@ window.photosApp = function photosApp() {
     // Converts *uuids* once the user agrees. The pixels do not change, so
     // the tiles stay as they are; the actions offered on them do change.
     async optimizePhotos(uuids) {
-      if (!(await window.fileActions.confirmOptimize(uuids.length))) return false;
+      // Busy from the question on: it reads the conversions first, and a
+      // second click meanwhile would ask, then send, twice.
+      if (this.selectionBusy) return false;
       this.selectionBusy = true;
-      let done = [];
       let report = null;
       let refusal = null;
       try {
-        report = await window.fileOperations.run('optimize', uuids);
-        done = window.operationDoneUuids(report, uuids);
-      } catch (err) {
-        refusal = err;
+        if (!(await window.fileActions.confirmOptimize(uuids.length))) return false;
+        try {
+          report = await window.fileOperations.run('optimize', uuids);
+        } catch (err) {
+          refusal = err;
+        }
+      } finally {
+        this.selectionBusy = false;
       }
-      this.selectionBusy = false;
       this._forgetActions(uuids);
+      const done = report ? window.operationDoneUuids(report, uuids) : [];
       if (done.includes(this.propertiesUuid)) this.closePropertiesPanel();
+      // Counted from the report's counts: its list of errors stops at fifty.
+      const counts = (report && report.counts) || {};
       this._reportEach(
-        done.length, uuids.length,
+        (counts.done || 0) + (counts.skipped || 0), uuids.length,
         report ? window.fileActions.optimizeSummary(report) : '',
         photosOperationReason(report, refusal) || gettext('Failed to optimize the photos'),
       );
+      await this._showConvertedNames(done);
       return true;
+    },
+
+    // A converted photo has another name and type, which the viewer and
+    // Rename read off its tile: asked again from Files, a few at a time.
+    async _showConvertedNames(uuids) {
+      for (const batch of photosBatches(uuids.filter((uuid) => this._tile(uuid)), 8)) {
+        await Promise.all(batch.map(async (uuid) => {
+          let file;
+          try {
+            file = await photosJson('GET', `/api/v1/files/${uuid}`);
+          } catch (_) {
+            return;
+          }
+          const tile = this._tile(uuid);
+          if (!tile || !file) return;
+          this._showTileName(tile, file.name);
+          tile.dataset.fileType = file.type;
+        }));
+      }
     },
 
     async trashSelection() {

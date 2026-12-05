@@ -380,13 +380,30 @@ window.fileActions = {
         });
     },
 
-    // The toast of a finished optimization.
+    // The toast of a finished optimization: what was converted, and what was
+    // left as it was because converting it would not have saved anything.
     optimizeSummary: function(report) {
         const done = (report.counts && report.counts.done) || 0;
-        return interpolate(
-            ngettext('Optimized %(count)s file', 'Optimized %(count)s files', done),
-            { count: done },
-            true,
-        );
+        const skipped = (report.counts && report.counts.skipped) || 0;
+        const sentences = [];
+        if (done || !skipped) {
+            sentences.push(interpolate(
+                ngettext('Optimized %(count)s file', 'Optimized %(count)s files', done),
+                { count: done },
+                true,
+            ));
+        }
+        if (skipped) {
+            sentences.push(interpolate(
+                ngettext(
+                    '%(count)s file already as compact as it gets',
+                    '%(count)s files already as compact as they get',
+                    skipped,
+                ),
+                { count: skipped },
+                true,
+            ));
+        }
+        return sentences.join('. ');
     },
 };

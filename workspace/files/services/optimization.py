@@ -18,7 +18,7 @@ from workspace.common.storage.backend import BlobTooLarge
 
 from . import storage_ops, tree
 from .announcements import announce_replaced
-from .content_writes import update_content
+from .content_writes import claim_content, update_content
 from .conversions import ConversionFailed, conversion_for
 from .names import available_node_name
 from .quota import check_write_allowed
@@ -42,9 +42,9 @@ def optimize_item(user, node):
     conversion = conversion_for(node)
     with tempfile.TemporaryDirectory(prefix="optimize-") as workdir:
         converted = os.path.join(workdir, f"converted.{conversion.extension}")
-        _convert(node, conversion, converted)
+        original_size = _convert(node, conversion, converted)
         converted_size = os.path.getsize(converted)
-        if converted_size >= (node.size or 0):
+        if converted_size >= original_size:
             return Outcome.SKIPPED
         with open(converted, "rb") as stream:
             _replace(user, node, conversion, DjangoFile(stream), converted_size)
@@ -53,13 +53,15 @@ def optimize_item(user, node):
 
 
 def _convert(node, conversion, target):
-    """Write the converted form of *node* at *target*, a local path."""
+    """Write the converted form of *node* at *target*, a local path, and
+    answer the size of what was converted."""
     storage = node.content.storage
     try:
         with storage.local_path(
             node.content.name, max_bytes=conversion.max_size
         ) as source:
             conversion.convert(source, target)
+            return os.path.getsize(source)
     except (ConversionFailed, BlobTooLarge) as exc:
         raise Refused(Refusal.NOT_CONVERTIBLE) from exc
     except FileNotFoundError:
@@ -72,6 +74,9 @@ def _replace(user, node, conversion, content, converted_size):
     expected_hash = node.content_hash
     original_name = node.name
     with refusals(), transaction.atomic():
+        # Before anything moves: a write that landed during the conversion
+        # must refuse this one while the blob is still where its row says.
+        claim_content(node, user, expected_hash)
         # The trashed original and the converted file are both kept until the
         # trash is emptied.
         check_write_allowed(

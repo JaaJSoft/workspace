@@ -40,7 +40,11 @@ class Conversion:
 
 def _jpeg_to_jpeg_xl(source, target):
     with open(source, "rb") as stream:
-        data = stream.read()
+        # The bytes may have grown since the row was judged: read no further.
+        data = stream.read(MAX_JXL_SIZE + 1)
+    if len(data) > MAX_JXL_SIZE:
+        msg = "too large to transcode"
+        raise ConversionFailed(msg)
     try:
         converted = transcode_jpeg(data)
     except NotTranscodable as exc:
@@ -66,11 +70,14 @@ CONVERSIONS = (
 
 
 def conversion_for(file_obj):
-    """The conversion that takes *file_obj*, or None. Runs no query."""
+    """The conversion that takes *file_obj*, or None. Runs no query.
+
+    A row of unknown size is left alone: nothing says it fits, nor what a
+    conversion would save on it.
+    """
+    if file_obj.size is None:
+        return None
     for conversion in CONVERSIONS:
-        if (
-            file_obj.type in conversion.labels
-            and (file_obj.size or 0) <= conversion.max_size
-        ):
+        if file_obj.type in conversion.labels and file_obj.size <= conversion.max_size:
             return conversion
     return None

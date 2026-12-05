@@ -16,7 +16,7 @@ from workspace.files.actions import ActionRegistry
 from workspace.files.models import File, FileShare, UserStorageQuota
 from workspace.files.queries import FilePermission
 from workspace.files.services import tree
-from workspace.files.services.jpeg_xl import NotTranscodable
+from workspace.files.services.jpeg_xl import NotTranscodable, transcode_jpeg
 from workspace.files.services.optimization import converted_name, optimize_item
 from workspace.files.services.refusals import Refusal, Refused
 from workspace.files.services.transfers import Outcome
@@ -190,6 +190,29 @@ class OptimizeItemTests(OptimizeFixture):
 
         self.assertEqual(refused.exception.reason, Refusal.NOT_ALLOWED)
 
+    def test_a_write_landing_during_the_conversion_leaves_the_file_readable(self):
+        real = transcode_jpeg
+
+        def written_meanwhile(data):
+            File.objects.filter(pk=self.photo.pk).update(content_hash="written")
+            return real(data)
+
+        with (
+            patch(
+                "workspace.files.services.conversions.transcode_jpeg",
+                side_effect=written_meanwhile,
+            ),
+            self.assertRaises(Refused) as refused,
+        ):
+            optimize_item(self.alice, self.photo)
+
+        self.assertEqual(refused.exception.reason, Refusal.STALE)
+        node = File.objects.get(pk=self.photo.pk)
+        self.assertEqual(node.name, "beach.jpg")
+        # Its bytes are where its row says, not moved by a rename rolled back.
+        self.assertEqual(_read(node), self.original)
+        self.assertFalse(self.trashed().exists())
+
     def test_a_file_whose_bytes_are_gone_is_refused(self):
         self.photo.content.storage.delete(self.photo.content.name)
 
@@ -240,6 +263,11 @@ class OptimizeActionTests(OptimizeFixture):
         node = self.add("logo.png", png.getvalue())
 
         self.assertNotIn("optimize", self.ids(node, FilePermission.MANAGE))
+
+    def test_not_offered_on_a_row_of_unknown_size(self):
+        self.photo.size = None
+
+        self.assertNotIn("optimize", self.ids(self.photo, FilePermission.MANAGE))
 
     def test_not_offered_without_the_right_to_rename(self):
         self.assertNotIn("optimize", self.ids(self.photo, FilePermission.WRITE))

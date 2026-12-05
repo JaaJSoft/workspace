@@ -78,7 +78,7 @@ function makeBrowser({ confirmed = true, report = finished({ done: 2 }), convers
   };
   const browser = ctx.fileBrowser();
   const posted = () => requests.filter(([method]) => method === 'POST').map(([, url, body]) => [url, body]);
-  return { browser, alerts, confirms, posted, fetched };
+  return { ctx, browser, alerts, confirms, posted, fetched };
 }
 
 test('a selection is optimized in one operation once the user agrees', async () => {
@@ -132,6 +132,24 @@ test('nothing is sent when the user declines', async () => {
   await browser.optimizeItems(['a']);
 
   assert.deepEqual(posted(), []);
+});
+
+test('the toast says which files were left as they were', () => {
+  const { ctx } = makeBrowser();
+  const summary = (counts) => ctx.fileActions.optimizeSummary({ counts });
+
+  assert.equal(summary({ done: 2 }), 'Optimized 2 files');
+  assert.equal(summary({ done: 3, skipped: 1 }), 'Optimized 3 files. 1 file already as compact as it gets');
+  assert.equal(summary({ skipped: 2 }), '2 files already as compact as they get');
+});
+
+test('a second click while the first is asked about sends nothing more', async () => {
+  const { browser, confirms, posted } = makeBrowser();
+
+  await Promise.all([browser.optimizeItems(['a']), browser.optimizeItems(['a'])]);
+
+  assert.equal(confirms.length, 1);
+  assert.equal(posted().length, 1);
 });
 
 test('the bulk bar sends optimize with the selection', () => {

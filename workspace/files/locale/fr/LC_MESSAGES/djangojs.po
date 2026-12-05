@@ -889,3 +889,10 @@ msgstr[2] ""
 "Leurs noms changent pour suivre leur nouveau format, et les originaux vont "
 "dans la corbeille, d’où vous pouvez les restaurer ; la place est libérée "
 "une fois la corbeille vidée."
+
+#: ui/static/files/ui/js/file_actions.js
+msgid "%(count)s file already as compact as it gets"
+msgid_plural "%(count)s files already as compact as they get"
+msgstr[0] "%(count)s fichier déjà aussi compact que possible"
+msgstr[1] "%(count)s de fichiers déjà aussi compacts que possible"
+msgstr[2] "%(count)s fichiers déjà aussi compacts que possible"

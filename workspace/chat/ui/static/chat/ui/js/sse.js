@@ -10,6 +10,19 @@ const GENERATION_SILENCE_MS = 90000;
 // share one reload of it.
 const CONVERSATION_RELOAD_MS = 300;
 
+// Whether *round* is newer than *known*: a later reply first (replies of one
+// conversation can follow each other with no end announced between them),
+// then a later round of the same reply. A reply's start is an ISO string in
+// an event and milliseconds once shown.
+function isLaterRound(known, round) {
+  if (!known) return true;
+  const startOf = (r) => (typeof r.started === 'number' ? r.started : Date.parse(r.started));
+  const knownStart = startOf(known);
+  const start = startOf(round);
+  if (start !== knownStart) return start > knownStart;
+  return round.round >= known.round;
+}
+
 window.chatSseMixin = function chatSseMixin() {
   return {
     // Conversations with a bot reply under way. Kept because a page load
@@ -18,6 +31,9 @@ window.chatSseMixin = function chatSseMixin() {
     generatingConversations: new Set(),
     // When each one was last heard of (a start, its repetition, a tool).
     _generationHeardAt: {},
+    // The latest round of each, so that selecting the conversation shows
+    // its status line without waiting for the next round.
+    _generationRounds: {},
     // Who is typing, per conversation.
     typingUsers: {},
     _typingTimers: {},
@@ -64,7 +80,7 @@ window.chatSseMixin = function chatSseMixin() {
       // Only the bot's own message ends a generation; a human writing while
       // the bot works must not clear the announcement.
       if (this.isBotMessage(detail)) {
-        this.generatingConversations.delete(detail.conversation);
+        this._endGeneration(detail.conversation);
       }
       // Whoever was typing it has sent it.
       this._typingStopped(detail.conversation, detail.author?.id);
@@ -422,10 +438,22 @@ window.chatSseMixin = function chatSseMixin() {
       });
     },
 
+    // Selecting a conversation whose reply is under way: its status line
+    // comes back with the indicator.
+    restoreBotStatus(conversation) {
+      const latest = this._generationRounds[conversation];
+      if (latest) this.setBotStatus(latest);
+    },
+
+    _endGeneration(conversation) {
+      this.generatingConversations.delete(conversation);
+      delete this._generationRounds[conversation];
+    },
+
     // The reply is over, posted or not: a cancelled one ends without a
     // message to lower the indicator.
     handleSSEGenerationFinished(detail) {
-      this.generatingConversations.delete(detail.conversation);
+      this._endGeneration(detail.conversation);
       if (!this._isOpenConversation(detail) || !this.botTyping) return;
       this.botTyping = false;
       this.clearBotStep();
@@ -439,7 +467,7 @@ window.chatSseMixin = function chatSseMixin() {
       const cutoff = Date.now() - GENERATION_SILENCE_MS;
       const silent = (conversation) => (this._generationHeardAt[conversation] || 0) < cutoff;
       for (const conversation of [...this.generatingConversations]) {
-        if (silent(conversation)) this.generatingConversations.delete(conversation);
+        if (silent(conversation)) this._endGeneration(conversation);
       }
       const open = this.activeConversation?.uuid;
       if (open && this.botTyping && silent(open)) {
@@ -451,9 +479,26 @@ window.chatSseMixin = function chatSseMixin() {
     _armBotStepFailsafe() {
       clearTimeout(this._botStepTimer);
       this._botStepTimer = setTimeout(() => {
-        this.botSteps = [];
+        this.clearBotStep();
         this.botTyping = false;
       }, 180000);
+    },
+
+    // The reply starts another round of tools: its number, when the reply
+    // started, and what the model said or thought as it asked for them.
+    // Rounds arrive in order, except the one a stream replays when it opens,
+    // which may be older than one already shown.
+    handleSSEGenerationProgressed(detail) {
+      this._generationHeardAt[detail.conversation] = Date.now();
+      if (isLaterRound(this._generationRounds[detail.conversation], detail)) {
+        this._generationRounds[detail.conversation] = detail;
+      }
+      if (!this._isOpenConversation(detail)) return;
+      this._followBotWork(() => {
+        this.botTyping = true;
+        if (isLaterRound(this.botStatus, detail)) this.setBotStatus(detail);
+      });
+      this._armBotStepFailsafe();
     },
 
     // A bot generation progress step (tool execution) arrived. Steps also

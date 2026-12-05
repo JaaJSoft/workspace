@@ -165,6 +165,7 @@ def generate_scheduled_response(self, schedule_id: str, claim_token: str):
         owner=bot_user,
         task_type=AITask.TaskType.CHAT,
         status=AITask.Status.RUNNING,
+        started_at=timezone.now(),
         input_data={
             "schedule_id": schedule_id,
             "conversation_id": str(conversation.pk),

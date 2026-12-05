@@ -2,6 +2,7 @@
 
 import os
 
+from .celery import CELERY_TASK_SOFT_TIME_LIMIT
 from .env import env_list
 
 AI_API_KEY = os.getenv("AI_API_KEY", "")
@@ -47,6 +48,12 @@ AI_TOOL_RESULT_REPLAY_MIN_CHARS = int(
     os.getenv("AI_TOOL_RESULT_REPLAY_MIN_CHARS", "1500")
 )  # floor a replayed tool result decays to once its turn is old
 AI_TIMEOUT = int(os.getenv("AI_TIMEOUT", "300"))  # seconds per request
+# Seconds a bot reply may run before it stops and posts how far it got. Kept
+# under the worker's soft limit, so that a tool already running can return
+# and the reply be posted before the worker is interrupted.
+AI_RUN_TIMEOUT = int(
+    os.getenv("AI_RUN_TIMEOUT", str(CELERY_TASK_SOFT_TIME_LIMIT - 5 * 60))
+)
 AI_MAX_RETRIES = int(
     os.getenv("AI_MAX_RETRIES", "2")
 )  # retries on transient errors (timeout, 5xx)

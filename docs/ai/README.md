@@ -207,6 +207,7 @@ own endpoints, below.
 | `AI_VISION_MAX_IMAGES` | `8` | Most images a vision bot sees at once. |
 | `AI_MAX_TOOL_ROUNDS` | `20` | Tool rounds per reply before the bot must answer. |
 | `AI_MAX_IDENTICAL_TOOL_CALLS` | `3` | Times one reply may repeat the same call. |
+| `AI_RUN_TIMEOUT` | `1200` | Seconds a reply may run. Past them the bot stops and posts the steps it finished, which it picks up from when asked to continue. Keep it a few minutes under the worker's soft time limit (25 minutes). |
 | `AI_TOOL_CONCURRENCY` | `4` | Reading tools (and image generation) one round runs at once; `1` runs them one by one. Each can use a database connection, when a round holds more than one. |
 | `AI_TOOL_RESULT_STORE_MAX_CHARS` | `12000` | Characters of a tool result replayed on the next turn. |
 | `AI_TOOL_RESULT_REPLAY_MIN_CHARS` | `1500` | What an older tool result shrinks to. |

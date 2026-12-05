@@ -13,10 +13,12 @@ const BADGES = {
 };
 
 function buildApp() {
-  const timers = { fns: [], cleared: 0 };
+  const timers = { fns: [], cleared: 0, ticks: [], stopped: 0 };
   const stubs = {
     setTimeout: (fn) => { timers.fns.push(fn); return timers.fns.length; },
     clearTimeout: (id) => { if (id) timers.cleared++; },
+    setInterval: (fn) => { timers.ticks.push(fn); return timers.ticks.length; },
+    clearInterval: (id) => { if (id) timers.stopped++; },
     document: {
       getElementById: (id) => (id === 'chat-tool-badges-data' ? { textContent: JSON.stringify(BADGES) } : null),
     },
@@ -416,6 +418,8 @@ function buildAppWithConversations() {
     setTimeout: (fn) => { timers.fns.push(fn); return timers.fns.length; },
     clearTimeout: (id) => { if (id) timers.cleared++; },
     localStorage: { getItem: () => '', setItem: () => {}, removeItem: () => {} },
+    setInterval: () => 1,
+    clearInterval: () => {},
     // No #message-list in this harness: the server-rendered flag is absent,
     // so only the announced set can raise the indicator.
     document: { getElementById: () => null },
@@ -438,6 +442,7 @@ function buildAppWithConversations() {
     {
       activeConversation: null,
       pendingFiles: [],
+      $refs: {},
       $nextTick: async () => {},
       _isNearBottom: () => true,
       loadMessages: async () => {},
@@ -502,4 +507,159 @@ test('a human message does not end a reply under way', async () => {
   });
 
   assert.equal(app.generatingConversations.has('conv-1'), false);
+});
+
+// One reply for every round below unless a test says otherwise: rounds of
+// the same reply share its start.
+const REPLY_STARTED = new Date(Date.now() - 247 * 1000).toISOString();
+
+function progressed(round, extra = {}) {
+  return {
+    conversation: 'conv-1',
+    round,
+    started: REPLY_STARTED,
+    text: '',
+    thinking: '',
+    ...extra,
+  };
+}
+
+test('a round raises the indicator and shows how far the reply has come', () => {
+  const { app, timers } = buildApp();
+
+  app.handleSSEGenerationProgressed(progressed(3, { text: 'Reading the changelog.' }));
+
+  assert.equal(app.botTyping, true);
+  assert.equal(app.botStatusHeading(), 'Round 3 · 4:07');
+  assert.equal(app.botStatusText(), 'Reading the changelog.');
+  assert.equal(timers.ticks.length, 1, 'the elapsed time keeps counting');
+});
+
+test('a round asked for in silence shows the end of its reasoning', () => {
+  const { app } = buildApp();
+
+  app.handleSSEGenerationProgressed(progressed(1, { thinking: '…then search the docs.' }));
+
+  assert.equal(app.botStatusText(), '…then search the docs.');
+});
+
+test('a reply running for hours counts them', () => {
+  const { app } = buildApp();
+  const started = new Date(Date.now() - (2 * 3600 + 5 * 60 + 9) * 1000).toISOString();
+
+  app.handleSSEGenerationProgressed(progressed(12, { started }));
+
+  assert.equal(app.botStatusHeading(), 'Round 12 · 2:05:09');
+});
+
+test('a round replayed when the stream opens does not undo a later one', () => {
+  const { app, timers } = buildApp();
+  app.handleSSEGenerationProgressed(progressed(4, { text: 'latest' }));
+
+  app.handleSSEGenerationProgressed(progressed(3, { text: 'replayed' }));
+
+  assert.equal(app.botStatusText(), 'latest');
+  assert.equal(timers.ticks.length, 1, 'one clock, however many rounds');
+});
+
+test('a round of another conversation is ignored', () => {
+  const { app } = buildApp();
+
+  app.handleSSEGenerationProgressed({ ...progressed(2), conversation: 'conv-2' });
+
+  assert.equal(app.botStatus, null);
+  assert.equal(app.botTyping, false);
+});
+
+test('a reply that finishes drops its status and stops the clock', () => {
+  const { app, timers } = buildApp();
+  app.handleSSEGenerationProgressed(progressed(2, { text: 'busy' }));
+
+  app.handleSSEGenerationFinished({ conversation: 'conv-1' });
+
+  assert.equal(app.botStatus, null);
+  assert.equal(app.botStatusHeading(), '');
+  assert.equal(timers.stopped, 1);
+});
+
+test('the failsafe drops the status with the steps', () => {
+  const { app, timers } = buildApp();
+  app.handleSSEGenerationProgressed(progressed(2));
+
+  timers.fns[timers.fns.length - 1]();
+
+  assert.equal(app.botStatus, null);
+  assert.equal(app.botTyping, false);
+});
+
+test('a reader at the end follows the status line as a round starts', () => {
+  const { app, scroll } = buildApp();
+  const { container } = scroll;
+
+  app.handleSSEGenerationProgressed(progressed(1, { text: 'Reading the changelog.' }));
+  scroll.flush();
+
+  assert.equal(container.scrollHeight - container.scrollTop - container.clientHeight, 0);
+});
+
+test('a reader further up stays put when a round starts', () => {
+  const { app, scroll } = buildApp();
+  scroll.nearBottom = false;
+  scroll.container.scrollTop = 200;
+
+  app.handleSSEGenerationProgressed(progressed(1));
+  scroll.flush();
+
+  assert.equal(scroll.container.scrollTop, 200);
+  assert.equal(app.botStatus.round, 1);
+});
+
+test('a conversation selected mid-reply shows the round it is on', async () => {
+  const { app } = buildAppWithConversations();
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
+  app.handleSSEGenerationProgressed(progressed(2, { text: 'Comparing offers.' }));
+
+  await app.selectConversation({ uuid: 'conv-1' }, false);
+
+  assert.equal(app.botStatus.round, 2);
+  assert.equal(app.botStatusText(), 'Comparing offers.');
+});
+
+test('coming back to a conversation brings its latest round back', async () => {
+  const { app } = buildAppWithConversations();
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
+  await app.selectConversation({ uuid: 'conv-1' }, false);
+  app.handleSSEGenerationProgressed(progressed(1));
+  await app.selectConversation({ uuid: 'conv-2' }, false);
+  app.handleSSEGenerationProgressed(progressed(3));
+
+  await app.selectConversation({ uuid: 'conv-1' }, false);
+
+  assert.equal(app.botStatus.round, 3);
+});
+
+test('a reply that ended leaves no round to bring back', async () => {
+  const { app } = buildAppWithConversations();
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
+  app.handleSSEGenerationProgressed(progressed(6));
+  app.handleSSEGenerationFinished({ conversation: 'conv-1' });
+  // The next reply has not reached its first round yet.
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
+
+  await app.selectConversation({ uuid: 'conv-1' }, false);
+
+  assert.equal(app.botTyping, true);
+  assert.equal(app.botStatus, null);
+});
+
+test('the first round of a later reply replaces the last round of the one before', () => {
+  // A reply queued behind another starts with no end announced in between.
+  const { app } = buildApp();
+  const earlier = new Date(Date.now() - 600 * 1000).toISOString();
+  app.handleSSEGenerationProgressed(progressed(7, { started: earlier, text: 'old' }));
+
+  app.handleSSEGenerationProgressed(progressed(1, { text: 'new' }));
+
+  assert.equal(app.botStatus.round, 1);
+  assert.equal(app.botStatusText(), 'new');
 });

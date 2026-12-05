@@ -464,3 +464,7 @@ msgstr "Impossible de réordonner les conversations épinglées"
 #: ui/static/chat/ui/js/call.js
 msgid "Could not join the call."
 msgstr "Impossible de rejoindre l'appel."
+
+#: ui/static/chat/ui/js/bot.js
+msgid "Round %(round)s · %(elapsed)s"
+msgstr "Tour %(round)s · %(elapsed)s"

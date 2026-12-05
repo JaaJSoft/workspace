@@ -23,6 +23,7 @@ from itertools import groupby
 
 from asgiref.sync import async_to_sync, sync_to_async
 from django.conf import settings
+from django.utils import timezone
 from pydantic_ai import Agent, ModelRetry, RunContext
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.exceptions import RunCancelled, ToolFailed
@@ -38,6 +39,7 @@ from workspace.ai.metrics import AI_TOOL_CALLS, AI_TOOL_LOOP_STOPS, AI_TOOL_ROUN
 from workspace.ai.services import llm
 from workspace.ai.services.reply_text import truncate_middle
 from workspace.ai.services.stream_steps import (
+    notify_round,
     notify_tool_step,
     notify_tool_step_done,
     step_recipients,
@@ -58,6 +60,9 @@ class StopReason(Enum):
     # Every call of a round was a refused duplicate: the model was circling.
     REPEAT_LOOP = "repeat_loop"
     ROUND_CAP = "round_cap"
+    # The reply ran past ``AI_RUN_TIMEOUT``: it ends on the rounds it had
+    # finished, the one under way dropped.
+    TIMED_OUT = "timed_out"
 
 
 # The library fails a run whose model keeps calling a tool wrongly. Here a
@@ -96,7 +101,9 @@ class BotLoop(AbstractCapability[ToolDeps]):
       arguments is refused: a model stuck re-issuing one call burns its
       rounds on an answer it already has. A round of nothing but such
       repeats takes the tools away too.
-    - Each call is shown to the conversation's members while it runs.
+    - Each call is shown to the conversation's members while it runs, and
+      so is each round as it starts: its number, how long the reply has
+      been running, and what the model said or thought as it asked for it.
       Membership is read per call, not once for the run: a member who
       leaves must stop receiving progress.
     - *is_cancelled* is read as each call gets its turn, so a cancellation
@@ -116,6 +123,7 @@ class BotLoop(AbstractCapability[ToolDeps]):
     concurrency: int
     is_cancelled: object = None
     stop: StopReason = StopReason.ANSWERED
+    started: object = field(default_factory=timezone.now)
     _rounds: int = 0
     _seen: Counter = field(default_factory=Counter)
     # What the model is told in place of a result, per refused call of the
@@ -133,6 +141,8 @@ class BotLoop(AbstractCapability[ToolDeps]):
         if response.tool_calls:
             offered = request_context.model_request_parameters.function_tools
             self._settle_round(ctx.deps, response.tool_calls, offered)
+            if self.stop is StopReason.ANSWERED:
+                await sync_to_async(self._announce_round)(response)
         return response
 
     def _settle_round(self, deps, calls, offered):
@@ -233,20 +243,23 @@ class BotLoop(AbstractCapability[ToolDeps]):
     async def cancelled(self) -> bool:
         return bool(self.is_cancelled and await sync_to_async(self.is_cancelled)())
 
+    def _announce_round(self, response):
+        self._show(notify_round, self._rounds, self.started, response)
+
     def _announce(self, call):
         self._show(notify_tool_step, call)
 
     def _announce_done(self, call):
         self._show(notify_tool_step_done, call)
 
-    def _show(self, notify, call):
+    def _show(self, notify, *what):
         # Watching only: by the time a step cannot be shown the tool may
         # have sent an email, and the reply must not fail for it.
         if not self.conversation_id:
             return
         try:
             recipients = step_recipients(self.conversation_id, self.bot_user)
-            notify(recipients, self.conversation_id, call)
+            notify(recipients, self.conversation_id, *what)
         except Exception:
             logger.exception("Could not show a tool step")
 
@@ -402,13 +415,15 @@ def run_bot(
             raise ModelRetry("Your reply was empty. Answer the user in plain text.")
         return output
 
-    all_messages, stop, usage = async_to_sync(_iterate)(agent, deps, loop, messages)
+    all_messages, stop, usage = async_to_sync(_iterate)(
+        agent, deps, loop, messages, settings.AI_RUN_TIMEOUT
+    )
     new_messages = all_messages[len(messages) :]
     response = next(
         (m for m in reversed(new_messages) if isinstance(m, ModelResponse)),
         ModelResponse(parts=[]),
     )
-    if stop in (StopReason.ROUND_CAP, StopReason.REPEAT_LOOP):
+    if stop in (StopReason.ROUND_CAP, StopReason.REPEAT_LOOP, StopReason.TIMED_OUT):
         AI_TOOL_LOOP_STOPS.labels(reason=stop.value).inc()
     if stop is not StopReason.CANCELLED:
         # A cancelled run stopped for a reason unrelated to how the model
@@ -417,7 +432,9 @@ def run_bot(
             len(tool_rounds(new_messages))
         )
     return BotRun(
-        output=response.text or "",
+        # A run cut short ends on a round that asked for tools: what the
+        # model said with them was no answer.
+        output="" if stop is StopReason.TIMED_OUT else response.text or "",
         response=response,
         messages=all_messages,
         new_messages=new_messages,
@@ -429,33 +446,49 @@ def run_bot(
     )
 
 
-async def _iterate(agent, deps, loop, messages):
-    """Step the agent to the end of the reply: its messages, why it stopped, its usage."""
+async def _iterate(agent, deps, loop, messages, timeout):
+    """Step the agent to the end of the reply: its messages, why it stopped, its usage.
+
+    Past *timeout* seconds the run stops where it is, and keeps the rounds
+    it had finished: a round under way has calls without results, which no
+    model would take back as history.
+    """
+    so_far, agent_run = messages, None
+    deadline = asyncio.timeout(timeout)
     try:
-        async with agent.iter(
-            message_history=messages,
-            deps=deps,
-            # The rounds bound a reply, not a count of requests.
-            usage_limits=UsageLimits(request_limit=None),
-        ) as agent_run:
-            # Each node is handed over before it runs: a model request not
-            # worth making is simply not made.
-            async for node in agent_run:
-                if not Agent.is_model_request_node(node):
-                    continue
-                after_tools = any(
-                    isinstance(part, ToolReturnPart) for part in node.request.parts
-                )
-                so_far = agent_run.all_messages()
-                if after_tools:
-                    so_far = [*so_far, node.request]
-                    loop.count_unreached(node.request)
-                if await loop.cancelled():
-                    return so_far, StopReason.CANCELLED, agent_run.usage
-                # A tool asked to wait for the user: the results of its round
-                # are not sent back to the model.
-                if after_tools and deps.context.get("stop_after_round"):
-                    return so_far, StopReason.AWAITING_USER, agent_run.usage
-            return agent_run.all_messages(), loop.stop, agent_run.usage
+        async with deadline:
+            async with agent.iter(
+                message_history=messages,
+                deps=deps,
+                # The rounds bound a reply, not a count of requests.
+                usage_limits=UsageLimits(request_limit=None),
+            ) as agent_run:
+                # Each node is handed over before it runs: a model request not
+                # worth making is simply not made.
+                async for node in agent_run:
+                    if not Agent.is_model_request_node(node):
+                        continue
+                    after_tools = any(
+                        isinstance(part, ToolReturnPart) for part in node.request.parts
+                    )
+                    # A copy: the library keeps appending to the list it
+                    # hands out, the calls of the next round included.
+                    so_far = list(agent_run.all_messages())
+                    if after_tools:
+                        so_far = [*so_far, node.request]
+                        loop.count_unreached(node.request)
+                    if await loop.cancelled():
+                        return so_far, StopReason.CANCELLED, agent_run.usage
+                    # A tool asked to wait for the user: the results of its round
+                    # are not sent back to the model.
+                    if after_tools and deps.context.get("stop_after_round"):
+                        return so_far, StopReason.AWAITING_USER, agent_run.usage
+                return agent_run.all_messages(), loop.stop, agent_run.usage
     except RunCancelled as cancelled:
         return cancelled.all_messages(), StopReason.CANCELLED, RunUsage()
+    except TimeoutError:
+        if not deadline.expired():
+            raise
+        logger.warning("Bot reply stopped after %s seconds", timeout)
+        usage = agent_run.usage if agent_run is not None else RunUsage()
+        return so_far, StopReason.TIMED_OUT, usage

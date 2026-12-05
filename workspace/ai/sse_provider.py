@@ -7,6 +7,7 @@ from workspace.ai.events import (
     STREAM,
     ActiveTasksChanged,
     GenerationFinished,
+    GenerationProgressed,
     GenerationStarted,
     ToolCallFinished,
     ToolCallStarted,
@@ -76,25 +77,58 @@ class AIStreamSSEProvider(SSEProvider):
     def _generation(event_cls, conversation):
         return envelope(event_cls, {"conversation": conversation})
 
+    @staticmethod
+    def _reply_starts(running):
+        """When the reply under way in each of *running* started.
+
+        A reply queued behind another starts once that one is done, which
+        then says nothing of its end: the start of the reply under way is
+        what tells its work from the one before.
+        """
+        from workspace.ai.services.chat_generations import active_chat_tasks
+
+        starts = {}
+        for data, started_at in active_chat_tasks().values_list(
+            "input_data", "started_at"
+        ):
+            conversation = str((data or {}).get("conversation_id"))
+            if conversation in running and started_at is not None:
+                known = starts.get(conversation)
+                starts[conversation] = min(known, started_at) if known else started_at
+        return starts
+
     def _steps_so_far(self, running):
-        """The tool steps already shown of the replies under way.
+        """The tool steps already shown of the replies under way, and the
+        latest round of each.
 
         A page load lands with no memory of what came before it: without
         these the bubble would stay bare until the next tool starts, a minute
-        away on an image. Steps of a reply that has since finished are left
-        out, so a reload never brings back a bubble for work that is done.
+        away on an image. Nothing from before the reply under way started is
+        replayed, nor anything while the next reply waits in the queue, so a
+        reload never shows work that is done. A round is kept
+        however old, as long as the log has it: it is the status line, and a
+        round of slow tools outlasts the steps' window.
         """
         from workspace.ai.services.stream_steps import STEP_REPLAY_SECONDS
 
         since = timezone.now() - timedelta(seconds=STEP_REPLAY_SECONDS)
+        starts = self._reply_starts(running)
         entries, _position = read_user_events(self.slug, self.user.id)
-        return [
-            event
-            for _position, event in entries
-            if event["type"] in _TOOL_CALLS
-            and event["data"].get("conversation") in running
-            and datetime.fromisoformat(event["time"]) >= since
-        ]
+        steps, rounds = [], {}
+        for _position, event in entries:
+            conversation = event["data"].get("conversation")
+            if conversation not in running:
+                continue
+            # A conversation whose next reply waits in the queue has
+            # nothing of its own to show yet.
+            at = datetime.fromisoformat(event["time"])
+            if conversation not in starts or at < starts[conversation]:
+                continue
+            if event["type"] == GenerationProgressed.type:
+                rounds[conversation] = event
+            elif event["type"] in _TOOL_CALLS and at >= since:
+                steps.append(event)
+        return [*rounds.values(), *steps]
 
     def get_initial_events(self):
         running = self._conversations_generating()

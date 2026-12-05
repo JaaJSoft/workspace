@@ -11,6 +11,12 @@ window.chatBotMixin = function chatBotMixin() {
     // matching completion step. Only rendered while botTyping is up.
     botSteps: [],
     _botStepTimer: null,
+    // The round the reply is on: { round, started (ms), text, thinking },
+    // null before its first round of tools. botNow ticks every second
+    // while it is set, so the elapsed time it shows keeps counting.
+    botStatus: null,
+    botNow: 0,
+    _botClock: null,
 
     botMemories: [],
     loadingBotMemories: false,
@@ -181,6 +187,40 @@ window.chatBotMixin = function chatBotMixin() {
       clearTimeout(this._botStepTimer);
       this._botStepTimer = null;
       this.botSteps = [];
+      this.botStatus = null;
+      if (this._botClock) {
+        clearInterval(this._botClock);
+        this._botClock = null;
+      }
+    },
+
+    setBotStatus({ round, started, text, thinking }) {
+      this.botStatus = { round, started: Date.parse(started), text, thinking };
+      this.botNow = Date.now();
+      if (!this._botClock) this._botClock = setInterval(() => { this.botNow = Date.now(); }, 1000);
+    },
+
+    // "Round 3 · 4:07": how far the reply has come, and for how long.
+    botStatusHeading() {
+      if (!this.botStatus) return '';
+      const seconds = Math.max(0, Math.floor((this.botNow - this.botStatus.started) / 1000));
+      const pad = (n) => String(n).padStart(2, '0');
+      const hours = Math.floor(seconds / 3600);
+      const minutes = Math.floor(seconds / 60) % 60;
+      const elapsed = hours
+        ? `${hours}:${pad(minutes)}:${pad(seconds % 60)}`
+        : `${minutes}:${pad(seconds % 60)}`;
+      return interpolate(
+        gettext('Round %(round)s · %(elapsed)s'),
+        { round: this.botStatus.round, elapsed },
+        true,
+      );
+    },
+
+    // What the round is for: what the model said with it, or else the end
+    // of its reasoning, which is where it names its next move.
+    botStatusText() {
+      return this.botStatus?.text || this.botStatus?.thinking || '';
     },
 
     async retryBotResponse(errorMsgUuid) {

@@ -194,9 +194,14 @@ class BotStepScrollTests(_BotStepCase):
             self._deliver()
             self.page.wait_for_timeout(100)
 
+    def _last_message(self):
+        # The sidebar row previews it too, once the list has loaded.
+        messages = self.page.locator("#messages-container")
+        return messages.get_by_text("Message 39", exact=True)
+
     def test_a_reader_at_the_end_follows_the_tools_as_they_run(self):
         self._open_conversation()
-        expect(self.page.get_by_text("Message 39")).to_be_in_viewport()
+        expect(self._last_message()).to_be_in_viewport()
         self.page.wait_for_timeout(self.SETTLED_MS)
 
         self._run_tools()
@@ -211,7 +216,7 @@ class BotStepScrollTests(_BotStepCase):
         # Following the bubble is about what the reply adds, not about a row
         # the reader unfolds to read what a tool was called with.
         self._open_conversation()
-        expect(self.page.get_by_text("Message 39")).to_be_in_viewport()
+        expect(self._last_message()).to_be_in_viewport()
         self.page.wait_for_timeout(self.SETTLED_MS)
         self._run_tools()
         container = self.page.locator("[x-ref=messagesContainer]")
@@ -225,7 +230,7 @@ class BotStepScrollTests(_BotStepCase):
 
     def test_a_reader_further_up_is_left_where_they_are(self):
         self._open_conversation()
-        expect(self.page.get_by_text("Message 39")).to_be_in_viewport()
+        expect(self._last_message()).to_be_in_viewport()
         self.page.locator("[x-ref=messagesContainer]").evaluate(
             "c => { c.scrollTop = 0; }"
         )

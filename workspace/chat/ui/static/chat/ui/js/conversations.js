@@ -334,6 +334,7 @@ window.chatConversationsMixin = function chatConversationsMixin() {
         || this.generatingConversations?.has(conv.uuid)
       ) {
         this.botTyping = true;
+        this.restoreBotStatus?.(conv.uuid);
       }
 
       await this.markAsRead(conv.uuid);

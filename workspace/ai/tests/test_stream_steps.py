@@ -3,7 +3,7 @@
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -15,6 +15,7 @@ from django.utils import timezone
 from workspace.ai.events import (
     STREAM,
     GenerationFinished,
+    GenerationProgressed,
     GenerationStarted,
     ToolCallFinished,
     ToolCallStarted,
@@ -31,7 +32,7 @@ from workspace.core.sse_registry import read_user_events
 from workspace.core.tests.streams import OpenStream
 from workspace.users.serializers import UserSummarySerializer
 
-from .agents import call
+from .agents import call, reply
 
 User = get_user_model()
 
@@ -39,6 +40,7 @@ TOOL_CALL_STARTED = ToolCallStarted.type
 TOOL_CALL_FINISHED = ToolCallFinished.type
 GENERATION_STARTED = GenerationStarted.type
 GENERATION_FINISHED = GenerationFinished.type
+GENERATION_PROGRESSED = GenerationProgressed.type
 
 CONVERSATION = str(uuid.uuid4())
 
@@ -226,6 +228,78 @@ class NotifyToolStepDoneTests(StepTestCase):
             self._done([1])
 
 
+class NotifyRoundTests(StepTestCase):
+    started = datetime(2026, 12, 5, 17, 20, 3, tzinfo=UTC)
+
+    def _round(self, recipient_ids, response, round_number=3):
+        with self.captureOnCommitCallbacks(execute=True):
+            stream_steps.notify_round(
+                recipient_ids, CONVERSATION, round_number, self.started, response
+            )
+
+    def test_tells_each_recipient_how_far_the_reply_has_come(self):
+        with patch.object(get_hub(), "publish") as publish:
+            self._round(
+                [1, 2],
+                reply("Checking the docs.", make_tool_call(), thinking="Need docs."),
+            )
+
+        for user_id in (1, 2):
+            self.assertEqual(
+                told(user_id),
+                [
+                    (
+                        GENERATION_PROGRESSED,
+                        {
+                            "conversation": CONVERSATION,
+                            "round": 3,
+                            "started": "2026-12-05T17:20:03Z",
+                            "text": "Checking the docs.",
+                            "thinking": "Need docs.",
+                        },
+                    )
+                ],
+            )
+        publish.assert_called_once_with(STREAM, [1, 2], dirty=False)
+
+    def test_a_long_reasoning_is_cut_to_what_it_ends_on(self):
+        thinking = "First I looked at everything. " * 40 + "Now read the changelog."
+
+        self._round([1], reply("", make_tool_call(), thinking=thinking))
+
+        ((_type, data),) = told(1)
+        self.assertLessEqual(len(data["thinking"]), stream_steps.STATUS_MAX_CHARS)
+        self.assertTrue(data["thinking"].startswith("…"))
+        self.assertTrue(data["thinking"].endswith("Now read the changelog."))
+
+    def test_a_long_text_is_cut_to_how_it_starts(self):
+        text = "I will compare both offers. " + "Details. " * 80
+
+        self._round([1], reply(text, make_tool_call()))
+
+        ((_type, data),) = told(1)
+        self.assertLessEqual(len(data["text"]), stream_steps.STATUS_MAX_CHARS)
+        self.assertTrue(data["text"].startswith("I will compare both offers."))
+
+    def test_a_round_asked_for_in_silence_still_counts(self):
+        self._round([1], reply("", make_tool_call()))
+
+        ((_type, data),) = told(1)
+        self.assertEqual((data["round"], data["text"], data["thinking"]), (3, "", ""))
+
+    def test_no_recipients_is_a_noop(self):
+        with patch.object(stream_steps, "emit") as mock_emit:
+            stream_steps.notify_round([], CONVERSATION, 1, self.started, reply("x"))
+        mock_emit.assert_not_called()
+
+    def test_never_raises_on_a_stream_that_cannot_be_woken(self):
+        with (
+            patch.object(get_hub(), "publish", side_effect=RuntimeError("redis down")),
+            self.assertLogs("django.test", level="ERROR"),
+        ):
+            self._round([1], reply("", make_tool_call()))
+
+
 class ParallelCompletionTests(TransactionTestCase):
     """Outside a test's transaction, which a thread's connection cannot share."""
 
@@ -284,12 +358,13 @@ class StreamTestCase(TestCase):
         ConversationMember.objects.create(conversation=conversation, user=self.bot)
         return conversation
 
-    def _start_generation(self, conversation):
+    def _start_generation(self, conversation, started_at=None):
         """A bot response under way in *conversation*, as the task leaves it."""
         return AITask.objects.create(
             owner=self.bot,
             task_type=AITask.TaskType.CHAT,
             status=AITask.Status.RUNNING,
+            started_at=started_at or timezone.now(),
             input_data={"conversation_id": str(conversation.pk)},
         )
 
@@ -304,6 +379,16 @@ class StreamTestCase(TestCase):
                     "arguments": "",
                 },
                 to=self.user,
+            )
+
+    def _round(self, conversation, round_number):
+        with self.captureOnCommitCallbacks(execute=True):
+            stream_steps.notify_round(
+                [self.user.id],
+                conversation,
+                round_number,
+                timezone.now(),
+                reply("", make_tool_call()),
             )
 
 
@@ -486,6 +571,88 @@ class AIStreamSSEProviderTests(StreamTestCase):
         _stream, events = open_stream(self.user)
 
         self.assertEqual([data.get("tool") for _type, data in events], [None, "recent"])
+
+    def test_the_latest_round_is_replayed_however_old_its_steps_are(self):
+        # A round of slow tools outlasts the steps' window, and its status
+        # line is all a page arriving then has to show.
+        conversation = self._conversation()
+        self._start_generation(
+            conversation, started_at=timezone.now() - timedelta(hours=1)
+        )
+        long_ago = timezone.now() - timedelta(
+            seconds=stream_steps.STEP_REPLAY_SECONDS + 1
+        )
+        with patch("workspace.core.events.timezone.now", return_value=long_ago):
+            self._round(conversation.pk, 1)
+            self._round(conversation.pk, 2)
+        self._step(conversation.pk, tool="recent", call_id="c1")
+
+        _stream, events = open_stream(self.user)
+
+        self.assertEqual(
+            [(event_type, data.get("round")) for event_type, data in events],
+            [
+                (GENERATION_STARTED, None),
+                (GENERATION_PROGRESSED, 2),
+                (TOOL_CALL_STARTED, None),
+            ],
+        )
+
+    def test_the_work_of_an_earlier_reply_is_not_replayed_for_the_next(self):
+        # A second reply was queued behind the first, so the first ended
+        # without announcing it: the log still holds its last round and
+        # steps when the second has not reached its first round yet.
+        conversation = self._conversation()
+        earlier = self._start_generation(
+            conversation, started_at=timezone.now() - timedelta(seconds=30)
+        )
+        ten_seconds_ago = timezone.now() - timedelta(seconds=10)
+        with patch("workspace.core.events.timezone.now", return_value=ten_seconds_ago):
+            self._round(conversation.pk, 7)
+            self._step(conversation.pk, tool="earlier", call_id="c0")
+        close_task(earlier, AITask.Status.COMPLETED)
+        self._start_generation(conversation)
+
+        _stream, events = open_stream(self.user)
+
+        self.assertEqual(
+            events, [(GENERATION_STARTED, {"conversation": str(conversation.pk)})]
+        )
+
+    def test_nothing_is_replayed_while_the_next_reply_waits_in_the_queue(self):
+        # The second reply was queued while the first ran, and the page opens
+        # once the first is done but before a worker takes the second.
+        conversation = self._conversation()
+        earlier = self._start_generation(
+            conversation, started_at=timezone.now() - timedelta(seconds=30)
+        )
+        AITask.objects.create(
+            owner=self.bot,
+            task_type=AITask.TaskType.CHAT,
+            status=AITask.Status.PENDING,
+            input_data={"conversation_id": str(conversation.pk)},
+        )
+        self._round(conversation.pk, 7)
+        self._step(conversation.pk, tool="earlier", call_id="c0")
+        close_task(earlier, AITask.Status.COMPLETED)
+
+        _stream, events = open_stream(self.user)
+
+        self.assertEqual(
+            events, [(GENERATION_STARTED, {"conversation": str(conversation.pk)})]
+        )
+
+    def test_rounds_of_a_finished_generation_are_not_replayed(self):
+        running = self._conversation()
+        done = self._conversation()
+        self._start_generation(running)
+        self._round(done.pk, 4)
+
+        _stream, events = open_stream(self.user)
+
+        self.assertEqual(
+            events, [(GENERATION_STARTED, {"conversation": str(running.pk)})]
+        )
 
     def test_a_resumed_connection_is_handed_only_the_steps_it_missed(self):
         """It says where it stood: what came before is already on its page."""

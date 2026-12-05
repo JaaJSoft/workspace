@@ -153,7 +153,7 @@ class WopiFileView(View):
         elif override == "REFRESH_LOCK":
             outcome = locks.refresh(file_obj, lock_id)
         elif override == "UNLOCK":
-            outcome = locks.unlock(file_obj, lock_id)
+            outcome = locks.unlock(file_obj, user, lock_id)
         else:
             return HttpResponse(status=501)
 

@@ -7,7 +7,8 @@ version they think they are?
 ``File.locked_by`` / ``lock_expires_at`` are the single lock the whole app
 reads - the in-app editors take it through ``/api/v1/files/<uuid>/lock``, WOPI
 carries it in ``services/wopi/locks.py``, and WebDAV mirrors its own tokens
-onto it in ``webdav/locks.py``. ``content_hash`` is the version token: a caller
+onto it in ``webdav/locks.py``; all three write its holder through
+``services/locks.py``. ``content_hash`` is the version token: a caller
 that sends the hash its buffer was loaded from is asking to be refused rather
 than to overwrite somebody else's save.
 

@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -219,3 +220,30 @@ class DeletedTests(LifecycleTestCase):
             self.alice.delete()
 
         self.assertEqual(self.events(alice), [])
+
+    def test_so_are_those_of_accounts_deleted_several_at_once(self):
+        """The admin deletes a selection of accounts as one queryset."""
+        self.make()
+        alice = self.alice.pk
+        with self.announced():
+            User.objects.filter(pk=alice).delete()
+
+        self.assertEqual(self.events(alice), [])
+
+    def test_one_about_what_a_deleted_account_made_is_still_said(self):
+        """Bob's account takes his conversation along, and with it what
+        Alice was told of it: she is still there to tell."""
+        conversation = Conversation.objects.create(created_by=self.bob)
+        notif = self.make(conversation=conversation)
+        for delete in (
+            lambda: self.bob.delete(),
+            lambda: User.objects.filter(pk=self.bob.pk).delete(),
+        ):
+            with self.subTest(delete=delete):
+                sid = transaction.savepoint()
+                with self.announced():
+                    delete()
+                self.assertEqual(
+                    self.told(self.alice)[-1], (DELETED, str(notif.pk), None)
+                )
+                transaction.savepoint_rollback(sid)

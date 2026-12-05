@@ -27,6 +27,17 @@ class AIConfig(AppConfig):
 
         event_registry.register_module(events)
 
+        from django.db.models.signals import post_delete
+
+        from workspace.ai import signals
+        from workspace.ai.models import AITask
+
+        post_delete.connect(
+            signals.handle_task_deleted,
+            sender=AITask,
+            dispatch_uid="ai_task_deleted",
+        )
+
         from workspace.ai.tool_registry import tool_registry
         from workspace.ai.tools import CoreToolProvider
 

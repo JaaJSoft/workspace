@@ -5,7 +5,7 @@ import logging
 from celery import shared_task
 from django.utils import timezone
 
-from workspace.ai.services.ai_task import close_task
+from workspace.ai.services.ai_task import close_task, open_task
 from workspace.ai.services.bot_access import run_refusal
 from workspace.ai.services.bot_runs import produced_media, run_bot
 from workspace.ai.services.chat_generations import announce_started
@@ -161,15 +161,11 @@ def generate_scheduled_response(self, schedule_id: str, claim_token: str):
         situation=unprompted_run_note(history.window, bot_user.id),
     )
 
-    ai_task = AITask.objects.create(
-        owner=bot_user,
-        task_type=AITask.TaskType.CHAT,
-        status=AITask.Status.RUNNING,
-        started_at=timezone.now(),
-        input_data={
-            "schedule_id": schedule_id,
-            "conversation_id": str(conversation.pk),
-        },
+    ai_task = open_task(
+        bot_user,
+        AITask.TaskType.CHAT,
+        {"schedule_id": schedule_id, "conversation_id": str(conversation.pk)},
+        running=True,
     )
     announce_started(ai_task)
 

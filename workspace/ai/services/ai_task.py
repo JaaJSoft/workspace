@@ -7,6 +7,10 @@ is therefore a conditional ``UPDATE`` on the status it expects, and whoever
 lands first wins - :func:`claim_task` for the start, :func:`close_task` for the
 end. A loser learns it from the return value and must stop, not post.
 
+The winner announces the transition (``ai.task.started``, ``.completed``,
+``.failed``), so every way a task starts or ends is told the same.
+:func:`open_task` announces the row itself (``ai.task.created``).
+
 :func:`ai_task_lifecycle` wraps both for the standard-pattern tasks
 (summarize, editor_action, compose_email, classify_mail, extract). Tasks with
 custom lifecycles (generate_chat_response, generate_scheduled_response,
@@ -48,6 +52,25 @@ class TaskNotPending(Exception):
     """The task was claimed or closed before this run could claim it."""
 
 
+def open_task(owner, task_type, input_data, *, running=False):
+    """Create the task and say so.
+
+    *running* is for the caller that runs it itself, without a queue (a
+    scheduled message, a check-in on a goal): it starts as it is created.
+    """
+    from workspace.ai.events import TaskCreated, TaskStarted
+    from workspace.core.events import emit
+
+    fields = {"owner": owner, "task_type": task_type, "input_data": input_data}
+    if running:
+        fields.update(status=AITask.Status.RUNNING, started_at=timezone.now())
+    ai_task = AITask.objects.create(**fields)
+    emit(TaskCreated, ai_task)
+    if running:
+        emit(TaskStarted, ai_task)
+    return ai_task
+
+
 def claim_task(ai_task):
     """Move *ai_task* from PENDING to RUNNING; False when it was not pending.
 
@@ -60,8 +83,12 @@ def claim_task(ai_task):
         status=AITask.Status.RUNNING, started_at=started_at
     )
     if claimed:
+        from workspace.ai.events import TaskStarted
+        from workspace.core.events import emit
+
         ai_task.status = AITask.Status.RUNNING
         ai_task.started_at = started_at
+        emit(TaskStarted, ai_task)
     return bool(claimed)
 
 
@@ -85,6 +112,10 @@ def close_task(ai_task, status, **values):
         from workspace.ai.services.chat_generations import announce_finished
 
         announce_finished(ai_task)
+    from workspace.ai.events import TaskCompleted, TaskFailed
+    from workspace.core.events import emit
+
+    emit(TaskFailed if status == AITask.Status.FAILED else TaskCompleted, ai_task)
     return True
 
 
@@ -94,8 +125,8 @@ def ai_task_lifecycle(task_id, *, log_label):
 
     Yields the loaded AITask. The caller assigns ``result``, ``model_used``,
     ``prompt_tokens``, ``completion_tokens``, ``raw_messages`` etc. on the
-    yielded instance; the transition and the SSE notification happen on
-    context exit, and write the :data:`OUTCOME_FIELDS` alone.
+    yielded instance; the transition happens on context exit, and writes
+    the :data:`OUTCOME_FIELDS` alone.
 
     Raises :class:`TaskNotPending` on entry, before the body runs, when the
     task is not PENDING any more: a duplicate delivery of a job that already
@@ -123,9 +154,6 @@ def ai_task_lifecycle(task_id, *, log_label):
         except TaskNotPending:
             return {'status': 'skipped', 'reason': 'not_pending'}
     """
-    from workspace.ai.events import TaskCompleted, TaskFailed
-    from workspace.core.events import emit
-
     ai_task = AITask.objects.get(pk=task_id)
     if not claim_task(ai_task):
         logger.info(
@@ -142,8 +170,7 @@ def ai_task_lifecycle(task_id, *, log_label):
         # malformed answer is what explains the error.
         outcome = {field: getattr(ai_task, field) for field in OUTCOME_FIELDS}
         outcome["error"] = str(e)
-        if close_task(ai_task, AITask.Status.FAILED, **outcome):
-            emit(TaskFailed, ai_task)
+        close_task(ai_task, AITask.Status.FAILED, **outcome)
         raise
     else:
         # If the body explicitly set FAILED for an in-band validation
@@ -155,9 +182,7 @@ def ai_task_lifecycle(task_id, *, log_label):
             else AITask.Status.COMPLETED
         )
         outcome = {field: getattr(ai_task, field) for field in OUTCOME_FIELDS}
-        if close_task(ai_task, status, **outcome):
-            failed = status == AITask.Status.FAILED
-            emit(TaskFailed if failed else TaskCompleted, ai_task)
+        close_task(ai_task, status, **outcome)
 
 
 def stale_running_cutoff():
@@ -169,9 +194,6 @@ def stale_running_cutoff():
 def close_stale_tasks():
     """Fail the RUNNING tasks whose worker died (OOM, kill -9) without closing
     them. Returns how many were closed."""
-    from workspace.ai.events import TaskFailed
-    from workspace.core.events import emit
-
     cutoff = stale_running_cutoff()
     stale = (
         AITask.objects.filter(status=AITask.Status.RUNNING)
@@ -185,11 +207,9 @@ def close_stale_tasks():
     )
     closed = 0
     for ai_task in stale:
-        if close_task(
+        closed += close_task(
             ai_task, AITask.Status.FAILED, error="Stopped: the worker never finished."
-        ):
-            emit(TaskFailed, ai_task)
-            closed += 1
+        )
     return closed
 
 

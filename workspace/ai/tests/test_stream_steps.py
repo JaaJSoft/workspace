@@ -595,6 +595,24 @@ class AIStreamSSEProviderTests(StreamTestCase):
             ],
         )
 
+    def test_the_work_of_an_earlier_reply_is_not_replayed_for_the_next(self):
+        # Same conversation, a second reply that has not reached its first
+        # round: the log still holds the first reply's last round and steps.
+        conversation = self._conversation()
+        self._round(conversation.pk, 7)
+        self._step(conversation.pk, tool="earlier", call_id="c0")
+        with self.captureOnCommitCallbacks(execute=True):
+            emit(
+                GenerationFinished, {"conversation": str(conversation.pk)}, to=self.user
+            )
+        self._start_generation(conversation)
+
+        _stream, events = open_stream(self.user)
+
+        self.assertEqual(
+            events, [(GENERATION_STARTED, {"conversation": str(conversation.pk)})]
+        )
+
     def test_rounds_of_a_finished_generation_are_not_replayed(self):
         running = self._conversation()
         done = self._conversation()

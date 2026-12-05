@@ -83,28 +83,35 @@ class AIStreamSSEProvider(SSEProvider):
 
         A page load lands with no memory of what came before it: without
         these the bubble would stay bare until the next tool starts, a minute
-        away on an image. Steps of a reply that has since finished are left
-        out, so a reload never brings back a bubble for work that is done.
-        A round is kept however old, as long as the log has it: it is the
+        away on an image. What came before the end of an earlier reply in the
+        same conversation is left out, and so is everything of a reply that
+        has since finished, so a reload never shows work that is done. A
+        round is kept however old, as long as the log has it: it is the
         status line, and a round of slow tools outlasts the steps' window.
         """
         from workspace.ai.services.stream_steps import STEP_REPLAY_SECONDS
 
         since = timezone.now() - timedelta(seconds=STEP_REPLAY_SECONDS)
         entries, _position = read_user_events(self.slug, self.user.id)
-        steps, rounds = [], {}
+        steps, rounds = {}, {}
         for _position, event in entries:
             conversation = event["data"].get("conversation")
             if conversation not in running:
                 continue
-            if event["type"] == GenerationProgressed.type:
+            if event["type"] == GenerationFinished.type:
+                steps.pop(conversation, None)
+                rounds.pop(conversation, None)
+            elif event["type"] == GenerationProgressed.type:
                 rounds[conversation] = event
             elif (
                 event["type"] in _TOOL_CALLS
                 and datetime.fromisoformat(event["time"]) >= since
             ):
-                steps.append(event)
-        return [*rounds.values(), *steps]
+                steps.setdefault(conversation, []).append(event)
+        return [
+            *rounds.values(),
+            *(event for conversation in steps.values() for event in conversation),
+        ]
 
     def get_initial_events(self):
         running = self._conversations_generating()

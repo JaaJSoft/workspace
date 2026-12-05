@@ -32,10 +32,33 @@ function buildApp() {
   const botCtx = loadScript('workspace/chat/ui/static/chat/ui/js/bot.js', stubs);
   // Same order as chatApp(): sse first, bot last, so an overlapping key
   // resolves here the way it does in production.
+  // The pane at its end, 1000px down. Each change below grows it by a
+  // row, as the bubble does; $nextTick callbacks wait for flush().
+  // A browser clamps scrollTop to the end of the content.
+  let top = 1000;
+  const container = {
+    scrollHeight: 1500,
+    clientHeight: 500,
+    get scrollTop() { return top; },
+    set scrollTop(value) { top = Math.min(value, this.scrollHeight - this.clientHeight); },
+  };
+  const ticks = [];
+  const scroll = {
+    container,
+    nearBottom: true,
+    flush() { while (ticks.length) ticks.shift()(); },
+  };
   const app = Object.assign({}, sseCtx.chatThreadsMixin(), sseCtx.chatSseMixin(), botCtx.chatBotMixin(), {
     activeConversation: { uuid: 'conv-1' },
+    hasNewerMessages: false,
+    $refs: { messagesContainer: container },
+    _isNearBottom: () => scroll.nearBottom,
+    // The follow of a sent message, which keeps up with any later growth,
+    // a row the reader opens included: the bubble must not arm it.
+    scrollToBottom: () => { throw new Error('scrollToBottom'); },
+    $nextTick: (fn) => { container.scrollHeight += 20; ticks.push(fn); },
   });
-  return { app, timers };
+  return { app, timers, scroll };
 }
 
 test('a tool call that starts raises the typing indicator and is stored as running', () => {
@@ -318,6 +341,73 @@ test('a reopened stream lowers an indicator no reply was ever announced for', ()
   assert.equal(app.botTyping, false);
 });
 
+// The bubble the tool calls stack in grows at the end of the conversation.
+// A reader there follows it, as they would a message that arrives.
+test('a reader at the end follows the reply as it starts and as its tools run', () => {
+  const { app, scroll } = buildApp();
+  const { container } = scroll;
+  const atEnd = () => container.scrollHeight - container.scrollTop - container.clientHeight;
+
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
+  scroll.flush();
+  assert.equal(atEnd(), 0);
+
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'web_search', arguments: '{}' });
+  scroll.flush();
+  assert.equal(atEnd(), 0);
+
+  app.handleSSEToolCallFinished({ uuid: 'c1', conversation: 'conv-1' });
+  scroll.flush();
+  assert.equal(atEnd(), 0);
+});
+
+test('a reader who scrolls up before the bubble is drawn is left there', () => {
+  // Whether to follow is decided before the change; the scroll lands after
+  // it is drawn, by which time the reader may have moved.
+  const { app, scroll } = buildApp();
+
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'web_search', arguments: '{}' });
+  scroll.container.scrollTop = 400;
+  scroll.flush();
+
+  assert.equal(scroll.container.scrollTop, 400);
+});
+
+test('a reader further up is left where they are while the tools run', () => {
+  const { app, scroll } = buildApp();
+  scroll.nearBottom = false;
+  scroll.container.scrollTop = 200;
+
+  app.handleSSEGenerationStarted({ conversation: 'conv-1' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'web_search', arguments: '{}' });
+  app.handleSSEToolCallFinished({ uuid: 'c1', conversation: 'conv-1' });
+  scroll.flush();
+
+  assert.equal(scroll.container.scrollTop, 200);
+});
+
+test('a reader on an older page is not scrolled by the tools of a reply', () => {
+  // The end of what is on screen is not the end of the conversation there:
+  // the newer pages come in when the reader scrolls to them.
+  const { app, scroll } = buildApp();
+  app.hasNewerMessages = true;
+
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'web_search', arguments: '{}' });
+  scroll.flush();
+
+  assert.equal(scroll.container.scrollTop, 1000);
+});
+
+test('the tools of a reply in another conversation scroll nothing', () => {
+  const { app, scroll } = buildApp();
+
+  app.handleSSEGenerationStarted({ conversation: 'conv-9' });
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-9', tool: 'web_search', arguments: '{}' });
+  scroll.flush();
+
+  assert.equal(scroll.container.scrollTop, 1000);
+});
+
 // Composes the sse + conversations mixins so the restore path in
 // selectConversation runs against the real implementation.
 function buildAppWithConversations() {
@@ -349,6 +439,7 @@ function buildAppWithConversations() {
       activeConversation: null,
       pendingFiles: [],
       $nextTick: async () => {},
+      _isNearBottom: () => true,
       loadMessages: async () => {},
       markAsRead: async () => {},
       loadPinnedMessages: async () => {},

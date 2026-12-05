@@ -36,7 +36,7 @@ def _tool_call(call_id, name, arguments="{}"):
     return call(name, arguments, call_id)
 
 
-class BotStepRowTests(PlaywrightTestCase):
+class _BotStepCase(PlaywrightTestCase):
     def setUp(self):
         super().setUp()
         self.user = self.create_user(username="step-watcher", password="pass12345")
@@ -77,6 +77,8 @@ class BotStepRowTests(PlaywrightTestCase):
         if SHOTS:
             self.page.screenshot(path=f"{SHOTS}/{name}.png", full_page=False)
 
+
+class BotStepRowTests(_BotStepCase):
     def test_a_row_ends_when_its_own_call_ends(self):
         self._open_conversation()
 
@@ -158,6 +160,86 @@ class BotStepRowTests(PlaywrightTestCase):
         expect(self.page.locator("chat-tool-call:not([running])")).to_have_count(1)
         expect(self.page.get_by_text("Checked the weather")).to_be_visible()
         expect(self.page.get_by_text("Looking up profile")).to_be_visible()
+
+
+class BotStepScrollTests(_BotStepCase):
+    """The rows stack at the end of the conversation, under its last message."""
+
+    # Past the window in which opening the conversation keeps its end in view
+    # (FOLLOW_SETTLE_MS in messages.js): a tool rarely starts sooner.
+    SETTLED_MS = 3500
+
+    def setUp(self):
+        super().setUp()
+        for index in range(40):
+            Message.objects.create(
+                conversation=self.conversation,
+                author=self.peer,
+                body=f"Message {index}",
+                body_html=f"<p>Message {index}</p>",
+            )
+
+    def _distance_from_end(self):
+        return self.page.evaluate(
+            "() => { const c = document.querySelector('[x-ref=messagesContainer]');"
+            " return c.scrollHeight - c.scrollTop - c.clientHeight; }"
+        )
+
+    def _run_tools(self):
+        for index in range(4):
+            tool_call = _tool_call(
+                f"call_{index}", "get_weather", f'{{"location": "City {index}"}}'
+            )
+            notify_tool_step([self.user.id], self.conversation.pk, tool_call)
+            self._deliver()
+            self.page.wait_for_timeout(100)
+
+    def test_a_reader_at_the_end_follows_the_tools_as_they_run(self):
+        self._open_conversation()
+        expect(self.page.get_by_text("Message 39")).to_be_in_viewport()
+        self.page.wait_for_timeout(self.SETTLED_MS)
+
+        self._run_tools()
+
+        rows = self.page.locator("chat-tool-call")
+        expect(rows).to_have_count(4)
+        self._shoot("steps-follow-end")
+        expect(rows.last).to_be_in_viewport()
+        self.assertLess(self._distance_from_end(), 8)
+
+    def test_opening_a_row_right_after_a_tool_starts_does_not_scroll(self):
+        # Following the bubble is about what the reply adds, not about a row
+        # the reader unfolds to read what a tool was called with.
+        self._open_conversation()
+        expect(self.page.get_by_text("Message 39")).to_be_in_viewport()
+        self.page.wait_for_timeout(self.SETTLED_MS)
+        self._run_tools()
+        container = self.page.locator("[x-ref=messagesContainer]")
+        top = container.evaluate("c => c.scrollTop")
+
+        self.page.locator("chat-tool-call").last.locator("summary").click()
+        expect(self.page.get_by_text("location").last).to_be_visible()
+        self.page.wait_for_timeout(300)
+
+        self.assertEqual(container.evaluate("c => c.scrollTop"), top)
+
+    def test_a_reader_further_up_is_left_where_they_are(self):
+        self._open_conversation()
+        expect(self.page.get_by_text("Message 39")).to_be_in_viewport()
+        self.page.locator("[x-ref=messagesContainer]").evaluate(
+            "c => { c.scrollTop = 0; }"
+        )
+        self.page.wait_for_timeout(self.SETTLED_MS)
+
+        self._run_tools()
+
+        rows = self.page.locator("chat-tool-call")
+        expect(rows).to_have_count(4)
+        expect(rows.last).not_to_be_in_viewport()
+        self.assertEqual(
+            self.page.locator("[x-ref=messagesContainer]").evaluate("c => c.scrollTop"),
+            0,
+        )
 
 
 class ToolTimelineTests(PlaywrightTestCase):

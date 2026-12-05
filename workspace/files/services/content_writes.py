@@ -115,6 +115,7 @@ def update_content(
     check_quota=True,
     bulk=False,
     edit=False,
+    same_picture=False,
 ):
     """Replace a file's content, updating size, MIME type and hash.
 
@@ -149,6 +150,9 @@ def update_content(
     version of itself. A Markdown note saved that way keeps its type without
     content detection, and its processing waits for the editing to settle
     (``record_event``'s ``settle``) instead of running after every autosave.
+
+    ``same_picture`` marks new bytes showing exactly the image the old ones
+    did (a lossless conversion): the rotation and crop the user set stay.
     """
     if check_quota:
         check_write_allowed(
@@ -196,6 +200,8 @@ def update_content(
         ),
         processing_status=File.ProcessingStatus.PENDING,
     )
+    if same_picture:
+        del fields["image_edit"]
     with transaction.atomic():
         _write_content_row(file_obj, acting_user, expected_hash, fields)
         # The path comes from the row as claimed, not from the instance
@@ -281,6 +287,30 @@ def _write_content_row(file_obj, acting_user, expected_hash, fields):
                     (fields["size"] or 0) - (before["size"] or 0),
                 )
             return
+    _refuse_write(file_obj, acting_user, expected_hash)
+
+
+def claim_content(file_obj, acting_user, expected_hash):
+    """Hold *file_obj*'s row for a content write later in the caller's
+    transaction, or refuse as that write would.
+
+    For a caller that must move things before it writes - a rename, a copy -
+    and would otherwise only learn at the write that the row moved on: the
+    moves would be done by then, and a rollback does not undo them on storage.
+    The claim is a write, so it holds the row (and SQLite's writer) until the
+    transaction ends.
+    """
+    claimed = (
+        File.objects.filter(pk=file_obj.pk, content_hash=expected_hash)
+        .filter(locking.unlocked_for_q(acting_user))
+        .update(content_hash=F("content_hash"))
+    )
+    if not claimed:
+        _refuse_write(file_obj, acting_user, expected_hash)
+
+
+def _refuse_write(file_obj, acting_user, expected_hash):
+    """Raise what kept a conditional write from matching *file_obj*'s row."""
     # Nothing matched: re-read to say which of the two conditions failed.
     # The read trails the write, so the lock may already be gone by the
     # time it runs - which is why an expectation that still matches is the

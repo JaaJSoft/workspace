@@ -1682,6 +1682,7 @@ class FileOperation(models.Model):
         PURGE = "purge", "Purge"
         EMPTY_TRASH = "empty_trash", "Empty trash"
         EXTRACT = "extract", "Extract"
+        OPTIMIZE = "optimize", "Optimize"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"

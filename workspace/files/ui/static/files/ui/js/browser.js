@@ -109,6 +109,9 @@ window.fileBrowser = function fileBrowser() {
           case 'extract':
             this.extractArchive(uuid, name);
             break;
+          case 'optimize':
+            this.optimizeItems([uuid]);
+            break;
           case 'manage_tags':
             this.openTagPicker(uuid, name);
             break;
@@ -209,6 +212,9 @@ window.fileBrowser = function fileBrowser() {
             break;
           case 'download':
             this.bulkDownload(selection);
+            break;
+          case 'optimize':
+            this.optimizeItems(selection);
             break;
         }
       });
@@ -921,6 +927,24 @@ window.fileBrowser = function fileBrowser() {
           true
         ),
       });
+      window.dispatchEvent(new CustomEvent('clear-file-selection'));
+    },
+
+    async optimizeItems(rows) {
+      const selection = this._selection(rows);
+      // Busy from the question on: it reads the conversions first, and a
+      // second click meanwhile would ask, then send, twice.
+      if (!selection.count || this._optimizing) return;
+      this._optimizing = true;
+      try {
+        if (!(await window.fileActions.confirmOptimize(selection.count))) return;
+        await this._runOperation('optimize', selection.uuids, {
+          query: selection.query,
+          summary: (report) => window.fileActions.optimizeSummary(report),
+        });
+      } finally {
+        this._optimizing = false;
+      }
       window.dispatchEvent(new CustomEvent('clear-file-selection'));
     },
 

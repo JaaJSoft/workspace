@@ -151,6 +151,30 @@ class _JpegXlDecoder(ImageFile.PyDecoder):
         return -1, 0
 
 
+class NotTranscodable(Exception):
+    """libjxl cannot carry this JPEG over without losing anything."""
+
+
+def transcode_jpeg(data):
+    """The JPEG XL holding the JPEG in *data* without any loss.
+
+    It keeps the DCT coefficients and what rebuilds the original file byte for
+    byte, its EXIF box included. The rebuild is checked before the result is
+    handed back: a JPEG XL that would not give the JPEG back is refused.
+    """
+    codecs = _imagecodecs()
+    try:
+        # The container carries the EXIF box; a bare codestream would not.
+        converted = codecs.jpegxl_encode_jpeg(data, usecontainer=True)
+        rebuilt = codecs.jpegxl_decode_jpeg(converted)
+    except (RuntimeError, ValueError, codecs.JpegxlError) as exc:
+        raise NotTranscodable(str(exc)) from exc
+    if rebuilt != data:
+        msg = "the JPEG XL does not rebuild the JPEG"
+        raise NotTranscodable(msg)
+    return converted
+
+
 def register_jpeg_xl_opener():
     """Teach Pillow JPEG XL; safe to call more than once."""
     Image.register_open(JpegXlImageFile.format, JpegXlImageFile, is_jpeg_xl)

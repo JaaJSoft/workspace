@@ -70,7 +70,7 @@ const BULK_TOGGLES = {
   toggle_pin: ['pin', 'is_pinned'],
   toggle_sensitive: ['sensitive', 'is_sensitive'],
 };
-const BULK_PLAIN_ACTIONS = ['download', 'cut', 'copy', 'delete', 'restore', 'purge'];
+const BULK_PLAIN_ACTIONS = ['download', 'cut', 'copy', 'optimize', 'delete', 'restore', 'purge'];
 const BULK_CATEGORY_ORDER = ['transfer', 'organize', 'edit', 'danger', 'trash'];
 
 // The sentinel at the end of the rows a listing has loaded

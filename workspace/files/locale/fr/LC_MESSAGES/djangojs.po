@@ -835,3 +835,64 @@ msgstr "Impossible de charger les fichiers"
 #: ui/static/files/ui/js/wikilink_autocomplete.js
 msgid "Couldn't load notes"
 msgstr "Impossible de charger les notes"
+
+#: ui/static/files/ui/js/file_actions.js
+msgid "Optimize this file?"
+msgid_plural "Optimize these files?"
+msgstr[0] "Optimiser ce fichier ?"
+msgstr[1] "Optimiser ces fichiers ?"
+msgstr[2] "Optimiser ces fichiers ?"
+
+#: ui/static/files/ui/js/file_actions.js
+msgid "Optimize"
+msgstr "Optimiser"
+
+#: ui/static/files/ui/js/file_actions.js
+msgid "Optimized %(count)s file"
+msgid_plural "Optimized %(count)s files"
+msgstr[0] "%(count)s fichier optimisé"
+msgstr[1] "%(count)s de fichiers optimisés"
+msgstr[2] "%(count)s fichiers optimisés"
+
+#: ui/static/files/ui/js/file_operations.js
+msgid "Optimize %(count)s file"
+msgid_plural "Optimize %(count)s files"
+msgstr[0] "Optimiser %(count)s fichier"
+msgstr[1] "Optimiser %(count)s de fichiers"
+msgstr[2] "Optimiser %(count)s fichiers"
+
+#: ui/static/files/ui/js/file_actions.js
+msgid "Convert %(count)s file to a more compact format."
+msgid_plural "Convert %(count)s files to a more compact format."
+msgstr[0] "Convertir %(count)s fichier dans un format plus compact."
+msgstr[1] "Convertir %(count)s de fichiers dans un format plus compact."
+msgstr[2] "Convertir %(count)s fichiers dans un format plus compact."
+
+#: ui/static/files/ui/js/file_actions.js
+msgid ""
+"Its name changes to match its new format, and the original goes to the "
+"trash, where you can restore it; the space is freed once the trash is "
+"emptied."
+msgid_plural ""
+"Their names change to match their new format, and the originals go to the "
+"trash, where you can restore them; the space is freed once the trash is "
+"emptied."
+msgstr[0] ""
+"Son nom change pour suivre son nouveau format, et l’original va dans la "
+"corbeille, d’où vous pouvez le restaurer ; la place est libérée une fois "
+"la corbeille vidée."
+msgstr[1] ""
+"Leurs noms changent pour suivre leur nouveau format, et les originaux vont "
+"dans la corbeille, d’où vous pouvez les restaurer ; la place est libérée "
+"une fois la corbeille vidée."
+msgstr[2] ""
+"Leurs noms changent pour suivre leur nouveau format, et les originaux vont "
+"dans la corbeille, d’où vous pouvez les restaurer ; la place est libérée "
+"une fois la corbeille vidée."
+
+#: ui/static/files/ui/js/file_actions.js
+msgid "%(count)s file already as compact as it gets"
+msgid_plural "%(count)s files already as compact as they get"
+msgstr[0] "%(count)s fichier déjà aussi compact que possible"
+msgstr[1] "%(count)s de fichiers déjà aussi compacts que possible"
+msgstr[2] "%(count)s fichiers déjà aussi compacts que possible"

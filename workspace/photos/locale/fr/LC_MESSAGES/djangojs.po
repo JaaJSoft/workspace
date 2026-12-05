@@ -1011,3 +1011,7 @@ msgstr "Impossible de mettre à jour l’album"
 #: ui/static/photos/ui/js/photos.js
 msgid "Failed to reorder the album"
 msgstr "Impossible de réorganiser l’album"
+
+#: ui/static/photos/ui/js/photos.js
+msgid "Failed to optimize the photos"
+msgstr "Impossible d’optimiser les photos"

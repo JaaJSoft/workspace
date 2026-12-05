@@ -69,6 +69,7 @@ window.calendarApp = function calendarApp() {
     externalOrganizer: null,
     eventMembers: [],
     myInviteStatus: null,
+    eventLinkCopied: false,
     selectedMembers: [],
     selectedGuests: [],
     inviteeNotice: '',

@@ -1337,33 +1337,9 @@ window.calendarEventsMixin = function calendarEventsMixin() {
         }
         return `${dateStr} → ${this._fmtDate(inclusiveEnd)}`;
       }
-      // Same-day times live on the clock line below (panelTimeLabel).
+      // Same-day times live on the time axis beside it (panelAxis).
       if (!end || this._sameDay(start, end)) return dateStr;
       return `${dateStr}, ${this._fmtTime(start)} → ${this._fmtDate(end)}, ${this._fmtTime(end)}`;
-    },
-
-    panelTimeLabel() {
-      const raw = this._panelRaw;
-      if (!raw) return '';
-      const { start, end, is_all_day: allDay } = raw;
-      if (allDay) return gettext('All day');
-      if (!start) return '';
-      const startTime = this._fmtTime(start);
-      if (!end || this._sameDay(start, end)) {
-        const endTime = end ? this._fmtTime(end) : null;
-        return endTime ? `${startTime} – ${endTime}` : startTime;
-      }
-      return startTime;
-    },
-
-    // The badge next to a guest in the panel, from EventMember.status.
-    inviteStatusLabel(status) {
-      switch (status) {
-        case 'accepted': return pgettext('invitation status', 'accepted');
-        case 'declined': return pgettext('invitation status', 'declined');
-        case 'pending': return pgettext('invitation status', 'pending');
-        default: return status;
-      }
     },
 
     eventCalendarObj() {
@@ -1376,6 +1352,81 @@ window.calendarEventsMixin = function calendarEventsMixin() {
 
     eventCalendarColor() {
       return this.eventCalendarObj()?.color || 'primary';
+    },
+
+    // "1h 30m" next to the time range; nothing for an all-day event.
+    panelDuration() {
+      const raw = this._panelRaw;
+      if (!raw?.start || !raw.end || raw.is_all_day) return '';
+      const total = Math.round((Date.parse(raw.end) - Date.parse(raw.start)) / 60000);
+      if (!(total > 0)) return '';
+      const parts = {
+        days: Math.floor(total / 1440),
+        hours: Math.floor((total % 1440) / 60),
+        minutes: total % 60,
+      };
+      if (typeof Intl.DurationFormat === 'function') {
+        return new Intl.DurationFormat(this._locale(), { style: 'narrow' }).format(parts);
+      }
+      return interpolate(gettext('%(minutes)s min'), { minutes: total }, true);
+    },
+
+    // The start and end the time axis of the panel shows.
+    panelAxis() {
+      const raw = this._panelRaw;
+      if (!raw?.start) return { start: '', end: '' };
+      if (raw.is_all_day) return { start: gettext('All day'), end: '' };
+      return { start: this._fmtTime(raw.start), end: raw.end ? this._fmtTime(raw.end) : '' };
+    },
+
+    // "2 going, 1 declined, 1 awaiting": the answers of the invited accounts.
+    // A guest invited by email never answers, so it is left out.
+    panelGuestSummary() {
+      const accounts = this.eventMembers.filter(m => m.user);
+      const count = status => accounts.filter(m => m.status === status).length;
+      const going = count('accepted');
+      const declined = count('declined');
+      const awaiting = count('pending');
+      const parts = [];
+      if (going) parts.push(interpolate(ngettext('%(count)s going', '%(count)s going', going), { count: going }, true));
+      if (declined) parts.push(interpolate(ngettext('%(count)s declined', '%(count)s declined', declined), { count: declined }, true));
+      if (awaiting) parts.push(interpolate(ngettext('%(count)s awaiting', '%(count)s awaiting', awaiting), { count: awaiting }, true));
+      return new Intl.ListFormat(this._locale(), { style: 'short', type: 'unit' }).format(parts);
+    },
+
+    panelGuestHeading() {
+      const count = this.eventMembers.length;
+      return interpolate(ngettext('%(count)s guest', '%(count)s guests', count), { count }, true);
+    },
+
+    personName(user) {
+      if (!user) return '';
+      return `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.username;
+    },
+
+    // A location that is a web address (a video call) opens as a link.
+    panelLocationUrl() {
+      const value = (this.form.location || '').trim();
+      if (!/^https?:\/\/\S+$/i.test(value)) return null;
+      try {
+        return new URL(value).href;
+      } catch (e) {
+        return null;
+      }
+    },
+
+    panelLocationHost() {
+      const url = this.panelLocationUrl();
+      return url ? new URL(url).host : '';
+    },
+
+    copyEventLink() {
+      if (!this.form.uuid) return;
+      const url = `${window.location.origin}${window.location.pathname}?${new URLSearchParams({ event: this.form.uuid })}`;
+      navigator.clipboard.writeText(url).then(() => {
+        this.eventLinkCopied = true;
+        setTimeout(() => { this.eventLinkCopied = false; }, 1500);
+      });
     },
 
     closeModal() { this.showModal = false; },

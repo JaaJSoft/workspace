@@ -197,19 +197,41 @@ msgstr[2] ""
 "%(names)s."
 
 #: ui/static/calendar/ui/js/calendar_events.js
-msgctxt "invitation status"
-msgid "accepted"
-msgstr "accepté"
+#, python-format
+msgid "%(minutes)s min"
+msgstr "%(minutes)s min"
 
 #: ui/static/calendar/ui/js/calendar_events.js
-msgctxt "invitation status"
-msgid "declined"
-msgstr "refusé"
+#, python-format
+msgid "%(count)s going"
+msgid_plural "%(count)s going"
+msgstr[0] "%(count)s participe"
+msgstr[1] "%(count)s participent"
+msgstr[2] "%(count)s participent"
 
 #: ui/static/calendar/ui/js/calendar_events.js
-msgctxt "invitation status"
-msgid "pending"
-msgstr "en attente"
+#, python-format
+msgid "%(count)s declined"
+msgid_plural "%(count)s declined"
+msgstr[0] "%(count)s a refusé"
+msgstr[1] "%(count)s ont refusé"
+msgstr[2] "%(count)s ont refusé"
+
+#: ui/static/calendar/ui/js/calendar_events.js
+#, python-format
+msgid "%(count)s awaiting"
+msgid_plural "%(count)s awaiting"
+msgstr[0] "%(count)s en attente"
+msgstr[1] "%(count)s en attente"
+msgstr[2] "%(count)s en attente"
+
+#: ui/static/calendar/ui/js/calendar_events.js
+#, python-format
+msgid "%(count)s guest"
+msgid_plural "%(count)s guests"
+msgstr[0] "%(count)s invité"
+msgstr[1] "%(count)s invités"
+msgstr[2] "%(count)s invités"
 
 #: ui/static/calendar/ui/js/calendar_polls.js
 msgid "At least 2 time slots with a start time are required."

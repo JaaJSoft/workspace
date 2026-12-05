@@ -39,7 +39,7 @@ class CalendarBrowserHistoryTests(PlaywrightTestCase):
     # ---- helpers ---------------------------------------------------------
 
     def _panel_title(self):
-        return self.page.locator('h3[x-text="form.title"]')
+        return self.page.locator('h2[x-text="form.title"]')
 
     def _open_calendar(self, url=None):
         self.page.goto(url or self.base_url)

@@ -448,47 +448,80 @@ msgid "Add"
 msgstr "Ajouter"
 
 #: ui/templates/calendar/ui/partials/_event_detail_panel.html
-msgid "Back to calendar"
-msgstr "Retour au calendrier"
-
-#: ui/templates/calendar/ui/partials/_event_detail_panel.html
-msgid "View poll"
-msgstr "Voir le sondage"
-
-#: ui/templates/calendar/ui/partials/_event_detail_panel.html
 msgid "External calendar"
 msgstr "Calendrier externe"
 
 #: ui/templates/calendar/ui/partials/_event_detail_panel.html
-msgid "External organizer"
-msgstr "Organisateur externe"
+msgid "Back to calendar"
+msgstr "Retour au calendrier"
 
 #: ui/templates/calendar/ui/partials/_event_detail_panel.html
-msgid "Organizer"
-msgstr "Organisateur"
+msgctxt "external calendar"
+msgid "read only"
+msgstr "lecture seule"
 
 #: ui/templates/calendar/ui/partials/_event_detail_panel.html
-msgid "Guests"
-msgstr "Participants"
+msgctxt "event you are invited to"
+msgid "Invitation"
+msgstr "Invitation"
 
 #: ui/templates/calendar/ui/partials/_event_detail_panel.html
-msgctxt "guest badge"
-msgid "external"
-msgstr "externe"
+msgid "Delete event"
+msgstr "Supprimer l’événement"
+
+#: ui/templates/calendar/ui/partials/_event_detail_panel.html
+msgctxt "video call"
+msgid "Join"
+msgstr "Rejoindre"
+
+#: ui/templates/calendar/ui/partials/_event_detail_panel.html
+msgid "Scheduled from a poll"
+msgstr "Issu d’un sondage"
+
+#: ui/templates/calendar/ui/partials/_event_detail_panel.html
+msgctxt "event role"
+msgid "organizer"
+msgstr "organisateur"
+
+#: ui/templates/calendar/ui/partials/_event_detail_panel.html
+msgctxt "guest invited by email"
+msgid "by email"
+msgstr "par e-mail"
+
+#: ui/templates/calendar/ui/partials/_event_detail_panel.html
+msgctxt "invitation status"
+msgid "awaiting"
+msgstr "en attente"
+
+#: ui/templates/calendar/ui/partials/_event_detail_panel.html
+msgctxt "invitation status"
+msgid "going"
+msgstr "participe"
+
+#: ui/templates/calendar/ui/partials/_event_detail_panel.html
+msgctxt "invitation status"
+msgid "declined"
+msgstr "a refusé"
 
 #: ui/templates/calendar/ui/partials/_event_detail_panel.html
 msgctxt "invitation"
-msgid "Accept"
-msgstr "Accepter"
+msgid "Going?"
+msgstr "Vous participez ?"
 
 #: ui/templates/calendar/ui/partials/_event_detail_panel.html
 msgctxt "invitation"
-msgid "Decline"
-msgstr "Refuser"
+msgid "Your answer"
+msgstr "Votre réponse"
 
 #: ui/templates/calendar/ui/partials/_event_detail_panel.html
-msgid "External calendar (read only)"
-msgstr "Calendrier externe (lecture seule)"
+msgctxt "invitation answer"
+msgid "Yes"
+msgstr "Oui"
+
+#: ui/templates/calendar/ui/partials/_event_detail_panel.html
+msgctxt "invitation answer"
+msgid "No"
+msgstr "Non"
 
 #: ui/templates/calendar/ui/partials/_event_modal.html
 msgid "Edit event"

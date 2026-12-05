@@ -3,6 +3,8 @@ import threading
 import time
 from dataclasses import dataclass
 
+import orjson
+
 from .event_log import MAX_ENTRIES, RETENTION_SECONDS, get_event_log
 
 logger = logging.getLogger(__name__)
@@ -190,6 +192,11 @@ def read_events(user_id, after=None):
     records = get_event_log().read(user_id, after)
     now = time.time()
     kept = []
+    # (slug, field, value) -> where in ``kept`` the last event that replaces
+    # the earlier ones about that value stands.
+    replaced_at = {}
+    # The fields a slug's events are replaced by: one or two per slug.
+    fields = {}
     for position, record in records:
         if (
             not isinstance(record, dict)
@@ -202,14 +209,34 @@ def read_events(user_id, after=None):
         slug, event = record["slug"], record["event"]
         if supersedes := record.get("supersedes"):
             field, value = supersedes
-            kept = [
-                entry
-                for entry in kept
-                if entry[1] != slug or entry[2]["data"].get(field) != value
-            ]
+            fields.setdefault(slug, set()).add(field)
+            replaced_at[slug, field, _hashable(value)] = len(kept)
         kept.append((position, slug, event))
+    # One pass, whatever the log holds: a flood of progress events, each
+    # replacing the last, must not cost a read the square of their number.
+    kept = [
+        entry
+        for index, entry in enumerate(kept)
+        if not any(
+            replaced_at.get((entry[1], field, _hashable(_value(entry[2], field))), -1)
+            > index
+            for field in fields.get(entry[1], ())
+        )
+    ]
     position = records[-1][0] if records else after
     return kept[-MAX_ENTRIES:], position
+
+
+def _value(event, field):
+    data = event.get("data") if isinstance(event, dict) else None
+    return data.get(field) if isinstance(data, dict) else None
+
+
+def _hashable(value):
+    """*value* as a dictionary key: JSON gives lists and objects too."""
+    if isinstance(value, (list, dict)):
+        return orjson.dumps(value, option=orjson.OPT_SORT_KEYS)
+    return value
 
 
 def read_user_events(slug, user_id, after=None):

@@ -165,6 +165,41 @@ class SupersedingTests(SimpleTestCase):
         self.assertEqual(_read("x", 7)[0], [("a", {"job": "1", "p": 90})])
         self.assertEqual(_read("x", 7)[0], [("a", {"job": "1", "p": 90})])
 
+    def test_an_event_replaces_whatever_earlier_one_names_the_same_value(self):
+        """Not only the events sent to replace: any of its provider about
+        that value, as long as it came before."""
+        push_user_event("x", 7, _event("started", {"job": "1"}))
+        push_user_event(
+            "x", 7, _event("a", {"job": "1", "p": 50}), supersedes=("job", "1")
+        )
+        push_user_event("x", 7, _event("finished", {"job": "1"}))
+
+        events, _ = _read("x", 7)
+
+        self.assertEqual(
+            events, [("a", {"job": "1", "p": 50}), ("finished", {"job": "1"})]
+        )
+
+    def test_a_flood_of_events_replacing_each_other_reads_in_one_pass(self):
+        """A read used to rebuild its list at every one of them: the square
+        of what the log holds, once it holds thousands."""
+        for n in range(3000):
+            push_user_event(
+                "x",
+                7,
+                _event("a", {"job": str(n % 3), "p": n}),
+                supersedes=("job", str(n % 3)),
+            )
+
+        with patch.object(
+            sse_registry, "_hashable", wraps=sse_registry._hashable
+        ) as looked_up:
+            events, _ = _read("x", 7)
+
+        self.assertEqual([data["p"] for _type, data in events], [2997, 2998, 2999])
+        # Twice per event (when it is read, when it is kept or not): linear.
+        self.assertLessEqual(looked_up.call_count, 2 * 3000)
+
     def test_an_event_supersedes_nothing_of_another_provider(self):
         """Two providers share the log, and may name their things alike."""
         push_user_event("y", 7, _event("b", {"job": "1"}))

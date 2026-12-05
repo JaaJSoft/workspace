@@ -66,7 +66,7 @@ room. Anchored on the icon alone, a short reply sent it under the sidebar.
           </dd>
         {% endif %}
         {% if usage.tokens_per_second is not None %}
-          <dt class="text-base-content/60">{% translate "Speed" %}</dt>
+          <dt class="text-base-content/60">{% translate "Throughput" context "AI tokens per second" %}</dt>
           <dd class="text-right">
             {% blocktranslate trimmed with speed=usage.tokens_per_second|floatformat:"-1" %}
               {{ speed }} tok/s
@@ -74,6 +74,15 @@ room. Anchored on the icon alone, a short reply sent it under the sidebar.
           </dd>
         {% endif %}
       </dl>
+      {% if usage.tokens_per_second is not None %}
+        {% comment %}
+        Shown, not a title: a tooltip reaches neither the keyboard nor a touch
+        screen. A backend's own speed counts generation alone and reads higher.
+        {% endcomment %}
+        <p class="mt-1.5 text-base-content/50">
+          {% translate "Throughput: output tokens of the final model call over its whole duration, prompt reading included." %}
+        </p>
+      {% endif %}
     </div>
   </span>
 {% endif %}

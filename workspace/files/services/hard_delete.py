@@ -58,6 +58,17 @@ def delete_for_good_in_batches(queryset, *, acting_user=None):
     announced.
     """
     parents = dict(queryset.order_by().values_list("pk", "parent_id"))
+    # What the rows hold goes with them (the parent link cascades), whether
+    # *queryset* names it or not: an admin deleting one folder names only it.
+    frontier = list(parents)
+    while frontier:
+        below = list(
+            File.objects.filter(parent_id__in=frontier)
+            .exclude(pk__in=list(parents))
+            .values_list("pk", "parent_id")
+        )
+        parents.update(below)
+        frontier = [pk for pk, _ in below]
     _announcing(parents, lambda: hard_delete_in_batches(queryset), acting_user)
 
 

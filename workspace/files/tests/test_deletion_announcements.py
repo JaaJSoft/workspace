@@ -9,7 +9,8 @@ from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.management import call_command
 from django.db import transaction
-from django.test import TestCase
+from django.db.models.signals import pre_delete
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
 from workspace.core.sse_registry import read_user_events
@@ -268,6 +269,17 @@ class ReachedApartTests(DeletionAnnouncementTestCase):
         self.assertEqual(self._subjects(self.friend), [self.shared_uuid])
         self.assertEqual(self._subjects(self.owner), [self.folder_uuid])
 
+    def test_a_batch_naming_the_folder_alone_tells_them_too(self):
+        """An admin deleting one folder: its content goes by cascade, named
+        by nothing."""
+        only_the_folder = File.objects.filter(pk=self.folder.pk)
+
+        self._doing(lambda: delete_for_good_in_batches(only_the_folder))
+
+        self.assertFalse(File.objects.filter(pk=self.shared_uuid).exists())
+        self.assertEqual(self._subjects(self.friend), [self.shared_uuid])
+        self.assertEqual(self._subjects(self.owner), [self.folder_uuid])
+
     def test_someone_who_reaches_the_folder_too_is_told_once(self):
         self._share(self.folder)
 
@@ -388,3 +400,49 @@ class DeletionCutShortTests(DeletionAnnouncementTestCase):
             self._doing(lambda: delete_for_good_in_batches(expired))
 
         self.assertEqual(self._subjects(self.owner), [str(self.first.pk)])
+
+
+class CommittedBatchTests(TransactionTestCase):
+    """No transaction around the test: each batch really commits, as it does
+    for the retention purge."""
+
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.owner = User.objects.create_user(username="alice", password="pw")
+        self.folder = tree.create_folder(self.owner, "Docs")
+        for name in ("first.txt", "second.txt"):
+            tree.create_file(
+                self.owner, name, self.folder, content=ContentFile(b"x", name=name)
+            )
+        with held_subscribers():
+            trash.soft_delete(self.folder, acting_user=self.owner)
+        self.folder.refresh_from_db()
+
+    def test_a_batch_that_committed_before_a_failure_is_announced(self):
+        children = set(
+            File.objects.filter(parent=self.folder).values_list("pk", flat=True)
+        )
+        deleted = []
+
+        def fail_on_the_second(sender, instance, **kwargs):
+            if deleted:
+                raise OSError("disk")
+            deleted.append(instance.pk)
+
+        pre_delete.connect(fail_on_the_second, sender=File)
+        self.addCleanup(pre_delete.disconnect, fail_on_the_second, sender=File)
+
+        with (
+            held_subscribers(),
+            patch.object(hard_delete, "HARD_DELETE_BATCH_SIZE", 1),
+            self.assertRaises(OSError),
+        ):
+            delete_for_good(self.folder)
+
+        left = set(File.objects.filter(parent=self.folder).values_list("pk", flat=True))
+        (gone,) = children - left
+        entries, _position = read_user_events(SLUG, self.owner.pk)
+        told = [event["subject"] for _at, event in entries if event["type"] == DELETED]
+        self.assertEqual(told, [str(gone)])
+        self.assertTrue(File.objects.filter(pk=self.folder.pk).exists())

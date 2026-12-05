@@ -724,6 +724,18 @@ class TimeoutTests(BotRunCase):
         self.assertEqual([r["tool_call_id"] for r in round_["results"]], ["w1"])
 
     @override_settings(AI_RUN_TIMEOUT=0.5)
+    def test_a_first_round_still_running_at_the_deadline_leaves_no_call(self):
+        # The history the library hands out is the one it keeps appending
+        # to: the calls of the round under way must not land in it.
+        self.tools.gate = lambda call_id: time.sleep(1.5)
+
+        run = self.run_bot(reply("", _write("w1")), reply("done"))
+
+        self.assertIs(run.stop, StopReason.TIMED_OUT)
+        self.assertEqual(run.new_messages, [])
+        self.assertIsNone(run.tool_data)
+
+    @override_settings(AI_RUN_TIMEOUT=0.5)
     def test_a_model_still_answering_at_the_deadline_keeps_the_rounds_before(self):
         def slow(messages, tools):
             time.sleep(1.5)

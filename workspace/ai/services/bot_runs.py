@@ -471,7 +471,9 @@ async def _iterate(agent, deps, loop, messages, timeout):
                     after_tools = any(
                         isinstance(part, ToolReturnPart) for part in node.request.parts
                     )
-                    so_far = agent_run.all_messages()
+                    # A copy: the library keeps appending to the list it
+                    # hands out, the calls of the next round included.
+                    so_far = list(agent_run.all_messages())
                     if after_tools:
                         so_far = [*so_far, node.request]
                         loop.count_unreached(node.request)

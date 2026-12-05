@@ -9,6 +9,11 @@ stream sent ``imports.imports.job``, and a slow poll hid it.
 
 The listener check runs one way. An event nobody listens to is fine: whoever
 emits one does not know its readers.
+
+A resource is announced from its first event to its last, so a type that says
+something began comes with the one that says it ended. Files announced a file
+back from the trash and never its going there, and a reader of the stream kept
+files that were gone.
 """
 
 import importlib
@@ -29,6 +34,29 @@ CLIENT_EVENTS = {"reconnect"}
 
 # No dash: Alpine's .dot modifier turns every dash of a binding into a dot.
 TYPE = re.compile(r"[a-z][a-z_]*\.[a-z][a-z_]*\.[a-z][a-z_]*")
+
+# The verbs that go together: a resource with a type of one has a type of
+# one of the others. A lock acquired is released, what is created is deleted,
+# what started finished, ended, completed or failed.
+COUNTERPARTS = {
+    "created": {"deleted"},
+    "deleted": {"created"},
+    "trashed": {"restored"},
+    "restored": {"trashed"},
+    "acquired": {"released"},
+    "released": {"acquired"},
+    "added": {"removed"},
+    "removed": {"added"},
+    "pinned": {"unpinned"},
+    "unpinned": {"pinned"},
+    "joined": {"left"},
+    "left": {"joined", "added"},
+    "started": {"finished", "ended", "completed", "failed"},
+    "finished": {"started"},
+    "ended": {"started"},
+    "completed": {"started"},
+    "failed": {"started"},
+}
 
 # 'sse:files.lock.released' in a script, whatever it is handed to.
 QUOTED = re.compile(r"""['"]sse:([\w.-]+)['"]""")
@@ -67,6 +95,28 @@ def _written():
                 and "type" in vars(value)
             ):
                 yield value
+
+
+def announced_by_halves(types, ending_by_themselves=()):
+    """The types of *types* whose counterpart is missing, each with the verbs
+    one of which its resource should also have.
+
+    A type of *ending_by_themselves* needs none: it stops being true after
+    its ``lifetime`` (someone typing), and nobody says when.
+    """
+    verbs = {}
+    for event_type in types:
+        resource, _dot, verb = event_type.rpartition(".")
+        verbs.setdefault(resource, set()).add(verb)
+    halves = {}
+    for event_type in types:
+        resource, _dot, verb = event_type.rpartition(".")
+        wanted = COUNTERPARTS.get(verb)
+        if wanted is None or event_type in ending_by_themselves:
+            continue
+        if not wanted & verbs[resource]:
+            halves[event_type] = sorted(wanted)
+    return halves
 
 
 def listened(text):
@@ -146,6 +196,49 @@ class SseEventNamesTests(SimpleTestCase):
             [],
             "A type is <module>.<resource>.<verb>: lowercase words, an "
             "underscore inside a word, never a dash",
+        )
+
+    def test_what_begins_is_announced_when_it_ends(self):
+        halves = announced_by_halves(
+            _declared(),
+            ending_by_themselves={
+                event_cls.type
+                for event_cls in event_registry.all()
+                if event_cls.lifetime is not None
+            },
+        )
+        self.assertEqual(
+            halves,
+            {},
+            "A resource is announced from its first event to its last: declare "
+            "the missing type, and emit it from every code path that makes the "
+            "change. A new verb that opens or closes something joins "
+            "COUNTERPARTS with the verb it goes with.",
+        )
+
+    def test_a_type_announced_by_halves_is_found(self):
+        types = {
+            "files.file.trashed",
+            "files.lock.acquired",
+            "files.lock.released",
+            "ai.task.started",
+            "ai.task.failed",
+            "chat.member.added",
+            "chat.member.removed",
+            "chat.member.left",
+            "chat.typing.started",
+            "chat.message.updated",
+        }
+        self.assertEqual(
+            announced_by_halves(types, ending_by_themselves={"chat.typing.started"}),
+            {"files.file.trashed": ["restored"]},
+        )
+        self.assertEqual(
+            announced_by_halves({"chat.typing.started", "ai.task.completed"}),
+            {
+                "chat.typing.started": ["completed", "ended", "failed", "finished"],
+                "ai.task.completed": ["started"],
+            },
         )
 
     def test_pages_only_listen_to_declared_events(self):

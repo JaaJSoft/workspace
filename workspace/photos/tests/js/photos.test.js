@@ -659,6 +659,68 @@ test('optimizing asks first, and a cancel sends nothing', async () => {
   assert.deepEqual(operations, []);
 });
 
+test('a second click while the first is asked about sends nothing more', async () => {
+  let answer;
+  const confirms = [];
+  const { ctx } = load({
+    fileActions: {
+      confirmOptimize: (count) => { confirms.push(count); return new Promise((resolve) => { answer = resolve; }); },
+      optimizeSummary: () => 'Optimized',
+    },
+    AppAlert: { success() {} },
+  });
+  const operations = withOperations(ctx);
+  const app = ctx.photosApp();
+
+  const first = app.optimizePhotos(['a']);
+  const second = await app.optimizePhotos(['a']);
+  answer(true);
+  await first;
+
+  assert.equal(second, false);
+  assert.deepEqual(confirms, [1]);
+  assert.deepEqual(operations, [['optimize', ['a']]]);
+});
+
+test('the toast counts the failures the report counts, past the fifty it lists', async () => {
+  const alerts = [];
+  const uuids = Array.from({ length: 51 }, (_, i) => `p${i}`);
+  const { ctx } = load({
+    fileActions: optimizeActions([]),
+    AppAlert: { error: (m) => alerts.push(['error', m]), warning: (m) => alerts.push(['warning', m]) },
+  });
+  const errors = uuids.slice(0, 50).map((uuid) => ({ uuid, name: uuid, reason: 'locked', message: 'Locked.' }));
+  ctx.Alpine = {
+    store: () => ({
+      run: async () => ({ uuid: 'op', status: 'completed', counts: { failed: 51 }, errors }),
+    }),
+  };
+
+  await ctx.photosApp().optimizePhotos(uuids);
+
+  assert.deepEqual(alerts, [['error', 'Locked.']]);
+});
+
+test('a converted photo shows its new name and type', async () => {
+  const shown = Object.assign(tile({ uuid: 'a' }), { querySelectorAll: () => [], querySelector: () => null });
+  const { ctx } = load({
+    fileActions: optimizeActions([]),
+    AppAlert: { success() {} },
+    document: { getElementById: () => null, querySelector: () => shown },
+    fetch: async (url) => {
+      assert.equal(url, '/api/v1/files/a');
+      return { ok: true, status: 200, json: async () => ({ name: 'beach.jxl', type: 'jxl' }) };
+    },
+    getCSRFToken: () => 'token',
+  });
+  withOperations(ctx);
+
+  await ctx.photosApp().optimizePhotos(['a']);
+
+  assert.equal(shown.dataset.displayName, 'beach.jxl');
+  assert.equal(shown.dataset.fileType, 'jxl');
+});
+
 test('tag views of the shared partials point at the photos timeline', () => {
   const app = load({ location: { search: '?tag=t1' }, URLSearchParams }).ctx.photosApp();
 

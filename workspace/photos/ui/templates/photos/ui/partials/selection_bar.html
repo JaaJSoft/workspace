@@ -120,7 +120,6 @@
       class="btn btn-ghost btn-sm btn-circle"
       title="{% translate 'Optimize' %}"
       aria-label="{% translate 'Optimize' %}"
-      x-show="!selectionAlbumScoped()"
       :disabled="!selectionOptimizes()"
       @click="optimizeSelection()"
       data-testid="photos-optimize-selection"

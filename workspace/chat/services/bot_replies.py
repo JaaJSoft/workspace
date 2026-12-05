@@ -37,21 +37,19 @@ def trigger_bot_response(conversation_id, message, sender):
 
 def cancel_reply(conversation_id):
     """Stop the answer being written in the conversation. False when none is."""
-    from django.utils import timezone
-
-    from workspace.ai.events import GenerationFinished
     from workspace.ai.models import AITask
-    from workspace.core.events import emit
+    from workspace.ai.services.ai_task import OPEN_STATUSES, close_task
 
-    cancelled = AITask.objects.filter(
+    under_way = AITask.objects.filter(
         task_type=AITask.TaskType.CHAT,
-        status__in=[AITask.Status.PENDING, AITask.Status.RUNNING],
+        status__in=OPEN_STATUSES,
         input_data__conversation_id=str(conversation_id),
-    ).update(
-        status=AITask.Status.FAILED,
-        error="Cancelled by user",
-        completed_at=timezone.now(),
-    )
-    if cancelled:
-        emit(GenerationFinished, {"conversation": conversation_id})
+    ).select_related("owner")
+    # Closing the last of them tells the conversation that no reply is being
+    # written any more.
+    cancelled = [
+        ai_task
+        for ai_task in under_way
+        if close_task(ai_task, AITask.Status.FAILED, error="Cancelled by user")
+    ]
     return bool(cancelled)

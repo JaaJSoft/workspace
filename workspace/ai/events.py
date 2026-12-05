@@ -83,26 +83,61 @@ class ActiveTasksChanged(Event):
     tasks = serializers.ListField(child=serializers.DictField())
 
 
+def task_readers(owner_id, task_type):
+    """Who is told of a task of *task_type* owned by *owner_id*."""
+    from .models import AITask
+
+    # A reply in a chat and a check-in on a goal belong to their bot, which
+    # reads no stream.
+    if task_type in (AITask.TaskType.CHAT, AITask.TaskType.AGENT):
+        return []
+    return [owner_id]
+
+
 class _AboutATask(Event):
+    """One of the reader's own AI tasks, from the request for it to the purge
+    of its row: created, started, completed or failed, deleted."""
+
     uuid = serializers.UUIDField(source="pk")
     task_type = serializers.CharField()
+
+    @staticmethod
+    def recipients(ai_task, context):
+        return task_readers(ai_task.owner_id, ai_task.task_type)
+
+
+class TaskCreated(_AboutATask):
+    """Asked for, and waiting for a worker."""
+
+    type = "ai.task.created"
+
+
+class TaskStarted(_AboutATask):
+    """A worker took it."""
+
+    type = "ai.task.started"
+
+
+class _AboutAnEndedTask(_AboutATask):
     status = serializers.CharField()
     result = serializers.CharField(allow_null=True)
     error = serializers.CharField(allow_null=True)
 
-    @staticmethod
-    def recipients(ai_task, context):
-        from .models import AITask
 
-        # A chat reply belongs to its bot, which reads no stream.
-        if ai_task.task_type == AITask.TaskType.CHAT:
-            return []
-        return [ai_task.owner_id]
-
-
-class TaskCompleted(_AboutATask):
+class TaskCompleted(_AboutAnEndedTask):
     type = "ai.task.completed"
 
 
-class TaskFailed(_AboutATask):
+class TaskFailed(_AboutAnEndedTask):
+    """It ended without its result: its run raised, its worker died, it was
+    cancelled, or no worker could be given it."""
+
     type = "ai.task.failed"
+
+
+class TaskDeleted(Event):
+    """Its row is gone, purged long after it ended."""
+
+    type = "ai.task.deleted"
+
+    uuid = serializers.UUIDField()

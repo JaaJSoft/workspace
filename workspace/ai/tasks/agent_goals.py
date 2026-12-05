@@ -6,7 +6,7 @@ from celery import shared_task
 from django.utils import timezone
 
 from workspace.ai.metrics import AI_AGENT_CHECKINS
-from workspace.ai.services.ai_task import close_task
+from workspace.ai.services.ai_task import close_task, open_task
 from workspace.ai.services.bot_access import run_refusal
 from workspace.ai.services.bot_runs import produced_media, run_bot
 from workspace.ai.services.chat_summary import maybe_dispatch_summary_update
@@ -238,14 +238,11 @@ def run_agent_goal_check(self, goal_id: str, claim_token: str):
         situation=unprompted_run_note(history.window, bot_user.id),
     )
 
-    ai_task = AITask.objects.create(
-        owner=bot_user,
-        task_type=AITask.TaskType.AGENT,
-        status=AITask.Status.RUNNING,
-        input_data={
-            "goal_id": goal_id,
-            "conversation_id": str(conversation.pk),
-        },
+    ai_task = open_task(
+        bot_user,
+        AITask.TaskType.AGENT,
+        {"goal_id": goal_id, "conversation_id": str(conversation.pk)},
+        running=True,
     )
 
     try:

@@ -159,8 +159,8 @@ class AIStreamSSEProvider(SSEProvider):
 
 
 class AISSEProvider(SSEProvider):
-    """The reader's own AI tasks: those under way when the stream opens, then
-    each one as it ends."""
+    """The reader's own AI tasks: those under way when the stream opens. What
+    happens to each one afterwards is emitted as it happens."""
 
     slug = "ai"
 

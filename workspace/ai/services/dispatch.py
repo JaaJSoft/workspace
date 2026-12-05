@@ -1,7 +1,8 @@
 """Single entry point to create an AITask and trigger its Celery worker.
 
 Never call ``AITask.objects.create()`` from application code directly:
-go through :func:`dispatch`. Creating the row and enqueuing the worker
+go through :func:`dispatch`, or through ``ai_task.open_task`` for a task its
+caller runs itself. Creating the row and enqueuing the worker
 in one place guarantees the two stay in sync (a row without a worker
 hangs forever in ``PENDING``; a worker call with no row throws inside
 ``ai_task_lifecycle``), and keeps the task_type -> worker mapping in a
@@ -13,7 +14,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 
 from workspace.ai.models import AITask
-from workspace.ai.services.ai_task import close_task
+from workspace.ai.services.ai_task import close_task, open_task
 from workspace.ai.services.chat_generations import announce_started
 
 
@@ -37,11 +38,7 @@ def dispatch(
         if check is not None:
             get_user_model().objects.select_for_update().filter(pk=owner.pk).first()
             check(owner)
-        ai_task = AITask.objects.create(
-            owner=owner,
-            task_type=task_type,
-            input_data=input_data or {},
-        )
+        ai_task = open_task(owner, task_type, input_data or {})
     if task_type == AITask.TaskType.CHAT:
         announce_started(ai_task)
     try:

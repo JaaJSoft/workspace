@@ -152,11 +152,70 @@ test('panel labels read raw instants, not the wall-clock form values', () => {
     // regression showed 05:42 for a 21:42 event).
     form: { start: '2026-08-13T21:42', end: '2026-08-13T23:12', all_day: false },
   });
-  assert.match(merged.panelTimeLabel(), /21:42/);
-  assert.doesNotMatch(merged.panelTimeLabel(), /05:42|07:42/);
-  // Same-day events keep the times on the clock line only.
+  const axis = merged.panelAxis();
+  assert.match(axis.start, /21:42/);
+  assert.match(axis.end, /23:12/);
+  assert.doesNotMatch(`${axis.start} ${axis.end}`, /05:42|07:42/);
+  // Same-day events keep the times on the axis only.
   assert.doesNotMatch(merged.panelDateDisplay(), /21:42|05:42/);
   assert.match(merged.panelDateDisplay(), /August 13|13 ao\xc3\xbbt|13 ao\u00fbt/);
+});
+
+function panelWith(fields) {
+  const { ctx, mixin } = makeEventsMixin('Europe/Paris');
+  const app = makeCalendarApp('Europe/Paris');
+  // A vm realm holds the language built-ins only: URL is a web API.
+  ctx.URL = URL;
+  return Object.assign({}, app, mixin, {
+    eventMembers: [], form: {}, _locale: () => 'en-US', ...fields,
+  });
+}
+
+test('panelAxis names an all-day event instead of inventing midnight', () => {
+  const panel = panelWith({ _panelRaw: { start: '2026-08-01', end: '2026-08-02', is_all_day: true } });
+  assert.deepStrictEqual({ ...panel.panelAxis() }, { start: 'All day', end: '' });
+});
+
+test('panelDuration spans the event and stays quiet for an all-day one', () => {
+  const timed = panelWith({
+    _panelRaw: { start: '2026-08-13T12:00:00Z', end: '2026-08-13T13:30:00Z', is_all_day: false },
+  });
+  assert.match(timed.panelDuration(), /1\s*h.*30\s*m/);
+  const twoDays = panelWith({
+    _panelRaw: { start: '2026-08-13T12:00:00Z', end: '2026-08-15T12:00:00Z', is_all_day: false },
+  });
+  assert.match(twoDays.panelDuration(), /2\s*d/);
+  const allDay = panelWith({ _panelRaw: { start: '2026-08-01', end: '2026-08-02', is_all_day: true } });
+  assert.equal(allDay.panelDuration(), '');
+});
+
+test('panelGuestSummary counts the answers of accounts, never a guest invited by email', () => {
+  const panel = panelWith({
+    eventMembers: [
+      { key: 'u1', user: { id: 1 }, status: 'accepted' },
+      { key: 'u2', user: { id: 2 }, status: 'accepted' },
+      { key: 'u3', user: { id: 3 }, status: 'declined' },
+      { key: 'u4', user: { id: 4 }, status: 'pending' },
+      { key: 'gx', user: null, email: 'x@example.com', status: 'pending' },
+    ],
+  });
+  assert.equal(panel.panelGuestSummary(), '2 going, 1 declined, 1 awaiting');
+  assert.equal(panel.panelGuestHeading(), '5 guests');
+});
+
+test('panelLocationUrl opens only a web address, never a script', () => {
+  const at = location => panelWith({ form: { location } }).panelLocationUrl();
+  assert.equal(at('https://meet.example.com/abc'), 'https://meet.example.com/abc');
+  assert.equal(at('  http://example.com  '), 'http://example.com/');
+  assert.equal(at('javascript:alert(1)'), null);
+  assert.equal(at('Room 4B, https://example.com'), null);
+  assert.equal(at(''), null);
+});
+
+test('personName prefers the full name and falls back to the username', () => {
+  const panel = panelWith({});
+  assert.equal(panel.personName({ username: 'ada', first_name: 'Ada', last_name: 'Lovelace' }), 'Ada Lovelace');
+  assert.equal(panel.personName({ username: 'ada', first_name: '', last_name: '' }), 'ada');
 });
 
 test('openCreateModal keeps date-only clicks on their day with verbatim default times', () => {

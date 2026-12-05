@@ -1,276 +1,323 @@
-{# Right-hand event detail panel: skeleton, header, date/time, recurrence, location, description, poll link, organizer/guests, response and owner actions. #}
+{# Right-hand event detail panel: toolbar, time axis and title, where, notes, people, and the invitee's answer pinned at the bottom. #}
 {# Included from index.html inside the main content block. #}
 {% load i18n %}
-<!-- Event detail panel (full-screen on mobile, w-80 right sidebar on desktop) -->
+{% translate "External calendar" as external_calendar_label %}
+{% translate "Copied" as copied_label %}
+{% translate "Copy link" as copy_link_label %}
 <div
   x-show="showPanel"
   x-cloak
-  class="w-full lg:w-80 lg:border-l border-base-300 bg-base-100 flex flex-col overflow-hidden min-h-0"
+  class="w-full lg:w-96 lg:border-l border-base-300 bg-base-100 flex flex-col overflow-hidden min-h-0"
 >
-  <div class="w-full flex-1 overflow-y-auto">
-    <!-- Skeleton loading state -->
-    <div x-show="loadingEvent" class="animate-pulse">
-      <!-- Color accent bar placeholder -->
-      <div class="h-1.5 bg-base-300"></div>
-      <div class="p-4 pb-3">
-        <!-- Title placeholder -->
-        <div class="h-6 bg-base-300 rounded-sm w-3/4 mb-2"></div>
-        <!-- Calendar indicator placeholder -->
-        <div class="flex items-center gap-1.5 mt-1.5">
-          <div class="w-2.5 h-2.5 rounded-full bg-base-300"></div>
-          <div class="h-3 bg-base-300 rounded-sm w-1/3"></div>
-        </div>
+  <div
+    class="flex items-center gap-1 h-12 shrink-0 px-3 border-b border-base-300"
+  >
+    <button
+      type="button"
+      class="btn btn-sm btn-square btn-ghost lg:hidden"
+      @click="closePanel()"
+      aria-label="{% translate "Back to calendar" %}"
+    >
+      <i data-lucide="arrow-left" class="w-4 h-4"></i>
+    </button>
+    <div
+      class="flex items-center gap-2 min-w-0 flex-1 pl-1 text-sm text-base-content/70"
+    >
+      <template x-if="!loadingEvent && eventCalendarObj()">
+        <span class="flex items-center gap-2 min-w-0">
+          <span
+            class="size-2.5 rounded-sm shrink-0"
+            :style="{ backgroundColor: 'var(--color-' + eventCalendarColor() + ')' }"
+          ></span>
+          <span class="truncate" x-text="eventCalendarObj()?.name"></span>
+          <template x-if="isExternalEvent()">
+            <span class="text-xs text-base-content/50 shrink-0">{% translate "read only" context "external calendar" %}</span>
+          </template>
+        </span>
+      </template>
+      <template
+        x-if="!loadingEvent && !eventCalendarObj() && myInviteStatus !== null"
+      >
+        <span class="truncate">{% translate "Invitation" context "event you are invited to" %}</span>
+      </template>
+    </div>
+    <template x-if="!loadingEvent && isOwner() && !isExternalEvent()">
+      <div class="flex items-center gap-1">
+        <button
+          type="button"
+          class="btn btn-sm btn-ghost gap-1.5 px-2.5"
+          @click="openEditModal()"
+        >
+          <i data-lucide="pencil" class="w-4 h-4"></i>
+          {% translate "Edit" %}
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm btn-square btn-ghost hover:text-error"
+          @click="deleteEvent()"
+          :disabled="deleting"
+          aria-label="{% translate "Delete event" %}"
+          title="{% translate "Delete event" %}"
+        >
+          <i data-lucide="trash-2" class="w-4 h-4"></i>
+        </button>
       </div>
-      <div class="px-4 pb-4 space-y-4">
-        <!-- Date/time card placeholder -->
-        <div class="bg-base-200/50 rounded-lg p-3 space-y-2">
-          <div class="h-4 bg-base-300 rounded-sm w-4/5"></div>
-          <div class="h-3 bg-base-300 rounded-sm w-2/5"></div>
-        </div>
-        <!-- People section placeholder -->
-        <div class="border-t border-base-200 pt-3 space-y-3">
-          <div class="flex items-center gap-2.5">
-            <div class="w-7 h-7 rounded-full bg-base-300 shrink-0"></div>
-            <div class="flex-1 space-y-1">
-              <div class="h-4 bg-base-300 rounded-sm w-1/2"></div>
-              <div class="h-3 bg-base-300 rounded-sm w-1/4"></div>
-            </div>
-          </div>
-          <div class="flex items-center gap-2.5">
-            <div class="w-7 h-7 rounded-full bg-base-300 shrink-0"></div>
-            <div class="h-4 bg-base-300 rounded-sm w-2/5"></div>
-          </div>
-        </div>
+    </template>
+    <button
+      type="button"
+      class="btn btn-sm btn-square btn-ghost"
+      x-show="!loadingEvent"
+      @click="copyEventLink()"
+      aria-label="{{ copy_link_label }}"
+      :title="eventLinkCopied ? '{{ copied_label|escapejs }}' : '{{ copy_link_label|escapejs }}'"
+    >
+      <span x-show="!eventLinkCopied" class="inline-flex"><i data-lucide="link" class="w-4 h-4"></i></span>
+      <span x-show="eventLinkCopied" x-cloak class="inline-flex text-success">
+        <i data-lucide="check" class="w-4 h-4"></i>
+      </span>
+    </button>
+    <button
+      type="button"
+      class="btn btn-sm btn-square btn-ghost hidden lg:inline-flex"
+      @click="closePanel()"
+      aria-label="{% translate "Close" %}"
+    >
+      <i data-lucide="x" class="w-4 h-4"></i>
+    </button>
+  </div>
+
+  <div class="flex-1 overflow-y-auto">
+    <div x-show="loadingEvent" class="animate-pulse px-5 pt-5 flex gap-4">
+      <div class="w-14 shrink-0 flex flex-col items-center gap-1.5">
+        <div class="h-4 w-10 bg-base-300 rounded-sm"></div>
+        <div class="h-10 w-1 bg-base-300 rounded-full"></div>
+        <div class="h-3 w-8 bg-base-300 rounded-sm"></div>
+      </div>
+      <div class="flex-1 space-y-2.5">
+        <div class="h-6 bg-base-300 rounded-sm w-4/5"></div>
+        <div class="h-4 bg-base-300 rounded-sm w-1/2"></div>
+        <div class="h-3 bg-base-300 rounded-sm w-1/4"></div>
       </div>
     </div>
 
-    <!-- Event detail content -->
-    <div x-show="!loadingEvent">
-      <!-- Color accent bar + header -->
-      <div class="relative">
+    <div x-show="!loadingEvent" class="px-5 pt-5 pb-8 space-y-6">
+      {% comment %}The time axis echoes the event's block in the week grid: start, a bar in the calendar's colour, end.{% endcomment %}
+      <div class="flex gap-4">
         <div
-          class="h-1.5"
-          :style="{ backgroundColor: 'var(--color-' + eventCalendarColor() + ')' }"
-        ></div>
-        <div class="flex items-start justify-between p-4 pb-3 gap-2">
-          <button
-            type="button"
-            class="btn btn-sm btn-square btn-ghost shrink-0 -mt-1 -ml-1 lg:hidden"
-            @click="closePanel()"
-            aria-label="{% translate "Back to calendar" %}"
+          class="w-14 shrink-0 flex flex-col items-center text-center tabular-nums pt-0.5"
+        >
+          <span
+            class="leading-tight"
+            :class="_panelRaw?.is_all_day ? 'text-xs font-medium text-base-content/70' : 'text-base font-semibold'"
+            x-text="panelAxis().start"
+          ></span>
+          <span
+            class="w-1 flex-1 min-h-6 my-1.5 rounded-full"
+            :style="{ backgroundColor: 'var(--color-' + eventCalendarColor() + ')' }"
+          ></span>
+          <span
+            class="text-sm text-base-content/60 leading-tight"
+            x-text="panelAxis().end"
+          ></span>
+        </div>
+        <div class="min-w-0 flex-1 pb-1">
+          <h2
+            class="text-xl font-semibold leading-snug text-pretty wrap-break-word"
+            x-text="form.title"
+          ></h2>
+          <p class="mt-2 text-sm font-medium" x-text="panelDateDisplay()"></p>
+          <p
+            class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-base-content/60"
+            x-show="panelDuration() || _panelRaw?.is_recurring"
           >
-            <i data-lucide="arrow-left" class="w-4 h-4"></i>
-          </button>
-          <div class="flex-1 min-w-0">
-            <h3 class="font-bold text-lg leading-tight" x-text="form.title"></h3>
-            <!-- Calendar indicator -->
-            <div class="flex items-center gap-1.5 mt-1.5" x-show="eventCalendarObj()">
-              <span
-                class="w-2.5 h-2.5 rounded-full shrink-0"
-                :style="{ backgroundColor: 'var(--color-' + eventCalendarColor() + ')' }"
-              ></span>
-              <span
-                class="text-xs text-base-content/50 truncate"
-                x-text="eventCalendarObj()?.name"
-              ></span>
-            </div>
-          </div>
-          <button
-            type="button"
-            class="btn btn-sm btn-square btn-ghost shrink-0 -mt-1 -mr-1 hidden lg:inline-flex"
-            @click="closePanel()"
-            aria-label="{% translate "Close" %}"
-          >
-            <i data-lucide="x" class="w-4 h-4"></i>
-          </button>
+            <span x-show="panelDuration()" x-text="panelDuration()"></span>
+            <template x-if="_panelRaw?.is_recurring">
+              <span class="inline-flex items-start gap-1 min-w-0">
+                <i data-lucide="repeat" class="w-3.5 h-3.5 mt-[3px] shrink-0"></i>
+                <span x-text="recurrenceLabel()"></span>
+              </span>
+            </template>
+          </p>
         </div>
       </div>
 
-      <!-- Panel content -->
-      <div class="px-4 pb-4 space-y-4">
-        <!-- Date & time card -->
-        <div class="bg-base-200/50 rounded-lg p-3 space-y-1">
-          <div class="flex items-center gap-2 text-sm font-medium">
-            <i data-lucide="calendar-days" class="w-4 h-4 opacity-50 shrink-0"></i>
-            <span x-text="panelDateDisplay()"></span>
-          </div>
-          <div class="flex items-center gap-2 text-xs text-base-content/60">
-            <i data-lucide="clock" class="w-3.5 h-3.5 opacity-40 shrink-0"></i>
-            <span x-text="panelTimeLabel()"></span>
-          </div>
-        </div>
-
-        <!-- Recurrence indicator -->
-        <template x-if="_panelRaw?.is_recurring">
-          <div class="flex items-center gap-2 text-sm">
-            <i data-lucide="repeat" class="w-4 h-4 opacity-50 shrink-0"></i>
-            <span class="text-base-content/70" x-text="recurrenceLabel()"></span>
-          </div>
-        </template>
-
-        <!-- Location -->
-        <template x-if="form.location">
-          <div class="flex items-center gap-2.5 text-sm">
-            <i data-lucide="map-pin" class="w-4 h-4 opacity-50 shrink-0"></i>
-            <span class="wrap-break-word min-w-0" x-text="form.location"></span>
-          </div>
-        </template>
-
-        <!-- Description -->
-        <template x-if="form.description">
-          <div class="flex items-start gap-2.5 text-sm">
-            <i data-lucide="align-left" class="w-4 h-4 opacity-50 mt-0.5 shrink-0"></i>
-            <p
-              class="text-base-content/70 whitespace-pre-wrap wrap-break-word min-w-0"
-              x-text="form.description"
-            ></p>
-          </div>
-        </template>
-
-        <!-- Poll link -->
-        <template x-if="_panelRaw?.poll">
-          <div class="flex items-center gap-2.5 text-sm">
-            <i data-lucide="bar-chart-3" class="w-4 h-4 opacity-50 shrink-0"></i>
-            <button
-              type="button"
-              class="link link-module"
-              @click="openPollDetail(_panelRaw.poll.uuid)"
+      <template x-if="form.location || _panelRaw?.poll">
+        <div class="space-y-2 text-sm">
+          <template x-if="panelLocationUrl()">
+            <a
+              :href="panelLocationUrl()"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="flex items-center gap-2.5 group"
             >
-              {% translate "View poll" %}
-            </button>
+              <i data-lucide="video" class="w-4 h-4 text-base-content/50 shrink-0"></i>
+              <span
+                class="min-w-0 flex-1 truncate group-hover:underline"
+                x-text="panelLocationHost()"
+              ></span>
+              <span class="btn btn-xs btn-outline border-base-300 shrink-0">{% translate "Join" context "video call" %}</span>
+            </a>
+          </template>
+          <template x-if="form.location && !panelLocationUrl()">
+            <div class="flex items-start gap-2.5">
+              <i
+                data-lucide="map-pin"
+                class="w-4 h-4 mt-0.5 text-base-content/50 shrink-0"
+              ></i>
+              <span class="wrap-break-word min-w-0" x-text="form.location"></span>
+            </div>
+          </template>
+          <template x-if="_panelRaw?.poll">
+            <div class="flex items-center gap-2.5">
+              <i
+                data-lucide="bar-chart-3"
+                class="w-4 h-4 text-base-content/50 shrink-0"
+              ></i>
+              <button
+                type="button"
+                class="link link-hover"
+                @click="openPollDetail(_panelRaw.poll.uuid)"
+              >
+                {% translate "Scheduled from a poll" %}
+              </button>
+            </div>
+          </template>
+        </div>
+      </template>
+
+      <template x-if="form.description">
+        <p
+          class="text-sm leading-relaxed text-base-content/80 whitespace-pre-wrap wrap-break-word"
+          x-text="form.description"
+        ></p>
+      </template>
+
+      <section class="space-y-1.5">
+        <template x-if="eventMembers.length > 0">
+          <div class="flex items-baseline justify-between gap-3">
+            <h3 class="text-sm font-medium shrink-0" x-text="panelGuestHeading()"></h3>
+            <span
+              class="text-xs text-base-content/60 truncate"
+              x-text="panelGuestSummary()"
+            ></span>
           </div>
         </template>
 
-        <!-- People section -->
-        <div class="border-t border-base-200 pt-3 space-y-3">
-          <!-- Organizer -->
-          {% translate "External calendar" as external_calendar_label %}
+        <ul class="-mx-2">
           <template x-if="isExternalEvent()">
-            <div class="flex items-center gap-2.5 text-sm">
-              <div
-                class="w-7 h-7 rounded-full bg-base-200 flex items-center justify-center shrink-0"
+            <li class="flex items-center gap-3 px-2 py-1.5">
+              <span
+                class="size-8 rounded-full bg-base-200 grid place-items-center shrink-0"
               >
-                <i data-lucide="globe" class="w-3.5 h-3.5 opacity-60"></i>
-              </div>
-              <div class="flex-1 min-w-0">
+                <i data-lucide="globe" class="w-4 h-4 text-base-content/60"></i>
+              </span>
+              <span
+                class="min-w-0 flex-1 text-sm truncate"
+                x-text="externalOrganizer || eventCalendarObj()?.name || '{{ external_calendar_label|escapejs }}'"
+              ></span>
+              <span class="text-xs text-base-content/50 shrink-0">{% translate "organizer" context "event role" %}</span>
+            </li>
+          </template>
+          <template x-if="!isExternalEvent() && eventOwner">
+            <li class="flex items-center gap-3 px-2 py-1.5">
+              <user-avatar :user-id="eventOwner.id" :username="eventOwner.username" size="sm" card></user-avatar>
+              <span
+                class="min-w-0 flex-1 text-sm truncate"
+                x-text="personName(eventOwner)"
+              ></span>
+              <span class="text-xs text-base-content/50 shrink-0">{% translate "organizer" context "event role" %}</span>
+            </li>
+          </template>
+
+          <template x-for="member in eventMembers" :key="member.key">
+            <li class="flex items-center gap-3 px-2 py-1.5" data-testid="event-guest">
+              <span class="relative shrink-0 inline-flex">
+                <template x-if="member.user">
+                  <user-avatar :user-id="member.user.id" :username="member.user.username" size="sm" card></user-avatar>
+                </template>
+                <template x-if="!member.user">
+                  <user-avatar :username="member.name || member.email" :color-key="member.email" size="sm"></user-avatar>
+                </template>
+                <template x-if="member.user && member.status === 'accepted'">
+                  <span
+                    class="absolute -bottom-0.5 -right-0.5 grid place-items-center size-4 rounded-full bg-success text-success-content ring-2 ring-base-100"
+                  ><i data-lucide="check" class="size-2.5" stroke-width="3"></i></span>
+                </template>
+                <template x-if="member.user && member.status === 'declined'">
+                  <span
+                    class="absolute -bottom-0.5 -right-0.5 grid place-items-center size-4 rounded-full bg-base-300 text-base-content/70 ring-2 ring-base-100"
+                  ><i data-lucide="x" class="size-2.5" stroke-width="3"></i></span>
+                </template>
+              </span>
+              <span
+                class="min-w-0 flex-1 text-sm"
+                :class="member.user && member.status === 'declined' ? 'text-base-content/50' : ''"
+              >
                 <span
-                  class="font-medium block truncate"
-                  x-text="externalOrganizer || eventCalendarObj()?.name || '{{ external_calendar_label|escapejs }}'"
+                  class="block truncate"
+                  x-text="member.user ? personName(member.user) : (member.name || member.email)"
                 ></span>
-                <span class="text-xs text-base-content/40">{% translate "External organizer" %}</span>
-              </div>
-            </div>
+                <span
+                  class="block text-xs text-base-content/50 truncate"
+                  x-show="!member.user && member.name"
+                  x-text="member.email"
+                ></span>
+              </span>
+              {% comment %}An external guest has no account to answer from: its row says how it was invited, never "awaiting".{% endcomment %}
+              <span
+                x-show="!member.user"
+                class="text-xs text-base-content/50 shrink-0"
+              >{% translate "by email" context "guest invited by email" %}</span>
+              <span
+                x-show="member.user && member.status === 'pending'"
+                class="text-xs text-base-content/50 shrink-0"
+              >{% translate "awaiting" context "invitation status" %}</span>
+              <span
+                x-show="member.user && member.status === 'accepted'"
+                class="sr-only"
+              >{% translate "going" context "invitation status" %}</span>
+              <span
+                x-show="member.user && member.status === 'declined'"
+                class="sr-only"
+              >{% translate "declined" context "invitation status" %}</span>
+            </li>
           </template>
-          <template x-if="!isExternalEvent()">
-            <div class="flex items-center gap-2.5 text-sm">
-              <template x-if="eventOwner">
-                <user-avatar :user-id="eventOwner.id" :username="eventOwner.username" size="sm" presence card></user-avatar>
-              </template>
-              <div class="flex-1 min-w-0">
-                <span class="font-medium block truncate" x-text="eventOwner?.username"></span>
-                <span class="text-xs text-base-content/40">{% translate "Organizer" %}</span>
-              </div>
-            </div>
-          </template>
-
-          <!-- Members -->
-          <template x-if="eventMembers.length > 0">
-            <div class="space-y-2">
-              <div
-                class="text-xs font-medium text-base-content/40 uppercase tracking-wider flex items-center gap-1.5"
-              >
-                {% translate "Guests" %}
-                <span class="badge badge-xs badge-ghost" x-text="eventMembers.length"></span>
-              </div>
-              <template x-for="member in eventMembers" :key="member.key">
-                <div class="flex items-center justify-between gap-2 text-sm">
-                  <template x-if="member.user">
-                    <user-avatar :user-id="member.user.id" :username="member.user.username" size="sm" presence card name></user-avatar>
-                  </template>
-                  <template x-if="!member.user">
-                    <div class="flex items-center gap-2 min-w-0" data-testid="event-guest">
-                      <user-avatar :username="member.name || member.email" :color-key="member.email" size="sm"></user-avatar>
-                      <div class="flex flex-col min-w-0">
-                        <span class="truncate" x-text="member.name || member.email"></span>
-                        <span
-                          class="text-xs text-base-content/50 truncate"
-                          x-show="member.name"
-                          x-text="member.email"
-                        ></span>
-                      </div>
-                    </div>
-                  </template>
-                  {% comment %}An external guest has no account to answer from,
-                  so a "pending" badge would never change: it gets a fixed label.{% endcomment %}
-                  <span
-                    x-show="!member.user"
-                    class="badge badge-xs badge-ghost shrink-0"
-                  >{% translate "external" context "guest badge" %}</span>
-                  <span
-                    x-show="member.user"
-                    class="badge badge-xs shrink-0"
-                    :class="{'badge-success': member.status==='accepted','badge-warning': member.status==='pending','badge-error': member.status==='declined'}"
-                    x-text="inviteStatusLabel(member.status)"
-                  ></span>
-                </div>
-              </template>
-            </div>
-          </template>
-        </div>
-
-        <!-- Invitation response -->
-        <template x-if="myInviteStatus !== null">
-          <div class="flex gap-2 pt-2 border-t border-base-200">
-            <button
-              type="button"
-              class="btn btn-sm flex-1"
-              :class="myInviteStatus==='accepted' ? 'btn-success' : 'btn-ghost'"
-              @click="respondToInvitation('accepted')"
-            >
-              <i data-lucide="check" class="w-4 h-4"></i> {% translate "Accept" context "invitation" %}
-            </button>
-            <button
-              type="button"
-              class="btn btn-sm flex-1"
-              :class="myInviteStatus==='declined' ? 'btn-error' : 'btn-ghost'"
-              @click="respondToInvitation('declined')"
-            >
-              <i data-lucide="x" class="w-4 h-4"></i> {% translate "Decline" context "invitation" %}
-            </button>
-          </div>
-        </template>
-
-        <!-- Read-only indicator for external calendar events -->
-        <template x-if="isExternalEvent()">
-          <div
-            class="flex items-center gap-2 pt-2 border-t border-base-200 text-xs text-base-content/50"
-          >
-            <i data-lucide="globe" class="w-3.5 h-3.5"></i>
-            <span>{% translate "External calendar (read only)" %}</span>
-          </div>
-        </template>
-
-        <!-- Owner actions -->
-        <template x-if="isOwner() && !isExternalEvent()">
-          <div class="flex gap-2 pt-2 border-t border-base-200">
-            <button
-              type="button"
-              class="btn btn-sm btn-module flex-1"
-              @click="openEditModal()"
-            >
-              <i data-lucide="pencil" class="w-4 h-4"></i> {% translate "Edit" %}
-            </button>
-            <button
-              type="button"
-              class="btn btn-sm btn-error btn-outline"
-              @click="deleteEvent()"
-              :disabled="deleting"
-            >
-              <i data-lucide="trash-2" class="w-4 h-4"></i>
-            </button>
-          </div>
-        </template>
-      </div>
+        </ul>
+      </section>
     </div>
   </div>
+
+  <template x-if="!loadingEvent && myInviteStatus !== null">
+    <div
+      class="shrink-0 flex items-center gap-3 px-5 py-3 border-t border-base-300 bg-base-100"
+    >
+      <span class="text-sm font-medium flex-1">{% translate "Going?" context "invitation" %}</span>
+      <div
+        class="join"
+        role="group"
+        aria-label="{% translate "Your answer" context "invitation" %}"
+      >
+        <button
+          type="button"
+          class="btn btn-sm join-item gap-1.5"
+          :class="myInviteStatus === 'accepted' ? 'btn-success' : 'btn-outline border-base-300'"
+          :aria-pressed="myInviteStatus === 'accepted'"
+          @click="respondToInvitation('accepted')"
+        >
+          <i data-lucide="check" class="w-4 h-4"></i>
+          {% translate "Yes" context "invitation answer" %}
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm join-item gap-1.5"
+          :class="myInviteStatus === 'declined' ? 'btn-error' : 'btn-outline border-base-300'"
+          :aria-pressed="myInviteStatus === 'declined'"
+          @click="respondToInvitation('declined')"
+        >
+          <i data-lucide="x" class="w-4 h-4"></i>
+          {% translate "No" context "invitation answer" %}
+        </button>
+      </div>
+    </div>
+  </template>
 </div>

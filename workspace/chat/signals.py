@@ -1,8 +1,12 @@
-"""Membership sync for group-linked conversations.
+"""Membership sync for group-linked conversations, and the announcement of
+a conversation that is deleted.
 
-Wired in apps.ChatConfig.ready(). The pre_delete handler exists because the
-SQL cascade on the M2M through table does not fire m2m_changed.
+Wired in apps.ChatConfig.ready(). The group pre_delete handler exists because
+the SQL cascade on the M2M through table does not fire m2m_changed.
 """
+
+from django.contrib.auth import get_user_model
+from django.db.models import QuerySet
 
 
 def _resync_group_conversations(group_ids):
@@ -35,6 +39,29 @@ def sync_on_user_groups_changed(sender, instance, action, pk_set, reverse, **kwa
         group_ids = list(pk_set or [])
     if group_ids:
         _resync_group_conversations(group_ids)
+
+
+def _accounts_going(origin):
+    """Ids of the accounts the deletion started from, if it started from any."""
+    User = get_user_model()
+    if isinstance(origin, User):
+        return {origin.pk}
+    if isinstance(origin, QuerySet) and issubclass(origin.model, User):
+        return set(origin.values_list("pk", flat=True))
+    return set()
+
+
+def handle_conversation_pre_delete(sender, instance, origin, **kwargs):
+    """Every way a conversation goes crosses here: with its last group, with
+    the account of whoever made it, purged once abandoned. Before the
+    deletion: its members are the first rows to go."""
+    from workspace.core.events import emit
+
+    from .events import ConversationDeleted
+    from .services.conversations import member_user_ids
+
+    told = set(member_user_ids(instance.pk)) - _accounts_going(origin)
+    emit(ConversationDeleted, {"uuid": instance.pk}, to=told)
 
 
 def handle_group_pre_delete(sender, instance, **kwargs):

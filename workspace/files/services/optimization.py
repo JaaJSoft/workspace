@@ -6,12 +6,15 @@ goes to the trash, so a conversion the user regrets is undone by restoring it.
 """
 
 import logging
+import os
 import posixpath
+import tempfile
 
-from django.core.files.base import ContentFile
+from django.core.files.base import File as DjangoFile
 from django.db import transaction
 
 from workspace.common.logging import scrub
+from workspace.common.storage.backend import BlobTooLarge
 
 from . import storage_ops, tree
 from .announcements import announce_replaced
@@ -37,28 +40,42 @@ def optimize_item(user, node):
     require_action("optimize", user, node)
     require_unlocked(user, node)
     conversion = conversion_for(node)
-    expected_hash = node.content_hash
+    with tempfile.TemporaryDirectory(prefix="optimize-") as workdir:
+        converted = os.path.join(workdir, f"converted.{conversion.extension}")
+        _convert(node, conversion, converted)
+        converted_size = os.path.getsize(converted)
+        if converted_size >= (node.size or 0):
+            return Outcome.SKIPPED
+        with open(converted, "rb") as stream:
+            _replace(user, node, conversion, DjangoFile(stream), converted_size)
+    announce_replaced(node, user)
+    return Outcome.DONE
+
+
+def _convert(node, conversion, target):
+    """Write the converted form of *node* at *target*, a local path."""
+    storage = node.content.storage
     try:
-        # Through the storage: a FieldFile opened and closed here could not be
-        # reopened by the copy below.
-        with node.content.storage.open(node.content.name, "rb") as stream:
-            original = stream.read()
-    except OSError:
+        with storage.local_path(
+            node.content.name, max_bytes=conversion.max_size
+        ) as source:
+            conversion.convert(source, target)
+    except (ConversionFailed, BlobTooLarge) as exc:
+        raise Refused(Refusal.NOT_CONVERTIBLE) from exc
+    except FileNotFoundError:
         logger.warning("Blob missing while optimizing %s", scrub(node.content.name))
         raise Refused(Refusal.NO_CONTENT) from None
-    try:
-        converted = conversion.convert(original)
-    except ConversionFailed as exc:
-        raise Refused(Refusal.NOT_CONVERTIBLE) from exc
-    if len(converted) >= len(original):
-        return Outcome.SKIPPED
 
+
+def _replace(user, node, conversion, content, converted_size):
+    """Put *content* in place of *node*'s bytes, its original in the trash."""
+    expected_hash = node.content_hash
     original_name = node.name
     with refusals(), transaction.atomic():
         # The trashed original and the converted file are both kept until the
         # trash is emptied.
         check_write_allowed(
-            owner=node.owner_id, group=node.group_id, additional_bytes=len(converted)
+            owner=node.owner_id, group=node.group_id, additional_bytes=converted_size
         )
         new_name = available_node_name(
             node.owner,
@@ -72,12 +89,10 @@ def optimize_item(user, node):
         soft_delete(copy, acting_user=user)
         update_content(
             node,
-            ContentFile(converted, name=new_name),
+            content,
             acting_user=user,
             expected_hash=expected_hash,
             check_quota=False,
             bulk=True,
             same_picture=conversion.lossless,
         )
-    announce_replaced(node, user)
-    return Outcome.DONE

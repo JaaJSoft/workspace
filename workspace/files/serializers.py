@@ -1270,6 +1270,27 @@ OPERATION_ERROR_MESSAGES = {
 }
 
 
+class ConversionSerializer(serializers.Serializer):
+    id = serializers.CharField(help_text="Stable identifier of the conversion.")
+    types = serializers.ListField(
+        child=serializers.CharField(),
+        source="labels",
+        help_text="Content types (a file's 'type') the conversion takes.",
+    )
+    extension = serializers.CharField(
+        help_text="Extension of the converted file, without its dot."
+    )
+    lossless = serializers.BooleanField(
+        help_text="True when the converted file shows exactly what the original did."
+    )
+    max_size = serializers.IntegerField(
+        help_text="Size in bytes past which a file is left as it is."
+    )
+    description = serializers.CharField(
+        help_text="What becomes of a file, in the caller's language."
+    )
+
+
 TRANSFER_CONFLICT_CHOICES = [(choice.value, choice.value) for choice in OnConflict]
 
 

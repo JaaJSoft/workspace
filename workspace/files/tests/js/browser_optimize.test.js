@@ -25,7 +25,15 @@ function finished(counts) {
   };
 }
 
-function makeBrowser({ confirmed = true, report = finished({ done: 2 }) } = {}) {
+const JPEG_TO_JPEG_XL = {
+  id: 'jpeg_to_jpeg_xl', types: ['jpeg'], extension: 'jxl', lossless: true, max_size: 1,
+  description: 'A JPEG becomes a JPEG XL about a sixth smaller, without any loss of quality.',
+};
+
+// *conversions* is what GET /api/v1/files/conversions answers, or null for a
+// request that fails.
+function makeBrowser({ confirmed = true, report = finished({ done: 2 }), conversions = [JPEG_TO_JPEG_XL] } = {}) {
+  const fetched = [];
   const alerts = [];
   const requests = [];
   const confirms = [];
@@ -44,6 +52,11 @@ function makeBrowser({ confirmed = true, report = finished({ done: 2 }) } = {}) 
     addEventListener: () => {},
     dispatchEvent: () => true,
     CustomEvent: FakeEvent,
+    fetch: async (url) => {
+      fetched.push(url);
+      if (conversions === null) throw new TypeError('Failed to fetch');
+      return { ok: true, json: async () => conversions };
+    },
   });
   const store = ctx.createFileOperations({
     request: async (url, { method, body }) => {
@@ -65,7 +78,7 @@ function makeBrowser({ confirmed = true, report = finished({ done: 2 }) } = {}) 
   };
   const browser = ctx.fileBrowser();
   const posted = () => requests.filter(([method]) => method === 'POST').map(([, url, body]) => [url, body]);
-  return { browser, alerts, confirms, posted };
+  return { browser, alerts, confirms, posted, fetched };
 }
 
 test('a selection is optimized in one operation once the user agrees', async () => {
@@ -75,7 +88,13 @@ test('a selection is optimized in one operation once the user agrees', async () 
 
   assert.equal(confirms.length, 1);
   assert.equal(confirms[0].title, 'Optimize these files?');
-  assert.match(confirms[0].message, /^Convert 2 files to JPEG XL/);
+  assert.equal(
+    confirms[0].message,
+    'Convert 2 files to a more compact format. '
+      + 'A JPEG becomes a JPEG XL about a sixth smaller, without any loss of quality. '
+      + 'Their names change to match their new format, and the originals go to the trash, '
+      + 'where you can restore them; the space is freed once the trash is emptied.',
+  );
   assert.deepEqual(posted(), [[OPERATIONS, { kind: 'optimize', items: [{ uuid: 'a' }, { uuid: 'b' }] }]]);
   assert.deepEqual(Array.from(alerts), [['success', 'Optimized 2 files']]);
 });
@@ -87,6 +106,24 @@ test('a whole listing is optimized by its query', async () => {
   await browser.optimizeItems({ uuids: ['a'], count: 1200, query });
 
   assert.deepEqual(posted(), [[OPERATIONS, { kind: 'optimize', query }]]);
+});
+
+test('the conversions are read once, then kept', async () => {
+  const { browser, fetched } = makeBrowser();
+
+  await browser.optimizeItems(['a']);
+  await browser.optimizeItems(['b']);
+
+  assert.deepEqual(fetched, ['/api/v1/files/conversions']);
+});
+
+test('without the conversions the user is still asked, in general terms', async () => {
+  const { browser, confirms, posted } = makeBrowser({ conversions: null });
+
+  await browser.optimizeItems(['a']);
+
+  assert.match(confirms[0].message, /^Convert 1 file to a more compact format\. Its name changes/);
+  assert.equal(posted().length, 1);
 });
 
 test('nothing is sent when the user declines', async () => {

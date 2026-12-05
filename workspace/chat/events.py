@@ -63,10 +63,10 @@ class MessageUnpinned(_AboutAMessage):
     unpinned_by = ActorField()
 
 
-class LinkPreviewCreated(Event):
+class LinkPreviewGenerated(Event):
     """A message of the conversation got its link previews."""
 
-    type = "chat.link_preview.created"
+    type = "chat.link_preview.generated"
 
     conversation = serializers.UUIDField(source="conversation_id")
 
@@ -127,6 +127,16 @@ class ConversationCreated(_AboutAConversation):
     writes in it."""
 
     type = "chat.conversation.created"
+
+
+class ConversationDeleted(Event):
+    """Gone with everything in it: with its last group, with the account of
+    whoever made it, or purged once abandoned. Told to those who were in it,
+    read before its rows went."""
+
+    type = "chat.conversation.deleted"
+
+    uuid = serializers.UUIDField()
 
 
 class ConversationUpdated(_AboutAConversation):

@@ -139,6 +139,7 @@ window.contextMenu = function contextMenu() {
           case 'cut':
           case 'copy':
           case 'download':
+          case 'optimize':
             detail = { action: action.id, ...selection };
             break;
         }

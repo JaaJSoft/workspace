@@ -7,10 +7,13 @@ from a rendered page. Skipped unless E2E=1 is set.
 
 from __future__ import annotations
 
+import io
 import zipfile
 from datetime import UTC, datetime
 
+import numpy
 from django.core.cache import cache
+from PIL import Image
 from playwright.sync_api import expect
 
 from workspace.common.tests.e2e.base import PlaywrightTestCase
@@ -95,6 +98,34 @@ class PhotosSelectionTests(PlaywrightTestCase):
             uuid__in=[p.uuid for p in self.photos[:2]], deleted_at__isnull=False
         )
         self.assertEqual(trashed.count(), 2)
+
+    def test_optimize_converts_the_jpegs_and_keeps_the_originals_in_the_trash(self):
+        # Textured: JPEG XL does not beat a tiny flat JPEG, which is skipped.
+        noise = numpy.random.default_rng(7).integers(0, 255, (240, 320, 3), "uint8")
+        buffer = io.BytesIO()
+        Image.fromarray(noise).save(buffer, format="JPEG", quality=90)
+        photo = make_photo(
+            self.user,
+            "sunset.jpg",
+            datetime(2024, 7, 15, 12, tzinfo=UTC),
+            data=buffer.getvalue(),
+        )
+        self.page.reload()
+        self.page.wait_for_selector(TILES)
+        self._select_first(1)
+
+        optimize = self._bar_button("Optimize")
+        expect(optimize).to_be_enabled()
+        optimize.click()
+        self.page.locator("#app-dialog-confirm-ok").click()
+
+        expect(self.page.get_by_text("Optimized 1 file")).to_be_visible()
+        expect(self.page.locator(BAR)).to_be_hidden()
+        photo.refresh_from_db()
+        self.assertEqual((photo.name, photo.type), ("sunset.jxl", "jxl"))
+        self.assertTrue(
+            File.objects.filter(name="sunset.jpg", deleted_at__isnull=False).exists()
+        )
 
     def test_download_the_selection_as_one_archive(self):
         self._select_first(2)

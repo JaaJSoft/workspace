@@ -14,7 +14,7 @@ const PHOTOS_SWAP_TARGETS = [
 // a timeline (cut, paste, pin, extract...).
 const PHOTO_ACTIONS = [
   'view', 'download', 'copy_link', 'toggle_favorite', 'share', 'properties',
-  'rename', 'toggle_sensitive', 'delete',
+  'rename', 'optimize', 'toggle_sensitive', 'delete',
 ];
 
 // The widest and the tallest a tile gets in the "original" shape, as
@@ -757,6 +757,7 @@ window.photosApp = function photosApp() {
           has('copy_link') && 'copy_link',
           has('rename') && 'rename',
           photo.canEditDetails && 'edit_details',
+          has('optimize') && 'optimize',
           has('properties') && 'properties',
         ],
         [
@@ -814,6 +815,9 @@ window.photosApp = function photosApp() {
           break;
         case 'delete':
           this.trashPhoto(photo.uuid, photo.name);
+          break;
+        case 'optimize':
+          this.optimizePhotos([photo.uuid]);
           break;
       }
     },
@@ -1161,7 +1165,10 @@ window.photosApp = function photosApp() {
           this.selectionRemovable() && 'remove_from_album',
           !!this.currentCluster() && 'not_this_person',
         ],
-        [this.selectionEditsDetails() && 'edit_details'],
+        [
+          this.selectionEditsDetails() && 'edit_details',
+          this.selectionOptimizes() && 'optimize',
+        ],
         [
           this.selectionAllows('toggle_sensitive') && 'toggle_sensitive',
           inLibrary && 'hide',
@@ -1290,6 +1297,49 @@ window.photosApp = function photosApp() {
         window.AppAlert.error(gettext('Failed to download the photos'));
       }
       this.selectionBusy = false;
+    },
+
+    // The selected photos a conversion takes. Unlike the other actions, the
+    // selection need not be all of them: a library mixes formats.
+    _selectionOptimizable() {
+      if (this.selectionActions === null) return [];
+      return this.selection.filter((uuid) => (this._actionsCache[uuid] || [])
+        .some((action) => action.id === 'optimize' && action.bulk));
+    },
+
+    selectionOptimizes() {
+      return !this.selectionBusy && this._selectionOptimizable().length > 0;
+    },
+
+    async optimizeSelection() {
+      this.closeSelectionMenu();
+      if (!this.selectionOptimizes()) return;
+      if (await this.optimizePhotos(this._selectionOptimizable())) this.clearSelection();
+    },
+
+    // Converts *uuids* once the user agrees. The pixels do not change, so
+    // the tiles stay as they are; the actions offered on them do change.
+    async optimizePhotos(uuids) {
+      if (!(await window.fileActions.confirmOptimize(uuids.length))) return false;
+      this.selectionBusy = true;
+      let done = [];
+      let report = null;
+      let refusal = null;
+      try {
+        report = await window.fileOperations.run('optimize', uuids);
+        done = window.operationDoneUuids(report, uuids);
+      } catch (err) {
+        refusal = err;
+      }
+      this.selectionBusy = false;
+      this._forgetActions(uuids);
+      if (done.includes(this.propertiesUuid)) this.closePropertiesPanel();
+      this._reportEach(
+        done.length, uuids.length,
+        report ? window.fileActions.optimizeSummary(report) : '',
+        photosOperationReason(report, refusal) || gettext('Failed to optimize the photos'),
+      );
+      return true;
     },
 
     async trashSelection() {

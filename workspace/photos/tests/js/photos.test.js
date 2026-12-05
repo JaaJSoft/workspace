@@ -604,6 +604,61 @@ test('a trash request the server refuses says why', async () => {
   assert.deepEqual(alerts, ['Too many operations in progress.']);
 });
 
+// Asks nothing and records how many files the user was asked about.
+function optimizeActions(asked, confirmed = true) {
+  return {
+    confirmOptimize: async (count) => { asked.push(count); return confirmed; },
+    optimizeSummary: (report) => `Optimized ${report.counts.done}`,
+  };
+}
+
+test('optimize takes the selected photos a conversion takes, not the others', async () => {
+  const confirms = [];
+  const alerts = [];
+  const { ctx } = load({
+    fileActions: optimizeActions(confirms),
+    AppAlert: { success: (m) => alerts.push(m) },
+  });
+  const operations = withOperations(ctx);
+  const app = ctx.photosApp();
+  app._actionsCache = {
+    a: [{ id: 'optimize', bulk: true }],
+    b: [{ id: 'download', bulk: true }],
+  };
+  app.selection = ['a', 'b'];
+  app.selectionActions = [];
+
+  assert.equal(app.selectionOptimizes(), true);
+  assert.equal(app.selectionShows('optimize'), true);
+  await app.optimizeSelection();
+
+  assert.deepEqual(confirms, [1]);
+  assert.deepEqual(operations, [['optimize', ['a']]]);
+  assert.deepEqual(alerts, ['Optimized 1']);
+  assert.deepEqual(Array.from(app.selection), []);
+  assert.equal('a' in app._actionsCache, false, 'its actions are asked again');
+});
+
+test('optimize waits for the registry, and is off when no photo takes it', () => {
+  const app = load().ctx.photosApp();
+  app._actionsCache = { a: [{ id: 'download', bulk: true }] };
+  app.selection = ['a'];
+
+  app.selectionActions = null;
+  assert.equal(app.selectionOptimizes(), false);
+  app.selectionActions = [];
+  assert.equal(app.selectionOptimizes(), false);
+});
+
+test('optimizing asks first, and a cancel sends nothing', async () => {
+  const { ctx } = load({ fileActions: optimizeActions([], false) });
+  const operations = withOperations(ctx);
+
+  await ctx.photosApp().optimizePhotos(['a']);
+
+  assert.deepEqual(operations, []);
+});
+
 test('tag views of the shared partials point at the photos timeline', () => {
   const app = load({ location: { search: '?tag=t1' }, URLSearchParams }).ctx.photosApp();
 

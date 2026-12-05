@@ -64,6 +64,7 @@ window.describeOperation = function describeOperation(operation) {
     purge: ngettext('Delete %(count)s item permanently', 'Delete %(count)s items permanently', count),
     empty_trash: gettext('Empty the trash'),
     extract: ngettext('Extract %(count)s archive to %(folder)s', 'Extract %(count)s archives to %(folder)s', count),
+    optimize: ngettext('Optimize %(count)s file', 'Optimize %(count)s files', count),
   };
   return interpolate(texts[operation.kind] || '', values, true);
 };

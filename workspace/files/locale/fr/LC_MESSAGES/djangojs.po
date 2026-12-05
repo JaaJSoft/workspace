@@ -835,3 +835,55 @@ msgstr "Impossible de charger les fichiers"
 #: ui/static/files/ui/js/wikilink_autocomplete.js
 msgid "Couldn't load notes"
 msgstr "Impossible de charger les notes"
+
+#: ui/static/files/ui/js/file_actions.js
+msgid "Optimize this file?"
+msgid_plural "Optimize these files?"
+msgstr[0] "Optimiser ce fichier ?"
+msgstr[1] "Optimiser ces fichiers ?"
+msgstr[2] "Optimiser ces fichiers ?"
+
+#: ui/static/files/ui/js/file_actions.js
+msgid ""
+"Convert %(count)s file to JPEG XL without any loss of quality: it takes "
+"about a sixth less space and its name ends in .jxl. The original goes to "
+"the trash, where you can restore it; the space is freed once the trash is "
+"emptied."
+msgid_plural ""
+"Convert %(count)s files to JPEG XL without any loss of quality: they take "
+"about a sixth less space and their names end in .jxl. The originals go to "
+"the trash, where you can restore them; the space is freed once the trash is "
+"emptied."
+msgstr[0] ""
+"Convertir %(count)s fichier en JPEG XL sans aucune perte de qualité : il "
+"prend environ un sixième de place en moins et son nom se termine par .jxl. "
+"L’original va dans la corbeille, d’où vous pouvez le restaurer ; la place "
+"est libérée une fois la corbeille vidée."
+msgstr[1] ""
+"Convertir %(count)s de fichiers en JPEG XL sans aucune perte de qualité : "
+"ils prennent environ un sixième de place en moins et leurs noms se terminent "
+"par .jxl. Les originaux vont dans la corbeille, d’où vous pouvez les "
+"restaurer ; la place est libérée une fois la corbeille vidée."
+msgstr[2] ""
+"Convertir %(count)s fichiers en JPEG XL sans aucune perte de qualité : ils "
+"prennent environ un sixième de place en moins et leurs noms se terminent par "
+".jxl. Les originaux vont dans la corbeille, d’où vous pouvez les "
+"restaurer ; la place est libérée une fois la corbeille vidée."
+
+#: ui/static/files/ui/js/file_actions.js
+msgid "Optimize"
+msgstr "Optimiser"
+
+#: ui/static/files/ui/js/file_actions.js
+msgid "Optimized %(count)s file"
+msgid_plural "Optimized %(count)s files"
+msgstr[0] "%(count)s fichier optimisé"
+msgstr[1] "%(count)s de fichiers optimisés"
+msgstr[2] "%(count)s fichiers optimisés"
+
+#: ui/static/files/ui/js/file_operations.js
+msgid "Optimize %(count)s file"
+msgid_plural "Optimize %(count)s files"
+msgstr[0] "Optimiser %(count)s fichier"
+msgstr[1] "Optimiser %(count)s de fichiers"
+msgstr[2] "Optimiser %(count)s fichiers"

@@ -2026,3 +2026,9 @@ msgstr "La carte n’est pas disponible sur ce serveur."
 #: views/context.py
 msgid "Search by image is not available on this server."
 msgstr "La recherche par image n’est pas disponible sur ce serveur."
+
+#: ui/templates/photos/ui/partials/context_menu.html
+#: ui/templates/photos/ui/partials/selection_bar.html
+#: ui/templates/photos/ui/partials/selection_menu.html
+msgid "Optimize"
+msgstr "Optimiser"

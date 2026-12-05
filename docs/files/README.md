@@ -32,6 +32,12 @@ view.
 - **Long operations** - moving, copying, trashing or restoring many files -
   run in the background, with their progress in the *Operations* panel. A file
   that cannot go through is reported with its reason while the rest carries on.
+- **Optimize** converts the files the user picks to a smaller format, when
+  they ask: a JPEG becomes a JPEG XL without any loss, about a sixth smaller,
+  with its capture date, camera and place. The file keeps its shares, tags,
+  albums and comments, its name ends in `.jxl`, and the original goes to the
+  trash, so the space comes back once the trash is emptied. A file the
+  conversion would not shrink is left as it was.
 - **Trash**: deleted items stay restorable, and can still be opened to check
   them, until they are purged after 30 days (set by the administrator).
 - **Keyboard**: Enter to open, F2 to rename, Del to delete, F to favorite, P

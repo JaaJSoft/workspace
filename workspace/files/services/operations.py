@@ -1,9 +1,9 @@
 """Batch file operations, run off-request one item at a time.
 
 Every action a user takes on files they picked - move, copy, trash, restore,
-purge, extract, emptying the trash - is an operation. A request only records
-what was asked (:func:`create_operation`); a worker then walks the list in
-time slices (:func:`run_slice`), reporting progress to the owner as it goes.
+purge, extract, optimize, emptying the trash - is an operation. A request only
+records what was asked (:func:`create_operation`); a worker then walks the list
+in time slices (:func:`run_slice`), reporting progress to the owner as it goes.
 Each item is decided when its turn comes, by the per-item service of its
 kind, against the rights and the folders of that moment - never against what
 the request saw.
@@ -30,6 +30,7 @@ from ..queries import (
     trash_permission,
 )
 from .extract import extract_item
+from .optimization import optimize_item
 from .quota import subtree_bytes
 from .refusals import Refusal, Refused
 from .transfers import OnConflict, Outcome, copy_item, move_item
@@ -315,6 +316,8 @@ class _Runner:
             ).outcome
         if kind == Kind.MOVE:
             return move_item(user, node, self._target(), item["on_conflict"]).outcome
+        if kind == Kind.OPTIMIZE:
+            return optimize_item(user, node)
         if kind == Kind.EXTRACT:
             extract_item(user, node, self._target())
         elif kind == Kind.TRASH:

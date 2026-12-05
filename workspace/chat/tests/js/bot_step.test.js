@@ -509,11 +509,15 @@ test('a human message does not end a reply under way', async () => {
   assert.equal(app.generatingConversations.has('conv-1'), false);
 });
 
+// One reply for every round below unless a test says otherwise: rounds of
+// the same reply share its start.
+const REPLY_STARTED = new Date(Date.now() - 247 * 1000).toISOString();
+
 function progressed(round, extra = {}) {
   return {
     conversation: 'conv-1',
     round,
-    started: new Date(Date.now() - 247 * 1000).toISOString(),
+    started: REPLY_STARTED,
     text: '',
     thinking: '',
     ...extra,
@@ -646,4 +650,16 @@ test('a reply that ended leaves no round to bring back', async () => {
 
   assert.equal(app.botTyping, true);
   assert.equal(app.botStatus, null);
+});
+
+test('the first round of a later reply replaces the last round of the one before', () => {
+  // A reply queued behind another starts with no end announced in between.
+  const { app } = buildApp();
+  const earlier = new Date(Date.now() - 600 * 1000).toISOString();
+  app.handleSSEGenerationProgressed(progressed(7, { started: earlier, text: 'old' }));
+
+  app.handleSSEGenerationProgressed(progressed(1, { text: 'new' }));
+
+  assert.equal(app.botStatus.round, 1);
+  assert.equal(app.botStatusText(), 'new');
 });

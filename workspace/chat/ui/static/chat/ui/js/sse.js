@@ -10,6 +10,19 @@ const GENERATION_SILENCE_MS = 90000;
 // share one reload of it.
 const CONVERSATION_RELOAD_MS = 300;
 
+// Whether *round* is newer than *known*: a later reply first (replies of one
+// conversation can follow each other with no end announced between them),
+// then a later round of the same reply. A reply's start is an ISO string in
+// an event and milliseconds once shown.
+function isLaterRound(known, round) {
+  if (!known) return true;
+  const startOf = (r) => (typeof r.started === 'number' ? r.started : Date.parse(r.started));
+  const knownStart = startOf(known);
+  const start = startOf(round);
+  if (start !== knownStart) return start > knownStart;
+  return round.round >= known.round;
+}
+
 window.chatSseMixin = function chatSseMixin() {
   return {
     // Conversations with a bot reply under way. Kept because a page load
@@ -477,14 +490,13 @@ window.chatSseMixin = function chatSseMixin() {
     // which may be older than one already shown.
     handleSSEGenerationProgressed(detail) {
       this._generationHeardAt[detail.conversation] = Date.now();
-      const known = this._generationRounds[detail.conversation];
-      if (!known || detail.round >= known.round) this._generationRounds[detail.conversation] = detail;
+      if (isLaterRound(this._generationRounds[detail.conversation], detail)) {
+        this._generationRounds[detail.conversation] = detail;
+      }
       if (!this._isOpenConversation(detail)) return;
       this._followBotWork(() => {
         this.botTyping = true;
-        if (!this.botStatus || detail.round >= this.botStatus.round) {
-          this.setBotStatus(detail);
-        }
+        if (isLaterRound(this.botStatus, detail)) this.setBotStatus(detail);
       });
       this._armBotStepFailsafe();
     },

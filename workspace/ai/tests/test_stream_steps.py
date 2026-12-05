@@ -358,12 +358,13 @@ class StreamTestCase(TestCase):
         ConversationMember.objects.create(conversation=conversation, user=self.bot)
         return conversation
 
-    def _start_generation(self, conversation):
+    def _start_generation(self, conversation, started_at=None):
         """A bot response under way in *conversation*, as the task leaves it."""
         return AITask.objects.create(
             owner=self.bot,
             task_type=AITask.TaskType.CHAT,
             status=AITask.Status.RUNNING,
+            started_at=started_at or timezone.now(),
             input_data={"conversation_id": str(conversation.pk)},
         )
 
@@ -575,7 +576,9 @@ class AIStreamSSEProviderTests(StreamTestCase):
         # A round of slow tools outlasts the steps' window, and its status
         # line is all a page arriving then has to show.
         conversation = self._conversation()
-        self._start_generation(conversation)
+        self._start_generation(
+            conversation, started_at=timezone.now() - timedelta(hours=1)
+        )
         long_ago = timezone.now() - timedelta(
             seconds=stream_steps.STEP_REPLAY_SECONDS + 1
         )
@@ -596,15 +599,18 @@ class AIStreamSSEProviderTests(StreamTestCase):
         )
 
     def test_the_work_of_an_earlier_reply_is_not_replayed_for_the_next(self):
-        # Same conversation, a second reply that has not reached its first
-        # round: the log still holds the first reply's last round and steps.
+        # A second reply was queued behind the first, so the first ended
+        # without announcing it: the log still holds its last round and
+        # steps when the second has not reached its first round yet.
         conversation = self._conversation()
-        self._round(conversation.pk, 7)
-        self._step(conversation.pk, tool="earlier", call_id="c0")
-        with self.captureOnCommitCallbacks(execute=True):
-            emit(
-                GenerationFinished, {"conversation": str(conversation.pk)}, to=self.user
-            )
+        earlier = self._start_generation(
+            conversation, started_at=timezone.now() - timedelta(seconds=30)
+        )
+        ten_seconds_ago = timezone.now() - timedelta(seconds=10)
+        with patch("workspace.core.events.timezone.now", return_value=ten_seconds_ago):
+            self._round(conversation.pk, 7)
+            self._step(conversation.pk, tool="earlier", call_id="c0")
+        close_task(earlier, AITask.Status.COMPLETED)
         self._start_generation(conversation)
 
         _stream, events = open_stream(self.user)

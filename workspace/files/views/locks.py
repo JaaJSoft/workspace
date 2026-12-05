@@ -13,12 +13,10 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from workspace.core.events import emit
-
-from ..events import LockReleased
 from ..models import File
 from ..queries import FilePermission
 from ..serializers import FileLocked, FileLockSerializer, locked_payload
+from ..services import locks
 from .context import NodeMixin
 
 LOCK_TTL = timedelta(minutes=5)
@@ -56,23 +54,19 @@ class FileLockView(NodeMixin, APIView):
     def put(self, request, uuid):
         now = timezone.now()
         deadline = now + LOCK_TTL
-        mine = File.objects.filter(pk=self.node.pk)
-        # Each condition sits in the UPDATE itself, not in the row read
-        # earlier: the lock can change hands in between, and of two requests
-        # that both read it as free only one may win.
         # Only the caller's app lock (no token) is renewed: a WOPI or DAV lock
         # of theirs keeps the deadline its protocol set.
-        taken = mine.filter(locked_by=request.user, lock_token="").update(
-            lock_expires_at=deadline
-        ) or (
+        taken = locks.keep(
+            self.node, request.user, Q(lock_token=""), lock_expires_at=deadline
+        ) or locks.acquire(
+            self.node,
+            request.user,
+            Q(locked_by__isnull=True) | Q(lock_expires_at__lte=now),
+            locked_at=now,
+            lock_expires_at=deadline,
             # An app lock carries no token. Clearing the previous holder's is
             # what stops their WOPI or DAV client from refreshing this one.
-            mine.filter(Q(locked_by__isnull=True) | Q(lock_expires_at__lte=now)).update(
-                locked_by=request.user,
-                locked_at=now,
-                lock_expires_at=deadline,
-                lock_token="",
-            )
+            lock_token="",
         )
         current = self._current()
         if not taken and not (
@@ -89,16 +83,11 @@ class FileLockView(NodeMixin, APIView):
     def delete(self, request, uuid):
         # Someone else's live lock stays: handing it back for them and taking
         # it next would walk around the 423.
-        freed = (
-            File.objects.filter(pk=self.node.pk)
-            .filter(
-                Q(locked_by=request.user)
-                | Q(locked_by__isnull=True)
-                | Q(lock_expires_at__lte=timezone.now())
-            )
-            .update(locked_by=None, locked_at=None, lock_expires_at=None, lock_token="")
+        mine_or_past = Q(locked_by=request.user) | Q(
+            lock_expires_at__lte=timezone.now()
         )
-        if not freed:
-            raise FileLocked(locked_payload(self._current().locked_by))
-        emit(LockReleased, self.node, actor=request.user)
+        if not locks.release(self.node, mine_or_past, actor=request.user):
+            holder = self._current().locked_by
+            if holder is not None:
+                raise FileLocked(locked_payload(holder))
         return Response(status=status.HTTP_204_NO_CONTENT)

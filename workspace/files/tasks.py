@@ -170,6 +170,16 @@ def sweep_file_operations():
     return {"failed": failed, "purged": operations.purge_finished_operations()}
 
 
+@shared_task(
+    name="files.release_expired_locks", priority=NORMAL_PRIORITY, ignore_result=True
+)
+def release_expired_locks():
+    """Clear the locks past their deadline, so the people waiting are told."""
+    from workspace.files.services import locks
+
+    return locks.release_expired()
+
+
 @shared_task(name="files.purge_trash", priority=BACKGROUND_PRIORITY)
 def purge_trash():
     """Hard-delete files that have been in trash longer than TRASH_RETENTION_DAYS."""

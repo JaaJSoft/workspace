@@ -331,7 +331,13 @@ class File(models.Model):
             models.Index(fields=["owner", "created_at"]),
             models.Index(fields=["owner", "deleted_at"], name="file_owner_del_idx"),
             models.Index(fields=["group", "deleted_at"], name="file_group_del_idx"),
-            models.Index(fields=["locked_by", "lock_expires_at"], name="file_lock_idx"),
+            # Held by the locked files alone: what the sweep of the locks past
+            # their deadline reads every minute.
+            models.Index(
+                fields=["lock_expires_at"],
+                condition=Q(lock_expires_at__isnull=False),
+                name="file_lock_deadline",
+            ),
             # `size` is a key column of the three indexes below, not INCLUDE
             # (which SQLite ignores): SUM(size) reads the index alone on both.
             models.Index(

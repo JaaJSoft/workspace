@@ -102,6 +102,12 @@ CELERY_BEAT_SCHEDULE = {
         "task": "files.sweep_file_operations",
         "schedule": crontab(minute="*/10"),
     },
+    # Locks whose editor went away without handing them back.
+    "release-expired-locks": {
+        "task": "files.release_expired_locks",
+        "schedule": 60.0,  # Every minute
+        "options": {"expires": 60.0},
+    },
     "purge-stale-uploads": {
         "task": "core.purge_stale_uploads",
         "schedule": crontab(hour=2, minute=40),  # Every day at 2:40 AM

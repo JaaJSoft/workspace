@@ -1061,7 +1061,7 @@ class LockHolderChangeTests(APITestCase):
         self.client.force_authenticate(self.bob)
         self.assertEqual(self.client.put(self.url).status_code, status.HTTP_200_OK)
 
-        self.assertFalse(wopi_locks.unlock(self.file, "wopi-1").ok)
+        self.assertFalse(wopi_locks.unlock(self.file, self.alice, "wopi-1").ok)
         self.assertFalse(wopi_locks.refresh(self.file, "wopi-1").ok)
         self.assertEqual(wopi_locks.current_lock_token(self.file), "")
         self.file.refresh_from_db()

@@ -97,7 +97,21 @@ class FileDeleted(_AboutTheFileItself):
     type = "files.file.deleted"
 
 
+class LockAcquired(_AboutPartOfAFile):
+    """The file has a holder it did not have: nobody else writes it until
+    ``files.lock.released``, or until someone else is announced as its holder
+    (a lock past its deadline, taken before it was cleared)."""
+
+    type = "files.lock.acquired"
+
+    # The one who took it, under the name the lock itself gives them.
+    actor = None
+    locked_by = ActorField()
+
+
 class LockReleased(_AboutPartOfAFile):
+    """Nobody holds the file anymore: handed back, or past its deadline."""
+
     type = "files.lock.released"
     # The page that let go of the lock would take it again.
     skip_actor = True

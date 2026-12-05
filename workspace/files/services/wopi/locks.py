@@ -19,6 +19,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from ...models import File
+from ..locks import acquire, release
 
 # WOPI locks expire after 30 minutes unless refreshed (protocol constant).
 WOPI_LOCK_DURATION = timedelta(minutes=30)
@@ -74,34 +75,22 @@ def lock(file_obj, user, lock_id: str, old_lock_id: str = "") -> LockOutcome:
             | Q(lock_token=lock_id)
             | (Q(lock_token="") & Q(locked_by=user))
         )
-    updated = (
-        File.objects.filter(pk=file_obj.pk)
-        .filter(expected)
-        .update(
-            lock_token=lock_id,
-            locked_by=user,
-            locked_at=now,
-            lock_expires_at=now + WOPI_LOCK_DURATION,
-        )
+    locked = acquire(
+        file_obj,
+        user,
+        expected,
+        lock_token=lock_id,
+        locked_at=now,
+        lock_expires_at=now + WOPI_LOCK_DURATION,
     )
-    if not updated:
+    if not locked:
         return _conflict(file_obj)
     return LockOutcome(ok=True)
 
 
-def unlock(file_obj, lock_id: str) -> LockOutcome:
-    now = timezone.now()
-    updated = (
-        File.objects.filter(pk=file_obj.pk, lock_token=lock_id)
-        .filter(Q(lock_expires_at__gt=now))
-        .update(
-            lock_token="",
-            locked_by=None,
-            locked_at=None,
-            lock_expires_at=None,
-        )
-    )
-    if not updated:
+def unlock(file_obj, user, lock_id: str) -> LockOutcome:
+    live = Q(lock_token=lock_id) & Q(lock_expires_at__gt=timezone.now())
+    if not release(file_obj, live, actor=user):
         return _conflict(file_obj)
     return LockOutcome(ok=True)
 

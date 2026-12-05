@@ -26,6 +26,7 @@ from wsgidav.lock_man.lock_manager import LockManager
 
 from workspace.common.logging import scrub
 from workspace.files.models import File
+from workspace.files.services import locks as file_locks
 from workspace.files.services.locking import conflicting_lock
 
 from . import namespace
@@ -75,28 +76,12 @@ class AppLockManager(LockManager):
         when a resource is deleted or moved, so a vanished file never leaves
         the app lock set behind it.
         """
-        # Read the row before the UPDATE clears the token it is found by, so
-        # the editors watching this file can be told it is writable again -
-        # the same ``files.lock.released`` the in-app endpoint pushes on DELETE.
-        file_obj = (
-            File.objects.filter(lock_token=token, deleted_at__isnull=True)
-            .select_related("locked_by")
-            .first()
-        )
+        file_obj = File.objects.filter(lock_token=token).first()
         super().release(token)
-        cleared = File.objects.filter(lock_token=token).update(
-            locked_by=None,
-            locked_at=None,
-            lock_expires_at=None,
-            lock_token="",
-        )
-        if cleared and file_obj is not None:
-            from workspace.core.events import emit
-            from workspace.files.events import LockReleased
-
+        if file_obj is not None:
             # No actor: the holder's own pages are told too, a lock taken
             # from another program being theirs to see go.
-            emit(LockReleased, file_obj)
+            file_locks.release(file_obj, Q(lock_token=token))
 
 
 def _dav_file(url, principal):
@@ -136,17 +121,13 @@ def _bind(file_obj, user, lock):
     can't be silently overwritten.
     """
     now = timezone.now()
-    bound = bool(
-        File.objects.filter(pk=file_obj.pk)
-        .filter(
-            Q(locked_by__isnull=True) | Q(lock_expires_at__lte=now) | Q(locked_by=user),
-        )
-        .update(
-            locked_by=user,
-            locked_at=now,
-            lock_expires_at=_expiry(lock),
-            lock_token=lock["token"],
-        )
+    bound = file_locks.acquire(
+        file_obj,
+        user,
+        Q(locked_by__isnull=True) | Q(lock_expires_at__lte=now) | Q(locked_by=user),
+        locked_at=now,
+        lock_expires_at=_expiry(lock),
+        lock_token=lock["token"],
     )
     if not bound:
         logger.info(

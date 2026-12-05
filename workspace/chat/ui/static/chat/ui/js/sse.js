@@ -407,10 +407,19 @@ window.chatSseMixin = function chatSseMixin() {
     // The bubble a reply's tool calls stack in sits at the end of the
     // conversation, so a reader there follows it the way they follow a
     // message that arrives. One further up, or on an older page, stays put.
+    // A single scroll, not scrollToBottom(): its follow would also chase a
+    // row the reader opens. The bubble has its full size once drawn.
     _followBotWork(change) {
-      const following = !this.hasNewerMessages && this._isNearBottom();
+      const container = this.$refs.messagesContainer;
+      const following = !!container && !this.hasNewerMessages && this._isNearBottom();
+      const top = container?.scrollTop;
       change();
-      if (following) this.$nextTick(() => this.scrollToBottom());
+      if (!following) return;
+      this.$nextTick(() => {
+        // Scrolled up while the change was being drawn: they left the end.
+        if (container.scrollTop < top) return;
+        container.scrollTop = container.scrollHeight;
+      });
     },
 
     // The reply is over, posted or not: a cancelled one ends without a

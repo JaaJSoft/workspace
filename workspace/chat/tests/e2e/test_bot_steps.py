@@ -207,6 +207,22 @@ class BotStepScrollTests(_BotStepCase):
         expect(rows.last).to_be_in_viewport()
         self.assertLess(self._distance_from_end(), 8)
 
+    def test_opening_a_row_right_after_a_tool_starts_does_not_scroll(self):
+        # Following the bubble is about what the reply adds, not about a row
+        # the reader unfolds to read what a tool was called with.
+        self._open_conversation()
+        expect(self.page.get_by_text("Message 39")).to_be_in_viewport()
+        self.page.wait_for_timeout(self.SETTLED_MS)
+        self._run_tools()
+        container = self.page.locator("[x-ref=messagesContainer]")
+        top = container.evaluate("c => c.scrollTop")
+
+        self.page.locator("chat-tool-call").last.locator("summary").click()
+        expect(self.page.get_by_text("location").last).to_be_visible()
+        self.page.wait_for_timeout(300)
+
+        self.assertEqual(container.evaluate("c => c.scrollTop"), top)
+
     def test_a_reader_further_up_is_left_where_they_are(self):
         self._open_conversation()
         expect(self.page.get_by_text("Message 39")).to_be_in_viewport()

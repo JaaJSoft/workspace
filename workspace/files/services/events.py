@@ -24,7 +24,12 @@ from ..events import (
     FileUpdated,
 )
 from ..models import File, FileEvent
-from ..queries import FilePermission, access_arms, accessible_file_ids
+from ..queries import (
+    FilePermission,
+    access_arms,
+    accessible_file_ids,
+    users_reaching,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +133,39 @@ def _announce(event, *, bulk, settle):
         delay=SETTLE_SECONDS if settle else None,
         saved_at=event.created_at,
     )
+
+
+def reached_apart(folder):
+    """``[(node, user ids)]``: what *folder* holds that some people reach
+    without reaching *folder*, each with those people.
+
+    Access is per node. A file shared from inside a private folder is all its
+    reader sees of that folder, so an event about the folder, which speaks for
+    what it holds, never reaches them: they are told of their file.
+
+    Reads the live rows under *folder*: before they are trashed, or once they
+    are back.
+    """
+    if folder.node_type != File.NodeType.FOLDER:
+        return []
+    told_of_the_folder = users_reaching(folder)
+    shared = File.objects.filter(
+        folder._descendant_filter(include_self=False),
+        deleted_at__isnull=True,
+        shares__isnull=False,
+    ).distinct()
+    apart = []
+    for node in shared:
+        users = users_reaching(node) - told_of_the_folder
+        if users:
+            apart.append((node, users))
+    return apart
+
+
+def announce_apart(event_cls, apart, actor):
+    """Tell the readers of ``reached_apart`` what happened to their node."""
+    for node, users in apart:
+        emit(event_cls, node, actor=actor, to=users)
 
 
 def overtaken(announced):

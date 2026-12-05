@@ -61,19 +61,28 @@ class FileMoved(_AboutTheFileItself):
 
 
 class FileTrashed(_AboutTheFileItself):
-    """Moved to the trash; a folder speaks for all it holds."""
+    """Moved to the trash. A folder speaks for all it holds to who reaches
+    it; who reaches a file in it and not the folder is told of that file."""
 
     type = "files.file.trashed"
 
 
 class FileRestored(_AboutTheFileItself):
-    """Back from the trash; a folder speaks for all it holds."""
+    """Back from the trash, with what was trashed along with it."""
 
     type = "files.file.restored"
 
+    # False for a folder that came back alone, because something it holds was
+    # restored (``recursive``, handed to ``emit()``): the rest of what was
+    # trashed with it stays in the trash.
+    is_recursive = serializers.SerializerMethodField()
+
+    def get_is_recursive(self, file) -> bool:
+        return self.context.get("recursive", True)
+
 
 class FileDeleted(_AboutTheFileItself):
-    """Gone for good; a folder speaks for all it held.
+    """Gone for good. A folder speaks for all it held, as for the trash.
 
     Always handed its recipients (``to``): the rows that say who reached the
     file are gone with it by the time the event goes out.

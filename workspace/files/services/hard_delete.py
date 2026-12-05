@@ -16,6 +16,7 @@ someone or something decided calls: they announce it. ``hard_delete_tree`` and
 of (a copy or an extraction that failed halfway).
 """
 
+import logging
 from itertools import batched
 
 from django.db import transaction
@@ -27,36 +28,122 @@ from ..events import FileDeleted
 from ..models import File
 from ..queries import users_reaching
 
+logger = logging.getLogger(__name__)
+
 HARD_DELETE_BATCH_SIZE = 500
 
 
 def delete_for_good(node, *, acting_user=None):
     """Permanently delete *node* and its subtree, and announce it."""
-    uuid = node.pk
-    # Read first: the shares that say who reaches it go with it.
-    told = users_reaching(node)
-    hard_delete_tree(node)
-    emit(FileDeleted, {"uuid": uuid}, actor=acting_user, to=told)
+    below = []
+    if node.node_type == File.NodeType.FOLDER:
+        below = _descendants_by_level(node)
+    parents = {node.pk: node.parent_id}
+    parents.update(pair for level in below for pair in level)
+    deepest_first = [pk for level in reversed(below) for pk, _ in level]
+
+    def delete():
+        _delete_pks_in_batches(deepest_first)
+        # Through the instance, so the caller's object ends up like any
+        # deleted one.
+        node.delete()
+
+    _announcing(parents, delete, acting_user)
 
 
 def delete_for_good_in_batches(queryset, *, acting_user=None):
     """Permanently delete every row of *queryset*, and announce it.
 
-    One event per outermost row, which speaks for what it held, and only for
-    a row that is gone: one that stopped matching *queryset* meanwhile stays.
+    A row that stopped matching *queryset* meanwhile stays, and is not
+    announced.
     """
-    outermost = queryset.exclude(parent__in=queryset.values("pk"))
-    # Read whole before the first delete: a cursor held open across the write
-    # transactions below makes SQLite raise "database is locked".
-    told = {
-        node.pk: users_reaching(node)
-        for node in list(outermost.only("uuid", "owner_id", "group_id"))
-    }
-    hard_delete_in_batches(queryset)
-    left = set(File.objects.filter(pk__in=told).values_list("pk", flat=True))
-    for uuid, users in told.items():
-        if uuid not in left:
-            emit(FileDeleted, {"uuid": uuid}, actor=acting_user, to=users)
+    parents = dict(queryset.order_by().values_list("pk", "parent_id"))
+    _announcing(parents, lambda: hard_delete_in_batches(queryset), acting_user)
+
+
+def _announcing(parents, delete, acting_user):
+    """Run *delete* on the rows of *parents*, and announce what is gone.
+
+    Also when it fails: a batch that committed before the failure took its
+    rows away, and nobody would ever be told. Inside a transaction that then
+    rolls back, the announcements go with it.
+    """
+    leaving = _Leaving(parents)
+    try:
+        delete()
+    except BaseException:
+        try:
+            leaving.announce(acting_user)
+        except Exception:
+            logger.exception("Could not announce a deletion that failed halfway")
+        raise
+    leaving.announce(acting_user)
+
+
+class _Leaving:
+    """What a deletion is about to remove, and who is told of each part.
+
+    Read before the delete: the shares that say who reaches a row go with it.
+
+    One event per outermost row, which speaks for what it held to the people
+    who reach it. Access is per node, so someone may reach a file inside a
+    folder they do not see: they are told of that file. A shortcut elsewhere
+    to a row that goes is deleted with it, and has its own readers.
+    """
+
+    def __init__(self, parents):
+        # pk -> parent pk, of every row about to go.
+        self.parents = parents
+        outermost = [pk for pk, parent in parents.items() if parent not in parents]
+        self.reaching = _reaching(File.objects.filter(pk__in=outermost))
+        shared = (
+            File.objects.filter(pk__in=list(parents), shares__isnull=False)
+            .exclude(pk__in=outermost)
+            .distinct()
+        )
+        self.apart = {}
+        for pk, users in _reaching(shared).items():
+            users = users - self._reaching_its_outermost(pk)
+            if users:
+                self.apart[pk] = users
+        self.shortcuts = _reaching(
+            File.objects.filter(shortcut_target__in=list(parents)).exclude(
+                pk__in=list(parents)
+            )
+        )
+
+    def _reaching_its_outermost(self, pk):
+        while self.parents.get(pk) in self.parents:
+            pk = self.parents[pk]
+        return self.reaching.get(pk, set())
+
+    def announce(self, acting_user):
+        watched = [*self.parents, *self.shortcuts]
+        left = set(File.objects.filter(pk__in=watched).values_list("pk", flat=True))
+        for pk, parent in self.parents.items():
+            if pk in left:
+                continue
+            users = self.apart.get(pk, set())
+            if parent not in self.parents or parent in left:
+                # Nothing above it went: it is the one that speaks.
+                users = users | self._reaching_its_outermost(pk)
+            self._tell(pk, users, acting_user)
+        for pk, users in self.shortcuts.items():
+            if pk not in left:
+                self._tell(pk, users, acting_user)
+
+    @staticmethod
+    def _tell(pk, users, acting_user):
+        if users:
+            emit(FileDeleted, {"uuid": pk}, actor=acting_user, to=users)
+
+
+def _reaching(queryset):
+    """``{pk: ids of the users reaching it}`` for the rows of *queryset*."""
+    # Read whole: a cursor held open across the write transactions of a
+    # deletion makes SQLite raise "database is locked".
+    rows = list(queryset.only("uuid", "owner_id", "group_id"))
+    return {row.pk: users_reaching(row) for row in rows}
 
 
 def hard_delete_in_batches(queryset):
@@ -80,16 +167,22 @@ def hard_delete_tree(node):
 
 
 def _descendant_pks_deepest_first(folder):
+    return [pk for level in reversed(_descendants_by_level(folder)) for pk, _ in level]
+
+
+def _descendants_by_level(folder):
+    """``[(pk, parent pk)]`` of what *folder* holds, one list per level down."""
     # Walks the parent links rather than matching ``path``: two trashed folders
     # can share a path, and a prefix match would take the other one's subtree.
     levels = []
     frontier = [folder.pk]
     while frontier:
-        frontier = list(
-            File.objects.filter(parent_id__in=frontier).values_list("pk", flat=True)
+        level = list(
+            File.objects.filter(parent_id__in=frontier).values_list("pk", "parent_id")
         )
-        levels.append(frontier)
-    return [pk for level in reversed(levels) for pk in level]
+        frontier = [pk for pk, _ in level]
+        levels.append(level)
+    return levels
 
 
 def _delete_pks_in_batches(pks, still_matching=None):

@@ -3,6 +3,7 @@ from django.urls import path
 from .views import (
     comments,
     content,
+    conversions,
     events,
     files,
     graph,
@@ -81,6 +82,11 @@ urlpatterns = [
         f"{FILES}/uploads/<uuid:uuid>/finalize",
         uploads.UploadSessionFinalizeView.as_view(),
         name="file-upload-session-finalize",
+    ),
+    path(
+        f"{FILES}/conversions",
+        conversions.ConversionListView.as_view(),
+        name="file-conversions",
     ),
     path(
         f"{FILES}/operations",

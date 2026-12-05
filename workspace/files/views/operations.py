@@ -45,8 +45,8 @@ class FileOperationListView(APIView):
     @extend_schema(
         summary="Start a batch operation",
         description=(
-            "Move, copy, trash, restore, purge or extract the given items, "
-            "or empty the caller's trash. This is the only way to do any of "
+            "Move, copy, trash, restore, purge, extract or optimize the given "
+            "items, or empty the caller's trash. This is the only way to do any of "
             "these. The items are named one by one in 'items', or by "
             "'query': a listing, whose every node at the time of the request "
             "is an item. The request only records the batch: a worker goes "

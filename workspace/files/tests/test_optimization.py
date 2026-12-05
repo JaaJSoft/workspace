@@ -190,6 +190,15 @@ class OptimizeItemTests(OptimizeFixture):
 
         self.assertEqual(refused.exception.reason, Refusal.NOT_ALLOWED)
 
+    def test_a_file_whose_bytes_are_gone_is_refused(self):
+        self.photo.content.storage.delete(self.photo.content.name)
+
+        with self.assertRaises(Refused) as refused:
+            optimize_item(self.alice, self.photo)
+
+        self.assertEqual(refused.exception.reason, Refusal.NO_CONTENT)
+        self.assertEqual(File.objects.get(pk=self.photo.pk).name, "beach.jpg")
+
     def test_a_full_quota_refuses_the_conversion_before_anything_changes(self):
         UserStorageQuota.objects.create(user=self.alice, quota_bytes=len(self.original))
 
@@ -277,3 +286,27 @@ class OptimizeOperationTests(OptimizeFixture):
         (error,) = response.json()["errors"]
         self.assertEqual(error["reason"], "not_convertible")
         self.assertEqual(error["message"], "This file cannot be converted.")
+
+
+class ConversionListTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.client.force_authenticate(
+            User.objects.create_user(username="alice", password="pass")
+        )
+
+    def test_lists_what_each_conversion_does(self):
+        response = self.client.get("/api/v1/files/conversions")
+
+        self.assertEqual(response.status_code, 200)
+        (jpeg,) = response.json()
+        self.assertEqual(jpeg["id"], "jpeg_to_jpeg_xl")
+        self.assertEqual(jpeg["types"], ["jpeg"])
+        self.assertEqual(jpeg["extension"], "jxl")
+        self.assertIs(jpeg["lossless"], True)
+        self.assertIn("without any loss of quality", jpeg["description"])
+
+    def test_anonymous_callers_are_turned_away(self):
+        self.assertIn(
+            APIClient().get("/api/v1/files/conversions").status_code, (401, 403)
+        )

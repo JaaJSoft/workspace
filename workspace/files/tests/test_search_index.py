@@ -11,18 +11,28 @@ from rest_framework.test import APITestCase
 
 from workspace.common.documents import extraction
 from workspace.common.search import apply_fulltext, fts5_available
-from workspace.common.task_priority import NORMAL_PRIORITY
 from workspace.common.tests.office_fixtures import make_docx
 from workspace.common.tests.pdf_fixtures import make_pdf
-from workspace.files.models import File, FileEvent, SearchIndexState
+from workspace.core.events import subscriber_name, subscriber_registry
+from workspace.core.tests.subscribers import about
+from workspace.files.events import (
+    FileCreated,
+    FileMoved,
+    FileRenamed,
+    FileRestored,
+    FileUpdated,
+)
+from workspace.files.models import File, SearchIndexState
 from workspace.files.services import trash, tree
 from workspace.files.services.processors import get_processor
+from workspace.files.services.search_events import index_on_event
 from workspace.files.services.search_index import (
     EXTRACTOR_VERSION,
     FILES_FTS,
     build_document,
     build_documents,
     index_file,
+    index_node,
     pending_search_qs,
     unindex_file,
     write_documents,
@@ -307,61 +317,57 @@ class PendingSearchTests(TestCase):
         self.assertFalse(SearchIndexState.objects.exists())
 
 
-class EventHandlerTests(TestCase):
+class SubscriberTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="alice", password="pw")
         self.file = File.objects.create(
             name="note.md", node_type=File.NodeType.FILE, owner=self.user
         )
 
-    def _run(self, action):
-        from workspace.files.services.search_events import (
-            index_search_document_for_event,
-        )
-
-        event = FileEvent.objects.create(file=self.file, actor=self.user, action=action)
+    def _run(self, event_cls):
         with mock.patch(
-            "workspace.files.tasks.index_search_document.apply_async"
-        ) as apply_async:
-            index_search_document_for_event(event, NORMAL_PRIORITY)
-        return apply_async
+            "workspace.files.services.search_events.index_node"
+        ) as index_node:
+            index_on_event(about(event_cls, self.file.pk))
+        return index_node
 
-    def test_content_replaced_queues_a_reindex(self):
-        apply_async = self._run(FileEvent.Action.CONTENT_REPLACED)
-        apply_async.assert_called_once_with(
-            (str(self.file.pk), False), priority=NORMAL_PRIORITY
+    def test_new_content_writes_the_document_again(self):
+        self._run(FileUpdated).assert_called_once_with(
+            str(self.file.pk), include_descendants=False
         )
 
-    def test_rename_queues_a_reindex(self):
-        apply_async = self._run(FileEvent.Action.RENAMED)
-        apply_async.assert_called_once_with(
-            (str(self.file.pk), False), priority=NORMAL_PRIORITY
+    def test_a_rename_writes_the_document_again(self):
+        self._run(FileRenamed).assert_called_once_with(
+            str(self.file.pk), include_descendants=False
         )
 
-    def test_create_also_covers_descendants(self):
-        # A copied folder records one CREATED event for its root; the copied
+    def test_a_return_from_the_trash_writes_the_document_again(self):
+        self._run(FileRestored).assert_called_once_with(
+            str(self.file.pk), include_descendants=False
+        )
+
+    def test_a_creation_also_covers_descendants(self):
+        # A copied folder announces one creation, for its root; the copied
         # subtree would otherwise stay unindexed.
-        apply_async = self._run(FileEvent.Action.CREATED)
-        apply_async.assert_called_once_with(
-            (str(self.file.pk), True), priority=NORMAL_PRIORITY
+        self._run(FileCreated).assert_called_once_with(
+            str(self.file.pk), include_descendants=True
         )
 
+    def test_a_move_is_not_followed(self):
+        subscriber = subscriber_registry.get(subscriber_name(index_on_event))
 
-class IndexTaskTests(_FtsTestCase):
+        self.assertFalse(subscriber.hears(FileMoved.type))
+
+
+class IndexNodeTests(_FtsTestCase):
     def test_unknown_uuid_is_reported_not_raised(self):
-        from workspace.files.tasks import index_search_document
-
-        result = index_search_document("00000000-0000-0000-0000-000000000000", False)
+        result = index_node("00000000-0000-0000-0000-000000000000", False)
         self.assertEqual(result["status"], "not_found")
 
     def test_malformed_uuid_is_reported_not_raised(self):
-        from workspace.files.tasks import index_search_document
-
-        self.assertEqual(index_search_document("not-a-uuid")["status"], "not_found")
+        self.assertEqual(index_node("not-a-uuid")["status"], "not_found")
 
     def test_descendants_are_indexed_with_the_root(self):
-        from workspace.files.tasks import index_search_document
-
         folder = File.objects.create(
             name="Kitchen", node_type=File.NodeType.FOLDER, owner=self.user
         )
@@ -373,7 +379,7 @@ class IndexTaskTests(_FtsTestCase):
             owner=self.user,
             content=ContentFile(b"nested cardamom", name="child.md"),
         )
-        result = index_search_document(str(folder.pk), True)
+        result = index_node(str(folder.pk), True)
         self.assertEqual(result["indexed"], 2)
         with connection.cursor() as c:
             c.execute(

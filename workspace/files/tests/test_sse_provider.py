@@ -4,6 +4,7 @@ from django.test import TestCase
 
 from workspace.core.events import emit
 from workspace.core.tests.streams import OpenStream
+from workspace.core.tests.subscribers import held_subscribers
 from workspace.files.events import FileCreated, FileUpdated, LockReleased
 from workspace.files.services import tree
 from workspace.files.sse_provider import SLUG
@@ -21,7 +22,8 @@ class FilesStreamTests(TestCase):
         )
 
     def _emit(self, *args, **kwargs):
-        with self.captureOnCommitCallbacks(execute=True):
+        # Held: what follows a file (its pipeline) announces events of its own.
+        with held_subscribers(), self.captureOnCommitCallbacks(execute=True):
             emit(*args, **kwargs)
 
     def test_event_reaches_the_owner_once(self):

@@ -1,5 +1,9 @@
 <!-- Office viewer: WOPI editor iframe (Collabora / OnlyOffice / OOS) -->
-<div class="flex flex-col h-full relative" x-data="officeViewerData()">
+<div
+  class="flex flex-col h-full relative"
+  x-data="officeViewerData()"
+  data-viewer-live
+>
   {# The editor mandates a form POST carrying the access token - a plain iframe src would leak it in the URL #}
   <form
     x-ref="wopiForm"

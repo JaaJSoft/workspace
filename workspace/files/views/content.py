@@ -29,11 +29,9 @@ from workspace.common.http_ranges import (
     stream_range,
 )
 from workspace.common.stored_content import is_active_content, protect_stored_content
-from workspace.core.events import emit
 from workspace.notifications.services.notifications import notify
 from workspace.users.services.settings import get_user_language
 
-from ..events import FileUpdated
 from ..metrics import FILES_DOWNLOAD_BYTES
 from ..models import File
 from ..queries import FilePermission, can_access
@@ -232,7 +230,6 @@ class FileContentView(NodeMixin, APIView):
                 expected_hash=expected,
                 edit=True,
             )
-        emit(FileUpdated, file_obj, actor=user)
         if self.permission == FilePermission.WRITE:
             self._tell_owner(file_obj, user)
         saved = answered_node(user, file_obj.pk)

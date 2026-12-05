@@ -15,7 +15,6 @@ from django.utils import timezone
 from workspace.files.models import File, FileScan, MediaInfo
 from workspace.files.services import trash, tree
 from workspace.files.services.content_writes import update_content
-from workspace.files.services.event_dispatch import run_handlers
 from workspace.files.services.media_info import (
     is_probe_candidate,
     parse_report,
@@ -221,12 +220,8 @@ class PipelineTests(MediaInfoTestCase):
 
     @patch("workspace.files.services.ffmpeg.probe", return_value=_REPORT)
     def test_an_upload_is_probed_once_committed(self, _probe):
-        with patch(
-            "workspace.files.tasks.run_file_event_handlers.delay",
-            side_effect=run_handlers,
-        ):
-            with self.captureOnCommitCallbacks(execute=True):
-                f = self._upload("clip.webm")
+        with self.captureOnCommitCallbacks(execute=True):
+            f = self._upload("clip.webm")
 
         self.assertEqual(MediaInfo.objects.get(file=f).duration, 12.5)
 

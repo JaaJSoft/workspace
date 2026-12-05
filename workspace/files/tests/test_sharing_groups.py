@@ -17,6 +17,7 @@ from rest_framework.test import APITestCase
 
 from workspace.core.events import emit
 from workspace.core.tests.streams import OpenStream
+from workspace.core.tests.subscribers import held_subscribers
 from workspace.files.events import FileUpdated
 from workspace.files.models import File, FileEvent, FileShare
 from workspace.files.queries import (
@@ -468,7 +469,7 @@ class GroupShareFanOutTests(GroupShareFixtures, TestCase):
         self._share_with_team()
         member_stream = OpenStream(self.member, SLUG)
         outsider_stream = OpenStream(self.outsider, SLUG)
-        with self.captureOnCommitCallbacks(execute=True):
+        with held_subscribers(), self.captureOnCommitCallbacks(execute=True):
             emit(FileUpdated, self.file, actor=self.owner)
         self.assertEqual(len(member_stream.wake()), 1)
         self.assertEqual(outsider_stream.wake(), [])

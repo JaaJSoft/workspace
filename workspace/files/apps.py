@@ -164,8 +164,8 @@ class FilesConfig(AppConfig):
         # Deployment-time configuration validation (import registers the check).
         from workspace.files import checks  # noqa: F401
 
-        # Register the upload processors and the file-event handlers (import
-        # for the register_processor and @on_file_event side effects).
+        # Register the upload processors and the subscribers of the files
+        # events (import for the register_processor and @on_event side effects).
         from workspace.files.services import (  # noqa: F401
             content_hash,
             details,

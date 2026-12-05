@@ -13,8 +13,13 @@ from workspace.common.search import fts5_available
 from workspace.common.task_priority import LOW_PRIORITY
 from workspace.common.tests.parameter_limit import sqlite_parameter_limit
 from workspace.common.tests.task_queue import queued_tasks
+from workspace.core.events import subscriber_name
+from workspace.core.sse_registry import read_user_events
+from workspace.core.tests.subscribers import by_subscriber, held_subscribers
 from workspace.files.models import File, FileFavorite, FileTag, SearchIndexState, Tag
 from workspace.files.services import quota, trash, tree
+from workspace.files.services.processors import run_pipeline_on_event
+from workspace.files.services.search_events import index_on_event
 from workspace.imports.importers.base import ImportContext, JobFailed, Outcome
 from workspace.imports.importers.files import FilesImporter
 from workspace.imports.models import ImportConnection, ImportJob, ImportJobItem
@@ -551,44 +556,53 @@ class FilesImporterTests(ImporterTestCase):
             self._run(job)
 
 
+PIPELINE = subscriber_name(run_pipeline_on_event)
+INDEX = subscriber_name(index_on_event)
+
+
 class FollowUpPriorityTests(ImporterTestCase):
     """An import must not hold up the processing of the files people upload."""
 
     def _files_tasks(self, job, run=()):
         with (
-            queued_tasks(run=run) as sent,
+            queued_tasks(run=run, label=by_subscriber) as sent,
             self.captureOnCommitCallbacks(execute=True),
         ):
             self.assertIs(self._run(job), Outcome.DONE)
-        return [task for task in sent if task[0].startswith("files.")]
+        return [
+            task for task in sent if task[0].startswith(("files.", "workspace.files."))
+        ]
 
-    def test_imported_files_and_folders_queue_their_tasks_at_low_priority(self):
+    def test_imported_files_and_folders_are_followed_at_low_priority(self):
         sent = self._files_tasks(self._job())
 
-        # Three files, each processed and indexed; three folders, indexed. No
-        # dispatch task: the import already runs in a worker.
+        # Three files and three folders, each handed to the pipeline (which
+        # runs nothing on a folder) and to the search index.
         self.assertCountEqual(
-            sent,
-            [("files.process_file", LOW_PRIORITY)] * 3
-            + [("files.index_search_document", LOW_PRIORITY)] * 6,
+            sent, [(PIPELINE, LOW_PRIORITY)] * 6 + [(INDEX, LOW_PRIORITY)] * 6
         )
 
-    def test_a_replaced_file_queues_its_tasks_at_low_priority(self):
+    def test_a_replaced_file_is_followed_at_low_priority(self):
         root = tree.create_folder(self.user, "Nextcloud import")
         tree.create_file(self.user, "readme.txt", root, content=ContentFile(b"mine"))
 
         sent = self._files_tasks(self._job(on_conflict="replace"))
 
         self.assertCountEqual(
-            sent,
-            [("files.process_file", LOW_PRIORITY)] * 3
-            + [("files.index_search_document", LOW_PRIORITY)] * 5,
+            sent, [(PIPELINE, LOW_PRIORITY)] * 5 + [(INDEX, LOW_PRIORITY)] * 5
         )
 
+    def test_an_import_tells_no_stream_file_by_file(self):
+        # Held: the pipeline that follows a file announces events of its own.
+        with held_subscribers() as held, self.captureOnCommitCallbacks(execute=True):
+            self.assertIs(self._run(self._job()), Outcome.DONE)
+
+        entries, _position = read_user_events("files", self.user.pk)
+        self.assertEqual(entries, [])
+        self.assertTrue(held)
+
     def test_an_imported_file_is_still_processed_and_indexed(self):
-        self._files_tasks(
-            self._job(), run={"files.process_file", "files.index_search_document"}
-        )
+        self._files_tasks(self._job(), run={PIPELINE, INDEX})
 
         readme = self._files()["readme.txt"]
         self.assertEqual(readme.processing_status, File.ProcessingStatus.READY)

@@ -5,14 +5,15 @@ in step with the files.
 All are upload processors (files.services.processors): the upload pipeline
 runs them once an upload or a content replacement has committed, and the
 hourly catch-up analyzes whatever that path missed. Moves and renames are
-followed by file-event handlers of their own.
+followed by subscribers of the events Files announces.
 """
 
 from django.db import transaction
 from django.db.models import F, Q
 
-from workspace.files.models import File, FileEvent
-from workspace.files.services.event_dispatch import on_file_event
+from workspace.core.events import on_event
+from workspace.files.events import FileMoved, FileRenamed
+from workspace.files.models import File
 from workspace.files.services.processors import register_processor
 
 from .analysis import (
@@ -56,18 +57,23 @@ def _forget_photo(file_obj):
     forget_faces(file_obj)
 
 
-@on_file_event(FileEvent.Action.MOVED)
-def follow_moved_photo(event, priority=None):
+def _file_of(event):
+    """The file *event* is about, None once it is gone for good."""
+    return File.objects.filter(pk=event["data"]["uuid"]).first()
+
+
+@on_event(FileMoved.type)
+def follow_moved_photo(event):
     """A photo moved into a group folder, or given to another owner, leaves
     its owner's face library.
-
-    Its tasks keep their own priority: a move is never part of a bulk job.
 
     A folder's move is one event for the whole subtree, so the photos under
     it are looked up here. Those that become readable are left to the hourly
     catch-up: one event must not queue a task per photo of a large folder.
     """
-    moved = event.file
+    moved = _file_of(event)
+    if moved is None:
+        return
     if moved.node_type == File.NodeType.FOLDER:
         for photo in File.objects.filter(
             moved._descendant_filter(),
@@ -87,11 +93,12 @@ def follow_moved_photo(event, priority=None):
         _queue_embedding(moved)
 
 
-@on_file_event(FileEvent.Action.RENAMED)
-def follow_renamed_photo(event, priority=None):
+@on_event(FileRenamed.type)
+def follow_renamed_photo(event):
     """A photo or a video dated by its name follows the new one."""
-    if is_media_candidate(event.file):
-        redate_from_name(event.file)
+    renamed = _file_of(event)
+    if renamed is not None and is_media_candidate(renamed):
+        redate_from_name(renamed)
 
 
 def _queue_faces(file_obj):

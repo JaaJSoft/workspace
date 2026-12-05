@@ -1,5 +1,4 @@
 from datetime import UTC, datetime
-from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
@@ -7,7 +6,6 @@ from django.test import TestCase
 
 from workspace.files.services import trash, tree
 from workspace.files.services.content_writes import update_content
-from workspace.files.services.event_dispatch import run_handlers
 from workspace.files.services.processors import get_processor, run_pipeline
 from workspace.photos.models import MediaItem
 from workspace.photos.services.analysis import (
@@ -37,19 +35,17 @@ class ProcessorRegistrationTests(TestCase):
 
 
 class UploadDispatchTests(TestCase):
-    """The real path: a write records an event, its handlers run on commit."""
+    """The real path: a write announces an event, its subscribers follow it
+    once it commits."""
 
     def setUp(self):
         self.user = User.objects.create_user(username="alice", password="p")
 
     def _write(self, fn):
-        # The handlers run in a Celery task after commit; run them inline.
-        with patch(
-            "workspace.files.tasks.run_file_event_handlers.delay",
-            side_effect=run_handlers,
-        ):
-            with self.captureOnCommitCallbacks(execute=True):
-                return fn()
+        # Each subscriber runs in a Celery task after commit, which the test
+        # settings run in place.
+        with self.captureOnCommitCallbacks(execute=True):
+            return fn()
 
     def test_upload_with_exif_lands_on_its_capture_date(self):
         f = self._write(

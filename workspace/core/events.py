@@ -222,15 +222,22 @@ class SubscriberRegistry:
 subscriber_registry = SubscriberRegistry()
 
 
+def subscriber_name(handler):
+    """What the subscriber *handler* is registered and queued under."""
+    return f"{handler.__module__}.{handler.__qualname__}"
+
+
 def on_event(*patterns, priority=NORMAL_PRIORITY):
     """Run the decorated function for every event of the types *patterns*
     name, whole or by prefix (``chat.message.created``, ``chat.*``).
 
     It is called as ``handler(event)``, with the event as the stream sends it,
     in a task of its own at *priority*, once the event's transaction has
-    committed. Best effort: a function that raises is logged and not run
-    again, and an event whose task never got queued is lost. Never for what
-    must happen with the change: that belongs to the service making it.
+    committed. It does its work there: it is already off the request, and a
+    task that only queued another would double what a busy day sends. Best
+    effort: a function that raises is logged and not run again, and an event
+    whose task never got queued is lost. Never for what must happen with the
+    change: that belongs to the service making it.
 
     An ephemeral event (someone typing) reaches no subscriber.
     """
@@ -238,7 +245,7 @@ def on_event(*patterns, priority=NORMAL_PRIORITY):
     def decorator(handler):
         subscriber_registry.register(
             Subscriber(
-                name=f"{handler.__module__}.{handler.__qualname__}",
+                name=subscriber_name(handler),
                 patterns=patterns,
                 handler=handler,
                 priority=priority,
@@ -267,16 +274,20 @@ def run_subscriber(name, event):
         )
 
 
-def _queue_subscribers(subscribers, event):
+def _queue_subscribers(subscribers, event, priority, delay):
     if not subscribers:
         return
     from .tasks import run_event_subscriber
 
     for subscriber in subscribers:
+        options = {"priority": subscriber.priority}
+        if priority is not None:
+            # The larger number is the less urgent level.
+            options["priority"] = max(subscriber.priority, priority)
+        if delay:
+            options["countdown"] = delay
         try:
-            run_event_subscriber.apply_async(
-                (subscriber.name, event), priority=subscriber.priority
-            )
+            run_event_subscriber.apply_async((subscriber.name, event), **options)
         except Exception:
             logger.exception(
                 "Failed to queue event subscriber %s for %s",
@@ -308,7 +319,9 @@ def describe(event_cls, instance, *, actor=None, **context):
     return orjson.loads(orjson.dumps(serializer.data))
 
 
-def emit(event_cls, instance, *, actor=None, to=None, **context):
+def emit(
+    event_cls, instance, *, actor=None, to=None, priority=None, delay=None, **context
+):
     """Announce that *event_cls* happened to *instance*, by *actor*.
 
     Sent once the transaction commits, so whoever is told reads the change
@@ -316,11 +329,20 @@ def emit(event_cls, instance, *, actor=None, to=None, **context):
 
     *to* names the recipients - a user, an id, or several - for an event
     meant for someone in particular (a WebRTC signal for one peer). Without
-    it the type says who is told.
+    it the type says who is told. An empty one tells no stream: the event of
+    a long job that would bury what each reader's log holds.
+
+    *priority* and *delay* are about the subscribers alone, and no part of
+    the event. *priority* is for an event of something nobody waits on (a
+    bulk job): its subscribers run no sooner than that level, whatever
+    their own. *delay* holds them back that many seconds, for a change that
+    repeats (an editor saving while someone types): each then looks whether
+    its event is still the latest news before it works.
     """
     # A failed announcement must not turn a write that committed into an error.
     transaction.on_commit(
-        lambda: _deliver(event_cls, instance, actor, to, context), robust=True
+        lambda: _deliver(event_cls, instance, actor, to, context, priority, delay),
+        robust=True,
     )
 
 
@@ -330,7 +352,7 @@ def _user_ids(to):
     return {getattr(user, "pk", user) for user in to}
 
 
-def _deliver(event_cls, instance, actor, to, context):
+def _deliver(event_cls, instance, actor, to, context, priority=None, delay=None):
     context = {**context, "actor": actor}
     if to is None:
         recipients = set(event_cls.recipients(instance, context))
@@ -350,7 +372,7 @@ def _deliver(event_cls, instance, actor, to, context):
             _tell(event_cls, recipients, event)
     finally:
         # A stream that could not be told costs the subscribers nothing.
-        _queue_subscribers(subscribers, event)
+        _queue_subscribers(subscribers, event, priority, delay)
 
 
 def _tell(event_cls, recipients, event):

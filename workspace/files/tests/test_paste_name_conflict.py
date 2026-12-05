@@ -1,5 +1,7 @@
 """Copying or moving a file into a folder that already holds one with its name."""
 
+from unittest.mock import ANY
+
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.base import ContentFile
@@ -202,7 +204,10 @@ class GroupReplaceTests(APITestCase):
         ]
         actor = dict(UserSummarySerializer(self.user).data)
         # Told to the teammate, not to the page that replaced the file.
-        self.assertEqual(updates, [[{"uuid": str(self.theirs.pk), "actor": actor}], []])
+        self.assertEqual(
+            updates,
+            [[{"uuid": str(self.theirs.pk), "actor": actor, "saved_at": ANY}], []],
+        )
         self.assertTrue(
             Notification.objects.filter(
                 recipient=self.other, title__contains="plan.txt"

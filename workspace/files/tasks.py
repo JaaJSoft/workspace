@@ -31,9 +31,6 @@ User = get_user_model()
 # worker is killed outright.
 SYNC_USER_LOCK_TTL = max(int(2 * settings.FILES_SYNC_INTERVAL), 1800)
 
-# Rows fetched per page when indexing a subtree (see index_search_document).
-_INDEX_PAGE_SIZE = 500
-
 
 @shared_task(name="files.sync_all_users", priority=LOW_PRIORITY)
 def sync_all_users():
@@ -379,14 +376,6 @@ def sync_folder(user_id, folder_uuid=None):
     }
 
 
-@shared_task(name="files.run_file_event_handlers", priority=NORMAL_PRIORITY)
-def run_file_event_handlers(event_uuid, saved_at=None):
-    """Run the registered handlers for a recorded FileEvent (off-request)."""
-    from workspace.files.services.event_dispatch import run_handlers
-
-    run_handlers(event_uuid, saved_at=saved_at)
-
-
 @shared_task(name="files.process_file", priority=NORMAL_PRIORITY)
 def process_file(file_uuid):
     """Run the upload pipeline on one file whose content just landed.
@@ -398,59 +387,6 @@ def process_file(file_uuid):
 
     status = run_pipeline(file_uuid)
     return {"status": status or "skipped"}
-
-
-@shared_task(name="files.index_search_document", priority=NORMAL_PRIORITY)
-def index_search_document(file_uuid, include_descendants=False):
-    """Extract *file_uuid*'s text and write its full-text search document.
-
-    Never retried: an extractor that cannot read a blob will not
-    read it on the next attempt either, and a permanently unindexable file
-    must never turn into a retry loop. The hourly catch-up comes back for a
-    file whose document is missing or stale.
-    """
-    from django.core.exceptions import ValidationError
-
-    from workspace.files.models import File
-    from workspace.files.services.search_index import (
-        build_documents,
-        index_file,
-        write_documents,
-    )
-
-    try:
-        file_obj = File.objects.get(uuid=file_uuid)
-    except File.DoesNotExist, ValidationError, ValueError, TypeError:
-        # Hard-deleted between the event and this task, or a malformed id.
-        return {"status": "not_found"}
-
-    indexed = 1 if index_file(file_obj) else 0
-    skipped = 0 if indexed else 1
-
-    if include_descendants and file_obj.node_type == File.NodeType.FOLDER:
-        # A copied folder records a single CREATED event for its root, so the
-        # duplicated subtree would otherwise never be indexed. Paged by
-        # keyset rather than streamed: a read cursor held open across the
-        # write transactions below is what makes SQLite raise "database is
-        # locked" (see services/processors.py).
-        descendants = File.objects.filter(
-            file_obj._descendant_filter(include_self=False)
-        )
-        last_uuid = None
-        while True:
-            page_qs = descendants.order_by("uuid")
-            if last_uuid is not None:
-                page_qs = page_qs.filter(uuid__gt=last_uuid)
-            page = list(page_qs[:_INDEX_PAGE_SIZE])
-            if not page:
-                break
-            last_uuid = page[-1].uuid
-            batch = build_documents(page)
-            written = write_documents(batch)
-            indexed += written
-            skipped += len(page) - written
-
-    return {"status": "ok", "indexed": indexed, "failed": skipped}
 
 
 @shared_task(name="files.scan_file", priority=NORMAL_PRIORITY)

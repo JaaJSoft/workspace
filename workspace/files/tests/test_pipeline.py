@@ -1,5 +1,6 @@
 """The upload pipeline: every processor run on a file whose content landed."""
 
+import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -10,24 +11,24 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from workspace.common.task_priority import LOW_PRIORITY, NORMAL_PRIORITY
 from workspace.core import events
-from workspace.files.events import PreviewGenerated
-from workspace.files.models import File, FileEvent, FileScan, ProcessingFailure
+from workspace.core.events import subscriber_name, subscriber_registry
+from workspace.core.tests.subscribers import about
+from workspace.files.events import FileCreated, PreviewGenerated
+from workspace.files.models import File, FileScan, ProcessingFailure
 from workspace.files.services import processors as registry
 from workspace.files.services import trash, tree
 from workspace.files.services.content_writes import (
     replace_content_storage,
     update_content,
 )
-from workspace.files.services.event_dispatch import _HANDLERS
 from workspace.files.services.processing_failures import MAX_ATTEMPTS
 from workspace.files.services.processors import (
     STALLED_AFTER,
-    queue_pipeline_for_event,
     queue_stalled,
     register_processor,
     run_pipeline,
+    run_pipeline_on_event,
 )
 from workspace.files.tasks import catch_up, catch_up_file, process_file
 
@@ -409,27 +410,32 @@ class StepAnnouncementTests(AnnouncementTestCase):
 
 class PipelineDispatchTests(PipelineTestCase):
     def test_subscribed_to_uploads_and_content_replacements(self):
-        for action in (FileEvent.Action.CREATED, FileEvent.Action.CONTENT_REPLACED):
-            with self.subTest(action=action):
-                self.assertIn(queue_pipeline_for_event, _HANDLERS[str(action)])
+        subscriber = subscriber_registry.get(subscriber_name(run_pipeline_on_event))
 
-    def test_an_upload_queues_the_pipeline(self):
+        self.assertEqual(
+            set(subscriber.patterns), {"files.file.created", "files.file.updated"}
+        )
+
+    def test_an_upload_runs_the_pipeline(self):
+        self._processor("any")
         f = self._upload()
-        event = FileEvent(file=f, action=FileEvent.Action.CREATED)
 
-        with patch.object(process_file, "apply_async") as apply_async:
-            queue_pipeline_for_event(event, LOW_PRIORITY)
+        run_pipeline_on_event(about(FileCreated, f.pk))
 
-        apply_async.assert_called_once_with((str(f.pk),), priority=LOW_PRIORITY)
+        self.assertIn(("any", "process", f.pk), self.journal)
+        f.refresh_from_db()
+        self.assertEqual(f.processing_status, Status.READY)
 
-    def test_a_folder_queues_nothing(self):
+    def test_a_folder_runs_nothing(self):
+        self._processor("any")
         folder = tree.create_folder(owner=self.user, name="docs")
-        event = FileEvent(file=folder, action=FileEvent.Action.CREATED)
 
-        with patch.object(process_file, "apply_async") as apply_async:
-            queue_pipeline_for_event(event, NORMAL_PRIORITY)
+        run_pipeline_on_event(about(FileCreated, folder.pk))
 
-        apply_async.assert_not_called()
+        self.assertEqual(self.journal, [])
+
+    def test_a_file_gone_since_runs_nothing(self):
+        run_pipeline_on_event(about(FileCreated, uuid.uuid4()))
 
     def test_a_committed_upload_runs_the_whole_pipeline(self):
         self._processor("any")

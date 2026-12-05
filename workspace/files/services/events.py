@@ -7,14 +7,15 @@ raw events into UI-ready timeline rows.
 """
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 
-from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
 from workspace.common.task_priority import LOW_PRIORITY
+from workspace.core.events import emit
 
+from ..events import FileCreated, FileMoved, FileRenamed, FileRestored, FileUpdated
 from ..models import File, FileEvent
 from ..queries import FilePermission, access_arms, accessible_file_ids
 
@@ -28,28 +29,40 @@ COALESCE_WINDOW = timedelta(minutes=5)
 _COALESCED_ACTIONS = frozenset({FileEvent.Action.CONTENT_REPLACED})
 
 # Longer than the note editor's 30 s save interval while someone keeps typing,
-# so a whole writing session reaches its handlers once, after its last save.
+# so a whole writing session reaches its subscribers once, after its last save.
 SETTLE_SECONDS = 60
+
+# The actions that are announced as events, for the open pages and for the
+# server code following a file (the upload pipeline, the search index, the
+# photo library). The others only make history.
+_ANNOUNCED = {
+    FileEvent.Action.CREATED: FileCreated,
+    FileEvent.Action.CONTENT_REPLACED: FileUpdated,
+    FileEvent.Action.RENAMED: FileRenamed,
+    FileEvent.Action.MOVED: FileMoved,
+    FileEvent.Action.RESTORED: FileRestored,
+}
 
 
 def record_event(file, actor, action, metadata=None, *, bulk=False, settle=False):
     """Persist a single audit row for an action performed on a file.
 
     Failures are logged and swallowed - audit logging must never bring
-    down the user's primary action (rename, share, ...). On success, the
-    event's handlers are scheduled to run after the transaction commits.
+    down the user's primary action (rename, share, ...). On success, an
+    action of ``_ANNOUNCED`` is announced once the transaction commits.
 
     A content replacement by the same actor shortly after the previous one
     renews that event rather than adding one (``COALESCE_WINDOW``).
 
     ``bulk=True`` marks the event as one of many from a long job nobody
-    waits on file by file (an import): the tasks it sets off go out at low
-    priority, behind those of the files people are uploading.
+    waits on file by file (an import): what follows the file runs at low
+    priority, behind what follows the files people are uploading, and no
+    stream is told file by file.
 
-    ``settle=True`` holds the handlers back until the file's content has not
-    changed for ``SETTLE_SECONDS``: each write queues them late, with the
-    time it stamped on the event, and only the last write finds its event
-    still the file's latest, at that time.
+    ``settle=True`` holds what follows the file back until its content has
+    not changed for ``SETTLE_SECONDS``: each write is followed late, with
+    the time it stamped on the event, and only the last one finds its event
+    still the file's latest, at that time (``overtaken``).
     """
     if file is None:
         return None
@@ -73,7 +86,7 @@ def record_event(file, actor, action, metadata=None, *, bulk=False, settle=False
     except Exception:
         logger.exception("Failed to record file event %s for file %s", action, file.pk)
         return None
-    _schedule_dispatch(event, bulk=bulk, settle=settle)
+    _announce(event, bulk=bulk, settle=settle)
     return event
 
 
@@ -93,50 +106,45 @@ def _repeated_event(file, actor, action, metadata):
     return latest
 
 
-def _schedule_dispatch(event, *, bulk, settle):
-    """Run the event's handlers after the surrounding transaction commits.
+def _announce(event, *, bulk, settle):
+    event_cls = _ANNOUNCED.get(event.action)
+    if event_cls is None:
+        return
+    emit(
+        event_cls,
+        event.file,
+        actor=event.actor,
+        to=[] if bulk else None,
+        priority=LOW_PRIORITY if bulk else None,
+        delay=SETTLE_SECONDS if settle else None,
+        saved_at=event.created_at,
+    )
 
-    on_commit guarantees the worker sees committed data and that rolled-back
-    mutations dispatch nothing. No-op when no handler is registered. Never
-    raises - dispatch must not break the user's action.
 
-    A bulk job already runs in a worker, so its handlers run in place rather
-    than through a dispatch task of their own: one task less per file.
+def overtaken(announced):
+    """Whether a later write replaced the content *announced* told of.
+
+    For a subscriber of ``files.file.updated``, which may run well after the
+    write (``settle``): the later write is announced too, and is the one to
+    follow. An event of another type is never overtaken.
+
+    Told by the time of the file's latest replacement, not by its content
+    hash, which would let an earlier write through when the bytes come back
+    to what it wrote.
     """
-    try:
-        from workspace.files.services.event_dispatch import (
-            has_handlers,
-            run_event_handlers,
+    data = announced["data"]
+    saved_at = data.get("saved_at")
+    if saved_at is None:
+        return False
+    latest = (
+        FileEvent.objects.filter(
+            file_id=data["uuid"], action=FileEvent.Action.CONTENT_REPLACED
         )
-
-        if not has_handlers(event.action):
-            return
-        if bulk:
-            transaction.on_commit(lambda: run_event_handlers(event, LOW_PRIORITY))
-            return
-        from workspace.files.tasks import run_file_event_handlers
-
-        event_uuid = str(event.uuid)
-        settled = {"saved_at": event.created_at.isoformat()} if settle else None
-
-        def _enqueue_dispatch():
-            try:
-                if settle:
-                    run_file_event_handlers.apply_async(
-                        (event_uuid,),
-                        settled,
-                        countdown=SETTLE_SECONDS,
-                    )
-                else:
-                    run_file_event_handlers.delay(event_uuid)
-            except Exception:
-                logger.exception(
-                    "Failed to enqueue file-event dispatch for %s", event_uuid
-                )
-
-        transaction.on_commit(_enqueue_dispatch)
-    except Exception:
-        logger.exception("Failed to schedule dispatch for file event %s", event.uuid)
+        .order_by("-created_at")
+        .values_list("created_at", flat=True)
+        .first()
+    )
+    return latest != datetime.fromisoformat(saved_at)
 
 
 # Who else holds the file and which public links reach it: the properties

@@ -10,7 +10,9 @@ from django.utils import timezone
 from workspace.common.vectors import nearest
 from workspace.common.vectors.encoding import from_bytes
 from workspace.core.services.admin_dashboard import embedding_backend_health_card
-from workspace.files.models import File, FileEvent, FileScan
+from workspace.core.tests.subscribers import about
+from workspace.files.events import FileMoved
+from workspace.files.models import File, FileScan
 from workspace.files.services import tree
 from workspace.files.services.content_writes import update_content
 from workspace.files.services.hard_delete import hard_delete_tree
@@ -278,7 +280,7 @@ class CandidateTests(TestCase):
             patch("workspace.photos.tasks.embed_photo.delay") as delay,
             self.captureOnCommitCallbacks(execute=True),
         ):
-            follow_moved_photo(FileEvent(file=photo, action=FileEvent.Action.MOVED))
+            follow_moved_photo(about(FileMoved, photo.pk))
 
         delay.assert_called_once_with(str(photo.pk))
 

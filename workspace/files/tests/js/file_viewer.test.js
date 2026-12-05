@@ -19,12 +19,14 @@ function makeShell({ properties = false, favoriteOk = true, favoriteRefusal = 'T
   const video = { currentTime: 0 };
   const panel = {
     blocked: false,
+    live: false,
     location: null,
     newTab: null,
     replaceChildren() {},
     querySelector(selector) {
       if (selector === 'video') return video;
       if (selector === '[data-viewer-blocked]') return this.blocked ? {} : null;
+      if (selector === '[data-viewer-live]') return this.live ? {} : null;
       if (selector === '[data-viewer-new-tab]' && this.newTab) {
         const url = this.newTab;
         return { getAttribute: (name) => (name === 'data-viewer-new-tab' ? url : null) };
@@ -790,4 +792,61 @@ test('no marker, a blocked file or a closed viewer offers no new tab', async () 
   assert.equal(shell.newTabHref(), '/api/v1/files/c/content');
   shell._onClosed();
   assert.equal(shell.newTabHref(), null);
+});
+
+test('a panel that follows its file by itself says so, until another is shown', async () => {
+  const { shell, loads, panel } = makeShell();
+
+  panel.live = true;
+  const office = shell.openFile('a', 'a.docx', 'docx', false);
+  loads[0].resolve([{}]);
+  await office;
+  assert.equal(shell.panelLive, true);
+
+  panel.live = false;
+  const image = shell.openFile('b', 'b.png', 'image', false);
+  assert.equal(shell.panelLive, false);
+  loads[1].resolve([{}]);
+  await image;
+  assert.equal(shell.panelLive, false);
+
+  shell.panelLive = true;
+  shell._onClosed();
+  assert.equal(shell.panelLive, false);
+});
+
+test('news of the open file loads its panel again, news of another does not', () => {
+  const { loads, opener, listeners } = makeModal({ event: 'open' });
+  opener({ uuid: 'a', name: 'a.txt', type: 'text' });
+  assert.equal(loads.length, 1);
+
+  listeners['sse:files.file.updated']({ detail: { uuid: 'b' } });
+  assert.equal(loads.length, 1);
+
+  listeners['sse:files.file.updated']({ detail: { uuid: 'a' } });
+  assert.equal(loads.length, 2);
+
+  // A lock has no identifier of its own: its event names the file.
+  listeners['sse:files.lock.released']({ detail: { file: 'a' } });
+  assert.equal(loads.length, 3);
+});
+
+test('a panel that follows its file by itself is not loaded again on new content', () => {
+  const { modal, loads, opener, listeners } = makeModal({ event: 'open' });
+  opener({ uuid: 'a', name: 'a.docx', type: 'docx' });
+  modal.panelLive = true;
+
+  listeners['sse:files.file.updated']({ detail: { uuid: 'a' } });
+
+  assert.equal(loads.length, 1);
+});
+
+test('a lock let go loads even such a panel again: opened read-only, it can now edit', () => {
+  const { modal, loads, opener, listeners } = makeModal({ event: 'open' });
+  opener({ uuid: 'a', name: 'a.docx', type: 'docx' });
+  modal.panelLive = true;
+
+  listeners['sse:files.lock.released']({ detail: { file: 'a' } });
+
+  assert.equal(loads.length, 2);
 });

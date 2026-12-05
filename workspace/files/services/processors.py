@@ -4,8 +4,8 @@ A processor computes something from a file's bytes - its malware verdict, its
 thumbnail, its MediaInfo row, its photo-library row... - and runs from two
 places:
 
-- the upload pipeline (run_pipeline, the files.process_file task), queued once
-  an upload or a content replacement commits. It runs every processor that
+- the upload pipeline (run_pipeline), run once an upload or a content
+  replacement commits (run_pipeline_on_event). It runs every processor that
   declares ``applies_to``, in ``order``, and walks the file's
   ``processing_status`` from pending to ready;
 - the hourly catch-up, the safety net for everything that path missed: files
@@ -35,11 +35,11 @@ from django.utils import timezone
 
 from workspace.common.logging import scrub
 from workspace.common.uuids import parse_uuid_or_none
-from workspace.core.events import emit
+from workspace.core.events import emit, on_event
 
-from ..events import ProcessingSettled
-from ..models import File, FileEvent
-from .event_dispatch import on_file_event
+from ..events import FileCreated, FileUpdated, ProcessingSettled
+from ..models import File
+from .events import overtaken
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
@@ -405,12 +405,8 @@ def _queue(processor, uuid, *, reanalyze, expires):
     )
 
 
-@on_file_event(FileEvent.Action.CREATED, FileEvent.Action.CONTENT_REPLACED)
-def queue_pipeline_for_event(event, priority):
-    """Queue the upload pipeline for a file whose content just landed."""
-    from ..tasks import process_file
-
-    file_obj = event.file
-    if file_obj.node_type != File.NodeType.FILE or file_obj.deleted_at is not None:
-        return
-    process_file.apply_async((str(file_obj.pk),), priority=priority)
+@on_event(FileCreated.type, FileUpdated.type)
+def run_pipeline_on_event(event):
+    """Run the upload pipeline on a file whose content just landed."""
+    if not overtaken(event):
+        run_pipeline(event["data"]["uuid"])

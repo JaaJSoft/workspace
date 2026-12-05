@@ -2,6 +2,7 @@
 
 from rest_framework import serializers
 
+from workspace.common.serializers import InstantField
 from workspace.core.events import ActorField, Event
 
 from .queries import users_reaching
@@ -22,20 +23,47 @@ class _AboutPartOfAFile(_AboutAFile):
     actor = ActorField()
 
 
-class FileCreated(_AboutAFile):
-    type = "files.file.created"
-
+class _AboutTheFileItself(_AboutAFile):
     uuid = serializers.UUIDField()
     actor = ActorField()
 
 
-class FileUpdated(_AboutAFile):
+class FileCreated(_AboutTheFileItself):
+    """A file, a folder or a shortcut exists, a copy included."""
+
+    type = "files.file.created"
+
+
+class FileUpdated(_AboutTheFileItself):
+    """Its content was replaced."""
+
     type = "files.file.updated"
     # The page that saved must not reload what it holds.
     skip_actor = True
 
-    uuid = serializers.UUIDField()
-    actor = ActorField()
+    # When the write landed (``saved_at``, handed to ``emit()``): a reader
+    # running late tells by it that a later write came after.
+    saved_at = serializers.SerializerMethodField()
+
+    def get_saved_at(self, file) -> str | None:
+        saved_at = self.context.get("saved_at")
+        return None if saved_at is None else InstantField().to_representation(saved_at)
+
+
+class FileRenamed(_AboutTheFileItself):
+    type = "files.file.renamed"
+
+
+class FileMoved(_AboutTheFileItself):
+    """Moved to another folder; a folder speaks for all it holds."""
+
+    type = "files.file.moved"
+
+
+class FileRestored(_AboutTheFileItself):
+    """Back from the trash; a folder speaks for all it holds."""
+
+    type = "files.file.restored"
 
 
 class LockReleased(_AboutPartOfAFile):

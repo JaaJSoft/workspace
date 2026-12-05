@@ -239,6 +239,15 @@ class TaskPurgedTests(TestCase):
 
         self.assertEqual(told(owner), [])
 
+    def test_so_are_those_of_accounts_deleted_several_at_once(self):
+        """The admin deletes a selection of accounts as one queryset."""
+        self._ended_long_ago()
+        owner = self.owner.pk
+        with self.captureOnCommitCallbacks(execute=True):
+            User.objects.filter(pk=owner).delete()
+
+        self.assertEqual(told(owner), [])
+
 
 class AISSEProviderTests(TestCase):
     def setUp(self):

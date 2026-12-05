@@ -14,6 +14,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 
 from workspace.common.charts import column_chart, gantt_chart, line_chart
 from workspace.common.uuids import parse_uuid_or_none
+from workspace.core.events import event_registry
 from workspace.core.module_registry import registry
 from workspace.core.services.activity import annotate_time_ago
 from workspace.projects.actions import ProjectActionRegistry
@@ -69,6 +70,7 @@ from workspace.projects.services.references import REFERENCE_RE
 from workspace.projects.services.rendering import render_task_description
 from workspace.projects.services.revisions import project_revision
 from workspace.projects.services.timeline import build_timeline, coerce_scale
+from workspace.projects.sse_provider import SLUG
 from workspace.projects.tasks import reminder_hour
 from workspace.users.serializers import UserSummarySerializer
 from workspace.users.services.settings import get_setting, set_setting
@@ -257,6 +259,8 @@ def _base_context(request, project, role, view):
         ],
         "epics_data": _epics_data(project),
         "priorities_data": _priorities_data(),
+        # What the page listens to, to follow changes made elsewhere.
+        "project_event_types": sorted(event_registry.types_of(SLUG)),
         # In both render paths: the sidebar sits outside #project-content,
         # so every swap carries fresh counts for the shell to pick up after
         # a task moved in or out of the backlog.

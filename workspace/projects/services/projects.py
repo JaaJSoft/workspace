@@ -4,7 +4,9 @@ from django.utils.translation import gettext, gettext_noop, pgettext
 
 from workspace.users.services.settings import get_user_language
 
+from ..events import ProjectCreated
 from ..models import Project, ProjectMember, TaskStatus
+from .announcements import announce
 from .references import generate_base_key, personal_key_base, unique_project_key
 
 # Colors come from the shared tag-chip palette (TAG_CHIP_COLORS) so the
@@ -65,6 +67,7 @@ def create_project(
         ProjectMember.objects.create(
             project=project, user=user, role=ProjectMember.Role.ADMIN
         )
+        announce(ProjectCreated, project, actor=user)
     return project
 
 

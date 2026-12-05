@@ -13,6 +13,7 @@ from rest_framework.generics import (
 )
 from rest_framework.response import Response
 
+from .. import events
 from ..models import Project, Sprint, TaskStatus
 from ..serializers import SprintCompleteSerializer, SprintSerializer
 from ..services.sprints import (
@@ -64,6 +65,7 @@ class _OneSprintMixin(_SprintWrites, ProjectRowMixin):
     post=extend_schema(summary="Plan a sprint"),
 )
 class SprintListView(_SprintWrites, ProjectContextMixin, ListCreateAPIView):
+    announces = {"POST": events.SprintCreated}
     # A project's sprints, listed whole.
     pagination_class = None
 
@@ -75,6 +77,7 @@ class SprintListView(_SprintWrites, ProjectContextMixin, ListCreateAPIView):
     delete=extend_schema(summary="Delete a sprint"),
 )
 class SprintDetailView(_OneSprintMixin, RetrieveUpdateDestroyAPIView):
+    announces = {"PATCH": events.SprintUpdated, "DELETE": events.SprintDeleted}
     http_method_names = ["get", "patch", "delete", "head", "options"]
 
     def perform_update(self, serializer):
@@ -98,6 +101,8 @@ class SprintDetailView(_OneSprintMixin, RetrieveUpdateDestroyAPIView):
     responses=SprintSerializer,
 )
 class SprintStartView(_OneSprintMixin, GenericAPIView):
+    announces = {"POST": events.SprintStarted}
+
     def post(self, request, *args, **kwargs):
         try:
             start_sprint(self.row, actor=request.user)
@@ -117,6 +122,8 @@ class SprintStartView(_OneSprintMixin, GenericAPIView):
     responses=SprintSerializer,
 )
 class SprintCompleteView(_OneSprintMixin, GenericAPIView):
+    announces = {"POST": events.SprintCompleted}
+
     def post(self, request, *args, **kwargs):
         body = SprintCompleteSerializer(
             data=request.data, context=self.get_serializer_context()

@@ -2,6 +2,7 @@ from django.utils.translation import gettext_lazy
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework.generics import ListCreateAPIView, RetrieveUpdateDestroyAPIView
 
+from .. import events
 from ..models import Label
 from ..serializers import LabelSerializer
 from .context import (
@@ -25,6 +26,7 @@ class _LabelWrites(ManagedRowsMixin, NamedRowWritesMixin):
     post=extend_schema(summary="Create a label"),
 )
 class LabelListView(_LabelWrites, ProjectContextMixin, ListCreateAPIView):
+    announces = {"POST": events.LabelCreated}
     # A project's labels, listed whole.
     pagination_class = None
 
@@ -39,4 +41,5 @@ class LabelListView(_LabelWrites, ProjectContextMixin, ListCreateAPIView):
     delete=extend_schema(summary="Delete a label"),
 )
 class LabelDetailView(_LabelWrites, ProjectRowMixin, RetrieveUpdateDestroyAPIView):
+    announces = {"PATCH": events.LabelUpdated, "DELETE": events.LabelDeleted}
     http_method_names = ["get", "patch", "delete", "head", "options"]

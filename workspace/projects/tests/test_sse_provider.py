@@ -10,10 +10,11 @@ from workspace.ai.tests.agents import tool_context
 from workspace.core.sse_registry import read_user_events
 from workspace.core.tests.streams import OpenStream
 from workspace.projects.ai_tools import MoveTaskParams, ProjectsToolProvider
-from workspace.projects.events import ProjectChanged
 from workspace.projects.services.revisions import next_revision, project_revision
 from workspace.projects.services.tasks import create_task
 from workspace.projects.sse_provider import SLUG
+from workspace.projects.urls import urlpatterns
+from workspace.projects.views.context import ProjectContextMixin
 
 from .base import ProjectTestMixin
 
@@ -34,7 +35,7 @@ class _LiveUpdatesBase(ProjectTestMixin):
         cache.clear()
 
 
-class ProjectChangeApiTests(_LiveUpdatesBase, APITestCase):
+class ProjectEventApiTests(_LiveUpdatesBase, APITestCase):
     def _patch_task(self, user, **data):
         self.client.force_authenticate(user)
         with self.captureOnCommitCallbacks(execute=True):
@@ -49,16 +50,16 @@ class ProjectChangeApiTests(_LiveUpdatesBase, APITestCase):
 
         for user in (self.admin, self.member):
             [(event_type, data)] = announced(user)
-            self.assertEqual(event_type, ProjectChanged.type)
-            self.assertEqual(data["uuid"], str(self.project.uuid))
-            self.assertEqual(data["task"], str(self.task.uuid))
+            self.assertEqual(event_type, "projects.task.updated")
+            self.assertEqual(data["uuid"], str(self.task.uuid))
+            self.assertEqual(data["project"], str(self.project.uuid))
         self.assertEqual(announced(self.outsider), [])
 
     def test_the_event_carries_no_content(self):
         """Pages re-render through their own access-checked views."""
         self._patch_task(self.member, title="Secret roadmap")
         [(_type, data)] = announced(self.admin)
-        self.assertEqual(set(data), {"uuid", "task", "revision"})
+        self.assertEqual(set(data), {"uuid", "project", "revision"})
 
     def test_users_reaching_the_project_through_a_group_are_told(self):
         team = Group.objects.create(name="Team")
@@ -69,7 +70,7 @@ class ProjectChangeApiTests(_LiveUpdatesBase, APITestCase):
 
         self.assertEqual(len(announced(self.outsider)), 1)
 
-    def test_a_board_wide_change_names_no_task(self):
+    def test_a_reorder_names_its_column_and_no_task(self):
         other = create_task(self.project, self.admin, title="Other")
         backlog = self.project.statuses.get(name="Backlog")
         self.client.force_authenticate(self.member)
@@ -83,8 +84,10 @@ class ProjectChangeApiTests(_LiveUpdatesBase, APITestCase):
                 format="json",
             )
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
-        [(_type, data)] = announced(self.admin)
-        self.assertIsNone(data["task"])
+        [(event_type, data)] = announced(self.admin)
+        self.assertEqual(event_type, "projects.task.reordered")
+        self.assertEqual(set(data), {"project", "status", "revision"})
+        self.assertEqual(data["status"], str(backlog.uuid))
 
     def test_a_refused_write_announces_nothing(self):
         self.client.force_authenticate(self.member)
@@ -112,18 +115,7 @@ class ProjectChangeApiTests(_LiveUpdatesBase, APITestCase):
         self.assertLess(response.status_code, 400)
         self.assertEqual(announced(self.admin), [])
 
-    def test_renaming_the_project_is_announced(self):
-        self.client.force_authenticate(self.admin)
-        with self.captureOnCommitCallbacks(execute=True):
-            response = self.client.patch(
-                f"{self.api}", {"name": "Website v2"}, format="json"
-            )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        [(_type, data)] = announced(self.member)
-        self.assertIsNone(data["task"])
-
-    def test_a_member_stream_delivers_the_change_as_a_project_change(self):
-        """The type board.js listens to, about the project it shows."""
+    def test_a_member_stream_delivers_the_change_as_the_stream_sends_it(self):
         stream = OpenStream(self.member, SLUG)
         stream.open()
         self._patch_task(self.admin, title="Ship it today")
@@ -131,10 +123,158 @@ class ProjectChangeApiTests(_LiveUpdatesBase, APITestCase):
         stream.wake()
 
         [(_slug, message, _position)] = stream.sent
-        self.assertEqual(message["type"], "projects.project.changed")
-        self.assertEqual(message["subject"], str(self.project.uuid))
-        self.assertEqual(message["data"]["task"], str(self.task.uuid))
+        self.assertEqual(message["type"], "projects.task.updated")
+        self.assertEqual(message["subject"], str(self.task.uuid))
         self.assertEqual(message["actor"]["id"], self.admin.pk)
+
+
+class EachWriteSaysWhatItWroteTests(_LiveUpdatesBase, APITestCase):
+    """One type per thing a project holds and per thing that happens to it."""
+
+    def _send(self, method, path, body=None, user=None):
+        self.client.force_authenticate(user or self.admin)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = getattr(self.client, method)(path, body, format="json")
+        self.assertLess(response.status_code, 300, response.data)
+        return response
+
+    def _told(self, user=None):
+        """``[(type, data without its revision)]`` *user* was told."""
+        return [
+            (event_type, {key: data[key] for key in data if key != "revision"})
+            for event_type, data in announced(user or self.member)
+        ]
+
+    def _in_the_project(self, **about):
+        return {"project": str(self.project.uuid), **about}
+
+    def test_a_task_from_its_creation_to_its_deletion(self):
+        created = self._send("post", f"{self.api}/tasks", {"title": "New"}).data
+        self._send("delete", f"/api/v1/projects/tasks/{created['uuid']}")
+
+        about = self._in_the_project(uuid=created["uuid"])
+        self.assertEqual(
+            self._told(),
+            [("projects.task.created", about), ("projects.task.deleted", about)],
+        )
+
+    def test_a_part_of_a_task_names_the_task(self):
+        task = f"/api/v1/projects/tasks/{self.task.uuid}"
+        comment = self._send("post", f"{task}/comments", {"body": "Looks good"}).data
+        step = self._send("post", f"{task}/subtasks", {"title": "Write it"}).data
+        self._send("delete", f"/api/v1/projects/subtasks/{step['uuid']}")
+
+        def part(row):
+            return self._in_the_project(uuid=row["uuid"], task=str(self.task.uuid))
+
+        self.assertEqual(
+            self._told(),
+            [
+                ("projects.comment.created", part(comment)),
+                ("projects.subtask.created", part(step)),
+                ("projects.subtask.deleted", part(step)),
+            ],
+        )
+
+    def test_what_the_board_is_made_of(self):
+        label = self._send(
+            "post", f"{self.api}/labels", {"name": "Bug", "color": "#ff0000"}
+        ).data
+        self._send("patch", f"/api/v1/projects/labels/{label['uuid']}", {"name": "Fix"})
+        self._send("delete", f"/api/v1/projects/labels/{label['uuid']}")
+        columns = [str(pk) for pk in self.project.statuses.values_list("pk", flat=True)]
+        self._send("post", f"{self.api}/statuses/reorder", {"uuids": columns[::-1]})
+
+        about = self._in_the_project(uuid=label["uuid"])
+        self.assertEqual(
+            self._told(),
+            [
+                ("projects.label.created", about),
+                ("projects.label.updated", about),
+                ("projects.label.deleted", about),
+                ("projects.status.reordered", self._in_the_project()),
+            ],
+        )
+
+    def test_a_batch_says_it_of_each_task(self):
+        other = create_task(self.project, self.admin, title="Other")
+        uuids = [str(self.task.uuid), str(other.uuid)]
+        batch = f"{self.api}/tasks/batch"
+        self._send(
+            "post",
+            batch,
+            {"action": "edit", "uuids": uuids, "data": {"priority": "high"}},
+        )
+        self._send("post", batch, {"action": "delete", "uuids": uuids})
+
+        self.assertEqual(
+            self._told(),
+            [
+                *(
+                    ("projects.task.updated", self._in_the_project(uuid=u))
+                    for u in uuids
+                ),
+                *(
+                    ("projects.task.deleted", self._in_the_project(uuid=u))
+                    for u in uuids
+                ),
+            ],
+        )
+
+    def test_a_member_taken_out_is_told_so(self):
+        added = self._send(
+            "post", f"{self.api}/members", {"user": self.outsider.pk, "role": "member"}
+        ).data
+        self._send("delete", f"/api/v1/projects/members/{added['uuid']}")
+
+        about = self._in_the_project(uuid=added["uuid"])
+        self.assertEqual(
+            self._told(self.outsider),
+            [("projects.member.added", about), ("projects.member.removed", about)],
+        )
+
+    def test_a_project_from_its_creation_to_its_deletion(self):
+        created = self._send("post", "/api/v1/projects", {"name": "Launch"}).data
+        project = f"/api/v1/projects/{created['uuid']}"
+        self._send("patch", project, {"name": "Launch day"})
+        self._send("delete", project)
+
+        about = {"uuid": created["uuid"]}
+        self.assertEqual(
+            self._told(self.admin),
+            [
+                ("projects.project.created", about),
+                ("projects.project.updated", about),
+                ("projects.project.deleted", about),
+            ],
+        )
+        self.assertEqual(self._told(self.member), [])
+
+    def test_a_deleted_project_is_told_to_those_who_could_open_it(self):
+        """Read before the rows that said so went with the project."""
+        self._send("delete", self.api)
+
+        about = {"uuid": str(self.project.uuid)}
+        self.assertEqual(self._told(), [("projects.project.deleted", about)])
+        (deleted,) = read_user_events(SLUG, self.member.pk)[0]
+        self.assertEqual(deleted[1]["subject"], str(self.project.uuid))
+
+
+class EveryWriteDeclaresItsEventTests(TestCase):
+    def test_a_write_of_a_project_view_names_what_it_announces(self):
+        """A view that forgot would change the project and tell nobody: it
+        names an event for each write it takes, or None for one that changes
+        nothing anyone else is shown."""
+        silent = sorted(
+            f"{view.__name__}.{method}"
+            for view in {pattern.callback.view_class for pattern in urlpatterns}
+            if issubclass(view, ProjectContextMixin)
+            for method in ("post", "put", "patch", "delete")
+            if method in view.http_method_names
+            and hasattr(view, method)
+            and method.upper() not in view.announces
+        )
+        self.assertEqual(silent, [])
 
 
 class AssistantChangeTests(_LiveUpdatesBase, TestCase):
@@ -144,8 +284,9 @@ class AssistantChangeTests(_LiveUpdatesBase, TestCase):
                 tool_context(user=self.member),
                 MoveTaskParams(task_uuid=str(self.task.uuid), status="Done"),
             )
-        [(_type, data)] = announced(self.admin)
-        self.assertEqual(data["task"], str(self.task.uuid))
+        [(event_type, data)] = announced(self.admin)
+        self.assertEqual(event_type, "projects.task.updated")
+        self.assertEqual(data["uuid"], str(self.task.uuid))
 
 
 class PageRevisionTests(_LiveUpdatesBase, TestCase):

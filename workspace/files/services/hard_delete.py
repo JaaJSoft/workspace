@@ -26,7 +26,7 @@ from workspace.core.events import emit
 
 from ..events import FileDeleted
 from ..models import File
-from ..queries import users_reaching
+from ..queries import tree_readers, users_reaching
 
 logger = logging.getLogger(__name__)
 
@@ -82,13 +82,14 @@ def _announcing(parents, delete, acting_user):
     leaving = _Leaving(parents)
     try:
         delete()
-    except BaseException:
+    finally:
+        # Failing to announce must change nothing of what the deletion
+        # answers: not hide the error it raised, not turn one that went
+        # through into a failure.
         try:
             leaving.announce(acting_user)
         except Exception:
-            logger.exception("Could not announce a deletion that failed halfway")
-        raise
-    leaving.announce(acting_user)
+            logger.exception("Could not announce a deletion")
 
 
 class _Leaving:
@@ -105,28 +106,30 @@ class _Leaving:
     def __init__(self, parents):
         # pk -> parent pk, of every row about to go.
         self.parents = parents
-        outermost = [pk for pk, parent in parents.items() if parent not in parents]
-        self.reaching = _reaching(File.objects.filter(pk__in=outermost))
-        shared = (
+        outermost = list(
+            File.objects.filter(
+                pk__in=[pk for pk, parent in parents.items() if parent not in parents]
+            ).only("uuid", "owner_id", "group_id")
+        )
+        self.reaching = {row.pk: users_reaching(row) for row in outermost}
+        # Who reaches all that an outermost row holds, where a share on the
+        # row reaches the row alone.
+        self.tree = {row.pk: tree_readers(row) for row in outermost}
+        self.shared = _reaching(
             File.objects.filter(pk__in=list(parents), shares__isnull=False)
-            .exclude(pk__in=outermost)
+            .exclude(pk__in=list(self.reaching))
             .distinct()
         )
-        self.apart = {}
-        for pk, users in _reaching(shared).items():
-            users = users - self._reaching_its_outermost(pk)
-            if users:
-                self.apart[pk] = users
         self.shortcuts = _reaching(
             File.objects.filter(shortcut_target__in=list(parents)).exclude(
                 pk__in=list(parents)
             )
         )
 
-    def _reaching_its_outermost(self, pk):
+    def _outermost(self, pk):
         while self.parents.get(pk) in self.parents:
             pk = self.parents[pk]
-        return self.reaching.get(pk, set())
+        return pk
 
     def announce(self, acting_user):
         watched = [*self.parents, *self.shortcuts]
@@ -134,14 +137,22 @@ class _Leaving:
         for pk, parent in self.parents.items():
             if pk in left:
                 continue
-            users = self.apart.get(pk, set())
-            if parent not in self.parents or parent in left:
-                # Nothing above it went: it is the one that speaks.
-                users = users | self._reaching_its_outermost(pk)
-            self._tell(pk, users, acting_user)
+            self._tell(pk, self._told_of(pk, parent, left), acting_user)
         for pk, users in self.shortcuts.items():
             if pk not in left:
                 self._tell(pk, users, acting_user)
+
+    def _told_of(self, pk, parent, left):
+        if parent not in self.parents:
+            return self.reaching.get(pk, set())
+        outermost = self._outermost(pk)
+        own = self.shared.get(pk, set())
+        if parent not in left:
+            # Its folder went too and speaks for it, to who reaches the folder.
+            return own - self.reaching.get(outermost, set())
+        # Its folder stays: it speaks for itself, to who reaches it. Never to
+        # someone the folder alone is shared with, who does not see inside.
+        return own | self.tree.get(outermost, set())
 
     @staticmethod
     def _tell(pk, users, acting_user):

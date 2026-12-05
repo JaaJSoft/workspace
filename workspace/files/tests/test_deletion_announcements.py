@@ -280,6 +280,16 @@ class ReachedApartTests(DeletionAnnouncementTestCase):
         self.assertEqual(self._subjects(self.friend), [self.shared_uuid])
         self.assertEqual(self._subjects(self.owner), [self.folder_uuid])
 
+    def test_a_share_taken_back_before_the_event_goes_out_tells_nobody(self):
+        """Who is told is read when the event goes out, not when the folder
+        was: the write and the commit are not the same moment."""
+        with held_subscribers(), self.captureOnCommitCallbacks(execute=True):
+            trash.trash_item(self.owner, self.folder)
+            FileShare.objects.filter(file=self.shared).delete()
+
+        self.assertEqual(self._subjects(self.friend, TRASHED), [])
+        self.assertEqual(self._subjects(self.owner, TRASHED), [self.folder_uuid])
+
     def test_someone_who_reaches_the_folder_too_is_told_once(self):
         self._share(self.folder)
 
@@ -373,6 +383,32 @@ class DeletionCutShortTests(DeletionAnnouncementTestCase):
 
         self.assertTrue(File.objects.filter(pk=self.folder.pk).exists())
         self.assertEqual(self._subjects(self.owner), [str(self.first.pk)])
+
+    def test_someone_the_folder_alone_is_shared_with_is_not_told_of_what_it_held(self):
+        """They reach the folder, not what is inside: a file the purge took
+        from a folder that stays is none of theirs to hear of."""
+        self._share(self.folder)
+        expired = File.objects.filter(deleted_at__isnull=False)
+
+        def delete_one(queryset):
+            File.objects.filter(pk=self.first.pk).delete()
+
+        with patch.object(hard_delete, "hard_delete_in_batches", delete_one):
+            self._doing(lambda: delete_for_good_in_batches(expired))
+
+        self.assertEqual(self._subjects(self.friend), [])
+        self.assertEqual(self._subjects(self.owner), [str(self.first.pk)])
+
+    def test_an_announcement_that_fails_leaves_the_deletion_as_it_went(self):
+        """Done is done: the caller is not told a deletion failed because
+        the people around the file could not be."""
+        with (
+            patch.object(hard_delete._Leaving, "announce", side_effect=RuntimeError),
+            self.assertLogs(hard_delete.logger, "ERROR"),
+        ):
+            self._doing(lambda: delete_for_good(self.folder))
+
+        self.assertFalse(File.objects.filter(pk=self.first.pk).exists())
 
     def test_a_deletion_rolled_back_announces_nothing(self):
         def in_a_transaction():

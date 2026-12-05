@@ -9,11 +9,17 @@ from .queries import users_reaching
 
 
 class _AboutAFile(Event):
-    """Told to everyone who can reach the file."""
+    """Told to everyone who can reach the file.
+
+    Less those who reach ``apart_from``, a folder above it handed to
+    ``emit()``: its own event speaks for the file to them.
+    """
 
     @staticmethod
     def recipients(file, context):
-        return users_reaching(file)
+        reaching = users_reaching(file)
+        folder = context.get("apart_from")
+        return reaching - users_reaching(folder) if folder is not None else reaching
 
 
 class _AboutPartOfAFile(_AboutAFile):

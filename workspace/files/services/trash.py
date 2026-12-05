@@ -119,7 +119,7 @@ def _trash_and_record(file_obj, acting_user, deleted_at, details):
         FileEvent.Action.DELETED,
         {"cascade_count": count, **(details or {})},
     )
-    announce_apart(FileTrashed, apart, acting_user)
+    announce_apart(FileTrashed, apart, file_obj, acting_user)
     return count
 
 
@@ -139,7 +139,7 @@ def restore(file_obj, *, acting_user=None):
     # stays in the trash.
     for folder in above:
         emit(FileRestored, folder, actor=acting_user, recursive=False)
-    announce_apart(FileRestored, reached_apart(file_obj), acting_user)
+    announce_apart(FileRestored, reached_apart(file_obj), file_obj, acting_user)
     return count
 
 

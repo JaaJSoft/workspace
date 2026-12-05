@@ -136,8 +136,7 @@ def _announce(event, *, bulk, settle):
 
 
 def reached_apart(folder):
-    """``[(node, user ids)]``: what *folder* holds that some people reach
-    without reaching *folder*, each with those people.
+    """What *folder* holds that some people reach without reaching *folder*.
 
     Access is per node. A file shared from inside a private folder is all its
     reader sees of that folder, so an event about the folder, which speaks for
@@ -154,18 +153,17 @@ def reached_apart(folder):
         deleted_at__isnull=True,
         shares__isnull=False,
     ).distinct()
-    apart = []
-    for node in shared:
-        users = users_reaching(node) - told_of_the_folder
-        if users:
-            apart.append((node, users))
-    return apart
+    return [node for node in shared if users_reaching(node) - told_of_the_folder]
 
 
-def announce_apart(event_cls, apart, actor):
-    """Tell the readers of ``reached_apart`` what happened to their node."""
-    for node, users in apart:
-        emit(event_cls, node, actor=actor, to=users)
+def announce_apart(event_cls, nodes, folder, actor):
+    """Tell the readers of ``reached_apart`` what happened to their node.
+
+    Who they are is read again when the event goes out: someone whose share
+    was taken back meanwhile is told nothing.
+    """
+    for node in nodes:
+        emit(event_cls, node, actor=actor, apart_from=folder)
 
 
 def overtaken(announced):

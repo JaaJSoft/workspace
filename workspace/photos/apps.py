@@ -42,7 +42,7 @@ class PhotosConfig(AppConfig):
         from workspace.photos.queries import has_photos_of_person
         from workspace.photos.search import search_photos
 
-        # Imported for the @on_file_event side effect, here rather than
+        # Imported for the @on_event side effect, here rather than
         # lazily so a broken import fails the boot instead of leaving uploads
         # silently unanalyzed.
         from workspace.photos.services import handlers  # noqa: F401

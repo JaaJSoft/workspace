@@ -11,12 +11,18 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APITestCase
 
 from workspace.common.search import fts5_available
+from workspace.core.events import subscriber_name
+from workspace.core.tests.subscribers import held_subscribers
 from workspace.files.models import File, FileEvent, FileLink
 from workspace.files.search import search_files
 from workspace.files.services import detection, tree
 from workspace.files.services.content_writes import update_content
 from workspace.files.services.events import SETTLE_SECONDS
-from workspace.files.tasks import run_file_event_handlers
+from workspace.files.services.processors import run_pipeline_on_event
+from workspace.files.services.search_events import index_on_event
+
+PIPELINE = subscriber_name(run_pipeline_on_event)
+INDEX = subscriber_name(index_on_event)
 
 User = get_user_model()
 
@@ -173,84 +179,79 @@ class NoteSaveEventTests(TestCase):
         self.assertEqual(self._replaced().count(), 1)
 
 
-class NoteSaveDispatchTests(TestCase):
+class NoteSaveFollowUpTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="writer", password="pw")
         self.other = User.objects.create_user(username="coeditor", password="pw")
         self.note = _note(self.user)
 
-    def _dispatches(self, *bodies, edit=True, by=None):
-        with (
-            patch.object(run_file_event_handlers, "apply_async") as later,
-            patch.object(run_file_event_handlers, "delay") as now,
-        ):
+    def _saves(self, *bodies, edit=True, by=None):
+        """What the saves queue, held back the way a worker would get it."""
+        with held_subscribers() as held:
             for n, body in enumerate(bodies):
                 user = by[n] if by else self.user
                 with self.captureOnCommitCallbacks(execute=True):
                     _save(self.note, body, user, edit=edit)
-        return later, now
+        return held
 
-    def test_an_editor_save_queues_its_handlers_once_editing_settles(self):
-        later, now = self._dispatches("# Saved\n")
+    def test_an_editor_save_is_followed_once_editing_settles(self):
+        held = self._saves("# Saved\n")
 
-        now.assert_not_called()
-        self.note.refresh_from_db()
         event = FileEvent.objects.get(
             file=self.note, action=FileEvent.Action.CONTENT_REPLACED
         )
-        later.assert_called_once_with(
-            (str(event.uuid),),
-            {"saved_at": event.created_at.isoformat()},
-            countdown=SETTLE_SECONDS,
-        )
+        self.assertCountEqual([task.name for task in held], [PIPELINE, INDEX])
+        for task in held:
+            self.assertEqual(task.options["countdown"], SETTLE_SECONDS)
+            self.assertEqual(
+                task.event["data"]["saved_at"],
+                event.created_at.isoformat().replace("+00:00", "Z"),
+            )
 
-    def test_an_upload_queues_its_handlers_at_once(self):
-        later, now = self._dispatches("# Uploaded\n", edit=False)
+    def test_an_upload_is_followed_at_once(self):
+        held = self._saves("# Uploaded\n", edit=False)
 
-        later.assert_not_called()
-        now.assert_called_once()
+        self.assertCountEqual([task.name for task in held], [PIPELINE, INDEX])
+        for task in held:
+            self.assertNotIn("countdown", task.options)
 
-    def test_ten_saves_run_the_pipeline_once(self):
-        later, _ = self._dispatches(*(f"# Draft {n}\n" for n in range(10)))
-        self.assertEqual(later.call_count, 10)
-
+    def _runs(self, held):
+        """How many times the pipeline and the index each ran."""
         with (
-            patch("workspace.files.tasks.process_file.apply_async") as pipeline,
-            patch("workspace.files.tasks.index_search_document.apply_async") as index,
+            patch("workspace.files.services.processors.run_pipeline") as pipeline,
+            patch("workspace.files.services.search_events.index_node") as index,
         ):
-            for call in later.call_args_list:
-                run_file_event_handlers(*call.args[0], **call.args[1])
+            for task in held:
+                task.run()
+        return pipeline.call_count, index.call_count
 
-        pipeline.assert_called_once()
-        index.assert_called_once()
+    def test_ten_saves_run_the_pipeline_and_the_index_once(self):
+        held = self._saves(*(f"# Draft {n}\n" for n in range(10)))
+        self.assertEqual(len(held), 20)
 
-    def _pipeline_runs(self, later):
-        with patch("workspace.files.tasks.process_file.apply_async") as pipeline:
-            for call in later.call_args_list:
-                run_file_event_handlers(*call.args[0], **call.args[1])
-        return pipeline.call_count
+        self.assertEqual(self._runs(held), (1, 1))
 
     def test_a_save_reverted_to_earlier_content_runs_the_pipeline_once(self):
-        later, _ = self._dispatches("# A\n", "# B\n", "# A\n")
+        held = self._saves("# A\n", "# B\n", "# A\n")
 
-        self.assertEqual(self._pipeline_runs(later), 1)
+        self.assertEqual(self._runs(held), (1, 1))
 
     def test_identical_saves_run_the_pipeline_once(self):
-        later, _ = self._dispatches("# Same\n", "# Same\n")
+        held = self._saves("# Same\n", "# Same\n")
 
-        self.assertEqual(self._pipeline_runs(later), 1)
+        self.assertEqual(self._runs(held), (1, 1))
 
     def test_identical_saves_by_two_people_run_the_pipeline_once(self):
-        later, _ = self._dispatches("# Same\n", "# Same\n", by=[self.user, self.other])
+        held = self._saves("# Same\n", "# Same\n", by=[self.user, self.other])
 
-        self.assertEqual(self._pipeline_runs(later), 1)
+        self.assertEqual(self._runs(held), (1, 1))
 
     def test_two_people_reverting_to_earlier_content_run_the_pipeline_once(self):
-        later, _ = self._dispatches(
+        held = self._saves(
             "# A\n", "# B\n", "# A\n", by=[self.user, self.other, self.user]
         )
 
-        self.assertEqual(self._pipeline_runs(later), 1)
+        self.assertEqual(self._runs(held), (1, 1))
 
 
 @override_settings(CELERY_TASK_ALWAYS_EAGER=True)
@@ -264,7 +265,7 @@ class NoteSaveFinalContentTests(TestCase):
     def test_links_and_search_follow_the_last_save(self):
         if connection.vendor != "sqlite" or not fts5_available():
             self.skipTest("SQLite + FTS5 required")
-        with patch.object(run_file_event_handlers, "apply_async") as later:
+        with held_subscribers() as held:
             for body in (
                 f"aardvark [First](/notes?file={self.first.uuid})",
                 f"zebra [Second](/notes?file={self.second.uuid})",
@@ -272,9 +273,9 @@ class NoteSaveFinalContentTests(TestCase):
                 with self.captureOnCommitCallbacks(execute=True):
                     _save(self.note, body, self.user)
 
-        for call in later.call_args_list:
+        for task in held:
             with self.captureOnCommitCallbacks(execute=True):
-                run_file_event_handlers(*call.args[0], **call.args[1])
+                task.run()
 
         self.assertEqual(
             set(

@@ -9,7 +9,9 @@ from django.test import RequestFactory, TestCase, override_settings
 
 from workspace.common.vectors import nearest
 from workspace.core.services.admin_dashboard import face_backend_health_card
-from workspace.files.models import File, FileEvent
+from workspace.core.tests.subscribers import about
+from workspace.files.events import FileMoved
+from workspace.files.models import File
 from workspace.files.services import tree
 from workspace.photos.indexes import FACE_EMBEDDINGS
 from workspace.photos.models import Face, FaceAnalysis, FaceCluster
@@ -136,8 +138,7 @@ class MovedPhotoTests(FacesTestMixin, TestCase):
         self.crop = Face.objects.get().crop
 
     def _moved(self):
-        self.photo.refresh_from_db()
-        return FileEvent(file=self.photo, action=FileEvent.Action.MOVED)
+        return about(FileMoved, self.photo.pk)
 
     def test_a_photo_moved_to_a_group_folder_loses_its_faces(self):
         group = Group.objects.create(name="Team")
@@ -167,7 +168,7 @@ class MovedPhotoTests(FacesTestMixin, TestCase):
 
         # One event, for the folder: its photos get none of their own.
         with self.captureOnCommitCallbacks(execute=True):
-            follow_moved_photo(FileEvent(file=folder, action=FileEvent.Action.MOVED))
+            follow_moved_photo(about(FileMoved, folder.pk))
 
         self.assertFalse(Face.objects.exists())
         self.assertFalse(FaceAnalysis.objects.exists())

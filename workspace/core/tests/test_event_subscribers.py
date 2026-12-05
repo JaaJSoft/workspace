@@ -8,7 +8,12 @@ from django.db import transaction
 from django.test import SimpleTestCase, TestCase
 from rest_framework import serializers
 
-from workspace.common.task_priority import LOW_PRIORITY, NORMAL_PRIORITY
+from workspace.common.task_priority import (
+    BACKGROUND_PRIORITY,
+    INTERACTIVE_PRIORITY,
+    LOW_PRIORITY,
+    NORMAL_PRIORITY,
+)
 from workspace.core import events
 from workspace.core.checks import check_event_subscribers
 from workspace.core.events import (
@@ -17,6 +22,7 @@ from workspace.core.events import (
     event_registry,
     on_event,
     run_subscriber,
+    subscriber_name,
     subscriber_registry,
 )
 from workspace.core.sse_registry import read_user_events
@@ -47,10 +53,6 @@ class NoteTrashed(NoteSaved):
 class CursorMoved(NoteSaved):
     type = "notes.cursor.moved"
     ephemeral = True
-
-
-def name_of(handler):
-    return f"{handler.__module__}.{handler.__qualname__}"
 
 
 class _EmptyRegistry:
@@ -97,7 +99,7 @@ class QueuedOnEmitTests(_EmptyRegistry, TestCase):
         (call,) = self.apply_async.call_args_list
         name, event = call.args[0]
         entries, _position = read_user_events(STREAM, self.alice.pk)
-        self.assertEqual(name, name_of(handler))
+        self.assertEqual(name, subscriber_name(handler))
         self.assertEqual(event, entries[0][1])
         self.assertEqual(event["data"], {"uuid": "n-1"})
         self.assertEqual(event["actor"]["username"], "alice")
@@ -115,7 +117,10 @@ class QueuedOnEmitTests(_EmptyRegistry, TestCase):
 
         self.assertEqual(
             self._queued(),
-            [(name_of(soon), NORMAL_PRIORITY), (name_of(later), LOW_PRIORITY)],
+            [
+                (subscriber_name(soon), NORMAL_PRIORITY),
+                (subscriber_name(later), LOW_PRIORITY),
+            ],
         )
 
     def test_a_prefix_hears_every_type_under_it(self):
@@ -204,6 +209,69 @@ class QueuedOnEmitTests(_EmptyRegistry, TestCase):
 
         self.apply_async.assert_called_once()
 
+    def test_an_emission_can_make_its_subscribers_less_urgent(self):
+        """An event of a bulk job: behind what people are waiting for."""
+
+        @on_event("notes.note.saved")
+        def usual(event):
+            pass
+
+        @on_event("notes.note.saved", priority=BACKGROUND_PRIORITY)
+        def housekeeping(event):
+            pass
+
+        self._emit(priority=LOW_PRIORITY)
+
+        self.assertEqual(
+            self._queued(),
+            [
+                (subscriber_name(usual), LOW_PRIORITY),
+                (subscriber_name(housekeeping), BACKGROUND_PRIORITY),
+            ],
+        )
+
+    def test_an_emission_never_makes_a_subscriber_more_urgent(self):
+        @on_event("notes.note.saved", priority=LOW_PRIORITY)
+        def later(event):
+            pass
+
+        self._emit(priority=INTERACTIVE_PRIORITY)
+
+        self.assertEqual(self._queued(), [(subscriber_name(later), LOW_PRIORITY)])
+
+    def test_an_emission_can_hold_its_subscribers_back(self):
+        @on_event("notes.note.saved")
+        def handler(event):
+            pass
+
+        self._emit(delay=60)
+
+        (call,) = self.apply_async.call_args_list
+        self.assertEqual(call.kwargs["countdown"], 60)
+
+    def test_a_subscriber_runs_at_once_unless_held_back(self):
+        @on_event("notes.note.saved")
+        def handler(event):
+            pass
+
+        self._emit()
+
+        (call,) = self.apply_async.call_args_list
+        self.assertNotIn("countdown", call.kwargs)
+
+    def test_neither_option_is_part_of_the_event(self):
+        @on_event("notes.note.saved")
+        def handler(event):
+            pass
+
+        self._emit(priority=LOW_PRIORITY, delay=60)
+
+        (call,) = self.apply_async.call_args_list
+        _name, event = call.args[0]
+        self.assertEqual(event["data"], {"uuid": "n-1"})
+        self.assertNotIn("priority", event)
+        self.assertNotIn("delay", event)
+
     def test_a_subscriber_that_cannot_be_queued_costs_nobody_else(self):
         @on_event("notes.note.saved")
         def lost(event):
@@ -233,7 +301,7 @@ class RunSubscriberTests(_EmptyRegistry, SimpleTestCase):
         def handler(event):
             seen.append(event)
 
-        run_event_subscriber(name_of(handler), self.EVENT)
+        run_event_subscriber(subscriber_name(handler), self.EVENT)
 
         self.assertEqual(seen, [self.EVENT])
 
@@ -248,9 +316,9 @@ class RunSubscriberTests(_EmptyRegistry, SimpleTestCase):
             raise ValueError("boom")
 
         with self.assertLogs(events.logger, "ERROR") as logs:
-            run_subscriber(name_of(handler), self.EVENT)
+            run_subscriber(subscriber_name(handler), self.EVENT)
 
-        self.assertIn(name_of(handler), logs.output[0])
+        self.assertIn(subscriber_name(handler), logs.output[0])
 
 
 class RegistryTests(_EmptyRegistry, SimpleTestCase):
@@ -310,7 +378,7 @@ class SystemCheckTests(_EmptyRegistry, SimpleTestCase):
 
         (complaint,) = self._complaints()
         self.assertIn("'notes.note.savd'", complaint)
-        self.assertIn(name_of(handler), complaint)
+        self.assertIn(subscriber_name(handler), complaint)
 
     def test_a_type_that_is_only_ephemeral_is_reported(self):
         @on_event("notes.cursor.*")

@@ -1,18 +1,19 @@
-"""Telling the people around a file what just happened to it."""
+"""Telling the owner of a file what someone else just did to it.
+
+The open pages are told by the event its write announces
+(services/events.py).
+"""
 
 from django.utils import translation
 from django.utils.translation import gettext as _
 
-from workspace.core.events import emit
-from workspace.files.events import FileUpdated
 from workspace.files.queries import can_access
 from workspace.notifications.services.notifications import notify
 from workspace.users.services.settings import get_user_language
 
 
 def announce_replaced(instance, actor):
-    """Tell live viewers and the owner that *instance* got new content."""
-    emit(FileUpdated, instance, actor=actor)
+    """Tell the owner that *instance* got new content from someone else."""
     if instance.owner_id != actor.pk and can_access(instance.owner, instance):
         with translation.override(get_user_language(instance.owner)):
             notify(

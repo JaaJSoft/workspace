@@ -5,8 +5,9 @@ index_document() binds the text as a statement parameter, and only the
 resulting lexemes are stored. Nothing here can be rebuilt from the database
 alone.
 
-Writes happen off-request, from the files.index_search_document task, so a
-rename or an edit shows up in search a moment later rather than instantly.
+Writes happen off-request, from the subscriber of the files events
+(services/search_events.py), so a rename or an edit shows up in search a
+moment later rather than instantly.
 Every document records what it was built from (SearchIndexState), and the
 hourly catch-up (services/processors.py) indexes again whatever no longer
 matches: a file never indexed, a lost rename or edit, an extractor change.
@@ -17,6 +18,7 @@ from __future__ import annotations
 import logging
 import re
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
@@ -33,6 +35,9 @@ from .text_extraction import BODY_CAP, extract_text
 logger = logging.getLogger(__name__)
 
 _WORD_RE = re.compile(r"\w+", re.UNICODE)
+
+# Rows fetched per page when indexing a subtree (see index_node).
+_INDEX_PAGE_SIZE = 500
 
 # Field order is frozen into the applied bm25 config bm25(10.0, 2.0): name A,
 # body C. Do not reorder without a migration. `body` is not a column, so only
@@ -69,6 +74,50 @@ def index_file(file_obj):
         logger.exception("Failed to index file %s", scrub(file_obj.pk))
         return False
     return True
+
+
+def index_node(file_uuid, include_descendants=False):
+    """Write the search document of *file_uuid*, and with *include_descendants*
+    those of everything below it. Returns how many were written and how many
+    were not.
+
+    Run once per event, never again: an extractor that cannot read a blob
+    will not read it on the next attempt either. The hourly catch-up comes
+    back for a file whose document is missing or stale.
+    """
+    try:
+        file_obj = File.objects.get(uuid=file_uuid)
+    except File.DoesNotExist, ValidationError, ValueError, TypeError:
+        # Hard-deleted since the event, or a malformed id.
+        return {"status": "not_found"}
+
+    indexed = 1 if index_file(file_obj) else 0
+    skipped = 0 if indexed else 1
+
+    if include_descendants and file_obj.node_type == File.NodeType.FOLDER:
+        # A copied folder announces one creation, for its root, so the
+        # duplicated subtree would otherwise never be indexed. Paged by
+        # keyset rather than streamed: a read cursor held open across the
+        # write transactions below is what makes SQLite raise "database is
+        # locked" (see services/processors.py).
+        descendants = File.objects.filter(
+            file_obj._descendant_filter(include_self=False)
+        )
+        last_uuid = None
+        while True:
+            page_qs = descendants.order_by("uuid")
+            if last_uuid is not None:
+                page_qs = page_qs.filter(uuid__gt=last_uuid)
+            page = list(page_qs[:_INDEX_PAGE_SIZE])
+            if not page:
+                break
+            last_uuid = page[-1].uuid
+            batch = build_documents(page)
+            written = write_documents(batch)
+            indexed += written
+            skipped += len(page) - written
+
+    return {"status": "ok", "indexed": indexed, "failed": skipped}
 
 
 def build_documents(file_objs):

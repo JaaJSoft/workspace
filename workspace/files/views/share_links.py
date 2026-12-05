@@ -19,8 +19,6 @@ from rest_framework.views import APIView
 
 from workspace.common.http_ranges import serve_with_ranges
 from workspace.common.link_access import csrf_failure, keep_private
-from workspace.core.events import emit
-from workspace.files.events import FileCreated
 from workspace.files.models import File, FileEvent, FileShareLink
 from workspace.files.serializers import (
     SharedLinkQuerySerializer,
@@ -557,5 +555,4 @@ class SharedFolderUploadView(APIView):
             FileEvent.Action.LINK_UPLOAD,
             {"link_uuid": str(link.uuid)},
         )
-        emit(FileCreated, node)
         return node

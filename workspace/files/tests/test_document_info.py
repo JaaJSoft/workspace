@@ -27,7 +27,6 @@ from workspace.files.services.document_info import (
     read_document_info,
     refresh_document_info,
 )
-from workspace.files.services.event_dispatch import run_handlers
 from workspace.files.services.processors import get_processor, run_pipeline
 from workspace.files.tasks import catch_up_file
 
@@ -267,12 +266,8 @@ class PipelineTests(DocumentInfoTestCase):
         self.assertIs(processor.process, refresh_document_info)
 
     def test_an_upload_is_read_once_committed(self):
-        with patch(
-            "workspace.files.tasks.run_file_event_handlers.delay",
-            side_effect=run_handlers,
-        ):
-            with self.captureOnCommitCallbacks(execute=True):
-                f = self._docx()
+        with self.captureOnCommitCallbacks(execute=True):
+            f = self._docx()
 
         self.assertEqual(DocumentInfo.objects.get(file=f).title, "Analytical Engine")
 

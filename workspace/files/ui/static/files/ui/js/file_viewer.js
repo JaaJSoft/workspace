@@ -49,6 +49,10 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
     // than the HTTP status: loadViewerPanel goes through $ajax, which
     // does not expose it.
     viewerBlocked: false,
+    // The panel follows its file by itself ([data-viewer-live], the office
+    // editor): reloading it on news of the file would throw its session out,
+    // every time a co-editor's work is saved.
+    panelLive: false,
     // An image being rotated and cropped holds the viewer (the image
     // viewer dispatches viewer-editing): an arrow key or a swipe would
     // drop the drawing, and the arrows would cover the crop handles.
@@ -230,6 +234,7 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
       this.downloadUrl = urls.download;
       this.filesItem = opener && 'isFile' in opener ? !!opener.isFile : this._filesItems;
       this.viewerBlocked = false;
+      this.panelLive = false;
       this.panelEditing = false;
       this.downloadOverride = null;
       this.newTabUrl = null;
@@ -259,6 +264,7 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
       }
       const panel = document.getElementById(this._viewerPanelId());
       this.viewerBlocked = !!(panel && panel.querySelector('[data-viewer-blocked]'));
+      this.panelLive = !!(panel && panel.querySelector('[data-viewer-live]'));
       this.fileLocation = this._readLocation(panel);
       this.newTabUrl = this._readNewTab(panel);
       const video = at != null && panel ? panel.querySelector('video') : null;
@@ -280,6 +286,7 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
       this.downloadUrl = '';
       this.filesItem = false;
       this.viewerBlocked = false;
+      this.panelLive = false;
       this.panelEditing = false;
       this.downloadOverride = null;
       this.newTabUrl = null;
@@ -477,7 +484,7 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
       // one its lock belongs to (files.lock.released).
       const reloadCurrent = (e) => {
         const uuid = e.detail && (e.detail.uuid || e.detail.file);
-        if (this.open && this.fileUuid && uuid === this.fileUuid) {
+        if (this.open && this.fileUuid && uuid === this.fileUuid && !this.panelLive) {
           this.openFile(this.fileUuid, this.fileName, this.fileType, false);
         }
       };

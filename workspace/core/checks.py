@@ -1,4 +1,5 @@
-"""Deployment-time validation of how this instance runs its background tasks."""
+"""Start-up validation: how this instance runs its background tasks, and
+what its event subscribers listen to."""
 
 from django.conf import settings
 from django.core.checks import Error
@@ -40,3 +41,36 @@ def refuse_in_memory_broker():
     error = in_memory_broker_error()
     if error:
         raise ImproperlyConfigured(f"{error.msg} {error.hint} ({error.id})")
+
+
+def unheard_patterns():
+    """``(subscriber, pattern)`` for each pattern no event can ever match.
+
+    A type is a plain string on both sides: a subscriber to a type nothing
+    declares, or to one that is only ever ephemeral, raises no error and is
+    just never run.
+    """
+    # Imported here: wsgi.py loads this module before the apps are.
+    from workspace.core.events import event_registry, matches, subscriber_registry
+
+    reaching = [
+        event_cls.type for event_cls in event_registry.all() if not event_cls.ephemeral
+    ]
+    return [
+        (subscriber, pattern)
+        for subscriber in subscriber_registry.all()
+        for pattern in subscriber.patterns
+        if not any(matches(pattern, event_type) for event_type in reaching)
+    ]
+
+
+def check_event_subscribers(app_configs, **kwargs):
+    return [
+        Error(
+            f"{subscriber.name} subscribes to '{pattern}', which is the type "
+            "of no event a subscriber is sent.",
+            hint="Name a type declared in a module's events.py that is not ephemeral.",
+            id="core.E002",
+        )
+        for subscriber, pattern in unheard_patterns()
+    ]

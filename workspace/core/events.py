@@ -31,17 +31,28 @@ the stream shares (the attribute names of CloudEvents)::
 
 A value the stream recounts instead of being told (an unread count) is built
 with :func:`envelope` by the provider that sends it: same shape, no actor.
+
+The stream is one reader of an event. Server code reads it too, by subscribing
+to its type::
+
+    @on_event("files.lock.released")
+    def tell_whoever_waited(event):
+        ...
 """
 
 import inspect
 import logging
 import threading
+from collections.abc import Callable
+from dataclasses import dataclass
 
 import orjson
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
+from workspace.common.logging import scrub
+from workspace.common.task_priority import NORMAL_PRIORITY
 from workspace.common.uuids import uuid_v7_or_v4
 from workspace.users.serializers import UserSummarySerializer
 
@@ -168,6 +179,112 @@ def matches(pattern, event_type):
     return event_type == pattern
 
 
+@dataclass(frozen=True)
+class Subscriber:
+    # What a queued task finds its function by: it outlives the process.
+    name: str
+    patterns: tuple[str, ...]
+    handler: Callable
+    priority: int
+
+    def hears(self, event_type):
+        return any(matches(pattern, event_type) for pattern in self.patterns)
+
+
+class SubscriberRegistry:
+    """The server code that reads events, by the name of its function."""
+
+    def __init__(self):
+        self._subscribers: dict[str, Subscriber] = {}
+        self._lock = threading.Lock()
+
+    def register(self, subscriber):
+        with self._lock:
+            known = self._subscribers.get(subscriber.name)
+            if known is not None and known.handler is not subscriber.handler:
+                raise ValueError(f"Subscriber '{subscriber.name}' is declared twice")
+            self._subscribers[subscriber.name] = subscriber
+
+    def get(self, name):
+        return self._subscribers.get(name)
+
+    def all(self):
+        return list(self._subscribers.values())
+
+    def hearing(self, event_type):
+        return [
+            subscriber
+            for subscriber in self._subscribers.values()
+            if subscriber.hears(event_type)
+        ]
+
+
+subscriber_registry = SubscriberRegistry()
+
+
+def on_event(*patterns, priority=NORMAL_PRIORITY):
+    """Run the decorated function for every event of the types *patterns*
+    name, whole or by prefix (``chat.message.created``, ``chat.*``).
+
+    It is called as ``handler(event)``, with the event as the stream sends it,
+    in a task of its own at *priority*, once the event's transaction has
+    committed. Best effort: a function that raises is logged and not run
+    again, and an event whose task never got queued is lost. Never for what
+    must happen with the change: that belongs to the service making it.
+
+    An ephemeral event (someone typing) reaches no subscriber.
+    """
+
+    def decorator(handler):
+        subscriber_registry.register(
+            Subscriber(
+                name=f"{handler.__module__}.{handler.__qualname__}",
+                patterns=patterns,
+                handler=handler,
+                priority=priority,
+            )
+        )
+        return handler
+
+    return decorator
+
+
+def run_subscriber(name, event):
+    """Hand *event* to the subscriber called *name*."""
+    subscriber = subscriber_registry.get(name)
+    if subscriber is None:
+        # Queued by a version of the app that still had it.
+        logger.warning("No event subscriber is called %s", scrub(name))
+        return
+    try:
+        subscriber.handler(event)
+    except Exception:
+        logger.exception(
+            "Event subscriber %s failed on %s (%s)",
+            subscriber.name,
+            scrub(event.get("type")),
+            scrub(event.get("id")),
+        )
+
+
+def _queue_subscribers(subscribers, event):
+    if not subscribers:
+        return
+    from .tasks import run_event_subscriber
+
+    for subscriber in subscribers:
+        try:
+            run_event_subscriber.apply_async(
+                (subscriber.name, event), priority=subscriber.priority
+            )
+        except Exception:
+            logger.exception(
+                "Failed to queue event subscriber %s for %s",
+                subscriber.name,
+                event["type"],
+            )
+
+
 def envelope(event_cls, data, *, actor=None):
     """*data* as an event of type *event_cls*, made now."""
     return {
@@ -221,10 +338,22 @@ def _deliver(event_cls, instance, actor, to, context):
         recipients = _user_ids(to)
     if event_cls.skip_actor and actor is not None:
         recipients.discard(actor.pk)
-    if not recipients:
+    subscribers = (
+        [] if event_cls.ephemeral else subscriber_registry.hearing(event_cls.type)
+    )
+    if not recipients and not subscribers:
         return
 
     event = envelope(event_cls, describe(event_cls, instance, **context), actor=actor)
+    try:
+        if recipients:
+            _tell(event_cls, recipients, event)
+    finally:
+        # A stream that could not be told costs the subscribers nothing.
+        _queue_subscribers(subscribers, event)
+
+
+def _tell(event_cls, recipients, event):
     supersedes = None
     if event_cls.supersedes:
         supersedes = (event_cls.supersedes, event["data"][event_cls.supersedes])

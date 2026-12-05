@@ -29,11 +29,18 @@ from collections import defaultdict, deque
 
 import orjson
 
-# How long an event stays readable. A page that comes back later than that
+# How long an event stays readable, and so what a log keeps: its events by
+# their age, however many they are. A page that comes back later than that
 # re-syncs by itself (``sse:reconnect``).
 RETENTION_SECONDS = 300
-# The most a log holds, and so the most one read replays.
-MAX_ENTRIES = 500
+# A fuse, not the limit. Only a flood reaches it (more than sixty events a
+# second to one person, for as long as a log is kept), and then the oldest go
+# early: one log must not eat the memory of the Redis that also holds the
+# sessions and the task queue.
+MAX_ENTRIES = 20_000
+# A log is trimmed by this process's clock, where its positions are the
+# server's: what is a little too old stays, and the reader leaves it out.
+_CLOCK_SLACK_SECONDS = 60
 
 # Before the first entry of any log.
 START = "0-0"
@@ -50,6 +57,11 @@ def parse_position(raw):
         return None
     milliseconds, sequence = raw.split("-")
     return int(milliseconds), int(sequence)
+
+
+def _oldest_kept(now, slack=0):
+    """The position before which a log is no longer kept, at *now* seconds."""
+    return f"{int((now - RETENTION_SECONDS - slack) * 1000)}-0"
 
 
 def _following(position):
@@ -88,17 +100,21 @@ class RedisEventLog(EventLog):
 
     def append(self, user_ids, record):
         payload = orjson.dumps(record)
+        oldest_kept = _oldest_kept(time.time(), _CLOCK_SLACK_SECONDS)
         pending = list(user_ids)
-        # A log can run out between its two commands and take the record
-        # with it: EXPIRE then finds no key. The record is written again, to
-        # a log that starts over and cannot run out that soon.
+        # A log can run out between its commands and take the record with
+        # it: EXPIRE then finds no key. The record is written again, to a log
+        # that starts over and cannot run out that soon.
         for _attempt in range(2):
             pipeline = self._redis_factory().pipeline(transaction=False)
             for user_id in pending:
                 key = self._key(user_id)
-                pipeline.xadd(key, {"record": payload}, maxlen=MAX_ENTRIES)
+                # Both trims are approximate: Redis drops whole nodes, which
+                # costs it next to nothing on every append.
+                pipeline.xadd(key, {"record": payload}, minid=oldest_kept)
+                pipeline.xtrim(key, maxlen=MAX_ENTRIES)
                 pipeline.expire(key, RETENTION_SECONDS)
-            kept = pipeline.execute()[1::2]
+            kept = pipeline.execute()[2::3]
             pending = [
                 user_id
                 for user_id, alive in zip(pending, kept, strict=True)
@@ -166,12 +182,16 @@ class MemoryEventLog(EventLog):
         # Kept as Redis keeps it: what JSON cannot carry fails here too, and a
         # reader never holds the object the writer goes on changing.
         payload = orjson.dumps(record)
-        milliseconds = int(time.time() * 1000)
+        now = time.time()
+        milliseconds = int(now * 1000)
+        oldest_kept = parse_position(_oldest_kept(now))
         with self._lock:
             self._drop_expired(milliseconds)
             for user_id in user_ids:
-                position = self._next_position(milliseconds)
-                self._logs[user_id].append((position, payload))
+                log = self._logs[user_id]
+                while log and log[0][0] < oldest_kept:
+                    log.popleft()
+                log.append((self._next_position(milliseconds), payload))
 
     def read(self, user_id, after=None):
         floor = parse_position(after) if after is not None else (-1, -1)

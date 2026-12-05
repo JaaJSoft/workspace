@@ -463,10 +463,12 @@ window.chatSseMixin = function chatSseMixin() {
     handleSSEGenerationProgressed(detail) {
       this._generationHeardAt[detail.conversation] = Date.now();
       if (!this._isOpenConversation(detail)) return;
-      this.botTyping = true;
-      if (!this.botStatus || detail.round >= this.botStatus.round) {
-        this.setBotStatus(detail);
-      }
+      this._followBotWork(() => {
+        this.botTyping = true;
+        if (!this.botStatus || detail.round >= this.botStatus.round) {
+          this.setBotStatus(detail);
+        }
+      });
       this._armBotStepFailsafe();
     },
 

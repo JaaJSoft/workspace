@@ -584,3 +584,25 @@ test('the failsafe drops the status with the steps', () => {
   assert.equal(app.botStatus, null);
   assert.equal(app.botTyping, false);
 });
+
+test('a reader at the end follows the status line as a round starts', () => {
+  const { app, scroll } = buildApp();
+  const { container } = scroll;
+
+  app.handleSSEGenerationProgressed(progressed(1, { text: 'Reading the changelog.' }));
+  scroll.flush();
+
+  assert.equal(container.scrollHeight - container.scrollTop - container.clientHeight, 0);
+});
+
+test('a reader further up stays put when a round starts', () => {
+  const { app, scroll } = buildApp();
+  scroll.nearBottom = false;
+  scroll.container.scrollTop = 200;
+
+  app.handleSSEGenerationProgressed(progressed(1));
+  scroll.flush();
+
+  assert.equal(scroll.container.scrollTop, 200);
+  assert.equal(app.botStatus.round, 1);
+});

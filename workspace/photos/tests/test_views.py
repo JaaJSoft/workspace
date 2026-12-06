@@ -11,12 +11,20 @@ from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from workspace.files.models import FileFavorite, FileScan, FileShare, FileTag, Tag
+from workspace.files.models import (
+    File,
+    FileFavorite,
+    FileScan,
+    FileShare,
+    FileTag,
+    Tag,
+)
 from workspace.files.services import trash, tree
 from workspace.files.services.hard_delete import hard_delete_tree
 from workspace.files.services.sharing import share_file
 from workspace.photos.models import Album, MediaItem
 from workspace.photos.services.albums import create_album
+from workspace.photos.services.hidden import hide_files
 from workspace.users.services.settings import set_setting
 
 from .images import make_photo, make_video, upload
@@ -533,6 +541,125 @@ class PaginationTests(PhotosViewTestCase):
         self.client.logout()
 
         self.assertEqual(self.client.get("/photos/timeline?cursor=x").status_code, 302)
+
+
+class RecentlyAddedTests(PhotosViewTestCase):
+    def setUp(self):
+        super().setUp()
+        self.backup = self._uploaded(
+            "backup.jpg", _at(2026, 12, 6, 9), _at(2009, 8, 1, 12)
+        )
+        self.screenshot = self._uploaded("screenshot.png", _at(2026, 12, 5, 9))
+        self.recent_shot = self._uploaded(
+            "recent-shot.jpg", _at(2026, 11, 1, 9), _at(2026, 11, 1, 8)
+        )
+
+    def _uploaded(self, name, created_at, taken_at=None, maker=make_photo):
+        f = maker(self.user, name, taken_at)
+        File.objects.filter(pk=f.pk).update(created_at=created_at)
+        return f
+
+    def test_newest_upload_first_whatever_its_capture_date(self):
+        response = self.client.get("/photos?recent=1")
+
+        self.assertEqual(
+            self._tiles(response),
+            [str(f.uuid) for f in (self.backup, self.screenshot, self.recent_shot)],
+        )
+        self.assertEqual(response.context["title"], "Recently added")
+        self.assertTrue(response.context["is_recent_view"])
+        self.assertFalse(response.context["is_timeline_view"])
+        self.assertContains(response, 'data-day="2026-12-06"')
+        self.assertNotContains(response, "data-undated")
+        # Capture years: nothing to jump to in upload order.
+        self.assertEqual(response.context["years"], [])
+
+    def test_days_are_the_viewers_upload_days(self):
+        set_setting(self.user, "core", "timezone", "Asia/Tokyo")
+        # 20:00 UTC on the 6th is the 7th in Tokyo.
+        File.objects.filter(pk=self.backup.pk).update(created_at=_at(2026, 12, 6, 20))
+
+        response = self.client.get("/photos?recent=1")
+
+        self.assertContains(response, 'data-day="2026-12-07"')
+
+    def test_hidden_photos_stay_out(self):
+        hide_files(self.user, [self.backup])
+
+        self.assertNotIn(
+            str(self.backup.uuid), self._tiles(self.client.get("/photos?recent=1"))
+        )
+
+    def test_the_type_tabs_narrow_it_and_keep_it(self):
+        clip = self._uploaded(
+            "clip.webm", _at(2026, 12, 7, 9), _at(2020, 1, 1), maker=make_video
+        )
+
+        response = self.client.get("/photos?recent=1&type=video")
+
+        self.assertEqual(self._tiles(response), [str(clip.uuid)])
+        self.assertEqual(response.context["title"], "Recently added")
+        self.assertEqual(
+            [t["url"] for t in response.context["type_tabs"]],
+            [
+                "/photos?recent=1",
+                "/photos?recent=1&type=photo",
+                "/photos?recent=1&type=video",
+            ],
+        )
+
+    def test_the_scope_tabs_keep_it(self):
+        family = Group.objects.create(name="Family")
+        self.user.groups.add(family)
+        bob = User.objects.create_user(username="bob", password="p")
+        root = tree.create_folder(owner=bob, name="Family", group=family)
+        family_photo = make_photo(bob, "family.jpg", _at(2024, 7, 13), parent=root)
+
+        response = self.client.get("/photos?scope=all&recent=1")
+
+        self.assertEqual(self._tiles(response)[0], str(family_photo.uuid))
+        self.assertEqual(
+            [t["url"] for t in response.context["scope_tabs"]],
+            [
+                "/photos?recent=1",
+                "/photos?scope=all&recent=1",
+                f"/photos?scope=group%3A{family.pk}&recent=1",
+            ],
+        )
+        self.assertEqual(response.context["recent_url"], "/photos?scope=all&recent=1")
+
+    def test_every_page_offers_it_in_the_sidebar(self):
+        album = create_album(self.user, "Trip")
+        for url in ("/photos", "/photos?favorites=1", f"/photos/albums/{album.uuid}"):
+            with self.subTest(url=url):
+                self.assertContains(self.client.get(url), 'href="/photos?recent=1"')
+
+    def test_scrolling_walks_it_by_upload_date(self):
+        with patch("workspace.photos.services.timeline.PAGE_SIZE", 1):
+            first = self.client.get("/photos?recent=1")
+            next_url = _next_url(first)
+            self.assertIn("recent=1", next_url)
+            second = self.client.get(next_url)
+
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(self._tiles(second), [str(self.screenshot.uuid)])
+
+    def test_a_cursor_of_the_other_order_is_400(self):
+        with patch("workspace.photos.services.timeline.PAGE_SIZE", 1):
+            timeline_next = _next_url(self.client.get("/photos"))
+            recent_next = _next_url(self.client.get("/photos?recent=1"))
+
+        self.assertEqual(self.client.get(f"{timeline_next}&recent=1").status_code, 400)
+        self.assertEqual(
+            self.client.get(recent_next.replace("recent=1", "recent=0")).status_code,
+            400,
+        )
+
+    def test_the_hidden_view_keeps_its_own_order(self):
+        response = self.client.get("/photos?hidden=1&recent=1")
+
+        self.assertEqual(response.context["active_view"], "hidden")
+        self.assertFalse(response.context["is_recent_view"])
 
 
 class ScopeTabsTests(PhotosViewTestCase):

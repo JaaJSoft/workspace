@@ -124,6 +124,8 @@ from workspace.photos.services.timeline import (
     parse_cursor,
     parse_date_position,
     parse_manual_cursor,
+    parse_recent_cursor,
+    recent_page,
     timeline_page,
     with_album_fields,
     with_timeline_fields,
@@ -313,10 +315,12 @@ def _of_type(files, media_type):
     return files.filter(media_item__media_type=media_type)
 
 
-def _view_filter_params(favorites, tag, who=None, hidden=False):
+def _view_filter_params(favorites, tag, who=None, hidden=False, recent=False):
     params = {}
     if hidden:
         params["hidden"] = "1"
+    if recent:
+        params["recent"] = "1"
     if favorites:
         params["favorites"] = "1"
     if tag is not None:
@@ -404,9 +408,18 @@ def _page_context(request, page, page_url, view_params=None):
     }
 
 
-def _timeline_page_context(request, files, position, tz, view_params):
-    page = timeline_page(with_timeline_fields(files, request.user), position, tz)
+def _timeline_page_context(request, files, position, tz, view_params, recent=False):
+    """A page of the timeline, or with *recent* of Recently added, whose
+    *position* then comes from ``parse_recent_cursor``."""
+    paginate = recent_page if recent else timeline_page
+    page = paginate(with_timeline_fields(files, request.user), position, tz)
     return _page_context(request, page, reverse("photos_ui:timeline"), view_params)
+
+
+def _recent(request, who, hidden):
+    """Whether ``?recent=1`` sorts the view by upload date. A person's
+    timeline and the Hidden view keep their own order."""
+    return who is None and not hidden and is_truthy(request.GET.get("recent"))
 
 
 def _album_page(album, files, cursor, tz):
@@ -816,6 +829,7 @@ def _ranked(request, query, similar):
             for t in library_tags(request.user, scope)
         ],
         "timeline_url": _url_with(scope_params),
+        "recent_url": _url_with(scope_params | {"recent": "1"}),
         "favorites_url": _url_with(scope_params | {"favorites": "1"}),
         "search_scope": "" if not scope_params else scope_params["scope"],
         **_sidebar_albums(request.user),
@@ -838,8 +852,9 @@ def index(request):
     ``?person=`` narrows it to the photos of one person, ``?cluster=`` to
     those of one unnamed face cluster: a person's page is their timeline.
     ``?hidden=1`` shows what the user hid from the library instead, and
-    nothing else does. ``?q=`` and ``?similar=`` rank the library by
-    likeness instead (``_ranked``).
+    nothing else does. ``?recent=1`` sorts it by upload date instead of
+    capture date, ``?date=`` aside. ``?q=`` and ``?similar=`` rank the
+    library by likeness instead (``_ranked``).
     """
     query = " ".join(request.GET.get("q", "").split())[:MAX_QUERY_LENGTH]
     similar = request.GET.get("similar", "")
@@ -848,10 +863,11 @@ def index(request):
     who = _who(request)
     defaults = _defaults(request.user)
     hidden = who is None and is_truthy(request.GET.get("hidden"))
+    recent = _recent(request, who, hidden)
     scope = _view_scope(request, defaults, who, hidden)
     favorites, media_type, tag = _filters(request, defaults)
     tz = get_user_timezone(request.user)
-    date_param = request.GET.get("date", "")
+    date_param = "" if recent else request.GET.get("date", "")
     position = START
     if date_param:
         try:
@@ -864,20 +880,25 @@ def index(request):
     counts = media_type_counts(view_files)
     scope_params = {} if hidden else _scope_params(scope, defaults)
     type_params = _type_params(media_type, defaults)
-    view_filter_params = _view_filter_params(favorites, tag, who, hidden)
+    view_filter_params = _view_filter_params(favorites, tag, who, hidden, recent)
     filter_params = view_filter_params | type_params
     view_params = scope_params | filter_params
-    years = [
-        {
-            "label": str(year) if year is not None else _("Undated"),
-            "count": count,
-            "url": _url_with(
-                view_params | {"date": str(year) if year is not None else UNDATED}
-            ),
-            "active": date_param == (str(year) if year is not None else UNDATED),
-        }
-        for year, count in year_counts(files, tz)
-    ]
+    # Years are capture years: nothing to jump to in upload order.
+    years = (
+        []
+        if recent
+        else [
+            {
+                "label": str(year) if year is not None else _("Undated"),
+                "count": count,
+                "url": _url_with(
+                    view_params | {"date": str(year) if year is not None else UNDATED}
+                ),
+                "active": date_param == (str(year) if year is not None else UNDATED),
+            }
+            for year, count in year_counts(files, tz)
+        ]
+    )
 
     if who is not None:
         active_view, icon = "people", "scan-face"
@@ -888,6 +909,8 @@ def index(request):
             pgettext("photos view", "Hidden"),
             "eye-off",
         )
+    elif recent:
+        active_view, title, icon = "recent", _("Recently added"), "clock"
     elif tag is not None:
         active_view, title, icon = f"tag:{tag.uuid}", tag.name, tag.icon or "tag"
     elif favorites:
@@ -905,6 +928,7 @@ def index(request):
         else None,
         "active_view": active_view,
         "is_timeline_view": active_view == "timeline",
+        "is_recent_view": recent,
         "is_favorites_view": active_view == "favorites",
         "is_people_view": active_view == "people",
         "is_hidden_view": hidden,
@@ -916,7 +940,7 @@ def index(request):
         "view_empty": not (counts["photos"] or counts["videos"]),
         "pending": (
             unanalyzed_count(request.user, scope)
-            if active_view == "timeline" and media_type is None
+            if active_view in ("timeline", "recent") and media_type is None
             else 0
         ),
         "date_param": date_param,
@@ -939,6 +963,7 @@ def index(request):
             for t in library_tags(request.user, scope)
         ],
         "timeline_url": _url_with(scope_params | type_params),
+        "recent_url": _url_with(scope_params | {"recent": "1"} | type_params),
         "favorites_url": _url_with(scope_params | {"favorites": "1"} | type_params),
         "map_url": _url_with(scope_params | type_params, "photos_ui:map"),
         "search_scope": scope_params.get("scope", ""),
@@ -947,7 +972,7 @@ def index(request):
         **_faces_context(request.user),
         **_search_context(),
         **_display_context(request.user),
-        **_timeline_page_context(request, files, position, tz, view_params),
+        **_timeline_page_context(request, files, position, tz, view_params, recent),
     }
     return _render_page(request, "photos/ui/index.html", context)
 
@@ -969,10 +994,12 @@ def timeline(request):
     who = _who(request)
     defaults = _defaults(request.user)
     hidden = who is None and is_truthy(request.GET.get("hidden"))
+    recent = _recent(request, who, hidden)
     scope = _view_scope(request, defaults, who, hidden)
     favorites, media_type, tag = _filters(request, defaults)
+    parse = parse_recent_cursor if recent else parse_cursor
     try:
-        position = parse_cursor(request.GET.get("cursor", ""))
+        position = parse(request.GET.get("cursor", ""))
     except ValueError:
         return HttpResponseBadRequest("Invalid cursor.")
     files = _of_type(
@@ -985,8 +1012,9 @@ def timeline(request):
         position,
         get_user_timezone(request.user),
         ({} if hidden else _scope_params(scope, defaults))
-        | _view_filter_params(favorites, tag, who, hidden)
+        | _view_filter_params(favorites, tag, who, hidden, recent)
         | _type_params(media_type, defaults),
+        recent,
     )
     return render(request, "photos/ui/partials/timeline_page.html", context)
 
@@ -1114,6 +1142,7 @@ def library_map(request):
             for t in library_tags(request.user, scope)
         ],
         "timeline_url": _url_with(scope_params | type_params),
+        "recent_url": _url_with(scope_params | {"recent": "1"} | type_params),
         "favorites_url": _url_with(scope_params | {"favorites": "1"} | type_params),
         "map_url": _url_with(scope_params | type_params, "photos_ui:map"),
         **_sidebar_albums(request.user),
@@ -1219,6 +1248,7 @@ def album(request, uuid):
             for t in library_tags(request.user, MINE)
         ],
         "timeline_url": library_url,
+        "recent_url": _url_with({"recent": "1"}),
         "favorites_url": _url_with({"favorites": "1"}),
         **_sidebar_albums(request.user, album),
         **_hidden_nav_context(request.user),
@@ -1516,6 +1546,7 @@ def _people_shell_context(user):
             for t in library_tags(user, MINE)
         ],
         "timeline_url": _url_with({}),
+        "recent_url": _url_with({"recent": "1"}),
         "favorites_url": _url_with({"favorites": "1"}),
         **_sidebar_albums(user),
         "review_url": reverse("photos_ui:people_review"),

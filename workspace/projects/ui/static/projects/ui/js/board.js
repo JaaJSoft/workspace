@@ -617,8 +617,10 @@ function projectBoard(config) {
       const revision = Number(detail.revision) || 0;
       this._announcedRevision = Math.max(this._announcedRevision, revision);
       // A change naming no task (a reorder, a renamed status) may still
-      // show in the open one.
-      if (!task || task === this.panelTaskUuid) {
+      // show in the open one, and so may a task that is gone: the open one
+      // may have been linked to it.
+      const deleted = type === 'projects.task.deleted';
+      if (!task || task === this.panelTaskUuid || deleted) {
         this._announcedPanelRevision = Math.max(
           this._announcedPanelRevision,
           revision

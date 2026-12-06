@@ -221,6 +221,34 @@ class EachWriteSaysWhatItWroteTests(_LiveUpdatesBase, APITestCase):
             ],
         )
 
+    def test_a_row_is_named_as_stored_however_the_request_spelled_it(self):
+        """A page matches the uuid of an event against the one it holds."""
+        other = create_task(self.project, self.admin, title="Other")
+        backlog = self.project.statuses.get(name="Backlog")
+        shouted = [str(task.uuid).upper() for task in (self.task, other)]
+        self._send(
+            "post",
+            f"{self.api}/tasks/reorder",
+            {"status": str(backlog.uuid).upper(), "uuids": shouted},
+        )
+        self._send(
+            "post", f"{self.api}/tasks/batch", {"action": "delete", "uuids": shouted}
+        )
+
+        self.assertEqual(
+            self._told(),
+            [
+                (
+                    "projects.task.reordered",
+                    self._in_the_project(status=str(backlog.uuid)),
+                ),
+                *(
+                    ("projects.task.deleted", self._in_the_project(uuid=str(task.uuid)))
+                    for task in (self.task, other)
+                ),
+            ],
+        )
+
     def test_a_member_taken_out_is_told_so(self):
         added = self._send(
             "post", f"{self.api}/members", {"user": self.outsider.pk, "role": "member"}

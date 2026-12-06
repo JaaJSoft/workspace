@@ -278,7 +278,7 @@ class TaskBatchView(TaskLotMixin, ProjectContextMixin, BatchView):
     def written(self, response):
         if response.data is None:
             # A delete answers nothing: every task it named is gone.
-            return self.request.data["uuids"]
+            return self.deleted
         return super().written(response)
 
     def _changed(self, tasks, changed):
@@ -364,6 +364,9 @@ class TaskBatchView(TaskLotMixin, ProjectContextMixin, BatchView):
             # no longer be told apart from the ones this request deleted, and
             # raising brings every one of those back.
             raise unknown_rows([task.pk for task in tasks])
+        # As stored, not as the request spelled them: a reader matches them
+        # against the identifiers it holds.
+        self.deleted = [task.pk for task in tasks]
 
 
 @extend_schema(
@@ -386,11 +389,12 @@ class TaskReorderView(TaskLotMixin, ProjectContextMixin, ReorderView):
             event_cls,
             self.project,
             actor=self.request.user,
-            status=self.request.data["status"],
+            status=self.column.pk,
         )
 
     def perform_reorder(self, tasks, data):
         self._require_action("move")
+        self.column = data["status"]
         reorder_tasks(
             self.project,
             data["status"],

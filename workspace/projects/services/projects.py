@@ -2,10 +2,15 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone, translation
 from django.utils.translation import gettext, gettext_noop, pgettext
 
+from workspace.core.events import emit
 from workspace.users.services.settings import get_user_language
 
+from ..events import ProjectCreated, ProjectDeleted, ProjectUpdated
 from ..models import Project, ProjectMember, TaskStatus
+from .announcements import announce, project_readers
+from .links import announce_links_going_with
 from .references import generate_base_key, personal_key_base, unique_project_key
+from .rows import write_columns
 
 # Colors come from the shared tag-chip palette (TAG_CHIP_COLORS) so the
 # column settings picker highlights them as the selected swatch. The names
@@ -65,7 +70,34 @@ def create_project(
         ProjectMember.objects.create(
             project=project, user=user, role=ProjectMember.Role.ADMIN
         )
+        announce(ProjectCreated, project, actor=user)
     return project
+
+
+def update_project(project, changes, *, actor=None):
+    """Write *changes*, the validated fields of a request, on *project*."""
+    changes = dict(changes)
+    groups = changes.pop("groups", None)
+    if "is_archived" in changes:
+        archived = changes.pop("is_archived")
+        if archived != project.is_archived:
+            changes["archived_at"] = timezone.now() if archived else None
+    write_columns(project, changes, also=["updated_at"])
+    if groups is not None:
+        project.groups.set(groups)
+    announce(ProjectUpdated, project, actor=actor)
+    return project
+
+
+def delete_project(project, *, actor=None):
+    """Delete *project* with all it holds."""
+    # Both are gone once the rows are: its identifier off the instance, and
+    # who could open it with its members.
+    uuid, told = project.pk, project_readers(project)
+    with transaction.atomic():
+        announce_links_going_with(project, project.tasks.all(), actor=actor)
+        project.delete()
+        emit(ProjectDeleted, {"project": uuid}, actor=actor, to=told)
 
 
 def _create_project_row(

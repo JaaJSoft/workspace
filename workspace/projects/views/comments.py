@@ -1,4 +1,3 @@
-from django.utils import timezone
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework.exceptions import PermissionDenied
@@ -10,7 +9,12 @@ from workspace.notifications.services.notifications import mark_source_read
 from ..models import TaskComment
 from ..queries import project_users
 from ..serializers import TaskCommentSerializer
-from ..services.comments import add_comment, notify_comment_edited
+from ..services.comments import (
+    add_comment,
+    can_change_comment,
+    delete_comment,
+    edit_comment,
+)
 from .context import ProjectRowMixin, TaskRowsMixin
 
 
@@ -84,20 +88,16 @@ class CommentDetailView(_MentionsMixin, ProjectRowMixin, RetrieveUpdateDestroyAP
         if request.method in SAFE_METHODS:
             return
         self._require_action("comment", self.row.task)
-        if self.row.author_id != request.user.pk:
+        if not can_change_comment(request.user, self.row):
             raise PermissionDenied(_("You can only modify your own comments."))
-
-    def changed_task_uuid(self):
-        return self.row.task_id
 
     def perform_update(self, serializer):
         comment = serializer.instance
-        old_body = comment.body
-        comment.body = serializer.validated_data.get("body", old_body)
-        comment.edited_at = timezone.now()
-        comment.save(update_fields=["body", "edited_at"])
-        notify_comment_edited(comment.task, self.request.user, old_body, comment.body)
+        edit_comment(
+            comment,
+            serializer.validated_data.get("body", comment.body),
+            actor=self.request.user,
+        )
 
     def perform_destroy(self, comment):
-        comment.deleted_at = timezone.now()
-        comment.save(update_fields=["deleted_at"])
+        delete_comment(comment, actor=self.request.user)

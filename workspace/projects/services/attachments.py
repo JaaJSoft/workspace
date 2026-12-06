@@ -16,7 +16,9 @@ from workspace.common.logging import scrub
 from workspace.files.services.detection import detect_from_stream
 from workspace.files.services.filetype import pin_viewer_for_upload
 
+from ..events import AttachmentCreated, AttachmentDeleted
 from ..models import TaskAttachment, TaskEvent
+from .announcements import announce, announce_each
 from .events import record_task_event
 
 logger = logging.getLogger(__name__)
@@ -75,6 +77,13 @@ def create_attachments(user, task, uploads, workspace_files):
                 attachment.save()
             if attempted:
                 record_task_event(task, type=TaskEvent.Type.ATTACHED, actor=user)
+            announce_each(
+                AttachmentCreated,
+                task.project,
+                [attachment.pk for attachment in attempted],
+                actor=user,
+                task=task.pk,
+            )
     except BaseException:
         for attachment in attempted:
             # A save that never stored anything leaves the field empty.
@@ -87,9 +96,11 @@ def create_attachments(user, task, uploads, workspace_files):
 @transaction.atomic
 def remove_attachment(attachment, actor):
     """Delete *attachment* and its blob, recording the activity event."""
-    task = attachment.task
+    # Its identifier is taken off the instance by the deletion.
+    uuid, task = attachment.pk, attachment.task
     attachment.delete()
     record_task_event(task, type=TaskEvent.Type.DETACHED, actor=actor)
+    announce(AttachmentDeleted, task.project, actor=actor, uuid=uuid, task=task.pk)
 
 
 def discard_blob_on_delete(sender, instance, using, **kwargs):

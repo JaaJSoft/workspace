@@ -10,10 +10,8 @@ from rest_framework.permissions import SAFE_METHODS
 
 from workspace.common.exceptions import Conflict
 from workspace.common.views import taken_value_refused
-from workspace.core.events import emit
 
 from ..actions import ProjectActionRegistry
-from ..events import ProjectChanged
 from ..models import Project, ProjectMember, Task
 from ..queries import get_project_role
 from ..services.members import ProjectRuleError
@@ -40,12 +38,8 @@ class ProjectContextMixin(RuleErrorsMixin):
     access, so existence is never leaked. Mutating endpoints must call
     _require_admin/_require_writable explicitly on top.
 
-    Every write that succeeds is announced to the project's open pages
-    (ProjectChanged); an endpoint whose writes change nothing they
-    show turns ``broadcasts_changes`` off.
+    A view announces nothing: the service it hands a write to does.
     """
-
-    broadcasts_changes = True
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
@@ -66,27 +60,6 @@ class ProjectContextMixin(RuleErrorsMixin):
         """The caller's role on the project ``resolve_project`` found; a view
         that read it while finding the project answers from what it read."""
         return get_project_role(self.request.user, project)
-
-    def changed_task_uuid(self):
-        """The task a write of this view changed, for the pages showing it."""
-        return self.kwargs.get("task_uuid")
-
-    def finalize_response(self, request, response, *args, **kwargs):
-        response = super().finalize_response(request, response, *args, **kwargs)
-        project = getattr(self, "project", None)
-        if (
-            self.broadcasts_changes
-            and project is not None
-            and request.method not in SAFE_METHODS
-            and succeeded(response)
-        ):
-            emit(
-                ProjectChanged,
-                project,
-                actor=request.user,
-                task=self.changed_task_uuid(),
-            )
-        return response
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
@@ -180,18 +153,32 @@ class ManagedRowsMixin:
 
 
 class NamedRowWritesMixin:
-    """Create and update of a row whose name is unique in its project."""
+    """Writes of a row whose name is unique in its project, each handed to
+    the service that makes it."""
 
     # What a writer who lost the name to another one is told.
     name_taken = None
+    # The services of the row, as static methods: ``create_row(project,
+    # actor=..., **fields)``, ``update_row(row, changes, actor=...)`` and
+    # ``delete_row(row, actor=...)``.
+    create_row = None
+    update_row = None
+    delete_row = None
 
     def perform_create(self, serializer):
         with taken_value_refused("name", self.name_taken):
-            serializer.save(project=self.project)
+            serializer.instance = self.create_row(
+                self.project, actor=self.request.user, **serializer.validated_data
+            )
 
     def perform_update(self, serializer):
         with taken_value_refused("name", self.name_taken):
-            serializer.save()
+            self.update_row(
+                serializer.instance, serializer.validated_data, actor=self.request.user
+            )
+
+    def perform_destroy(self, instance):
+        self.delete_row(instance, actor=self.request.user)
 
 
 # The registry action a write to each task field performs.

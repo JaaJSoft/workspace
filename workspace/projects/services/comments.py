@@ -2,14 +2,17 @@
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from workspace.common.services.mentions import mentioned_users, newly_mentioned_users
 from workspace.notifications.services.notifications import notify_stream
 from workspace.users.services.settings import in_recipient_languages
 
+from ..events import CommentCreated, CommentDeleted, CommentUpdated
 from ..models import TaskComment, TaskEvent
 from ..queries import project_users
+from .announcements import announce
 from .events import record_task_event
 from .notification_levels import apply_levels
 from .watchers import apply_watchers, auto_watch
@@ -29,7 +32,34 @@ def add_comment(task, author, body):
     record_task_event(task, type=TaskEvent.Type.COMMENTED, actor=author)
     auto_watch(task, [author])
     notify_comment_added(task, author, comment.body)
+    announce(CommentCreated, task.project, actor=author, uuid=comment.pk, task=task.pk)
     return comment
+
+
+def can_change_comment(user, comment):
+    """Whether *user* may edit or delete *comment*: its author alone can,
+    whatever their role in the project."""
+    return comment.author_id == user.pk
+
+
+def edit_comment(comment, body, *, actor):
+    """Replace the text of *comment*, and notify whoever it now mentions."""
+    old_body = comment.body
+    comment.body = body
+    comment.edited_at = timezone.now()
+    comment.save(update_fields=["body", "edited_at"])
+    task = comment.task
+    notify_comment_edited(task, actor, old_body, comment.body)
+    announce(CommentUpdated, task.project, actor=actor, uuid=comment.pk, task=task.pk)
+    return comment
+
+
+def delete_comment(comment, *, actor=None):
+    """Take *comment* out of its task. The row stays, marked deleted."""
+    comment.deleted_at = timezone.now()
+    comment.save(update_fields=["deleted_at"])
+    task = comment.task
+    announce(CommentDeleted, task.project, actor=actor, uuid=comment.pk, task=task.pk)
 
 
 def _notify_mentioned(task, actor, mentioned):

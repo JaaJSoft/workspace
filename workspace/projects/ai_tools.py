@@ -10,8 +10,6 @@ from pydantic_ai import RunContext
 
 from workspace.ai.tool_registry import ToolDeps, ToolError, ToolProvider, tool
 from workspace.common.logging import scrub
-from workspace.core.events import emit
-from workspace.projects.events import ProjectChanged
 
 logger = logging.getLogger(__name__)
 
@@ -366,7 +364,6 @@ project's backlog column."""
             due_date=due_date,
             assignees=assignees,
         )
-        emit(ProjectChanged, project, actor=user, task=task.uuid)
         logger.info(
             "AI created task %s in project %s for %s",
             scrub(task.reference),
@@ -422,7 +419,6 @@ list_my_tasks or search_tasks first."""
         old_status = change_task_status(task, target, actor=user)
         if old_status is None:
             return f'Task {task.reference} is already in "{target.name}".'
-        emit(ProjectChanged, task.project, actor=user, task=task.uuid)
         logger.info(
             "AI moved task %s to %s for %s",
             scrub(task.reference),
@@ -445,11 +441,6 @@ this to reassign work or push a deadline; to change a task's status use \
 move_task instead. Find the task's UUID with list_my_tasks or search_tasks \
 first."""
         user = ctx.deps.user
-        from .models import TaskEvent
-        from .services.assignments import notify_assigned
-        from .services.events import record_task_event
-        from .services.tasks import settle_moved_due_dates
-        from .services.watchers import auto_watch
 
         task = _get_task(user, args.task_uuid)
         if task is None:
@@ -463,6 +454,8 @@ first."""
             raise ToolError("nothing to update - pass an assignee and/or a due_date.")
 
         changes = []
+        to_write = {}
+        to_assign = []
         if raw_due:
             if raw_due.lower() == "none":
                 due_date = None
@@ -478,10 +471,7 @@ first."""
                     f"({task.start_date.isoformat()})."
                 )
             if task.due_date != due_date:
-                task.due_date = due_date
-                task.save(update_fields=["due_date", "updated_at"])
-                record_task_event(task, type=TaskEvent.Type.UPDATED, actor=user)
-                settle_moved_due_dates([task])
+                to_write["due_date"] = due_date
             changes.append(
                 f"due date set to {due_date.isoformat()}"
                 if due_date
@@ -493,13 +483,15 @@ first."""
             if task.assignees.filter(pk=member.pk).exists():
                 changes.append(f"{member.username} was already assigned")
             else:
-                task.assignees.add(member)
-                record_task_event(task, type=TaskEvent.Type.ASSIGNED, actor=user)
-                auto_watch(task, [member])
-                notify_assigned(task, user, [member])
+                to_assign.append(member)
                 changes.append(f"assigned to {member.username}")
 
-        emit(ProjectChanged, task.project, actor=user, task=task.uuid)
+        if to_write or to_assign:
+            from .services import tasks as task_service
+
+            task_service.update_task(
+                task, to_write, actor=user, add_assignees=to_assign
+            )
         logger.info(
             "AI updated task %s for %s", scrub(task.reference), scrub(user.username)
         )
@@ -531,7 +523,6 @@ search_tasks first."""
             raise ToolError("body is required")
 
         add_comment(task, user, body)
-        emit(ProjectChanged, task.project, actor=user, task=task.uuid)
         logger.info(
             "AI commented on task %s for %s",
             scrub(task.reference),

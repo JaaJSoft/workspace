@@ -54,6 +54,7 @@ class MemberListView(ProjectContextMixin, ListCreateAPIView):
             self.project,
             serializer.validated_data["user"],
             role=serializer.validated_data["role"],
+            actor=request.user,
         )
         return Response(
             self.get_serializer(member).data, status=status.HTTP_201_CREATED
@@ -83,13 +84,15 @@ class MemberDetailView(ProjectRowMixin, RetrieveUpdateDestroyAPIView):
         self._require_action("manage_members", self.project)
         body = ProjectMemberRoleSerializer(data=request.data)
         body.is_valid(raise_exception=True)
-        member = change_member_role(self.row, body.validated_data["role"])
+        member = change_member_role(
+            self.row, body.validated_data["role"], actor=request.user
+        )
         return Response(self.get_serializer(member).data)
 
     def destroy(self, request, *args, **kwargs):
         if self.row.user_id != request.user.pk:
             self._require_action("manage_members", self.project)
-        remove_member(self.row)
+        remove_member(self.row, actor=request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

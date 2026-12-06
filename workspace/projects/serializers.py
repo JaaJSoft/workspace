@@ -4,7 +4,6 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.db.models import Q
 from django.urls import reverse
-from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 from rest_framework import serializers
@@ -16,7 +15,6 @@ from workspace.common.serializers import (
     UuidListSerializer,
 )
 from workspace.common.services.mentions import render_comment_body
-from workspace.common.views import save_or_not_found
 from workspace.files.services.filetype import get_color, get_icon
 from workspace.users.queries import nameable_groups
 from workspace.users.serializers import GroupSummarySerializer, UserSummarySerializer
@@ -43,23 +41,6 @@ from .services.references import KEY_RE
 User = get_user_model()
 
 _HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
-
-
-def save_written_columns(instance, validated_data, *, also=()):
-    """Assign *validated_data* to *instance* and write only those columns.
-
-    ``ModelSerializer.update`` ends in a bare ``save()``, which republishes
-    every column as loaded when the request began - a state transition or a
-    stamp another writer landed meanwhile would be reverted. *also* names
-    columns the model maintains itself (``auto_now``). A row deleted
-    meanwhile answers 404.
-    """
-    for attr, value in validated_data.items():
-        setattr(instance, attr, value)
-    columns = [*validated_data, *also]
-    if columns:
-        save_or_not_found(instance, columns)
-    return instance
 
 
 def _validate_hex_color(value):
@@ -190,17 +171,6 @@ class ProjectSerializer(ApiModelSerializer):
             )
         return attrs
 
-    def update(self, instance, validated_data):
-        groups = validated_data.pop("groups", None)
-        if "is_archived" in validated_data:
-            archived = validated_data.pop("is_archived")
-            if archived != instance.is_archived:
-                validated_data["archived_at"] = timezone.now() if archived else None
-        save_written_columns(instance, validated_data, also=["updated_at"])
-        if groups is not None:
-            instance.groups.set(groups)
-        return instance
-
 
 class MemberSerializer(ApiModelSerializer):
     user = SummaryField(
@@ -247,9 +217,6 @@ class LabelSerializer(ApiModelSerializer):
     def validate_color(self, value):
         return _validate_hex_color(value)
 
-    def update(self, instance, validated_data):
-        return save_written_columns(instance, validated_data)
-
 
 class EpicSerializer(ApiModelSerializer):
     is_closed = serializers.BooleanField(required=False)
@@ -284,14 +251,6 @@ class EpicSerializer(ApiModelSerializer):
 
     def validate_color(self, value):
         return _validate_hex_color(value)
-
-    def update(self, instance, validated_data):
-        # A property over closed_at: the column it writes is that one.
-        also = []
-        if "is_closed" in validated_data:
-            instance.is_closed = validated_data.pop("is_closed")
-            also.append("closed_at")
-        return save_written_columns(instance, validated_data, also=also)
 
 
 class SprintSerializer(ApiModelSerializer):
@@ -338,9 +297,6 @@ class SprintSerializer(ApiModelSerializer):
             )
         return attrs
 
-    def update(self, instance, validated_data):
-        return save_written_columns(instance, validated_data)
-
 
 class TaskStatusSerializer(ApiModelSerializer):
     class Meta:
@@ -366,9 +322,6 @@ class TaskStatusSerializer(ApiModelSerializer):
 
     def validate_color(self, value):
         return _validate_hex_color(value)
-
-    def update(self, instance, validated_data):
-        return save_written_columns(instance, validated_data)
 
 
 class ProjectSummarySerializer(serializers.Serializer):
@@ -495,16 +448,6 @@ class TaskSerializer(ApiModelSerializer):
                 {"start_date": _("Start date cannot be after the due date.")}
             )
         return attrs
-
-    def update(self, instance, validated_data):
-        assignees = validated_data.pop("assignees", None)
-        labels = validated_data.pop("labels", None)
-        save_written_columns(instance, validated_data, also=["updated_at"])
-        if assignees is not None:
-            instance.assignees.set(assignees)
-        if labels is not None:
-            instance.labels.set(labels)
-        return instance
 
 
 class _InProject(ManyInOneQuery, serializers.PrimaryKeyRelatedField):
@@ -641,9 +584,6 @@ class SubtaskSerializer(ApiModelSerializer):
         if not value:
             raise serializers.ValidationError(_("Title cannot be blank."))
         return value
-
-    def update(self, instance, validated_data):
-        return save_written_columns(instance, validated_data)
 
 
 class TaskSummarySerializer(serializers.Serializer):

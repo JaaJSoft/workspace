@@ -1,4 +1,3 @@
-from django.db import transaction
 from django.http import Http404
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, extend_schema_view
@@ -20,7 +19,7 @@ from workspace.common.views import (
 )
 
 from ..filters import AllTasksFilter, TaskListFilter
-from ..models import Task, TaskEvent
+from ..models import Task
 from ..queries import visible_tasks
 from ..serializers import (
     TaskBatchEditSerializer,
@@ -30,22 +29,16 @@ from ..serializers import (
     TaskSerializer,
     TaskWatchSerializer,
 )
-from ..services.assignments import notify_assigned
 from ..services.bulk import UNSET, bulk_update_tasks, delete_tasks
-from ..services.estimates import format_estimate
-from ..services.events import record_task_event
 from ..services.sprints import assign_tasks_to_sprint
 from ..services.tasks import (
-    change_task_status,
     create_task,
     delete_task,
-    has_field_updates,
-    lock_column,
     move_tasks,
     reorder_tasks,
-    settle_moved_due_dates,
+    update_task,
 )
-from ..services.watchers import auto_watch, clear_watch_state, set_watch_state
+from ..services.watchers import clear_watch_state, set_watch_state
 from .context import ProjectContextMixin
 
 
@@ -78,9 +71,6 @@ class TaskContextMixin(ProjectContextMixin):
         except Task.DoesNotExist:
             raise Http404 from None
         return self.task.project
-
-    def changed_task_uuid(self):
-        return self.kwargs["uuid"]
 
     def get_object(self):
         return self.task
@@ -147,85 +137,10 @@ class TaskDetailView(TaskContextMixin, RetrieveUpdateDestroyAPIView):
         self._require_task_edit(request.data)
         return super().partial_update(request, *args, **kwargs)
 
-    @transaction.atomic
     def perform_update(self, serializer):
-        old_due_date = serializer.instance.due_date
-        old_estimate = serializer.instance.estimate
-        old_epic = serializer.instance.epic
-        old_sprint = serializer.instance.sprint
-        old_assignee_ids = {u.pk for u in serializer.instance.assignees.all()}
-        # Compared before save: afterwards the instance already carries the
-        # new values and every edit would look like a no-op.
-        fields_updated = has_field_updates(
-            serializer.instance, serializer.validated_data
+        task = update_task(
+            serializer.instance, serializer.validated_data, actor=self.request.user
         )
-        # The status is not the serializer's to write: it moves together with
-        # the position and completed_at, in change_task_status's locked write.
-        new_status = serializer.validated_data.pop("status", None)
-        if new_status is not None:
-            # The save below holds the task's row lock until the commit.
-            lock_column(new_status)
-        task = serializer.save()
-        # Recorded before the status move: a task entering a board column
-        # joins the running sprint there, and change_task_status records that
-        # join, which must come after the change the request asked for.
-        saved_sprint = task.sprint
-        if saved_sprint != old_sprint:
-            # Sprint names snapshotted, same rationale as the epic names.
-            record_task_event(
-                task,
-                type=TaskEvent.Type.SPRINT,
-                actor=self.request.user,
-                from_value=old_sprint.name if old_sprint else "",
-                to_value=saved_sprint.name if saved_sprint else "",
-                from_ref=old_sprint.pk if old_sprint else None,
-                to_ref=saved_sprint.pk if saved_sprint else None,
-            )
-        if new_status is not None:
-            # Even when it names the status loaded above: another writer may
-            # have moved the task since, and the client asked for this one.
-            change_task_status(
-                task,
-                new_status,
-                actor=self.request.user,
-                # A sprint named in the same request is the client's choice.
-                keep_sprint=serializer.validated_data.get("sprint") is not None,
-            )
-        added_assignees = [
-            u
-            for u in serializer.validated_data.get("assignees", [])
-            if u.pk not in old_assignee_ids
-        ]
-        if added_assignees:
-            record_task_event(
-                task, type=TaskEvent.Type.ASSIGNED, actor=self.request.user
-            )
-            auto_watch(task, added_assignees)
-            notify_assigned(task, self.request.user, added_assignees)
-        if fields_updated:
-            record_task_event(
-                task, type=TaskEvent.Type.UPDATED, actor=self.request.user
-            )
-        if task.estimate != old_estimate:
-            record_task_event(
-                task,
-                type=TaskEvent.Type.ESTIMATED,
-                actor=self.request.user,
-                from_value=format_estimate(old_estimate),
-                to_value=format_estimate(task.estimate),
-            )
-        if task.epic_id != (old_epic.pk if old_epic else None):
-            # Epic *names* snapshotted, same rationale as the status names:
-            # epics are renamable and deletable, a FK would rewrite history.
-            record_task_event(
-                task,
-                type=TaskEvent.Type.EPIC,
-                actor=self.request.user,
-                from_value=old_epic.name if old_epic else "",
-                to_value=task.epic.name if task.epic else "",
-            )
-        if task.due_date != old_due_date:
-            settle_moved_due_dates([task])
         # The response describes the row as stored, moves landed by another
         # writer since the task was loaded included.
         try:

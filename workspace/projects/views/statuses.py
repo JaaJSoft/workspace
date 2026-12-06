@@ -7,7 +7,12 @@ from workspace.common.views import ReorderView, taken_value_refused
 
 from ..models import Project, TaskStatus
 from ..serializers import StatusDeleteQuerySerializer, TaskStatusSerializer
-from ..services.statuses import create_status, delete_status, reorder_statuses
+from ..services.statuses import (
+    create_status,
+    delete_status,
+    reorder_statuses,
+    update_status,
+)
 from .context import (
     ManagedRowsMixin,
     NamedRowWritesMixin,
@@ -29,6 +34,7 @@ class _BoardSetupMixin(ManagedRowsMixin):
 class _StatusWrites(_BoardSetupMixin, NamedRowWritesMixin):
     serializer_class = TaskStatusSerializer
     name_taken = gettext_lazy("A column with this name already exists in this project.")
+    update_row = staticmethod(update_status)
 
 
 @extend_schema(tags=["Projects - Statuses & Labels"])
@@ -49,7 +55,7 @@ class StatusListView(_StatusWrites, ProjectContextMixin, ListCreateAPIView):
         try:
             with taken_value_refused("name", self.name_taken):
                 serializer.instance = create_status(
-                    self.project, **serializer.validated_data
+                    self.project, actor=self.request.user, **serializer.validated_data
                 )
         except Project.DoesNotExist:
             raise Http404 from None
@@ -91,4 +97,8 @@ class StatusReorderView(_BoardSetupMixin, ProjectContextMixin, ReorderView):
         return self.project.statuses.all()
 
     def perform_reorder(self, statuses, data):
-        reorder_statuses(self.project, [status.uuid for status in statuses])
+        reorder_statuses(
+            self.project,
+            [status.uuid for status in statuses],
+            actor=self.request.user,
+        )

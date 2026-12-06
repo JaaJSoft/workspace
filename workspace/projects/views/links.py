@@ -98,9 +98,6 @@ class TaskLinkDetailView(ProjectContextMixin, GenericAPIView):
     def resolve_role(self, project):
         return self.roles[project.pk]
 
-    def changed_task_uuid(self):
-        return self.task.pk
-
     def delete(self, request, *args, **kwargs):
         self._require_action("link", self.task)
         delete_link(self.link, actor=request.user)
@@ -165,9 +162,6 @@ class FileLinkDetailView(ProjectRowMixin, DestroyAPIView):
         return TaskFileLink.objects.select_related(
             "share__file", "share__shared_with_project"
         )
-
-    def changed_task_uuid(self):
-        return self.row.task_id
 
     def destroy(self, request, *args, **kwargs):
         self._require_action("link_file", self.row.task)

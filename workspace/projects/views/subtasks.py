@@ -6,7 +6,12 @@ from workspace.common.views import ReorderView
 
 from ..models import Subtask
 from ..serializers import SubtaskSerializer
-from ..services.subtasks import create_subtask, reorder_subtasks
+from ..services.subtasks import (
+    create_subtask,
+    delete_subtask,
+    reorder_subtasks,
+    update_subtask,
+)
 from .context import ProjectRowMixin, TaskRowsMixin
 
 
@@ -40,7 +45,10 @@ class SubtaskListView(_ChecklistMixin, ListCreateAPIView):
     def perform_create(self, serializer):
         asked = serializer.validated_data
         serializer.instance = create_subtask(
-            self.task, asked["title"], done=asked.get("done", False)
+            self.task,
+            asked["title"],
+            done=asked.get("done", False),
+            actor=self.request.user,
         )
 
 
@@ -51,7 +59,11 @@ class SubtaskListView(_ChecklistMixin, ListCreateAPIView):
 )
 class SubtaskReorderView(_ChecklistMixin, ReorderView):
     def perform_reorder(self, subtasks, data):
-        reorder_subtasks(self.task, [subtask.uuid for subtask in subtasks])
+        reorder_subtasks(
+            self.task,
+            [subtask.uuid for subtask in subtasks],
+            actor=self.request.user,
+        )
 
 
 @extend_schema(tags=["Projects - Tasks"])
@@ -71,5 +83,10 @@ class SubtaskDetailView(ProjectRowMixin, RetrieveUpdateDestroyAPIView):
         if request.method not in SAFE_METHODS:
             self._require_action("edit", self.row.task)
 
-    def changed_task_uuid(self):
-        return self.row.task_id
+    def perform_update(self, serializer):
+        update_subtask(
+            serializer.instance, serializer.validated_data, actor=self.request.user
+        )
+
+    def perform_destroy(self, instance):
+        delete_subtask(instance, actor=self.request.user)

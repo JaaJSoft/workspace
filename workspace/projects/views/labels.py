@@ -4,6 +4,7 @@ from rest_framework.generics import ListCreateAPIView, RetrieveUpdateDestroyAPIV
 
 from ..models import Label
 from ..serializers import LabelSerializer
+from ..services.labels import create_label, delete_label, update_label
 from .context import (
     ManagedRowsMixin,
     NamedRowWritesMixin,
@@ -17,6 +18,9 @@ class _LabelWrites(ManagedRowsMixin, NamedRowWritesMixin):
     serializer_class = LabelSerializer
     manage_action = "manage_labels"
     name_taken = gettext_lazy("A label with this name already exists in this project.")
+    create_row = staticmethod(create_label)
+    update_row = staticmethod(update_label)
+    delete_row = staticmethod(delete_label)
 
 
 @extend_schema(tags=["Projects - Statuses & Labels"])

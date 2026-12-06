@@ -3,9 +3,18 @@ from django.db.models import Max
 from django.utils import timezone
 from django.utils.translation import gettext
 
+from ..events import (
+    StatusCreated,
+    StatusDeleted,
+    StatusReordered,
+    StatusUpdated,
+    TaskUpdated,
+)
 from ..models import Project, Task, TaskEvent, TaskStatus
+from .announcements import announce, announce_each
 from .events import move_event_type, task_event
 from .members import ProjectRuleError
+from .rows import write_columns
 from .tasks import completion_stamp
 
 
@@ -17,7 +26,7 @@ class StatusTargetError(ProjectRuleError):
     """The reassignment target for a column deletion is missing or invalid."""
 
 
-def create_status(project, *, name, category, color=""):
+def create_status(project, *, name, category, color="", actor=None):
     """Create a column at the end of the project's list.
 
     Duplicate names surface as IntegrityError (unique_status_name_per_project);
@@ -29,16 +38,24 @@ def create_status(project, *, name, category, color=""):
         # the lock every writer takes first (see allocate_task_number).
         Project.objects.select_for_update().get(pk=project.pk)
         last = project.statuses.aggregate(last=Max("position"))["last"]
-        return TaskStatus.objects.create(
+        status = TaskStatus.objects.create(
             project=project,
             name=name,
             category=category,
             color=color,
             position=0 if last is None else last + 1,
         )
+        announce(StatusCreated, project, actor=actor, uuid=status.pk)
+    return status
 
 
-def reorder_statuses(project, ordered_uuids):
+def update_status(status, changes, *, actor=None):
+    write_columns(status, changes)
+    announce(StatusUpdated, status.project, actor=actor, uuid=status.pk)
+    return status
+
+
+def reorder_statuses(project, ordered_uuids, *, actor=None):
     """Apply a manual order to the project's columns.
 
     Same contract as reorder_tasks: listed columns first in payload order,
@@ -69,6 +86,7 @@ def reorder_statuses(project, ordered_uuids):
                 to_update.append(status)
         if to_update:
             TaskStatus.objects.bulk_update(to_update, ["position"])
+            announce(StatusReordered, project, actor=actor)
 
 
 def delete_status(status, *, move_to=None, actor=None):
@@ -135,4 +153,9 @@ def delete_status(status, *, move_to=None, actor=None):
                 )
                 for task in tasks
             )
+        # Its identifier is taken off the instance by the deletion.
+        uuid = status.pk
         status.delete()
+        # The tasks it held are in the column that took them.
+        announce_each(TaskUpdated, project, [task.pk for task in tasks], actor=actor)
+        announce(StatusDeleted, project, actor=actor, uuid=uuid)

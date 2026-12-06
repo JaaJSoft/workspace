@@ -5,11 +5,15 @@ from django.utils import timezone
 from workspace.common.datetimes import earliest_local_date
 from workspace.notifications.services.notifications import settle_sources
 
+from ..events import TaskCreated, TaskDeleted, TaskReordered, TaskUpdated
 from ..models import Project, Sprint, Task, TaskEvent, TaskStatus
+from .announcements import announce, announce_each
 from .assignments import notify_assigned
 from .estimates import format_estimate
 from .events import move_event_type, record_task_event, task_event
+from .links import announce_links_going_with
 from .references import allocate_task_number
+from .rows import write_columns
 from .watchers import auto_watch, notify_status_changed
 
 
@@ -243,6 +247,7 @@ def create_task(
     if assignees:
         auto_watch(task, assignees)
         notify_assigned(task, user, assignees)
+    announce(TaskCreated, project, actor=user, uuid=task.pk)
     return task
 
 
@@ -282,8 +287,112 @@ def has_field_updates(task, validated_data):
     return False
 
 
+@transaction.atomic
+def update_task(task, changes, *, actor=None, add_assignees=()):
+    """Apply *changes*, the validated fields of a request, to *task*.
+
+    Each kind of change leaves its own row in the task's history, the
+    assignees a task gains are notified and start watching it, and a move
+    goes through the locked write of a column change. *task* is updated in
+    place.
+
+    ``assignees`` among *changes* replaces who the task is assigned to.
+    *add_assignees* adds to them, for a caller that names one person and
+    not the whole list: someone assigned since it read the task stays.
+    """
+    changes = dict(changes)
+    old_due_date = task.due_date
+    old_estimate = task.estimate
+    old_epic = task.epic
+    old_sprint = task.sprint
+    old_assignee_ids = {user.pk for user in task.assignees.all()}
+    # Compared before the write: afterwards the instance already carries the
+    # new values and every edit would look like a no-op.
+    fields_updated = has_field_updates(task, changes)
+    # The status is not a column to write with the others: it moves together
+    # with the position and completed_at, in the locked write of a move.
+    new_status = changes.pop("status", None)
+    if new_status is not None:
+        # The write below holds the task's row lock until the commit.
+        lock_column(new_status)
+    # A sprint named in the same request is the caller's choice.
+    keeps_sprint = changes.get("sprint") is not None
+    assignees = changes.pop("assignees", None)
+    labels = changes.pop("labels", None)
+    write_columns(task, changes, also=["updated_at"])
+    if assignees is not None:
+        task.assignees.set(assignees)
+    if add_assignees:
+        task.assignees.add(*add_assignees)
+    if labels is not None:
+        task.labels.set(labels)
+    # Recorded before the status move: a task entering a board column joins
+    # the running sprint there, and the move records that join, which must
+    # come after the change the request asked for.
+    saved_sprint = task.sprint
+    if saved_sprint != old_sprint:
+        # Sprint names snapshotted, same rationale as the epic names.
+        record_task_event(
+            task,
+            type=TaskEvent.Type.SPRINT,
+            actor=actor,
+            from_value=old_sprint.name if old_sprint else "",
+            to_value=saved_sprint.name if saved_sprint else "",
+            from_ref=old_sprint.pk if old_sprint else None,
+            to_ref=saved_sprint.pk if saved_sprint else None,
+        )
+    if new_status is not None:
+        # Even when it names the status loaded above: another writer may
+        # have moved the task since, and the caller asked for this one.
+        _move_to_column(task, new_status, actor=actor, keep_sprint=keeps_sprint)
+    added_assignees = [
+        user
+        for user in (*(assignees or ()), *add_assignees)
+        if user.pk not in old_assignee_ids
+    ]
+    if added_assignees:
+        record_task_event(task, type=TaskEvent.Type.ASSIGNED, actor=actor)
+        auto_watch(task, added_assignees)
+        notify_assigned(task, actor, added_assignees)
+    if fields_updated:
+        record_task_event(task, type=TaskEvent.Type.UPDATED, actor=actor)
+    if task.estimate != old_estimate:
+        record_task_event(
+            task,
+            type=TaskEvent.Type.ESTIMATED,
+            actor=actor,
+            from_value=format_estimate(old_estimate),
+            to_value=format_estimate(task.estimate),
+        )
+    if task.epic_id != (old_epic.pk if old_epic else None):
+        # Epic *names* snapshotted, same rationale as the status names:
+        # epics are renamable and deletable, a FK would rewrite history.
+        record_task_event(
+            task,
+            type=TaskEvent.Type.EPIC,
+            actor=actor,
+            from_value=old_epic.name if old_epic else "",
+            to_value=task.epic.name if task.epic else "",
+        )
+    if task.due_date != old_due_date:
+        settle_moved_due_dates([task])
+    announce(TaskUpdated, task.project, actor=actor, uuid=task.pk)
+    return task
+
+
 def change_task_status(task, status, *, actor=None, keep_sprint=False):
+    """Move *task* to the end of *status*'s column and say so; return the
+    column it left, None when the task already sits in *status*."""
+    old_status = _move_to_column(task, status, actor=actor, keep_sprint=keep_sprint)
+    if old_status is not None:
+        announce(TaskUpdated, task.project, actor=actor, uuid=task.pk)
+    return old_status
+
+
+def _move_to_column(task, status, *, actor=None, keep_sprint=False):
     """Move *task* to the end of *status*'s column; return the column it left.
+
+    Announces nothing: the service that asked for the move does.
 
     The status, the position and ``completed_at`` land in one write under
     the task's row lock, decided from the row as stored rather than from
@@ -347,13 +456,17 @@ def delete_task(task, actor=None):
     are unlinked one by one rather than left to the cascade, so a project
     share a link created is revoked or handed over instead of orphaned.
     """
-    from .file_links import unlink_file
+    from .file_links import drop_file_link
 
+    # Its identifier is taken off the instance by the deletion.
+    uuid, project = task.pk, task.project
     with transaction.atomic():
         for link in task.file_links.select_related("task", "share"):
-            unlink_file(link, actor=actor)
+            drop_file_link(link, actor=actor)
         record_task_event(task, type=TaskEvent.Type.DELETED, actor=actor)
+        announce_links_going_with(project, [task], actor=actor)
         task.delete()
+        announce(TaskDeleted, project, actor=actor, uuid=uuid)
 
 
 def move_tasks(project, status, task_uuids, *, actor=None):
@@ -401,6 +514,7 @@ def move_tasks(project, status, task_uuids, *, actor=None):
     if moved and status.category == TaskStatus.Category.DONE:
         settle_task_notifications([task for task, _ in moved])
     notify_status_changed(moved, actor)
+    announce_each(TaskUpdated, project, [task.pk for task, _ in moved], actor=actor)
     return [task for task, _ in moved]
 
 
@@ -496,3 +610,7 @@ def reorder_tasks(project, status, ordered_uuids, *, actor=None):
     if moved and status.category == TaskStatus.Category.DONE:
         settle_task_notifications([task for task, _ in moved])
     notify_status_changed(moved, actor)
+    if to_update:
+        announce(TaskReordered, project, actor=actor, status=status.pk)
+    # A task dropped in from another column changed more than its place.
+    announce_each(TaskUpdated, project, [task.pk for task, _ in moved], actor=actor)

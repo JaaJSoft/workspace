@@ -392,7 +392,7 @@ class TaskDetailTests(TaskApiMixin, APITestCase):
         self.client.force_authenticate(self.member)
         self.client.raise_request_exception = False
         with mock.patch(
-            "workspace.projects.views.tasks.change_task_status",
+            "workspace.projects.services.tasks._move_to_column",
             side_effect=TaskStatus.DoesNotExist,
         ):
             response = self.client.patch(
@@ -521,7 +521,7 @@ class TaskPatchCompletionTests(TaskApiMixin, APITestCase):
             return has_field_updates(task, validated_data)
 
         return mock.patch(
-            "workspace.projects.views.tasks.has_field_updates",
+            "workspace.projects.services.tasks.has_field_updates",
             side_effect=interleaved,
         )
 
@@ -549,7 +549,7 @@ class TaskPatchCompletionTests(TaskApiMixin, APITestCase):
             Task.objects.filter(pk=self.task.pk).delete()
 
         with mock.patch(
-            "workspace.projects.views.tasks.record_task_event",
+            "workspace.projects.services.tasks.record_task_event",
             side_effect=deleted_meanwhile,
         ):
             response = self.client.patch(

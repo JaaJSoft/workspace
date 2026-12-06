@@ -589,7 +589,7 @@ class ScrumBoardEntryApiTests(ScrumProjectMixin, APITestCase):
         self.client.force_authenticate(self.admin)
         with (
             mock.patch(
-                "workspace.projects.views.sprints.propagate_sprint_rename",
+                "workspace.projects.services.sprints.propagate_sprint_rename",
                 side_effect=RuntimeError("snapshots"),
             ),
             self.assertRaises(RuntimeError),

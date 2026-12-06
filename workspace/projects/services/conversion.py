@@ -3,7 +3,15 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
+from ..events import (
+    ProjectUpdated,
+    SprintCompleted,
+    SprintCreated,
+    SprintDeleted,
+    SprintStarted,
+)
 from ..models import Project, Sprint, TaskStatus
+from .announcements import announce, announce_each
 from .members import ProjectRuleError
 from .sprints import assign_tasks_to_sprint
 
@@ -32,9 +40,10 @@ def convert_project_type(project, new_type, *, actor=None):
         if new_type == Project.Type.SCRUM:
             _open_first_sprint(project, sprints, actor=actor)
         else:
-            _wind_down_sprints(sprints)
+            _wind_down_sprints(project, sprints, actor=actor)
         project.type = new_type
         project.save(update_fields=["type", "updated_at"])
+        announce(ProjectUpdated, project, actor=actor)
     return project
 
 
@@ -56,6 +65,9 @@ def _open_first_sprint(project, sprints, *, actor=None):
             state=Sprint.State.ACTIVE,
             start_date=timezone.localdate(),
         )
+        # It runs from the moment it exists.
+        announce(SprintCreated, project, actor=actor, uuid=sprint.pk)
+        announce(SprintStarted, project, actor=actor, uuid=sprint.pk)
     unplanned = Q(sprint__isnull=True) | Q(sprint__state=Sprint.State.CLOSED)
     completed_in_a_sprint = Q(
         sprint__isnull=False, status__category=TaskStatus.Category.DONE
@@ -80,7 +92,7 @@ def _free_sprint_name(sprints):
     return f"Sprint {n}"
 
 
-def _wind_down_sprints(sprints):
+def _wind_down_sprints(project, sprints, *, actor=None):
     """Retire the sprints a kanban board has no way to run.
 
     The running sprint becomes history - its tasks stay in their columns,
@@ -96,6 +108,8 @@ def _wind_down_sprints(sprints):
         if sprint.end_date is None:
             sprint.end_date = timezone.localdate()
         sprint.save(update_fields=["state", "end_date", "closed_at"])
+        announce(SprintCompleted, project, actor=actor, uuid=sprint.pk)
     planned = [s.pk for s in sprints if s.state == Sprint.State.PLANNED]
     if planned:
         Sprint.objects.filter(pk__in=planned).delete()
+        announce_each(SprintDeleted, project, planned, actor=actor)

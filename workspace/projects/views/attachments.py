@@ -79,9 +79,6 @@ class _OneAttachmentMixin(ProjectRowMixin):
     def rows(self):
         return TaskAttachment.objects.select_related("added_by")
 
-    def changed_task_uuid(self):
-        return self.row.task_id
-
 
 @extend_schema(tags=["Projects - Tasks"])
 @extend_schema_view(

@@ -1,11 +1,13 @@
 """Task-to-task links: creation rules, per-viewer serialization, blocked cue."""
 
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils.translation import gettext, gettext_noop
 
+from ..events import LinkCreated, LinkDeleted
 from ..models import Task, TaskEvent, TaskLink, TaskStatus
 from ..queries import user_project_ids
+from .announcements import announce, project_readers
 from .events import link_direction_label, record_task_event
 from .members import ProjectRuleError
 
@@ -77,7 +79,66 @@ def create_link(anchor, other, relation, *, actor=None):
             # serialize the pre-check; the unique constraint is the backstop.
             raise ProjectRuleError(gettext(_DUPLICATE_DETAIL)) from None
         _record_link_events(link, TaskEvent.Type.LINKED, actor)
+        _announce_link(LinkCreated, link, actor)
     return link
+
+
+def _reaching_both(project, other):
+    return set(project_readers(project)) & set(project_readers(other))
+
+
+def _announce_link(event_cls, link, actor):
+    """Told to those who see the link, naming the task it starts from.
+
+    A link between two projects shows to whoever reaches both
+    (``links_for_task``), and they alone are told: once per project, naming
+    that project's own task. Someone who reaches one of the two must not
+    learn that the link exists.
+    """
+    source, target = link.source, link.target
+    if source.project_id == target.project_id:
+        announce(event_cls, source.project, actor=actor, uuid=link.pk, task=source.pk)
+        return
+
+    def tell():
+        told = _reaching_both(source.project, target.project)
+        for end in (source, target):
+            announce(
+                event_cls, end.project, actor=actor, to=told, uuid=link.pk, task=end.pk
+            )
+
+    # Read once the write has committed, like the rest of an announcement.
+    transaction.on_commit(tell, robust=True)
+
+
+def announce_links_going_with(project, tasks, *, actor=None):
+    """Say of the links to other projects that *tasks*, about to be deleted
+    from *project*, take along that they are gone.
+
+    *project* hears of the tasks themselves, which speaks for their links.
+    The project at the other end of a link is told nothing of those tasks,
+    and those who saw the link from there, reaching both projects, would
+    keep a link that is no more.
+    """
+    links = (
+        TaskLink.objects.filter(Q(source__in=tasks) | Q(target__in=tasks))
+        .exclude(source__project=F("target__project"))
+        .select_related("source__project", "target__project")
+    )
+    # Read before the deletion: a deleted project has no reader left to ask.
+    seeing = {}
+    for link in links:
+        staying = link.target if link.source.project_id == project.pk else link.source
+        if staying.project_id not in seeing:
+            seeing[staying.project_id] = _reaching_both(project, staying.project)
+        announce(
+            LinkDeleted,
+            staying.project,
+            actor=actor,
+            to=seeing[staying.project_id],
+            uuid=link.pk,
+            task=staying.pk,
+        )
 
 
 def delete_link(link, *, actor=None):
@@ -90,6 +151,7 @@ def delete_link(link, *, actor=None):
         deleted, _ = TaskLink.objects.filter(pk=link.pk).delete()
         if deleted:
             _record_link_events(link, TaskEvent.Type.UNLINKED, actor)
+            _announce_link(LinkDeleted, link, actor)
 
 
 def _reaches_through_blocks(start, wanted):

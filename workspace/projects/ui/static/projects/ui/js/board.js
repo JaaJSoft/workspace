@@ -522,7 +522,7 @@ function projectBoard(config) {
     // Keyed by task so opening another task starts from its own defaults.
     panelSections: null,
     panelSectionsTask: null,
-    // Live updates (sse:projects.project.changed): the newest revision announced for
+    // Live updates (the sse:projects.* events): the newest revision announced for
     // the project, and for the open task, against the revision the fragments
     // on screen were rendered at. The tab that made a change refreshes on its
     // own and then shows that revision, so its own echo is skipped.
@@ -556,8 +556,13 @@ function projectBoard(config) {
       // Catch up on board changes made elsewhere while the stream was down
       // (resumed tab, or a bfcache restore after a mobile back).
       window.addEventListener('sse:reconnect', () => this.resync());
-      window.addEventListener('sse:projects.project.changed', (e) =>
-        this.onProjectChanged(e.detail)
+      // Every type the module announces, as the server lists them.
+      JSON.parse(
+        document.getElementById('project-event-types-data').textContent
+      ).forEach((type) =>
+        window.addEventListener('sse:' + type, (e) =>
+          this.onProjectEvent(type, e.detail)
+        )
       );
       // A change held back while the user was busy, or the tab hidden,
       // lands once they are done.
@@ -600,13 +605,23 @@ function projectBoard(config) {
       });
     },
 
-    onProjectChanged(detail) {
-      if (!detail || detail.uuid !== config.projectUuid) return;
+    // The resource in a type (projects.<resource>.<verb>) says what the
+    // event's uuid is: the project itself, a task, or another row, which
+    // then names its project, and its task when it belongs to one.
+    onProjectEvent(type, detail) {
+      if (!detail) return;
+      const resource = type.split('.')[1];
+      const project = resource === 'project' ? detail.uuid : detail.project;
+      if (project !== config.projectUuid) return;
+      const task = resource === 'task' ? detail.uuid : detail.task;
       const revision = Number(detail.revision) || 0;
       this._announcedRevision = Math.max(this._announcedRevision, revision);
-      // A change naming no task (a reorder, a bulk edit, a renamed status)
-      // may still show in the open one.
-      if (!detail.task || detail.task === this.panelTaskUuid) {
+      // A change naming no task (a reorder, a renamed status) may still
+      // show in the open one. So may a task that is gone, which the open one
+      // may have been linked to, and a link, which shows on both the tasks
+      // it ties and names only one of them.
+      const anyTask = type === 'projects.task.deleted' || resource === 'link';
+      if (!task || task === this.panelTaskUuid || anyTask) {
         this._announcedPanelRevision = Math.max(
           this._announcedPanelRevision,
           revision

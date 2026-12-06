@@ -1,4 +1,3 @@
-from django.db import transaction
 from django.db.models import Count, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -17,9 +16,10 @@ from ..models import Project, Sprint, TaskStatus
 from ..serializers import SprintCompleteSerializer, SprintSerializer
 from ..services.sprints import (
     complete_sprint,
+    create_sprint,
     delete_sprint,
-    propagate_sprint_rename,
     start_sprint,
+    update_sprint,
 )
 from .context import (
     ManagedRowsMixin,
@@ -34,6 +34,9 @@ class _SprintWrites(ManagedRowsMixin, NamedRowWritesMixin):
     serializer_class = SprintSerializer
     manage_action = "manage_sprints"
     name_taken = gettext_lazy("A sprint with this name already exists in this project.")
+    create_row = staticmethod(create_sprint)
+    update_row = staticmethod(update_sprint)
+    delete_row = staticmethod(delete_sprint)
 
     def get_queryset(self):
         # One reverse-FK join serves both rollup counts (epics precedent).
@@ -76,18 +79,6 @@ class SprintListView(_SprintWrites, ProjectContextMixin, ListCreateAPIView):
 )
 class SprintDetailView(_OneSprintMixin, RetrieveUpdateDestroyAPIView):
     http_method_names = ["get", "patch", "delete", "head", "options"]
-
-    def perform_update(self, serializer):
-        old_name = serializer.instance.name
-        # Together or not at all: a rename left without its snapshots would
-        # look done to a retry, which compares the names to know what to do.
-        with transaction.atomic():
-            super().perform_update(serializer)
-            if serializer.instance.name != old_name:
-                propagate_sprint_rename(serializer.instance)
-
-    def perform_destroy(self, instance):
-        delete_sprint(instance)
 
 
 @extend_schema(

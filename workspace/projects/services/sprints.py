@@ -3,9 +3,19 @@ from django.db.models import Max
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
+from ..events import (
+    SprintCompleted,
+    SprintCreated,
+    SprintDeleted,
+    SprintStarted,
+    SprintUpdated,
+    TaskUpdated,
+)
 from ..models import Sprint, Task, TaskEvent, TaskStatus
+from .announcements import announce, announce_each
 from .events import task_event
 from .members import ProjectRuleError
+from .rows import write_columns
 from .tasks import move_tasks, with_old_statuses
 
 
@@ -38,6 +48,25 @@ def _stored(sprints, sprint):
     if current is None:
         raise Sprint.DoesNotExist
     return current
+
+
+def create_sprint(project, *, actor=None, **fields):
+    sprint = Sprint.objects.create(project=project, **fields)
+    announce(SprintCreated, project, actor=actor, uuid=sprint.pk)
+    return sprint
+
+
+@transaction.atomic
+def update_sprint(sprint, changes, *, actor=None):
+    """Write *changes* on *sprint*; a new name reaches the history rows that
+    quote it, in the same transaction: a rename left without them would look
+    done to a retry, which compares the names to know what to do."""
+    old_name = sprint.name
+    write_columns(sprint, changes)
+    if sprint.name != old_name:
+        propagate_sprint_rename(sprint)
+    announce(SprintUpdated, sprint.project, actor=actor, uuid=sprint.pk)
+    return sprint
 
 
 def start_sprint(sprint, *, actor=None):
@@ -76,6 +105,7 @@ def start_sprint(sprint, *, actor=None):
         )
         if target is not None and pending:
             move_tasks(project, target, pending, actor=actor)
+        announce(SprintStarted, project, actor=actor, uuid=current.pk)
     return current
 
 
@@ -177,6 +207,11 @@ def complete_sprint(sprint, *, move_to=None, actor=None):
         if current.end_date is None:
             current.end_date = timezone.localdate()
         current.save(update_fields=["state", "end_date", "closed_at"])
+        # The tasks it leaves behind changed sprint, some of them column.
+        announce_each(
+            TaskUpdated, project, [task.pk for task in unfinished], actor=actor
+        )
+        announce(SprintCompleted, project, actor=actor, uuid=current.pk)
     return current
 
 
@@ -246,6 +281,7 @@ def assign_tasks_to_sprint(project, sprint, task_uuids, *, actor=None):
             )
             for task, old_sprint in changed
         )
+        to_board = []
         if board_status is not None:
             # Every listed task is on the running sprint by now (changed or
             # already there); pull the ones still in a backlog column onto
@@ -257,10 +293,17 @@ def assign_tasks_to_sprint(project, sprint, task_uuids, *, actor=None):
             ]
             if to_board:
                 move_tasks(project, board_status, to_board, actor=actor)
+        # The move said it of the tasks it took to the board.
+        announce_each(
+            TaskUpdated,
+            project,
+            [task.pk for task, _ in changed if task.pk not in to_board],
+            actor=actor,
+        )
     return [task for task, _ in changed]
 
 
-def delete_sprint(sprint):
+def delete_sprint(sprint, *, actor=None):
     """Delete a planned or closed sprint; its tasks return to the pool.
 
     The running sprint is completed, never deleted: its tasks are on the
@@ -274,7 +317,10 @@ def delete_sprint(sprint):
             raise SprintStateError(
                 _("The active sprint must be completed, not deleted.")
             )
+        # Its identifier is taken off the instance by the deletion.
+        uuid = current.pk
         current.delete()
+        announce(SprintDeleted, sprint.project, actor=actor, uuid=uuid)
 
 
 def propagate_sprint_rename(sprint):

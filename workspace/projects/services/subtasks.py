@@ -1,10 +1,18 @@
 from django.db import transaction
 from django.db.models import Max
 
+from ..events import (
+    SubtaskCreated,
+    SubtaskDeleted,
+    SubtaskReordered,
+    SubtaskUpdated,
+)
 from ..models import Subtask, Task
+from .announcements import announce
+from .rows import write_columns
 
 
-def create_subtask(task, title, *, done=False):
+def create_subtask(task, title, *, done=False, actor=None):
     """Append a checklist item at the end of *task*'s checklist.
 
     The task row is locked first: two concurrent adds would otherwise read
@@ -13,15 +21,31 @@ def create_subtask(task, title, *, done=False):
     with transaction.atomic():
         Task.objects.select_for_update().get(pk=task.pk)
         last = task.subtasks.aggregate(last=Max("position"))["last"]
-        return Subtask.objects.create(
+        subtask = Subtask.objects.create(
             task=task,
             title=title,
             done=done,
             position=0 if last is None else last + 1,
         )
+    announce(SubtaskCreated, task.project, actor=actor, uuid=subtask.pk, task=task.pk)
+    return subtask
 
 
-def reorder_subtasks(task, ordered_uuids):
+def update_subtask(subtask, changes, *, actor=None):
+    write_columns(subtask, changes)
+    task = subtask.task
+    announce(SubtaskUpdated, task.project, actor=actor, uuid=subtask.pk, task=task.pk)
+    return subtask
+
+
+def delete_subtask(subtask, *, actor=None):
+    # Its identifier is taken off the instance by the deletion.
+    uuid, task = subtask.pk, subtask.task
+    subtask.delete()
+    announce(SubtaskDeleted, task.project, actor=actor, uuid=uuid, task=task.pk)
+
+
+def reorder_subtasks(task, ordered_uuids, *, actor=None):
     """Apply a manual order to *task*'s checklist.
 
     Same idempotent full-order contract as reorder_tasks: items the caller
@@ -56,3 +80,4 @@ def reorder_subtasks(task, ordered_uuids):
                 to_update.append(item)
         if to_update:
             Subtask.objects.bulk_update(to_update, ["position"])
+            announce(SubtaskReordered, task.project, actor=actor, task=task.pk)

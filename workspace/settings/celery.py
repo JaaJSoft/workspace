@@ -112,6 +112,12 @@ CELERY_BEAT_SCHEDULE = {
         "task": "core.purge_stale_uploads",
         "schedule": crontab(hour=2, minute=40),  # Every day at 2:40 AM
     },
+    # Sessions that expired instead of being logged out, kept forever by the
+    # database store an instance without Redis uses, on SQLite and PostgreSQL.
+    "purge-expired-sessions": {
+        "task": "core.purge_expired_sessions",
+        "schedule": crontab(hour=2, minute=35),  # Every day at 2:35 AM
+    },
     # Moves a killed worker or a rolled-back transaction left half done.
     "settle-relocations": {
         "task": "files.settle_relocations",

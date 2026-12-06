@@ -36,7 +36,9 @@ def purge_ai_tasks(self):
     # Nothing has a cascade FK pointing at AITask, so the per-model count
     # from delete() is exactly the number of tasks removed - no need for a
     # separate count() pass beforehand.
-    _, deleted_by_model = qs.delete()
+    # Each row is loaded to be announced (signals.handle_task_deleted): with
+    # the two columns that takes, never the conversation it stored.
+    _, deleted_by_model = qs.only("owner_id", "task_type").delete()
     count = deleted_by_model.get("ai.AITask", 0)
 
     if not count:

@@ -1553,6 +1553,17 @@ test('a moment of a video reads the way its player shows it', () => {
   assert.equal(ctx.faceTimeLabel(3725), '1:02:05');
 });
 
+test("a face's age reads in months for a baby, then in years", () => {
+  const component = mixin();
+
+  assert.equal(component.faceAge({ person_age_months: null }), '');
+  assert.equal(component.faceAge({ person_age_months: 0 }), 'Less than a month');
+  assert.equal(component.faceAge({ person_age_months: 1 }), '1 month');
+  assert.equal(component.faceAge({ person_age_months: 23 }), '23 months');
+  assert.equal(component.faceAge({ person_age_months: 24 }), '2 years');
+  assert.equal(component.faceAge({ person_age_months: 47 }), '3 years');
+});
+
 function viewerEvents() {
   const events = [];
   const ctx = loadScripts([...API_ERRORS, FACES_JS], {

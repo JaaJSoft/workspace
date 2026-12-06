@@ -19,11 +19,13 @@ from workspace.files.serializers import FolderSummarySerializer
 from workspace.files.services.image_edits import versioned_thumbnail_url
 from workspace.people.models import Person
 from workspace.people.queries import user_persons
+from workspace.people.services.ages import age_in_months
 from workspace.projects.models import Project
 from workspace.projects.queries import user_project_ids
 from workspace.projects.serializers import ProjectSummarySerializer
 from workspace.users.queries import nameable_groups
 from workspace.users.serializers import GroupSummarySerializer, UserSummarySerializer
+from workspace.users.services.settings import get_user_timezone
 
 from .models import (
     Album,
@@ -802,6 +804,14 @@ class FaceSerializer(ApiModelSerializer):
             "a new one of theirs."
         ),
     )
+    person_age_months = serializers.SerializerMethodField(
+        help_text=(
+            "The whole months its person had lived on the photo's capture "
+            "date, in the caller's time zone; null without a person, a "
+            "birthday on the contact or a capture date, or for a photo taken "
+            "before the birth."
+        )
+    )
     crop_url = serializers.SerializerMethodField()
 
     class Meta:
@@ -813,6 +823,7 @@ class FaceSerializer(ApiModelSerializer):
             "quality",
             "cluster",
             "person",
+            "person_age_months",
             "assignment",
             "crop_url",
             "timestamp",
@@ -829,6 +840,14 @@ class FaceSerializer(ApiModelSerializer):
 
     def get_crop_url(self, face) -> str | None:
         return _crop_url(face.pk)
+
+    def get_person_age_months(self, face) -> int | None:
+        # `taken_at` comes from `views.faces._faces`.
+        if face.person is None or face.taken_at is None:
+            return None
+        caller_tz = get_user_timezone(self.context["request"].user)
+        day = timezone.localdate(face.taken_at, timezone=caller_tz)
+        return age_in_months(face.person.birthday, day)
 
     def to_representation(self, face):
         # `person_visible` comes from `queries.with_person_flag`.

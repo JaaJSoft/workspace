@@ -557,3 +557,23 @@ msgstr "Chaque contact doit être dans le même carnet d’adresses que la liste
 #: views/avatar.py
 msgid "Could not process the image."
 msgstr "Impossible de traiter l’image."
+
+#: services/ages.py
+msgid "Less than a month"
+msgstr "Moins d’un mois"
+
+#: services/ages.py
+#, python-format
+msgid "%(count)s month"
+msgid_plural "%(count)s months"
+msgstr[0] "%(count)s mois"
+msgstr[1] "%(count)s de mois"
+msgstr[2] "%(count)s mois"
+
+#: services/ages.py
+#, python-format
+msgid "%(count)s year"
+msgid_plural "%(count)s years"
+msgstr[0] "%(count)s an"
+msgstr[1] "%(count)s d’ans"
+msgstr[2] "%(count)s ans"

@@ -93,6 +93,21 @@ function faceTimeLabel(seconds) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
+// "8 months", "3 years": the person_age_months of a face as people say an
+// age, the way the server says it on a person's timeline (age_label in
+// people/services/ages.py).
+const AGE_MONTHS_UNTIL_YEARS = 24;
+
+function faceAgeLabel(months) {
+  if (months == null) return '';
+  if (months === 0) return gettext('Less than a month');
+  if (months < AGE_MONTHS_UNTIL_YEARS) {
+    return interpolate(ngettext('%(count)s month', '%(count)s months', months), { count: months }, true);
+  }
+  const years = Math.floor(months / 12);
+  return interpolate(ngettext('%(count)s year', '%(count)s years', years), { count: years }, true);
+}
+
 function withCount(text, count) {
   return interpolate(text, { count }, true);
 }
@@ -670,6 +685,11 @@ window.photosFacesMixin = function photosFacesMixin() {
       const video = this.facesDialog.photo;
       this.closeFacesDialog();
       openInViewer(video.uuid, video.name, video.type, face.timestamp);
+    },
+
+    // How old the face's person was on the photo; empty when it cannot be told.
+    faceAge(face) {
+      return faceAgeLabel(face.person_age_months);
     },
 
     faceLabel(face) {

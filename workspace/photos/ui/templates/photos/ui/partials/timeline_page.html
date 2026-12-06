@@ -31,6 +31,9 @@
         data-month="{{ entry.date|date:'Y-m' }}"
       >
         {{ entry.date|date:month_format }}
+        {% if entry.age %}
+          <span class="ml-2 text-base font-normal text-base-content/60" data-age>{{ entry.age }}</span>
+        {% endif %}
       </h2>
     {% elif entry.kind == "day" %}
       {# No margin on a phone: three tiles and their gaps fill the line exactly, as in a grid. #}

@@ -1015,3 +1015,21 @@ msgstr "Impossible de réorganiser l’album"
 #: ui/static/photos/ui/js/photos.js
 msgid "Failed to optimize the photos"
 msgstr "Impossible d’optimiser les photos"
+
+#: ui/static/photos/ui/js/faces.js
+msgid "Less than a month"
+msgstr "Moins d’un mois"
+
+#: ui/static/photos/ui/js/faces.js
+msgid "%(count)s month"
+msgid_plural "%(count)s months"
+msgstr[0] "%(count)s mois"
+msgstr[1] "%(count)s de mois"
+msgstr[2] "%(count)s mois"
+
+#: ui/static/photos/ui/js/faces.js
+msgid "%(count)s year"
+msgid_plural "%(count)s years"
+msgstr[0] "%(count)s an"
+msgstr[1] "%(count)s d’ans"
+msgstr[2] "%(count)s ans"

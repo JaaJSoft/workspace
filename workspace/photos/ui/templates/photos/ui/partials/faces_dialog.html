@@ -64,6 +64,12 @@
                 x-text="faceLabel(face)"
               ></span>
               <span
+                x-show="faceAge(face)"
+                x-cloak
+                class="text-xs text-base-content/60 shrink-0 whitespace-nowrap"
+                x-text="faceAge(face)"
+              ></span>
+              <span
                 x-show="face.assignment === 'confirmed'"
                 class="badge badge-sm badge-success badge-outline shrink-0"
               >{% translate "Confirmed" %}</span>

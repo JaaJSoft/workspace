@@ -629,3 +629,48 @@ msgstr "1 à 9 messages"
 #: ui/views.py
 msgid "No messages"
 msgstr "Aucun message"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "people"
+msgstr "personnes"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "contacts"
+msgstr "contacts"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "address book"
+msgstr "carnet d'adresses"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "new contact"
+msgstr "nouveau contact"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "new person"
+msgstr "nouvelle personne"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "add contact"
+msgstr "ajouter un contact"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "import contacts"
+msgstr "importer des contacts"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "vcard"
+msgstr "vcard"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "vcf"
+msgstr "vcf"

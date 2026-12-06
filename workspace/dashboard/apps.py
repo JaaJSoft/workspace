@@ -1,5 +1,5 @@
 from django.apps import AppConfig
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, pgettext_lazy
 
 
 class DashboardConfig(AppConfig):
@@ -30,7 +30,11 @@ class DashboardConfig(AppConfig):
             [
                 CommandInfo(
                     name=gettext_lazy("Settings"),
-                    keywords=["settings", "preferences", "configuration"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "settings"),
+                        pgettext_lazy("command palette keyword", "preferences"),
+                        pgettext_lazy("command palette keyword", "configuration"),
+                    ],
                     icon="settings",
                     url="/users/settings",
                     kind="navigate",
@@ -39,7 +43,11 @@ class DashboardConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("My profile"),
-                    keywords=["profile", "account", "avatar"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "profile"),
+                        pgettext_lazy("command palette keyword", "account"),
+                        pgettext_lazy("command palette keyword", "avatar"),
+                    ],
                     icon="user",
                     url="/users/profile",
                     kind="navigate",

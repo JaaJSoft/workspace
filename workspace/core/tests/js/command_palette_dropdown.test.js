@@ -34,17 +34,17 @@ class FakeInput {
   dispatchEvent(event) { this.events.push(event.type); }
 }
 
-function boot({ fetchImpl, putImpl, scope = null } = {}) {
+function boot({ fetchImpl, putImpl, scope = null, commands = COMMANDS } = {}) {
   const listeners = {};
   const windowListeners = {};
   const input = new FakeInput();
   const fetchCalls = [];
   const writes = [];
   const embedded = {
-    'workspace-commands': JSON.stringify(COMMANDS),
+    'workspace-commands': JSON.stringify(commands),
     'search-scope-data': JSON.stringify(scope),
   };
-  const ctx = loadScripts(['workspace/core/static/core/js/user_settings.js', 'workspace/core/static/core/js/command_palette_dropdown.js'], {
+  const ctx = loadScripts(['workspace/common/static/ui/js/text.js', 'workspace/core/static/core/js/user_settings.js', 'workspace/core/static/core/js/command_palette_dropdown.js'], {
     document: {
       getElementById: (id) => (id in embedded ? { textContent: embedded[id] } : null),
       querySelector: () => ({ querySelector: () => input }),
@@ -148,6 +148,27 @@ describe('searching in command mode', () => {
     palette.query = '>JOURNAL';
     palette.search();
     assert.deepEqual(names(palette), ["Today's journal"]);
+  });
+
+  test('matching ignores accents, on the name and on the keywords', () => {
+    const CALENDAR = { slug: 'calendar', name: 'Calendrier', icon: 'calendar', color: 'primary' };
+    const { palette } = boot({
+      commands: [
+        { name: 'Calendrier', keywords: ['agenda', 'événements'], icon: 'calendar', url: '/calendar', kind: 'navigate', module: CALENDAR, order: 1 },
+        { name: 'Nouvel événement', keywords: ['réunion', 'rendez-vous'], icon: 'calendar-plus', url: '/calendar?action=new', kind: 'action', module: CALENDAR, order: 2 },
+      ],
+    });
+    palette.query = '>evenement';
+    palette.search();
+    assert.deepEqual(names(palette), ['Nouvel événement', 'Calendrier']);
+
+    palette.query = '>reunion';
+    palette.search();
+    assert.deepEqual(names(palette), ['Nouvel événement']);
+
+    palette.query = '>ÉVÉNEMENT';
+    palette.search();
+    assert.deepEqual(names(palette), ['Nouvel événement', 'Calendrier']);
   });
 
   test('an ordinary query still goes to the unified search endpoint', () => {

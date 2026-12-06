@@ -1317,3 +1317,33 @@ msgstr "Impossible de déplacer le message"
 #: views/rules.py
 msgid "Name every rule of one account, in the order to keep."
 msgstr "Indiquez toutes les règles d’un compte, dans l’ordre à garder."
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "mail"
+msgstr "courriel"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "email"
+msgstr "e-mail"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "inbox"
+msgstr "boîte de réception"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "new email"
+msgstr "nouvel e-mail"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "compose"
+msgstr "rédiger"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "send"
+msgstr "envoyer"

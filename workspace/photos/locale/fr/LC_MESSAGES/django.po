@@ -2036,3 +2036,78 @@ msgstr "La recherche par image n’est pas disponible sur ce serveur."
 #: ui/templates/photos/ui/partials/selection_menu.html
 msgid "Optimize"
 msgstr "Optimiser"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "photos"
+msgstr "photos"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "pictures"
+msgstr "clichés"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "images"
+msgstr "images"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "videos"
+msgstr "vidéos"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "timeline"
+msgstr "chronologie"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "gallery"
+msgstr "galerie"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "favorites"
+msgstr "favoris"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "starred photos"
+msgstr "photos étoilées"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "best pictures"
+msgstr "meilleures photos"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "movies"
+msgstr "films"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "clips"
+msgstr "clips"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "recordings"
+msgstr "enregistrements"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "undated"
+msgstr "non datées"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "no date"
+msgstr "sans date"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "screenshots"
+msgstr "captures d'écran"

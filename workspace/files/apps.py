@@ -3,7 +3,7 @@ import os
 
 from django.apps import AppConfig
 from django.core.files.base import File as DjangoFile
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, pgettext_lazy
 
 from workspace.common.search.schema import register_fulltext_index
 
@@ -75,7 +75,11 @@ class FilesConfig(AppConfig):
             [
                 CommandInfo(
                     name=gettext_lazy("Files"),
-                    keywords=["files", "documents", "storage"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "files"),
+                        pgettext_lazy("command palette keyword", "documents"),
+                        pgettext_lazy("command palette keyword", "storage"),
+                    ],
                     icon="hard-drive",
                     url="/files",
                     kind="navigate",
@@ -84,7 +88,11 @@ class FilesConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("Favorite files"),
-                    keywords=["favorites", "starred", "bookmarked"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "favorites"),
+                        pgettext_lazy("command palette keyword", "starred"),
+                        pgettext_lazy("command palette keyword", "bookmarked"),
+                    ],
                     icon="star",
                     url="/files?favorites=1",
                     kind="navigate",
@@ -93,7 +101,11 @@ class FilesConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("Recent files"),
-                    keywords=["recent", "last opened", "history"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "recent"),
+                        pgettext_lazy("command palette keyword", "last opened"),
+                        pgettext_lazy("command palette keyword", "history"),
+                    ],
                     icon="clock",
                     url="/files?recent=1",
                     kind="navigate",
@@ -102,7 +114,11 @@ class FilesConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("Trash"),
-                    keywords=["trash", "deleted", "recycle bin"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "trash"),
+                        pgettext_lazy("command palette keyword", "deleted"),
+                        pgettext_lazy("command palette keyword", "recycle bin"),
+                    ],
                     icon="trash-2",
                     url="/files/trash",
                     kind="navigate",
@@ -111,7 +127,11 @@ class FilesConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("Shared with me"),
-                    keywords=["shared", "sharing", "received"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "shared"),
+                        pgettext_lazy("command palette keyword", "sharing"),
+                        pgettext_lazy("command palette keyword", "received"),
+                    ],
                     icon="share-2",
                     url="/files?shared=1",
                     kind="navigate",

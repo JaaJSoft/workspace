@@ -64,14 +64,14 @@ window.commandPaletteDropdown = function () {
   // Same ranking as ModuleRegistry.search_commands: name hits first, keyword
   // hits after, each group in registration order (allCommands is pre-sorted).
   function filterCommands(term) {
-    const q = term.toLowerCase();
+    const q = foldText(term);
     if (!q) return allCommands.slice();
     const nameMatches = [];
     const keywordMatches = [];
     for (const cmd of allCommands) {
-      if (cmd.name.toLowerCase().includes(q)) {
+      if (foldText(cmd.name).includes(q)) {
         nameMatches.push(cmd);
-      } else if ((cmd.keywords || []).some(kw => kw.toLowerCase().includes(q))) {
+      } else if ((cmd.keywords || []).some(kw => foldText(kw).includes(q))) {
         keywordMatches.push(cmd);
       }
     }

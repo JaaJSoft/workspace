@@ -1,9 +1,22 @@
+import json
+from pathlib import Path
+
 from django.test import SimpleTestCase
 
 from workspace.common.text import caseless, fold_text
 
+# Shared with tests/js/text.test.js: foldText on the page folds them alike.
+EXAMPLES = json.loads(
+    (Path(__file__).parent / "fold_text_examples.json").read_text(encoding="utf-8")
+)
+
 
 class FoldTextTests(SimpleTestCase):
+    def test_folds_every_shared_example(self):
+        for text, folded in EXAMPLES:
+            with self.subTest(text=text):
+                self.assertEqual(fold_text(text), folded)
+
     def test_strips_accents_and_case(self):
         self.assertEqual(fold_text("Hélène Çédille"), "helene cedille")
 

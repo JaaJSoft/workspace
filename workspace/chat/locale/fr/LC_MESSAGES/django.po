@@ -1418,3 +1418,28 @@ msgstr "La question n’a pas cette option."
 #: views/messages.py
 msgid "The question was already answered."
 msgstr "La question a déjà reçu une réponse."
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "chat"
+msgstr "discussion"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "messages"
+msgstr "messages"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "conversations"
+msgstr "conversations"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "new chat"
+msgstr "nouvelle discussion"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "message"
+msgstr "message"

@@ -1,5 +1,5 @@
 from django.apps import AppConfig
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, pgettext_lazy
 
 
 class VaultConfig(AppConfig):
@@ -49,7 +49,11 @@ class VaultConfig(AppConfig):
             [
                 CommandInfo(
                     name=gettext_lazy("Vault"),
-                    keywords=["passwords", "vault", "secrets"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "passwords"),
+                        pgettext_lazy("command palette keyword", "vault"),
+                        pgettext_lazy("command palette keyword", "secrets"),
+                    ],
                     icon="key-round",
                     url="/vault",
                     kind="navigate",
@@ -58,7 +62,11 @@ class VaultConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("Lock vault"),
-                    keywords=["lock", "vault", "secrets"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "lock"),
+                        pgettext_lazy("command palette keyword", "vault"),
+                        pgettext_lazy("command palette keyword", "secrets"),
+                    ],
                     icon="lock",
                     url="/vault?action=lock",
                     kind="navigate",
@@ -67,7 +75,12 @@ class VaultConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("New entry"),
-                    keywords=["new", "entry", "password", "vault"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "new"),
+                        pgettext_lazy("command palette keyword", "entry"),
+                        pgettext_lazy("command palette keyword", "password"),
+                        pgettext_lazy("command palette keyword", "vault"),
+                    ],
                     icon="plus",
                     url="/vault?action=new",
                     kind="navigate",

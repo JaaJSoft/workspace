@@ -3,6 +3,8 @@ import threading
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
+from workspace.common.text import fold_text
+
 logger = logging.getLogger(__name__)
 
 # Tailwind hue names a module may claim as its identity color. The same list
@@ -215,16 +217,16 @@ class ModuleRegistry:
         )
 
     def search_commands(self, query: str) -> list[CommandInfo]:
-        q = query.lower()
+        q = fold_text(query)
         name_matches = []
         keyword_matches = []
         for cmd in self._commands:
             module = self._modules.get(cmd.module_slug)
             if not module or not module.active:
                 continue
-            if q in cmd.name.lower():
+            if q in fold_text(str(cmd.name)):
                 name_matches.append(cmd)
-            elif any(q in kw.lower() for kw in cmd.keywords):
+            elif any(q in fold_text(str(kw)) for kw in cmd.keywords):
                 keyword_matches.append(cmd)
         name_matches.sort(key=lambda c: c.order)
         keyword_matches.sort(key=lambda c: c.order)

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { loadScripts } = require('../../../common/tests/js/loader');
 
 // What base.html loads on every page, ahead of faces.js.
-const API_ERRORS = ['workspace/common/static/ui/js/uuid.js', 'workspace/common/static/ui/js/api_errors.js'];
+const API_ERRORS = ['workspace/common/static/ui/js/uuid.js', 'workspace/common/static/ui/js/text.js', 'workspace/common/static/ui/js/api_errors.js'];
 const FACES_JS = 'workspace/photos/ui/static/photos/ui/js/faces.js';
 const API = '/api/v1/photos';
 const PEOPLE = '/api/v1/people';

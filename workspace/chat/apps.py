@@ -1,5 +1,5 @@
 from django.apps import AppConfig
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, pgettext_lazy
 
 
 class ChatConfig(AppConfig):
@@ -73,7 +73,11 @@ class ChatConfig(AppConfig):
             [
                 CommandInfo(
                     name=gettext_lazy("Chat"),
-                    keywords=["chat", "messages", "conversations"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "chat"),
+                        pgettext_lazy("command palette keyword", "messages"),
+                        pgettext_lazy("command palette keyword", "conversations"),
+                    ],
                     icon="message-circle",
                     url="/chat",
                     kind="navigate",
@@ -82,7 +86,10 @@ class ChatConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("New conversation"),
-                    keywords=["new chat", "message"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "new chat"),
+                        pgettext_lazy("command palette keyword", "message"),
+                    ],
                     icon="message-circle-plus",
                     url="/chat?action=new",
                     kind="action",

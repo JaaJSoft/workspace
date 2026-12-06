@@ -2670,3 +2670,78 @@ msgid ""
 msgstr ""
 "Un JPEG devient un JPEG XL environ un sixième plus léger, sans aucune perte "
 "de qualité."
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "files"
+msgstr "fichiers"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "documents"
+msgstr "documents"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "storage"
+msgstr "stockage"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "favorites"
+msgstr "favoris"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "starred"
+msgstr "étoilés"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "bookmarked"
+msgstr "signets"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "recent"
+msgstr "récents"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "last opened"
+msgstr "ouverts récemment"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "history"
+msgstr "historique"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "trash"
+msgstr "corbeille"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "deleted"
+msgstr "supprimés"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "recycle bin"
+msgstr "poubelle"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "shared"
+msgstr "partagés"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "sharing"
+msgstr "partage"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "received"
+msgstr "reçus"

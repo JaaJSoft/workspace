@@ -11,6 +11,8 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
 from django.utils import translation
+from django.utils.functional import Promise
+from django.utils.translation import trans_real
 
 from workspace.core.module_registry import registry
 from workspace.users.services.settings import set_setting
@@ -68,6 +70,37 @@ class ModuleNamesLanguageTests(TestCase):
                 for command in registry.search_commands("fichiers réc")
             ]
         self.assertEqual(found, ["Fichiers récents"])
+
+    def test_palette_search_ignores_accents_on_names_and_keywords(self):
+        with translation.override("fr"):
+            for query in ("evenement", "EVENEMENT", "reunion"):
+                with self.subTest(query=query):
+                    found = [
+                        str(command.name) for command in registry.search_commands(query)
+                    ]
+                    self.assertEqual(found[0], "Nouvel événement")
+
+    def test_commands_api_finds_a_french_keyword_typed_without_accents(self):
+        set_setting(self.user, "core", "language", "fr")
+        response = self.client.get("/api/v1/commands", {"q": "reunion"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [command["name"] for command in response.json()], ["Nouvel événement"]
+        )
+
+    def test_every_command_keyword_has_a_french_translation(self):
+        french = trans_real.translation("fr")._catalog
+        commands = registry.get_active_commands()
+        self.assertTrue(commands)
+        for command in commands:
+            for keyword in command.keywords:
+                with translation.override(None):
+                    msgid = str(keyword)
+                with self.subTest(command=str(command.name), keyword=msgid):
+                    self.assertIsInstance(keyword, Promise)
+                    self.assertIsNotNone(
+                        french.get(f"command palette keyword\x04{msgid}")
+                    )
 
 
 class OfflinePageLanguageTests(TestCase):

@@ -1,5 +1,5 @@
 from django.apps import AppConfig
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, pgettext_lazy
 
 
 class ImportsConfig(AppConfig):
@@ -46,12 +46,12 @@ class ImportsConfig(AppConfig):
                 CommandInfo(
                     name=gettext_lazy("Import from another cloud"),
                     keywords=[
-                        "import",
-                        "migrate",
-                        "nextcloud",
-                        "webdav",
-                        "cloud",
-                        "contacts",
+                        pgettext_lazy("command palette keyword", "import"),
+                        pgettext_lazy("command palette keyword", "migrate"),
+                        pgettext_lazy("command palette keyword", "nextcloud"),
+                        pgettext_lazy("command palette keyword", "webdav"),
+                        pgettext_lazy("command palette keyword", "cloud"),
+                        pgettext_lazy("command palette keyword", "contacts"),
                     ],
                     icon="download-cloud",
                     url="/imports?new=1",
@@ -61,7 +61,11 @@ class ImportsConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("My imports"),
-                    keywords=["imports", "migration", "jobs"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "imports"),
+                        pgettext_lazy("command palette keyword", "migration"),
+                        pgettext_lazy("command palette keyword", "jobs"),
+                    ],
                     icon="download-cloud",
                     url="/imports",
                     kind="navigate",

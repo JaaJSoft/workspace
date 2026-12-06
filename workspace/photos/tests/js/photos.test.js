@@ -20,6 +20,7 @@ function load({ mobile = false, collapsed = false, observers = [], ...extra } = 
   const ctx = loadScripts(
     [
       'workspace/common/static/ui/js/uuid.js',
+      'workspace/common/static/ui/js/text.js',
       'workspace/common/static/ui/js/api_errors.js',
       'workspace/core/static/core/js/user_settings.js',
       // The real mixin: photos.js spreads it, and the menu drives it.

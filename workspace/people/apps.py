@@ -1,5 +1,5 @@
 from django.apps import AppConfig
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, pgettext_lazy
 
 
 class PeopleConfig(AppConfig):
@@ -46,7 +46,11 @@ class PeopleConfig(AppConfig):
             [
                 CommandInfo(
                     name=gettext_lazy("People"),
-                    keywords=["people", "contacts", "address book", "carnet"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "people"),
+                        pgettext_lazy("command palette keyword", "contacts"),
+                        pgettext_lazy("command palette keyword", "address book"),
+                    ],
                     icon="contact",
                     url="/people",
                     kind="navigate",
@@ -55,7 +59,11 @@ class PeopleConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("New contact"),
-                    keywords=["new contact", "new person", "add contact"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "new contact"),
+                        pgettext_lazy("command palette keyword", "new person"),
+                        pgettext_lazy("command palette keyword", "add contact"),
+                    ],
                     icon="user-plus",
                     url="/people?action=new-person",
                     kind="action",
@@ -64,7 +72,11 @@ class PeopleConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("Import contacts"),
-                    keywords=["import contacts", "vcard", "vcf"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "import contacts"),
+                        pgettext_lazy("command palette keyword", "vcard"),
+                        pgettext_lazy("command palette keyword", "vcf"),
+                    ],
                     icon="upload",
                     url="/people?action=import",
                     kind="action",

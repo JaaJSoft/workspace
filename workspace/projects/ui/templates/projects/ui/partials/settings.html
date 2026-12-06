@@ -428,23 +428,26 @@
                 >
                   <i data-lucide="palette" class="w-4 h-4"></i>
                 </button>
-                <ul
+                <div
                   tabindex="0"
-                  class="dropdown-content z-50 mt-1 flex flex-row items-center gap-1.5 bg-base-100 rounded-box shadow-lg ring-1 ring-base-300 p-2"
+                  class="dropdown-content z-50 mt-1 bg-base-100 rounded-box shadow-lg ring-1 ring-base-300"
                 >
-                  <template x-for="c in colors" :key="c">
-                    <li class="flex">
-                      <button
-                        type="button"
-                        class="w-5 h-5 rounded-full border border-base-300 shrink-0"
-                        :class="column.color === c ? 'ring-2 ring-module ring-offset-1 ring-offset-base-100' : ''"
-                        :style="c ? 'background:' + c : ''"
-                        :aria-label="colorAriaLabel(c)"
-                        @click="setColor(column, c); document.activeElement.blur()"
-                      ></button>
-                    </li>
-                  </template>
-                </ul>
+                  {# The row is the list inside: a display class on the panel would keep it laid out, and clickable, while closed. #}
+                  <ul class="flex flex-row items-center gap-1.5 p-2">
+                    <template x-for="c in colors" :key="c">
+                      <li class="flex">
+                        <button
+                          type="button"
+                          class="w-5 h-5 rounded-full border border-base-300 shrink-0"
+                          :class="column.color === c ? 'ring-2 ring-module ring-offset-1 ring-offset-base-100' : ''"
+                          :style="c ? 'background:' + c : ''"
+                          :aria-label="colorAriaLabel(c)"
+                          @click="setColor(column, c); document.activeElement.blur()"
+                        ></button>
+                      </li>
+                    </template>
+                  </ul>
+                </div>
               </div>
               <button
                 type="button"
@@ -592,23 +595,26 @@
                     :style="epic.color ? 'background:' + epic.color : ''"
                     aria-label="{% translate "Epic color" %}"
                   ></button>
-                  <ul
+                  <div
                     tabindex="0"
-                    class="dropdown-content z-50 mt-1 flex flex-row items-center gap-1.5 bg-base-100 rounded-box shadow-lg ring-1 ring-base-300 p-2"
+                    class="dropdown-content z-50 mt-1 bg-base-100 rounded-box shadow-lg ring-1 ring-base-300"
                   >
-                    <template x-for="c in colors" :key="c">
-                      <li class="flex">
-                        <button
-                          type="button"
-                          class="w-5 h-5 rounded-full border border-base-300 shrink-0"
-                          :class="epic.color === c ? 'ring-2 ring-module ring-offset-1 ring-offset-base-100' : ''"
-                          :style="c ? 'background:' + c : ''"
-                          :aria-label="colorAriaLabel(c)"
-                          @click="setColor(epic, c); document.activeElement.blur()"
-                        ></button>
-                      </li>
-                    </template>
-                  </ul>
+                    {# The row is the list inside: a display class on the panel would keep it laid out, and clickable, while closed. #}
+                    <ul class="flex flex-row items-center gap-1.5 p-2">
+                      <template x-for="c in colors" :key="c">
+                        <li class="flex">
+                          <button
+                            type="button"
+                            class="w-5 h-5 rounded-full border border-base-300 shrink-0"
+                            :class="epic.color === c ? 'ring-2 ring-module ring-offset-1 ring-offset-base-100' : ''"
+                            :style="c ? 'background:' + c : ''"
+                            :aria-label="colorAriaLabel(c)"
+                            @click="setColor(epic, c); document.activeElement.blur()"
+                          ></button>
+                        </li>
+                      </template>
+                    </ul>
+                  </div>
                 </div>
               {% else %}
                 <span
@@ -887,23 +893,26 @@
                   <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z" />
                 </svg>
               </button>
-              <ul
+              <div
                 tabindex="0"
-                class="dropdown-content z-50 mt-1 flex flex-row items-center gap-1.5 bg-base-100 rounded-box shadow-lg ring-1 ring-base-300 p-2"
+                class="dropdown-content z-50 mt-1 bg-base-100 rounded-box shadow-lg ring-1 ring-base-300"
               >
-                <template x-for="c in colors" :key="c">
-                  <li class="flex">
-                    <button
-                      type="button"
-                      class="w-5 h-5 rounded-full border border-base-300 shrink-0"
-                      :class="label.color === c ? 'ring-2 ring-module ring-offset-1 ring-offset-base-100' : ''"
-                      :style="c ? 'background:' + c : ''"
-                      :aria-label="colorAriaLabel(c)"
-                      @click="setColor(label, c); document.activeElement.blur()"
-                    ></button>
-                  </li>
-                </template>
-              </ul>
+                {# The row is the list inside: a display class on the panel would keep it laid out, and clickable, while closed. #}
+                <ul class="flex flex-row items-center gap-1.5 p-2">
+                  <template x-for="c in colors" :key="c">
+                    <li class="flex">
+                      <button
+                        type="button"
+                        class="w-5 h-5 rounded-full border border-base-300 shrink-0"
+                        :class="label.color === c ? 'ring-2 ring-module ring-offset-1 ring-offset-base-100' : ''"
+                        :style="c ? 'background:' + c : ''"
+                        :aria-label="colorAriaLabel(c)"
+                        @click="setColor(label, c); document.activeElement.blur()"
+                      ></button>
+                    </li>
+                  </template>
+                </ul>
+              </div>
             </div>
             <button
               type="button"

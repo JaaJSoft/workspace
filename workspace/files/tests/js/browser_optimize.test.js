@@ -26,7 +26,7 @@ function finished(counts) {
 }
 
 const JPEG_TO_JPEG_XL = {
-  id: 'jpeg_to_jpeg_xl', types: ['jpeg'], extension: 'jxl', lossless: true, max_size: 1,
+  id: 'jpeg_to_jpeg_xl', types: ['jpeg'], extension: 'jxl', max_size: 1,
   description: 'A JPEG becomes a JPEG XL about a sixth smaller, without any loss of quality.',
 };
 

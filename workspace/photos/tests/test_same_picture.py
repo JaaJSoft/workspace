@@ -98,7 +98,7 @@ class ConvertedPhotoTests(TestCase):
         held = self._optimize()
 
         told = {
-            h.event["data"]["lossless_conversion_of"]
+            h.event["data"]["converted_from"]
             for h in held
             if h.event["type"] == "files.file.updated"
         }

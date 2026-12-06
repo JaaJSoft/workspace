@@ -331,7 +331,6 @@ class ConversionListTests(TestCase):
         self.assertEqual(jpeg["id"], "jpeg_to_jpeg_xl")
         self.assertEqual(jpeg["types"], ["jpeg"])
         self.assertEqual(jpeg["extension"], "jxl")
-        self.assertIs(jpeg["lossless"], True)
         self.assertIn("without any loss of quality", jpeg["description"])
 
     def test_anonymous_callers_are_turned_away(self):

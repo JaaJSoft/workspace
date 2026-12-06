@@ -1,5 +1,5 @@
 """What the library read from a photo, kept when its bytes change and its
-picture does not (a lossless conversion: ``FileUpdated.lossless_conversion_of``).
+picture does not (converted to another format: ``FileUpdated.converted_from``).
 
 Each analysis is filed under the content hash it read, and one filed under
 another hash is read again. For new bytes that show the same picture, each

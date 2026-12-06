@@ -1,8 +1,9 @@
 """The conversions that make a file smaller, by the content label they take.
 
-A conversion rewrites a file in another format, under another extension. It
-only runs when the user asks for it (``optimization.optimize_item``), so it may
-change the bytes; one that also loses quality says so. This is the one list
+A conversion rewrites a file in another format, under another extension: the
+same document, picture or recording, smaller. It only runs when the user asks
+for it (``optimization.optimize_item``), so it may change the bytes, and its
+description says what the user gives up, if anything. This is the one list
 the action, the runner, the API and the confirmation the user reads draw on:
 a new conversion is one entry in ``CONVERSIONS``.
 
@@ -29,7 +30,6 @@ class Conversion:
     labels: tuple[str, ...]
     # Extension of the converted file, without its dot.
     extension: str
-    lossless: bool
     # Past this size a file is left alone: what the conversion can afford to read.
     max_size: int
     # One sentence for the user, saying what becomes of the file.
@@ -58,7 +58,6 @@ CONVERSIONS = (
         id="jpeg_to_jpeg_xl",
         labels=("jpeg",),
         extension="jxl",
-        lossless=True,
         max_size=MAX_JXL_SIZE,
         description=_(
             "A JPEG becomes a JPEG XL about a sixth smaller, without any loss "

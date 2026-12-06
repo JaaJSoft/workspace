@@ -1280,9 +1280,6 @@ class ConversionSerializer(serializers.Serializer):
     extension = serializers.CharField(
         help_text="Extension of the converted file, without its dot."
     )
-    lossless = serializers.BooleanField(
-        help_text="True when the converted file shows exactly what the original did."
-    )
     max_size = serializers.IntegerField(
         help_text="Size in bytes past which a file is left as it is."
     )

@@ -99,5 +99,5 @@ def _replace(user, node, conversion, content, converted_size):
             expected_hash=expected_hash,
             check_quota=False,
             bulk=True,
-            lossless_conversion_of=expected_hash if conversion.lossless else None,
+            converted_from=expected_hash,
         )

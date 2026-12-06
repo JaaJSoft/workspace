@@ -7,10 +7,10 @@ places:
 - the upload pipeline (run_pipeline), run once an upload or a content
   replacement commits (run_pipeline_on_event). It runs every processor that
   declares ``applies_to``, in ``order``, and walks the file's
-  ``processing_status`` from pending to ready. New bytes that are a lossless
-  conversion of the old ones (``FileUpdated.lossless_conversion_of``) are first
-  offered to each processor's ``carry_over``, which keeps what it derived from
-  the old ones instead of reading the new ones;
+  ``processing_status`` from pending to ready. New bytes converted from the
+  old ones, the same content in another format (``FileUpdated.converted_from``),
+  are first offered to each processor's ``carry_over``, which keeps what it
+  derived from the old ones instead of reading the new ones;
 - the hourly catch-up, the safety net for everything that path missed: files
   older than the processor, a lost dispatch, a blob that could not be read, a
   processor whose output format changed. It owns paging, queueing one task per
@@ -120,9 +120,9 @@ class Processor:
     # pipeline settles: the thumbnail is ready long before the text is indexed.
     announce: type | None = None
     # Keeps what was derived from the bytes of the given hash for the file's
-    # current ones, a lossless conversion of them; True when it did, and the
+    # current ones, converted from them; True when it did, and the
     # pipeline then skips the processor. Its own rows are re-keyed, nothing is
-    # read: a lossless conversion of a photo leaves its faces and tags alone.
+    # read: a photo converted to another format keeps its faces and tags.
     carry_over: Callable[[File, str], bool] | None = None
 
     def pending_files(self, *, reanalyze=False):
@@ -243,12 +243,12 @@ def redraw_thumbnail(file_obj):
     return stored
 
 
-def run_pipeline(file_uuid, *, lossless_conversion_of=None):
+def run_pipeline(file_uuid, *, converted_from=None):
     """Run every upload processor on one file, then mark it ready.
 
-    *lossless_conversion_of* is the hash of earlier bytes the file's current
-    ones are a lossless conversion of: a processor that carries over what it
-    derived from them (``carry_over``) is not run.
+    *converted_from* is the hash of earlier bytes the file's current ones
+    were converted from: a processor that carries over what it derived from
+    them (``carry_over``) is not run.
 
     The file's ``processing_status`` only moves while the row still holds the
     bytes the run started from: a replacement that lands mid-run set it back to
@@ -275,7 +275,7 @@ def run_pipeline(file_uuid, *, lossless_conversion_of=None):
 
     for processor in registered_processors():
         steps = processor.applies_to is not None and processor.enabled()
-        carries = bool(lossless_conversion_of) and processor.carry_over is not None
+        carries = bool(converted_from) and processor.carry_over is not None
         if not steps and not carries:
             continue
         # Reloaded before each step: the scan's verdict, a flag a previous
@@ -287,7 +287,7 @@ def run_pipeline(file_uuid, *, lossless_conversion_of=None):
             return None
         if file_obj.content_hash != content_hash or file_obj.deleted_at is not None:
             return None
-        if carries and _carry_over(processor, file_obj, lossless_conversion_of):
+        if carries and _carry_over(processor, file_obj, converted_from):
             continue
         if not steps:
             continue
@@ -303,11 +303,11 @@ def run_pipeline(file_uuid, *, lossless_conversion_of=None):
     return Status.READY
 
 
-def _carry_over(processor, file_obj, lossless_conversion_of):
+def _carry_over(processor, file_obj, converted_from):
     """Whether *processor* kept for *file_obj* what it read from the bytes of
-    hash *lossless_conversion_of*. Never raises: a failure only costs a reading."""
+    hash *converted_from*. Never raises: a failure only costs a reading."""
     try:
-        return bool(processor.carry_over(file_obj, lossless_conversion_of))
+        return bool(processor.carry_over(file_obj, converted_from))
     except Exception:
         logger.exception(
             "Processor %s could not carry over %s",
@@ -453,6 +453,4 @@ def run_pipeline_on_event(event):
     """Run the upload pipeline on a file whose content just landed."""
     if not overtaken(event):
         data = event["data"]
-        run_pipeline(
-            data["uuid"], lossless_conversion_of=data.get("lossless_conversion_of")
-        )
+        run_pipeline(data["uuid"], converted_from=data.get("converted_from"))

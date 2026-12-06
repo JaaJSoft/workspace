@@ -270,7 +270,7 @@ class RunPipelineTests(PipelineTestCase):
 
 
 class SamePictureTests(PipelineTestCase):
-    """A lossless conversion is offered to ``carry_over`` first."""
+    """A converted file is offered to ``carry_over`` first."""
 
     def setUp(self):
         super().setUp()
@@ -297,9 +297,7 @@ class SamePictureTests(PipelineTestCase):
         self._carrying("faces")
         f = self._upload()
 
-        self.assertEqual(
-            run_pipeline(f.uuid, lossless_conversion_of="old"), Status.READY
-        )
+        self.assertEqual(run_pipeline(f.uuid, converted_from="old"), Status.READY)
 
         self.assertEqual(self.journal, [("faces", "carry_over", "old")])
 
@@ -307,7 +305,7 @@ class SamePictureTests(PipelineTestCase):
         self._carrying("faces", keeps=False)
         f = self._upload()
 
-        run_pipeline(f.uuid, lossless_conversion_of="old")
+        run_pipeline(f.uuid, converted_from="old")
 
         self.assertEqual(
             self.journal,
@@ -318,7 +316,7 @@ class SamePictureTests(PipelineTestCase):
         self._carrying("faces", raises=True)
         f = self._upload()
 
-        run_pipeline(f.uuid, lossless_conversion_of="old")
+        run_pipeline(f.uuid, converted_from="old")
 
         self.assertIn(("faces", "process", f.pk), self.journal)
 
@@ -336,30 +334,26 @@ class SamePictureTests(PipelineTestCase):
         self._carrying("appearances", applies=False)
         f = self._upload()
 
-        run_pipeline(f.uuid, lossless_conversion_of="old")
+        run_pipeline(f.uuid, converted_from="old")
 
         self.assertEqual(self.journal, [("appearances", "carry_over", "old")])
 
-    def test_the_replacement_says_which_bytes_it_converts_without_loss(self):
+    def test_the_replacement_says_which_bytes_it_was_converted_from(self):
         f = self._upload()
         previous = f.content_hash
 
         with self.captureOnCommitCallbacks(execute=True):
-            update_content(
-                f, ContentFile(b"y", name="a.txt"), lossless_conversion_of=previous
-            )
+            update_content(f, ContentFile(b"y", name="a.txt"), converted_from=previous)
             update_content(f, ContentFile(b"z", name="a.txt"))
 
         updates = [data for kind, data in told(self.user) if kind == FileUpdated.type]
-        self.assertEqual(
-            [data["lossless_conversion_of"] for data in updates], [previous, None]
-        )
+        self.assertEqual([data["converted_from"] for data in updates], [previous, None])
 
     def test_the_event_hands_it_to_the_pipeline(self):
         self._carrying("faces")
         f = self._upload()
 
-        run_pipeline_on_event(about(FileUpdated, f.pk, lossless_conversion_of="old"))
+        run_pipeline_on_event(about(FileUpdated, f.pk, converted_from="old"))
 
         self.assertEqual(self.journal, [("faces", "carry_over", "old")])
 

@@ -39,6 +39,7 @@ FACE_KEYS = {
     "quality",
     "cluster",
     "person",
+    "person_age_months",
     "assignment",
     "crop_url",
     "timestamp",

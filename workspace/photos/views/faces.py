@@ -7,6 +7,7 @@ rows a pending purge has not reached yet are not theirs to see any more.
 """
 
 from django.core.files.storage import default_storage
+from django.db.models import F
 from django.db.models.functions import Lower
 from django.http import FileResponse, Http404
 from django.urls import reverse
@@ -111,7 +112,11 @@ def _clusters(user):
 
 
 def _faces(user):
-    return with_person_flag(user, user_faces(user)).order_by("file_id", "box_x", "uuid")
+    return (
+        with_person_flag(user, user_faces(user))
+        .annotate(taken_at=F("file__media_item__taken_at"))
+        .order_by("file_id", "box_x", "uuid")
+    )
 
 
 # --- clusters ----------------------------------------------------------------------
@@ -524,7 +529,9 @@ class FaceUndoView(FacesMixin, APIView):
         except UndoExpired:
             raise Gone(_("Too late to undo.")) from None
         faces = _faces(request.user).filter(pk__in=restored)
-        return Response(FaceSerializer(faces, many=True).data)
+        return Response(
+            FaceSerializer(faces, many=True, context={"request": request}).data
+        )
 
 
 @extend_schema(tags=["Photos - Faces"])

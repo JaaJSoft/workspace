@@ -1553,6 +1553,38 @@ test('a moment of a video reads the way its player shows it', () => {
   assert.equal(ctx.faceTimeLabel(3725), '1:02:05');
 });
 
+// A face of the named cluster `lea`, `months` old on the photo.
+function agedFace(months, cluster = 'lea') {
+  return { cluster: { uuid: cluster }, person_age_months: months };
+}
+
+function namedDialog() {
+  const component = mixin();
+  component.facesDialog.clusters = [{ uuid: 'lea', person: { uuid: 'p', name: 'Léa' } }];
+  return component;
+}
+
+test("a face's age reads in months for a baby, then in years", () => {
+  const component = namedDialog();
+
+  assert.equal(component.faceAge(agedFace(null)), '');
+  assert.equal(component.faceAge(agedFace(0)), 'Less than a month');
+  assert.equal(component.faceAge(agedFace(1)), '1 month');
+  assert.equal(component.faceAge(agedFace(23)), '23 months');
+  assert.equal(component.faceAge(agedFace(24)), '2 years');
+  assert.equal(component.faceAge(agedFace(47)), '3 years');
+});
+
+test('no age beside a face whose row shows no name', () => {
+  const component = namedDialog();
+  component.facesDialog.clusters.push({ uuid: 'unnamed', person: null });
+
+  // A cluster hidden from People is in none of the dialog's clusters: "Hidden person".
+  assert.equal(component.faceAge(agedFace(47, 'hidden')), '');
+  assert.equal(component.faceAge(agedFace(47, 'unnamed')), '');
+  assert.equal(component.faceAge({ cluster: null, person_age_months: 47 }), '');
+});
+
 function viewerEvents() {
   const events = [];
   const ctx = loadScripts([...API_ERRORS, FACES_JS], {

@@ -33,6 +33,7 @@ from workspace.files.ui.viewers import (
 )
 from workspace.notifications.services.notifications import mark_source_read
 from workspace.people.queries import reachable_person
+from workspace.people.services.ages import age_in_months, age_label
 from workspace.photos.models import Album, AlbumShare, Appearance, Face, MediaItem
 from workspace.photos.queries import (
     ALL,
@@ -408,12 +409,29 @@ def _page_context(request, page, page_url, view_params=None):
     }
 
 
-def _timeline_page_context(request, files, position, tz, view_params, recent=False):
+def _timeline_page_context(
+    request, files, position, tz, view_params, recent=False, who=None
+):
     """A page of the timeline, or with *recent* of Recently added, whose
     *position* then comes from ``parse_recent_cursor``."""
     paginate = recent_page if recent else timeline_page
     page = paginate(with_timeline_fields(files, request.user), position, tz)
+    if who is not None and who.person is not None:
+        _mark_ages(page.entries, who.person.birthday)
     return _page_context(request, page, reverse("photos_ui:timeline"), view_params)
+
+
+def _mark_ages(entries, birthday):
+    """Set on each month header the ``age`` of the person whose page it is, on
+    the newest day it heads; None when it cannot be told.
+
+    Only a person's own page shows it: an age gives a birthday away, and
+    there the viewer is reading a contact of theirs.
+    """
+    for entry in entries:
+        if entry["kind"] == "month":
+            months = age_in_months(birthday, entry["date"])
+            entry["age"] = age_label(months) if months is not None else None
 
 
 def _recent(request, who, hidden):
@@ -972,7 +990,9 @@ def index(request):
         **_faces_context(request.user),
         **_search_context(),
         **_display_context(request.user),
-        **_timeline_page_context(request, files, position, tz, view_params, recent),
+        **_timeline_page_context(
+            request, files, position, tz, view_params, recent, who
+        ),
     }
     return _render_page(request, "photos/ui/index.html", context)
 
@@ -1015,6 +1035,7 @@ def timeline(request):
         | _view_filter_params(favorites, tag, who, hidden, recent)
         | _type_params(media_type, defaults),
         recent,
+        who,
     )
     return render(request, "photos/ui/partials/timeline_page.html", context)
 

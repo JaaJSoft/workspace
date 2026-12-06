@@ -1389,6 +1389,10 @@ msgid "Timeline"
 msgstr "Chronologie"
 
 #: ui/templates/photos/ui/partials/sidebar_nav.html ui/views.py
+msgid "Recently added"
+msgstr "Ajouts récents"
+
+#: ui/templates/photos/ui/partials/sidebar_nav.html ui/views.py
 msgctxt "photos view"
 msgid "Hidden"
 msgstr "Masquées"

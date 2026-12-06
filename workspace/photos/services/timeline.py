@@ -14,6 +14,10 @@ the position it starts from, never repeated.
 The Undated bucket has no days to group by. Its photos are laid out one by
 one, so its pages simply go on filling the row the previous one stopped on.
 
+Recently added (``recent_page``) pages the library the same way by upload
+date, ``created_at``, under the days it was uploaded on: every file has one,
+so it has no Undated bucket.
+
 An album sorted by hand is paged the same way on another key, its items'
 ``position`` (see ``manual_page``): no dates, no groups, one flat run of
 tiles in the order the album holds them.
@@ -53,8 +57,9 @@ DAY_OVERFLOW = 500
 UNDATED = "undated"
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+# d: dated, u: undated (the timeline), a: added (Recently added).
 _CURSOR_RE = re.compile(
-    rf"^(?P<bucket>[du])(?P<micros>-?\d{{1,20}})\.(?P<uuid>{UUID_PATTERN})$"
+    rf"^(?P<bucket>[dua])(?P<micros>-?\d{{1,20}})\.(?P<uuid>{UUID_PATTERN})$"
 )
 _MANUAL_CURSOR_RE = re.compile(
     rf"^m(?P<position>-?\d{{1,20}})\.(?P<uuid>{UUID_PATTERN})$"
@@ -94,27 +99,52 @@ def position_after(file_obj):
     return Position(before=taken_at, after_uuid=file_obj.uuid)
 
 
-def encode_cursor(file_obj):
-    """The position right after *file_obj*, as a query-string token."""
-    position = position_after(file_obj)
+def _added_after(file_obj):
+    """The position right after *file_obj* in upload order."""
+    return Position(before=file_obj.created_at, after_uuid=file_obj.uuid)
+
+
+def _token(bucket, position):
     micros = (position.before - _EPOCH) // timedelta(microseconds=1)
-    return f"{'u' if position.undated else 'd'}{micros}.{position.after_uuid}"
+    return f"{bucket}{micros}.{position.after_uuid}"
 
 
-def parse_cursor(raw):
-    """Decode an ``encode_cursor`` token; ValueError when it is not one."""
+def _decode(raw, buckets):
+    """The bucket and position of a cursor token whose bucket is one of
+    *buckets*; ValueError otherwise."""
     match = _CURSOR_RE.match(raw or "")
-    if match is None:
+    if match is None or match["bucket"] not in buckets:
         raise ValueError("malformed cursor")
     try:
         before = _EPOCH + timedelta(microseconds=int(match["micros"]))
     except OverflowError as exc:
         raise ValueError("cursor out of range") from exc
+    return match["bucket"], Position(before=before, after_uuid=uuid.UUID(match["uuid"]))
+
+
+def encode_cursor(file_obj):
+    """The position right after *file_obj*, as a query-string token."""
+    position = position_after(file_obj)
+    return _token("u" if position.undated else "d", position)
+
+
+def parse_cursor(raw):
+    """Decode an ``encode_cursor`` token; ValueError when it is not one."""
+    bucket, position = _decode(raw, "du")
     return Position(
-        undated=match["bucket"] == "u",
-        before=before,
-        after_uuid=uuid.UUID(match["uuid"]),
+        undated=bucket == "u", before=position.before, after_uuid=position.after_uuid
     )
+
+
+def encode_recent_cursor(file_obj):
+    """The position right after *file_obj* in upload order, as a token."""
+    return _token("a", _added_after(file_obj))
+
+
+def parse_recent_cursor(raw):
+    """Decode an ``encode_recent_cursor`` token; ValueError when it is not
+    one, a timeline cursor included."""
+    return _decode(raw, "a")[1]
 
 
 def parse_date_position(raw, tz):
@@ -175,11 +205,15 @@ def _after(field, position):
     )
 
 
+def _newest_first(files_qs, field, position):
+    return files_qs.filter(_after(field, position)).order_by(f"-{field}", "-uuid")
+
+
 def _dated(files_qs, position):
-    return (
-        files_qs.filter(media_item__taken_at__isnull=False)
-        .filter(_after("media_item__taken_at", position))
-        .order_by("-media_item__taken_at", "-uuid")
+    return _newest_first(
+        files_qs.filter(media_item__taken_at__isnull=False),
+        "media_item__taken_at",
+        position,
     )
 
 
@@ -190,15 +224,20 @@ def _undated(files_qs, position):
     return undated.order_by("-created_at", "-uuid")
 
 
-def _rest_of_day(files_qs, last, tz):
-    """The photos after *last* taken on the same local day, up to the cap."""
-    day = timezone.localtime(last.media_item.taken_at, tz).date()
+def _taken_at(photo):
+    return photo.media_item.taken_at
+
+
+def _uploaded_at(photo):
+    return photo.created_at
+
+
+def _rest_of_day(ordered, field, instant, tz):
+    """The rows of *ordered* (the rest of the order after a page's last
+    photo) whose *field* falls on the local day of *instant*, up to the cap."""
+    day = timezone.localtime(instant, tz).date()
     day_start = timezone.make_aware(datetime.combine(day, time.min), tz)
-    return list(
-        _dated(files_qs, position_after(last)).filter(
-            media_item__taken_at__gte=day_start
-        )[:DAY_OVERFLOW]
-    )
+    return list(ordered.filter(**{f"{field}__gte": day_start})[:DAY_OVERFLOW])
 
 
 def _has_more(files_qs, position):
@@ -228,7 +267,13 @@ def timeline_page(files_qs, position, tz, *, page_size=None):
     if not position.undated:
         photos = list(_dated(files_qs, position)[:page_size])
         if len(photos) == page_size:
-            photos += _rest_of_day(files_qs, photos[-1], tz)
+            last = photos[-1]
+            photos += _rest_of_day(
+                _dated(files_qs, position_after(last)),
+                "media_item__taken_at",
+                _taken_at(last),
+                tz,
+            )
     if len(photos) < page_size:
         photos += list(_undated(files_qs, position)[: page_size - len(photos)])
 
@@ -237,6 +282,36 @@ def timeline_page(files_qs, position, tz, *, page_size=None):
         next_cursor = encode_cursor(photos[-1])
     return TimelinePage(
         entries=_entries(photos, position, tz),
+        next_cursor=next_cursor,
+        photos=photos,
+    )
+
+
+def recent_page(files_qs, position, tz, *, page_size=None):
+    """The page of *files_qs* by upload date, newest first, starting at
+    *position*, grouped by the day each file was uploaded in *tz*.
+
+    *files_qs* is prepared as for ``timeline_page``; a position comes from
+    ``parse_recent_cursor``.
+    """
+    page_size = page_size or PAGE_SIZE
+    photos = list(_newest_first(files_qs, "created_at", position)[:page_size])
+    if len(photos) == page_size:
+        last = photos[-1]
+        photos += _rest_of_day(
+            _newest_first(files_qs, "created_at", _added_after(last)),
+            "created_at",
+            _uploaded_at(last),
+            tz,
+        )
+    next_cursor = None
+    if (
+        photos
+        and _newest_first(files_qs, "created_at", _added_after(photos[-1])).exists()
+    ):
+        next_cursor = encode_recent_cursor(photos[-1])
+    return TimelinePage(
+        entries=_entries(photos, position, tz, instant_of=_uploaded_at),
         next_cursor=next_cursor,
         photos=photos,
     )
@@ -304,8 +379,12 @@ def mark_album_tiles(photos, user, album, role):
         )
 
 
-def _entries(photos, position, tz):
-    """Month headers, day groups and undated photos, in display order."""
+def _entries(photos, position, tz, instant_of=_taken_at):
+    """Month headers, day groups and undated photos, in display order.
+
+    *instant_of* reads the instant a photo is grouped by; None files it
+    under Undated.
+    """
     previous_day = None
     if position.continues_page and not position.undated:
         previous_day = timezone.localtime(position.before, tz).date()
@@ -314,7 +393,7 @@ def _entries(photos, position, tz):
     entries = []
     group = None
     for photo in photos:
-        taken_at = photo.media_item.taken_at
+        taken_at = instant_of(photo)
         if taken_at is None:
             if not undated_open:
                 entries.append({"kind": "undated"})

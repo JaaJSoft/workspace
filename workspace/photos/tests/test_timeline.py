@@ -14,9 +14,12 @@ from workspace.photos.services.timeline import (
     START,
     Position,
     encode_cursor,
+    encode_recent_cursor,
     mark_tile_actions,
     parse_cursor,
     parse_date_position,
+    parse_recent_cursor,
+    recent_page,
     timeline_page,
     with_timeline_fields,
     year_counts,
@@ -287,6 +290,118 @@ class DatePositionTests(TimelineTestCase):
         self.assertEqual(
             _shape(page.entries)[:3], ["#2024-07", "2024-07-02", "jul02.jpg"]
         )
+
+
+class RecentPageTests(TimelineTestCase):
+    def _uploaded(self, name, created_at, taken_at=None):
+        f = make_photo(self.user, name, taken_at)
+        File.objects.filter(pk=f.pk).update(created_at=created_at)
+        return f
+
+    def _recent(self, position=START, tz=UTC, page_size=None):
+        return recent_page(self._files(), position, tz, page_size=page_size)
+
+    def _walk(self, page_size):
+        pages = []
+        position = START
+        while True:
+            page = self._recent(position, page_size=page_size)
+            pages.append(_shape(page.entries))
+            if page.next_cursor is None:
+                return pages
+            position = parse_recent_cursor(page.next_cursor)
+
+    def test_by_upload_day_newest_first_whatever_the_capture_date(self):
+        self._uploaded("old-trip.jpg", _at(2026, 12, 6, 9), _at(2009, 8, 1, 12))
+        self._uploaded("screenshot.png", _at(2026, 12, 6, 10))
+        self._uploaded("yesterday.jpg", _at(2026, 12, 5, 18), _at(2026, 12, 5, 17))
+        self._uploaded("last-month.jpg", _at(2026, 11, 20, 8), _at(2026, 12, 1, 12))
+
+        page = self._recent()
+
+        self.assertEqual(
+            _shape(page.entries),
+            [
+                "#2026-12",
+                "2026-12-06",
+                "screenshot.png",
+                "old-trip.jpg",
+                "2026-12-05",
+                "yesterday.jpg",
+                "#2026-11",
+                "2026-11-20",
+                "last-month.jpg",
+            ],
+        )
+        self.assertIsNone(page.next_cursor)
+
+    def test_days_are_the_viewers_local_days(self):
+        # 23:30 UTC on the 5th is 00:30 on the 6th in Paris.
+        self._uploaded("late.jpg", _at(2026, 12, 5, 23, 30), _at(2001, 1, 1, 12))
+
+        self.assertEqual(
+            _shape(self._recent(tz=PARIS).entries),
+            ["#2026-12", "2026-12-06", "late.jpg"],
+        )
+        self.assertEqual(
+            _shape(self._recent(tz=UTC).entries),
+            ["#2026-12", "2026-12-05", "late.jpg"],
+        )
+
+    def test_a_page_runs_on_to_the_end_of_its_last_day(self):
+        for hour in (12, 11, 10):
+            self._uploaded(f"d6-{hour}.jpg", _at(2026, 12, 6, hour))
+        self._uploaded("d5.jpg", _at(2026, 12, 5, 12))
+
+        self.assertEqual(
+            self._walk(page_size=2),
+            [
+                ["#2026-12", "2026-12-06", "d6-12.jpg", "d6-11.jpg", "d6-10.jpg"],
+                ["2026-12-05", "d5.jpg"],
+            ],
+        )
+
+    def test_same_instant_uploads_are_neither_repeated_nor_skipped(self):
+        same = _at(2026, 12, 6, 12)
+        photos = [self._uploaded(f"burst{i}.jpg", same) for i in range(5)]
+        with patch("workspace.photos.services.timeline.DAY_OVERFLOW", 1):
+            pages = self._walk(page_size=2)
+
+        names = [n for page in pages for n in page if n.endswith(".jpg")]
+        self.assertCountEqual(names, [f.name for f in photos])
+        self.assertEqual(len(names), len(set(names)))
+
+    def test_an_upload_during_scrolling_does_not_shift_the_next_page(self):
+        for day in (6, 5, 4):
+            self._uploaded(f"d{day}.jpg", _at(2026, 12, day, 12))
+        first = self._recent(page_size=1)
+
+        self._uploaded("just-now.jpg", _at(2026, 12, 7, 12))
+        second = self._recent(parse_recent_cursor(first.next_cursor), page_size=1)
+
+        self.assertEqual(_shape(second.entries), ["2026-12-05", "d5.jpg"])
+
+    def test_cursor_round_trip(self):
+        f = self._uploaded("a.jpg", _at(2026, 12, 6, 12, 0, 0, 123456))
+        f = self._files().get(pk=f.pk)
+
+        position = parse_recent_cursor(encode_recent_cursor(f))
+
+        self.assertEqual(position, Position(before=f.created_at, after_uuid=f.uuid))
+
+    def test_cursors_of_the_two_orders_are_not_interchangeable(self):
+        f = self._files().get(pk=self._uploaded("a.jpg", _at(2026, 12, 6, 12)).pk)
+
+        with self.assertRaises(ValueError):
+            parse_recent_cursor(encode_cursor(f))
+        with self.assertRaises(ValueError):
+            parse_cursor(encode_recent_cursor(f))
+
+    def test_empty_library(self):
+        page = self._recent()
+
+        self.assertEqual(page.entries, [])
+        self.assertIsNone(page.next_cursor)
 
 
 class YearCountsTests(TimelineTestCase):

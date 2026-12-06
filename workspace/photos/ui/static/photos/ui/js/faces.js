@@ -687,8 +687,12 @@ window.photosFacesMixin = function photosFacesMixin() {
       openInViewer(video.uuid, video.name, video.type, face.timestamp);
     },
 
-    // How old the face's person was on the photo; empty when it cannot be told.
+    // How old the face's person was on the photo, only next to their name:
+    // empty when it cannot be told, or the row shows no name (a person
+    // hidden from People reads "Hidden person").
     faceAge(face) {
+      const cluster = this.clusterOf(face);
+      if (!cluster || !cluster.person) return '';
       return faceAgeLabel(face.person_age_months);
     },
 

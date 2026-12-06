@@ -1,4 +1,5 @@
 from datetime import timedelta
+from functools import cached_property
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -845,9 +846,13 @@ class FaceSerializer(ApiModelSerializer):
         # `taken_at` comes from `views.faces._faces`.
         if face.person is None or face.taken_at is None:
             return None
-        caller_tz = get_user_timezone(self.context["request"].user)
-        day = timezone.localdate(face.taken_at, timezone=caller_tz)
+        day = timezone.localdate(face.taken_at, timezone=self._caller_timezone)
         return age_in_months(face.person.birthday, day)
+
+    @cached_property
+    def _caller_timezone(self):
+        # Once per answer: a list serializes every face through one child.
+        return get_user_timezone(self.context["request"].user)
 
     def to_representation(self, face):
         # `person_visible` comes from `queries.with_person_flag`.

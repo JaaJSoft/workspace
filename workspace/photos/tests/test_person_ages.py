@@ -1,6 +1,7 @@
 """A named person's age on their photos, counted from their contact's birthday."""
 
 from datetime import UTC, date, datetime
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -9,7 +10,7 @@ from workspace.files.models import File
 from workspace.photos.models import Face, MediaItem
 from workspace.photos.services.albums import create_album
 from workspace.photos.services.timeline import encode_cursor
-from workspace.users.services.settings import set_setting
+from workspace.users.services.settings import get_user_timezone, set_setting
 
 from .test_people_naming_views import NamedPeopleTestCase
 
@@ -120,6 +121,16 @@ class FaceAgeApiTests(PersonAgeTestCase):
         self.assertEqual(self._age("alice-1.png"), [35])
         set_setting(self.user, "core", "timezone", "Asia/Tokyo")
         self.assertEqual(self._age("alice-1.png"), [36])
+
+    def test_the_callers_time_zone_is_read_once_per_answer(self):
+        with patch(
+            "workspace.photos.serializers.get_user_timezone", wraps=get_user_timezone
+        ) as lookup:
+            response = self.client.get("/api/v1/photos/faces")
+
+        ages = [f["person_age_months"] for f in response.json()]
+        self.assertEqual(sorted(a for a in ages if a is not None), [21, 41])
+        self.assertEqual(lookup.call_count, 1)
 
     def test_a_correction_answers_the_age_too(self):
         face = Face.objects.get(file=self.photos["alice-1.png"])

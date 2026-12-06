@@ -5,7 +5,7 @@ from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APITestCase
 
-from workspace.chat.events import LinkPreviewCreated
+from workspace.chat.events import LinkPreviewGenerated
 from workspace.chat.models import (
     Conversation,
     ConversationMember,
@@ -206,7 +206,7 @@ class FetchLinkPreviewsTaskTests(TestCase):
 
         self.assertEqual(
             told(self.user.pk),
-            [("chat.link_preview.created", {"conversation": str(self.conv.pk)})],
+            [("chat.link_preview.generated", {"conversation": str(self.conv.pk)})],
         )
 
     @patch("workspace.chat.tasks.fetch_opengraph")
@@ -278,7 +278,7 @@ class FetchLinkPreviewsTaskTests(TestCase):
             sorted(link.preview.url for link in linked),
             ["https://example.com", "https://other.com"],
         )
-        mock_notify.assert_called_once_with(LinkPreviewCreated, self.message)
+        mock_notify.assert_called_once_with(LinkPreviewGenerated, self.message)
 
     @patch("workspace.chat.tasks.fetch_opengraph")
     @patch("workspace.chat.tasks.emit")

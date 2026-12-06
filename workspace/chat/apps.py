@@ -127,3 +127,11 @@ class ChatConfig(AppConfig):
             sender=Group,
             dispatch_uid="chat_group_pre_delete",
         )
+
+        from workspace.chat.models import Conversation
+
+        pre_delete.connect(
+            chat_signals.handle_conversation_pre_delete,
+            sender=Conversation,
+            dispatch_uid="chat_conversation_pre_delete",
+        )

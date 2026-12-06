@@ -39,6 +39,10 @@ first time they open the module.
   sprint* plans them instead.
 - **All tasks**: every task of the project in one flat list, grouped by
   column.
+- **Done in one click**: the circle in front of a task's reference, on a card
+  or on a row of the backlog and the all-tasks list, moves the task to the
+  project's first Done column. The confirmation offers to undo it. A task
+  someone else completed meanwhile stays where it is.
 - **Filters**: text, assignee (or unassigned), priority, label, epic and, in
   the lists, status. They apply on the server, so a filtered view keeps its
   URL across a refresh and can be shared.

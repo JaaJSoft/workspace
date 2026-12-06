@@ -603,3 +603,27 @@ msgstr ""
 "Le menu à côté de la recherche trie la liste par nom, par <strong>Ajoutés "
 "récemment</strong> ou par <strong>Plus contactés</strong> : les messages "
 "échangés avec le contact dans Mail. Le choix est mémorisé."
+
+#: ui/views.py
+msgid "Last 7 days"
+msgstr "7 derniers jours"
+
+#: ui/views.py
+msgid "Last 30 days"
+msgstr "30 derniers jours"
+
+#: ui/views.py
+msgid "100 messages or more"
+msgstr "100 messages ou plus"
+
+#: ui/views.py
+msgid "10 to 99 messages"
+msgstr "10 à 99 messages"
+
+#: ui/views.py
+msgid "1 to 9 messages"
+msgstr "1 à 9 messages"
+
+#: ui/views.py
+msgid "No messages"
+msgstr "Aucun message"

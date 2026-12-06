@@ -17,9 +17,11 @@ A contact belongs to one address book:
 The sidebar narrows the list to one book, and **All** shows every contact you
 can reach. *Move to* in a contact's Actions menu moves it to another book.
 The menu next to the search box sorts the list by name (grouped by initial),
-by **Recently added**, newest first, or by **Most contacted**: the messages
+by **Recently added**, newest first under Today, Yesterday, the last 7 and
+30 days then one header per month, or by **Most contacted**: the messages
 your mail accounts exchanged with any of the contact's addresses, the number
-shown on each row. The choice is remembered. Mail recounts in the background
+shown on each row, under 100 or more, 10 to 99, 1 to 9 and none. The choice
+is remembered. Mail recounts in the background
 shortly after a sync brings messages in or takes them away, so a message just
 received can take a minute to count. The search box matches name,
 organization, email and phone, and ignores accents: "helene" finds "Hélène".

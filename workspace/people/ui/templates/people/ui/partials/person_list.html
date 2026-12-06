@@ -16,15 +16,13 @@
       {% endif %}
     </div>
   {% endif %}
-  {% for letter, persons in groups_of_persons %}
-    {% if letter %}
-      <div
-        class="sticky top-0 z-1 bg-base-100 px-4 pt-2 pb-0.5 text-xs font-semibold text-base-content/50"
-        data-letter="{{ letter }}"
-      >
-        {{ letter }}
-      </div>
-    {% endif %}
+  {% for section, persons in groups_of_persons %}
+    <div
+      class="sticky top-0 z-1 bg-base-100 px-4 pt-2 pb-0.5 text-xs font-semibold text-base-content/50"
+      data-section="{{ section }}"
+    >
+      {{ section }}
+    </div>
     {% for person in persons %}
       {% include "people/ui/partials/person_row.html" %}
     {% endfor %}

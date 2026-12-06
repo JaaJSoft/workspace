@@ -5,8 +5,11 @@ from django.contrib.auth.decorators import login_required
 from django.db.models import Count
 from django.http import Http404
 from django.shortcuts import render
+from django.utils import timezone
+from django.utils.formats import date_format
+from django.utils.text import capfirst
+from django.utils.translation import gettext, pgettext_lazy
 from django.utils.translation import gettext_lazy as _
-from django.utils.translation import pgettext_lazy
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework.exceptions import ValidationError
 
@@ -114,8 +117,40 @@ def _filtered_persons(request):
     return qs.order_by("display_name", "uuid"), applied
 
 
-def _grouped(persons):
-    return [(letter, list(items)) for letter, items in groupby(persons, key=_letter)]
+def _grouped(persons, section):
+    """``[(header, persons)]``: *persons* cut wherever *section* changes."""
+    return [(header, list(items)) for header, items in groupby(persons, key=section)]
+
+
+def _added_section(today):
+    """The period a contact was added in, seen from *today*. The periods get
+    older as the list goes down, so each one is a single run of rows."""
+
+    def section(person):
+        day = timezone.localtime(person.created_at).date()
+        age = (today - day).days
+        if age <= 0:
+            return gettext("Today")
+        if age == 1:
+            return gettext("Yesterday")
+        if age < 7:
+            return gettext("Last 7 days")
+        if age < 30:
+            return gettext("Last 30 days")
+        # French writes months lowercase, a header starts with a capital.
+        return capfirst(date_format(day, "YEAR_MONTH_FORMAT"))
+
+    return section
+
+
+def _count_section(person):
+    if person.message_count >= 100:
+        return gettext("100 messages or more")
+    if person.message_count >= 10:
+        return gettext("10 to 99 messages")
+    if person.message_count >= 1:
+        return gettext("1 to 9 messages")
+    return gettext("No messages")
 
 
 def _addresses(person):
@@ -151,17 +186,15 @@ def _list_context(request):
     sort = _sort(request)
     if sort == RECENTLY_ADDED:
         persons = list(qs.order_by("-created_at", "-uuid"))
+        section = _added_section(timezone.localdate())
     elif sort == MOST_CONTACTED:
         persons = _by_message_count(request.user, list(qs))
+        section = _count_section
     else:
         persons = sorted(qs, key=_display_sort_key)
-    # Letter headers only make sense over an alphabetical order.
-    if sort in (RECENTLY_ADDED, MOST_CONTACTED):
-        groups = [("", persons)] if persons else []
-    else:
-        groups = _grouped(persons)
+        section = _letter
     return {
-        "groups_of_persons": groups,
+        "groups_of_persons": _grouped(persons, section),
         "person_count": len(persons),
         "sort": sort,
         **applied,

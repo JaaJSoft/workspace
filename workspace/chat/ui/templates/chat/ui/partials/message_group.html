@@ -18,7 +18,7 @@
   message column. The reply quote is shell-built from the data-reply-*
   attributes; omitting them (the hide_quote_for suppression) omits the quote.
 {% endcomment %}
-{% with author=group.author is_own=group.is_own is_bot=group.is_bot messages=group.messages first_msg=group.messages.0 prefix=id_prefix|default:"msg" %}
+{% with author=group.author is_own=group.is_own is_bot=group.is_bot deletable=group.deletable messages=group.messages first_msg=group.messages.0 prefix=id_prefix|default:"msg" %}
   <chat-message-group {% if is_own %}own{% endif %} {% if group.continues %}continues{% endif %} author-id="{{ author.id }}" author-username="{{ author.username }}" author-name="{{ author.get_full_name|default:author.username }}" id-prefix="{{ prefix }}">
 
   {% for msg in messages %}
@@ -40,7 +40,7 @@
         data-author-name and the flags after it feed the right-click menu (openMessageContextMenu); a bubble
         without data-author-name (optimistic, deleted) gets no menu.
       {% endcomment %}
-      <div slot="message" id="{{ prefix }}-{{ msg.uuid }}" data-message-uuid="{{ msg.uuid }}" data-body="{{ msg.body }}" {% if msg.edited_at %}data-edited-at="{{ msg.edited_at|date:'c' }}"{% endif %} data-author-name="{{ msg.author.get_full_name|default:msg.author.username }}" {% if is_own %}data-own{% endif %} {% if is_own or is_bot %}data-deletable{% endif %} {% if msg.uuid in pinned_message_ids %}data-pinned{% endif %} {% if msg.body_html %}data-has-body{% endif %} {% if msg.reply_to and msg.reply_to.uuid != hide_quote_for %} data-reply-uuid="{{ msg.reply_to.uuid }}" {% if msg.reply_to.thread_root_id %}data-reply-thread-root="{{ msg.reply_to.thread_root_id }}"{% endif %} {% if msg.reply_to.deleted_at %} data-reply-deleted {% else %} data-reply-author="{{ msg.reply_to.author.get_full_name|default:msg.reply_to.author.username }}" data-reply-preview="{{ msg.reply_to.body|truncatechars:100 }}" {% endif %} {% endif %}>
+      <div slot="message" id="{{ prefix }}-{{ msg.uuid }}" data-message-uuid="{{ msg.uuid }}" data-body="{{ msg.body }}" {% if msg.edited_at %}data-edited-at="{{ msg.edited_at|date:'c' }}"{% endif %} data-author-name="{{ msg.author.get_full_name|default:msg.author.username }}" {% if is_own %}data-own{% endif %} {% if deletable %}data-deletable{% endif %} {% if msg.uuid in pinned_message_ids %}data-pinned{% endif %} {% if msg.body_html %}data-has-body{% endif %} {% if msg.reply_to and msg.reply_to.uuid != hide_quote_for %} data-reply-uuid="{{ msg.reply_to.uuid }}" {% if msg.reply_to.thread_root_id %}data-reply-thread-root="{{ msg.reply_to.thread_root_id }}"{% endif %} {% if msg.reply_to.deleted_at %} data-reply-deleted {% else %} data-reply-author="{{ msg.reply_to.author.get_full_name|default:msg.reply_to.author.username }}" data-reply-preview="{{ msg.reply_to.body|truncatechars:100 }}" {% endif %} {% endif %}>
 
         {% if msg.body_html %}
           {# Capped here, not on the bubble: attachments sit in it too #}
@@ -214,7 +214,7 @@
                 <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
               </button>
             {% endif %}
-            {% if is_own or is_bot %}
+            {% if deletable %}
               <button
                 type="button"
                 class="btn btn-ghost btn-xs btn-square text-error"

@@ -394,6 +394,10 @@ msgid "Are you sure you want to delete this message?"
 msgstr "Voulez-vous vraiment supprimer ce message ?"
 
 #: ui/static/chat/ui/js/messages.js
+msgid "Delete this message from %(name)s? It will be removed for everyone in the conversation."
+msgstr "Supprimer ce message de %(name)s ? Il disparaîtra pour tous les membres de la conversation."
+
+#: ui/static/chat/ui/js/messages.js
 msgid "Message copied"
 msgstr "Message copié"
 

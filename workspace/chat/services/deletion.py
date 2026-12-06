@@ -50,6 +50,23 @@ def lock_live_message(message):
     )
 
 
+def can_delete_message(user, message, role):
+    """Whether *user*, whose role in the message's conversation is *role*, may
+    delete *message*.
+
+    Its author may, anyone may take down a message of an assistant, and an
+    admin of a group may remove any message of it. A direct message has no
+    admin: there only the author decides. *message* needs ``author__bot_profile``
+    and ``conversation`` selected.
+    """
+    if message.author_id == user.id or hasattr(message.author, "bot_profile"):
+        return True
+    return (
+        role == ConversationMember.Role.ADMIN
+        and message.conversation.kind == Conversation.Kind.GROUP
+    )
+
+
 @transaction.atomic
 def soft_delete_message(message, *, actor=None):
     """Soft-delete *message*, retract what it counted for and say so; False

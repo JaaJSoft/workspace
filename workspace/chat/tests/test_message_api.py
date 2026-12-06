@@ -219,8 +219,10 @@ class MessageApiTests(ChatTestMixin, APITestCase):
     # -- deleting
 
     def test_another_member_may_not_delete(self, _push):
-        sent = self._send().json()
+        # The creator is the group's admin: another member is not.
         self.client.force_authenticate(self.creator)
+        sent = self._send().json()
+        self.client.force_authenticate(self.member)
         resp = self.client.delete(self.url(sent["uuid"]))
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
         self.assertIsNone(Message.objects.get(pk=sent["uuid"]).deleted_at)

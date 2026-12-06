@@ -953,7 +953,8 @@ window.fileBrowser = function fileBrowser() {
         this._optimizing = false;
       }
       // Refused or stopped before the end: the selection is there to try again.
-      const whole = report && (report.sent === undefined || report.sent === selection.uuids.length);
+      const whole = report && report.status === 'completed'
+        && (report.sent === undefined || report.sent === selection.uuids.length);
       if (whole) window.dispatchEvent(new CustomEvent('clear-file-selection'));
     },
 

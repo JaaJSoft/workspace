@@ -1354,8 +1354,10 @@ window.photosApp = function photosApp() {
       }
       this._forgetActions(uuids);
       const done = report ? report.done : [];
+      // A stopped operation does not say which of its photos it converted.
+      const touched = report ? [...done, ...report.stopped] : [];
       // Read again rather than closed: a photo left as it was is still there.
-      if (done.includes(this.propertiesUuid)) this.reloadPropertiesPanel();
+      if (touched.includes(this.propertiesUuid)) this.reloadPropertiesPanel();
       // Counted from the counts: the list of errors stops at fifty.
       const counts = (report && report.counts) || {};
       this._reportEach(
@@ -1364,7 +1366,7 @@ window.photosApp = function photosApp() {
         photosOperationReason(report, refusal || (report && report.refusal))
           || gettext('Failed to optimize the photos'),
       );
-      await this._showConvertedNames(done);
+      await this._showConvertedNames(touched);
       const whole = Boolean(report) && report.sent === uuids.length && report.status === 'completed';
       // What stays selected, to try again, is offered the actions it now takes.
       if (!whole && this.selection.length) await this._loadSelectionActions();

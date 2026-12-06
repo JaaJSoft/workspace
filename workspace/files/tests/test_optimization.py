@@ -311,6 +311,29 @@ class OptimizeItemTests(OptimizeFixture):
         self.assertIsNone(recovered.deleted_at)
         self.assertEqual(_read(recovered), self.original)
 
+    def test_a_copy_restored_and_trashed_again_is_left_alone(self):
+        def restored_then_refused(*args, **kwargs):
+            (copy,) = self.trashed()
+            restore(copy, acting_user=self.alice)
+            tree.rename(copy, "recovered.jpg", acting_user=self.alice)
+            soft_delete(copy, acting_user=self.alice)
+            raise StaleContent("written")
+
+        with (
+            patch(
+                "workspace.files.services.optimization.update_content",
+                side_effect=restored_then_refused,
+            ),
+            self.assertRaises(Refused),
+        ):
+            optimize_item(self.alice, self.photo)
+
+        # Someone's file in the trash, not the conversion's copy any more.
+        (recovered,) = self.trashed()
+        self.assertEqual(
+            (recovered.name, _read(recovered)), ("recovered.jpg", self.original)
+        )
+
     def test_bytes_another_file_put_at_the_old_path_are_not_converted(self):
         # Loaded before the rename, as the operation runner holds it.
         loaded = File.objects.get(pk=self.photo.pk)

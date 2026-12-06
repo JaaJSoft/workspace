@@ -166,6 +166,17 @@ test('a selection past what one operation takes is sent as several', async () =>
   assert.deepEqual(dispatched, ['clear-file-selection']);
 });
 
+test('an operation stopped before the end keeps the selection', async () => {
+  const cancelled = { ...finished({ done: 1 }), status: 'cancelled' };
+  for (const selection of [{ uuids: ['a', 'b'], count: 2 }, { uuids: ['a'], count: 1200, query: { folder: 'f' } }]) {
+    const { browser, dispatched } = makeBrowser({ report: cancelled, itemLimit: 1 });
+
+    await browser.optimizeItems(selection);
+
+    assert.deepEqual(dispatched, [], JSON.stringify(selection));
+  }
+});
+
 test('nothing is sent when the user declines', async () => {
   const { browser, posted } = makeBrowser({ confirmed: false });
 

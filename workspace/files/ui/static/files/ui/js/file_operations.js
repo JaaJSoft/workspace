@@ -328,12 +328,15 @@ window.fileOperations = {
   // *uuids* as one operation per batch of what one operation takes, one
   // after the other, answered as one report: the counts and errors of all,
   // the uuids that went through (`done`) and how many were sent (`sent`). A
-  // batch that does not complete (cancelled, interrupted) stops the rest, as
-  // does one the server refuses: kept in `refusal`, or thrown when it is the
-  // first, as run() throws it.
+  // batch that does not complete (cancelled, interrupted) stops the rest,
+  // its uuids in `stopped`: some of them went through, the report does not
+  // say which. One the server refuses stops them too: kept in `refusal`, or
+  // thrown when it is the first, as run() throws it.
   async runInBatches(kind, uuids, options) {
     const size = window.fileOperationsItemLimit();
-    const merged = { status: 'completed', counts: {}, errors: [], done: [], sent: 0, refusal: null };
+    const merged = {
+      status: 'completed', counts: {}, errors: [], done: [], stopped: [], sent: 0, refusal: null,
+    };
     for (let start = 0; start < uuids.length; start += size) {
       const batch = uuids.slice(start, start + size);
       let report;
@@ -351,7 +354,10 @@ window.fileOperations = {
       merged.errors.push(...(report.errors || []));
       merged.done.push(...window.operationDoneUuids(report, batch));
       merged.status = report.status;
-      if (report.status !== 'completed') break;
+      if (report.status !== 'completed') {
+        merged.stopped = batch;
+        break;
+      }
     }
     return merged;
   },

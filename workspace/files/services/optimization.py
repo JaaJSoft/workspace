@@ -124,6 +124,7 @@ def _replace(user, node, conversion, content, converted_size):
         tree.rename(node, new_name, acting_user=user)
         copy = storage_ops.copy_node(node, node.parent, node.owner, name=original_name)
         soft_delete(copy, acting_user=user)
+        copy.refresh_from_db(fields=["deleted_at"])
     # Its own transaction: one rolled back after the bytes are written would
     # put the row back over the converted bytes, and the original's copy
     # would go with it.
@@ -156,9 +157,10 @@ def _take_back(user, node, copy, original_name, expected_hash):
             claim_content(node, user, expected_hash)
             node.refresh_from_db()
             tree.rename(node, original_name, acting_user=user)
-            # Held too: a copy restored meanwhile is someone's file now.
+            # Held too, and only as it was trashed: a copy restored meanwhile,
+            # even trashed again since, is someone's file now.
             still_trashed = File.objects.filter(
-                pk=copy.pk, deleted_at__isnull=False, content_hash=expected_hash
+                pk=copy.pk, deleted_at=copy.deleted_at, content_hash=expected_hash
             ).update(deleted_at=F("deleted_at"))
             if still_trashed:
                 copy.refresh_from_db()

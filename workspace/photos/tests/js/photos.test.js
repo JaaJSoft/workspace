@@ -764,6 +764,25 @@ test('a cancelled operation sends no more of the selection', async () => {
   assert.equal(whole, false);
 });
 
+test('the photos of a stopped operation show what they now are', async () => {
+  const shown = Object.assign(tile({ uuid: 'a' }), { querySelectorAll: () => [], querySelector: () => null });
+  const { ctx } = load({
+    fileActions: optimizeActions([]),
+    AppAlert: { success() {}, info() {}, warning() {}, error() {} },
+    document: { getElementById: () => null, querySelector: () => shown },
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({ name: 'beach.jxl', type: 'jxl' }) }),
+    getCSRFToken: () => 'token',
+  });
+  ctx.Alpine = {
+    store: () => ({ run: async () => ({ uuid: 'op', status: 'cancelled', counts: { done: 1 }, errors: [] }) }),
+  };
+
+  await ctx.photosApp().optimizePhotos(['a']);
+
+  assert.equal(shown.dataset.displayName, 'beach.jxl');
+  assert.equal(shown.dataset.fileType, 'jxl');
+});
+
 test('photos picked while an optimization runs stay picked', async () => {
   let answer;
   const { ctx } = load({

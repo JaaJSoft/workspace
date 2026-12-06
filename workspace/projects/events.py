@@ -225,7 +225,7 @@ class AttachmentDeleted(_AboutAPartOfATask):
 class LinkCreated(_AboutAPartOfATask):
     """A link between two tasks. It names the task it starts from, and is
     told to that task's project. A link between two projects is told to
-    each, naming the task of its own."""
+    those who reach both, once per project, naming that project's task."""
 
     type = "projects.link.created"
 

@@ -429,13 +429,16 @@ class WhoeverCallsTheServiceTests(_LiveUpdatesBase, TestCase):
 
 
 class LinkBetweenTwoProjectsTests(_LiveUpdatesBase, TestCase):
-    """A link shows on both the tasks it ties. When they sit in two projects,
-    each is told of the link by its own task, and nothing of the other's."""
+    """A link between two projects shows to whoever reaches both. They are
+    told of it once per project, by that project's own task. Someone who
+    reaches one of the two is told nothing: the link must not leak."""
 
     def setUp(self):
         super().setUp()
         self.elsewhere = create_project(self.outsider, name="Elsewhere")
         self.far = create_task(self.elsewhere, self.outsider, title="Far")
+        # The admin reaches both; the member only here, the outsider only there.
+        add_member(self.elsewhere, self.admin)
 
     def _here(self, link):
         return {
@@ -453,26 +456,30 @@ class LinkBetweenTwoProjectsTests(_LiveUpdatesBase, TestCase):
             "revision": mock.ANY,
         }
 
-    def test_each_project_is_told_of_the_link_by_its_own_task(self):
+    def test_who_reaches_both_is_told_of_the_link_by_each_project_s_task(self):
         with self.captureOnCommitCallbacks(execute=True):
             link = create_link(self.task, self.far, "blocks", actor=self.admin)
         with self.captureOnCommitCallbacks(execute=True):
             delete_link(link, actor=self.admin)
 
         self.assertEqual(
-            announced(self.member),
+            announced(self.admin),
             [
                 ("projects.link.created", self._here(link)),
-                ("projects.link.deleted", self._here(link)),
-            ],
-        )
-        self.assertEqual(
-            announced(self.outsider),
-            [
                 ("projects.link.created", self._there(link)),
+                ("projects.link.deleted", self._here(link)),
                 ("projects.link.deleted", self._there(link)),
             ],
         )
+
+    def test_who_reaches_one_project_is_told_nothing_of_the_link(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            link = create_link(self.task, self.far, "blocks", actor=self.admin)
+        with self.captureOnCommitCallbacks(execute=True):
+            delete_link(link, actor=self.admin)
+
+        self.assertEqual(announced(self.member), [])
+        self.assertEqual(announced(self.outsider), [])
 
     def test_a_link_inside_one_project_is_told_once(self):
         other = create_task(self.project, self.admin, title="Other")
@@ -490,8 +497,13 @@ class LinkBetweenTwoProjectsTests(_LiveUpdatesBase, TestCase):
             delete_task(self.far, actor=self.outsider)
 
         self.assertEqual(
-            announced(self.member), [("projects.link.deleted", self._here(link))]
+            announced(self.admin),
+            [
+                ("projects.link.deleted", self._here(link)),
+                ("projects.task.deleted", mock.ANY),
+            ],
         )
+        self.assertEqual(announced(self.member), [])
         self.assertEqual(
             [event_type for event_type, _data in announced(self.outsider)],
             ["projects.task.deleted"],
@@ -503,8 +515,9 @@ class LinkBetweenTwoProjectsTests(_LiveUpdatesBase, TestCase):
             delete_tasks(self.elsewhere, [self.far.uuid], actor=self.outsider)
 
         self.assertEqual(
-            announced(self.member), [("projects.link.deleted", self._here(link))]
+            announced(self.admin)[0], ("projects.link.deleted", self._here(link))
         )
+        self.assertEqual(announced(self.member), [])
 
     def test_so_does_a_deleted_project(self):
         link = create_link(self.task, self.far, "blocks", actor=self.admin)
@@ -512,8 +525,9 @@ class LinkBetweenTwoProjectsTests(_LiveUpdatesBase, TestCase):
             delete_project(self.elsewhere, actor=self.outsider)
 
         self.assertEqual(
-            announced(self.member), [("projects.link.deleted", self._here(link))]
+            announced(self.admin)[0], ("projects.link.deleted", self._here(link))
         )
+        self.assertEqual(announced(self.member), [])
         self.assertEqual(
             [event_type for event_type, _data in announced(self.outsider)],
             ["projects.project.deleted"],

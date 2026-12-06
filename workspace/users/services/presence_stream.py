@@ -125,6 +125,15 @@ def watch(user_id: int, user_ids: list[int]) -> bool:
     return not added.keys() <= set(current)
 
 
+def follow(user_id: int, user_ids: list[int]) -> None:
+    """Make *user_id*'s streams follow *user_ids*, and have them send the
+    statuses of those they did not follow yet."""
+    from workspace.core.sse_registry import notify_sse
+
+    if watch(user_id, user_ids):
+        notify_sse("presence", user_id)
+
+
 def keep_watching(user_id: int) -> None:
     """Push back the expiry of *user_id*'s watch list: a stream follows it."""
     cache.touch(_watch_key(user_id), WATCH_TTL)

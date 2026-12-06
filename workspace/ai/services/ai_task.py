@@ -233,3 +233,21 @@ def failed_task_count(since):
     return AITask.objects.filter(
         status=AITask.Status.FAILED, completed_at__gte=since
     ).count()
+
+
+def announce_deleted(ai_task):
+    """Say that *ai_task* is gone, to those who could read it.
+
+    A task has no service that deletes it: the nightly purge and the admin
+    both delete rows, and the receiver of the deletion calls this.
+    """
+    from workspace.ai.events import TaskDeleted, task_readers
+    from workspace.core.events import emit
+
+    emit(
+        TaskDeleted,
+        # Its identifier is taken off the instance once the deletion ends,
+        # before the event is built.
+        {"uuid": ai_task.pk},
+        to=task_readers(ai_task.owner_id, ai_task.task_type),
+    )

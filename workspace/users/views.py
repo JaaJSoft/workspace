@@ -6,7 +6,6 @@ from django.contrib.auth.models import Group, User
 from django.core.files.storage import default_storage
 from django.db.models.functions import Lower
 from django.http import FileResponse, HttpResponse
-from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.views.decorators.debug import sensitive_variables
 from drf_spectacular.types import OpenApiTypes
@@ -28,10 +27,7 @@ from rest_framework.views import APIView
 
 from workspace.common.mixins import CacheControlMixin
 from workspace.common.serializers import AvatarUploadSerializer
-from workspace.core.events import emit
-from workspace.core.sse_registry import notify_sse
 
-from .events import PresenceChanged
 from .filters import GroupFilter, SettingFilter, UserFilter
 from .models import APITokenLabel, UserSetting
 from .queries import (
@@ -128,11 +124,7 @@ class UserMeView(RetrieveUpdateAPIView):
     def perform_update(self, serializer):
         chosen = serializer.validated_data.get("manual_status")
         if chosen is not None:
-            user = self.request.user
-            presence_service.set_manual_status(user.pk, chosen)
-            now = timezone.now()
-            shown = presence_service.status_from(chosen, now, now)
-            emit(PresenceChanged, {user.pk: shown}, actor=user)
+            presence_service.set_manual_status(self.request.user, chosen)
 
 
 @extend_schema(tags=["Users"])
@@ -317,8 +309,7 @@ class UserPresenceView(GenericAPIView):
         body = self.get_serializer(data=request.data)
         body.is_valid(raise_exception=True)
         ids = body.validated_data["ids"]
-        if presence_stream.watch(request.user.pk, ids):
-            notify_sse("presence", request.user.pk)
+        presence_stream.follow(request.user.pk, ids)
         return Response(presence_stream.as_payload(presence_stream.statuses_of(ids)))
 
 

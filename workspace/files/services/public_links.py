@@ -126,6 +126,36 @@ def upload_notification_cache_key(link_uuid):
     return f"files:drop-notify:{link_uuid}"
 
 
+def store_upload(link, upload, target, acting_user):
+    """Store *upload*, dropped through *link*, in *target*, and keep in the
+    file's history which link it came through. The file is its owner's."""
+    from ..models import FileEvent
+    from . import tree
+    from .events import record_event
+    from .names import available_file_name
+
+    root = link.file
+    name = available_file_name(root.owner, target, sanitize_upload_name(upload.name))
+    # acting_user is the anonymous visitor on purpose: record_event
+    # normalises it to NULL, so the audit trail never claims the owner
+    # uploaded what a stranger dropped.
+    node = tree.create_file(
+        root.owner,
+        name,
+        parent=target,
+        content=upload,
+        group=root.group,
+        acting_user=acting_user,
+    )
+    record_event(
+        node,
+        acting_user,
+        FileEvent.Action.LINK_UPLOAD,
+        {"link_uuid": str(link.uuid)},
+    )
+    return node
+
+
 def schedule_upload_notification(link):
     """Arrange for one notification per burst of uploads on *link*.
 

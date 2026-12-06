@@ -224,6 +224,15 @@ def run_processor(processor, file_obj):
     return bool(stored)
 
 
+def redraw_thumbnail(file_obj):
+    """Draw the thumbnail of *file_obj* now and tell its open listings to
+    fetch it, whether or not one could be stored: a tile waiting for it must
+    stop waiting. True when stored."""
+    stored = run_processor(get_processor("thumbnails"), file_obj)
+    emit(ProcessingSettled, file_obj)
+    return stored
+
+
 def run_pipeline(file_uuid):
     """Run every upload processor on one file, then mark it ready.
 

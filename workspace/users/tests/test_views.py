@@ -188,7 +188,7 @@ class UserDetailTests(UserTestMixin, APITestCase):
         presence.touch(self.bob.pk)
         before = self.client.get(self._url(self.bob.pk)).json()
         self.assertEqual(before["status"], "online")
-        presence.set_manual_status(self.bob.pk, "invisible")
+        presence.set_manual_status(self.bob, "invisible")
         presence.touch(self.bob.pk)
         after = self.client.get(self._url(self.bob.pk)).json()
         self.assertEqual(after["status"], "offline")
@@ -610,14 +610,14 @@ class UserPresenceTests(UserTestMixin, APITestCase):
     def test_listed_users_join_the_callers_stream(self):
         from workspace.users.services.presence_stream import watched_user_ids
 
-        with patch("workspace.users.views.notify_sse") as notify:
+        with patch("workspace.core.sse_registry.notify_sse") as notify:
             self.client.post(self.URL, {"ids": [7, 9]}, format="json")
         self.assertEqual(watched_user_ids(self.user.pk), {7, 9, self.user.pk})
         notify.assert_called_once_with("presence", self.user.pk)
 
     def test_already_watched_users_do_not_wake_the_stream(self):
         self.client.post(self.URL, {"ids": [7]}, format="json")
-        with patch("workspace.users.views.notify_sse") as notify:
+        with patch("workspace.core.sse_registry.notify_sse") as notify:
             self.client.post(self.URL, {"ids": [7]}, format="json")
         notify.assert_not_called()
 

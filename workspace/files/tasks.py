@@ -346,20 +346,15 @@ def redraw_edited_thumbnail(file_uuid):
     """
     from django.core.exceptions import ValidationError
 
-    from workspace.core.events import emit
     from workspace.files.models import File
-    from workspace.files.services.processors import get_processor, run_processor
+    from workspace.files.services.processors import redraw_thumbnail
     from workspace.files.services.thumbnails.generation import pending_thumbnails_qs
-
-    from .events import ProcessingSettled
 
     try:
         file_obj = pending_thumbnails_qs().get(uuid=file_uuid)
     except File.DoesNotExist, ValidationError, ValueError, TypeError:
         return {"status": "skipped"}
-    stored = run_processor(get_processor("thumbnails"), file_obj)
-    emit(ProcessingSettled, file_obj)
-    return {"status": "ok" if stored else "failed"}
+    return {"status": "ok" if redraw_thumbnail(file_obj) else "failed"}
 
 
 @shared_task(name="files.sync_folder", priority=NORMAL_PRIORITY)

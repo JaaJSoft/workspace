@@ -6,6 +6,7 @@ from django.core.cache import cache
 from django.test import TestCase
 from django.utils import timezone
 
+from workspace.core.sse_registry import read_user_events
 from workspace.users.models import UserPresence
 from workspace.users.services import presence as presence_service
 
@@ -29,12 +30,23 @@ class ManualStatusTests(PresenceTestMixin, TestCase):
         self.assertEqual(presence_service.get_manual_status(self.user.pk), "auto")
 
     def test_set_and_get_manual_status(self):
-        presence_service.set_manual_status(self.user.pk, "busy")
+        presence_service.set_manual_status(self.user, "busy")
         self.assertEqual(presence_service.get_manual_status(self.user.pk), "busy")
+
+    def test_a_chosen_status_is_told_whoever_sets_it(self):
+        """The service announces: a caller that is no request is heard too."""
+        with self.captureOnCommitCallbacks(execute=True):
+            presence_service.set_manual_status(self.user, "busy")
+
+        entries, _position = read_user_events("presence", self.user.pk)
+        self.assertEqual(
+            [(event["type"], event["data"]) for _position, event in entries],
+            [("users.presence.changed", {str(self.user.pk): "busy"})],
+        )
 
     def test_set_updates_db(self):
         UserPresence.objects.create(user=self.user, last_seen=timezone.now())
-        presence_service.set_manual_status(self.user.pk, "away")
+        presence_service.set_manual_status(self.user, "away")
         self.assertEqual(
             UserPresence.objects.get(user=self.user).manual_status,
             "away",
@@ -78,7 +90,7 @@ class TouchTests(PresenceTestMixin, TestCase):
 
     def test_touch_skips_public_cache_for_invisible(self):
         UserPresence.objects.create(user=self.user, last_seen=timezone.now())
-        presence_service.set_manual_status(self.user.pk, "invisible")
+        presence_service.set_manual_status(self.user, "invisible")
         cache.delete(f"presence:{self.user.pk}")
         # Clear dbsync throttle so touch actually syncs
         cache.delete(f"presence:dbsync:{self.user.pk}")
@@ -88,7 +100,7 @@ class TouchTests(PresenceTestMixin, TestCase):
 
     def test_touch_skips_public_cache_for_away(self):
         UserPresence.objects.create(user=self.user, last_seen=timezone.now())
-        presence_service.set_manual_status(self.user.pk, "away")
+        presence_service.set_manual_status(self.user, "away")
         cache.delete(f"presence:{self.user.pk}")
         cache.delete(f"presence:dbsync:{self.user.pk}")
         presence_service.touch(self.user.pk)
@@ -96,7 +108,7 @@ class TouchTests(PresenceTestMixin, TestCase):
         self.assertIsNone(raw)
 
     def test_touch_sends_no_db_sync_while_invisible(self):
-        presence_service.set_manual_status(self.user.pk, "invisible")
+        presence_service.set_manual_status(self.user, "invisible")
         with patch("workspace.users.tasks.sync_presence.delay") as delay:
             presence_service.touch(self.user.pk)
         delay.assert_not_called()
@@ -151,20 +163,20 @@ class GetStatusTests(PresenceTestMixin, TestCase):
         self.assertEqual(presence_service.get_status(self.user.pk), "offline")
 
     def test_manual_busy_overrides_auto(self):
-        presence_service.set_manual_status(self.user.pk, "busy")
+        presence_service.set_manual_status(self.user, "busy")
         self.assertEqual(presence_service.get_status(self.user.pk), "busy")
 
     def test_manual_away_overrides_auto(self):
-        presence_service.set_manual_status(self.user.pk, "away")
+        presence_service.set_manual_status(self.user, "away")
         self.assertEqual(presence_service.get_status(self.user.pk), "away")
 
     def test_invisible_appears_offline(self):
-        presence_service.set_manual_status(self.user.pk, "invisible")
+        presence_service.set_manual_status(self.user, "invisible")
         self.assertEqual(presence_service.get_status(self.user.pk), "offline")
 
     def test_manual_online_uses_auto_detection(self):
         """'online' manual status still uses activity timestamps."""
-        presence_service.set_manual_status(self.user.pk, "online")
+        presence_service.set_manual_status(self.user, "online")
         # No activity → offline
         self.assertEqual(presence_service.get_status(self.user.pk), "offline")
 
@@ -192,7 +204,7 @@ class GetStatusesBulkTests(PresenceTestMixin, TestCase):
         self.assertEqual(result[self.bob.pk], "offline")
 
     def test_respects_manual_overrides(self):
-        presence_service.set_manual_status(self.user.pk, "busy")
+        presence_service.set_manual_status(self.user, "busy")
         result = presence_service.get_statuses([self.user.pk])
         self.assertEqual(result[self.user.pk], "busy")
 

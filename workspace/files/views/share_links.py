@@ -19,7 +19,7 @@ from rest_framework.views import APIView
 
 from workspace.common.http_ranges import serve_with_ranges
 from workspace.common.link_access import csrf_failure, keep_private
-from workspace.files.models import File, FileEvent, FileShareLink
+from workspace.files.models import File, FileShareLink
 from workspace.files.serializers import (
     SharedLinkQuerySerializer,
     SharedLinkSerializer,
@@ -27,17 +27,14 @@ from workspace.files.serializers import (
     SharedUploadSerializer,
     ThumbnailQuerySerializer,
 )
-from workspace.files.services import tree
 from workspace.files.services.downloads import signed_redirect
-from workspace.files.services.events import record_event
-from workspace.files.services.names import available_file_name
 from workspace.files.services.public_links import (
     access_token_opens,
     grant_access,
     presented_access_token,
     resolve_within,
-    sanitize_upload_name,
     schedule_upload_notification,
+    store_upload,
 )
 from workspace.files.services.scanning.policy import blocked_reason
 from workspace.files.services.thumbnails.generation import thumbnail_variant_path
@@ -471,7 +468,7 @@ class SharedFolderUploadView(APIView):
             )
 
         try:
-            self._store(link, upload, request, target)
+            store_upload(link, upload, target, request.user)
         except Exception:
             self._release_slot(link)
             raise
@@ -530,29 +527,4 @@ class SharedFolderUploadView(APIView):
         node = resolve_within(link, node_param)
         if node is None or node.node_type != File.NodeType.FOLDER:
             return None
-        return node
-
-    @staticmethod
-    def _store(link, upload, request, target):
-        root = link.file
-        name = available_file_name(
-            root.owner, target, sanitize_upload_name(upload.name)
-        )
-        # acting_user is the anonymous request user on purpose: record_event
-        # normalises it to NULL, so the audit trail never claims the owner
-        # uploaded what a stranger dropped.
-        node = tree.create_file(
-            root.owner,
-            name,
-            parent=target,
-            content=upload,
-            group=root.group,
-            acting_user=request.user,
-        )
-        record_event(
-            node,
-            request.user,
-            FileEvent.Action.LINK_UPLOAD,
-            {"link_uuid": str(link.uuid)},
-        )
         return node

@@ -16,11 +16,9 @@ from django.utils import timezone
 from django.utils.translation import ngettext
 from rest_framework import serializers
 
-from workspace.core.events import emit
-
 from ..errors import ImportsError
-from ..events import JobProgressed
 from ..models import ImportJob, ImportJobItem
+from ..services.progress import announce_progress
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +141,7 @@ class ImportContext:
             or (now - self._last_push).total_seconds() >= _PUSH_MIN_INTERVAL_SECONDS
         ):
             self._last_push = now
-            emit(JobProgressed, self.job, current=self.current)
+            announce_progress(self.job, current=self.current)
 
     # -- items ---------------------------------------------------------
 

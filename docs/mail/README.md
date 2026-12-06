@@ -124,6 +124,9 @@ opens a new rule on its sender. An *Advanced* mode edits a rule as JSON.
 
 When the instance has an AI provider configured, three switches in the
 Preferences turn each feature on or off for the user. All three start on.
+Classification and event extraction work on mail that arrives after an
+account's first sync: the messages that sync brings in, mostly read already,
+are left alone.
 
 - **Auto-classify new emails** labels incoming mail, Sent and Drafts aside,
   using the label descriptions. The sparkles button above the list sorts the

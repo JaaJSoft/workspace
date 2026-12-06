@@ -474,8 +474,11 @@ def _after_import(account, folder, new_message_uuids, was_initial_sync):
 
     # Classify and extract are gated by independent per-user toggles AND
     # wrapped in independent try/except blocks so a failure dispatching one
-    # never prevents the other.
-    if new_message_uuids and folder.receives_new_mail:
+    # never prevents the other. A first pass (a new account, a UIDVALIDITY
+    # reset) imports mail the user has mostly read already: one LLM call per
+    # message on every folder, for nothing. The sparkles button sorts a folder
+    # on demand.
+    if new_message_uuids and folder.receives_new_mail and not was_initial_sync:
         try:
             from workspace.ai.client import is_ai_enabled
             from workspace.mail.services.ai_settings import (
@@ -495,10 +498,7 @@ def _after_import(account, folder, new_message_uuids, was_initial_sync):
                         dispatch(
                             owner=account.owner,
                             task_type=AITask.TaskType.CLASSIFY,
-                            input_data={
-                                "message_uuids": new_message_uuids,
-                                "suppress_notifications": was_initial_sync,
-                            },
+                            input_data={"message_uuids": new_message_uuids},
                         )
                         dispatched.append("classify")
                     except Exception:

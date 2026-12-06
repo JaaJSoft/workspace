@@ -26,6 +26,7 @@ class SyncClassifyExclusionTests(TestCase):
             account=self.account,
             name="INBOX",
             folder_type="inbox",
+            last_sync_uid=1,
         )
 
     def tearDown(self):
@@ -47,7 +48,7 @@ class SyncClassifyExclusionTests(TestCase):
             ),
             patch("workspace.ai.services.dispatch.dispatch") as mock_dispatch,
         ):
-            server.deliver("INBOX")
+            server.deliver("INBOX", uid=2)
             sync_folder_messages(self.account, self.folder)
             return mock_dispatch
 

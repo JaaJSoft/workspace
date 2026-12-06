@@ -7,7 +7,7 @@ from django.test import TestCase
 from workspace.ai.models import AITask
 from workspace.mail.models import MailAccount, MailFolder
 from workspace.mail.services.imap_sync import sync_folder_messages
-from workspace.mail.tests.imap_fake import fake_imap
+from workspace.mail.tests.imap_fake import FakeImapServer, fake_imap
 from workspace.users.services.settings import set_setting
 
 User = get_user_model()
@@ -24,20 +24,22 @@ class SyncExtractDispatchTests(TestCase):
             smtp_host="x",
             smtp_port=587,
         )
+        # Synced before: a first pass dispatches nothing to the AI.
         self.folder = MailFolder.objects.create(
             account=self.account,
             name="INBOX",
             folder_type="inbox",
+            last_sync_uid=1,
         )
 
     def tearDown(self):
         cache.clear()
 
-    def _run_sync(self, dispatch_side_effect=None, folder=None):
+    def _run_sync(self, dispatch_side_effect=None, folder=None, server=None):
         """Sync one new message; returns the AI dispatch mock."""
         folder = folder or self.folder
         with (
-            fake_imap() as server,
+            fake_imap(server) as server,
             patch("workspace.calendar.services.ics_processor.process_calendar_emails"),
             patch("workspace.ai.client.is_ai_enabled", return_value=True),
             patch(
@@ -45,7 +47,7 @@ class SyncExtractDispatchTests(TestCase):
                 side_effect=dispatch_side_effect,
             ) as mock_dispatch,
         ):
-            server.deliver(folder.name)
+            server.deliver(folder.name, uid=folder.last_sync_uid + 1)
             sync_folder_messages(self.account, folder)
             return mock_dispatch
 
@@ -95,6 +97,42 @@ class SyncExtractDispatchTests(TestCase):
         for folder_type in ("sent", "drafts", "spam", "trash"):
             with self.subTest(folder_type=folder_type):
                 folder = MailFolder.objects.create(
-                    account=self.account, name=folder_type, folder_type=folder_type
+                    account=self.account,
+                    name=folder_type,
+                    folder_type=folder_type,
+                    last_sync_uid=1,
                 )
                 self._run_sync(folder=folder).assert_not_called()
+
+    # Regression for #1757: a first pass imports up to 200 messages of every
+    # folder, mostly read already, and hands none of them to the AI.
+    def test_nothing_dispatched_on_a_first_sync(self):
+        folder = MailFolder.objects.create(
+            account=self.account, name="Archive", folder_type="other"
+        )
+        self.assertTrue(folder.receives_new_mail)
+
+        self._run_sync(folder=folder).assert_not_called()
+
+    def test_nothing_dispatched_when_uidvalidity_resets(self):
+        self.folder.uid_validity = 111
+        self.folder.save(update_fields=["uid_validity"])
+        server = FakeImapServer()
+        server.mailbox("INBOX").uidvalidity = 222
+
+        self._run_sync(server=server).assert_not_called()
+
+    def test_mail_after_the_first_sync_is_dispatched(self):
+        folder = MailFolder.objects.create(
+            account=self.account, name="Archive", folder_type="other"
+        )
+        server = FakeImapServer()
+        server.mailbox("Archive")
+        self._run_sync(folder=folder, server=server).assert_not_called()
+
+        mock_dispatch = self._run_sync(folder=folder, server=server)
+
+        task_types = [c.kwargs.get("task_type") for c in mock_dispatch.call_args_list]
+        self.assertEqual(
+            task_types, [AITask.TaskType.CLASSIFY, AITask.TaskType.EXTRACT]
+        )

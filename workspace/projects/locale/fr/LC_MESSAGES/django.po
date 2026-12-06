@@ -2455,3 +2455,11 @@ msgstr "La colonne cible doit être une autre colonne de ce projet."
 #: serializers.py
 msgid "Attach an upload or a workspace file."
 msgstr "Joignez un fichier, envoyé ou pris dans Workspace."
+
+#: services/tasks.py
+msgid "This project has no Done column."
+msgstr "Ce projet n’a pas de colonne Terminé."
+
+#: ui/templates/projects/ui/partials/_complete_toggle.html
+msgid "Mark as done"
+msgstr "Marquer comme terminée"

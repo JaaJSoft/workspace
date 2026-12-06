@@ -1,6 +1,7 @@
 from django.db import transaction
 from django.db.models import Max, Q
 from django.utils import timezone
+from django.utils.translation import gettext
 
 from workspace.common.datetimes import earliest_local_date
 from workspace.notifications.services.notifications import settle_sources
@@ -12,6 +13,7 @@ from .assignments import notify_assigned
 from .estimates import format_estimate
 from .events import move_event_type, record_task_event, task_event
 from .links import announce_links_going_with
+from .members import ProjectRuleError
 from .references import allocate_task_number
 from .rows import write_columns
 from .watchers import auto_watch, notify_status_changed
@@ -387,6 +389,31 @@ def change_task_status(task, status, *, actor=None, keep_sprint=False):
     if old_status is not None:
         announce(TaskUpdated, task.project, actor=actor, uuid=task.pk)
     return old_status
+
+
+def first_done_status(project):
+    """Where a task completed in one click lands: the first Done column."""
+    return (
+        project.statuses.filter(category=TaskStatus.Category.DONE)
+        .order_by("position", "created_at")
+        .first()
+    )
+
+
+def complete_task(task, *, actor=None):
+    """Move *task* to its project's first Done column and say so; return the
+    column it left, None when it was already done.
+
+    A task in any Done column stays where it is: completing it again must
+    not shuffle it between done columns.
+    """
+    stored = Task.objects.select_related("status").get(pk=task.pk)
+    if stored.status.category == TaskStatus.Category.DONE:
+        return None
+    done = first_done_status(task.project)
+    if done is None:
+        raise ProjectRuleError(gettext("This project has no Done column."))
+    return change_task_status(task, done, actor=actor)
 
 
 def _move_to_column(task, status, *, actor=None, keep_sprint=False):

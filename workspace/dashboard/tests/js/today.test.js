@@ -48,3 +48,48 @@ test('picking a filter folds the list again', () => {
   card.pick('all');
   assert.strictEqual(card.expanded, false);
 });
+
+// The card root as Alpine binds it: $el holds the filter buttons rendered.
+function bound(card, filters) {
+  card.$el = {
+    querySelectorAll: () => filters.map((filter) => ({ dataset: { todayFilter: filter } })),
+  };
+  card.$ajax = (url, options) => { card.loaded = { url, options }; };
+  return card;
+}
+
+test('reloading fetches the card into its slot', () => {
+  const card = bound(ctx.todayCard(3, '/dashboard/today'), ['all']);
+  card.reload();
+  assert.strictEqual(card.loaded.url, '/dashboard/today');
+  assert.strictEqual(card.loaded.options.target, 'dashboard-today');
+});
+
+test('the reloaded card resumes the filter it was on', () => {
+  const before = bound(ctx.todayCard(3, '/dashboard/today'), ['all', 'tasks']);
+  before.pick('tasks');
+  before.reload();
+
+  const after = bound(ctx.todayCard(3, '/dashboard/today'), ['all', 'tasks']);
+  after.init();
+
+  assert.strictEqual(after.filter, 'tasks');
+});
+
+test('a filter whose rows are all gone falls back to all', () => {
+  const before = bound(ctx.todayCard(3, '/dashboard/today'), ['all', 'tasks']);
+  before.pick('tasks');
+  before.reload();
+
+  const after = bound(ctx.todayCard(3, '/dashboard/today'), ['all']);
+  after.init();
+
+  assert.strictEqual(after.filter, 'all');
+});
+
+test('a card loaded with the page starts on all', () => {
+  const card = bound(ctx.todayCard(3, '/dashboard/today'), ['all', 'tasks']);
+  card.init();
+  assert.strictEqual(card.filter, 'all');
+  assert.strictEqual(card.expanded, false);
+});

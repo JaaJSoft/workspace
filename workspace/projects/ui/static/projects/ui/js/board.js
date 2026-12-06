@@ -1360,6 +1360,15 @@ function projectBoard(config) {
       }
     },
 
+    // The done control of a row or a card (_complete_toggle.html).
+    completeTask(uuid, status, sprint) {
+      return window.taskCompletion.complete(
+        uuid,
+        { status, sprint },
+        { refresh: () => this.refresh() }
+      );
+    },
+
     sendToBoard(uuid) {
       const firstActive = this.statuses.find((s) => s.category === 'active');
       if (!firstActive) return Promise.resolve();

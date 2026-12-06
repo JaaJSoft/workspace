@@ -4,8 +4,9 @@ from django.db.models import BooleanField, Case, Q, Value, When
 from django.utils import timezone
 
 from workspace.core.today_registry import capped_rows
+from workspace.projects.actions import ProjectActionRegistry
 from workspace.projects.models import Task
-from workspace.projects.queries import assigned_open_tasks
+from workspace.projects.queries import assigned_open_tasks, project_roles
 
 TASKS_LIMIT = 5
 
@@ -16,7 +17,7 @@ def tasks_for_today(user, now, tz):
     Urgent ones (overdue or of urgent priority) come first.
 
     Each row carries ``overdue`` and ``due_today``, read on the user's
-    local day.
+    local day, and ``can_complete``, whether the user may move it to Done.
     """
     today = timezone.localdate(now, timezone=tz)
     urgent = Q(due_date__lt=today) | Q(priority=Task.Priority.URGENT)
@@ -35,9 +36,17 @@ def tasks_for_today(user, now, tz):
     )
     tasks = tasks.order_by("-urgent", *tasks.query.order_by)
     rows = capped_rows(tasks, TASKS_LIMIT)
+    roles = project_roles(user, {task.project for task in rows.items})
     for task in rows.items:
         task.overdue = task.due_date is not None and task.due_date < today
         task.due_today = task.due_date == today
+        task.can_complete = ProjectActionRegistry.is_action_available(
+            "move",
+            user,
+            task,
+            role=roles[task.project_id],
+            archived=task.project.is_archived,
+        )
     return rows
 
 

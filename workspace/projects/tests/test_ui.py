@@ -1056,3 +1056,42 @@ class BoardBlockedBadgeTests(SettingsCleanupMixin, ProjectTestMixin, TestCase):
         tasks = {t.title: t for c in response.context["columns"] for t in c["tasks"]}
         self.assertFalse(tasks["Blocker"].is_blocked)
         self.assertContains(response, "data-blocked-badge", count=1)
+
+
+class CompleteControlTests(SettingsCleanupMixin, ProjectTestMixin, TestCase):
+    """The done control of rows and cards, apart from the selection box."""
+
+    def setUp(self):
+        super().setUp()
+        self.todo = self.project.statuses.get(name="To do")
+        self.backlog = self.project.statuses.get(name="Backlog")
+        self.done = self.project.statuses.get(name="Done")
+
+    def _get(self, view):
+        self.client.force_login(self.member)
+        return self.client.get(f"/projects/{self.project.uuid}/{view}")
+
+    def test_board_cards_offer_it(self):
+        create_task(self.project, self.admin, title="Open card", status=self.todo)
+        self.assertContains(self._get("board"), "data-complete-task", count=1)
+
+    def test_backlog_rows_offer_it(self):
+        create_task(self.project, self.admin, title="Open row", status=self.backlog)
+        self.assertContains(self._get("backlog"), "data-complete-task", count=1)
+
+    def test_task_list_rows_offer_it_and_mark_done_ones(self):
+        create_task(self.project, self.admin, title="Open row", status=self.todo)
+        create_task(self.project, self.admin, title="Closed row", status=self.done)
+        response = self._get("tasks")
+        self.assertContains(response, "data-complete-task", count=1)
+        self.assertContains(response, "data-task-done", count=1)
+
+    def test_absent_where_the_task_cannot_be_moved(self):
+        create_task(self.project, self.admin, title="Open card", status=self.todo)
+        self.project.archived_at = timezone.now()
+        self.project.save(update_fields=["archived_at"])
+        for view in ("board", "backlog", "tasks"):
+            with self.subTest(view=view):
+                response = self._get(view)
+                self.assertNotContains(response, "data-complete-task")
+                self.assertNotContains(response, "data-task-done")

@@ -4,6 +4,7 @@ from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.generics import (
+    GenericAPIView,
     ListAPIView,
     ListCreateAPIView,
     RetrieveUpdateDestroyAPIView,
@@ -32,6 +33,7 @@ from ..serializers import (
 from ..services.bulk import UNSET, bulk_update_tasks, delete_tasks
 from ..services.sprints import assign_tasks_to_sprint
 from ..services.tasks import (
+    complete_task,
     create_task,
     delete_task,
     move_tasks,
@@ -158,6 +160,32 @@ class TaskDetailView(TaskContextMixin, RetrieveUpdateDestroyAPIView):
 
     def perform_destroy(self, instance):
         delete_task(instance, actor=self.request.user)
+
+
+@extend_schema(
+    tags=["Projects - Tasks"],
+    summary="Complete a task",
+    description=(
+        "Moves the task to the first Done column of its project. A task "
+        "already in a Done column stays where it is."
+    ),
+    request=None,
+    responses=TaskSerializer,
+)
+class TaskCompleteView(TaskContextMixin, GenericAPIView):
+    queryset = Task.objects.none()
+    serializer_class = TaskSerializer
+
+    def post(self, request, *args, **kwargs):
+        self._require_action("move")
+        try:
+            complete_task(self.task, actor=request.user)
+        except Task.DoesNotExist:
+            raise Http404 from None
+        task = _with_relations(Task.objects.filter(pk=self.task.pk)).first()
+        if task is None:
+            raise Http404
+        return Response(self.get_serializer(task).data)
 
 
 @extend_schema(tags=["Projects - Tasks"], summary="Apply one action to several tasks")

@@ -247,4 +247,6 @@
 {% block extra_scripts %}
   {# After base.html's shared components: the event card is built on card_popover.js. #}
   <script src="{% static 'calendar/ui/js/event_card.js' %}"></script>
+  {# The done control of the Today card's task rows. #}
+  <script src="{% static 'projects/ui/js/task_completion.js' %}"></script>
 {% endblock %}

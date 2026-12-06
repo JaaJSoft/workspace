@@ -12,7 +12,14 @@
   @click="openTask('{{ task.uuid|escapejs }}')"
 >
   <div class="card-body p-3 gap-1.5">
-    <span class="text-xs font-mono text-base-content/50">{{ project.key }}-{{ task.number }}</span>
+    {% if can_complete and not card_readonly %}
+      <span class="flex items-center gap-1.5">
+        {% include "projects/ui/partials/_complete_toggle.html" %}
+        <span class="text-xs font-mono text-base-content/50">{{ project.key }}-{{ task.number }}</span>
+      </span>
+    {% else %}
+      <span class="text-xs font-mono text-base-content/50">{{ project.key }}-{{ task.number }}</span>
+    {% endif %}
     <span class="text-sm font-medium leading-snug">{{ task.title }}</span>
     {% if task.epic or task.labels.all %}
       <span class="flex flex-wrap gap-1">

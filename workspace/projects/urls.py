@@ -34,6 +34,7 @@ from .views.subtasks import SubtaskDetailView, SubtaskListView, SubtaskReorderVi
 from .views.tasks import (
     AllTasksView,
     TaskBatchView,
+    TaskCompleteView,
     TaskDetailView,
     TaskListView,
     TaskReorderView,
@@ -52,6 +53,11 @@ urlpatterns = [
         "api/v1/projects/tasks/<uuid:uuid>",
         TaskDetailView.as_view(),
         name="project-task-detail",
+    ),
+    path(
+        "api/v1/projects/tasks/<uuid:uuid>/complete",
+        TaskCompleteView.as_view(),
+        name="project-task-complete",
     ),
     path(
         "api/v1/projects/tasks/<uuid:uuid>/watch",

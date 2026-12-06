@@ -49,7 +49,8 @@ class TodaySource:
     # items: the source stays out of the card.
     items_fn: Callable
     # Renders one row, the link inside its <li>, with ``item`` and
-    # ``urgent`` in context.
+    # ``urgent`` in context. A row acting on its item dispatches
+    # ``today-rows-changed`` on the window, and the card reloads its rows.
     template: str
     # item -> bool: the row goes to the top of the list, whatever its source.
     is_urgent: Callable = never_urgent

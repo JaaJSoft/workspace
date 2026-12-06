@@ -1,0 +1,36 @@
+{% load i18n %}
+{% comment %}One-click completion of `task`, apart from the selection checkbox.
+Calls `completeTask(uuid, status, sprint)` from the enclosing scope (the
+project board, or todayTaskRow() on the dashboard) and stays disabled until
+it settles. A task already done shows a check instead. `idle_class` colours
+the empty circle.{% endcomment %}
+{% if task.status.category == "done" %}
+  <span
+    class="inline-flex items-center justify-center w-5 h-5 shrink-0 self-center text-success"
+    title="{% translate "Done" %}"
+    data-task-done
+  >
+    <i data-lucide="circle-check" class="w-4 h-4"></i>
+  </span>
+{% else %}
+  {% translate "Mark as done" as mark_done_label %}
+  <button
+    type="button"
+    class="group/done inline-flex items-center justify-center w-5 h-5 shrink-0 self-center rounded-full cursor-pointer hover:text-success focus-visible:text-success disabled:opacity-50 disabled:cursor-wait {{ idle_class|default:'text-base-content/40' }}"
+    title="{{ mark_done_label }}"
+    aria-label="{{ mark_done_label }}"
+    data-complete-task
+    x-data="{ busy: false }"
+    :disabled="busy"
+    @click.stop.prevent="busy = true; Promise.resolve(completeTask('{{ task.uuid|escapejs }}', '{{ task.status_id|escapejs }}', '{{ task.sprint_id|default_if_none:''|escapejs }}')).finally(() => { busy = false })"
+  >
+    <i
+      data-lucide="circle"
+      class="w-4 h-4 group-hover/done:hidden group-focus-visible/done:hidden"
+    ></i>
+    <i
+      data-lucide="circle-check"
+      class="w-4 h-4 hidden group-hover/done:block group-focus-visible/done:block [@media(hover:none)]:hidden"
+    ></i>
+  </button>
+{% endif %}

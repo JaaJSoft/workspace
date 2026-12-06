@@ -1,9 +1,13 @@
 from datetime import UTC, date, datetime, timedelta
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.template.loader import render_to_string
 from django.test import TestCase
 
+from workspace.projects.actions import ProjectActionRegistry
 from workspace.projects.models import Task
 from workspace.projects.services.projects import create_project
 from workspace.projects.services.tasks import create_task
@@ -95,3 +99,48 @@ class TasksForTodayTests(TestCase):
 
         self.assertEqual(len(rows.items), TASKS_LIMIT)
         self.assertEqual(rows.total, TASKS_LIMIT + 2)
+
+    def test_rows_say_whether_the_user_may_complete_them(self):
+        self._task("Today", due_date=TOKYO_TODAY)
+
+        (row,) = tasks_for_today(self.user, NOW, TOKYO).items
+
+        self.assertTrue(row.can_complete)
+
+
+class TodayTaskRowTests(TestCase):
+    """The row the dashboard's Today card renders for a task."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="worker", password="pw")
+        self.project = create_project(self.user, name="Website")
+        create_task(
+            self.project,
+            self.user,
+            title="Today",
+            assignees=[self.user],
+            due_date=TOKYO_TODAY,
+        )
+
+    def tearDown(self):
+        cache.clear()
+
+    def _render(self):
+        (row,) = tasks_for_today(self.user, NOW, TOKYO).items
+        return render_to_string(
+            "projects/ui/partials/today_task.html", {"item": row, "urgent": False}
+        )
+
+    def test_a_task_the_user_may_move_offers_the_done_control(self):
+        html = self._render()
+
+        self.assertIn("data-complete-task", html)
+        self.assertIn('x-data="todayTaskRow()"', html)
+
+    def test_the_control_follows_the_action_registry(self):
+        with mock.patch.object(
+            ProjectActionRegistry, "is_action_available", return_value=False
+        ):
+            html = self._render()
+
+        self.assertNotIn("data-complete-task", html)

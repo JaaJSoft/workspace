@@ -250,6 +250,14 @@ def _base_context(request, project, role, view):
         "role": role,
         "view": view,
         "writable": not project.is_archived,
+        # Whether rows and cards offer to complete a task in one click.
+        "can_complete": ProjectActionRegistry.is_action_available(
+            "move",
+            request.user,
+            Task(project=project),
+            role=role,
+            archived=project.is_archived,
+        ),
         "today": timezone.localdate(),
         "statuses": statuses,
         "members": members,

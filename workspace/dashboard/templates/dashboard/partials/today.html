@@ -4,9 +4,11 @@
   class="max-w-4xl mx-auto w-full{% if not show_today %} hidden{% endif %}"
 >
   {% if show_today %}
+    {% url 'dashboard:today_fragment' as today_fragment_url %}
     <div
       class="card bg-base-100 shadow-sm border border-base-300"
-      x-data="todayCard({{ today_limit }})"
+      x-data="todayCard({{ today_limit }}, '{{ today_fragment_url|escapejs }}')"
+      @today-rows-changed.window="reload()"
     >
       <div class="card-body gap-3 p-4 sm:p-6">
         <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">

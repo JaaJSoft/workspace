@@ -27,6 +27,9 @@ reorderable).{% endcomment %}
   {# against the 14px title paints its glyphs visibly high; sharing the text #}
   {# baseline is what lines them up. Non-text children opt out via self-center. #}
   <span class="flex-1 min-w-0 flex items-baseline gap-2">
+    {% if can_complete %}
+      {% include "projects/ui/partials/_complete_toggle.html" %}
+    {% endif %}
     <span class="text-xs font-mono text-base-content/50 shrink-0">{{ project.key }}-{{ task.number }}</span>
     <span class="text-sm font-medium truncate">{{ task.title }}</span>
     {% if task.epic or task.labels.all or task.sprint %}

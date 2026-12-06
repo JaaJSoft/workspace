@@ -281,6 +281,20 @@ class SettleOnResolutionTests(NotifyDueTasksMixin, TestCase):
         )
 
 
+class SettleOnOneClickCompletionTests(NotifyDueTasksMixin, APITestCase):
+    def test_completing_from_a_row_settles_its_reminders(self):
+        task = self._task(due_days=0)
+        self._run_cron()
+
+        self.client.force_authenticate(self.member)
+        resp = self.client.post(f"/api/v1/projects/tasks/{task.uuid}/complete")
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(
+            self._unread(task, self.member).filter(stream="reminder").exists()
+        )
+
+
 class SettleOnDueDateChangeTests(NotifyDueTasksMixin, APITestCase):
     def _patch_task(self, task, payload):
         self.client.force_authenticate(self.admin)

@@ -450,3 +450,15 @@ msgstr "Retirer %(username)s de ce projet ?"
 msgctxt "project member"
 msgid "Remove"
 msgstr "Retirer"
+
+#: ui/static/projects/ui/js/task_completion.js
+msgid "Could not reopen the task."
+msgstr "Impossible de rouvrir la tâche."
+
+#: ui/static/projects/ui/js/task_completion.js
+msgid "Could not complete the task."
+msgstr "Impossible de terminer la tâche."
+
+#: ui/static/projects/ui/js/task_completion.js
+msgid "\"%(title)s\" is done."
+msgstr "« %(title)s » est terminée."

@@ -1,4 +1,5 @@
 import uuid
+from unittest import mock
 
 from django.core.cache import cache
 from django.utils import timezone
@@ -8,7 +9,11 @@ from rest_framework.test import APITestCase
 from workspace.projects.models import Project, TaskEvent, TaskStatus
 from workspace.projects.services.projects import create_project
 from workspace.projects.services.sprints import create_sprint, start_sprint
-from workspace.projects.services.tasks import create_task
+from workspace.projects.services.tasks import (
+    change_task_status,
+    create_task,
+    first_done_status,
+)
 
 from .base import ProjectTestMixin
 from .test_sse_provider import announced
@@ -78,15 +83,45 @@ class CompleteTaskApiTests(ProjectTestMixin, APITestCase):
 
         self.assertEqual(response.data["status"]["uuid"], str(released.uuid))
 
-    def test_a_task_already_done_stays_in_its_column(self):
+    def test_a_task_already_done_stays_in_its_column_and_answers_nothing(self):
         shipped = self._add_done_column("Shipped", 10)
         task = create_task(self.project, self.admin, title="Gone out", status=shipped)
 
         response = self._complete(self.member, task)
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["status"]["uuid"], str(shipped.uuid))
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(response.content, b"")
+        task.refresh_from_db()
+        self.assertEqual(task.status, shipped)
         self.assertFalse(task.events.filter(type=TaskEvent.Type.COMPLETED).exists())
+
+    def test_a_task_already_done_is_not_announced_again(self):
+        self._complete(self.member)
+        events = len(announced(self.admin))
+
+        response = self._complete(self.member)
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(len(announced(self.admin)), events)
+
+    def test_a_task_done_by_another_writer_meanwhile_stays_in_its_column(self):
+        shipped = self._add_done_column("Shipped", 10)
+
+        def after_the_request_read_the_task(project):
+            change_task_status(
+                self.project.tasks.get(pk=self.task.pk), shipped, actor=self.admin
+            )
+            return first_done_status(project)
+
+        with mock.patch(
+            "workspace.projects.services.tasks.first_done_status",
+            after_the_request_read_the_task,
+        ):
+            response = self._complete(self.member)
+
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.status, shipped)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
 
     def test_a_project_without_a_done_column_refuses_it(self):
         self.done.category = TaskStatus.Category.ACTIVE

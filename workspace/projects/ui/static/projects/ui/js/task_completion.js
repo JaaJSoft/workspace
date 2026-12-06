@@ -9,6 +9,10 @@
  * when it has none: entering a board column can pull a task into the
  * running sprint, so the undo restores both. `refresh` runs after each
  * request, failed ones included, to show the task as stored.
+ *
+ * Resolves to whether the task is done now. The server answers the task it
+ * moved, and nothing (204) for one it found done: only the first is this
+ * click's to undo.
  */
 (function () {
   const TASK_API = '/api/v1/projects/tasks/';
@@ -51,26 +55,26 @@
         await window.apiErrorFrom(resp, gettext('Could not complete the task.'))
       );
       if (refresh) refresh();
-      return null;
+      return false;
     }
-    const task = await resp.json();
+    const task = resp.status === 204 ? null : await resp.json();
     if (refresh) refresh();
-    // Already done elsewhere: nothing moved, so nothing to undo.
-    const moved = !!task.status && task.status.uuid !== before.status;
+    if (!task) {
+      AppAlert.info(gettext('This task was already done.'));
+      return true;
+    }
     AppAlert.success(
       interpolate(gettext('"%(title)s" is done.'), { title: task.title }, true),
       {
-        actions: moved
-          ? [
-              {
-                label: gettext('Undo'),
-                onClick: () => reopen(uuid, before, task, refresh),
-              },
-            ]
-          : [],
+        actions: [
+          {
+            label: gettext('Undo'),
+            onClick: () => reopen(uuid, before, task, refresh),
+          },
+        ],
       }
     );
-    return task;
+    return true;
   }
 
   window.taskCompletion = { complete };

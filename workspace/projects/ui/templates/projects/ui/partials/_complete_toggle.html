@@ -1,13 +1,18 @@
 {% load i18n %}
 {% comment %}One-click completion of `task`, apart from the selection checkbox.
 Calls `completeTask(uuid, status, sprint)` from the enclosing scope (the
-project board, or todayTaskRow() on the dashboard) and stays disabled until
-it settles. A task already done shows a check instead. `idle_class` colours
-the empty circle.{% endcomment %}
+project board, or todayTaskRow() on the dashboard), which resolves to whether
+the task is done. Disabled while the request runs, and for good once the task
+is done: its row is about to be drawn again, and a second click before that
+would complete nothing. A task already done shows a check instead.
+`idle_class` colours the empty circle.{% endcomment %}
 {% if task.status.category == "done" %}
+  {% translate "Done" context "task state" as done_label %}
   <span
     class="inline-flex items-center justify-center w-5 h-5 shrink-0 self-center text-success"
-    title="{% translate "Done" %}"
+    role="img"
+    title="{{ done_label }}"
+    aria-label="{{ done_label }}"
     data-task-done
   >
     <i data-lucide="circle-check" class="w-4 h-4"></i>
@@ -22,7 +27,7 @@ the empty circle.{% endcomment %}
     data-complete-task
     x-data="{ busy: false }"
     :disabled="busy"
-    @click.stop.prevent="busy = true; Promise.resolve(completeTask('{{ task.uuid|escapejs }}', '{{ task.status_id|escapejs }}', '{{ task.sprint_id|default_if_none:''|escapejs }}')).finally(() => { busy = false })"
+    @click.stop.prevent="busy = true; Promise.resolve(completeTask('{{ task.uuid|escapejs }}', '{{ task.status_id|escapejs }}', '{{ task.sprint_id|default_if_none:''|escapejs }}')).then((done) => { busy = !!done }, () => { busy = false })"
   >
     <i
       data-lucide="circle"

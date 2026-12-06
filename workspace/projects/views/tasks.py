@@ -166,11 +166,12 @@ class TaskDetailView(TaskContextMixin, RetrieveUpdateDestroyAPIView):
     tags=["Projects - Tasks"],
     summary="Complete a task",
     description=(
-        "Moves the task to the first Done column of its project. A task "
-        "already in a Done column stays where it is."
+        "Moves the task to the first Done column of its project and answers "
+        "it as moved. A task already in a Done column stays where it is, and "
+        "the answer is empty."
     ),
     request=None,
-    responses=TaskSerializer,
+    responses={200: TaskSerializer, 204: None},
 )
 class TaskCompleteView(TaskContextMixin, GenericAPIView):
     queryset = Task.objects.none()
@@ -179,9 +180,11 @@ class TaskCompleteView(TaskContextMixin, GenericAPIView):
     def post(self, request, *args, **kwargs):
         self._require_action("move")
         try:
-            complete_task(self.task, actor=request.user)
+            left = complete_task(self.task, actor=request.user)
         except Task.DoesNotExist:
             raise Http404 from None
+        if left is None:
+            return Response(status=status.HTTP_204_NO_CONTENT)
         task = _with_relations(Task.objects.filter(pk=self.task.pk)).first()
         if task is None:
             raise Http404

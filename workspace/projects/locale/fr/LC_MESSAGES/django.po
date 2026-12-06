@@ -2463,3 +2463,8 @@ msgstr "Ce projet n’a pas de colonne Terminé."
 #: ui/templates/projects/ui/partials/_complete_toggle.html
 msgid "Mark as done"
 msgstr "Marquer comme terminée"
+
+#: ui/templates/projects/ui/partials/_complete_toggle.html
+msgctxt "task state"
+msgid "Done"
+msgstr "Terminée"

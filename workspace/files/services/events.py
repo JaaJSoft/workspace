@@ -59,7 +59,16 @@ _ANNOUNCED = {
 }
 
 
-def record_event(file, actor, action, metadata=None, *, bulk=False, settle=False):
+def record_event(
+    file,
+    actor,
+    action,
+    metadata=None,
+    *,
+    bulk=False,
+    settle=False,
+    converted_from=None,
+):
     """Persist a single audit row for an action performed on a file.
 
     Failures are logged and swallowed - audit logging must never bring
@@ -78,6 +87,9 @@ def record_event(file, actor, action, metadata=None, *, bulk=False, settle=False
     not changed for ``SETTLE_SECONDS``: each write is followed late, with
     the time it stamped on the event, and only the last one finds its event
     still the file's latest, at that time (``overtaken``).
+
+    ``converted_from`` is, for a content replacement, the hash of the bytes
+    the new ones were converted from (``FileUpdated.converted_from``).
     """
     if file is None:
         return None
@@ -101,7 +113,7 @@ def record_event(file, actor, action, metadata=None, *, bulk=False, settle=False
     except Exception:
         logger.exception("Failed to record file event %s for file %s", action, file.pk)
         return None
-    _announce(event, bulk=bulk, settle=settle)
+    _announce(event, bulk=bulk, settle=settle, converted_from=converted_from)
     return event
 
 
@@ -121,7 +133,7 @@ def _repeated_event(file, actor, action, metadata):
     return latest
 
 
-def _announce(event, *, bulk, settle):
+def _announce(event, *, bulk, settle, converted_from):
     event_cls = _ANNOUNCED.get(event.action)
     if event_cls is None:
         return
@@ -132,6 +144,8 @@ def _announce(event, *, bulk, settle):
         priority=LOW_PRIORITY if bulk else None,
         delay=SETTLE_SECONDS if settle else None,
         saved_at=event.created_at,
+        converted_from=converted_from,
+        content_hash=event.file.content_hash or None,
     )
 
 

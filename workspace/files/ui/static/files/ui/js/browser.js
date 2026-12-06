@@ -109,6 +109,9 @@ window.fileBrowser = function fileBrowser() {
           case 'extract':
             this.extractArchive(uuid, name);
             break;
+          case 'optimize':
+            this.optimizeItems([uuid]);
+            break;
           case 'manage_tags':
             this.openTagPicker(uuid, name);
             break;
@@ -209,6 +212,9 @@ window.fileBrowser = function fileBrowser() {
             break;
           case 'download':
             this.bulkDownload(selection);
+            break;
+          case 'optimize':
+            this.optimizeItems(selection);
             break;
         }
       });
@@ -729,13 +735,18 @@ window.fileBrowser = function fileBrowser() {
     // worth announcing. The listing refreshes on `file-operation-finished`,
     // wherever the operation was started. Returns the report, or null when
     // refused.
-    async _runOperation(kind, uuids, { target, items, query, onConflict, summary } = {}) {
+    // *batched* sends a long list of uuids as several operations
+    // (fileOperations.runInBatches); a query is always one.
+    async _runOperation(kind, uuids, { target, items, query, onConflict, summary, batched = false } = {}) {
       this._startLoading(...uuids);
       try {
         const options = target === undefined ? {} : { target };
         if (query) Object.assign(options, { query, onConflict });
-        const report = await window.fileOperations.run(kind, items || uuids, options);
+        const report = batched && !query
+          ? await window.fileOperations.runInBatches(kind, uuids, options)
+          : await window.fileOperations.run(kind, items || uuids, options);
         window.fileOperations.announce(report, { summary });
+        if (report.refusal) window.AppAlert.error(report.refusal.message || gettext('Something went wrong'));
         return report;
       } catch (error) {
         window.AppAlert.error(error.message || gettext('Something went wrong'));
@@ -922,6 +933,29 @@ window.fileBrowser = function fileBrowser() {
         ),
       });
       window.dispatchEvent(new CustomEvent('clear-file-selection'));
+    },
+
+    async optimizeItems(rows) {
+      const selection = this._selection(rows);
+      // Busy from the question on: it reads the conversions first, and a
+      // second click meanwhile would ask, then send, twice.
+      if (!selection.count || this._optimizing) return;
+      this._optimizing = true;
+      let report = null;
+      try {
+        if (!(await window.fileActions.confirmOptimize(selection.count))) return;
+        report = await this._runOperation('optimize', selection.uuids, {
+          query: selection.query,
+          summary: (report) => window.fileActions.optimizeSummary(report),
+          batched: true,
+        });
+      } finally {
+        this._optimizing = false;
+      }
+      // Refused or stopped before the end: the selection is there to try again.
+      const whole = report && report.status === 'completed'
+        && (report.sent === undefined || report.sent === selection.uuids.length);
+      if (whole) window.dispatchEvent(new CustomEvent('clear-file-selection'));
     },
 
     bulkDownload(rows) {

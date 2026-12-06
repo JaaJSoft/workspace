@@ -2655,3 +2655,18 @@ msgstr "Le dossier de destination de ce téléversement n’existe plus."
 #: views/uploads.py
 msgid "The uploaded file no longer exists."
 msgstr "Le fichier téléversé n’existe plus."
+
+#: actions/optimize.py
+msgid "Optimize"
+msgstr "Optimiser"
+
+#: serializers.py
+msgid "This file cannot be converted."
+msgstr "Ce fichier ne peut pas être converti."
+
+#: services/conversions.py
+msgid ""
+"A JPEG becomes a JPEG XL about a sixth smaller, without any loss of quality."
+msgstr ""
+"Un JPEG devient un JPEG XL environ un sixième plus léger, sans aucune perte "
+"de qualité."

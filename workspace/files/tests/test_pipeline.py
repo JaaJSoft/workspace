@@ -14,7 +14,7 @@ from rest_framework.test import APITestCase
 from workspace.core import events
 from workspace.core.events import subscriber_name, subscriber_registry
 from workspace.core.tests.subscribers import about
-from workspace.files.events import FileCreated, PreviewGenerated
+from workspace.files.events import FileCreated, FileUpdated, PreviewGenerated
 from workspace.files.models import File, FileScan, ProcessingFailure
 from workspace.files.services import processors as registry
 from workspace.files.services import trash, tree
@@ -267,6 +267,114 @@ class RunPipelineTests(PipelineTestCase):
         self.assertEqual(
             process_file.apply(args=[str(f.uuid)]).get(), {"status": Status.READY}
         )
+
+
+class SamePictureTests(PipelineTestCase):
+    """A converted file is offered to ``carry_over`` first."""
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+    def _carrying(self, name, *, keeps=True, raises=False, applies=True):
+        def carry_over(file_obj, previous_hash):
+            self.journal.append((name, "carry_over", previous_hash))
+            if raises:
+                raise ValueError("cannot carry over")
+            return keeps
+
+        fake = FakeProcessor(self.journal, name)
+        register_processor(
+            name,
+            applies_to=fake.applies_to if applies else None,
+            pending=fake.pending,
+            process=fake.process,
+            carry_over=carry_over,
+        )
+
+    def test_what_is_carried_over_is_not_read_again(self):
+        self._carrying("faces")
+        f = self._upload()
+
+        self.assertEqual(
+            run_pipeline(f.uuid, converted_from="old", converted_to=f.content_hash),
+            Status.READY,
+        )
+
+        self.assertEqual(self.journal, [("faces", "carry_over", "old")])
+
+    def test_nothing_to_carry_over_is_read(self):
+        self._carrying("faces", keeps=False)
+        f = self._upload()
+
+        run_pipeline(f.uuid, converted_from="old", converted_to=f.content_hash)
+
+        self.assertEqual(
+            self.journal,
+            [("faces", "carry_over", "old"), ("faces", "process", f.pk)],
+        )
+
+    def test_a_failed_carry_over_reads_the_file(self):
+        self._carrying("faces", raises=True)
+        f = self._upload()
+
+        run_pipeline(f.uuid, converted_from="old", converted_to=f.content_hash)
+
+        self.assertIn(("faces", "process", f.pk), self.journal)
+
+    def test_bytes_written_after_the_conversion_are_read(self):
+        self._carrying("faces")
+        f = self._upload()
+
+        run_pipeline(f.uuid, converted_from="old", converted_to="converted")
+
+        self.assertEqual(self.journal, [("faces", "process", f.pk)])
+
+    def test_other_bytes_are_never_offered(self):
+        self._carrying("faces")
+        f = self._upload()
+
+        run_pipeline(f.uuid)
+
+        self.assertEqual(self.journal, [("faces", "process", f.pk)])
+
+    def test_a_processor_outside_the_pipeline_is_offered_too(self):
+        # Its analysis follows another step's (people after faces), and would
+        # otherwise be read again by the catch-up.
+        self._carrying("appearances", applies=False)
+        f = self._upload()
+
+        run_pipeline(f.uuid, converted_from="old", converted_to=f.content_hash)
+
+        self.assertEqual(self.journal, [("appearances", "carry_over", "old")])
+
+    def test_the_replacement_says_which_bytes_it_was_converted_from(self):
+        f = self._upload()
+        previous = f.content_hash
+
+        with self.captureOnCommitCallbacks(execute=True):
+            update_content(f, ContentFile(b"y", name="a.txt"), converted_from=previous)
+            converted = f.content_hash
+            update_content(f, ContentFile(b"z", name="a.txt"))
+
+        updates = [data for kind, data in told(self.user) if kind == FileUpdated.type]
+        self.assertEqual([data["converted_from"] for data in updates], [previous, None])
+        # Each says which bytes it is about, though the second landed before
+        # the first went out.
+        self.assertEqual(
+            [data["content_hash"] for data in updates], [converted, f.content_hash]
+        )
+
+    def test_the_event_hands_it_to_the_pipeline(self):
+        self._carrying("faces")
+        f = self._upload()
+
+        run_pipeline_on_event(
+            about(FileUpdated, f.pk, converted_from="old", content_hash=f.content_hash)
+        )
+
+        self.assertEqual(self.journal, [("faces", "carry_over", "old")])
 
 
 class AnnouncementTestCase(PipelineTestCase):

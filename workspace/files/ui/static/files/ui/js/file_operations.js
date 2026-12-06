@@ -64,6 +64,7 @@ window.describeOperation = function describeOperation(operation) {
     purge: ngettext('Delete %(count)s item permanently', 'Delete %(count)s items permanently', count),
     empty_trash: gettext('Empty the trash'),
     extract: ngettext('Extract %(count)s archive to %(folder)s', 'Extract %(count)s archives to %(folder)s', count),
+    optimize: ngettext('Optimize %(count)s file', 'Optimize %(count)s files', count),
   };
   return interpolate(texts[operation.kind] || '', values, true);
 };
@@ -109,6 +110,13 @@ window.operationStatusText = function operationStatusText(operation) {
 window.operationDoneUuids = function operationDoneUuids(report, uuids) {
   const failed = new Set((report.errors || []).map((error) => error.uuid));
   return report.status === 'completed' ? uuids.filter((uuid) => !failed.has(uuid)) : [];
+};
+
+// The most items one operation takes, as the operations panel embeds it:
+// a longer list is sent as several operations.
+window.fileOperationsItemLimit = function fileOperationsItemLimit() {
+  const data = document.getElementById('file-operations-item-limit');
+  return data ? JSON.parse(data.textContent) : Infinity;
 };
 
 // The failures the report counts but does not list, past its fifty errors.
@@ -315,6 +323,43 @@ window.createFileOperations = function createFileOperations({
 window.fileOperations = {
   run(kind, items, options) {
     return window.Alpine.store('fileOperations').run(kind, items, options);
+  },
+
+  // *uuids* as one operation per batch of what one operation takes, one
+  // after the other, answered as one report: the counts and errors of all,
+  // the uuids that went through (`done`) and how many were sent (`sent`). A
+  // batch that does not complete (cancelled, interrupted) stops the rest,
+  // its uuids in `stopped`: some of them went through, the report does not
+  // say which. One the server refuses stops them too: kept in `refusal`, or
+  // thrown when it is the first, as run() throws it.
+  async runInBatches(kind, uuids, options) {
+    const size = window.fileOperationsItemLimit();
+    const merged = {
+      status: 'completed', counts: {}, errors: [], done: [], stopped: [], sent: 0, refusal: null,
+    };
+    for (let start = 0; start < uuids.length; start += size) {
+      const batch = uuids.slice(start, start + size);
+      let report;
+      try {
+        report = await this.run(kind, batch, options);
+      } catch (error) {
+        if (!merged.sent) throw error;
+        merged.refusal = error;
+        break;
+      }
+      merged.sent += batch.length;
+      for (const [key, count] of Object.entries(report.counts || {})) {
+        merged.counts[key] = (merged.counts[key] || 0) + count;
+      }
+      merged.errors.push(...(report.errors || []));
+      merged.done.push(...window.operationDoneUuids(report, batch));
+      merged.status = report.status;
+      if (report.status !== 'completed') {
+        merged.stopped = batch;
+        break;
+      }
+    }
+    return merged;
   },
 
   // Tell the user how *report* ended, unless the operations panel already does.

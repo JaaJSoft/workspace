@@ -55,6 +55,21 @@ class FileUpdated(_AboutTheFileItself):
         saved_at = self.context.get("saved_at")
         return None if saved_at is None else InstantField().to_representation(saved_at)
 
+    # The content hash of the bytes this content was converted from (the same
+    # content in another format), else null: what was derived from that
+    # content still holds.
+    converted_from = serializers.SerializerMethodField()
+
+    def get_converted_from(self, file) -> str | None:
+        return self.context.get("converted_from")
+
+    # The content hash the write stored: which bytes this event is about,
+    # whatever the file holds by the time it is read.
+    content_hash = serializers.SerializerMethodField()
+
+    def get_content_hash(self, file) -> str | None:
+        return self.context.get("content_hash")
+
 
 class FileRenamed(_AboutTheFileItself):
     type = "files.file.renamed"

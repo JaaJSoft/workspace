@@ -1266,7 +1266,26 @@ OPERATION_ERROR_MESSAGES = {
         "The archive holds too many entries to extract."
     ),
     Refusal.ARCHIVE_INVALID: gettext_lazy("The archive cannot be read."),
+    Refusal.NOT_CONVERTIBLE: gettext_lazy("This file cannot be converted."),
 }
+
+
+class ConversionSerializer(serializers.Serializer):
+    id = serializers.CharField(help_text="Stable identifier of the conversion.")
+    types = serializers.ListField(
+        child=serializers.CharField(),
+        source="labels",
+        help_text="Content types (a file's 'type') the conversion takes.",
+    )
+    extension = serializers.CharField(
+        help_text="Extension of the converted file, without its dot."
+    )
+    max_size = serializers.IntegerField(
+        help_text="Size in bytes past which a file is left as it is."
+    )
+    description = serializers.CharField(
+        help_text="What becomes of a file, in the caller's language."
+    )
 
 
 TRANSFER_CONFLICT_CHOICES = [(choice.value, choice.value) for choice in OnConflict]

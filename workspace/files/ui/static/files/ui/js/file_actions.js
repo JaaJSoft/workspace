@@ -334,4 +334,76 @@ window.fileActions = {
             if (noticeEl) window.AppAlert.dismiss(noticeEl);
         }
     },
+
+    // What each conversion of the optimize action does, as the server words
+    // it: read on the first confirmation, and again after a failed read.
+    _conversions: null,
+    conversions: async function() {
+        if (!this._conversions) {
+            try {
+                const resp = await fetch('/api/v1/files/conversions');
+                if (!resp.ok) return [];
+                this._conversions = await resp.json();
+            } catch (e) {
+                return [];
+            }
+        }
+        return this._conversions;
+    },
+
+    // Asks before converting `count` files to a smaller format: their bytes
+    // and their extension change, and the originals go to the trash. What
+    // becomes of each kind of file is the server's words, not a copy here.
+    confirmOptimize: async function(count) {
+        const conversions = await this.conversions();
+        const sentences = [
+            interpolate(ngettext(
+                'Convert %(count)s file to a more compact format.',
+                'Convert %(count)s files to a more compact format.',
+                count,
+            ), { count: count }, true),
+            ...conversions.map((conversion) => conversion.description),
+            ngettext(
+                'Its name changes to match its new format, and the original goes to the trash, where you can restore it; the space is freed once the trash is emptied.',
+                'Their names change to match their new format, and the originals go to the trash, where you can restore them; the space is freed once the trash is emptied.',
+                count,
+            ),
+        ];
+        // The bare global: dialogs.js declares it with `const`, off window.
+        return AppDialog.confirm({
+            title: ngettext('Optimize this file?', 'Optimize these files?', count),
+            message: sentences.join(' '),
+            okLabel: gettext('Optimize'),
+            okClass: 'btn-module',
+            icon: 'shrink',
+            iconClass: 'bg-module/15 text-module',
+        });
+    },
+
+    // The toast of a finished optimization: what was converted, and what was
+    // left as it was because converting it would not have saved anything.
+    optimizeSummary: function(report) {
+        const done = (report.counts && report.counts.done) || 0;
+        const skipped = (report.counts && report.counts.skipped) || 0;
+        const sentences = [];
+        if (done || !skipped) {
+            sentences.push(interpolate(
+                ngettext('Optimized %(count)s file', 'Optimized %(count)s files', done),
+                { count: done },
+                true,
+            ));
+        }
+        if (skipped) {
+            sentences.push(interpolate(
+                ngettext(
+                    '%(count)s file already as compact as it gets',
+                    '%(count)s files already as compact as they get',
+                    skipped,
+                ),
+                { count: skipped },
+                true,
+            ));
+        }
+        return sentences.join('. ');
+    },
 };

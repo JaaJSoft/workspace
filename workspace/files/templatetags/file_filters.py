@@ -11,12 +11,19 @@ from workspace.files.sensitivity import (
     sensitivity_available,
 )
 from workspace.files.services.image_edits import versioned_thumbnail_url
+from workspace.files.services.operations import MAX_ITEMS
 from workspace.files.services.thumbnails.generation import (
     THUMBNAIL_MAX_SIZE,
     THUMBNAIL_SIZES,
 )
 
 register = template.Library()
+
+
+@register.simple_tag
+def operation_item_limit():
+    """The most items one file operation takes."""
+    return MAX_ITEMS
 
 
 @register.simple_tag

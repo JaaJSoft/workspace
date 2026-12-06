@@ -14,7 +14,7 @@ const PHOTOS_SWAP_TARGETS = [
 // a timeline (cut, paste, pin, extract...).
 const PHOTO_ACTIONS = [
   'view', 'download', 'copy_link', 'toggle_favorite', 'share', 'properties',
-  'rename', 'toggle_sensitive', 'delete',
+  'rename', 'optimize', 'toggle_sensitive', 'delete',
 ];
 
 // The widest and the tallest a tile gets in the "original" shape, as
@@ -757,6 +757,7 @@ window.photosApp = function photosApp() {
           has('copy_link') && 'copy_link',
           has('rename') && 'rename',
           photo.canEditDetails && 'edit_details',
+          has('optimize') && 'optimize',
           has('properties') && 'properties',
         ],
         [
@@ -814,6 +815,9 @@ window.photosApp = function photosApp() {
           break;
         case 'delete':
           this.trashPhoto(photo.uuid, photo.name);
+          break;
+        case 'optimize':
+          this.optimizePhotos([photo.uuid]);
           break;
       }
     },
@@ -921,18 +925,19 @@ window.photosApp = function photosApp() {
       return !refused;
     },
 
+    _showTileName(tile, name) {
+      tile.dataset.displayName = name;
+      tile.querySelectorAll('[data-name-title]').forEach((el) => { el.title = name; });
+      tile.querySelectorAll('img[alt]').forEach((el) => { el.alt = name; });
+      const menuButton = tile.querySelector('[aria-haspopup="menu"]');
+      if (menuButton) menuButton.setAttribute('aria-label', interpolate(gettext('More actions for %(name)s'), { name }, true));
+    },
+
     async renamePhoto(uuid, name) {
       try {
         const file = await window.fileActions.renameItem(uuid, name);
         const tile = this._tile(uuid);
-        if (tile) {
-          const newName = (file && file.name) || name;
-          tile.dataset.displayName = newName;
-          tile.querySelectorAll('[data-name-title]').forEach((el) => { el.title = newName; });
-          tile.querySelectorAll('img[alt]').forEach((el) => { el.alt = newName; });
-          const menuButton = tile.querySelector('[aria-haspopup="menu"]');
-          if (menuButton) menuButton.setAttribute('aria-label', interpolate(gettext('More actions for %(name)s'), { name: newName }, true));
-        }
+        if (tile) this._showTileName(tile, (file && file.name) || name);
         this.reloadPropertiesPanel();
       } catch (err) {
         window.AppAlert.error(err.message || gettext('Failed to rename'));
@@ -1161,7 +1166,10 @@ window.photosApp = function photosApp() {
           this.selectionRemovable() && 'remove_from_album',
           !!this.currentCluster() && 'not_this_person',
         ],
-        [this.selectionEditsDetails() && 'edit_details'],
+        [
+          this.selectionEditsDetails() && 'edit_details',
+          this.selectionOptimizes() && 'optimize',
+        ],
         [
           this.selectionAllows('toggle_sensitive') && 'toggle_sensitive',
           inLibrary && 'hide',
@@ -1290,6 +1298,98 @@ window.photosApp = function photosApp() {
         window.AppAlert.error(gettext('Failed to download the photos'));
       }
       this.selectionBusy = false;
+    },
+
+    // The selected photos a conversion takes. Unlike the other actions, the
+    // selection need not be all of them: a library mixes formats.
+    _selectionOptimizable() {
+      // Every selected photo answered for: a lookup cut short would offer the
+      // conversion for part of the selection, and clear the rest with it.
+      if (this.selectionActions === null) return [];
+      if (this.selection.some((uuid) => !(uuid in this._actionsCache))) return [];
+      return this.selection.filter((uuid) => (this._actionsCache[uuid] || [])
+        .some((action) => action.id === 'optimize' && action.bulk));
+    },
+
+    selectionOptimizes() {
+      return !this.selectionBusy && this._selectionOptimizable().length > 0;
+    },
+
+    async optimizeSelection() {
+      this.closeSelectionMenu();
+      if (!this.selectionOptimizes()) return;
+      // What was selected when asked: photos picked while it runs stay picked.
+      const selected = this.selection.slice();
+      if (await this.optimizePhotos(this._selectionOptimizable())) this._deselect(selected);
+    },
+
+    _deselect(uuids) {
+      const gone = new Set(uuids);
+      uuids.forEach((uuid) => this._markSelected(uuid, false));
+      this.selection = this.selection.filter((uuid) => !gone.has(uuid));
+      if (this.selection.length) return;
+      this._selectionAnchor = null;
+      this.selectionMenu.open = false;
+    },
+
+    // Converts *uuids* once the user agrees. The pixels do not change, so
+    // the tiles stay as they are; the actions offered on them do change.
+    async optimizePhotos(uuids) {
+      // Busy from the question on: it reads the conversions first, and a
+      // second click meanwhile would ask, then send, twice.
+      if (this.selectionBusy) return false;
+      this.selectionBusy = true;
+      let report = null;
+      let refusal = null;
+      try {
+        if (!(await window.fileActions.confirmOptimize(uuids.length))) return false;
+        try {
+          // A whole library is more than one operation takes: sent as several.
+          report = await window.fileOperations.runInBatches('optimize', uuids);
+        } catch (err) {
+          refusal = err;
+        }
+      } finally {
+        this.selectionBusy = false;
+      }
+      this._forgetActions(uuids);
+      const done = report ? report.done : [];
+      // A stopped operation does not say which of its photos it converted.
+      const touched = report ? [...done, ...report.stopped] : [];
+      // Read again rather than closed: a photo left as it was is still there.
+      if (touched.includes(this.propertiesUuid)) this.reloadPropertiesPanel();
+      // Counted from the counts: the list of errors stops at fifty.
+      const counts = (report && report.counts) || {};
+      this._reportEach(
+        (counts.done || 0) + (counts.skipped || 0), uuids.length,
+        report && report.sent ? window.fileActions.optimizeSummary(report) : '',
+        photosOperationReason(report, refusal || (report && report.refusal))
+          || gettext('Failed to optimize the photos'),
+      );
+      await this._showConvertedNames(touched);
+      const whole = Boolean(report) && report.sent === uuids.length && report.status === 'completed';
+      // What stays selected, to try again, is offered the actions it now takes.
+      if (!whole && this.selection.length) await this._loadSelectionActions();
+      return whole;
+    },
+
+    // A converted photo has another name and type, which the viewer and
+    // Rename read off its tile: asked again from Files, a few at a time.
+    async _showConvertedNames(uuids) {
+      for (const batch of photosBatches(uuids.filter((uuid) => this._tile(uuid)), 8)) {
+        await Promise.all(batch.map(async (uuid) => {
+          let file;
+          try {
+            file = await photosJson('GET', `/api/v1/files/${uuid}`);
+          } catch (_) {
+            return;
+          }
+          const tile = this._tile(uuid);
+          if (!tile || !file) return;
+          this._showTileName(tile, file.name);
+          tile.dataset.fileType = file.type;
+        }));
+      }
     },
 
     async trashSelection() {

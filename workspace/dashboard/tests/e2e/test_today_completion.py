@@ -26,9 +26,10 @@ class TodayCompletionTests(PlaywrightTestCase):
         self.user = self.create_user(username="alice")
         project = create_project(self.user, name="Website")
         self.todo = project.statuses.get(name="To do")
-        # Urgent tasks are listed whatever the day, so the test holds at midnight.
-        self.task, _other = (
-            create_task(
+
+        def urgent_task(title):
+            # Listed whatever the day, so the test holds at midnight.
+            return create_task(
                 project,
                 self.user,
                 title=title,
@@ -36,8 +37,9 @@ class TodayCompletionTests(PlaywrightTestCase):
                 priority=Task.Priority.URGENT,
                 assignees=[self.user],
             )
-            for title in ("Call the plumber", "Pay the invoice")
-        )
+
+        self.task = urgent_task("Call the plumber")
+        urgent_task("Pay the invoice")
         # A second source: the card only has filters with two of them.
         organizer = self.create_user(username="bob")
         start = timezone.now() + timedelta(days=3)

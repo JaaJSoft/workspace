@@ -67,7 +67,7 @@ def record_event(
     *,
     bulk=False,
     settle=False,
-    same_picture_as=None,
+    lossless_conversion_of=None,
 ):
     """Persist a single audit row for an action performed on a file.
 
@@ -88,8 +88,9 @@ def record_event(
     the time it stamped on the event, and only the last one finds its event
     still the file's latest, at that time (``overtaken``).
 
-    ``same_picture_as`` is, for a content replacement, the hash of the bytes
-    the new ones show the same picture as (``FileUpdated.same_picture_as``).
+    ``lossless_conversion_of`` is, for a content replacement, the hash of the
+    bytes the new ones are a lossless conversion of
+    (``FileUpdated.lossless_conversion_of``).
     """
     if file is None:
         return None
@@ -113,7 +114,9 @@ def record_event(
     except Exception:
         logger.exception("Failed to record file event %s for file %s", action, file.pk)
         return None
-    _announce(event, bulk=bulk, settle=settle, same_picture_as=same_picture_as)
+    _announce(
+        event, bulk=bulk, settle=settle, lossless_conversion_of=lossless_conversion_of
+    )
     return event
 
 
@@ -133,7 +136,7 @@ def _repeated_event(file, actor, action, metadata):
     return latest
 
 
-def _announce(event, *, bulk, settle, same_picture_as):
+def _announce(event, *, bulk, settle, lossless_conversion_of):
     event_cls = _ANNOUNCED.get(event.action)
     if event_cls is None:
         return
@@ -144,7 +147,7 @@ def _announce(event, *, bulk, settle, same_picture_as):
         priority=LOW_PRIORITY if bulk else None,
         delay=SETTLE_SECONDS if settle else None,
         saved_at=event.created_at,
-        same_picture_as=same_picture_as,
+        lossless_conversion_of=lossless_conversion_of,
     )
 
 

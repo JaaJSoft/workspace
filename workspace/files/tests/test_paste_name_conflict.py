@@ -212,7 +212,7 @@ class GroupReplaceTests(APITestCase):
                         "uuid": str(self.theirs.pk),
                         "actor": actor,
                         "saved_at": ANY,
-                        "same_picture_as": None,
+                        "lossless_conversion_of": None,
                     }
                 ],
                 [],

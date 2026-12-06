@@ -55,12 +55,13 @@ class FileUpdated(_AboutTheFileItself):
         saved_at = self.context.get("saved_at")
         return None if saved_at is None else InstantField().to_representation(saved_at)
 
-    # The content hash of the bytes this content shows the same picture as (a
-    # lossless conversion), else null: what was read from them still holds.
-    same_picture_as = serializers.SerializerMethodField()
+    # The content hash of the bytes this content is a lossless conversion of
+    # (another format, nothing lost), else null: what was derived from them
+    # still holds.
+    lossless_conversion_of = serializers.SerializerMethodField()
 
-    def get_same_picture_as(self, file) -> str | None:
-        return self.context.get("same_picture_as")
+    def get_lossless_conversion_of(self, file) -> str | None:
+        return self.context.get("lossless_conversion_of")
 
 
 class FileRenamed(_AboutTheFileItself):

@@ -115,7 +115,7 @@ def update_content(
     check_quota=True,
     bulk=False,
     edit=False,
-    same_picture_as=None,
+    lossless_conversion_of=None,
 ):
     """Replace a file's content, updating size, MIME type and hash.
 
@@ -151,10 +151,10 @@ def update_content(
     content detection, and its processing waits for the editing to settle
     (``record_event``'s ``settle``) instead of running after every autosave.
 
-    ``same_picture_as`` is the hash of the bytes the new ones show exactly
-    the same image as (a lossless conversion of them): the rotation and crop
-    the user set stay, and the event says so, so that what was read from
-    those bytes can be kept rather than read again.
+    ``lossless_conversion_of`` is the hash of the bytes the new ones are a
+    lossless conversion of: the rotation and crop the user set stay, and the
+    event says so, so that what was derived from those bytes can be kept
+    rather than derived again.
     """
     if check_quota:
         check_write_allowed(
@@ -202,7 +202,7 @@ def update_content(
         ),
         processing_status=File.ProcessingStatus.PENDING,
     )
-    if same_picture_as:
+    if lossless_conversion_of:
         del fields["image_edit"]
     with transaction.atomic():
         _write_content_row(file_obj, acting_user, expected_hash, fields)
@@ -238,7 +238,7 @@ def update_content(
         FileEvent.Action.CONTENT_REPLACED,
         bulk=bulk,
         settle=note_save,
-        same_picture_as=same_picture_as,
+        lossless_conversion_of=lossless_conversion_of,
     )
     return file_obj
 

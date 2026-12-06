@@ -18,6 +18,7 @@ from ..events import (
     CallEnded,
     CallParticipantJoined,
     CallParticipantLeft,
+    CallParticipantUpdated,
     CallStarted,
     MessageUpdated,
 )
@@ -72,6 +73,19 @@ def touch_presence(session_id, user_id, media_state):
     data[str(user_id)] = media_state
     cache.set(key, data, presence_ttl())
     return changed
+
+
+def report_media_state(session, user, media_state):
+    """Keep *user* in the call of *session*, and say what they send when it
+    changed: a heartbeat that repeats the same state is no news."""
+    if touch_presence(session.uuid, user.id, media_state):
+        emit(
+            CallParticipantUpdated,
+            session,
+            actor=user,
+            user=user,
+            media_state=media_state,
+        )
 
 
 def get_presence(session_id):

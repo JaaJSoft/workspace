@@ -55,13 +55,9 @@ def handle_conversation_pre_delete(sender, instance, origin, **kwargs):
     """Every way a conversation goes crosses here: with its last group, with
     the account of whoever made it, purged once abandoned. Before the
     deletion: its members are the first rows to go."""
-    from workspace.core.events import emit
+    from .services.conversations import announce_deleted
 
-    from .events import ConversationDeleted
-    from .services.conversations import member_user_ids
-
-    told = set(member_user_ids(instance.pk)) - _accounts_going(origin)
-    emit(ConversationDeleted, {"uuid": instance.pk}, to=told)
+    announce_deleted(instance.pk, but=_accounts_going(origin))
 
 
 def handle_group_pre_delete(sender, instance, **kwargs):

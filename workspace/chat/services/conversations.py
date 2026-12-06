@@ -24,6 +24,21 @@ def user_conversation_ids(user):
     ).values_list("conversation_id", flat=True)
 
 
+def announce_deleted(conversation_id, *, but=()):
+    """Say that the conversation is about to go, to those who are in it -
+    *but* the accounts going with it, who are left nothing to read it on.
+
+    A conversation has no service that deletes it: it goes by cascade, and
+    the receiver of its deletion calls this before its members go.
+    """
+    from workspace.core.events import emit
+
+    from ..events import ConversationDeleted
+
+    told = set(member_user_ids(conversation_id)) - set(but)
+    emit(ConversationDeleted, {"uuid": conversation_id}, to=told)
+
+
 def member_user_ids(conversation_id):
     """Ids of the people in the conversation: who is told what happens in it.
 
@@ -321,6 +336,18 @@ def update_conversation(conversation, changes, by=None):
     emit(ConversationUpdated, conversation, actor=by)
     if "title" in changed:
         renamed(conversation, by)
+
+
+def set_generated_title(conversation, title):
+    """Give *conversation* the title an assistant worked out for it, and say
+    so. No line is kept of it: nobody renamed anything."""
+    from workspace.core.events import emit
+
+    from ..events import ConversationUpdated
+
+    conversation.title = title
+    conversation.save(update_fields=["title"])
+    emit(ConversationUpdated, conversation)
 
 
 def is_active_member(user_id, conversation_id):

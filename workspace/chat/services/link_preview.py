@@ -1,5 +1,7 @@
-"""Link preview: URL extraction and OpenGraph metadata fetching."""
+"""Link preview: URL extraction, OpenGraph metadata fetching, and the
+previews a message is given."""
 
+import logging
 import re
 from urllib.parse import urlparse
 
@@ -7,7 +9,14 @@ import httpx2
 from trafilatura.metadata import extract_metadata
 
 from workspace.ai.services.web import _HEADERS, _is_url_safe
+from workspace.common.logging import scrub
 from workspace.common.url_guard import guarded_transport, read_capped
+from workspace.core.events import emit
+
+from ..events import LinkPreviewGenerated
+from ..models import LinkPreview, MessageLinkPreview
+
+logger = logging.getLogger(__name__)
 
 _URL_RE = re.compile(r"https?://[^\s<>\"\')\]}]+", re.IGNORECASE)
 _TRAILING_PUNCT = re.compile(r"[.,;:!?)]+$")
@@ -94,3 +103,42 @@ def fetch_opengraph(url: str) -> dict[str, str]:
         "site_name": site_name,
         "favicon": favicon,
     }
+
+
+def _fetch_preview(url: str) -> LinkPreview:
+    """Fetch ``url`` and store its preview, or reuse the row a concurrent task stored first."""
+    try:
+        meta = fetch_opengraph(url)
+    except Exception:
+        logger.info(
+            "fetch_link_previews: failed to fetch %s", scrub(url), exc_info=True
+        )
+        fields = {"fetch_failed": True}
+    else:
+        fields = {
+            "title": meta.get("title", "")[:500],
+            "description": meta.get("description", "")[:2000],
+            "image_url": meta.get("image", "")[:2048],
+            "favicon_url": meta.get("favicon", "")[:500],
+            "site_name": meta.get("site_name", "")[:200],
+        }
+    preview, _ = LinkPreview.objects.get_or_create(url=url, defaults=fields)
+    return preview
+
+
+def attach_previews(message, urls):
+    """Give *message* the preview of each of *urls*, fetched or found again,
+    and tell its conversation when it gained one."""
+    gained_one = False
+    for position, url in enumerate(urls):
+        preview = LinkPreview.objects.filter(url=url).first() or _fetch_preview(url)
+        if preview.fetch_failed:
+            continue  # Don't retry previously failed URLs
+        MessageLinkPreview.objects.get_or_create(
+            message=message,
+            preview=preview,
+            defaults={"position": position},
+        )
+        gained_one = True
+    if gained_one:
+        emit(LinkPreviewGenerated, message)

@@ -72,7 +72,6 @@ def add_member(project, user, *, role=ProjectMember.Role.MEMBER, actor=None):
 
 
 def change_member_role(member, new_role, *, actor=None):
-    changed = member.role != new_role
     with transaction.atomic():
         if (
             member.role == ProjectMember.Role.ADMIN
@@ -80,8 +79,14 @@ def change_member_role(member, new_role, *, actor=None):
             and not _other_active_admins_locked(member)
         ):
             raise LastAdminError(_("Cannot demote the last admin of a project."))
+        # Whether the role changed is the row's to say: *member* may have
+        # been loaded before another request gave it this role, or another.
+        changed = (
+            ProjectMember.objects.filter(pk=member.pk)
+            .exclude(role=new_role)
+            .update(role=new_role)
+        )
         member.role = new_role
-        member.save(update_fields=["role"])
     if changed:
         announce(MemberUpdated, member.project, actor=actor, uuid=member.pk)
     return member

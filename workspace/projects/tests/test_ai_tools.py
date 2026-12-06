@@ -21,6 +21,7 @@ from workspace.projects.ai_tools import (
     UpdateTaskParams,
 )
 from workspace.projects.models import Project, TaskComment, TaskEvent, TaskStatus
+from workspace.projects.services import tasks as task_service
 from workspace.projects.services.tasks import create_task
 from workspace.users.services.settings import set_setting
 
@@ -374,6 +375,28 @@ class ProjectsAiToolsTests(ProjectTestMixin, TestCase):
         self.assertTrue(task.events.filter(type=TaskEvent.Type.UPDATED).exists())
         self.assertTrue(Notification.objects.filter(recipient=self.member).exists())
         self.assertIn("assigned to member1", result)
+
+    def test_update_task_keeps_who_was_assigned_meanwhile(self):
+        """The tool names one person to add: it must not write back the
+        list of assignees it read before another request added someone."""
+        task = create_task(self.project, self.admin, title="Design")
+        real = task_service.has_field_updates
+
+        def assigned_meanwhile(row, changes):
+            task.assignees.add(self.admin)
+            return real(row, changes)
+
+        with mock.patch.object(task_service, "has_field_updates", assigned_meanwhile):
+            self._call(
+                "update_task",
+                UpdateTaskParams(task_uuid=task.uuid, assignee="member1"),
+                self.admin,
+            )
+
+        self.assertEqual(
+            set(task.assignees.values_list("username", flat=True)),
+            {"admin1", "member1"},
+        )
 
     def test_update_task_clears_due_date(self):
         task = create_task(

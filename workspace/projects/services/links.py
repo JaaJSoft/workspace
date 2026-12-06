@@ -1,7 +1,7 @@
 """Task-to-task links: creation rules, per-viewer serialization, blocked cue."""
 
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils.translation import gettext, gettext_noop
 
 from ..events import LinkCreated, LinkDeleted
@@ -84,9 +84,33 @@ def create_link(anchor, other, relation, *, actor=None):
 
 
 def _announce_link(event_cls, link, actor):
-    """Told to the project of the task the link starts from, which it names."""
-    source = link.source
+    """Told to the project of each end, naming that project's own task:
+    someone who reaches one of the two projects learns nothing of the other.
+    A link inside one project is told once, naming the task it starts from."""
+    source, target = link.source, link.target
     announce(event_cls, source.project, actor=actor, uuid=link.pk, task=source.pk)
+    if target.project_id != source.project_id:
+        announce(event_cls, target.project, actor=actor, uuid=link.pk, task=target.pk)
+
+
+def announce_links_going_with(project, tasks, *, actor=None):
+    """Say of the links to other projects that *tasks*, about to be deleted
+    from *project*, take along that they are gone.
+
+    *project* hears of the tasks themselves, which speaks for their links.
+    The project at the other end of a link is told nothing of those tasks,
+    and would keep a link that is no more.
+    """
+    links = (
+        TaskLink.objects.filter(Q(source__in=tasks) | Q(target__in=tasks))
+        .exclude(source__project=F("target__project"))
+        .select_related("source__project", "target__project")
+    )
+    for link in links:
+        staying = link.target if link.source.project_id == project.pk else link.source
+        announce(
+            LinkDeleted, staying.project, actor=actor, uuid=link.pk, task=staying.pk
+        )
 
 
 def delete_link(link, *, actor=None):

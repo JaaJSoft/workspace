@@ -20,6 +20,7 @@ from .announcements import announce_each
 from .assignments import notify_bulk_assigned
 from .events import task_event
 from .file_links import drop_file_link
+from .links import announce_links_going_with
 from .tasks import settle_moved_due_dates
 from .watchers import auto_watch_tasks
 
@@ -209,6 +210,7 @@ def delete_tasks(project, task_uuids, *, actor=None):
                 for task in tasks
             ]
         )
+        announce_links_going_with(project, tasks, actor=actor)
         Task.objects.filter(pk__in=[task.pk for task in tasks]).delete()
         announce_each(TaskDeleted, project, [task.pk for task in tasks], actor=actor)
     return len(tasks)

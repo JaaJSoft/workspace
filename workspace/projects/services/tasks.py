@@ -11,6 +11,7 @@ from .announcements import announce, announce_each
 from .assignments import notify_assigned
 from .estimates import format_estimate
 from .events import move_event_type, record_task_event, task_event
+from .links import announce_links_going_with
 from .references import allocate_task_number
 from .rows import write_columns
 from .watchers import auto_watch, notify_status_changed
@@ -287,13 +288,17 @@ def has_field_updates(task, validated_data):
 
 
 @transaction.atomic
-def update_task(task, changes, *, actor=None):
+def update_task(task, changes, *, actor=None, add_assignees=()):
     """Apply *changes*, the validated fields of a request, to *task*.
 
     Each kind of change leaves its own row in the task's history, the
     assignees a task gains are notified and start watching it, and a move
     goes through the locked write of a column change. *task* is updated in
     place.
+
+    ``assignees`` among *changes* replaces who the task is assigned to.
+    *add_assignees* adds to them, for a caller that names one person and
+    not the whole list: someone assigned since it read the task stays.
     """
     changes = dict(changes)
     old_due_date = task.due_date
@@ -317,6 +322,8 @@ def update_task(task, changes, *, actor=None):
     write_columns(task, changes, also=["updated_at"])
     if assignees is not None:
         task.assignees.set(assignees)
+    if add_assignees:
+        task.assignees.add(*add_assignees)
     if labels is not None:
         task.labels.set(labels)
     # Recorded before the status move: a task entering a board column joins
@@ -339,7 +346,9 @@ def update_task(task, changes, *, actor=None):
         # have moved the task since, and the caller asked for this one.
         _move_to_column(task, new_status, actor=actor, keep_sprint=keeps_sprint)
     added_assignees = [
-        user for user in assignees or () if user.pk not in old_assignee_ids
+        user
+        for user in (*(assignees or ()), *add_assignees)
+        if user.pk not in old_assignee_ids
     ]
     if added_assignees:
         record_task_event(task, type=TaskEvent.Type.ASSIGNED, actor=actor)
@@ -455,6 +464,7 @@ def delete_task(task, actor=None):
         for link in task.file_links.select_related("task", "share"):
             drop_file_link(link, actor=actor)
         record_task_event(task, type=TaskEvent.Type.DELETED, actor=actor)
+        announce_links_going_with(project, [task], actor=actor)
         task.delete()
         announce(TaskDeleted, project, actor=actor, uuid=uuid)
 

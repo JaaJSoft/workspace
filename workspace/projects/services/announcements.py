@@ -7,6 +7,8 @@ through one of them announce the same. A view never announces, and a service
 calling another for part of its work leaves the announcing to it.
 """
 
+from django.db import transaction
+
 from workspace.core.events import emit
 
 from ..queries import project_users
@@ -39,6 +41,12 @@ def announce_each(event_cls, project, uuids, *, actor=None, **about):
     uuids = list(uuids)
     if not uuids:
         return
-    told = project_readers(project)
-    for uuid in uuids:
-        announce(event_cls, project, actor=actor, to=told, uuid=uuid, **about)
+
+    def tell():
+        told = project_readers(project)
+        for uuid in uuids:
+            announce(event_cls, project, actor=actor, to=told, uuid=uuid, **about)
+
+    # Read once the write has committed, like the rest of an announcement:
+    # failing to say it must not take the write back.
+    transaction.on_commit(tell, robust=True)

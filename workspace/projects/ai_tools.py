@@ -455,6 +455,7 @@ first."""
 
         changes = []
         to_write = {}
+        to_assign = []
         if raw_due:
             if raw_due.lower() == "none":
                 due_date = None
@@ -482,13 +483,15 @@ first."""
             if task.assignees.filter(pk=member.pk).exists():
                 changes.append(f"{member.username} was already assigned")
             else:
-                to_write["assignees"] = [*task.assignees.all(), member]
+                to_assign.append(member)
                 changes.append(f"assigned to {member.username}")
 
-        if to_write:
+        if to_write or to_assign:
             from .services import tasks as task_service
 
-            task_service.update_task(task, to_write, actor=user)
+            task_service.update_task(
+                task, to_write, actor=user, add_assignees=to_assign
+            )
         logger.info(
             "AI updated task %s for %s", scrub(task.reference), scrub(user.username)
         )

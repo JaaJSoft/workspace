@@ -9,7 +9,12 @@ from workspace.notifications.services.notifications import mark_source_read
 from ..models import TaskComment
 from ..queries import project_users
 from ..serializers import TaskCommentSerializer
-from ..services.comments import add_comment, delete_comment, edit_comment
+from ..services.comments import (
+    add_comment,
+    can_change_comment,
+    delete_comment,
+    edit_comment,
+)
 from .context import ProjectRowMixin, TaskRowsMixin
 
 
@@ -83,7 +88,7 @@ class CommentDetailView(_MentionsMixin, ProjectRowMixin, RetrieveUpdateDestroyAP
         if request.method in SAFE_METHODS:
             return
         self._require_action("comment", self.row.task)
-        if self.row.author_id != request.user.pk:
+        if not can_change_comment(request.user, self.row):
             raise PermissionDenied(_("You can only modify your own comments."))
 
     def perform_update(self, serializer):

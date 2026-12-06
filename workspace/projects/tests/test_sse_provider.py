@@ -17,7 +17,11 @@ from workspace.projects.ai_tools import (
     MoveTaskParams,
     ProjectsToolProvider,
 )
-from workspace.projects.services.members import add_member
+from workspace.projects.models import ProjectMember, Task
+from workspace.projects.services.bulk import delete_tasks
+from workspace.projects.services.links import create_link, delete_link
+from workspace.projects.services.members import add_member, change_member_role
+from workspace.projects.services.projects import create_project, delete_project
 from workspace.projects.services.revisions import next_revision, project_revision
 from workspace.projects.services.tasks import (
     create_task,
@@ -383,6 +387,137 @@ class WhoeverCallsTheServiceTests(_LiveUpdatesBase, TestCase):
 
     def _about(self, **about):
         return {"project": str(self.project.uuid), "revision": mock.ANY, **about}
+
+    def test_a_batch_whose_readers_cannot_be_read_still_lands(self):
+        """Who is told is read with the rest of the announcement, once the
+        write has committed: failing to read it takes nothing back."""
+        with (
+            mock.patch(
+                "workspace.projects.services.announcements.project_readers",
+                side_effect=RuntimeError("no answer"),
+            ),
+            self.assertLogs("django.test", "ERROR"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            deleted = delete_tasks(self.project, [self.task.uuid], actor=self.admin)
+
+        self.assertEqual(deleted, 1)
+        self.assertFalse(Task.objects.filter(pk=self.task.pk).exists())
+        self.assertEqual(announced(self.admin), [])
+
+    def test_a_role_changed_since_the_row_was_read_is_announced(self):
+        """Whether a role changed is the stored row's to say, not the copy a
+        request loaded before another one promoted the member."""
+        read_before = ProjectMember.objects.get(pk=self.membership.pk)
+        change_member_role(self.membership, ProjectMember.Role.ADMIN)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            change_member_role(read_before, ProjectMember.Role.MEMBER, actor=self.admin)
+
+        self.assertEqual(self._types(), ["projects.member.updated"])
+        self.membership.refresh_from_db()
+        self.assertEqual(self.membership.role, ProjectMember.Role.MEMBER)
+
+    def test_a_role_the_member_already_has_is_no_news(self):
+        read_before = ProjectMember.objects.get(pk=self.membership.pk)
+        change_member_role(self.membership, ProjectMember.Role.ADMIN)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            change_member_role(read_before, ProjectMember.Role.ADMIN, actor=self.admin)
+
+        self.assertEqual(self._types(), [])
+
+
+class LinkBetweenTwoProjectsTests(_LiveUpdatesBase, TestCase):
+    """A link shows on both the tasks it ties. When they sit in two projects,
+    each is told of the link by its own task, and nothing of the other's."""
+
+    def setUp(self):
+        super().setUp()
+        self.elsewhere = create_project(self.outsider, name="Elsewhere")
+        self.far = create_task(self.elsewhere, self.outsider, title="Far")
+
+    def _here(self, link):
+        return {
+            "project": str(self.project.uuid),
+            "task": str(self.task.uuid),
+            "uuid": str(link.uuid),
+            "revision": mock.ANY,
+        }
+
+    def _there(self, link):
+        return {
+            "project": str(self.elsewhere.uuid),
+            "task": str(self.far.uuid),
+            "uuid": str(link.uuid),
+            "revision": mock.ANY,
+        }
+
+    def test_each_project_is_told_of_the_link_by_its_own_task(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            link = create_link(self.task, self.far, "blocks", actor=self.admin)
+        with self.captureOnCommitCallbacks(execute=True):
+            delete_link(link, actor=self.admin)
+
+        self.assertEqual(
+            announced(self.member),
+            [
+                ("projects.link.created", self._here(link)),
+                ("projects.link.deleted", self._here(link)),
+            ],
+        )
+        self.assertEqual(
+            announced(self.outsider),
+            [
+                ("projects.link.created", self._there(link)),
+                ("projects.link.deleted", self._there(link)),
+            ],
+        )
+
+    def test_a_link_inside_one_project_is_told_once(self):
+        other = create_task(self.project, self.admin, title="Other")
+        with self.captureOnCommitCallbacks(execute=True):
+            link = create_link(other, self.task, "blocked_by", actor=self.admin)
+
+        # It starts from the task that blocks, whichever end asked for it.
+        self.assertEqual(
+            announced(self.member), [("projects.link.created", self._here(link))]
+        )
+
+    def test_a_deleted_task_takes_its_link_out_of_the_other_project(self):
+        link = create_link(self.task, self.far, "blocks", actor=self.admin)
+        with self.captureOnCommitCallbacks(execute=True):
+            delete_task(self.far, actor=self.outsider)
+
+        self.assertEqual(
+            announced(self.member), [("projects.link.deleted", self._here(link))]
+        )
+        self.assertEqual(
+            [event_type for event_type, _data in announced(self.outsider)],
+            ["projects.task.deleted"],
+        )
+
+    def test_so_does_a_batch_of_deleted_tasks(self):
+        link = create_link(self.far, self.task, "relates_to", actor=self.admin)
+        with self.captureOnCommitCallbacks(execute=True):
+            delete_tasks(self.elsewhere, [self.far.uuid], actor=self.outsider)
+
+        self.assertEqual(
+            announced(self.member), [("projects.link.deleted", self._here(link))]
+        )
+
+    def test_so_does_a_deleted_project(self):
+        link = create_link(self.task, self.far, "blocks", actor=self.admin)
+        with self.captureOnCommitCallbacks(execute=True):
+            delete_project(self.elsewhere, actor=self.outsider)
+
+        self.assertEqual(
+            announced(self.member), [("projects.link.deleted", self._here(link))]
+        )
+        self.assertEqual(
+            [event_type for event_type, _data in announced(self.outsider)],
+            ["projects.project.deleted"],
+        )
 
 
 class PageRevisionTests(_LiveUpdatesBase, TestCase):

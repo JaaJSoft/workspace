@@ -36,6 +36,12 @@ def add_comment(task, author, body):
     return comment
 
 
+def can_change_comment(user, comment):
+    """Whether *user* may edit or delete *comment*: its author alone can,
+    whatever their role in the project."""
+    return comment.author_id == user.pk
+
+
 def edit_comment(comment, body, *, actor):
     """Replace the text of *comment*, and notify whoever it now mentions."""
     old_body = comment.body

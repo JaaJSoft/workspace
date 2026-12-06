@@ -8,6 +8,7 @@ from workspace.users.services.settings import get_user_language
 from ..events import ProjectCreated, ProjectDeleted, ProjectUpdated
 from ..models import Project, ProjectMember, TaskStatus
 from .announcements import announce, project_readers
+from .links import announce_links_going_with
 from .references import generate_base_key, personal_key_base, unique_project_key
 from .rows import write_columns
 
@@ -93,8 +94,10 @@ def delete_project(project, *, actor=None):
     # Both are gone once the rows are: its identifier off the instance, and
     # who could open it with its members.
     uuid, told = project.pk, project_readers(project)
-    project.delete()
-    emit(ProjectDeleted, {"project": uuid}, actor=actor, to=told)
+    with transaction.atomic():
+        announce_links_going_with(project, project.tasks.all(), actor=actor)
+        project.delete()
+        emit(ProjectDeleted, {"project": uuid}, actor=actor, to=told)
 
 
 def _create_project_row(

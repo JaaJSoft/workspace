@@ -164,6 +164,10 @@ class MailFolder(models.Model):
     message_count = models.IntegerField(default=0)
     unread_count = models.IntegerField(default=0)
     last_sync_uid = models.BigIntegerField(default=0)
+    # When the first sync pass ended without error: an empty folder keeps its
+    # cursor at 0, and the mail it gets next is new, not a first import.
+    # None again after a UIDVALIDITY reset.
+    first_synced_at = models.DateTimeField(null=True, blank=True, editable=False)
     # What the server said of the mailbox when the last complete sync pass
     # selected it (imap_sync.remote_state); None when it cannot be trusted.
     remote_state = models.JSONField(null=True, blank=True, editable=False)

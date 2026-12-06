@@ -227,11 +227,13 @@ def _read_mailbox(client, account, folder, selected, state, known):
             MailMessage.objects.filter(folder=folder).delete()
             folder.uid_validity = uid_validity
             folder.last_sync_uid = 0
+            folder.first_synced_at = None
             folder.remote_state = None
             folder.save(
                 update_fields=[
                     "uid_validity",
                     "last_sync_uid",
+                    "first_synced_at",
                     "remote_state",
                     "updated_at",
                 ]
@@ -247,7 +249,7 @@ def _read_mailbox(client, account, folder, selected, state, known):
     # UIDVALIDITY reset just above, which purges the folder and re-imports
     # everything - as silent an event as a first sync. Reading it at the end
     # would always say "not initial", because the cursor advances below.
-    was_initial_sync = folder.last_sync_uid == 0
+    was_initial_sync = folder.last_sync_uid == 0 and folder.first_synced_at is None
 
     # The stored messages, read before the server is asked what it holds
     # and never after. A message stored while the pass runs (a draft saved,
@@ -298,7 +300,9 @@ def _read_mailbox(client, account, folder, selected, state, known):
         if was_initial_sync:
             folder.last_sync_uid = 0
 
-    refresh_folder_counts(folder, also_save=["last_sync_uid"])
+    if was_initial_sync and error is None:
+        folder.first_synced_at = dj_timezone.now()
+    refresh_folder_counts(folder, also_save=["last_sync_uid", "first_synced_at"])
 
     # A message that could not be stored (a locked database, a storage
     # error on an attachment) is fetched again by the next pass, as long as

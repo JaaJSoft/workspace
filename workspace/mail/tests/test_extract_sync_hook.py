@@ -3,6 +3,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
+from imapclient.exceptions import IMAPClientError
 
 from workspace.ai.models import AITask
 from workspace.mail.models import MailAccount, MailFolder
@@ -127,6 +128,49 @@ class SyncExtractDispatchTests(TestCase):
 
         self.folder.refresh_from_db()
         self.assertEqual(self.folder.ai_backfill_uid, 2)
+
+    def test_mail_after_an_empty_first_sync_is_dispatched(self):
+        folder = MailFolder.objects.create(
+            account=self.account, name="Archive", folder_type="other"
+        )
+        server = FakeImapServer()
+        server.mailbox("Archive")
+        with fake_imap(server):
+            sync_folder_messages(self.account, folder)
+        folder.refresh_from_db()
+        self.assertEqual(folder.last_sync_uid, 0)
+        self.assertIsNotNone(folder.first_synced_at)
+
+        mock_dispatch = self._run_sync(folder=folder, server=server)
+
+        task_types = [c.kwargs.get("task_type") for c in mock_dispatch.call_args_list]
+        self.assertEqual(
+            task_types, [AITask.TaskType.CLASSIFY, AITask.TaskType.EXTRACT]
+        )
+        folder.refresh_from_db()
+        self.assertIsNone(folder.ai_backfill_uid)
+
+    def test_a_first_pass_cut_short_stays_a_first_pass(self):
+        folder = MailFolder.objects.create(
+            account=self.account, name="Archive", folder_type="other"
+        )
+        server = FakeImapServer()
+        server.mailbox("Archive")
+        server.fail("search", times=1)
+        with (
+            fake_imap(server),
+            self.assertLogs("workspace.mail.services.imap_sync", level="ERROR"),
+            self.assertRaises(IMAPClientError),
+        ):
+            sync_folder_messages(self.account, folder)
+        folder.refresh_from_db()
+        self.assertIsNone(folder.first_synced_at)
+
+        self._run_sync(folder=folder, server=server).assert_not_called()
+
+        folder.refresh_from_db()
+        self.assertEqual(folder.ai_backfill_uid, 1)
+        self.assertIsNotNone(folder.first_synced_at)
 
     def test_an_incremental_sync_leaves_nothing_to_the_backfill(self):
         self._run_sync()

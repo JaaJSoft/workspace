@@ -27,9 +27,11 @@ from workspace.chat.services.conversations import (
     display_name_for,
     dm_partners,
     get_active_membership,
+    get_conversation_role,
     get_unread_counts,
     user_conversation_ids,
 )
+from workspace.chat.services.deletion import can_delete_message
 from workspace.chat.services.message_lists import find_message, page_messages
 from workspace.chat.services.reactions import quick_reactions_for
 from workspace.chat.services.system_messages import CALL, system_message_label
@@ -327,12 +329,14 @@ def conversation_items_view(request):
     )
 
 
-def group_messages(messages, current_user):
+def group_messages(messages, current_user, role=None):
     """Group consecutive messages by same author within 5 min, with date separators.
 
-    Returns a list of dicts:
+    *role* is the viewer's in the conversation, which decides whose messages
+    they may delete. Returns a list of dicts:
       {'type': 'date', 'date': date_obj}
-      {'type': 'messages', 'author': user, 'is_own': bool, 'messages': [msg, ...]}
+      {'type': 'messages', 'author': user, 'is_own': bool, 'deletable': bool,
+       'messages': [msg, ...]}
     """
     groups = []
     current_date = None
@@ -381,6 +385,9 @@ def group_messages(messages, current_user):
                 "author": msg.author,
                 "is_own": msg.author_id == current_user.id,
                 "is_bot": hasattr(msg.author, "bot_profile"),
+                # One author per group: what holds for its first message
+                # holds for the rest.
+                "deletable": can_delete_message(current_user, msg, role),
                 # Same author right above, only split by the time window:
                 # the name and avatar would say twice who is talking.
                 "continues": bool(
@@ -498,7 +505,7 @@ def conversation_messages_view(request, conversation_uuid):
         or "dm"
     )
 
-    groups = group_messages(messages_page, request.user)
+    groups = group_messages(messages_page, request.user, membership.role)
 
     pinned_message_ids = set(
         PinnedMessage.objects.filter(conversation_id=conversation_uuid).values_list(
@@ -583,16 +590,17 @@ def thread_messages_view(request, root_uuid):
             "message_id", flat=True
         )
     )
+    role = get_conversation_role(request.user, root.conversation_id)
 
     return render(
         request,
         "chat/ui/partials/thread_message_list.html",
         {
-            "groups": group_messages(page, request.user),
+            "groups": group_messages(page, request.user, role),
             # Outside the paginated list: an older or newer page merges into
             # the list's items, so a root inside them would sink below the
             # older replies. Those loads do not target it.
-            "root_groups": group_messages([root], request.user),
+            "root_groups": group_messages([root], request.user, role),
             "window": _window(paginator, page),
             "target": target,
             "root_uuid": root.uuid,

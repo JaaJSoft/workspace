@@ -819,10 +819,25 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     },
 
     // ── Deleting ───────────────────────────────────────────
+    // Someone else's message (a group admin moderating, an assistant's
+    // reply) is named by its author, so nobody removes the wrong one.
+    _deleteConfirmation(msgUuid) {
+      const bubble = this._messageEls(msgUuid)[0];
+      const data = bubble ? bubble.dataset : {};
+      if ('own' in data || !data.authorName) {
+        return gettext('Are you sure you want to delete this message?');
+      }
+      return interpolate(
+        gettext('Delete this message from %(name)s? It will be removed for everyone in the conversation.'),
+        { name: data.authorName },
+        true,
+      );
+    },
+
     async deleteMessage(msgUuid) {
       const ok = await AppDialog.confirm({
         title: gettext('Delete message'),
-        message: gettext('Are you sure you want to delete this message?'),
+        message: this._deleteConfirmation(msgUuid),
         okLabel: gettext('Delete'),
         okClass: 'btn-error',
         icon: 'trash-2',

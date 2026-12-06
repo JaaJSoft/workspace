@@ -25,8 +25,17 @@ from ..serializers import (
     with_message_relations,
 )
 from ..services import bot_replies, pins
-from ..services.conversations import can_clear_conversation
-from ..services.deletion import clear_conversation, remove_message, soft_delete_message
+from ..services.conversations import (
+    can_clear_conversation,
+    get_conversation_role,
+    lock_conversation,
+)
+from ..services.deletion import (
+    can_delete_message,
+    clear_conversation,
+    remove_message,
+    soft_delete_message,
+)
 from ..services.editing import edit_message
 from ..services.interactions import AlreadyAnswered, answer_question
 from ..services.reactions import remove_reaction, set_reaction
@@ -139,8 +148,9 @@ class MessageListView(CacheControlMixin, ConversationMixin, ListCreateAPIView):
     delete=extend_schema(
         summary="Delete a message",
         description=(
-            "Its author, or anyone for a message of an assistant. The message "
-            "stays in the list, emptied, with its `deleted_at`."
+            "Its author, an admin of the group, or anyone for a message of an "
+            "assistant. The message stays in the list, emptied, with its "
+            "`deleted_at`."
         ),
     ),
 )
@@ -176,9 +186,13 @@ class MessageDetailView(MessageMixin, RetrieveUpdateDestroyAPIView):
         # A second delete answers 404: running the unread accounting twice
         # would corrupt the counts.
         message = self._written_message()
-        is_author = message.author_id == request.user.id
-        if not is_author and not hasattr(message.author, "bot_profile"):
-            raise PermissionDenied(_("Only the author can delete this message."))
+        # Under the lock an admin demoted or removed meanwhile is refused.
+        lock_conversation(message.conversation_id)
+        role = get_conversation_role(request.user, message.conversation_id)
+        if not can_delete_message(request.user, message, role):
+            raise PermissionDenied(
+                _("Only the author or a group admin can delete this message.")
+            )
         if not soft_delete_message(message, actor=request.user):
             raise Http404
         return Response(status=status.HTTP_204_NO_CONTENT)

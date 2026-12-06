@@ -206,7 +206,17 @@ class GroupReplaceTests(APITestCase):
         # Told to the teammate, not to the page that replaced the file.
         self.assertEqual(
             updates,
-            [[{"uuid": str(self.theirs.pk), "actor": actor, "saved_at": ANY}], []],
+            [
+                [
+                    {
+                        "uuid": str(self.theirs.pk),
+                        "actor": actor,
+                        "saved_at": ANY,
+                        "same_picture_as": None,
+                    }
+                ],
+                [],
+            ],
         )
         self.assertTrue(
             Notification.objects.filter(

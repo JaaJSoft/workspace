@@ -123,8 +123,8 @@ class _AboutAConversation(Event):
 
 
 class ConversationCreated(_AboutAConversation):
-    """A group was made: its people find it in their list before anyone
-    writes in it."""
+    """A group or a direct message was made: its people find it in their
+    list before anyone writes in it."""
 
     type = "chat.conversation.created"
 

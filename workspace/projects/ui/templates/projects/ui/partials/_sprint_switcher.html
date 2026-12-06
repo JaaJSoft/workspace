@@ -58,7 +58,7 @@ Params:
   >
     <div class="flex flex-col gap-1 max-h-96 p-2">
       {% if options|length > 5 %}
-        <label class="input input-sm flex items-center gap-2 w-full">
+        <label class="input input-sm flex items-center gap-2 w-full shrink-0">
           <i data-lucide="search" class="w-4 h-4 opacity-60 shrink-0"></i>
           <input
             type="search"
@@ -123,7 +123,7 @@ Params:
         {% endfor %}
       </ul>
       {% if with_closed_toggle or role == "admin" and writable %}
-        <ul class="menu w-full p-0 gap-1 border-t border-base-300 pt-1">
+        <ul class="menu w-full shrink-0 p-0 gap-1 border-t border-base-300 pt-1">
           {% if with_closed_toggle %}
             <li>
               <label class="flex items-center justify-between gap-2 cursor-pointer">

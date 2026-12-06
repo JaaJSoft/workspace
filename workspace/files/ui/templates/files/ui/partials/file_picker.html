@@ -255,14 +255,14 @@
   <div class="modal-box flex flex-col max-h-[70vh]">
     <!-- Header -->
     {# Same layout as ui/partials/dialog_header.html, whose subtitle_expr truncates: the caller's message here is a sentence and must wrap. #}
-    <div class="flex items-center gap-3 mb-4">
+    <div class="flex items-start gap-3 mb-4">
       <div
         :class="options.iconClass || defaultIconClass"
         class="shrink-0 w-10 h-10 rounded-lg flex items-center justify-center"
       >
         <i :data-lucide="options.icon || defaultIcon" class="w-5 h-5"></i>
       </div>
-      <div class="flex-1 min-w-0">
+      <div class="flex-1 min-w-0 min-h-10 flex flex-col justify-center">
         <h3
           class="font-bold text-lg leading-tight wrap-break-word"
           x-text="options.title || defaultTitle"

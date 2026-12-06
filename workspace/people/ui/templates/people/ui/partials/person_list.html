@@ -3,6 +3,7 @@
   id="person-list"
   class="flex-1 overflow-y-auto"
   data-count="{{ person_count }}"
+  data-sort="{{ sort }}"
 >
   {% if not groups_of_persons %}
     <div class="p-8 text-center text-sm text-base-content/60">
@@ -16,12 +17,14 @@
     </div>
   {% endif %}
   {% for letter, persons in groups_of_persons %}
-    <div
-      class="sticky top-0 z-1 bg-base-100 px-4 pt-2 pb-0.5 text-xs font-semibold text-base-content/50"
-      data-letter="{{ letter }}"
-    >
-      {{ letter }}
-    </div>
+    {% if letter %}
+      <div
+        class="sticky top-0 z-1 bg-base-100 px-4 pt-2 pb-0.5 text-xs font-semibold text-base-content/50"
+        data-letter="{{ letter }}"
+      >
+        {{ letter }}
+      </div>
+    {% endif %}
     {% for person in persons %}
       {% include "people/ui/partials/person_row.html" %}
     {% endfor %}

@@ -14,12 +14,14 @@ window.peopleHelpers = {
     }
   },
 
-  // A /people URL carrying the filters, and the open contact when there is one.
-  listUrl(base, { query = '', scope = '', listUuid = '', person = '' } = {}) {
+  // A /people URL carrying the filters, the order, and the open contact when
+  // there is one.
+  listUrl(base, { query = '', scope = '', listUuid = '', sort = '', person = '' } = {}) {
     const params = new URLSearchParams();
     if (query) params.set('q', query);
     if (scope) params.set('scope', scope);
     if (listUuid) params.set('list', listUuid);
+    if (sort) params.set('sort', sort);
     if (person) params.set('person', person);
     const qs = params.toString();
     return qs ? `${base}?${qs}` : base;
@@ -67,6 +69,7 @@ window.peopleApp = function peopleApp(config) {
     query: config.query || '',
     scope: config.scope || '',
     listUuid: config.listUuid || '',
+    sort: config.sort || '',
     current: config.initialPerson || '',
     panelOpen: Boolean(config.initialPerson),
     lists: [],
@@ -101,11 +104,14 @@ window.peopleApp = function peopleApp(config) {
       if (params.get('action') === 'import') this.openImport();
     },
 
+    // The order rides along so the fragment never waits on the setting being
+    // saved; the address bar leaves it out, the saved setting reopens it.
     listFragmentUrl() {
       return window.peopleHelpers.listUrl('/people', {
         query: this.query,
         scope: this.scope,
         listUuid: this.listUuid,
+        sort: this.sort,
       });
     },
 
@@ -139,6 +145,14 @@ window.peopleApp = function peopleApp(config) {
       this.listUuid = uuid;
       this.scope = '';
       this.refreshList();
+    },
+
+    setSort(sort) {
+      this.sort = sort;
+      this.swapList();
+      return window.saveUserSetting('people', 'sort', sort).catch(() => {
+        AppAlert.show({ type: 'error', message: gettext('Could not save the sort order.') });
+      });
     },
 
     // Opening from the list adds an entry, so back closes the panel; switching

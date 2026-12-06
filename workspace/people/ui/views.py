@@ -14,6 +14,7 @@ from workspace.common.prefetch import prefetchable
 from workspace.common.text import fold_text
 from workspace.common.uuids import parse_uuid_or_none
 from workspace.people.actions import actions_for
+from workspace.people.message_counts import message_count_registry
 from workspace.people.models import ADDRESS_TYPES, EMAIL_TYPES, PHONE_TYPES
 from workspace.people.queries import (
     reachable_list,
@@ -24,6 +25,13 @@ from workspace.people.queries import (
 from workspace.people.scopes import parse_scope, scope_label
 from workspace.people.sections import render_sections
 from workspace.people.serializers import PersonSerializer
+from workspace.people.services.preferences import (
+    MOST_CONTACTED,
+    RECENTLY_ADDED,
+    SORT_CHOICES,
+    SORTS,
+    preferred_sort,
+)
 
 ENTRY_TYPE_LABELS = {
     "home": pgettext_lazy("contact detail type", "Home"),
@@ -110,12 +118,52 @@ def _grouped(persons):
     return [(letter, list(items)) for letter, items in groupby(persons, key=_letter)]
 
 
+def _addresses(person):
+    return {
+        entry["value"].strip().lower()
+        for entry in person.emails or []
+        if isinstance(entry, dict) and str(entry.get("value", "")).strip()
+    }
+
+
+def _by_message_count(user, persons):
+    """*persons* most contacted first, each carrying its ``message_count``:
+    the messages exchanged with any of its addresses."""
+    addresses = {person.uuid: _addresses(person) for person in persons}
+    counts = message_count_registry.counts(
+        user, set().union(*addresses.values()) if addresses else set()
+    )
+    for person in persons:
+        person.message_count = sum(counts[a] for a in addresses[person.uuid])
+    return sorted(
+        persons, key=lambda p: (-p.message_count, *_display_sort_key(p), p.uuid)
+    )
+
+
+def _sort(request):
+    """The order the request asks for, else the one the user chose last."""
+    asked = request.GET.get("sort", "")
+    return asked if asked in SORTS else preferred_sort(request.user)
+
+
 def _list_context(request):
     qs, applied = _filtered_persons(request)
-    persons = sorted(qs, key=_display_sort_key)
+    sort = _sort(request)
+    if sort == RECENTLY_ADDED:
+        persons = list(qs.order_by("-created_at", "-uuid"))
+    elif sort == MOST_CONTACTED:
+        persons = _by_message_count(request.user, list(qs))
+    else:
+        persons = sorted(qs, key=_display_sort_key)
+    # Letter headers only make sense over an alphabetical order.
+    if sort in (RECENTLY_ADDED, MOST_CONTACTED):
+        groups = [("", persons)] if persons else []
+    else:
+        groups = _grouped(persons)
     return {
-        "groups_of_persons": _grouped(persons),
+        "groups_of_persons": groups,
         "person_count": len(persons),
+        "sort": sort,
         **applied,
     }
 
@@ -141,6 +189,7 @@ def index(request):
                 for person_list in lists
             ],
             "groups_data": _groups_data(request.user),
+            "sort_choices": SORT_CHOICES,
             # The export dialog counts what a choice covers without a request.
             "mine_count": user_persons(request.user).filter(owner=request.user).count(),
             # Echoed into the page as the contact to open: a malformed value

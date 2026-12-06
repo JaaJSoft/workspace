@@ -27,6 +27,7 @@
   query: '{{ query|escapejs }}',
   scope: '{{ scope|escapejs }}',
   listUuid: '{{ list_uuid|escapejs }}',
+  sort: '{{ sort|escapejs }}',
   initialPerson: '{{ panel_person_uuid|escapejs }}',
   })"
   @nav:restore.window="onRestore($event)"
@@ -224,8 +225,8 @@
     class="w-full lg:w-96 shrink-0 border-r border-base-300 flex flex-col h-full{% if panel_person_uuid %} max-lg:hidden{% endif %}"
     :class="{ 'max-lg:hidden': panelOpen }"
   >
-    <div class="p-3 border-b border-base-300">
-      <label class="input input-sm flex items-center gap-2 w-full">
+    <div class="p-3 border-b border-base-300 flex items-center gap-2">
+      <label class="input input-sm flex items-center gap-2 flex-1 min-w-0">
         <i data-lucide="search" class="w-4 h-4 opacity-60"></i>
         <input
           type="search"
@@ -235,6 +236,16 @@
           @input.debounce.300ms="refreshList()"
         />
       </label>
+      <select
+        class="select select-sm w-auto shrink-0"
+        aria-label="{% translate "Sort by" %}"
+        title="{% translate "Sort by" %}"
+        @change="setSort($event.target.value)"
+      >
+        {% for value, label in sort_choices %}
+          <option value="{{ value }}"{% if value == sort %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
     </div>
     {% include "people/ui/partials/person_list.html" %}
   </section>

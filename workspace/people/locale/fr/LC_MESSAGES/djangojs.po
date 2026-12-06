@@ -81,3 +81,7 @@ msgstr "Impossible de retirer de la liste."
 #: ui/static/people/ui/js/people.js
 msgid "Could not remove the photo."
 msgstr "Impossible de supprimer la photo."
+
+#: ui/static/people/ui/js/people.js
+msgid "Could not save the sort order."
+msgstr "Impossible d’enregistrer l’ordre de tri."

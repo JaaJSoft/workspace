@@ -1,8 +1,5 @@
-from types import SimpleNamespace
-
 from django.db import transaction
 from django.http import Http404
-from django.utils import timezone
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import serializers, status
@@ -16,14 +13,7 @@ from workspace.common.exceptions import Conflict
 from workspace.common.mixins import CacheControlMixin
 from workspace.common.serializers import unreachable
 from workspace.common.views import LinkView
-from workspace.core.events import emit
 
-from ..events import (
-    ConversationCleared,
-    InteractionUpdated,
-    MessageDeleted,
-    MessageUpdated,
-)
 from ..filters import MessageFilter
 from ..models import Conversation, ConversationMember, Message, MessageInteraction
 from ..serializers import (
@@ -38,10 +28,9 @@ from ..services import bot_replies, pins
 from ..services.conversations import can_clear_conversation
 from ..services.deletion import clear_conversation, remove_message, soft_delete_message
 from ..services.editing import edit_message
-from ..services.posting import post_message
+from ..services.interactions import AlreadyAnswered, answer_question
 from ..services.reactions import remove_reaction, set_reaction
 from ..services.reading import read_thread
-from ..services.rendering import render_message_body
 from ..services.sending import MessageRefused, send_message
 from .context import ConversationMixin, MessageMixin, wrong_kind
 
@@ -134,12 +123,7 @@ class MessageListView(CacheControlMixin, ConversationMixin, ListCreateAPIView):
             raise PermissionDenied(
                 _("Only a private conversation with an AI can be cleared.")
             )
-        clear_conversation(self.conversation_uuid)
-        emit(
-            ConversationCleared,
-            Conversation(pk=self.conversation_uuid),
-            actor=request.user,
-        )
+        clear_conversation(self.conversation_uuid, actor=request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -183,9 +167,8 @@ class MessageDetailView(MessageMixin, RetrieveUpdateDestroyAPIView):
         body = MessageEditSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         # False when the message was deleted while the request ran.
-        if not edit_message(message, body.validated_data["body"]):
+        if not edit_message(message, body.validated_data["body"], actor=request.user):
             raise Http404
-        emit(MessageUpdated, message, actor=request.user)
         return Response(self.get_serializer(self.get_object()).data)
 
     @transaction.atomic
@@ -196,9 +179,8 @@ class MessageDetailView(MessageMixin, RetrieveUpdateDestroyAPIView):
         is_author = message.author_id == request.user.id
         if not is_author and not hasattr(message.author, "bot_profile"):
             raise PermissionDenied(_("Only the author can delete this message."))
-        if not soft_delete_message(message):
+        if not soft_delete_message(message, actor=request.user):
             raise Http404
-        emit(MessageDeleted, message, actor=request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -302,40 +284,19 @@ class MessageAnswerView(MessageMixin, APIView):
                 {"option_index": [_("The question has no such option.")]}
             )
 
-        with transaction.atomic():
-            locked = MessageInteraction.objects.select_for_update().get(
-                pk=interaction.pk
+        try:
+            answer_uuid, posted = answer_question(
+                self.message, interaction, request.user, option_index
             )
-            if locked.interacted_at is not None:
-                same_user = locked.interacted_by_id == request.user.id
-                same_choice = (locked.state or {}).get("selected_index") == option_index
-                if not (same_user and same_choice):
-                    raise Conflict(_("The question was already answered."))
-                answer = _serialized(locked.state["answer_message_id"])
-                return Response(MessageSerializer(answer).data)
-            answer = post_message(
-                self.message.conversation,
-                request.user,
-                options[option_index],
-                body_html=render_message_body(options[option_index]),
-                reply_to=self.message,
-            )
-            locked.interacted_at = timezone.now()
-            locked.interacted_by = request.user
-            locked.state = {
-                "selected_index": option_index,
-                "answer_message_id": str(answer.uuid),
-            }
-            locked.save(update_fields=["interacted_at", "interacted_by", "state"])
-            emit(InteractionUpdated, locked, actor=request.user)
-
+        except AlreadyAnswered:
+            raise Conflict(_("The question was already answered.")) from None
+        answer = _serialized(answer_uuid)
+        if not posted:
+            return Response(MessageSerializer(answer).data)
         bot_replies.trigger_bot_response(
             self.message.conversation_id, answer, request.user
         )
-        return Response(
-            MessageSerializer(_serialized(answer.pk)).data,
-            status=status.HTTP_201_CREATED,
-        )
+        return Response(MessageSerializer(answer).data, status=status.HTTP_201_CREATED)
 
 
 @extend_schema(tags=["Chat - Messages"])
@@ -364,13 +325,9 @@ class MessageRetryView(MessageMixin, APIView):
         )
         if last_own is None:
             raise Conflict(_("No user message found to retry."))
-        # Deleting empties the instance: the event is told from what named it.
-        removed = SimpleNamespace(
-            uuid=target.pk, conversation_id=target.conversation_id
-        )
-        remove_message(target)
-        emit(MessageDeleted, removed, actor=request.user)
-        bot_replies.trigger_bot_response(target.conversation_id, last_own, request.user)
+        conversation_id = target.conversation_id
+        remove_message(target, actor=request.user)
+        bot_replies.trigger_bot_response(conversation_id, last_own, request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

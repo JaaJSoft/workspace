@@ -19,7 +19,7 @@ class ManualStatusTests(TestCase):
         self.assertEqual(manual_status(self.user), "auto")
 
     def test_the_user_menu_opens_on_the_picked_status_without_a_request(self):
-        set_manual_status(self.user.pk, "busy")
+        set_manual_status(self.user, "busy")
         self.client.force_login(self.user)
 
         resp = self.client.get("/")

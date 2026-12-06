@@ -8,9 +8,7 @@ from rest_framework.views import APIView
 
 from workspace.common.exceptions import Conflict
 from workspace.common.serializers import unreachable
-from workspace.core.events import emit
 
-from ..events import CallParticipantUpdated
 from ..serializers import (
     CallDiagnosticSignalSerializer,
     CallHeartbeatSerializer,
@@ -113,14 +111,7 @@ class CallHeartbeatView(ConversationMixin, APIView):
         media_state = body.validated_data["media_state"] or dict(
             calls.DEFAULT_MEDIA_STATE
         )
-        if calls.touch_presence(session.uuid, request.user.id, media_state):
-            emit(
-                CallParticipantUpdated,
-                session,
-                actor=request.user,
-                user=request.user,
-                media_state=media_state,
-            )
+        calls.report_media_state(session, request.user, media_state)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

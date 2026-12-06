@@ -7,6 +7,7 @@ that row has to be erased by hand - that is what this module does.
 """
 
 import logging
+from types import SimpleNamespace
 
 from django.core.files.storage import default_storage
 from django.db import DEFAULT_DB_ALIAS, transaction
@@ -16,8 +17,11 @@ from django.utils import timezone
 
 from workspace.common.cache import invalidate_tags
 from workspace.common.logging import scrub
+from workspace.core.events import emit
 
+from ..events import ConversationCleared, MessageDeleted
 from ..models import (
+    Conversation,
     ConversationMember,
     Message,
     MessageAttachment,
@@ -47,8 +51,18 @@ def lock_live_message(message):
 
 
 @transaction.atomic
-def soft_delete_message(message):
-    """Soft-delete *message* and retract what it counted for; False if it already was.
+def soft_delete_message(message, *, actor=None):
+    """Soft-delete *message*, retract what it counted for and say so; False
+    if it already was."""
+    if not _soft_delete(message):
+        return False
+    emit(MessageDeleted, message, actor=actor)
+    return True
+
+
+def _soft_delete(message):
+    """The soft delete itself, announcing nothing: the service that asked for
+    it does. False if the message already was deleted.
 
     The stamp is a conditional write: of two deletes racing on one message only
     the first runs the accounting below, which a second run would apply twice.
@@ -88,15 +102,19 @@ def soft_delete_message(message):
 
 
 @transaction.atomic
-def remove_message(message):
-    """Delete *message* for good, leaving no tombstone (a retried bot error).
+def remove_message(message, *, actor=None):
+    """Delete *message* for good, leaving no tombstone (a retried bot error),
+    and say so.
 
     It goes through the soft delete first: a hard delete cascades the rows but
     would leave the unread and thread counters counting it, and its attachment
     blobs on storage.
     """
-    soft_delete_message(message)
+    # Deleting empties the instance: the event is told from what named it.
+    removed = SimpleNamespace(uuid=message.pk, conversation_id=message.conversation_id)
+    _soft_delete(message)
     message.delete()
+    emit(MessageDeleted, removed, actor=actor)
 
 
 def purge_message_content(message):
@@ -199,8 +217,9 @@ def purge_deleted_message_backlog(
     transaction.on_commit(lambda: [delete_attachment_blob(name) for name in blob_names])
 
 
-def clear_conversation(conversation_id):
-    """Hard-delete every message of the conversation, for everyone in it."""
+def clear_conversation(conversation_id, *, actor=None):
+    """Hard-delete every message of the conversation, for everyone in it,
+    and say so."""
     with transaction.atomic():
         # A message posted meanwhile commits first or after the clear, never
         # between the snapshot and the delete that cascades to its attachments.
@@ -215,3 +234,4 @@ def clear_conversation(conversation_id):
             conversation_id=conversation_id, left_at__isnull=True
         ).update(unread_count=0)
         transaction.on_commit(lambda: discard_attachment_files(attachments))
+        emit(ConversationCleared, Conversation(pk=conversation_id), actor=actor)

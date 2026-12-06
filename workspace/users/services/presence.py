@@ -49,12 +49,17 @@ MANUAL_OVERRIDES = {"away", "busy", "invisible"}
 VALID_MANUAL_STATUSES = {"auto", "online", "away", "busy", "invisible"}
 
 
-def set_manual_status(user_id: int, status: str) -> None:
-    """Set a manual presence status for *user_id*."""
+def set_manual_status(user, status: str) -> None:
+    """Set the status *user* chose to show, and tell whoever has them on
+    screen what they now see."""
+    from workspace.core.events import emit
+    from workspace.users.events import PresenceChanged
     from workspace.users.models import UserPresence
 
-    cache.set(_manual_key(user_id), status, CACHE_TTL)
-    UserPresence.objects.filter(user_id=user_id).update(manual_status=status)
+    cache.set(_manual_key(user.pk), status, CACHE_TTL)
+    UserPresence.objects.filter(user_id=user.pk).update(manual_status=status)
+    now = timezone.now()
+    emit(PresenceChanged, {user.pk: status_from(status, now, now)}, actor=user)
 
 
 def get_manual_status(user_id: int) -> str:

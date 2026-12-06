@@ -24,6 +24,21 @@ def user_conversation_ids(user):
     ).values_list("conversation_id", flat=True)
 
 
+def announce_deleted(conversation_id, *, but=()):
+    """Say that the conversation is about to go, to those who are in it -
+    *but* the accounts going with it, who are left nothing to read it on.
+
+    A conversation has no service that deletes it: it goes by cascade, and
+    the receiver of its deletion calls this before its members go.
+    """
+    from workspace.core.events import emit
+
+    from ..events import ConversationDeleted
+
+    told = set(member_user_ids(conversation_id)) - set(but)
+    emit(ConversationDeleted, {"uuid": conversation_id}, to=told)
+
+
 def member_user_ids(conversation_id):
     """Ids of the people in the conversation: who is told what happens in it.
 
@@ -323,6 +338,18 @@ def update_conversation(conversation, changes, by=None):
         renamed(conversation, by)
 
 
+def set_generated_title(conversation, title):
+    """Give *conversation* the title an assistant worked out for it, and say
+    so. No line is kept of it: nobody renamed anything."""
+    from workspace.core.events import emit
+
+    from ..events import ConversationUpdated
+
+    conversation.title = title
+    conversation.save(update_fields=["title"])
+    emit(ConversationUpdated, conversation)
+
+
 def is_active_member(user_id, conversation_id):
     """Whether *user_id* (a raw id, not a User object) is an active member.
 
@@ -438,9 +465,14 @@ def get_or_create_dm(user, other_user):
     """The DM conversation between two users: ``(conversation, created)``.
 
     Deduplicates by finding an existing DM with exactly these two active members.
-    If a member had left, reactivates them.
+    If a member had left, reactivates them. A DM that is made, and a member
+    who is back in one, are announced like those of a group.
     """
+    from workspace.core.events import emit
+
+    from ..events import ConversationCreated
     from ..models import Conversation, ConversationMember
+    from .group_changes import member_added
 
     user_ids = sorted([user.id, other_user.id])
     # Two first messages between the same pair would each create a DM; the
@@ -461,11 +493,19 @@ def get_or_create_dm(user, other_user):
 
     if existing:
         # Reactivate any member that left
-        ConversationMember.objects.filter(
-            conversation=existing,
-            user_id__in=user_ids,
-            left_at__isnull=False,
-        ).update(left_at=None)
+        back = list(
+            ConversationMember.objects.filter(
+                conversation=existing,
+                user_id__in=user_ids,
+                left_at__isnull=False,
+            ).select_related("user", "conversation")
+        )
+        ConversationMember.objects.filter(pk__in=[m.pk for m in back]).update(
+            left_at=None
+        )
+        for membership in back:
+            membership.left_at = None
+            member_added(membership, by=user)
         return existing, False
 
     conversation = Conversation.objects.create(
@@ -478,6 +518,7 @@ def get_or_create_dm(user, other_user):
             ConversationMember(conversation=conversation, user=other_user),
         ]
     )
+    emit(ConversationCreated, conversation, actor=user)
     return conversation, True
 
 
@@ -526,6 +567,7 @@ def start_conversation(user, others, title=""):
                 ConversationMember(conversation=conversation, user=other),
             ]
         )
+        emit(ConversationCreated, conversation, actor=user)
         return conversation, True
 
     members = [user, *(other for other in others if other.id != user.id)]

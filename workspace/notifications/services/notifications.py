@@ -7,7 +7,13 @@ from workspace.core.events import emit
 from workspace.core.module_registry import registry
 from workspace.core.sse_registry import notify_sse
 
-from ..events import NotificationCreated
+from ..events import (
+    NotificationCreated,
+    NotificationDeleted,
+    NotificationRead,
+    NotificationUnread,
+    NotificationUpdated,
+)
 from ..models import Notification
 from ..tasks import send_push_notification
 
@@ -260,11 +266,13 @@ def notify_stream(
 
     _announce(recipient_ids)
     _announce_created(to_create)
+    for notif in to_update:
+        emit(NotificationUpdated, notif, actor=actor)
     _queue_pushes([n for n in to_create if n.priority != "low"] + merged_to_push)
     return to_update + to_create
 
 
-def _set_read_at(notification, read_at):
+def _set_read_at(notification, read_at, actor):
     """Write *read_at* unless the row already has that state.
 
     Decided by the database, not by *notification*, which was loaded before:
@@ -277,6 +285,8 @@ def _set_read_at(notification, read_at):
     if changed:
         notification.read_at = read_at
         _announce([notification.recipient_id])
+        happened = NotificationUnread if read_at is None else NotificationRead
+        emit(happened, notification, actor=actor)
         return
     stored = rows.values("read_at").first()
     if stored is None:
@@ -285,35 +295,78 @@ def _set_read_at(notification, read_at):
     notification.read_at = stored["read_at"]
 
 
-def mark_read(notification):
-    """Mark one notification read and refresh its recipient's count in every
-    open tab. Raises ``Notification.DoesNotExist`` when it was deleted."""
-    _set_read_at(notification, timezone.now())
+def _read(unread, *, actor=None):
+    """Mark the notifications of *unread* read and say so of each. Returns
+    how many.
+
+    *actor* is who read them, None when what they were about settled by
+    itself.
+    """
+    found = list(unread.filter(read_at__isnull=True).only("recipient_id"))
+    if not found:
+        return 0
+    pks = [notif.pk for notif in found]
+    now = timezone.now()
+    # One transaction: the rows it marks are its own until it has read them
+    # back, and no other request puts one back unread in between.
+    with transaction.atomic():
+        # Through *unread* again, not by identifier alone: a row that left it
+        # since it was found (a mention raised it past a settle's ceiling)
+        # stays unread.
+        marked = unread.filter(pk__in=pks, read_at__isnull=True).update(read_at=now)
+        if marked != len(found):
+            # The rows carrying this very instant are the ones it marked.
+            mine = set(
+                Notification.objects.filter(pk__in=pks, read_at=now).values_list(
+                    "pk", flat=True
+                )
+            )
+            found = [notif for notif in found if notif.pk in mine]
+    _announce(notif.recipient_id for notif in found)
+    for notif in found:
+        emit(NotificationRead, notif, actor=actor)
+    return marked
+
+
+def mark_read(notification, *, actor=None):
+    """Mark one notification read, by *actor*, and refresh its recipient's
+    count in every open tab. Raises ``Notification.DoesNotExist`` when it was
+    deleted."""
+    _set_read_at(notification, timezone.now(), actor)
 
 
 def mark_all_read(user):
     """Mark every unread notification of *user* read. Returns how many."""
-    marked = Notification.objects.filter(recipient=user, read_at__isnull=True).update(
-        read_at=timezone.now()
-    )
-    if marked:
-        _announce([user.pk])
-    return marked
+    return _read(Notification.objects.filter(recipient=user), actor=user)
 
 
-def mark_unread(notification):
-    """Put one notification back among the unread ones and refresh its
-    recipient's count in every open tab. Raises
+def mark_unread(notification, *, actor=None):
+    """Put one notification back among the unread ones, by *actor*, and
+    refresh its recipient's count in every open tab. Raises
     ``Notification.DoesNotExist`` when it was deleted."""
-    _set_read_at(notification, None)
+    _set_read_at(notification, None, actor)
 
 
-def delete_notification(notification):
-    """Delete one notification and refresh its recipient's count in every
-    open tab."""
-    recipient_id = notification.recipient_id
+def delete_notification(notification, *, actor=None):
+    """Delete one notification, by *actor*. ``announce_deleted`` says it."""
+    # Read by the receiver of the deletion, which is not handed who did it.
+    notification.deleted_by = actor
     notification.delete()
-    _announce([recipient_id])
+
+
+def announce_deleted(notification):
+    """Say that *notification* is gone and refresh its recipient's count in
+    every open tab. Called for every deleted row, however it went
+    (``signals.handle_notification_deleted``)."""
+    _announce([notification.recipient_id])
+    emit(
+        NotificationDeleted,
+        # Its identifier is taken off the instance once the deletion ends,
+        # before the event is built.
+        {"uuid": notification.pk},
+        actor=getattr(notification, "deleted_by", None),
+        to=[notification.recipient_id],
+    )
 
 
 def mark_source_read(user, source):
@@ -324,14 +377,9 @@ def mark_source_read(user, source):
     detail). Returns the number of rows marked.
     """
     field = source_field(source)
-    marked = Notification.objects.filter(
-        recipient=user,
-        read_at__isnull=True,
-        **{field: source},
-    ).update(read_at=timezone.now())
-    if marked:
-        _announce([user.pk])
-    return marked
+    return _read(
+        Notification.objects.filter(recipient=user, **{field: source}), actor=user
+    )
 
 
 def mark_sources_read(user, sources):
@@ -345,14 +393,12 @@ def mark_sources_read(user, sources):
     if not sources:
         return 0
     field = source_field(sources[0])
-    marked = Notification.objects.filter(
-        recipient=user,
-        read_at__isnull=True,
-        **{f"{field}__in": [s.pk for s in sources]},
-    ).update(read_at=timezone.now())
-    if marked:
-        _announce([user.pk])
-    return marked
+    return _read(
+        Notification.objects.filter(
+            recipient=user, **{f"{field}__in": [s.pk for s in sources]}
+        ),
+        actor=user,
+    )
 
 
 def settle_sources(sources, *, max_priority=None):
@@ -375,21 +421,13 @@ def settle_sources(sources, *, max_priority=None):
     # __in filter below would silently settle the wrong rows.
     if any(source_field(s) != field for s in sources[1:]):
         raise ValueError("settle_sources requires sources of a single model")
-    qs = Notification.objects.filter(
-        read_at__isnull=True,
-        **{f"{field}__in": [s.pk for s in sources]},
-    )
+    qs = Notification.objects.filter(**{f"{field}__in": [s.pk for s in sources]})
     if max_priority is not None:
         ceiling = _PRIORITY_RANK[max_priority]
         qs = qs.filter(
             priority__in=[p for p, rank in _PRIORITY_RANK.items() if rank <= ceiling]
         )
-    recipient_ids = list(qs.values_list("recipient_id", flat=True).distinct())
-    if not recipient_ids:
-        return 0
-    marked = qs.update(read_at=timezone.now())
-    _announce(recipient_ids)
-    return marked
+    return _read(qs)
 
 
 @cached(

@@ -20,3 +20,14 @@ class NotificationsConfig(AppConfig):
         from workspace.notifications import events
 
         event_registry.register_module(events)
+
+        from django.db.models.signals import post_delete
+
+        from workspace.notifications import signals
+        from workspace.notifications.models import Notification
+
+        post_delete.connect(
+            signals.handle_notification_deleted,
+            sender=Notification,
+            dispatch_uid="notifications_notification_deleted",
+        )

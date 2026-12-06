@@ -105,8 +105,8 @@ class SyncExtractDispatchTests(TestCase):
                 self._run_sync(folder=folder).assert_not_called()
 
     # Regression for #1757: a first pass imports up to 200 messages of every
-    # folder, mostly read already, and hands none of them to the AI.
-    def test_nothing_dispatched_on_a_first_sync(self):
+    # folder and leaves them to the nightly backfill, at the lowest priority.
+    def test_a_first_sync_leaves_its_messages_to_the_nightly_backfill(self):
         folder = MailFolder.objects.create(
             account=self.account, name="Archive", folder_type="other"
         )
@@ -114,13 +114,35 @@ class SyncExtractDispatchTests(TestCase):
 
         self._run_sync(folder=folder).assert_not_called()
 
-    def test_nothing_dispatched_when_uidvalidity_resets(self):
+        folder.refresh_from_db()
+        self.assertEqual(folder.ai_backfill_uid, 1)
+
+    def test_a_uidvalidity_reset_leaves_its_messages_to_the_nightly_backfill(self):
         self.folder.uid_validity = 111
         self.folder.save(update_fields=["uid_validity"])
         server = FakeImapServer()
         server.mailbox("INBOX").uidvalidity = 222
 
         self._run_sync(server=server).assert_not_called()
+
+        self.folder.refresh_from_db()
+        self.assertEqual(self.folder.ai_backfill_uid, 2)
+
+    def test_an_incremental_sync_leaves_nothing_to_the_backfill(self):
+        self._run_sync()
+
+        self.folder.refresh_from_db()
+        self.assertIsNone(self.folder.ai_backfill_uid)
+
+    def test_no_backfill_for_a_first_sync_of_sent_mail(self):
+        folder = MailFolder.objects.create(
+            account=self.account, name="Sent", folder_type="sent"
+        )
+
+        self._run_sync(folder=folder)
+
+        folder.refresh_from_db()
+        self.assertIsNone(folder.ai_backfill_uid)
 
     def test_mail_after_the_first_sync_is_dispatched(self):
         folder = MailFolder.objects.create(

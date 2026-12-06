@@ -475,9 +475,12 @@ def _after_import(account, folder, new_message_uuids, was_initial_sync):
     # Classify and extract are gated by independent per-user toggles AND
     # wrapped in independent try/except blocks so a failure dispatching one
     # never prevents the other. A first pass (a new account, a UIDVALIDITY
-    # reset) imports mail the user has mostly read already: one LLM call per
-    # message on every folder, for nothing. The sparkles button sorts a folder
-    # on demand.
+    # reset) imports up to 200 messages of every folder: they wait for the
+    # user's night instead, at the lowest priority.
+    if was_initial_sync and folder.receives_new_mail and folder.last_sync_uid:
+        from workspace.mail.services.ai_backfill import schedule_backfill
+
+        schedule_backfill(folder)
     if new_message_uuids and folder.receives_new_mail and not was_initial_sync:
         try:
             from workspace.ai.client import is_ai_enabled

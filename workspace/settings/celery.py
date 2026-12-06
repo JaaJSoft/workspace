@@ -146,6 +146,11 @@ CELERY_BEAT_SCHEDULE = {
         # contribute - drop it rather than let stale fan-outs accumulate.
         "options": {"expires": MAIL_SYNC_INTERVAL},
     },
+    # Hourly: it picks the folders whose owner's local hour is the night one.
+    "backfill-mail-ai": {
+        "task": "mail.backfill_ai",
+        "schedule": crontab(minute=35),  # Every hour at :35
+    },
     "dispatch-scheduled-messages": {
         "task": "ai.dispatch_scheduled_messages",
         "schedule": 60.0,  # Every minute

@@ -10,7 +10,11 @@ from django.utils import timezone
 
 from workspace.common.celery_claim import cas_finalize, dispatch_due
 from workspace.common.logging import scrub
-from workspace.common.task_priority import INTERACTIVE_PRIORITY, NORMAL_PRIORITY
+from workspace.common.task_priority import (
+    BACKGROUND_PRIORITY,
+    INTERACTIVE_PRIORITY,
+    NORMAL_PRIORITY,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -203,3 +207,11 @@ def sync_folder(folder_uuid):
         )
         return {"status": "error", "error": str(e)}
     return {"status": "ok"}
+
+
+@shared_task(name="mail.backfill_ai", priority=BACKGROUND_PRIORITY, ignore_result=True)
+def backfill_ai():
+    """Hand to the AI the mail first syncs imported, in each owner's night."""
+    from workspace.mail.services.ai_backfill import backfill_due_folders
+
+    return backfill_due_folders()

@@ -19,7 +19,12 @@ from workspace.ai.services.chat_generations import announce_started
 
 
 def dispatch(
-    *, owner, task_type: str, input_data: dict | None = None, check=None
+    *,
+    owner,
+    task_type: str,
+    input_data: dict | None = None,
+    check=None,
+    priority: int | None = None,
 ) -> AITask:
     """Create an AITask row and enqueue the matching Celery worker.
 
@@ -33,6 +38,8 @@ def dispatch(
     two requests of one person pass it one after the other, the second
     seeing the row the first created. The worker is enqueued after that
     transaction, so it never looks for a row not yet committed.
+
+    *priority* overrides the worker's own, for a caller nobody waits on.
     """
     with transaction.atomic():
         if check is not None:
@@ -42,7 +49,7 @@ def dispatch(
     if task_type == AITask.TaskType.CHAT:
         announce_started(ai_task)
     try:
-        _enqueue_worker(ai_task)
+        _enqueue_worker(ai_task, priority)
     except Exception as exc:
         # No worker will ever close this row: left PENDING, it would read as
         # work under way (a chat keeps its typing bubble up for it). Unless
@@ -56,7 +63,7 @@ def dispatch(
     return ai_task
 
 
-def _enqueue_worker(ai_task: AITask) -> None:
+def _enqueue_worker(ai_task: AITask, priority: int | None = None) -> None:
     # Imports live inside the function to avoid an import cycle:
     # ``workspace.ai.tasks`` imports from ``workspace.ai.services``
     # (e.g. ``ai_task_lifecycle``), so importing tasks at module
@@ -84,4 +91,7 @@ def _enqueue_worker(ai_task: AITask) -> None:
         raise ValueError(
             f"No Celery worker mapped for AITask.task_type={ai_task.task_type!r}"
         )
-    worker.delay(str(ai_task.uuid))
+    if priority is None:
+        worker.delay(str(ai_task.uuid))
+    else:
+        worker.apply_async(args=[str(ai_task.uuid)], priority=priority)

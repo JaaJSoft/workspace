@@ -12,6 +12,7 @@ from workspace.projects.serializers import ProjectSerializer
 from workspace.projects.services.projects import (
     create_project,
     get_or_create_personal_project,
+    update_project,
 )
 from workspace.projects.services.tasks import create_task
 from workspace.users.models import GroupVisibility
@@ -154,7 +155,7 @@ class ProjectDetailTests(ProjectTestMixin, APITestCase):
         serializer = ProjectSerializer(loaded, data={"name": "X"}, partial=True)
         serializer.is_valid(raise_exception=True)
 
-        serializer.save()
+        update_project(loaded, serializer.validated_data)
 
         self.project.refresh_from_db()
         self.assertEqual(self.project.name, "X")

@@ -14,7 +14,6 @@ from rest_framework.response import Response
 from workspace.common.http_ranges import serve_with_ranges
 from workspace.files.queries import resolve_accessible_files
 
-from .. import events
 from ..models import TaskAttachment
 from ..serializers import TaskAttachmentCreateSerializer, TaskAttachmentSerializer
 from ..services.attachments import create_attachments, remove_attachment
@@ -39,7 +38,6 @@ from .context import ProjectRowMixin, TaskRowsMixin
     ),
 )
 class AttachmentListView(TaskRowsMixin, ListCreateAPIView):
-    announces = {"POST": events.AttachmentCreated}
     queryset = TaskAttachment.objects.none()
     serializer_class = TaskAttachmentSerializer
     # A task's attachments, listed whole.
@@ -81,9 +79,6 @@ class _OneAttachmentMixin(ProjectRowMixin):
     def rows(self):
         return TaskAttachment.objects.select_related("added_by")
 
-    def changed_task_uuid(self):
-        return self.row.task_id
-
 
 @extend_schema(tags=["Projects - Tasks"])
 @extend_schema_view(
@@ -91,8 +86,6 @@ class _OneAttachmentMixin(ProjectRowMixin):
     delete=extend_schema(summary="Remove an attachment from its task"),
 )
 class AttachmentDetailView(_OneAttachmentMixin, RetrieveDestroyAPIView):
-    announces = {"DELETE": events.AttachmentDeleted}
-
     def destroy(self, request, *args, **kwargs):
         self._require_action("attach", self.row.task)
         remove_attachment(self.row, request.user)

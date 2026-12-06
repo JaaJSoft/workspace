@@ -14,10 +14,12 @@ from collections import defaultdict
 from django.db import transaction
 from django.utils import timezone
 
+from ..events import TaskDeleted, TaskUpdated
 from ..models import Task, TaskEvent, TaskFileLink
+from .announcements import announce_each
 from .assignments import notify_bulk_assigned
 from .events import task_event
-from .file_links import unlink_file
+from .file_links import drop_file_link
 from .tasks import settle_moved_due_dates
 from .watchers import auto_watch_tasks
 
@@ -179,6 +181,9 @@ def bulk_update_tasks(
             tasks_by_user[user].append(task)
     if tasks_by_user:
         notify_bulk_assigned(project, actor, tasks_by_user)
+    announce_each(
+        TaskUpdated, project, [task.pk for task in rows_to_write], actor=actor
+    )
     return rows_to_write, skipped
 
 
@@ -196,7 +201,7 @@ def delete_tasks(project, task_uuids, *, actor=None):
             "task__project", "share"
         )
         for link in links:
-            unlink_file(link, actor=actor)
+            drop_file_link(link, actor=actor)
         # Written before the delete, which nulls their task FK (SET_NULL).
         TaskEvent.objects.bulk_create(
             [
@@ -205,4 +210,5 @@ def delete_tasks(project, task_uuids, *, actor=None):
             ]
         )
         Task.objects.filter(pk__in=[task.pk for task in tasks]).delete()
+        announce_each(TaskDeleted, project, [task.pk for task in tasks], actor=actor)
     return len(tasks)

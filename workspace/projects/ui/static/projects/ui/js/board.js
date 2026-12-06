@@ -617,10 +617,11 @@ function projectBoard(config) {
       const revision = Number(detail.revision) || 0;
       this._announcedRevision = Math.max(this._announcedRevision, revision);
       // A change naming no task (a reorder, a renamed status) may still
-      // show in the open one, and so may a task that is gone: the open one
-      // may have been linked to it.
-      const deleted = type === 'projects.task.deleted';
-      if (!task || task === this.panelTaskUuid || deleted) {
+      // show in the open one. So may a task that is gone, which the open one
+      // may have been linked to, and a link, which shows on both the tasks
+      // it ties and names only the one it starts from.
+      const anyTask = type === 'projects.task.deleted' || resource === 'link';
+      if (!task || task === this.panelTaskUuid || anyTask) {
         this._announcedPanelRevision = Math.max(
           this._announcedPanelRevision,
           revision

@@ -253,6 +253,16 @@ test('a task deleted elsewhere reloads the open one, which may have named it', (
   assert.deepStrictEqual(board.requests, ['/projects/p/tasks/t1/panel -> task-panel']);
 });
 
+test('a link reloads the open task, whichever of its two tasks it names', () => {
+  const board = makeBoard({ content: 100, panel: 10 });
+  board.panelTaskUuid = 't1';
+  board.onProjectEvent('projects.link.created', {
+    uuid: 'l1', task: 't2', project: PROJECT, revision: 11,
+  });
+  settle();
+  assert.deepStrictEqual(board.requests, ['/projects/p/tasks/t1/panel -> task-panel']);
+});
+
 test('a change to a part of the open task reloads it', () => {
   const board = makeBoard({ content: 100, panel: 10 });
   board.panelTaskUuid = 't1';

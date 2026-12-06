@@ -11,9 +11,7 @@ from rest_framework.generics import (
 from rest_framework.response import Response
 
 from workspace.common.views import LinkView, taken_value_refused
-from workspace.core.events import emit
 
-from ..events import ProjectDeleted, ProjectUpdated
 from ..filters import ProjectFilter
 from ..models import Project, ProjectMember, ProjectNotificationLevel
 from ..queries import get_project_role, user_project_ids
@@ -22,9 +20,8 @@ from ..serializers import (
     ProjectNotificationLevelSerializer,
     ProjectSerializer,
 )
-from ..services.announcements import announce, project_readers
 from ..services.conversion import convert_project_type
-from ..services.projects import create_project
+from ..services.projects import create_project, delete_project, update_project
 from .context import (
     ProjectContextMixin,
     RuleErrorsMixin,
@@ -148,8 +145,7 @@ class ProjectDetailView(_OneProjectMixin, RetrieveUpdateDestroyAPIView):
         if "is_archived" in serializer.validated_data:
             self._require_archiving(project, serializer.validated_data["is_archived"])
         with taken_value_refused("key", _("Another project already uses this key.")):
-            serializer.save()
-        announce(ProjectUpdated, project, actor=request.user)
+            update_project(project, serializer.validated_data, actor=request.user)
         return Response(serializer.data)
 
     def _require_archiving(self, project, archived):
@@ -169,11 +165,7 @@ class ProjectDetailView(_OneProjectMixin, RetrieveUpdateDestroyAPIView):
         return super().destroy(request, *args, **kwargs)
 
     def perform_destroy(self, project):
-        # Both are gone once the rows are: its identifier off the instance,
-        # and who could open it with its members.
-        uuid, told = project.pk, project_readers(project)
-        project.delete()
-        emit(ProjectDeleted, {"project": uuid}, actor=self.request.user, to=told)
+        delete_project(project, actor=self.request.user)
 
 
 @extend_schema(
@@ -195,7 +187,6 @@ class ProjectConvertView(_OneProjectMixin, GenericAPIView):
         body = ProjectConvertSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         convert_project_type(project, body.validated_data["type"], actor=request.user)
-        announce(ProjectUpdated, project, actor=request.user)
         return Response(self.get_serializer(project).data)
 
 
@@ -216,7 +207,6 @@ class ProjectNotificationLevelView(ProjectContextMixin, LinkView):
 
     queryset = Project.objects.none()
     serializer_class = ProjectNotificationLevelSerializer
-    announces = {"PUT": None, "DELETE": None}
 
     def resolve_project(self, uuid, **kwargs):
         return super().resolve_project(uuid)

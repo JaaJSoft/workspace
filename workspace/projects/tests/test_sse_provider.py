@@ -1,20 +1,31 @@
 import re
+from pathlib import Path
+from unittest import mock
 
 from django.contrib.auth.models import Group
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from workspace import projects
 from workspace.ai.tests.agents import tool_context
 from workspace.core.sse_registry import read_user_events
 from workspace.core.tests.streams import OpenStream
-from workspace.projects.ai_tools import MoveTaskParams, ProjectsToolProvider
+from workspace.projects.ai_tools import (
+    CommentOnTaskParams,
+    MoveTaskParams,
+    ProjectsToolProvider,
+)
+from workspace.projects.services.members import add_member
 from workspace.projects.services.revisions import next_revision, project_revision
-from workspace.projects.services.tasks import create_task
+from workspace.projects.services.tasks import (
+    create_task,
+    delete_task,
+    reorder_tasks,
+    update_task,
+)
 from workspace.projects.sse_provider import SLUG
-from workspace.projects.urls import urlpatterns
-from workspace.projects.views.context import ProjectContextMixin
 
 from .base import ProjectTestMixin
 
@@ -225,7 +236,7 @@ class EachWriteSaysWhatItWroteTests(_LiveUpdatesBase, APITestCase):
         """A page matches the uuid of an event against the one it holds."""
         other = create_task(self.project, self.admin, title="Other")
         backlog = self.project.statuses.get(name="Backlog")
-        shouted = [str(task.uuid).upper() for task in (self.task, other)]
+        shouted = [str(task.uuid).upper() for task in (other, self.task)]
         self._send(
             "post",
             f"{self.api}/tasks/reorder",
@@ -242,9 +253,10 @@ class EachWriteSaysWhatItWroteTests(_LiveUpdatesBase, APITestCase):
                     "projects.task.reordered",
                     self._in_the_project(status=str(backlog.uuid)),
                 ),
+                # In the order the service locked them, whatever the request's.
                 *(
-                    ("projects.task.deleted", self._in_the_project(uuid=str(task.uuid)))
-                    for task in (self.task, other)
+                    ("projects.task.deleted", self._in_the_project(uuid=uuid))
+                    for uuid in sorted(str(task.uuid) for task in (other, self.task))
                 ),
             ],
         )
@@ -288,24 +300,31 @@ class EachWriteSaysWhatItWroteTests(_LiveUpdatesBase, APITestCase):
         self.assertEqual(deleted[1]["subject"], str(self.project.uuid))
 
 
-class EveryWriteDeclaresItsEventTests(TestCase):
-    def test_a_write_of_a_project_view_names_what_it_announces(self):
-        """A view that forgot would change the project and tell nobody: it
-        names an event for each write it takes, or None for one that changes
-        nothing anyone else is shown."""
-        silent = sorted(
-            f"{view.__name__}.{method}"
-            for view in {pattern.callback.view_class for pattern in urlpatterns}
-            if issubclass(view, ProjectContextMixin)
-            for method in ("post", "put", "patch", "delete")
-            if method in view.http_method_names
-            and hasattr(view, method)
-            and method.upper() not in view.announces
+class OnlyServicesAnnounceTests(SimpleTestCase):
+    def test_nothing_outside_the_services_announces(self):
+        """One fact has one emitter, the service that writes it. A view or a
+        tool announcing next to the service it calls says it twice, and one
+        announcing in its place leaves every other caller silent."""
+        module = Path(projects.__file__).parent
+        announcing = re.compile(
+            r"\b(?:emit|announce|announce_each|push_event|notify_sse)\("
         )
-        self.assertEqual(silent, [])
+        elsewhere = sorted(
+            path.relative_to(module).as_posix()
+            for path in module.rglob("*.py")
+            if not {"services", "tests", "migrations"} & set(path.parts)
+            and announcing.search(path.read_text(encoding="utf-8"))
+        )
+        self.assertEqual(elsewhere, [])
 
 
-class AssistantChangeTests(_LiveUpdatesBase, TestCase):
+class WhoeverCallsTheServiceTests(_LiveUpdatesBase, TestCase):
+    """A request is one caller of a service among others: what the service
+    announces, it announces for all of them."""
+
+    def _types(self, user=None):
+        return [event_type for event_type, _data in announced(user or self.admin)]
+
     def test_a_task_moved_by_the_assistant_is_announced(self):
         with self.captureOnCommitCallbacks(execute=True):
             ProjectsToolProvider().move_task(
@@ -315,6 +334,55 @@ class AssistantChangeTests(_LiveUpdatesBase, TestCase):
         [(event_type, data)] = announced(self.admin)
         self.assertEqual(event_type, "projects.task.updated")
         self.assertEqual(data["uuid"], str(self.task.uuid))
+
+    def test_a_comment_posted_by_the_assistant_is_announced_once(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            ProjectsToolProvider().comment_on_task(
+                tool_context(user=self.member),
+                CommentOnTaskParams(task_uuid=str(self.task.uuid), body="On it."),
+            )
+        [(event_type, data)] = announced(self.admin)
+        self.assertEqual(event_type, "projects.comment.created")
+        self.assertEqual(data["task"], str(self.task.uuid))
+
+    def test_a_service_called_with_no_request_announces(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            task = create_task(self.project, self.admin, title="From a script")
+            add_member(self.project, self.outsider)
+            delete_task(task, actor=self.admin)
+
+        self.assertEqual(
+            self._types(),
+            ["projects.task.created", "projects.member.added", "projects.task.deleted"],
+        )
+
+    def test_a_task_changed_in_two_ways_at_once_is_said_once(self):
+        """A request that edits a task and moves it goes through one service,
+        which says it once, not once per thing it changed."""
+        done = self.project.statuses.get(name="Done")
+        with self.captureOnCommitCallbacks(execute=True):
+            update_task(
+                self.task, {"title": "Ship it today", "status": done}, actor=self.admin
+            )
+
+        self.assertEqual(self._types(), ["projects.task.updated"])
+
+    def test_a_drop_into_another_column_names_the_task_that_moved(self):
+        other = create_task(self.project, self.admin, title="Other")
+        done = self.project.statuses.get(name="Done")
+        with self.captureOnCommitCallbacks(execute=True):
+            reorder_tasks(self.project, done, [other.uuid], actor=self.admin)
+
+        self.assertEqual(
+            announced(self.member),
+            [
+                ("projects.task.reordered", self._about(status=str(done.uuid))),
+                ("projects.task.updated", self._about(uuid=str(other.uuid))),
+            ],
+        )
+
+    def _about(self, **about):
+        return {"project": str(self.project.uuid), "revision": mock.ANY, **about}
 
 
 class PageRevisionTests(_LiveUpdatesBase, TestCase):

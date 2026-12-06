@@ -14,7 +14,6 @@ from workspace.common.views import taken_value_refused
 from ..actions import ProjectActionRegistry
 from ..models import Project, ProjectMember, Task
 from ..queries import get_project_role
-from ..services.announcements import announce, project_readers
 from ..services.members import ProjectRuleError
 
 
@@ -39,13 +38,8 @@ class ProjectContextMixin(RuleErrorsMixin):
     access, so existence is never leaked. Mutating endpoints must call
     _require_admin/_require_writable explicitly on top.
 
-    A write that succeeds is announced to whoever can open the project:
-    ``announces`` names the event of each write the view takes, by its HTTP
-    method, and None for a write that changes nothing anyone else is shown
-    (the caller's own notification level).
+    A view announces nothing: the service it hands a write to does.
     """
-
-    announces = {}
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
@@ -66,48 +60,6 @@ class ProjectContextMixin(RuleErrorsMixin):
         """The caller's role on the project ``resolve_project`` found; a view
         that read it while finding the project answers from what it read."""
         return get_project_role(self.request.user, project)
-
-    def changed_task_uuid(self):
-        """The task a write of this view changed, for the pages showing it."""
-        return self.kwargs.get("task_uuid")
-
-    def finalize_response(self, request, response, *args, **kwargs):
-        response = super().finalize_response(request, response, *args, **kwargs)
-        event_cls = self.announces.get(request.method)
-        if (
-            event_cls is not None
-            and getattr(self, "project", None) is not None
-            and succeeded(response)
-        ):
-            self.announce(event_cls, response)
-        return response
-
-    def announce(self, event_cls, response):
-        """Say *event_cls* of each row the request wrote."""
-        rows = self.written(response)
-        # Who is told is read as an event goes out: once for a whole batch,
-        # not once per row.
-        told = project_readers(self.project) if len(rows) > 1 else None
-        for uuid in rows:
-            announce(
-                event_cls,
-                self.project,
-                actor=self.request.user,
-                to=told,
-                uuid=uuid,
-                task=self.changed_task_uuid(),
-            )
-
-    def written(self, response):
-        """The rows the request wrote: those it answers with, or the one its
-        path names when it answers nothing. A write to a collection as a
-        whole (a reorder) names none."""
-        answered = response.data
-        if isinstance(answered, list):
-            return [row["uuid"] for row in answered]
-        if isinstance(answered, dict) and "uuid" in answered:
-            return [answered["uuid"]]
-        return [self.kwargs.get("uuid")]
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
@@ -201,18 +153,32 @@ class ManagedRowsMixin:
 
 
 class NamedRowWritesMixin:
-    """Create and update of a row whose name is unique in its project."""
+    """Writes of a row whose name is unique in its project, each handed to
+    the service that makes it."""
 
     # What a writer who lost the name to another one is told.
     name_taken = None
+    # The services of the row, as static methods: ``create_row(project,
+    # actor=..., **fields)``, ``update_row(row, changes, actor=...)`` and
+    # ``delete_row(row, actor=...)``.
+    create_row = None
+    update_row = None
+    delete_row = None
 
     def perform_create(self, serializer):
         with taken_value_refused("name", self.name_taken):
-            serializer.save(project=self.project)
+            serializer.instance = self.create_row(
+                self.project, actor=self.request.user, **serializer.validated_data
+            )
 
     def perform_update(self, serializer):
         with taken_value_refused("name", self.name_taken):
-            serializer.save()
+            self.update_row(
+                serializer.instance, serializer.validated_data, actor=self.request.user
+            )
+
+    def perform_destroy(self, instance):
+        self.delete_row(instance, actor=self.request.user)
 
 
 # The registry action a write to each task field performs.

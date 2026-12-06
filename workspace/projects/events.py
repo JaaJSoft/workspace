@@ -21,8 +21,9 @@ class _InAProject(Event):
     """Told to everyone who can open the project, the author included: their
     other pages must follow too.
 
-    Announced through ``services.announcements.announce``, which hands the
-    class what the event is about and the project it is told to.
+    Announced by the service that makes the change, and by it alone,
+    through ``services.announcements.announce``, which hands the class what
+    the event is about and the project it is told to.
     """
 
     project = serializers.UUIDField()
@@ -222,8 +223,8 @@ class AttachmentDeleted(_AboutAPartOfATask):
 
 
 class LinkCreated(_AboutAPartOfATask):
-    """A link between two tasks, told to the project of the task it was made
-    from."""
+    """A link between two tasks. It names the task it starts from, and is
+    told to that task's project."""
 
     type = "projects.link.created"
 

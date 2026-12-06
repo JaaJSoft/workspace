@@ -1,4 +1,3 @@
-from django.utils import timezone
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework.exceptions import PermissionDenied
@@ -7,11 +6,10 @@ from rest_framework.permissions import SAFE_METHODS
 
 from workspace.notifications.services.notifications import mark_source_read
 
-from .. import events
 from ..models import TaskComment
 from ..queries import project_users
 from ..serializers import TaskCommentSerializer
-from ..services.comments import add_comment, notify_comment_edited
+from ..services.comments import add_comment, delete_comment, edit_comment
 from .context import ProjectRowMixin, TaskRowsMixin
 
 
@@ -42,8 +40,6 @@ class _MentionsMixin:
     post=extend_schema(summary="Comment on a task"),
 )
 class CommentListView(_MentionsMixin, TaskRowsMixin, ListCreateAPIView):
-    announces = {"POST": events.CommentCreated}
-
     def get_queryset(self):
         return (
             self.task.comments.filter(deleted_at__isnull=True)
@@ -74,7 +70,6 @@ class CommentListView(_MentionsMixin, TaskRowsMixin, ListCreateAPIView):
     ),
 )
 class CommentDetailView(_MentionsMixin, ProjectRowMixin, RetrieveUpdateDestroyAPIView):
-    announces = {"PATCH": events.CommentUpdated, "DELETE": events.CommentDeleted}
     http_method_names = ["get", "patch", "delete", "head", "options"]
     project_path = "task__project"
 
@@ -91,17 +86,13 @@ class CommentDetailView(_MentionsMixin, ProjectRowMixin, RetrieveUpdateDestroyAP
         if self.row.author_id != request.user.pk:
             raise PermissionDenied(_("You can only modify your own comments."))
 
-    def changed_task_uuid(self):
-        return self.row.task_id
-
     def perform_update(self, serializer):
         comment = serializer.instance
-        old_body = comment.body
-        comment.body = serializer.validated_data.get("body", old_body)
-        comment.edited_at = timezone.now()
-        comment.save(update_fields=["body", "edited_at"])
-        notify_comment_edited(comment.task, self.request.user, old_body, comment.body)
+        edit_comment(
+            comment,
+            serializer.validated_data.get("body", comment.body),
+            actor=self.request.user,
+        )
 
     def perform_destroy(self, comment):
-        comment.deleted_at = timezone.now()
-        comment.save(update_fields=["deleted_at"])
+        delete_comment(comment, actor=self.request.user)

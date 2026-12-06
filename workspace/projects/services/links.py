@@ -4,8 +4,10 @@ from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils.translation import gettext, gettext_noop
 
+from ..events import LinkCreated, LinkDeleted
 from ..models import Task, TaskEvent, TaskLink, TaskStatus
 from ..queries import user_project_ids
+from .announcements import announce
 from .events import link_direction_label, record_task_event
 from .members import ProjectRuleError
 
@@ -77,7 +79,14 @@ def create_link(anchor, other, relation, *, actor=None):
             # serialize the pre-check; the unique constraint is the backstop.
             raise ProjectRuleError(gettext(_DUPLICATE_DETAIL)) from None
         _record_link_events(link, TaskEvent.Type.LINKED, actor)
+        _announce_link(LinkCreated, link, actor)
     return link
+
+
+def _announce_link(event_cls, link, actor):
+    """Told to the project of the task the link starts from, which it names."""
+    source = link.source
+    announce(event_cls, source.project, actor=actor, uuid=link.pk, task=source.pk)
 
 
 def delete_link(link, *, actor=None):
@@ -90,6 +99,7 @@ def delete_link(link, *, actor=None):
         deleted, _ = TaskLink.objects.filter(pk=link.pk).delete()
         if deleted:
             _record_link_events(link, TaskEvent.Type.UNLINKED, actor)
+            _announce_link(LinkDeleted, link, actor)
 
 
 def _reaches_through_blocks(start, wanted):

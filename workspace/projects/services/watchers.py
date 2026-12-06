@@ -15,8 +15,10 @@ from django.utils.translation import gettext
 from workspace.notifications.services.notifications import notify_stream
 from workspace.users.services.settings import in_recipient_languages
 
+from ..events import TaskUpdated
 from ..models import TaskStatus, TaskWatcher
 from ..queries import project_users
+from .announcements import announce
 from .notification_levels import apply_levels
 
 
@@ -25,15 +27,26 @@ def set_watch_state(task, user, *, muted):
     watcher, created = TaskWatcher.objects.get_or_create(
         task=task, user=user, defaults={"muted": muted}
     )
+    changed = created
     if not created and watcher.muted != muted:
         watcher.muted = muted
         watcher.save(update_fields=["muted"])
+        changed = True
+    if changed:
+        _announce_watchers(task, user)
     return watcher
 
 
 def clear_watch_state(task, user):
     """Drop the explicit state; the implicit rules decide again."""
-    TaskWatcher.objects.filter(task=task, user=user).delete()
+    cleared, _ = TaskWatcher.objects.filter(task=task, user=user).delete()
+    if cleared:
+        _announce_watchers(task, user)
+
+
+def _announce_watchers(task, user):
+    # Who watches a task shows on it.
+    announce(TaskUpdated, task.project, actor=user, uuid=task.pk)
 
 
 def auto_watch(task, users):

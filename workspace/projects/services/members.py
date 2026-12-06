@@ -2,7 +2,9 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
+from ..events import MemberAdded, MemberRemoved, MemberUpdated
 from ..models import Project, ProjectMember, ProjectNotificationLevel
+from .announcements import announce, project_readers
 
 
 class ProjectRuleError(Exception):
@@ -42,7 +44,7 @@ def _other_active_admins_locked(member):
     return any(pk != member.pk for pk in admin_pks)
 
 
-def add_member(project, user, *, role=ProjectMember.Role.MEMBER):
+def add_member(project, user, *, role=ProjectMember.Role.MEMBER, actor=None):
     """Add *user* to *project*.
 
     If the user is new to the project, creates a membership at the given role.
@@ -64,11 +66,13 @@ def add_member(project, user, *, role=ProjectMember.Role.MEMBER):
             member.save(update_fields=["role", "left_at"])
         else:
             # Member is active; route through change_member_role for guard checks.
-            return change_member_role(member, role)
+            return change_member_role(member, role, actor=actor)
+    announce(MemberAdded, project, actor=actor, uuid=member.pk)
     return member
 
 
-def change_member_role(member, new_role):
+def change_member_role(member, new_role, *, actor=None):
+    changed = member.role != new_role
     with transaction.atomic():
         if (
             member.role == ProjectMember.Role.ADMIN
@@ -78,10 +82,12 @@ def change_member_role(member, new_role):
             raise LastAdminError(_("Cannot demote the last admin of a project."))
         member.role = new_role
         member.save(update_fields=["role"])
+    if changed:
+        announce(MemberUpdated, member.project, actor=actor, uuid=member.pk)
     return member
 
 
-def remove_member(member):
+def remove_member(member, *, actor=None):
     """Deactivate a membership (sets left_at); also used for self-leave.
 
     No-op on already-departed rows: the original departure timestamp is
@@ -109,4 +115,13 @@ def remove_member(member):
             ProjectNotificationLevel.objects.filter(
                 project_id=member.project_id, user_id=member.user_id
             ).delete()
+        project = member.project
+        announce(
+            MemberRemoved,
+            project,
+            actor=actor,
+            # The member too: taken out, they are no longer among the readers.
+            to={*project_readers(project), member.user_id},
+            uuid=member.pk,
+        )
     return member

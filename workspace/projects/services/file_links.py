@@ -16,7 +16,9 @@ from workspace.files.models import FileShare
 from workspace.files.queries import get_permissions_bulk
 from workspace.files.services.sharing import share_file, unshare_file
 
+from ..events import FileLinkCreated, FileLinkDeleted
 from ..models import Task, TaskEvent, TaskFileLink
+from .announcements import announce, announce_each
 from .events import record_task_event
 from .members import ProjectRuleError
 
@@ -91,11 +93,30 @@ def link_files(user, task, files, *, permission=FileShare.Permission.READ_ONLY):
                 to_value=file_obj.name[:100],
                 to_ref=file_obj.uuid,
             )
+        announce_each(
+            FileLinkCreated,
+            project,
+            [link.pk for link in created],
+            actor=user,
+            task=task.pk,
+        )
     return created
 
 
 def unlink_file(link, *, actor=None):
-    """Remove *link*, leaving a FILE_UNLINKED event on the task.
+    """Remove *link* from its task, and say so."""
+    # Its identifier is taken off the instance by the deletion.
+    uuid, task = link.pk, link.task
+    if drop_file_link(link, actor=actor):
+        announce(FileLinkDeleted, task.project, actor=actor, uuid=uuid, task=task.pk)
+
+
+def drop_file_link(link, *, actor=None):
+    """Remove *link*, leaving a FILE_UNLINKED event on the task. Whether it
+    was still there to remove.
+
+    Announces nothing: ``unlink_file`` does, and a task that is deleted
+    speaks for the links that go with it.
 
     A share the link flow created (``owns_share``) is revoked once its last
     link goes: while other links remain, the flag moves to the oldest of
@@ -121,7 +142,7 @@ def unlink_file(link, *, actor=None):
         )
         if share is None or owns_share is None:
             # Unlinked meanwhile, by a concurrent call that already did it all.
-            return
+            return False
         file_obj = share.file
         record_task_event(
             link.task,
@@ -132,7 +153,7 @@ def unlink_file(link, *, actor=None):
         )
         link.delete()
         if not owns_share:
-            return
+            return True
         heir = (
             TaskFileLink.objects.filter(share=share)
             .order_by("created_at", "uuid")
@@ -141,10 +162,11 @@ def unlink_file(link, *, actor=None):
         if heir is not None:
             heir.owns_share = True
             heir.save(update_fields=["owns_share"])
-            return
+            return True
         unshare_file(
             file_obj, target_project=share.shared_with_project, acting_user=actor
         )
+    return True
 
 
 def file_links_for_task(task):

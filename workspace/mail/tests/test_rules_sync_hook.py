@@ -99,6 +99,9 @@ class SyncRulesHookTests(TestCase):
     ):
         """A misbehaving rule must never abort the sync - the AI dispatch
         and the rest of the sync pipeline still run."""
+        # Synced before: a first pass dispatches nothing to the AI.
+        self.folder.last_sync_uid = 1
+        self.folder.save(update_fields=["last_sync_uid"])
         with self.assertLogs("workspace.mail.services.imap_sync", level="ERROR"):
             # No exception propagates.
             _sync_one_new_message(self.account, self.folder)

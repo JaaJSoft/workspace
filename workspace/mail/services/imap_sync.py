@@ -227,11 +227,13 @@ def _read_mailbox(client, account, folder, selected, state, known):
             MailMessage.objects.filter(folder=folder).delete()
             folder.uid_validity = uid_validity
             folder.last_sync_uid = 0
+            folder.first_synced_at = None
             folder.remote_state = None
             folder.save(
                 update_fields=[
                     "uid_validity",
                     "last_sync_uid",
+                    "first_synced_at",
                     "remote_state",
                     "updated_at",
                 ]
@@ -247,7 +249,7 @@ def _read_mailbox(client, account, folder, selected, state, known):
     # UIDVALIDITY reset just above, which purges the folder and re-imports
     # everything - as silent an event as a first sync. Reading it at the end
     # would always say "not initial", because the cursor advances below.
-    was_initial_sync = folder.last_sync_uid == 0
+    was_initial_sync = folder.last_sync_uid == 0 and folder.first_synced_at is None
 
     # The stored messages, read before the server is asked what it holds
     # and never after. A message stored while the pass runs (a draft saved,
@@ -298,7 +300,9 @@ def _read_mailbox(client, account, folder, selected, state, known):
         if was_initial_sync:
             folder.last_sync_uid = 0
 
-    refresh_folder_counts(folder, also_save=["last_sync_uid"])
+    if was_initial_sync and error is None:
+        folder.first_synced_at = dj_timezone.now()
+    refresh_folder_counts(folder, also_save=["last_sync_uid", "first_synced_at"])
 
     # A message that could not be stored (a locked database, a storage
     # error on an attachment) is fetched again by the next pass, as long as
@@ -474,8 +478,14 @@ def _after_import(account, folder, new_message_uuids, was_initial_sync):
 
     # Classify and extract are gated by independent per-user toggles AND
     # wrapped in independent try/except blocks so a failure dispatching one
-    # never prevents the other.
-    if new_message_uuids and folder.receives_new_mail:
+    # never prevents the other. A first pass (a new account, a UIDVALIDITY
+    # reset) imports up to 200 messages of every folder: they wait for the
+    # user's night instead, at the lowest priority.
+    if was_initial_sync and folder.receives_new_mail and folder.last_sync_uid:
+        from workspace.mail.services.ai_backfill import schedule_backfill
+
+        schedule_backfill(folder)
+    if new_message_uuids and folder.receives_new_mail and not was_initial_sync:
         try:
             from workspace.ai.client import is_ai_enabled
             from workspace.mail.services.ai_settings import (
@@ -495,10 +505,7 @@ def _after_import(account, folder, new_message_uuids, was_initial_sync):
                         dispatch(
                             owner=account.owner,
                             task_type=AITask.TaskType.CLASSIFY,
-                            input_data={
-                                "message_uuids": new_message_uuids,
-                                "suppress_notifications": was_initial_sync,
-                            },
+                            input_data={"message_uuids": new_message_uuids},
                         )
                         dispatched.append("classify")
                     except Exception:

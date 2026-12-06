@@ -144,6 +144,9 @@ class MailFolder(models.Model):
     # this folder during sync. Purely local - no IMAP side effect. Does NOT
     # affect AI event extraction or user-defined rules.
     ai_classify_disabled = models.BooleanField(default=False)
+    # The last UID of a first sync whose messages wait for the nightly AI
+    # backfill (mail/services/ai_backfill.py). None when nothing waits.
+    ai_backfill_uid = models.BigIntegerField(null=True, blank=True)
 
     # Merged duplicates: this folder is a synonym of `alias_of`, and the app
     # reads, counts and files under that one instead. Purely local - the
@@ -161,6 +164,10 @@ class MailFolder(models.Model):
     message_count = models.IntegerField(default=0)
     unread_count = models.IntegerField(default=0)
     last_sync_uid = models.BigIntegerField(default=0)
+    # When the first sync pass ended without error: an empty folder keeps its
+    # cursor at 0, and the mail it gets next is new, not a first import.
+    # None again after a UIDVALIDITY reset.
+    first_synced_at = models.DateTimeField(null=True, blank=True, editable=False)
     # What the server said of the mailbox when the last complete sync pass
     # selected it (imap_sync.remote_state); None when it cannot be trusted.
     remote_state = models.JSONField(null=True, blank=True, editable=False)

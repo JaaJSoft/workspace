@@ -56,6 +56,16 @@ class DispatchTests(TestCase):
         mock_delay.assert_any_call(str(compose_task.uuid))
         mock_delay.assert_any_call(str(reply_task.uuid))
 
+    @patch("workspace.ai.tasks.mail.classify_mail_messages.apply_async")
+    def test_dispatch_overrides_the_workers_priority(self, mock_apply_async):
+        ai_task = dispatch(
+            owner=self.user,
+            task_type=AITask.TaskType.CLASSIFY,
+            input_data={"message_uuids": ["u1"]},
+            priority=9,
+        )
+        mock_apply_async.assert_called_once_with(args=[str(ai_task.uuid)], priority=9)
+
     @patch("workspace.ai.tasks.mail.classify_mail_messages.delay")
     def test_classify_dispatch(self, mock_delay):
         ai_task = dispatch(

@@ -579,10 +579,12 @@ msgstr[1] "%(count)s d’ans"
 msgstr[2] "%(count)s ans"
 
 #: services/preferences.py
+msgctxt "contact sort order"
 msgid "Recently added"
 msgstr "Ajoutés récemment"
 
 #: services/preferences.py
+msgctxt "contact sort order"
 msgid "Most contacted"
 msgstr "Plus contactés"
 

@@ -5,6 +5,7 @@ value; the reader still falls back to the default on one.
 """
 
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import pgettext_lazy
 
 from workspace.users.services.settings import get_setting
 
@@ -16,8 +17,10 @@ RECENTLY_ADDED = "recently_added"
 MOST_CONTACTED = "most_contacted"
 SORT_CHOICES = (
     (BY_NAME, _("Name")),
-    (RECENTLY_ADDED, _("Recently added")),
-    (MOST_CONTACTED, _("Most contacted")),
+    # The context keeps them apart from the same words in other modules,
+    # whose French agrees with another noun.
+    (RECENTLY_ADDED, pgettext_lazy("contact sort order", "Recently added")),
+    (MOST_CONTACTED, pgettext_lazy("contact sort order", "Most contacted")),
 )
 SORTS = tuple(value for value, _label in SORT_CHOICES)
 

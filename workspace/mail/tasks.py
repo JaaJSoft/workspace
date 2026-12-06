@@ -13,6 +13,7 @@ from workspace.common.logging import scrub
 from workspace.common.task_priority import (
     BACKGROUND_PRIORITY,
     INTERACTIVE_PRIORITY,
+    LOW_PRIORITY,
     NORMAL_PRIORITY,
 )
 
@@ -215,3 +216,30 @@ def backfill_ai():
     from workspace.mail.services.ai_backfill import backfill_due_folders
 
     return backfill_due_folders()
+
+
+@shared_task(name="mail.count_correspondents", priority=LOW_PRIORITY, max_retries=0)
+def count_account_correspondents(account_uuid):
+    """Recount the addresses one account exchanged messages with."""
+    from workspace.mail.models import MailAccount
+    from workspace.mail.services.correspondents import count_correspondents
+
+    account = MailAccount.objects.filter(uuid=account_uuid).first()
+    if account is None:
+        return {"status": "not_found"}
+    return {"status": "ok", "correspondents": count_correspondents(account)}
+
+
+@shared_task(
+    name="mail.count_all_correspondents", priority=BACKGROUND_PRIORITY, max_retries=0
+)
+def count_all_correspondents():
+    """Recount every active account: what no sync queued a recount for (a
+    folder deleted on the server, the accounts synced before counts existed)."""
+    from workspace.mail.models import MailAccount
+
+    accounts = MailAccount.objects.filter(is_active=True).values_list("uuid", flat=True)
+    for account_uuid in accounts:
+        count_account_correspondents.apply_async(
+            args=[str(account_uuid)], priority=BACKGROUND_PRIORITY
+        )

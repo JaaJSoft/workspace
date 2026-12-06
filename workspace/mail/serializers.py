@@ -19,6 +19,7 @@ from workspace.users.serializers import UserSummarySerializer
 from .models import (
     MailAccount,
     MailAttachment,
+    MailCorrespondent,
     MailExtraction,
     MailFolder,
     MailLabel,
@@ -709,6 +710,29 @@ class SaveAttachmentToFilesSerializer(serializers.Serializer):
         if folder is None or not can_create_in(user, folder):
             raise unreachable()
         return folder
+
+
+class MailCorrespondentSerializer(ApiModelSerializer):
+    account = SummaryField(MailAccountSummarySerializer, read_only=True)
+    message_count = serializers.IntegerField(
+        read_only=True,
+        help_text=(
+            "Messages of the account sent by or to the address, each counted "
+            "once whatever the folders holding it. Spam and drafts are left out."
+        ),
+    )
+
+    class Meta:
+        model = MailCorrespondent
+        fields = [
+            "uuid",
+            "account",
+            "email",
+            "name",
+            "message_count",
+            "last_message_at",
+        ]
+        read_only_fields = fields
 
 
 class MailTrustedSenderSerializer(ApiModelSerializer):

@@ -3,6 +3,7 @@ from django.db.models import Prefetch
 from .models import (
     MailAccount,
     MailAttachment,
+    MailCorrespondent,
     MailExtraction,
     MailFolder,
     MailLabel,
@@ -42,6 +43,11 @@ def user_labels(user):
 def user_messages(user):
     """Messages of the user's accounts, soft-deleted ones included."""
     return MailMessage.objects.filter(account_id__in=user_account_ids(user))
+
+
+def user_correspondents(user):
+    """Addresses the user's accounts exchanged messages with, one row per account."""
+    return MailCorrespondent.objects.filter(account_id__in=user_account_ids(user))
 
 
 def user_rules(user):

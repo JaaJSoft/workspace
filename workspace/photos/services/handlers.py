@@ -43,6 +43,13 @@ from .photo_embeddings import (
     pending_embeddings_qs,
     refresh_embedding,
 )
+from .same_picture import (
+    carry_over_appearances,
+    carry_over_embeddings,
+    carry_over_faces,
+    carry_over_media_item,
+    carry_over_sensitive,
+)
 from .sensitive_photos import (
     is_sensitive_candidate,
     pending_sensitive_qs,
@@ -139,6 +146,7 @@ register_processor(
     forget=_forget_photo,
     pending=pending_media_qs,
     process=refresh_media_item,
+    carry_over=carry_over_media_item,
 )
 register_processor(
     "faces",
@@ -147,6 +155,7 @@ register_processor(
     pending=pending_faces_qs,
     process=refresh_faces,
     enabled=faces_catch_up_enabled,
+    carry_over=carry_over_faces,
 )
 register_processor(
     "embeddings",
@@ -156,6 +165,7 @@ register_processor(
     pending=pending_embeddings_qs,
     process=refresh_embedding,
     enabled=embeddings_catch_up_enabled,
+    carry_over=carry_over_embeddings,
 )
 # No applies_to: a photo is tagged by its embedding's task, once its vector
 # is stored; the catch-up tags the ones that path missed, and the photos
@@ -176,6 +186,7 @@ register_processor(
     pending=pending_appearances_qs,
     process=refresh_appearances,
     enabled=appearances_catch_up_enabled,
+    carry_over=carry_over_appearances,
 )
 
 
@@ -187,4 +198,5 @@ register_processor(
     pending=pending_sensitive_qs,
     process=refresh_sensitive,
     enabled=sensitive_catch_up_enabled,
+    carry_over=carry_over_sensitive,
 )

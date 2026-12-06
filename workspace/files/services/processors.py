@@ -7,7 +7,10 @@ places:
 - the upload pipeline (run_pipeline), run once an upload or a content
   replacement commits (run_pipeline_on_event). It runs every processor that
   declares ``applies_to``, in ``order``, and walks the file's
-  ``processing_status`` from pending to ready;
+  ``processing_status`` from pending to ready. New bytes showing the same
+  picture as the old ones (``FileUpdated.same_picture_as``) are first offered
+  to each processor's ``carry_over``, which keeps what it read from the old
+  ones instead of reading the new ones;
 - the hourly catch-up, the safety net for everything that path missed: files
   older than the processor, a lost dispatch, a blob that could not be read, a
   processor whose output format changed. It owns paging, queueing one task per
@@ -116,6 +119,11 @@ class Processor:
     # stored something in the upload pipeline, rather than when the whole
     # pipeline settles: the thumbnail is ready long before the text is indexed.
     announce: type | None = None
+    # Keeps what was derived from the bytes of the given hash for the file's
+    # current ones, which show the same picture; True when it did, and the
+    # pipeline then skips the processor. Its own rows are re-keyed, nothing is
+    # read: a lossless conversion of a photo leaves its faces and tags alone.
+    carry_over: Callable[[File, str], bool] | None = None
 
     def pending_files(self, *, reanalyze=False):
         """The processor's pending files, or none while it is disabled.
@@ -147,6 +155,7 @@ def register_processor(
     enabled=_always,
     order=DEFAULT_ORDER,
     announce=None,
+    carry_over=None,
 ):
     """Declare a processor; return the registered entry."""
     processor = Processor(
@@ -159,6 +168,7 @@ def register_processor(
         enabled=enabled,
         order=order,
         announce=announce,
+        carry_over=carry_over,
     )
     _PROCESSORS[name] = processor
     return processor
@@ -233,8 +243,12 @@ def redraw_thumbnail(file_obj):
     return stored
 
 
-def run_pipeline(file_uuid):
+def run_pipeline(file_uuid, *, same_picture_as=None):
     """Run every upload processor on one file, then mark it ready.
+
+    *same_picture_as* is the hash of earlier bytes the file's current ones
+    show the same picture as: a processor that carries over what it read from
+    them (``carry_over``) is not run.
 
     The file's ``processing_status`` only moves while the row still holds the
     bytes the run started from: a replacement that lands mid-run set it back to
@@ -260,7 +274,9 @@ def run_pipeline(file_uuid):
     this_content.update(processing_status=Status.PROCESSING)
 
     for processor in registered_processors():
-        if processor.applies_to is None or not processor.enabled():
+        steps = processor.applies_to is not None and processor.enabled()
+        carries = bool(same_picture_as) and processor.carry_over is not None
+        if not steps and not carries:
             continue
         # Reloaded before each step: the scan's verdict, a flag a previous
         # processor set, or a replacement of the content all have to be seen
@@ -271,6 +287,10 @@ def run_pipeline(file_uuid):
             return None
         if file_obj.content_hash != content_hash or file_obj.deleted_at is not None:
             return None
+        if carries and _carry_over(processor, file_obj, same_picture_as):
+            continue
+        if not steps:
+            continue
         if _run_step(processor, file_obj) and processor.announce:
             emit(processor.announce, file_obj)
 
@@ -281,6 +301,20 @@ def run_pipeline(file_uuid):
         return None
     emit(ProcessingSettled, file_obj)
     return Status.READY
+
+
+def _carry_over(processor, file_obj, same_picture_as):
+    """Whether *processor* kept for *file_obj* what it read from the bytes of
+    hash *same_picture_as*. Never raises: a failure only costs a reading."""
+    try:
+        return bool(processor.carry_over(file_obj, same_picture_as))
+    except Exception:
+        logger.exception(
+            "Processor %s could not carry over %s",
+            processor.name,
+            scrub(file_obj.uuid),
+        )
+        return False
 
 
 def _run_step(processor, file_obj):
@@ -418,4 +452,5 @@ def _queue(processor, uuid, *, reanalyze, expires):
 def run_pipeline_on_event(event):
     """Run the upload pipeline on a file whose content just landed."""
     if not overtaken(event):
-        run_pipeline(event["data"]["uuid"])
+        data = event["data"]
+        run_pipeline(data["uuid"], same_picture_as=data.get("same_picture_as"))

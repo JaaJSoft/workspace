@@ -35,7 +35,9 @@ view.
 - **Optimize** converts the files the user picks to a smaller format, when
   they ask: a JPEG becomes a JPEG XL without any loss, about a sixth smaller,
   with its capture date, camera and place. The file keeps its shares, tags,
-  albums and comments, its name ends in `.jxl`, and the original goes to the
+  albums and comments, and the photo library keeps what it read from it
+  (people, faces, automatic tags) instead of reading it again, since the
+  picture is the same. Its name ends in `.jxl`, and the original goes to the
   trash, so the space comes back once the trash is emptied. A file the
   conversion would not shrink is left as it was.
 - **Trash**: deleted items stay restorable, and can still be opened to check

@@ -243,12 +243,13 @@ def redraw_thumbnail(file_obj):
     return stored
 
 
-def run_pipeline(file_uuid, *, converted_from=None):
+def run_pipeline(file_uuid, *, converted_from=None, converted_to=None):
     """Run every upload processor on one file, then mark it ready.
 
-    *converted_from* is the hash of earlier bytes the file's current ones
-    were converted from: a processor that carries over what it derived from
-    them (``carry_over``) is not run.
+    *converted_from* is the hash of earlier bytes that the bytes of hash
+    *converted_to* were converted from. While the file holds the latter, a
+    processor that carries over what it derived from the former
+    (``carry_over``) is not run.
 
     The file's ``processing_status`` only moves while the row still holds the
     bytes the run started from: a replacement that lands mid-run set it back to
@@ -272,10 +273,13 @@ def run_pipeline(file_uuid, *, converted_from=None):
     content_hash = file_obj.content_hash
     this_content = File.objects.filter(pk=file_obj.pk, content_hash=content_hash)
     this_content.update(processing_status=Status.PROCESSING)
+    # Only onto the bytes the conversion wrote: a replacement that landed
+    # since is read like any other.
+    converted = bool(converted_from) and content_hash == converted_to
 
     for processor in registered_processors():
         steps = processor.applies_to is not None and processor.enabled()
-        carries = bool(converted_from) and processor.carry_over is not None
+        carries = converted and processor.carry_over is not None
         if not steps and not carries:
             continue
         # Reloaded before each step: the scan's verdict, a flag a previous
@@ -453,4 +457,8 @@ def run_pipeline_on_event(event):
     """Run the upload pipeline on a file whose content just landed."""
     if not overtaken(event):
         data = event["data"]
-        run_pipeline(data["uuid"], converted_from=data.get("converted_from"))
+        run_pipeline(
+            data["uuid"],
+            converted_from=data.get("converted_from"),
+            converted_to=data.get("content_hash"),
+        )

@@ -325,6 +325,37 @@ window.fileOperations = {
     return window.Alpine.store('fileOperations').run(kind, items, options);
   },
 
+  // *uuids* as one operation per batch of what one operation takes, one
+  // after the other, answered as one report: the counts and errors of all,
+  // the uuids that went through (`done`) and how many were sent (`sent`). A
+  // batch that does not complete (cancelled, interrupted) stops the rest, as
+  // does one the server refuses: kept in `refusal`, or thrown when it is the
+  // first, as run() throws it.
+  async runInBatches(kind, uuids, options) {
+    const size = window.fileOperationsItemLimit();
+    const merged = { status: 'completed', counts: {}, errors: [], done: [], sent: 0, refusal: null };
+    for (let start = 0; start < uuids.length; start += size) {
+      const batch = uuids.slice(start, start + size);
+      let report;
+      try {
+        report = await this.run(kind, batch, options);
+      } catch (error) {
+        if (!merged.sent) throw error;
+        merged.refusal = error;
+        break;
+      }
+      merged.sent += batch.length;
+      for (const [key, count] of Object.entries(report.counts || {})) {
+        merged.counts[key] = (merged.counts[key] || 0) + count;
+      }
+      merged.errors.push(...(report.errors || []));
+      merged.done.push(...window.operationDoneUuids(report, batch));
+      merged.status = report.status;
+      if (report.status !== 'completed') break;
+    }
+    return merged;
+  },
+
   // Tell the user how *report* ended, unless the operations panel already does.
   // *summary* words a success worth announcing; a failure always is.
   announce(report, { summary } = {}) {

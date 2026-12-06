@@ -1318,7 +1318,18 @@ window.photosApp = function photosApp() {
     async optimizeSelection() {
       this.closeSelectionMenu();
       if (!this.selectionOptimizes()) return;
-      if (await this.optimizePhotos(this._selectionOptimizable())) this.clearSelection();
+      // What was selected when asked: photos picked while it runs stay picked.
+      const selected = this.selection.slice();
+      if (await this.optimizePhotos(this._selectionOptimizable())) this._deselect(selected);
+    },
+
+    _deselect(uuids) {
+      const gone = new Set(uuids);
+      uuids.forEach((uuid) => this._markSelected(uuid, false));
+      this.selection = this.selection.filter((uuid) => !gone.has(uuid));
+      if (this.selection.length) return;
+      this._selectionAnchor = null;
+      this.selectionMenu.open = false;
     },
 
     // Converts *uuids* once the user agrees. The pixels do not change, so
@@ -1328,41 +1339,36 @@ window.photosApp = function photosApp() {
       // second click meanwhile would ask, then send, twice.
       if (this.selectionBusy) return false;
       this.selectionBusy = true;
-      // Counted from the reports' counts: their lists of errors stop at fifty.
-      const counts = { done: 0, skipped: 0 };
-      const done = [];
-      let sent = 0;
-      let reason = '';
+      let report = null;
+      let refusal = null;
       try {
         if (!(await window.fileActions.confirmOptimize(uuids.length))) return false;
-        // A whole library is more than one operation takes: sent as several.
-        for (const batch of photosBatches(uuids, window.fileOperationsItemLimit())) {
-          let report;
-          try {
-            report = await window.fileOperations.run('optimize', batch);
-          } catch (err) {
-            reason = reason || photosOperationReason(null, err);
-            break;
-          }
-          sent += batch.length;
-          counts.done += (report.counts && report.counts.done) || 0;
-          counts.skipped += (report.counts && report.counts.skipped) || 0;
-          done.push(...window.operationDoneUuids(report, batch));
-          reason = reason || photosOperationReason(report, null);
+        try {
+          // A whole library is more than one operation takes: sent as several.
+          report = await window.fileOperations.runInBatches('optimize', uuids);
+        } catch (err) {
+          refusal = err;
         }
       } finally {
         this.selectionBusy = false;
       }
       this._forgetActions(uuids);
-      if (done.includes(this.propertiesUuid)) this.closePropertiesPanel();
+      const done = report ? report.done : [];
+      // Read again rather than closed: a photo left as it was is still there.
+      if (done.includes(this.propertiesUuid)) this.reloadPropertiesPanel();
+      // Counted from the counts: the list of errors stops at fifty.
+      const counts = (report && report.counts) || {};
       this._reportEach(
-        counts.done + counts.skipped, uuids.length,
-        sent ? window.fileActions.optimizeSummary({ counts }) : '',
-        reason || gettext('Failed to optimize the photos'),
+        (counts.done || 0) + (counts.skipped || 0), uuids.length,
+        report && report.sent ? window.fileActions.optimizeSummary(report) : '',
+        photosOperationReason(report, refusal || (report && report.refusal))
+          || gettext('Failed to optimize the photos'),
       );
       await this._showConvertedNames(done);
-      // What was never sent stays selected, to try again.
-      return sent === uuids.length;
+      const whole = Boolean(report) && report.sent === uuids.length && report.status === 'completed';
+      // What stays selected, to try again, is offered the actions it now takes.
+      if (!whole && this.selection.length) await this._loadSelectionActions();
+      return whole;
     },
 
     // A converted photo has another name and type, which the viewer and

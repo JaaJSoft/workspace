@@ -213,6 +213,7 @@ class GroupReplaceTests(APITestCase):
                         "actor": actor,
                         "saved_at": ANY,
                         "converted_from": None,
+                        "content_hash": ANY,
                     }
                 ],
                 [],

@@ -88,11 +88,10 @@ class ConvertedPhotoTests(TestCase):
             for h in held
             if h.name == name and h.event["type"] == "files.file.updated"
         ]
-        with patch(
-            "workspace.photos.services.analysis.analyze_media",
-            side_effect=AssertionError("the photo was read again"),
-        ):
+        with patch("workspace.photos.services.analysis.analyze_media") as analyze:
             pipeline.run()
+        # Outside the pipeline, which logs and swallows what a step raises.
+        analyze.assert_not_called()
 
     def test_the_update_says_the_picture_is_the_same(self):
         held = self._optimize()

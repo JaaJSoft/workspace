@@ -72,9 +72,10 @@ def conversion_for(file_obj):
     """The conversion that takes *file_obj*, or None. Runs no query.
 
     A row of unknown size is left alone: nothing says it fits, nor what a
-    conversion would save on it.
+    conversion would save on it. So is one not hashed yet: the conversion
+    checks it reads the bytes the row names, and says which it converted.
     """
-    if file_obj.size is None:
+    if file_obj.size is None or not file_obj.content_hash:
         return None
     for conversion in CONVERSIONS:
         if file_obj.type in conversion.labels and file_obj.size <= conversion.max_size:

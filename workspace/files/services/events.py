@@ -145,6 +145,7 @@ def _announce(event, *, bulk, settle, converted_from):
         delay=SETTLE_SECONDS if settle else None,
         saved_at=event.created_at,
         converted_from=converted_from,
+        content_hash=event.file.content_hash or None,
     )
 
 

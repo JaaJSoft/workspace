@@ -21,7 +21,7 @@ from workspace.files.services.locking import StaleContent
 from workspace.files.services.optimization import converted_name, optimize_item
 from workspace.files.services.refusals import Refusal, Refused
 from workspace.files.services.transfers import Outcome
-from workspace.files.services.trash import soft_delete
+from workspace.files.services.trash import restore, soft_delete
 from workspace.files.tests.operations import outcome_of, run_operation
 from workspace.photos.services.exif import read_metadata
 
@@ -291,6 +291,42 @@ class OptimizeItemTests(OptimizeFixture):
         self.assertEqual((node.name, _read(node)), ("beach.jpg", self.original))
         self.assertFalse(self.trashed().exists())
 
+    def test_a_copy_restored_before_the_take_back_is_left_alone(self):
+        def restored_then_refused(*args, **kwargs):
+            (copy,) = self.trashed()
+            restore(copy, acting_user=self.alice)
+            tree.rename(copy, "recovered.jpg", acting_user=self.alice)
+            raise StaleContent("written")
+
+        with (
+            patch(
+                "workspace.files.services.optimization.update_content",
+                side_effect=restored_then_refused,
+            ),
+            self.assertRaises(Refused),
+        ):
+            optimize_item(self.alice, self.photo)
+
+        recovered = File.objects.get(parent=self.folder, name="recovered.jpg")
+        self.assertIsNone(recovered.deleted_at)
+        self.assertEqual(_read(recovered), self.original)
+
+    def test_bytes_another_file_put_at_the_old_path_are_not_converted(self):
+        # Loaded before the rename, as the operation runner holds it.
+        loaded = File.objects.get(pk=self.photo.pk)
+        tree.rename(self.photo, "sunset.jpg", acting_user=self.alice)
+        newcomer_bytes = _photo()
+        newcomer = self.add("beach.jpg", newcomer_bytes)
+
+        with self.assertRaises(Refused) as refused:
+            optimize_item(self.alice, loaded)
+
+        self.assertEqual(refused.exception.reason, Refusal.STALE)
+        node = File.objects.get(pk=self.photo.pk)
+        self.assertEqual((node.name, _read(node)), ("sunset.jpg", self.original))
+        self.assertEqual(_read(File.objects.get(pk=newcomer.pk)), newcomer_bytes)
+        self.assertFalse(self.trashed().exists())
+
     def test_a_file_whose_bytes_are_gone_is_refused(self):
         self.photo.content.storage.delete(self.photo.content.name)
 
@@ -344,6 +380,13 @@ class OptimizeActionTests(OptimizeFixture):
 
     def test_not_offered_on_a_row_of_unknown_size(self):
         self.photo.size = None
+
+        self.assertNotIn("optimize", self.ids(self.photo, FilePermission.MANAGE))
+
+    def test_not_offered_on_a_row_not_hashed_yet(self):
+        # Its rotation, its crop and what was derived from it are kept by
+        # the hash of what was converted.
+        self.photo.content_hash = ""
 
         self.assertNotIn("optimize", self.ids(self.photo, FilePermission.MANAGE))
 

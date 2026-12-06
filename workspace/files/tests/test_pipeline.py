@@ -297,7 +297,10 @@ class SamePictureTests(PipelineTestCase):
         self._carrying("faces")
         f = self._upload()
 
-        self.assertEqual(run_pipeline(f.uuid, converted_from="old"), Status.READY)
+        self.assertEqual(
+            run_pipeline(f.uuid, converted_from="old", converted_to=f.content_hash),
+            Status.READY,
+        )
 
         self.assertEqual(self.journal, [("faces", "carry_over", "old")])
 
@@ -305,7 +308,7 @@ class SamePictureTests(PipelineTestCase):
         self._carrying("faces", keeps=False)
         f = self._upload()
 
-        run_pipeline(f.uuid, converted_from="old")
+        run_pipeline(f.uuid, converted_from="old", converted_to=f.content_hash)
 
         self.assertEqual(
             self.journal,
@@ -316,9 +319,17 @@ class SamePictureTests(PipelineTestCase):
         self._carrying("faces", raises=True)
         f = self._upload()
 
-        run_pipeline(f.uuid, converted_from="old")
+        run_pipeline(f.uuid, converted_from="old", converted_to=f.content_hash)
 
         self.assertIn(("faces", "process", f.pk), self.journal)
+
+    def test_bytes_written_after_the_conversion_are_read(self):
+        self._carrying("faces")
+        f = self._upload()
+
+        run_pipeline(f.uuid, converted_from="old", converted_to="converted")
+
+        self.assertEqual(self.journal, [("faces", "process", f.pk)])
 
     def test_other_bytes_are_never_offered(self):
         self._carrying("faces")
@@ -334,7 +345,7 @@ class SamePictureTests(PipelineTestCase):
         self._carrying("appearances", applies=False)
         f = self._upload()
 
-        run_pipeline(f.uuid, converted_from="old")
+        run_pipeline(f.uuid, converted_from="old", converted_to=f.content_hash)
 
         self.assertEqual(self.journal, [("appearances", "carry_over", "old")])
 
@@ -344,16 +355,24 @@ class SamePictureTests(PipelineTestCase):
 
         with self.captureOnCommitCallbacks(execute=True):
             update_content(f, ContentFile(b"y", name="a.txt"), converted_from=previous)
+            converted = f.content_hash
             update_content(f, ContentFile(b"z", name="a.txt"))
 
         updates = [data for kind, data in told(self.user) if kind == FileUpdated.type]
         self.assertEqual([data["converted_from"] for data in updates], [previous, None])
+        # Each says which bytes it is about, though the second landed before
+        # the first went out.
+        self.assertEqual(
+            [data["content_hash"] for data in updates], [converted, f.content_hash]
+        )
 
     def test_the_event_hands_it_to_the_pipeline(self):
         self._carrying("faces")
         f = self._upload()
 
-        run_pipeline_on_event(about(FileUpdated, f.pk, converted_from="old"))
+        run_pipeline_on_event(
+            about(FileUpdated, f.pk, converted_from="old", content_hash=f.content_hash)
+        )
 
         self.assertEqual(self.journal, [("faces", "carry_over", "old")])
 

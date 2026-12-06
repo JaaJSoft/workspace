@@ -739,6 +739,93 @@ test('a refused optimization keeps the selection, to try again', async () => {
   assert.deepEqual(Array.from(app.selection), ['a']);
 });
 
+test('a cancelled operation sends no more of the selection', async () => {
+  const sent = [];
+  const { ctx } = load({
+    fileActions: optimizeActions([]),
+    AppAlert: { success() {}, info() {}, warning() {}, error() {} },
+    document: {
+      getElementById: (id) => (id === 'file-operations-item-limit' ? { textContent: '2' } : null),
+      querySelector: () => null,
+    },
+  });
+  ctx.Alpine = {
+    store: () => ({
+      run: async (kind, items) => {
+        sent.push(Array.from(items, (item) => item.uuid || item));
+        return { uuid: 'op', status: 'cancelled', counts: { done: 1 }, errors: [] };
+      },
+    }),
+  };
+
+  const whole = await ctx.photosApp().optimizePhotos(['a', 'b', 'c']);
+
+  assert.deepEqual(sent, [['a', 'b']]);
+  assert.equal(whole, false);
+});
+
+test('photos picked while an optimization runs stay picked', async () => {
+  let answer;
+  const { ctx } = load({
+    fileActions: {
+      confirmOptimize: () => new Promise((resolve) => { answer = resolve; }),
+      optimizeSummary: () => 'Optimized',
+    },
+    AppAlert: { success() {} },
+  });
+  withOperations(ctx);
+  const app = ctx.photosApp();
+  app._actionsCache = { a: [{ id: 'optimize', bulk: true }], b: [] };
+  app.selection = ['a'];
+  app.selectionActions = [];
+
+  const running = app.optimizeSelection();
+  app.selection = ['a', 'b'];
+  answer(true);
+  await running;
+
+  assert.deepEqual(Array.from(app.selection), ['b']);
+});
+
+test('a refused optimization asks again what the selection takes', async () => {
+  const asked = [];
+  const { ctx } = load({
+    fileActions: {
+      ...optimizeActions([]),
+      fetchActions: async (uuids) => {
+        asked.push(Array.from(uuids));
+        return { a: [{ id: 'optimize', bulk: true }] };
+      },
+    },
+    AppAlert: { error() {} },
+  });
+  const refusal = Object.assign(new Error('refused'), { status: 429, body: { detail: 'Too many operations in progress.' } });
+  ctx.Alpine = { store: () => ({ run: () => Promise.reject(refusal) }) };
+  const app = ctx.photosApp();
+  app._actionsCache = { a: [{ id: 'optimize', bulk: true }] };
+  app.selection = ['a'];
+  app.selectionActions = [];
+
+  await app.optimizeSelection();
+
+  assert.deepEqual(asked, [['a']]);
+  assert.equal(app.selectionOptimizes(), true);
+});
+
+test('the open properties of an optimized photo are read again, not closed', async () => {
+  const { ctx } = load({ fileActions: optimizeActions([]), AppAlert: { success() {} } });
+  withOperations(ctx);
+  const app = ctx.photosApp();
+  const calls = [];
+  app.propertiesUuid = 'a';
+  app.reloadPropertiesPanel = () => calls.push('reload');
+  app.closePropertiesPanel = () => calls.push('close');
+
+  await app.optimizePhotos(['a']);
+
+  assert.deepEqual(calls, ['reload']);
+});
+
 test('optimize is off while a selected photo has not been answered for', () => {
   const app = load().ctx.photosApp();
   // The lookup of the second batch failed: what the first answered is kept.

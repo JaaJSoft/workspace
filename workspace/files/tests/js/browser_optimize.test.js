@@ -34,6 +34,7 @@ const JPEG_TO_JPEG_XL = {
 // request that fails.
 function makeBrowser({
   confirmed = true, report = finished({ done: 2 }), conversions = [JPEG_TO_JPEG_XL], refusal = null,
+  itemLimit = null,
 } = {}) {
   const fetched = [];
   const dispatched = [];
@@ -48,7 +49,11 @@ function makeBrowser({
   ], {
     tagsMixin: () => ({ toggleFileTag: async () => {} }),
     propertiesPanelMixin: () => ({}),
-    document: { addEventListener: () => {}, getElementById: () => null, querySelector: () => null },
+    document: {
+      addEventListener: () => {},
+      getElementById: (id) => (id === 'file-operations-item-limit' && itemLimit ? { textContent: String(itemLimit) } : null),
+      querySelector: () => null,
+    },
     CSS: { escape: String },
     location: { pathname: '/files', search: '' },
     getCSRFToken: () => 'token',
@@ -147,6 +152,18 @@ test('a refused optimization keeps the selection, to try again', async () => {
 
   assert.deepEqual(Array.from(alerts), [['error', 'Too many operations in progress.']]);
   assert.deepEqual(dispatched, []);
+});
+
+test('a selection past what one operation takes is sent as several', async () => {
+  const { browser, posted, dispatched } = makeBrowser({ itemLimit: 1 });
+
+  await browser.optimizeItems({ uuids: ['a', 'b'], count: 2 });
+
+  assert.deepEqual(posted(), [
+    [OPERATIONS, { kind: 'optimize', items: [{ uuid: 'a' }] }],
+    [OPERATIONS, { kind: 'optimize', items: [{ uuid: 'b' }] }],
+  ]);
+  assert.deepEqual(dispatched, ['clear-file-selection']);
 });
 
 test('nothing is sent when the user declines', async () => {

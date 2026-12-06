@@ -4,6 +4,7 @@ the subscribers of its events."""
 import logging
 import os
 import time
+from importlib import import_module
 
 from celery import shared_task
 from django.conf import settings
@@ -94,6 +95,19 @@ def purge_stale_uploads():
     if removed:
         logger.info("Removed %d stale upload spool files", removed)
     return removed
+
+
+@shared_task(name="core.purge_expired_sessions", priority=BACKGROUND_PRIORITY)
+def purge_expired_sessions():
+    """Delete the sessions past their expiry, what ``clearsessions`` does.
+
+    Django never drops an expired session by itself: a database-backed store
+    keeps every session that expired instead of being logged out. A cache
+    backend expires its own entries and its ``clear_expired()`` does nothing,
+    so this runs whatever the engine.
+    """
+    engine = import_module(settings.SESSION_ENGINE)
+    engine.SessionStore.clear_expired()
 
 
 # Each subscriber is queued at its own priority, which overrides this one.

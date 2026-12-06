@@ -701,6 +701,54 @@ test('the toast counts the failures the report counts, past the fifty it lists',
   assert.deepEqual(alerts, [['error', 'Locked.']]);
 });
 
+test('a selection past what one operation takes is sent as several', async () => {
+  const alerts = [];
+  const { ctx } = load({
+    fileActions: optimizeActions([]),
+    AppAlert: { success: (m) => alerts.push(m) },
+    document: {
+      getElementById: (id) => (id === 'file-operations-item-limit' ? { textContent: '2' } : null),
+      querySelector: () => null,
+    },
+  });
+  const operations = withOperations(ctx);
+
+  const cleared = await ctx.photosApp().optimizePhotos(['a', 'b', 'c']);
+
+  assert.deepEqual(operations, [['optimize', ['a', 'b']], ['optimize', ['c']]]);
+  assert.deepEqual(alerts, ['Optimized 3']);
+  assert.equal(cleared, true);
+});
+
+test('a refused optimization keeps the selection, to try again', async () => {
+  const alerts = [];
+  const { ctx } = load({
+    fileActions: optimizeActions([]),
+    AppAlert: { error: (m) => alerts.push(m) },
+  });
+  const refusal = Object.assign(new Error('refused'), { status: 429, body: { detail: 'Too many operations in progress.' } });
+  ctx.Alpine = { store: () => ({ run: () => Promise.reject(refusal) }) };
+  const app = ctx.photosApp();
+  app._actionsCache = { a: [{ id: 'optimize', bulk: true }] };
+  app.selection = ['a'];
+  app.selectionActions = [];
+
+  await app.optimizeSelection();
+
+  assert.deepEqual(alerts, ['Too many operations in progress.']);
+  assert.deepEqual(Array.from(app.selection), ['a']);
+});
+
+test('optimize is off while a selected photo has not been answered for', () => {
+  const app = load().ctx.photosApp();
+  // The lookup of the second batch failed: what the first answered is kept.
+  app._actionsCache = { a: [{ id: 'optimize', bulk: true }] };
+  app.selection = ['a', 'b'];
+  app.selectionActions = [];
+
+  assert.equal(app.selectionOptimizes(), false);
+});
+
 test('a converted photo shows its new name and type', async () => {
   const shown = Object.assign(tile({ uuid: 'a' }), { querySelectorAll: () => [], querySelector: () => null });
   const { ctx } = load({

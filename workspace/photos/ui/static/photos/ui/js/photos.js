@@ -1303,7 +1303,10 @@ window.photosApp = function photosApp() {
     // The selected photos a conversion takes. Unlike the other actions, the
     // selection need not be all of them: a library mixes formats.
     _selectionOptimizable() {
+      // Every selected photo answered for: a lookup cut short would offer the
+      // conversion for part of the selection, and clear the rest with it.
       if (this.selectionActions === null) return [];
+      if (this.selection.some((uuid) => !(uuid in this._actionsCache))) return [];
       return this.selection.filter((uuid) => (this._actionsCache[uuid] || [])
         .some((action) => action.id === 'optimize' && action.bulk));
     },
@@ -1325,30 +1328,41 @@ window.photosApp = function photosApp() {
       // second click meanwhile would ask, then send, twice.
       if (this.selectionBusy) return false;
       this.selectionBusy = true;
-      let report = null;
-      let refusal = null;
+      // Counted from the reports' counts: their lists of errors stop at fifty.
+      const counts = { done: 0, skipped: 0 };
+      const done = [];
+      let sent = 0;
+      let reason = '';
       try {
         if (!(await window.fileActions.confirmOptimize(uuids.length))) return false;
-        try {
-          report = await window.fileOperations.run('optimize', uuids);
-        } catch (err) {
-          refusal = err;
+        // A whole library is more than one operation takes: sent as several.
+        for (const batch of photosBatches(uuids, window.fileOperationsItemLimit())) {
+          let report;
+          try {
+            report = await window.fileOperations.run('optimize', batch);
+          } catch (err) {
+            reason = reason || photosOperationReason(null, err);
+            break;
+          }
+          sent += batch.length;
+          counts.done += (report.counts && report.counts.done) || 0;
+          counts.skipped += (report.counts && report.counts.skipped) || 0;
+          done.push(...window.operationDoneUuids(report, batch));
+          reason = reason || photosOperationReason(report, null);
         }
       } finally {
         this.selectionBusy = false;
       }
       this._forgetActions(uuids);
-      const done = report ? window.operationDoneUuids(report, uuids) : [];
       if (done.includes(this.propertiesUuid)) this.closePropertiesPanel();
-      // Counted from the report's counts: its list of errors stops at fifty.
-      const counts = (report && report.counts) || {};
       this._reportEach(
-        (counts.done || 0) + (counts.skipped || 0), uuids.length,
-        report ? window.fileActions.optimizeSummary(report) : '',
-        photosOperationReason(report, refusal) || gettext('Failed to optimize the photos'),
+        counts.done + counts.skipped, uuids.length,
+        sent ? window.fileActions.optimizeSummary({ counts }) : '',
+        reason || gettext('Failed to optimize the photos'),
       );
       await this._showConvertedNames(done);
-      return true;
+      // What was never sent stays selected, to try again.
+      return sent === uuids.length;
     },
 
     // A converted photo has another name and type, which the viewer and

@@ -936,16 +936,18 @@ window.fileBrowser = function fileBrowser() {
       // second click meanwhile would ask, then send, twice.
       if (!selection.count || this._optimizing) return;
       this._optimizing = true;
+      let report = null;
       try {
         if (!(await window.fileActions.confirmOptimize(selection.count))) return;
-        await this._runOperation('optimize', selection.uuids, {
+        report = await this._runOperation('optimize', selection.uuids, {
           query: selection.query,
           summary: (report) => window.fileActions.optimizeSummary(report),
         });
       } finally {
         this._optimizing = false;
       }
-      window.dispatchEvent(new CustomEvent('clear-file-selection'));
+      // Refused: nothing ran, and the selection is there to try again.
+      if (report) window.dispatchEvent(new CustomEvent('clear-file-selection'));
     },
 
     bulkDownload(rows) {

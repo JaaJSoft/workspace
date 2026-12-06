@@ -1,4 +1,4 @@
-{% load i18n %}
+{% load i18n file_filters %}
 {% comment %}
   What moves files around on the user's behalf: the batch operations running
   on the server (Alpine store `fileOperations`, files/ui/js/file_operations.js)
@@ -17,6 +17,8 @@
 {% translate "Cancel: %(name)s" as cancel_operation_label %}
 {% translate "Dismiss: %(name)s" as dismiss_operation_label %}
 {% translate "Unnamed item" as unnamed_item_label %}
+{% operation_item_limit as operation_item_limit %}
+{{ operation_item_limit|json_script:"file-operations-item-limit" }}
 <section
   x-data
   x-init="$store.fileOperations.restore()"

@@ -32,8 +32,11 @@ const JPEG_TO_JPEG_XL = {
 
 // *conversions* is what GET /api/v1/files/conversions answers, or null for a
 // request that fails.
-function makeBrowser({ confirmed = true, report = finished({ done: 2 }), conversions = [JPEG_TO_JPEG_XL] } = {}) {
+function makeBrowser({
+  confirmed = true, report = finished({ done: 2 }), conversions = [JPEG_TO_JPEG_XL], refusal = null,
+} = {}) {
   const fetched = [];
+  const dispatched = [];
   const alerts = [];
   const requests = [];
   const confirms = [];
@@ -50,7 +53,7 @@ function makeBrowser({ confirmed = true, report = finished({ done: 2 }), convers
     location: { pathname: '/files', search: '' },
     getCSRFToken: () => 'token',
     addEventListener: () => {},
-    dispatchEvent: () => true,
+    dispatchEvent: (event) => { dispatched.push(event.type); return true; },
     CustomEvent: FakeEvent,
     fetch: async (url) => {
       fetched.push(url);
@@ -61,7 +64,8 @@ function makeBrowser({ confirmed = true, report = finished({ done: 2 }), convers
   const store = ctx.createFileOperations({
     request: async (url, { method, body }) => {
       requests.push([method, url, body === undefined ? null : JSON.parse(JSON.stringify(body))]);
-      return method === 'POST' ? { ok: true, status: 202, body: report } : { ok: true, status: 204, body: null };
+      if (method !== 'POST') return { ok: true, status: 204, body: null };
+      return refusal || { ok: true, status: 202, body: report };
     },
     notify: () => {},
   });
@@ -78,7 +82,7 @@ function makeBrowser({ confirmed = true, report = finished({ done: 2 }), convers
   };
   const browser = ctx.fileBrowser();
   const posted = () => requests.filter(([method]) => method === 'POST').map(([, url, body]) => [url, body]);
-  return { ctx, browser, alerts, confirms, posted, fetched };
+  return { ctx, browser, alerts, confirms, posted, fetched, dispatched };
 }
 
 test('a selection is optimized in one operation once the user agrees', async () => {
@@ -124,6 +128,25 @@ test('without the conversions the user is still asked, in general terms', async 
 
   assert.match(confirms[0].message, /^Convert 1 file to a more compact format\. Its name changes/);
   assert.equal(posted().length, 1);
+});
+
+test('the selection is cleared once the files went through', async () => {
+  const { browser, dispatched } = makeBrowser();
+
+  await browser.optimizeItems(['a']);
+
+  assert.deepEqual(dispatched, ['clear-file-selection']);
+});
+
+test('a refused optimization keeps the selection, to try again', async () => {
+  const { browser, alerts, dispatched } = makeBrowser({
+    refusal: { ok: false, status: 429, body: { detail: 'Too many operations in progress.' } },
+  });
+
+  await browser.optimizeItems(['a']);
+
+  assert.deepEqual(Array.from(alerts), [['error', 'Too many operations in progress.']]);
+  assert.deepEqual(dispatched, []);
 });
 
 test('nothing is sent when the user declines', async () => {

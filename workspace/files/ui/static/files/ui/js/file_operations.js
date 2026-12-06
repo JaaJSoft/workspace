@@ -112,6 +112,13 @@ window.operationDoneUuids = function operationDoneUuids(report, uuids) {
   return report.status === 'completed' ? uuids.filter((uuid) => !failed.has(uuid)) : [];
 };
 
+// The most items one operation takes, as the operations panel embeds it:
+// a longer list is sent as several operations.
+window.fileOperationsItemLimit = function fileOperationsItemLimit() {
+  const data = document.getElementById('file-operations-item-limit');
+  return data ? JSON.parse(data.textContent) : Infinity;
+};
+
 // The failures the report counts but does not list, past its fifty errors.
 window.operationUnlistedErrorsText = function operationUnlistedErrorsText(operation) {
   const unlisted = ((operation.counts && operation.counts.failed) || 0) - (operation.errors || []).length;

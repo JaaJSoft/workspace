@@ -16,10 +16,12 @@ from django.db import transaction
 from workspace.common.logging import scrub
 from workspace.common.storage.backend import BlobTooLarge
 
+from ..models import File
 from . import storage_ops, tree
 from .announcements import announce_replaced
 from .content_writes import claim_content, update_content
 from .conversions import ConversionFailed, conversion_for
+from .hard_delete import delete_for_good
 from .names import available_node_name
 from .quota import check_write_allowed
 from .refusals import Refusal, Refused, refusals, require_action, require_unlocked
@@ -42,9 +44,11 @@ def optimize_item(user, node):
     conversion = conversion_for(node)
     with tempfile.TemporaryDirectory(prefix="optimize-") as workdir:
         converted = os.path.join(workdir, f"converted.{conversion.extension}")
-        original_size = _convert(node, conversion, converted)
+        _convert(node, conversion, converted)
         converted_size = os.path.getsize(converted)
-        if converted_size >= original_size:
+        # The row's size, not the blob's: the row's hash is checked again
+        # before the write, so it still describes what was converted.
+        if converted_size >= node.size:
             return Outcome.SKIPPED
         with open(converted, "rb") as stream:
             _replace(user, node, conversion, DjangoFile(stream), converted_size)
@@ -53,15 +57,13 @@ def optimize_item(user, node):
 
 
 def _convert(node, conversion, target):
-    """Write the converted form of *node* at *target*, a local path, and
-    answer the size of what was converted."""
+    """Write the converted form of *node* at *target*, a local path."""
     storage = node.content.storage
     try:
         with storage.local_path(
             node.content.name, max_bytes=conversion.max_size
         ) as source:
             conversion.convert(source, target)
-            return os.path.getsize(source)
     except (ConversionFailed, BlobTooLarge) as exc:
         raise Refused(Refusal.NOT_CONVERTIBLE) from exc
     except FileNotFoundError:
@@ -72,16 +74,20 @@ def _convert(node, conversion, target):
 def _replace(user, node, conversion, content, converted_size):
     """Put *content* in place of *node*'s bytes, its original in the trash."""
     expected_hash = node.content_hash
-    original_name = node.name
     with refusals(), transaction.atomic():
         # Before anything moves: a write that landed during the conversion
         # must refuse this one while the blob is still where its row says.
         claim_content(node, user, expected_hash)
+        # Read again once held: a rename or a trip to the trash during the
+        # conversion moved the blob, and another file may have its old name.
+        node.refresh_from_db()
+        require_action("optimize", user, node)
         # The trashed original and the converted file are both kept until the
         # trash is emptied.
         check_write_allowed(
             owner=node.owner_id, group=node.group_id, additional_bytes=converted_size
         )
+        original_name = node.name
         new_name = available_node_name(
             node.owner,
             node.parent,
@@ -92,12 +98,42 @@ def _replace(user, node, conversion, content, converted_size):
         tree.rename(node, new_name, acting_user=user)
         copy = storage_ops.copy_node(node, node.parent, node.owner, name=original_name)
         soft_delete(copy, acting_user=user)
-        update_content(
-            node,
-            content,
-            acting_user=user,
-            expected_hash=expected_hash,
-            check_quota=False,
-            bulk=True,
-            converted_from=expected_hash,
+    # Its own transaction: one rolled back after the bytes are written would
+    # put the row back over the converted bytes, and the original's copy
+    # would go with it.
+    try:
+        with refusals():
+            update_content(
+                node,
+                content,
+                acting_user=user,
+                expected_hash=expected_hash,
+                check_quota=False,
+                bulk=True,
+                converted_from=expected_hash,
+            )
+    except BaseException:
+        _take_back(user, node, copy, original_name, expected_hash)
+        raise
+
+
+def _take_back(user, node, copy, original_name, expected_hash):
+    """Undo the rename and the copy of a conversion whose bytes were not
+    written: the file goes back to its name, and a copy of what it still
+    holds leaves the trash. Best effort: what fails is logged, nothing is lost.
+    """
+    current = File.objects.filter(pk=node.pk).values_list("content_hash", flat=True)
+    current = current.first()
+    if current is None or (current != expected_hash and current == node.content_hash):
+        # Gone, or converted after all: both versions stay as they are.
+        return
+    try:
+        with transaction.atomic():
+            node.refresh_from_db()
+            tree.rename(node, original_name, acting_user=user)
+            if current == expected_hash:
+                delete_for_good(copy, acting_user=user)
+    except Exception:
+        logger.exception(
+            "Could not take back the optimization of %s", scrub(node.content.name)
         )

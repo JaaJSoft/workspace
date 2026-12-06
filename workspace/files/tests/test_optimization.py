@@ -17,9 +17,11 @@ from workspace.files.models import File, FileShare, UserStorageQuota
 from workspace.files.queries import FilePermission
 from workspace.files.services import tree
 from workspace.files.services.jpeg_xl import NotTranscodable, transcode_jpeg
+from workspace.files.services.locking import StaleContent
 from workspace.files.services.optimization import converted_name, optimize_item
 from workspace.files.services.refusals import Refusal, Refused
 from workspace.files.services.transfers import Outcome
+from workspace.files.services.trash import soft_delete
 from workspace.files.tests.operations import outcome_of, run_operation
 from workspace.photos.services.exif import read_metadata
 
@@ -211,6 +213,82 @@ class OptimizeItemTests(OptimizeFixture):
         self.assertEqual(node.name, "beach.jpg")
         # Its bytes are where its row says, not moved by a rename rolled back.
         self.assertEqual(_read(node), self.original)
+        self.assertFalse(self.trashed().exists())
+
+    def _during_conversion(self, meanwhile):
+        real = transcode_jpeg
+
+        def converting(data):
+            meanwhile()
+            return real(data)
+
+        return patch(
+            "workspace.files.services.conversions.transcode_jpeg",
+            side_effect=converting,
+        )
+
+    def test_a_rename_during_the_conversion_moves_no_one_elses_bytes(self):
+        def renamed_and_name_taken():
+            tree.rename(
+                File.objects.get(pk=self.photo.pk), "sunset.jpg", acting_user=self.alice
+            )
+            self.add("beach.jpg", b"someone else's photo")
+
+        with self._during_conversion(renamed_and_name_taken):
+            optimize_item(self.alice, self.photo)
+
+        newcomer = File.objects.get(
+            parent=self.folder, name="beach.jpg", deleted_at__isnull=True
+        )
+        self.assertEqual(_read(newcomer), b"someone else's photo")
+        node = File.objects.get(pk=self.photo.pk)
+        self.assertEqual(node.name, "sunset.jxl")
+        self.assertEqual(imagecodecs.jpegxl_decode_jpeg(_read(node)), self.original)
+        (copy,) = self.trashed()
+        self.assertEqual((copy.name, _read(copy)), ("sunset.jpg", self.original))
+
+    def test_a_photo_trashed_during_the_conversion_stays_as_it_was(self):
+        def trashed():
+            soft_delete(File.objects.get(pk=self.photo.pk), acting_user=self.alice)
+
+        with self._during_conversion(trashed), self.assertRaises(Refused) as refused:
+            optimize_item(self.alice, self.photo)
+
+        self.assertEqual(refused.exception.reason, Refusal.NOT_ALLOWED)
+        (node,) = self.trashed()
+        self.assertEqual(node.pk, self.photo.pk)
+        self.assertEqual((node.name, _read(node)), ("beach.jpg", self.original))
+
+    def test_a_failure_once_the_bytes_are_written_keeps_both_versions(self):
+        with (
+            patch(
+                "workspace.files.services.content_writes.clear_failures",
+                side_effect=RuntimeError("database gone"),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            optimize_item(self.alice, self.photo)
+
+        # The row describes the bytes it holds, and the original still waits.
+        node = File.objects.get(pk=self.photo.pk)
+        self.assertEqual(node.name, "beach.jxl")
+        self.assertEqual(imagecodecs.jpegxl_decode_jpeg(_read(node)), self.original)
+        (copy,) = self.trashed()
+        self.assertEqual(_read(copy), self.original)
+
+    def test_a_write_refused_once_renamed_puts_the_file_back(self):
+        with (
+            patch(
+                "workspace.files.services.optimization.update_content",
+                side_effect=StaleContent("written"),
+            ),
+            self.assertRaises(Refused) as refused,
+        ):
+            optimize_item(self.alice, self.photo)
+
+        self.assertEqual(refused.exception.reason, Refusal.STALE)
+        node = File.objects.get(pk=self.photo.pk)
+        self.assertEqual((node.name, _read(node)), ("beach.jpg", self.original))
         self.assertFalse(self.trashed().exists())
 
     def test_a_file_whose_bytes_are_gone_is_refused(self):

@@ -34,7 +34,8 @@
 <div
   class="flex items-start justify-between gap-3 {{ class|default:'mb-4' }}"
 >
-  <div class="flex items-center gap-3 min-w-0">
+  {# Icon pinned to the top; the text column is at least the icon's height so a lone title still centres on it. #}
+  <div class="flex items-start gap-3 min-w-0">
     <div
       {% if icon_id %}id="{{ icon_id }}"{% endif %}
       class="shrink-0 w-10 h-10 rounded-lg flex items-center justify-center{% if image_expr %} overflow-hidden{% endif %}{% if not icon_class_expr %} {{ icon_class|default:'bg-module/15 text-module' }}{% endif %}"
@@ -58,7 +59,7 @@
         <i data-lucide="{{ icon }}" class="w-5 h-5"></i>
       {% endif %}
     </div>
-    <div class="min-w-0">
+    <div class="min-w-0 min-h-10 flex flex-col justify-center">
       <h3
         {% if title_id %}id="{{ title_id }}"{% endif %}
         class="font-bold text-lg leading-tight"

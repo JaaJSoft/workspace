@@ -522,7 +522,7 @@ msgstr "Epic modifié : %(old)s → %(new)s"
 #: services/events.py
 #, python-format
 msgid "Epic set to %(name)s"
-msgstr "Epic défini sur %(name)s"
+msgstr "Epic défini : %(name)s"
 
 #: services/events.py
 msgid "Epic removed"
@@ -728,7 +728,7 @@ msgstr "Envoyer dans le sprint en cours"
 #: ui/templates/projects/ui/partials/_backlog_row.html
 #: ui/templates/projects/ui/partials/backlog.html
 msgid "Send to board"
-msgstr "Vers le tableau"
+msgstr "Envoyer sur le tableau"
 
 #: ui/templates/projects/ui/partials/_bulk_toolbar.html
 msgid "<span x-text=\"selected.length\"></span> selected"
@@ -812,7 +812,7 @@ msgstr "Par défaut · %%(level)s"
 
 #: ui/templates/projects/ui/partials/_distribution_card.html
 msgid "Nothing open here."
-msgstr "Rien d’ouvert ici."
+msgstr "Aucune tâche ouverte."
 
 #: ui/templates/projects/ui/partials/_epic_selector.html
 msgid "New epic..."
@@ -994,7 +994,7 @@ msgstr "Tâche"
 #: ui/templates/projects/ui/partials/backlog.html
 msgctxt "estimate column"
 msgid "Est."
-msgstr "Est."
+msgstr "Estim."
 
 #: ui/templates/projects/ui/partials/all_tasks.html
 #: ui/templates/projects/ui/partials/backlog.html
@@ -1221,7 +1221,7 @@ msgstr "heures restant à faire"
 
 #: ui/templates/projects/ui/partials/analytics.html
 msgid "tasks still open"
-msgstr "tâches encore ouvertes"
+msgstr "tâches restant à faire"
 
 #: ui/templates/projects/ui/partials/analytics.html
 msgid "Scope"
@@ -1332,15 +1332,15 @@ msgstr "La vélocité apparaît dès qu’un sprint est terminé."
 
 #: ui/templates/projects/ui/partials/analytics.html
 msgid "Open by column"
-msgstr "Ouvertes par colonne"
+msgstr "Tâches ouvertes par colonne"
 
 #: ui/templates/projects/ui/partials/analytics.html
 msgid "Open by assignee"
-msgstr "Ouvertes par responsable"
+msgstr "Tâches ouvertes par responsable"
 
 #: ui/templates/projects/ui/partials/analytics.html
 msgid "Open by priority"
-msgstr "Ouvertes par priorité"
+msgstr "Tâches ouvertes par priorité"
 
 #: ui/templates/projects/ui/partials/backlog.html
 #: ui/templates/projects/ui/partials/board.html
@@ -1354,7 +1354,7 @@ msgstr "Envoyer dans un sprint"
 
 #: ui/templates/projects/ui/partials/backlog.html
 msgid "Send to sprint"
-msgstr "Vers un sprint"
+msgstr "Envoyer dans un sprint"
 
 #: ui/templates/projects/ui/partials/backlog.html
 msgid "No open sprint - create one from the sprint menu."
@@ -1586,7 +1586,7 @@ msgstr ""
 
 #: ui/templates/projects/ui/partials/overview.html
 msgid "On the board"
-msgstr "Sur le tableau"
+msgstr "En cours"
 
 #: ui/templates/projects/ui/partials/overview.html
 msgid "In backlog"
@@ -2035,7 +2035,7 @@ msgstr "En sourdine"
 
 #: ui/templates/projects/ui/partials/task_panel.html
 msgid "Watchers"
-msgstr "Observateurs"
+msgstr "Abonnés"
 
 #: ui/templates/projects/ui/partials/task_panel.html
 msgid "Delete task"
@@ -2293,7 +2293,7 @@ msgstr "Tableau et backlog pour vos tâches"
 
 #: ui/templates/projects/ui/project.html
 msgid "Continuous board"
-msgstr "Tableau continu"
+msgstr "Flux continu"
 
 #: ui/templates/projects/ui/project.html
 msgid "Timeboxed sprints"
@@ -2301,7 +2301,7 @@ msgstr "Sprints à durée fixe"
 
 #: ui/views.py
 msgid "A continuous board where every column is always visible."
-msgstr "Un tableau continu où chaque colonne est toujours visible."
+msgstr "Un tableau en flux continu où chaque colonne est toujours visible."
 
 #: ui/views.py
 msgid "Timeboxed sprints; the board shows one sprint at a time."
@@ -2437,7 +2437,7 @@ msgstr "Le contenu d’un ou plusieurs fichiers de Workspace est indisponible."
 
 #: apps.py
 msgid "Your tasks overdue, due today or urgent."
-msgstr "Vos tâches en retard, du jour ou urgentes."
+msgstr "Vos tâches en retard, à échéance aujourd’hui ou urgentes."
 
 #: services/statuses.py
 #, python-format
@@ -2454,7 +2454,7 @@ msgstr "La colonne cible doit être une autre colonne de ce projet."
 
 #: serializers.py
 msgid "Attach an upload or a workspace file."
-msgstr "Joignez un fichier, envoyé ou pris dans Workspace."
+msgstr "Joignez un fichier depuis votre appareil ou depuis Workspace."
 
 #: services/tasks.py
 msgid "This project has no Done column."

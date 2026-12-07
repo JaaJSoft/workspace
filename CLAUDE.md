@@ -711,7 +711,7 @@ An occurrence changed on its own is a row with its own invitees: `EventListing` 
 ```python
 from workspace.files.queries import (
     accessible_files_q, can_access, get_permission, owned_files_qs, owned_share_links,
-    reachable_files, restorable_files_qs, user_files_qs, user_group_files_qs,
+    reachable_files, restorable_files_qs, tree_files_qs, user_files_qs, user_group_files_qs,
 )
 
 # All accessible files (owned + group + shared) - returns Q filter, does NOT filter deleted_at:
@@ -735,6 +735,9 @@ qs = restorable_files_qs(user)
 
 # Group files only (non-deleted, from user's groups):
 qs = user_group_files_qs(user)
+
+# Both: the live nodes of the user's trees, personal and groups', what they may change short of a share:
+qs = tree_files_qs(user)
 
 # Single-file permission check - returns FilePermission (MANAGE/EDIT/WRITE/VIEW) or None:
 perm = get_permission(user, file_obj)

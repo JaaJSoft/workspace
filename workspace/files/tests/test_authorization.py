@@ -11,6 +11,7 @@ from workspace.files.queries import (
     can_access,
     can_create_in,
     get_permission,
+    tree_files_qs,
     user_files_qs,
     user_group_files_qs,
 )
@@ -269,6 +270,30 @@ class UserGroupFilesQsTests(FileAuthzMixin, TestCase):
         self._make_file(self.alice)
         qs = user_group_files_qs(self.alice)
         self.assertEqual(qs.count(), 0)
+
+
+class TreeFilesQsTests(FileAuthzMixin, TestCase):
+    def test_personal_and_group_nodes_whoever_made_them(self):
+        mine = self._make_file(self.alice)
+        theirs_in_group = self._make_file(self.bob, group=self.group)
+        self.assertEqual(set(tree_files_qs(self.alice)), {mine, theirs_in_group})
+
+    def test_leaves_out_other_trees_shares_and_the_trash(self):
+        self._make_file(self.bob)
+        self._make_file(self.bob, group=Group.objects.create(name="Design"))
+        shared = self._make_file(self.bob, name="shared.txt")
+        FileShare.objects.create(
+            file=shared, shared_by=self.bob, shared_with=self.alice, permission="rw"
+        )
+        trashed = self._make_file(self.alice, name="trashed.txt")
+        trashed.deleted_at = timezone.now()
+        trashed.save()
+        self.assertFalse(tree_files_qs(self.alice).exists())
+
+    def test_a_former_member_loses_the_nodes_they_made_in_the_group(self):
+        made = self._make_file(self.alice, group=self.group)
+        self.alice.groups.remove(self.group)
+        self.assertNotIn(made, tree_files_qs(self.alice))
 
 
 # ── get_permission ──────────────────────────────────────────────

@@ -98,6 +98,14 @@ msgstr[2] "%(count)s en échec"
 msgid "Nothing to import."
 msgstr "Rien à importer."
 
+#: importers/files.py
+msgid ""
+"The files were to be imported into the folder of a group you are no longer "
+"a member of."
+msgstr ""
+"Les fichiers devaient être importés dans le dossier d’un groupe dont vous "
+"ne faites plus partie."
+
 #: importers/contacts.py
 msgid ""
 "An address book was to be imported into a group you are no longer a member "

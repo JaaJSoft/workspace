@@ -24,7 +24,7 @@ from rest_framework import serializers
 from workspace.common.logging import scrub
 from workspace.common.text import caseless
 from workspace.files.models import File, canonical_name
-from workspace.files.queries import user_files_qs
+from workspace.files.queries import can_create_in, tree_files_qs
 from workspace.files.services import quota, tree
 from workspace.files.services.content_writes import update_content
 from workspace.files.services.locking import LockConflict
@@ -32,6 +32,7 @@ from workspace.files.services.names import (
     available_file_name,
     find_name_conflict,
     find_node_conflict,
+    sibling_nodes,
 )
 from workspace.files.services.quota import QuotaExceeded
 
@@ -93,7 +94,10 @@ class FilesImportOptionsSerializer(serializers.Serializer):
         required=False,
         allow_null=True,
         default=None,
-        help_text="The folder to import into; null for the root of the caller's files.",
+        help_text=(
+            "The folder to import into, in the caller's files or a group folder "
+            "they can add to; null for the root of the caller's files."
+        ),
     )
     on_conflict = serializers.ChoiceField(
         choices=list(ON_CONFLICT_LABELS),
@@ -109,12 +113,8 @@ class FilesImportOptionsSerializer(serializers.Serializer):
         if value is None:
             return None
         owner = self.context["owner"]
-        exists = (
-            user_files_qs(owner)
-            .filter(uuid=value, node_type=File.NodeType.FOLDER)
-            .exists()
-        )
-        if not exists:
+        folder = tree_files_qs(owner).filter(uuid=value).first()
+        if folder is None or not can_create_in(owner, folder):
             raise serializers.ValidationError(_("Destination folder not found."))
         return str(value)
 
@@ -195,6 +195,9 @@ class FilesImporter(Importer):
         return reverse("file-detail", args=[target_uuid])
 
     def run(self, ctx):
+        # Before the remote is contacted: a group the user has left stops the
+        # job before anything more is written.
+        self._check_membership(ctx)
         source = ctx.provider.file_source(ctx.connection)
         try:
             if not ctx.stats.get("planned"):
@@ -221,7 +224,7 @@ class FilesImporter(Importer):
 
     def live_targets(self, owner, target_uuids):
         return set(
-            user_files_qs(owner)
+            tree_files_qs(owner)
             .filter(uuid__in=set(target_uuids))
             .values_list("uuid", flat=True)
         )
@@ -308,10 +311,10 @@ class FilesImporter(Importer):
         # Up-front only: the writes themselves are bounded by the files
         # module, this is what lets a hopeless import fail in seconds rather
         # than after hours of copying.
-        #
-        # Always the personal bucket: every destination this importer accepts
-        # is resolved through user_files_qs, which excludes group folders.
-        remaining = quota.remaining_bytes(owner=ctx.owner, group=None)
+        destination = self._destination(ctx)
+        remaining = quota.remaining_bytes(
+            owner=ctx.owner, group=destination.group_id if destination else None
+        )
         if remaining is not None and incoming_bytes > remaining:
             raise JobFailed(
                 _(
@@ -496,7 +499,7 @@ class FilesImporter(Importer):
         if folder_id is None:
             return None
         folder = (
-            user_files_qs(ctx.owner)
+            tree_files_qs(ctx.owner)
             .filter(uuid=folder_id, node_type=File.NodeType.FOLDER)
             .first()
         )
@@ -504,23 +507,48 @@ class FilesImporter(Importer):
             raise JobFailed(_("A destination folder disappeared while importing."))
         return folder
 
+    def _check_membership(self, ctx):
+        """Stop the job when the destination is a group folder of a group the
+        owner has left since. Asked at every slice, as the options were
+        validated against the membership the owner had then."""
+        if not ctx.options.get("destination"):
+            return
+        group_id = (
+            File.objects.filter(uuid=ctx.options["destination"])
+            .values_list("group_id", flat=True)
+            .first()
+        )
+        if group_id is not None and not ctx.owner.groups.filter(pk=group_id).exists():
+            raise JobFailed(
+                _(
+                    "The files were to be imported into the folder of a group you "
+                    "are no longer a member of."
+                )
+            )
+
+    def _destination(self, ctx):
+        """The folder the options name, in the owner's files or a group's; None
+        for the root of the owner's files."""
+        if not ctx.options.get("destination"):
+            return None
+        destination = (
+            tree_files_qs(ctx.owner)
+            .filter(uuid=ctx.options["destination"], node_type=File.NodeType.FOLDER)
+            .first()
+        )
+        if destination is None:
+            raise JobFailed(_("The destination folder no longer exists."))
+        return destination
+
     def _resolve_root(self, ctx):
         """The local folder everything lands in. Created once and remembered in
         the stats so a later slice (or a retry) reuses it."""
-        destination = None
-        if ctx.options.get("destination"):
-            destination = (
-                user_files_qs(ctx.owner)
-                .filter(uuid=ctx.options["destination"], node_type=File.NodeType.FOLDER)
-                .first()
-            )
-            if destination is None:
-                raise JobFailed(_("The destination folder no longer exists."))
+        destination = self._destination(ctx)
         if not ctx.options.get("create_root_folder", True):
             return destination
         if ctx.stats.get("root_folder"):
             existing = (
-                user_files_qs(ctx.owner)
+                tree_files_qs(ctx.owner)
                 .filter(uuid=ctx.stats["root_folder"], node_type=File.NodeType.FOLDER)
                 .first()
             )
@@ -541,14 +569,13 @@ class FilesImporter(Importer):
         Matched caselessly, like the uniqueness rule it has to satisfy: a
         remote sharing 'Docs' and 'docs' side by side maps to one local
         folder, because on a case-insensitive filesystem the two would be one
-        directory anyway.
+        directory anyway. Looked up in *parent*'s own tree: at the root, a
+        group's root folder is not in the owner's files.
         """
         name = safe_local_name(name)
         existing = (
-            user_files_qs(ctx.owner)
-            .filter(
-                parent=parent, node_type=File.NodeType.FOLDER, name_key=caseless(name)
-            )
+            sibling_nodes(ctx.owner, parent)
+            .filter(node_type=File.NodeType.FOLDER, name_key=caseless(name))
             .first()
         )
         if existing is not None:
@@ -588,7 +615,7 @@ class FilesImporter(Importer):
         if record is None:
             return None
         return (
-            user_files_qs(ctx.owner)
+            tree_files_qs(ctx.owner)
             .filter(uuid=record.target_uuid, node_type=node_type)
             .first()
         )

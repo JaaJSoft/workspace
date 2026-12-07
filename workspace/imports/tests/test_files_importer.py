@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.db import connection
@@ -16,7 +17,14 @@ from workspace.common.tests.task_queue import queued_tasks
 from workspace.core.events import subscriber_name
 from workspace.core.sse_registry import read_user_events
 from workspace.core.tests.subscribers import by_subscriber, held_subscribers
-from workspace.files.models import File, FileFavorite, FileTag, SearchIndexState, Tag
+from workspace.files.models import (
+    File,
+    FileFavorite,
+    FileTag,
+    GroupStorageQuota,
+    SearchIndexState,
+    Tag,
+)
 from workspace.files.services import quota, trash, tree
 from workspace.files.services.processors import run_pipeline_on_event
 from workspace.files.services.search_events import index_on_event
@@ -554,6 +562,124 @@ class FilesImporterTests(ImporterTestCase):
         )
         with self.assertRaisesRegex(JobFailed, "destination folder no longer exists"):
             self._run(job)
+
+
+class GroupDestinationTests(ImporterTestCase):
+    """A shared folder imported straight into a group folder."""
+
+    def setUp(self):
+        super().setUp()
+        self.team = Group.objects.create(name="Team")
+        self.user.groups.add(self.team)
+        self.bob = User.objects.create_user(username="bob", password="pw")
+        self.bob.groups.add(self.team)
+        self.team_root = tree.create_folder(self.bob, "Team", group=self.team)
+
+    def _group_paths(self):
+        return {
+            self._path(f)
+            for f in File.objects.filter(group=self.team, deleted_at__isnull=True)
+        }
+
+    def test_the_files_land_in_the_group_folder(self):
+        job = self._job(destination=str(self.team_root.uuid))
+        self.assertIs(self._run(job), Outcome.DONE)
+
+        self.assertEqual(
+            self._group_paths(),
+            {
+                "Team",
+                "Team/Nextcloud import",
+                "Team/Nextcloud import/readme.txt",
+                "Team/Nextcloud import/Docs",
+                "Team/Nextcloud import/Docs/report.pdf",
+                "Team/Nextcloud import/Docs/Archive",
+                "Team/Nextcloud import/Docs/Archive/old.txt",
+            },
+        )
+        self.assertFalse(
+            File.objects.filter(owner=self.user, group__isnull=True).exists()
+        )
+        self.assertEqual(job.stats["files"]["files"], 3)
+
+    def test_the_copy_is_charged_to_the_group(self):
+        self._run(self._job(destination=str(self.team_root.uuid)))
+        self.assertGreater(quota.group_usage(self.team), 0)
+        self.assertEqual(quota.personal_usage(self.user), 0)
+
+    def test_the_plan_checks_the_group_quota(self):
+        GroupStorageQuota.objects.create(group=self.team, quota_bytes=10)
+        with self.assertRaisesRegex(JobFailed, "Not enough space"):
+            self._run(self._job(destination=str(self.team_root.uuid)))
+        self.assertEqual(self._group_paths(), {"Team"})
+
+    def test_a_full_personal_bucket_does_not_hold_up_a_group_import(self):
+        with override_settings(STORAGE_QUOTA_BYTES=0):
+            job = self._job(destination=str(self.team_root.uuid))
+            self.assertIs(self._run(job), Outcome.DONE)
+        self.assertEqual(job.stats["files"]["files"], 3)
+
+    def test_a_folder_another_member_made_is_reused(self):
+        theirs = tree.create_folder(self.bob, "Nextcloud import", self.team_root)
+        self._run(self._job(destination=str(self.team_root.uuid)))
+        self.assertEqual(
+            File.objects.filter(
+                parent=self.team_root, node_type=File.NodeType.FOLDER
+            ).get(),
+            theirs,
+        )
+        self.assertTrue(File.objects.filter(parent=theirs, name="readme.txt").exists())
+
+    def test_a_second_run_recognises_what_the_first_imported(self):
+        options = {"destination": str(self.team_root.uuid)}
+        self._run(self._job(**options))
+        before = self._group_paths()
+
+        job = self._job(**options)
+        self.assertIs(self._run(job), Outcome.DONE)
+
+        self.assertEqual(self._group_paths(), before)
+        self.assertEqual(job.stats["files"]["unchanged"], 3)
+        self.assertEqual(job.stats["files"].get("files", 0), 0)
+
+    def test_leaving_the_group_stops_the_job_at_the_next_slice(self):
+        job = self._job(destination=str(self.team_root.uuid))
+        original = ImportContext.should_stop
+
+        def pause_after_the_first_file(ctx_self):
+            if File.objects.filter(
+                group=self.team, node_type=File.NodeType.FILE
+            ).exists():
+                return Outcome.PAUSED
+            return original(ctx_self)
+
+        with patch.object(ImportContext, "should_stop", pause_after_the_first_file):
+            self.assertIs(self._run(job), Outcome.PAUSED)
+        written = self._group_paths()
+
+        self.user.groups.remove(self.team)
+        self.provider.last_source = None
+        with self.assertRaisesMessage(JobFailed, "no longer a member"):
+            self._run(job)
+        self.assertEqual(self._group_paths(), written)
+        self.assertIsNone(self.provider.last_source, "the remote is not contacted")
+
+    def test_a_personal_root_folder_is_not_a_group_root_of_the_same_name(self):
+        """At the root of the owner's files, a group's root folder with the
+        import's name is in another tree: the import makes its own."""
+        named_like_it = Group.objects.create(name="Nextcloud import")
+        self.user.groups.add(named_like_it)
+        group_root = tree.create_folder(
+            self.bob, "Nextcloud import", group=named_like_it
+        )
+
+        self._run(self._job())
+
+        root = File.objects.get(
+            owner=self.user, group__isnull=True, name="Nextcloud import"
+        )
+        self.assertNotEqual(root, group_root)
+        self.assertFalse(File.objects.filter(parent=group_root).exists())
 
 
 PIPELINE = subscriber_name(run_pipeline_on_event)

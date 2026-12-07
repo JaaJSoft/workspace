@@ -317,6 +317,15 @@ def user_group_files_qs(user):
     )
 
 
+def tree_files_qs(user):
+    """The live nodes of *user*'s trees: their personal one and those of the
+    groups they are in. What they may change and add to, shares aside."""
+    return File.objects.filter(
+        Q(owner=user, group__isnull=True) | Q(group__in=user.groups.all()),
+        deleted_at__isnull=True,
+    )
+
+
 def shared_files_qs(user):
     """The live files shared with *user*: what "Shared with me" lists.
 

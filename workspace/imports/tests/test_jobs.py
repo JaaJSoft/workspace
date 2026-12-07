@@ -2,6 +2,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
@@ -10,6 +11,7 @@ from django.utils import timezone
 from workspace.common.url_guard import UnsafeUrl
 from workspace.core.tests.streams import OpenStream
 from workspace.files.models import File
+from workspace.files.services import tree
 from workspace.imports.importers.base import Outcome
 from workspace.imports.models import ImportConnection, ImportJob, ImportJobItem
 from workspace.imports.providers.base import RemoteCard
@@ -104,6 +106,37 @@ class CreateJobTests(JobsTestCase):
                 ["files"],
                 {"files": {"destination": str(theirs.uuid)}},
             )
+
+    def test_destination_may_be_a_group_folder_the_user_can_add_to(self):
+        team = Group.objects.create(name="Team")
+        self.user.groups.add(team)
+        folder = tree.create_folder(self.user, "Team", group=team)
+        with patch("workspace.imports.services.jobs._enqueue"):
+            job = svc.create_job(
+                self.user,
+                self.conn,
+                ["files"],
+                {"files": {"destination": str(folder.uuid)}},
+            )
+        self.assertEqual(job.options["files"]["destination"], str(folder.uuid))
+
+    def test_a_group_folder_out_of_reach_is_refused_like_a_missing_one(self):
+        other = Group.objects.create(name="Other")
+        theirs = tree.create_folder(self.user, "Other", group=other)
+
+        def refusal(destination):
+            with self.assertRaises(svc.InvalidJobOptions) as caught:
+                svc.create_job(
+                    self.user,
+                    self.conn,
+                    ["files"],
+                    {"files": {"destination": destination}},
+                )
+            return caught.exception.errors
+
+        self.assertEqual(
+            refusal(str(theirs.uuid)), refusal("00000000-0000-0000-0000-000000000000")
+        )
 
     def test_one_running_job_per_connection(self):
         ImportJob.objects.create(

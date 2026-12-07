@@ -402,6 +402,16 @@ Use read_email with the returned UUID to get the full content."""
         landed = draft.status == MailDraft.Status.COMPLETED or (
             draft.failure == MailDraft.Failure.INCOMPLETE
         )
+        if draft.failure == MailDraft.Failure.UNREACHABLE:
+            # The APPEND may have landed before its answer was lost. The row
+            # stays for `retry_drafts`, which stores it again under the same
+            # Message-ID and so removes a copy that did land: a draft the
+            # model wrote again would be a second one.
+            return (
+                "The mail server could not be reached, so it is not known "
+                "whether the draft reached Drafts. It is saved again "
+                "automatically once the server answers: do not draft it again."
+            )
         if not landed:
             # Nothing reached the server, and nobody could reopen the row:
             # the content is still in the conversation, for the model to retry.

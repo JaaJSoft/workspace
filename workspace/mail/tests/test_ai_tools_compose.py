@@ -1,12 +1,13 @@
 import email
 import json
 import tempfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
+from django.utils import timezone
 
 from workspace.ai.models import BotProfile
 from workspace.ai.services.confirmation import (
@@ -14,6 +15,7 @@ from workspace.ai.services.confirmation import (
     request_bound_confirmation,
 )
 from workspace.ai.tests.agents import tool_context
+from workspace.mail import tasks as mail_tasks
 from workspace.mail.ai_tools import (
     SEND_ACTION,
     DraftEmailParams,
@@ -23,7 +25,7 @@ from workspace.mail.ai_tools import (
 )
 from workspace.mail.models import MailAccount, MailDraft, MailFolder, MailMessage
 from workspace.mail.services.smtp import SentMessage
-from workspace.mail.tests.imap_fake import fake_imap
+from workspace.mail.tests.imap_fake import FakeImapClient, fake_imap
 
 User = get_user_model()
 
@@ -180,17 +182,38 @@ class DraftEmailTests(MailComposeToolsTestCase):
         self.assertIn(b"Subject: Lunch", self._raw())
         self.assertTrue(MailDraft.objects.exists())
 
-    def test_an_unreachable_server_is_reported_unsaved(self):
-        self.server.fail("append", OSError("connection reset"))
+    def test_an_append_whose_answer_was_lost_is_reported_uncertain(self):
+        """The server stored the draft, then the connection dropped before it
+        said so: the draft is saved again later, never written twice."""
+        append = FakeImapClient.append
 
-        result = self._call(
-            self.tools.draft_email,
-            DraftEmailParams(to=["alice@example.com"], subject="Lunch", body="Friday?"),
-        )
+        def store_then_drop(client, *args, **kwargs):
+            append(client, *args, **kwargs)
+            raise OSError("connection reset")
 
-        self.assertEqual(
-            result, "The mail server could not be reached. Nothing was saved."
+        with patch.object(FakeImapClient, "append", store_then_drop):
+            result = self._call(
+                self.tools.draft_email,
+                DraftEmailParams(
+                    to=["alice@example.com"], subject="Lunch", body="Friday?"
+                ),
+            )
+
+        self.assertIn("it is not known whether the draft reached Drafts", result)
+        self.assertIn("do not draft it again", result)
+        draft = MailDraft.objects.get()
+        self.assertEqual(draft.failure, MailDraft.Failure.UNREACHABLE)
+        self.assertEqual(len(self.server.uids("Drafts")), 1)
+
+        MailDraft.objects.filter(pk=draft.pk).update(
+            updated_at=timezone.now() - timedelta(minutes=6)
         )
+        with self.captureOnCommitCallbacks(execute=True):
+            mail_tasks.retry_drafts()
+
+        self.assertEqual(len(self.server.uids("Drafts")), 1)
+        draft.refresh_from_db()
+        self.assertEqual(draft.status, MailDraft.Status.COMPLETED)
 
     def test_second_account_must_be_named(self):
         MailAccount.objects.create(

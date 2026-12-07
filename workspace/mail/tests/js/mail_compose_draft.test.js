@@ -293,7 +293,7 @@ test('a send started while a save is out deletes the draft that save started', a
   assert.equal(localStorageStub.getItem('mail_compose_draft'), null, 'nothing restores the sent draft');
 });
 
-test('a draft moved to another account starts another there, and the first goes', async () => {
+test('a draft moved to another account starts another there, superseding the first', async () => {
   const app = makeInstance();
   await app.editDraft(DRAFT_ROW);
   app.compose.body = 'Edited';
@@ -306,10 +306,12 @@ test('a draft moved to another account starts another there, and the first goes'
   assert.equal(second.options.method, 'POST');
   assert.equal(second.options.body.account, 'acct-2');
   assert.equal(second.options.body.replaces, undefined);
+  assert.equal(second.options.body.supersedes, 'md-1',
+    'the server deletes the first draft once the new one is stored');
   assert.equal(app.compose.draft, 'md-2');
   assert.equal(app.compose.draft_account, 'acct-2');
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(deletes(app), ['/api/v1/mail/drafts/md-1']);
+  assert.deepEqual(deletes(app), []);
 });
 
 test('a draft deleted meanwhile from another tab is started again', async () => {

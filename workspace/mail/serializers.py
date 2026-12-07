@@ -695,6 +695,16 @@ class DraftSaveSerializer(OutgoingMessageSerializer):
             "the draft that does, with nothing saved."
         ),
     )
+    supersedes = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "A draft of another account this one moves from: deleted once "
+            "this one is in its Drafts folder. One that cannot be found is "
+            "left alone."
+        ),
+    )
 
 
 class DraftTakeOverSerializer(serializers.Serializer):

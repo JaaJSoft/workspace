@@ -14,7 +14,6 @@ from workspace.ai.services.confirmation import (
     request_bound_confirmation,
 )
 from workspace.ai.tests.agents import tool_context
-from workspace.mail import tasks as mail_tasks
 from workspace.mail.ai_tools import (
     SEND_ACTION,
     DraftEmailParams,
@@ -111,10 +110,12 @@ class DraftEmailTests(MailComposeToolsTestCase):
         )
 
         payload = json.loads(result)
-        self.assertEqual(payload["status"], "draft saving")
+        self.assertEqual(payload["status"], "draft saved")
         self.assertEqual(payload["folder"], "Drafts")
         self.assertEqual(payload["to"], ["alice@example.com"])
-        self.assertEqual(MailDraft.objects.get().account, self.account)
+        draft = MailDraft.objects.get()
+        self.assertEqual(draft.account, self.account)
+        self.assertEqual(payload["uuid"], str(draft.copy.uuid))
         raw = self._raw()
         self.assertIn(b"To: alice@example.com", raw)
         self.assertIn(b"Subject: Lunch", raw)
@@ -150,18 +151,32 @@ class DraftEmailTests(MailComposeToolsTestCase):
         )
         self.assertIn("no Drafts folder", result)
 
-    def test_the_tool_answers_before_the_mail_server_is_reached(self):
-        with patch.object(mail_tasks.flush_draft, "delay") as queue:
-            result = self._call(
-                self.tools.draft_email,
-                DraftEmailParams(
-                    to=["alice@example.com"], subject="Lunch", body="Friday?"
-                ),
-            )
+    def test_a_draft_the_server_refuses_is_reported_unsaved(self):
+        """The tool waits on the server: it must not tell the model a draft
+        is in Drafts when it never got there."""
+        self.server.fail("append")
 
-        self.assertEqual(json.loads(result)["status"], "draft saving")
-        queue.assert_called_once_with(str(MailDraft.objects.get().pk))
-        self.assertEqual(self.server.connections, [])
+        result = self._call(
+            self.tools.draft_email,
+            DraftEmailParams(to=["alice@example.com"], subject="Lunch", body="Friday?"),
+        )
+
+        self.assertEqual(
+            result, "The mail server refused the draft. Nothing was saved."
+        )
+        self.assertFalse(MailDraft.objects.exists())
+
+    def test_an_unreachable_server_is_reported_unsaved(self):
+        self.server.fail("append", OSError("connection reset"))
+
+        result = self._call(
+            self.tools.draft_email,
+            DraftEmailParams(to=["alice@example.com"], subject="Lunch", body="Friday?"),
+        )
+
+        self.assertEqual(
+            result, "The mail server could not be reached. Nothing was saved."
+        )
 
     def test_second_account_must_be_named(self):
         MailAccount.objects.create(
@@ -228,7 +243,7 @@ class ReplyToEmailTests(MailComposeToolsTestCase):
             ReplyToEmailParams(uuid=self.parent.uuid, body="Yes, Friday works."),
         )
 
-        self.assertEqual(json.loads(result)["status"], "draft saving")
+        self.assertEqual(json.loads(result)["status"], "draft saved")
         raw = self._raw()
         self.assertIn(b"In-Reply-To: <parent@example.com>", raw)
         self.assertIn(b"References: <root@example.com> <parent@example.com>", raw)

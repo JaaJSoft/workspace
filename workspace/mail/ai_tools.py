@@ -378,10 +378,15 @@ Use read_email with the returned UUID to get the full content."""
     # -- compose ------------------------------------------------------------
 
     def _save_draft(self, account, reply_message_id=None, **fields):
-        """Park a composed message in Drafts and describe what goes there."""
-        from django.db import transaction
+        """Park a composed message in Drafts and describe what landed there.
 
+        Saved before answering, unlike the composer's saves: the tool runs in
+        a worker already, and the model must not report a draft the server
+        refused.
+        """
+        from workspace.mail.models import MailDraft
         from workspace.mail.services import drafts
+        from workspace.mail.tasks import flush_draft
 
         folder = drafts.drafts_folder(account)
         if folder is None:
@@ -391,19 +396,25 @@ Use read_email with the returned UUID to get the full content."""
             )
 
         content = drafts.content_of({**fields, "in_reply_to": reply_message_id})
-        with transaction.atomic():
-            drafts.save_draft(drafts.start_draft(account), content)
+        draft = drafts.save_draft(drafts.start_draft(account), content, queue=False)
+        flush_draft(str(draft.pk))
+        draft.refresh_from_db()
+        if draft.status != MailDraft.Status.COMPLETED:
+            failure = draft.get_failure_display() or "The draft was not stored."
+            draft.delete()
+            return f"{failure} Nothing was saved."
+        # None when the folder's sync failed after the copy landed: it shows
+        # up with the next one.
+        copy = draft.copy
         return json.dumps(
             {
-                "status": "draft saving",
+                "status": "draft saved",
+                "uuid": str(copy.uuid) if copy else None,
                 "account": account.email,
                 "folder": folder.display_name,
-                "subject": fields.get("subject") or "(no subject)",
-                "to": fields.get("to") or [],
-                "note": (
-                    "It reaches the Drafts folder within moments, waiting for "
-                    "the user to review and send."
-                ),
+                "subject": content.get("subject") or "(no subject)",
+                "to": content.get("to") or [],
+                "note": "Waiting in Drafts for the user to review and send.",
             },
             ensure_ascii=False,
         )

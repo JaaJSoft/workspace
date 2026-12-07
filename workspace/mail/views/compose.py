@@ -212,8 +212,15 @@ class MailDraftListView(_DraftView):
         _attachment_sources(request.user, attachments=data["attachments"])
 
         stored = drafts.stored_draft(account, data["replaces"])
+        superseded = (
+            self.get_queryset().filter(uuid=data["supersedes"]).first()
+            if data["supersedes"]
+            else None
+        )
         with transaction.atomic():
             draft = drafts.take_over(stored) if stored else drafts.start_draft(account)
+            if superseded is not None and superseded != draft:
+                MailDraft.objects.filter(pk=draft.pk).update(supersedes=superseded)
             draft = drafts.save_draft(draft, drafts.content_of(data))
         return self._answer(draft, status.HTTP_202_ACCEPTED)
 
@@ -254,12 +261,16 @@ class MailDraftDetailView(_DraftView):
         body = self.get_serializer(data=request.data, partial=partial, context=context)
         body.is_valid(raise_exception=True)
         content = drafts.content_of(body.validated_data)
-        if partial:
-            if draft.content is None:
-                raise Conflict(_("Nothing was saved into this draft yet."))
-            content = {**draft.content, **content}
-        _attachment_sources(request.user, attachments=content.get("attachments", []))
+        if "attachments" in content:
+            _attachment_sources(request.user, attachments=content["attachments"])
         with transaction.atomic():
+            if partial:
+                # Merged into the version current at the write, not the one
+                # read before: two partial saves each keep the other's fields.
+                draft = MailDraft.objects.select_for_update().get(pk=draft.pk)
+                if draft.content is None:
+                    raise Conflict(_("Nothing was saved into this draft yet."))
+                content = {**draft.content, **content}
             draft = drafts.save_draft(draft, content)
         return self._answer(draft, status.HTTP_202_ACCEPTED)
 

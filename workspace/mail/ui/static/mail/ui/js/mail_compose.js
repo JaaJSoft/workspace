@@ -458,9 +458,10 @@ window.mailComposeMixin = function mailComposeMixin() {
       };
       if (stored.in_reply_to) payload.in_reply_to = stored.in_reply_to;
       // A draft stays on the account it was started on: one moved to another
-      // account starts another draft, and the first one goes.
+      // account starts another draft there, and the server deletes the first
+      // once the new one is in its Drafts folder.
       const moved = draft.draft && draft.draft_account !== stored.account
-        ? { draft: draft.draft, draft_account: draft.draft_account }
+        ? draft.draft
         : null;
 
       try {
@@ -475,6 +476,7 @@ window.mailComposeMixin = function mailComposeMixin() {
         }
         if (!res) {
           if (draft.replaces && !moved) payload.replaces = draft.replaces;
+          if (moved) payload.supersedes = moved;
           res = await this._fetch('/api/v1/mail/drafts', {
             method: 'POST',
             body: payload,
@@ -491,7 +493,6 @@ window.mailComposeMixin = function mailComposeMixin() {
           draft.replaces = null;
           draft.last_saved = Date.now();
           draft._savedFingerprint = this._composeFingerprint(stored, sentAttachments);
-          if (moved) this._deleteDraft(moved);
         }
       } catch (e) {
         // Silent fail - save to localStorage as fallback

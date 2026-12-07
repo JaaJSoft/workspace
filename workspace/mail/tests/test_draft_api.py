@@ -300,6 +300,27 @@ class SaveAgainApiTests(DraftApiTestCase):
         self.assertEqual(stored["Subject"], "Two")
         self.assertEqual(stored["To"], "bob@example.com")
 
+    def test_supersedes_hands_the_moved_draft_over_once_stored(self):
+        other = _account(self.user, "second@example.com")
+        MailFolder.objects.create(account=other, name="Drafts", folder_type="drafts")
+
+        resp = self._save(account=str(other.uuid), supersedes=self.draft)
+
+        self.assertEqual(resp.status_code, status.HTTP_202_ACCEPTED, resp.content)
+        gone = self.client.get(f"{URL}/{self.draft}")
+        self.assertEqual(gone.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_supersedes_never_reaches_a_draft_of_another_user(self):
+        stranger = User.objects.create_user(username="stranger", password="pass")
+        self.client.force_authenticate(stranger)
+        theirs = _account(stranger, "them@example.com")
+        MailFolder.objects.create(account=theirs, name="Drafts", folder_type="drafts")
+
+        resp = self._save(account=str(theirs.uuid), supersedes=self.draft)
+
+        self.assertEqual(resp.status_code, status.HTTP_202_ACCEPTED, resp.content)
+        self.assertFalse(MailDraft.objects.get(uuid=self.draft).discarded)
+
     def test_patch_on_a_draft_nothing_was_saved_into_answers_409(self):
         stored = self._stored_draft()
         taken = self.client.post(URL, {"replaces": str(stored.uuid)}, format="json")

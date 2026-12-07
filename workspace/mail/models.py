@@ -434,6 +434,11 @@ class MailDraft(models.Model):
         on_delete=models.SET_NULL,
         related_name="+",
     )
+    # A draft of another account this one moved from: discarded once this
+    # one's first save lands, so the content is never on neither server.
+    supersedes = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
     content = models.JSONField(null=True, blank=True)
     revision = models.PositiveIntegerField(default=0)
     saved_revision = models.PositiveIntegerField(default=0)
@@ -447,6 +452,17 @@ class MailDraft(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            # Two drafts going on with one stored copy would each keep their
+            # own copy of it.
+            models.UniqueConstraint(
+                fields=["copy"],
+                condition=models.Q(discarded=False),
+                name="unique_live_draft_copy",
+            ),
+        ]
 
     def __str__(self):
         return self.message_id

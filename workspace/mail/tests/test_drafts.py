@@ -271,6 +271,28 @@ class SuccessiveSavesTests(DraftTestCase):
 
         self.assertEqual(draft.failure, MailDraft.Failure.NO_DRAFTS_FOLDER)
 
+    def test_an_inactive_owner_is_left_alone(self):
+        draft = drafts.start_draft(self.account)
+        self.user.is_active = False
+        self.user.save(update_fields=["is_active"])
+
+        draft = self._save(draft)
+
+        self.assertEqual(draft.status, MailDraft.Status.PENDING)
+        self.assertEqual(self.server.connections, [])
+
+    def test_an_attachment_failing_to_read_fails_the_save(self):
+        draft = drafts.start_draft(self.account)
+
+        with patch(
+            "workspace.mail.services.smtp.build_draft_message",
+            side_effect=OSError("disk gone"),
+        ):
+            draft = self._save(draft)
+
+        self.assertEqual(draft.status, MailDraft.Status.FAILED)
+        self.assertEqual(draft.failure, MailDraft.Failure.ATTACHMENT_GONE)
+
     def test_an_inactive_account_is_left_alone(self):
         draft = drafts.start_draft(self.account)
         self.account.is_active = False
@@ -314,10 +336,71 @@ class TakeOverTests(DraftTestCase):
 
         self.assertEqual(self._subjects(), ["Mine"])
 
+    def test_a_take_over_racing_another_goes_on_with_its_draft(self):
+        stored = self._stored_draft()
+        first = drafts.take_over(stored)
+
+        with patch.object(MailDraft.objects, "filter") as lookup:
+            lookup.return_value.first.return_value = None
+            second = drafts.take_over(stored)
+
+        self.assertEqual(second, first)
+        self.assertEqual(MailDraft.objects.count(), 1)
+
     def test_taking_over_twice_goes_on_with_the_same_draft(self):
         stored = self._stored_draft()
 
         self.assertEqual(drafts.take_over(stored), drafts.take_over(stored))
+
+
+class SupersedeTests(DraftTestCase):
+    def setUp(self):
+        super().setUp()
+        self.other = MailAccount.objects.create(
+            owner=self.user,
+            email="second@example.com",
+            imap_host="imap.example.com",
+            smtp_host="smtp.example.com",
+            username="second@example.com",
+        )
+        self.other_drafts = MailFolder.objects.create(
+            account=self.other,
+            name="Drafts",
+            display_name="Drafts",
+            folder_type="drafts",
+        )
+        self.moved_from = self._save(subject="On the first account")
+
+    def _move(self):
+        draft = drafts.start_draft(self.other)
+        MailDraft.objects.filter(pk=draft.pk).update(supersedes=self.moved_from)
+        draft.refresh_from_db()
+        return self._save(draft, subject="Moved")
+
+    def test_the_first_draft_goes_once_the_new_one_is_stored(self):
+        self._move()
+
+        self.assertFalse(MailDraft.objects.filter(pk=self.moved_from.pk).exists())
+        self.assertEqual(self._subjects(), ["Moved"])
+
+    def test_the_first_draft_stays_while_the_new_one_is_not_stored(self):
+        self.server.fail("append", times=1)
+
+        moved = self._move()
+
+        self.assertEqual(moved.status, MailDraft.Status.FAILED)
+        self.moved_from.refresh_from_db()
+        self.assertFalse(self.moved_from.discarded)
+        self.assertEqual(self._subjects(), ["On the first account"])
+
+    def test_discarding_the_new_draft_takes_the_first_along(self):
+        self.server.fail("append", times=1)
+        moved = self._move()
+
+        self._discard(moved)
+
+        self.assertEqual(self._stored(), [])
+        self.assertFalse(MailDraft.objects.exists())
 
 
 class DiscardTests(DraftTestCase):
@@ -379,13 +462,95 @@ class DiscardTests(DraftTestCase):
 
         self.assertEqual(self._stored(), [])
 
-    def test_a_server_refusing_still_drops_the_draft(self):
+    def test_a_removal_the_server_refused_is_tried_again(self):
+        """The copies are out of the listing already, and no sync brings back
+        a retired row: dropping the draft would leave its copy hidden on the
+        server for good."""
         draft = self._save(subject="One")
-        self.server.fail("uid_expunge")
+        self.server.fail("uid_expunge", times=1)
 
         self._discard(draft)
 
+        draft.refresh_from_db()
+        self.assertTrue(draft.discarded)
+        self.assertEqual(draft.status, MailDraft.Status.FAILED)
+        self.assertEqual(len(self._stored()), 1)
+
+        self._age(draft)
+        with self.captureOnCommitCallbacks(execute=True):
+            mail_tasks.retry_drafts()
+
+        self.assertEqual(self._stored(), [])
         self.assertFalse(MailDraft.objects.filter(pk=draft.pk).exists())
+
+    def _age(self, draft):
+        MailDraft.objects.filter(pk=draft.pk).update(
+            updated_at=timezone.now() - timedelta(minutes=6)
+        )
+
+
+class RetryDraftsTests(DraftTestCase):
+    def _age(self, draft):
+        MailDraft.objects.filter(pk=draft.pk).update(
+            updated_at=timezone.now() - timedelta(minutes=6)
+        )
+
+    def _retry(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            return mail_tasks.retry_drafts()["queued"]
+
+    def test_a_save_whose_queue_failed_is_queued_again(self):
+        draft = drafts.start_draft(self.account)
+        with patch.object(
+            mail_tasks.flush_draft, "delay", side_effect=ConnectionError("broker")
+        ):
+            draft = self._save(draft, subject="Lunch")
+        self.assertEqual(draft.status, MailDraft.Status.PENDING)
+
+        self.assertEqual(self._retry(), 0, "too recent: its task may be on its way")
+        self._age(draft)
+        self.assertEqual(self._retry(), 1)
+
+        draft.refresh_from_db()
+        self.assertEqual(draft.status, MailDraft.Status.COMPLETED)
+        self.assertEqual(self._subjects(), ["Lunch"])
+
+    def test_a_save_skipped_behind_a_run_that_died_is_stored(self):
+        draft = drafts.start_draft(self.account)
+        cache.add(f"mail:draft:{draft.pk}", "held by a dead worker", 60)
+        draft = self._save(draft, subject="Lunch")
+        cache.clear()
+
+        self._age(draft)
+        self._retry()
+
+        draft.refresh_from_db()
+        self.assertEqual(draft.status, MailDraft.Status.COMPLETED)
+
+    def test_an_unreachable_server_is_tried_again(self):
+        self.server.fail("append", OSError("connection reset"), times=1)
+        draft = self._save(subject="Lunch")
+        self.assertEqual(draft.failure, MailDraft.Failure.UNREACHABLE)
+
+        self._age(draft)
+        self._retry()
+
+        self.assertEqual(self._subjects(), ["Lunch"])
+
+    def test_a_refusal_waits_for_the_next_save(self):
+        self.server.fail("append", times=1)
+        draft = self._save(subject="Lunch")
+
+        self._age(draft)
+
+        self.assertEqual(self._retry(), 0)
+
+    def test_a_stored_draft_is_left_alone(self):
+        draft = self._save(subject="Lunch")
+
+        self._age(draft)
+
+        self.assertEqual(self._retry(), 0)
 
 
 class PruneDraftsTests(DraftTestCase):

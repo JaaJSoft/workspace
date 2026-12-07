@@ -210,23 +210,31 @@ def sync_folder(folder_uuid):
     return {"status": "ok"}
 
 
-# Past it a run is presumed dead and another may store the draft.
-DRAFT_LOCK_SECONDS = 600
+# A flush is killed past DRAFT_TIME_LIMIT, so the lock outlives every run
+# that could still write to the server.
+DRAFT_TIME_LIMIT = 300
+DRAFT_LOCK_SECONDS = DRAFT_TIME_LIMIT + 60
 
 # A draft row nobody saved for this long is left behind: its composer was
 # closed, and reopening the stored copy takes it over again.
 DRAFT_RETENTION_DAYS = 30
 
 
-@shared_task(name="mail.flush_draft", priority=INTERACTIVE_PRIORITY, max_retries=0)
+@shared_task(
+    name="mail.flush_draft",
+    priority=INTERACTIVE_PRIORITY,
+    max_retries=0,
+    soft_time_limit=DRAFT_TIME_LIMIT - 30,
+    time_limit=DRAFT_TIME_LIMIT,
+)
 def flush_draft(draft_uuid):
     """Store the newest version of a draft on the server, or remove a
     discarded one.
 
     One run per draft at a time: two saves stored side by side could leave
     the older one as the copy that stays. A run that finds the lock taken
-    leaves, and the holder looks again once it lets go, so the version that
-    run was queued for is never lost.
+    leaves, and the holder looks again once it lets go. A holder that dies
+    first leaves it to `retry_drafts`.
     """
     from workspace.common.task_locks import task_lock
     from workspace.mail.services import drafts
@@ -240,6 +248,14 @@ def flush_draft(draft_uuid):
     if drafts.has_unflushed(draft_uuid, handled):
         flush_draft.delay(draft_uuid)
     return {"status": "ok", "revision": handled}
+
+
+@shared_task(name="mail.retry_drafts", priority=LOW_PRIORITY, max_retries=0)
+def retry_drafts():
+    """Queue again the draft saves and removals no run is doing."""
+    from workspace.mail.services.drafts import retry_unflushed
+
+    return {"status": "ok", "queued": retry_unflushed()}
 
 
 @shared_task(name="mail.prune_drafts", priority=BACKGROUND_PRIORITY, max_retries=0)

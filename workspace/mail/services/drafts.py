@@ -9,9 +9,10 @@ threading headers come from a stored parent rather than from the caller.
 """
 
 import logging
+from datetime import timedelta
 from uuid import UUID
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 from imapclient.exceptions import IMAPClientError
@@ -86,19 +87,25 @@ def take_over(message):
     existing = MailDraft.objects.filter(copy=message, discarded=False).first()
     if existing is not None:
         return existing
-    return MailDraft.objects.create(
-        account=message.account,
-        message_id=mint_message_id(message.account),
-        copy=message,
-    )
+    try:
+        with transaction.atomic():
+            return MailDraft.objects.create(
+                account=message.account,
+                message_id=mint_message_id(message.account),
+                copy=message,
+            )
+    except IntegrityError:
+        # Another request took it over between the lookup and the insert.
+        return MailDraft.objects.get(copy=message, discarded=False)
 
 
-def save_draft(draft, content):
+def save_draft(draft, content, queue=True):
     """Make `content` the newest version of `draft` and queue its save.
 
     Returns the draft as it stands once the version is recorded. The save
     itself runs in `mail.flush_draft`, which a burst of saves shares: it
-    stores the newest version and skips the ones it superseded.
+    stores the newest version and skips the ones it superseded. A caller
+    already off the request passes `queue=False` and runs it itself.
     """
     MailDraft.objects.filter(pk=draft.pk).update(
         content=content,
@@ -107,13 +114,14 @@ def save_draft(draft, content):
         failure="",
         updated_at=timezone.now(),
     )
-    _queue_flush(draft)
+    if queue:
+        _queue_flush(draft)
     draft.refresh_from_db()
     return draft
 
 
 def discard_draft(draft):
-    """Drop `draft` and every copy of it.
+    """Drop `draft` and every copy of it, with the draft it superseded.
 
     The copies leave the folder's listing at once. On the server they go in
     `mail.flush_draft`, after whatever save of the draft is still running,
@@ -121,6 +129,11 @@ def discard_draft(draft):
     """
     from .counts import refresh_folder_counts
 
+    superseded = MailDraft.objects.filter(
+        pk=draft.supersedes_id, discarded=False
+    ).first()
+    if superseded is not None:
+        discard_draft(superseded)
     with transaction.atomic():
         MailDraft.objects.filter(pk=draft.pk).update(
             discarded=True,
@@ -137,10 +150,51 @@ def discard_draft(draft):
 
 
 def _queue_flush(draft):
+    transaction.on_commit(lambda: _send_flush(str(draft.pk)))
+
+
+def _send_flush(draft_uuid):
     from ..tasks import flush_draft as flush_draft_task
 
-    draft_uuid = str(draft.pk)
-    transaction.on_commit(lambda: flush_draft_task.delay(draft_uuid))
+    try:
+        flush_draft_task.delay(draft_uuid)
+    except Exception as error:
+        # The version is recorded: `retry_unflushed` queues it again.
+        logger.warning(
+            "Failed to queue the save of draft %s: %s", draft_uuid, scrub(str(error))
+        )
+
+
+# Failures a later attempt would meet again: they wait for the next save.
+FINAL_FAILURES = (
+    MailDraft.Failure.NO_DRAFTS_FOLDER,
+    MailDraft.Failure.ATTACHMENT_GONE,
+    MailDraft.Failure.REFUSED,
+)
+
+# How long a draft waits on its queued save before the catch-up queues it again.
+RETRY_AFTER = timedelta(minutes=5)
+
+
+def retry_unflushed():
+    """Queue again the drafts left with work no run is doing: a queue that
+    failed, a worker lost mid-run, a save skipped behind such a run, a
+    server out of reach. Returns how many were queued."""
+    stale = (
+        MailDraft.objects.filter(
+            updated_at__lt=timezone.now() - RETRY_AFTER,
+            account__is_active=True,
+            account__owner__is_active=True,
+        )
+        .filter(Q(discarded=True) | Q(revision__gt=F("saved_revision")))
+        .exclude(discarded=False, failure__in=FINAL_FAILURES)
+        .values_list("pk", flat=True)
+    )
+    queued = 0
+    for draft_uuid in stale:
+        _send_flush(str(draft_uuid))
+        queued += 1
+    return queued
 
 
 def has_unflushed(draft_uuid, handled_revision):
@@ -156,11 +210,11 @@ def flush_draft(draft_uuid):
     the copies before it gone, or, once discarded, every copy gone.
 
     Runs in a task, one at a time per draft. Returns the revision it handled,
-    None when the draft is gone or its account is no longer active.
+    None when the draft is gone or its account or owner is no longer active.
     """
     draft = (
         MailDraft.objects.select_related("account", "account__owner", "copy")
-        .filter(pk=draft_uuid, account__is_active=True)
+        .filter(pk=draft_uuid, account__is_active=True, account__owner__is_active=True)
         .first()
     )
     if draft is None:
@@ -200,7 +254,20 @@ def flush_draft(draft_uuid):
     if not landed:
         # A newer version came in meanwhile, and the next run stores it.
         MailDraft.objects.filter(pk=draft.pk).update(copy=copy)
+    _drop_superseded(draft)
     return revision
+
+
+def _drop_superseded(draft):
+    """Discard the draft this one moved from, now that this one is stored."""
+    superseded = MailDraft.objects.filter(
+        pk=draft.supersedes_id, discarded=False
+    ).first()
+    if superseded is None:
+        return
+    with transaction.atomic():
+        MailDraft.objects.filter(pk=draft.pk).update(supersedes=None)
+        discard_draft(superseded)
 
 
 def _store(draft, folder):
@@ -210,7 +277,13 @@ def _store(draft, folder):
     from .imap_sync import sync_folder_messages
 
     account = draft.account
-    built = _build(draft)
+    try:
+        built = _build(draft)
+    except OSError as error:
+        logger.warning(
+            "Failed to read an attachment of draft %s: %s", draft.pk, scrub(str(error))
+        )
+        built = None
     if built is None:
         return MailDraft.Failure.ATTACHMENT_GONE
     try:
@@ -303,6 +376,7 @@ def _replaced_uid(draft, folder):
 
 
 def _fail(draft, revision, failure):
+    # updated_at stays the last save's: `prune_drafts` ends the retries.
     MailDraft.objects.filter(pk=draft.pk, revision=revision).update(
         status=MailDraft.Status.FAILED, failure=failure
     )
@@ -311,9 +385,9 @@ def _fail(draft, revision, failure):
 def _remove(draft):
     """Expunge every copy of a discarded draft, then drop its row.
 
-    The row goes even when the server refuses: the user is done with the
-    draft, and a copy left behind comes back with the next sync as any
-    message of the folder.
+    A removal the server did not take keeps the row, failed, for
+    `retry_unflushed` to try again: the copies are out of the listing
+    already, and no sync brings back a message whose row is retired.
     """
     from .counts import refresh_folder_counts
     from .imap_messages import remove_draft
@@ -332,11 +406,12 @@ def _remove(draft):
                 scrub(account.email),
                 scrub(str(error)),
             )
-        else:
-            # A save that was running when the draft was discarded synced
-            # its copy in after the discard retired the others.
-            if _retire_copies(draft, folder):
-                refresh_folder_counts(folder)
+            _fail(draft, draft.revision, _failure_of(error))
+            return
+        # A save that was running when the draft was discarded synced its
+        # copy in after the discard retired the others.
+        if _retire_copies(draft, folder):
+            refresh_folder_counts(folder)
     draft.delete()
 
 

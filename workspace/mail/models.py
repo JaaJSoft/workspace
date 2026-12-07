@@ -419,6 +419,12 @@ class MailDraft(models.Model):
         ATTACHMENT_GONE = "attachment_gone", _("An attachment is no longer available.")
         REFUSED = "refused", _("The mail server refused the draft.")
         UNREACHABLE = "unreachable", _("The mail server could not be reached.")
+        INCOMPLETE = (
+            "incomplete",
+            _(
+                "The draft reached the mail server, but the copies it replaces may remain."
+            ),
+        )
 
     uuid = models.UUIDField(primary_key=True, default=uuid_v7_or_v4, editable=False)
     account = models.ForeignKey(

@@ -265,6 +265,11 @@ def append_to_sent(account, message_file, msg_id):
         )
 
 
+class CopiesLeft(Exception):
+    """The new copy of a draft is stored, but the copies it replaces may not
+    be gone: the server failed after the APPEND."""
+
+
 def store_draft(account, folder, raw_message, message_id, replaced_uid=None):
     """APPEND a draft to `folder`, then expunge the copies it replaces.
 
@@ -275,21 +280,24 @@ def store_draft(account, folder, raw_message, message_id, replaced_uid=None):
 
     The new copy first: an expunge cannot be undone, and the reverse order
     loses both copies when the APPEND fails. Raises when the server refuses
-    the APPEND, with nothing removed.
+    the APPEND, with nothing removed, and `CopiesLeft` when it fails after.
     """
     with imap_session(account) as client:
         client.append(
             folder.name, raw_message, flags=[DRAFT, SEEN], msg_time=dj_timezone.now()
         )
-        client.select_folder(folder.name)
-        # UIDs only grow, and the saves of one draft run one at a time: the
-        # highest copy is the one just appended. A SEARCH that missed it
-        # leaves one copy too many, never one too few.
-        stale = set(_copies(client, message_id)[:-1])
-        if replaced_uid:
-            stale.add(replaced_uid)
-        if stale:
-            _expunge(client, stale)
+        try:
+            client.select_folder(folder.name)
+            # UIDs only grow, and the saves of one draft run one at a time:
+            # the highest copy is the one just appended. A SEARCH that missed
+            # it leaves one copy too many, never one too few.
+            stale = set(_copies(client, message_id)[:-1])
+            if replaced_uid:
+                stale.add(replaced_uid)
+            if stale:
+                _expunge(client, stale)
+        except (IMAPClientError, OSError) as error:
+            raise CopiesLeft(str(error)) from error
 
 
 def remove_draft(account, folder, message_id, replaced_uid=None):

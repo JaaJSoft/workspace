@@ -234,7 +234,7 @@ def flush_draft(draft_uuid):
         status=MailDraft.Status.RUNNING
     )
     failure = _store(draft, folder)
-    if failure:
+    if failure and failure != MailDraft.Failure.INCOMPLETE:
         _fail(draft, revision, failure)
         return revision
 
@@ -245,6 +245,12 @@ def flush_draft(draft_uuid):
         .order_by("-imap_uid")
         .first()
     )
+    if failure:
+        # The version is on the server: `retry_unflushed` stores it again,
+        # which takes the copies this run left along.
+        MailDraft.objects.filter(pk=draft.pk).update(copy=copy)
+        _fail(draft, revision, failure)
+        return revision
     landed = MailDraft.objects.filter(pk=draft.pk, revision=revision).update(
         copy=copy,
         saved_revision=revision,
@@ -273,7 +279,7 @@ def _drop_superseded(draft):
 def _store(draft, folder):
     """APPEND the draft's newest version and sync the folder. Returns the
     failure that kept it off the server, or "" once it landed."""
-    from .imap_messages import store_draft
+    from .imap_messages import CopiesLeft, store_draft
     from .imap_sync import sync_folder_messages
 
     account = draft.account
@@ -286,10 +292,19 @@ def _store(draft, folder):
         built = None
     if built is None:
         return MailDraft.Failure.ATTACHMENT_GONE
+    failure = ""
     try:
         store_draft(
             account, folder, built, draft.message_id, _replaced_uid(draft, folder)
         )
+    except CopiesLeft as error:
+        logger.warning(
+            "Saved a draft to %s for %s, but not its cleanup: %s",
+            scrub(folder.name),
+            scrub(account.email),
+            scrub(str(error)),
+        )
+        failure = MailDraft.Failure.INCOMPLETE
     except Exception as error:
         logger.warning(
             "Failed to save draft to %s for %s: %s",
@@ -308,7 +323,7 @@ def _store(draft, folder):
             scrub(account.email),
             scrub(str(error)),
         )
-    return ""
+    return failure
 
 
 def _failure_of(error):

@@ -166,6 +166,20 @@ class DraftEmailTests(MailComposeToolsTestCase):
         )
         self.assertFalse(MailDraft.objects.exists())
 
+    def test_a_draft_stored_before_the_server_failed_is_reported_saved(self):
+        """The APPEND went through: the draft is in Drafts, whatever came
+        after it."""
+        self.server.fail("select")
+
+        result = self._call(
+            self.tools.draft_email,
+            DraftEmailParams(to=["alice@example.com"], subject="Lunch", body="Friday?"),
+        )
+
+        self.assertEqual(json.loads(result)["status"], "draft saved")
+        self.assertIn(b"Subject: Lunch", self._raw())
+        self.assertTrue(MailDraft.objects.exists())
+
     def test_an_unreachable_server_is_reported_unsaved(self):
         self.server.fail("append", OSError("connection reset"))
 

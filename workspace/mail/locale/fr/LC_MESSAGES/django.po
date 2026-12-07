@@ -83,6 +83,13 @@ msgstr "Le serveur de messagerie a refusé le brouillon."
 msgid "The mail server could not be reached."
 msgstr "Le serveur de messagerie est injoignable."
 
+#: models.py
+msgid ""
+"The draft reached the mail server, but the copies it replaces may remain."
+msgstr ""
+"Le brouillon est arrivé sur le serveur de messagerie, mais les copies qu’il "
+"remplace peuvent y rester."
+
 #: serializers.py
 msgid ""
 "Invalid conditions: check field, op and value formats, and that the tree "

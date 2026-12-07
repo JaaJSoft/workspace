@@ -13,6 +13,7 @@ from workspace.mail.services.imap_messages import (
     DELETED,
     DRAFT,
     SEEN,
+    CopiesLeft,
     remove_draft,
     store_draft,
 )
@@ -100,6 +101,16 @@ class StoreDraftTests(DraftMailboxTestCase):
 
         self.assertEqual(server.uids("Drafts"), [old])
         self.assertEqual(server.flags("Drafts", old), set())
+
+    def test_a_failure_after_the_append_says_the_copy_is_stored(self):
+        with fake_imap() as server:
+            server.deliver("Drafts", raw=draft_bytes("old"))
+            server.fail("select")
+
+            with self.assertRaises(CopiesLeft):
+                self._store(server)
+
+        self.assertEqual(self._subjects(server), ["old", "new"])
 
     def test_a_lost_connection_leaves_every_copy(self):
         with fake_imap() as server:

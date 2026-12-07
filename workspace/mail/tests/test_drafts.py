@@ -212,12 +212,28 @@ class SuccessiveSavesTests(DraftTestCase):
 
         draft = self._save(draft, subject="Two")
 
-        self.assertEqual(draft.failure, MailDraft.Failure.REFUSED)
+        self.assertEqual(draft.failure, MailDraft.Failure.INCOMPLETE)
+        self.assertEqual(draft.copy.subject, "Two")
         self.assertEqual(self._subjects(), ["One", "Two"])
 
         self._save(draft, subject="Three")
 
         self.assertEqual(self._subjects(), ["Three"])
+
+    def test_the_catch_up_clears_the_copies_a_cut_off_save_left(self):
+        draft = self._save(subject="One")
+        self.server.fail("uid_expunge", times=1)
+        draft = self._save(draft, subject="Two")
+        MailDraft.objects.filter(pk=draft.pk).update(
+            updated_at=timezone.now() - timedelta(minutes=6)
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            mail_tasks.retry_drafts()
+
+        self.assertEqual(self._subjects(), ["Two"])
+        draft.refresh_from_db()
+        self.assertEqual(draft.status, MailDraft.Status.COMPLETED)
 
     def test_an_unreachable_server_fails_the_save(self):
         draft = drafts.start_draft(self.account)

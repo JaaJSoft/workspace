@@ -399,7 +399,12 @@ Use read_email with the returned UUID to get the full content."""
         draft = drafts.save_draft(drafts.start_draft(account), content, queue=False)
         flush_draft(str(draft.pk))
         draft.refresh_from_db()
-        if draft.status != MailDraft.Status.COMPLETED:
+        landed = draft.status == MailDraft.Status.COMPLETED or (
+            draft.failure == MailDraft.Failure.INCOMPLETE
+        )
+        if not landed:
+            # Nothing reached the server, and nobody could reopen the row:
+            # the content is still in the conversation, for the model to retry.
             failure = draft.get_failure_display() or "The draft was not stored."
             draft.delete()
             return f"{failure} Nothing was saved."

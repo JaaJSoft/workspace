@@ -32,7 +32,9 @@ there, and the day ahead.
   Quick filters above the list narrow it to the urgent rows or to one app,
   each with a count of all it holds; the full list shows its first rows and
   a button for the rest. An item leaves the list once it is dealt with in
-  its app, and an app the user cannot open is left out.
+  its app, and an app the user cannot open is left out. A task is marked
+  done from its row, with the circle in front of it: it leaves the list, and
+  the confirmation offers to undo it.
 - **Recent Activity**: what other people did across the workspace, by app,
   with a search and a refresh button. It only lists apps the user has access
   to.

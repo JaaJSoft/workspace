@@ -1,5 +1,6 @@
 // One-click completion: the request, the toast, and the undo that puts the
-// task back in its column and, when completing changed it, its sprint.
+// task back in its column and, when completing changed it, its sprint. The
+// server answers the task it moved, and nothing for one it found done.
 const assert = require('node:assert');
 const { test, beforeEach } = require('node:test');
 
@@ -37,6 +38,7 @@ const ctx = loadScripts(
     },
     AppAlert: {
       success: (message, options = {}) => alerts.push({ type: 'success', message, options }),
+      info: (message, options = {}) => alerts.push({ type: 'info', message, options }),
       error: (message) => alerts.push({ type: 'error', message }),
     },
   }
@@ -67,7 +69,7 @@ test('completing posts to the task and refreshes', async () => {
     { refresh: () => { refreshed += 1; } }
   );
 
-  assert.strictEqual(done.status.uuid, DONE);
+  assert.strictEqual(done, true);
   assert.deepStrictEqual(
     requests.map((r) => [r.method, r.url]),
     [['POST', `/api/v1/projects/tasks/${TASK}/complete`]]
@@ -109,12 +111,22 @@ test('undo takes the task out of the sprint completing put it in', async () => {
   assert.deepStrictEqual({ ...requests[1].body }, { status: TODO, sprint: null });
 });
 
-test('a task already done offers nothing to undo', async () => {
-  answers.push({ status: 200, body: task() });
+test('a task found done says so and offers nothing to undo', async () => {
+  answers.push({ status: 204 });
+  let refreshed = 0;
 
-  await ctx.taskCompletion.complete(TASK, { status: DONE, sprint: '' });
+  const done = await ctx.taskCompletion.complete(
+    TASK,
+    { status: TODO, sprint: '' },
+    { refresh: () => { refreshed += 1; } }
+  );
 
-  assert.strictEqual(alerts[0].options.actions.length, 0);
+  assert.strictEqual(done, true);
+  assert.deepStrictEqual(
+    alerts.map((a) => [a.type, a.message, (a.options.actions || []).length]),
+    [['info', 'This task was already done.', 0]]
+  );
+  assert.strictEqual(refreshed, 1);
 });
 
 test('a refusal says why and still refreshes', async () => {
@@ -127,7 +139,7 @@ test('a refusal says why and still refreshes', async () => {
     { refresh: () => { refreshed += 1; } }
   );
 
-  assert.strictEqual(done, null);
+  assert.strictEqual(done, false);
   assert.deepStrictEqual(alerts, [
     { type: 'error', message: 'This project has no Done column.' },
   ]);
@@ -137,8 +149,9 @@ test('a refusal says why and still refreshes', async () => {
 test('a dropped connection gets the call site sentence', async () => {
   answers.push(new Error('offline'));
 
-  await ctx.taskCompletion.complete(TASK, { status: TODO, sprint: '' });
+  const done = await ctx.taskCompletion.complete(TASK, { status: TODO, sprint: '' });
 
+  assert.strictEqual(done, false);
   assert.deepStrictEqual(alerts, [
     { type: 'error', message: 'Could not complete the task.' },
   ]);

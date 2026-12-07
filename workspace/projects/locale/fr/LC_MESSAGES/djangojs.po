@@ -462,3 +462,7 @@ msgstr "Impossible de terminer la tâche."
 #: ui/static/projects/ui/js/task_completion.js
 msgid "\"%(title)s\" is done."
 msgstr "« %(title)s » est terminée."
+
+#: ui/static/projects/ui/js/task_completion.js
+msgid "This task was already done."
+msgstr "Cette tâche était déjà terminée."

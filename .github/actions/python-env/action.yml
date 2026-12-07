@@ -17,7 +17,7 @@ runs:
         python-version: '3.14'
 
     - name: Set up uv
-      uses: astral-sh/setup-uv@v10.4.0
+      uses: astral-sh/setup-uv@v10.4.2
 
     - name: Install dependencies
       shell: bash

@@ -28,3 +28,8 @@ test('null and undefined fold to an empty string', () => {
 test('a query cut at a sigma still finds the word it starts', () => {
   assert.ok(foldText('Κώστας').includes(foldText('κωσ')));
 });
+
+test('a capital sharp s finds the name typed with a small one, and back', () => {
+  assert.ok(foldText('WEIẞ').includes(foldText('weiß')));
+  assert.ok(foldText('weiß').includes(foldText('WEIẞ')));
+});

@@ -508,17 +508,23 @@ class FilesImporter(Importer):
         return folder
 
     def _check_membership(self, ctx):
-        """Stop the job when the destination is a group folder of a group the
-        owner has left since. Asked at every slice, as the options were
-        validated against the membership the owner had then."""
-        if not ctx.options.get("destination"):
+        """Stop the job when it writes into the folder of a group the owner has
+        left since. Asked at every slice, as the options were validated against
+        the membership the owner had then. The import's own folder counts as
+        well as the destination: the user may have moved it into a group."""
+        folders = [
+            uuid
+            for uuid in (ctx.options.get("destination"), ctx.stats.get("root_folder"))
+            if uuid
+        ]
+        if not folders:
             return
-        group_id = (
-            File.objects.filter(uuid=ctx.options["destination"])
-            .values_list("group_id", flat=True)
-            .first()
+        group_ids = set(
+            File.objects.filter(uuid__in=folders, group__isnull=False).values_list(
+                "group_id", flat=True
+            )
         )
-        if group_id is not None and not ctx.owner.groups.filter(pk=group_id).exists():
+        if ctx.owner.groups.filter(pk__in=group_ids).count() < len(group_ids):
             raise JobFailed(
                 _(
                     "The files were to be imported into the folder of a group you "

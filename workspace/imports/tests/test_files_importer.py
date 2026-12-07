@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from workspace.common.search import fts5_available
 from workspace.common.task_priority import LOW_PRIORITY
+from workspace.common.tests.media import IsolatedMediaRootMixin
 from workspace.common.tests.parameter_limit import sqlite_parameter_limit
 from workspace.common.tests.task_queue import queued_tasks
 from workspace.core.events import subscriber_name
@@ -564,8 +565,9 @@ class FilesImporterTests(ImporterTestCase):
             self._run(job)
 
 
-class GroupDestinationTests(ImporterTestCase):
-    """A shared folder imported straight into a group folder."""
+class GroupDestinationTests(IsolatedMediaRootMixin, ImporterTestCase):
+    """A shared folder imported straight into a group folder. Moves land on
+    group paths other tests write too, hence a media root of its own."""
 
     def setUp(self):
         super().setUp()
@@ -662,6 +664,28 @@ class GroupDestinationTests(ImporterTestCase):
         with self.assertRaisesMessage(JobFailed, "no longer a member"):
             self._run(job)
         self.assertEqual(self._group_paths(), written)
+        self.assertIsNone(self.provider.last_source, "the remote is not contacted")
+
+    def test_a_root_folder_moved_into_a_group_left_since_stops_the_job(self):
+        """A personal import whose folder the user moved into a group folder
+        writes into that group from then on: leaving the group stops it."""
+        job = self._job()
+        original = ImportContext.should_stop
+
+        def pause_once_the_root_exists(ctx_self):
+            if ctx_self.stats.get("root_folder"):
+                return Outcome.PAUSED
+            return original(ctx_self)
+
+        with patch.object(ImportContext, "should_stop", pause_once_the_root_exists):
+            self.assertIs(self._run(job), Outcome.PAUSED)
+        root = File.objects.get(uuid=job.stats["files"]["root_folder"])
+        tree.move(root, self.team_root, acting_user=self.user)
+
+        self.user.groups.remove(self.team)
+        self.provider.last_source = None
+        with self.assertRaisesMessage(JobFailed, "no longer a member"):
+            self._run(job)
         self.assertIsNone(self.provider.last_source, "the remote is not contacted")
 
     def test_a_personal_root_folder_is_not_a_group_root_of_the_same_name(self):

@@ -1,36 +1,33 @@
-"""Regression tests for workspace.mail.services.imap_messages.save_draft.
+"""store_draft and remove_draft, down to the Drafts mailbox on the server.
 
-The critical invariant: an existing draft (old_uid) must not be deleted on the
-IMAP server until the new draft has been APPENDed successfully. Otherwise a
-network/quota failure mid-save would lose both copies.
+The critical invariant: a copy is expunged only once the new one is stored.
+Otherwise a network or quota failure mid-save loses every copy.
 """
-
-from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from imapclient.exceptions import IMAPClientError
 
-from workspace.mail.models import MailAccount, MailFolder, MailMessage
-from workspace.mail.services.imap_messages import DELETED, DRAFT, SEEN, save_draft
-from workspace.mail.tests.imap_fake import (
-    BARE,
-    FakeImapClient,
-    fake_imap,
-    raw_message,
+from workspace.mail.models import MailAccount, MailFolder
+from workspace.mail.services.imap_messages import (
+    DELETED,
+    DRAFT,
+    SEEN,
+    remove_draft,
+    store_draft,
 )
+from workspace.mail.tests.imap_fake import BARE, fake_imap, raw_message
 
 User = get_user_model()
 
-RAW_DRAFT = (
-    b"From: a@example.com\r\n"
-    b"To: b@example.com\r\n"
-    b"Subject: hi\r\n"
-    b"Message-ID: <our-draft-id@example.com>\r\n"
-    b"\r\nbody"
-)
+OURS = "<our-draft-id@example.com>"
 
 
-class SaveDraftTests(TestCase):
+def draft_bytes(subject="hi", message_id=OURS):
+    return raw_message(subject=subject, message_id=message_id)
+
+
+class DraftMailboxTestCase(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="draftuser", password="pass")
         self.account = MailAccount.objects.create(
@@ -49,111 +46,134 @@ class SaveDraftTests(TestCase):
             folder_type=MailFolder.FolderType.DRAFTS,
         )
 
-    def test_append_failure_leaves_old_draft_intact(self):
-        """If APPEND fails, the old draft must NOT be flagged deleted nor
-        expunged; otherwise the user loses both old and new drafts."""
+    def _store(self, server, subject="new", replaced_uid=None):
+        store_draft(self.account, self.drafts, draft_bytes(subject), OURS, replaced_uid)
+
+    @staticmethod
+    def _subjects(server):
+        box = server.mailboxes["Drafts"]
+        return [
+            raw_message_subject(box.messages[uid].raw) for uid in server.uids("Drafts")
+        ]
+
+
+def raw_message_subject(raw):
+    for line in raw.decode().split("\r\n"):
+        if line.startswith("Subject: "):
+            return line.removeprefix("Subject: ")
+    return None
+
+
+class StoreDraftTests(DraftMailboxTestCase):
+    def test_the_new_copy_replaces_the_one_before(self):
         with fake_imap() as server:
-            old = server.deliver("Drafts", subject="Old draft")
-            server.fail("append")
+            server.deliver("Drafts", raw=draft_bytes("old"))
 
-            result = save_draft(self.account, RAW_DRAFT, old_uid=old)
+            self._store(server)
 
-        self.assertIsNone(result)
-        self.assertEqual(server.uids("Drafts"), [old])
-        self.assertEqual(server.flags("Drafts", old), set())
-
-    def test_a_lost_connection_propagates_and_leaves_old_draft_intact(self):
-        with fake_imap() as server:
-            old = server.deliver("Drafts", subject="Old draft")
-            server.fail("append", OSError("connection reset"))
-
-            with self.assertRaises(OSError):
-                save_draft(self.account, RAW_DRAFT, old_uid=old)
-
-        self.assertEqual(server.uids("Drafts"), [old])
-
-    def test_append_success_then_deletes_old_draft(self):
-        """On APPEND success with old_uid, the old draft is expunged, after
-        the APPEND, and the new one carries the draft flags."""
-        with fake_imap() as server:
-            old = server.deliver("Drafts", subject="Old draft")
-
-            result = save_draft(self.account, RAW_DRAFT, old_uid=old)
-
+        self.assertEqual(self._subjects(server), ["new"])
         (new,) = server.uids("Drafts")
-        self.assertNotEqual(new, old)
         self.assertEqual(server.flags("Drafts", new), {DRAFT, SEEN})
         self.assertEqual(
             [command[0] for command in server.named("append", "uid_expunge")],
             ["append", "uid_expunge"],
         )
-        self.assertEqual(result.imap_uid, new)
-        self.assertTrue(result.is_draft)
 
-    def test_replacing_a_draft_keeps_the_drafts_another_client_marked_deleted(self):
-        """The expunge names the old draft: a plain EXPUNGE would also take
-        every draft another mail program flagged deleted and kept."""
+    def test_copies_an_earlier_save_left_all_go(self):
+        """A save that appended and never got to expunge left two copies: the
+        next one removes both."""
         with fake_imap() as server:
-            marked = server.deliver("Drafts", subject="Marked", flags=[DELETED])
-            old = server.deliver("Drafts", subject="Old draft")
+            server.deliver("Drafts", raw=draft_bytes("first"))
+            server.deliver("Drafts", raw=draft_bytes("second"))
 
-            result = save_draft(self.account, RAW_DRAFT, old_uid=old)
+            self._store(server)
 
-        self.assertEqual(server.uids("Drafts"), [marked, result.imap_uid])
+        self.assertEqual(self._subjects(server), ["new"])
 
-    def test_without_uidplus_the_old_draft_is_still_deleted(self):
-        with fake_imap(capabilities=BARE) as server:
-            old = server.deliver("Drafts", subject="Old draft")
-
-            result = save_draft(self.account, RAW_DRAFT, old_uid=old)
-
-        self.assertEqual(server.uids("Drafts"), [result.imap_uid])
-        self.assertEqual(len(server.named("expunge")), 1)
-
-    def test_no_old_uid_skips_delete(self):
-        """A first-time draft save (no old_uid) expunges nothing."""
+    def test_a_refused_append_leaves_every_copy(self):
         with fake_imap() as server:
-            server.deliver("Drafts", subject="Another draft")
+            old = server.deliver("Drafts", raw=draft_bytes("old"))
+            server.fail("append")
 
-            save_draft(self.account, RAW_DRAFT, old_uid=None)
+            with self.assertRaises(IMAPClientError):
+                self._store(server)
 
-        self.assertEqual(len(server.uids("Drafts")), 2)
-        self.assertEqual(server.named("add_flags", "expunge", "uid_expunge"), [])
+        self.assertEqual(server.uids("Drafts"), [old])
+        self.assertEqual(server.flags("Drafts", old), set())
 
-    def test_the_save_and_its_sync_share_one_connection(self):
+    def test_a_lost_connection_leaves_every_copy(self):
         with fake_imap() as server:
-            old = server.deliver("Drafts", subject="Old draft")
+            old = server.deliver("Drafts", raw=draft_bytes("old"))
+            server.fail("append", OSError("connection reset"))
 
-            save_draft(self.account, RAW_DRAFT, old_uid=old)
+            with self.assertRaises(OSError):
+                self._store(server)
 
-        self.assertEqual(len(server.connections), 1)
+        self.assertEqual(server.uids("Drafts"), [old])
 
-    def test_returns_appended_draft_not_concurrent_intruder(self):
-        """If a parallel IMAP session APPENDed a different draft and the sync
-        picked both up, we must return OUR draft (matched by Message-ID), not
-        the intruder, even when the intruder is the most recent."""
-        append = FakeImapClient.append
-
-        def append_then_intrude(client, *args, **kwargs):
-            # The intruder lands after our APPEND, before our sync reads the
-            # folder: exactly where "the newest draft" would return it.
-            append(client, *args, **kwargs)
-            client.server.deliver(
-                "Drafts",
-                raw=raw_message(message_id="<intruder@other-client.example.com>"),
+    def test_other_drafts_stay(self):
+        with fake_imap() as server:
+            other = server.deliver(
+                "Drafts", raw=draft_bytes("other", "<other@example.com>")
             )
 
-        with (
-            fake_imap() as server,
-            patch.object(FakeImapClient, "append", append_then_intrude),
-        ):
-            server.mailbox("Drafts")
+            self._store(server)
 
-            result = save_draft(self.account, RAW_DRAFT, old_uid=None)
+        self.assertEqual(server.uids("Drafts")[0], other)
+        self.assertEqual(self._subjects(server), ["other", "new"])
+        self.assertEqual(server.named("add_flags", "expunge", "uid_expunge"), [])
 
-        self.assertEqual(
-            MailMessage.objects.filter(folder=self.drafts).count(),
-            2,
-            "the sync imported both drafts",
-        )
-        self.assertEqual(result.message_id, "<our-draft-id@example.com>")
+    def test_a_taken_over_draft_goes_by_its_uid(self):
+        """Written by another client, it carries another Message-ID."""
+        with fake_imap() as server:
+            theirs = server.deliver(
+                "Drafts", raw=draft_bytes("theirs", "<thunderbird@example.com>")
+            )
+
+            self._store(server, replaced_uid=theirs)
+
+        self.assertEqual(self._subjects(server), ["new"])
+
+    def test_the_drafts_another_client_marked_deleted_stay(self):
+        """The expunge names the copies: a plain EXPUNGE would also take every
+        draft another mail program flagged deleted and kept."""
+        with fake_imap() as server:
+            marked = server.deliver(
+                "Drafts", raw=draft_bytes("marked", "<marked@x>"), flags=[DELETED]
+            )
+            server.deliver("Drafts", raw=draft_bytes("old"))
+
+            self._store(server)
+
+        self.assertEqual(self._subjects(server), ["marked", "new"])
+        self.assertEqual(server.uids("Drafts")[0], marked)
+
+    def test_without_uidplus_the_copy_before_still_goes(self):
+        with fake_imap(capabilities=BARE) as server:
+            server.deliver("Drafts", raw=draft_bytes("old"))
+
+            self._store(server)
+
+        self.assertEqual(self._subjects(server), ["new"])
+        self.assertEqual(len(server.named("expunge")), 1)
+
+
+class RemoveDraftTests(DraftMailboxTestCase):
+    def test_every_copy_goes_and_nothing_else(self):
+        with fake_imap() as server:
+            server.deliver("Drafts", raw=draft_bytes("first"))
+            server.deliver("Drafts", raw=draft_bytes("second"))
+            theirs = server.deliver("Drafts", raw=draft_bytes("theirs", "<t@x>"))
+            server.deliver("Drafts", raw=draft_bytes("other", "<other@x>"))
+
+            remove_draft(self.account, self.drafts, OURS, replaced_uid=theirs)
+
+        self.assertEqual(self._subjects(server), ["other"])
+
+    def test_no_copy_left_expunges_nothing(self):
+        with fake_imap() as server:
+            server.deliver("Drafts", raw=draft_bytes("other", "<other@x>"))
+
+            remove_draft(self.account, self.drafts, OURS)
+
+        self.assertEqual(server.named("add_flags", "expunge", "uid_expunge"), [])

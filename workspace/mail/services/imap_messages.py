@@ -1,8 +1,6 @@
 """IMAP per-message operations: flags, delete, move, drafts, sent."""
 
 import logging
-from email import policy
-from email.parser import BytesHeaderParser
 from itertools import batched
 
 from django.utils import timezone as dj_timezone
@@ -104,20 +102,21 @@ def delete_message(account, message):
     """Remove a message from the IMAP server for good."""
     with imap_session(account) as client:
         client.select_folder(message.folder.name)
-        _expunge(client, message.imap_uid)
+        _expunge(client, [message.imap_uid])
 
 
-def _expunge(client, uid):
-    """Flag one message of the selected mailbox ``\\Deleted`` and expunge it.
+def _expunge(client, uids):
+    """Flag messages of the selected mailbox ``\\Deleted`` and expunge them.
 
-    With UIDPLUS (RFC 4315) the expunge names the UID and takes nothing
+    With UIDPLUS (RFC 4315) the expunge names the UIDs and takes nothing
     else. Without it there is only the plain EXPUNGE, which also removes
     every other message of the mailbox carrying ``\\Deleted``: the ones
     another mail program marked without expunging yet.
     """
-    client.add_flags([uid], [DELETED], silent=True)
+    uids = sorted(uids)
+    client.add_flags(uids, [DELETED], silent=True)
     if client.has_capability("UIDPLUS"):
-        client.uid_expunge([uid])
+        client.uid_expunge(uids)
     else:
         client.expunge()
 
@@ -146,7 +145,7 @@ def move_message(account, message, target_folder):
         else:
             client.copy([uid], target_folder.name)
             copied_uid = _copied_uid(client, uid)
-            _expunge(client, uid)
+            _expunge(client, [uid])
         if copied_uid is None:
             copied_uid = _find_copy(
                 account, target_folder.name, message.message_id, uid_next
@@ -190,7 +189,7 @@ def _find_copy(account, mailbox, message_id, uid_next):
     an error here would report a move that happened as one that did not.
     """
     message_id = message_id.strip()
-    if not message_id or not uid_next or not _searchable(message_id):
+    if not message_id or not uid_next or not searchable_message_id(message_id):
         return None
     try:
         # A block of its own, so that a connection dying under the lookup is
@@ -219,7 +218,7 @@ def _astring(value):
     return literal(value.encode("ascii"))
 
 
-def _searchable(message_id):
+def searchable_message_id(message_id):
     """Whether a Message-ID can be looked for at all: a SEARCH without a
     charset takes ASCII, and no header holds a control character."""
     return message_id.isascii() and message_id.isprintable()
@@ -247,7 +246,7 @@ def append_to_sent(account, message_file, msg_id):
         client.select_folder(sent_folder.name, readonly=True)
         if (
             msg_id
-            and _searchable(msg_id)
+            and searchable_message_id(msg_id)
             and client.search(["HEADER", "Message-ID", _astring(msg_id)])
         ):
             logger.info(
@@ -264,80 +263,45 @@ def append_to_sent(account, message_file, msg_id):
         )
 
 
-def save_draft(account, raw_message_bytes, old_uid=None):
-    """Save a draft message to the account's Drafts folder via IMAP APPEND.
+def store_draft(account, folder, raw_message, message_id, replaced_uid=None):
+    """APPEND a draft to `folder`, then expunge the copies it replaces.
 
-    If old_uid is provided, deletes the previous draft once the new one is
-    stored. Returns the created MailMessage, or None when the account has
-    no Drafts folder or the server refused the draft.
+    Those are the other messages of the folder carrying `message_id`, which
+    every save of one draft writes: the copy the last save left, and any an
+    earlier save appended without getting to remove. `replaced_uid` is a
+    stored draft taken over, which may carry another Message-ID or none.
+
+    The new copy first: an expunge cannot be undone, and the reverse order
+    loses both copies when the APPEND fails. Raises when the server refuses
+    the APPEND, with nothing removed.
     """
-    from workspace.mail.services.imap_sync import sync_folder_messages
-
-    from ..models import MailFolder, MailMessage
-    from ..queries import special_folder
-
-    drafts_folder = special_folder(account, MailFolder.FolderType.DRAFTS)
-    if not drafts_folder:
-        logger.warning(
-            "No Drafts folder found for %s, skipping save_draft", scrub(account.email)
-        )
-        return None
-
-    # Read before the network call, to find our exact draft after the sync.
-    # "The newest draft" is unsafe: another session (mobile, web client)
-    # could APPEND a different one between our APPEND and our sync.
-    headers = BytesHeaderParser(policy=policy.default).parsebytes(
-        raw_message_bytes.partition(b"\r\n\r\n")[0]
-    )
-    msg_id = str(headers.get("Message-ID", "")).strip()
-
     with imap_session(account) as client:
-        # The new draft first, the old one deleted only once it is stored.
-        # The reverse order risks losing both copies if the APPEND fails
-        # (network drop, quota exceeded), since an expunge is irreversible.
-        try:
-            client.append(
-                drafts_folder.name,
-                raw_message_bytes,
-                flags=[DRAFT, SEEN],
-                msg_time=dj_timezone.now(),
-            )
-        except ConnectionLost:
-            raise
-        except IMAPClientError as e:
-            logger.warning(
-                "IMAP APPEND draft to %s failed for %s: %s",
-                scrub(drafts_folder.name),
-                scrub(account.email),
-                scrub(e),
-            )
-            return None
-
-        if old_uid:
-            client.select_folder(drafts_folder.name)
-            _expunge(client, old_uid)
-
-        logger.info(
-            "Saved draft to %s for %s", scrub(drafts_folder.name), scrub(account.email)
+        client.append(
+            folder.name, raw_message, flags=[DRAFT, SEEN], msg_time=dj_timezone.now()
         )
-
-        # Sync to pick up the new message locally
-        sync_folder_messages(account, drafts_folder)
-
-    qs = MailMessage.objects.filter(folder=drafts_folder, deleted_at__isnull=True)
-    if msg_id:
-        # Identify the exact draft we just appended.
-        return qs.filter(message_id=msg_id).first()
-    # A draft built without a Message-ID header is anomalous; the newest
-    # draft is the best available guess for the one just appended.
-    return qs.order_by("-created_at").first()
+        client.select_folder(folder.name)
+        # UIDs only grow, and the saves of one draft run one at a time: the
+        # highest copy is the one just appended. A SEARCH that missed it
+        # leaves one copy too many, never one too few.
+        stale = set(_copies(client, message_id)[:-1])
+        if replaced_uid:
+            stale.add(replaced_uid)
+        if stale:
+            _expunge(client, stale)
 
 
-def delete_draft(account, message):
-    """Delete a draft message from the IMAP server and locally."""
+def remove_draft(account, folder, message_id, replaced_uid=None):
+    """Expunge every copy of a draft from `folder`: what carries `message_id`,
+    and `replaced_uid`."""
     with imap_session(account) as client:
-        client.select_folder(message.folder.name)
-        _expunge(client, message.imap_uid)
+        client.select_folder(folder.name)
+        stale = set(_copies(client, message_id))
+        if replaced_uid:
+            stale.add(replaced_uid)
+        if stale:
+            _expunge(client, stale)
 
-    message.deleted_at = dj_timezone.now()
-    message.save(update_fields=["deleted_at", "updated_at"])
+
+def _copies(client, message_id):
+    """The UIDs of the selected mailbox carrying `message_id`, lowest first."""
+    return sorted(client.search(["HEADER", "Message-ID", _astring(message_id)]))

@@ -377,35 +377,33 @@ Use read_email with the returned UUID to get the full content."""
 
     # -- compose ------------------------------------------------------------
 
-    def _save_draft(self, account, **fields):
-        """Park a composed message in Drafts and describe what landed there."""
-        from workspace.mail.models import MailFolder
-        from workspace.mail.queries import special_folder
-        from workspace.mail.services.drafts import save_composed_draft
+    def _save_draft(self, account, reply_message_id=None, **fields):
+        """Park a composed message in Drafts and describe what goes there."""
+        from django.db import transaction
 
-        if special_folder(account, MailFolder.FolderType.DRAFTS) is None:
+        from workspace.mail.services import drafts
+
+        folder = drafts.drafts_folder(account)
+        if folder is None:
             return (
                 f"{account.email} has no Drafts folder, so there is nowhere to "
                 "put this message. Nothing was saved."
             )
 
-        draft, error = _run_remote("draft", save_composed_draft, account, **fields)
-        if error:
-            return error
-        if draft is None:
-            return "The mail server refused the draft. Nothing was saved."
+        content = drafts.content_of({**fields, "in_reply_to": reply_message_id})
+        with transaction.atomic():
+            drafts.save_draft(drafts.start_draft(account), content)
         return json.dumps(
             {
-                "status": "draft saved",
-                "uuid": str(draft.uuid),
+                "status": "draft saving",
                 "account": account.email,
-                "folder": draft.folder.display_name,
-                "subject": draft.subject or "(no subject)",
-                "to": [
-                    entry.get("email", "") if isinstance(entry, dict) else str(entry)
-                    for entry in draft.to_addresses
-                ],
-                "note": "Waiting in Drafts for the user to review and send.",
+                "folder": folder.display_name,
+                "subject": fields.get("subject") or "(no subject)",
+                "to": fields.get("to") or [],
+                "note": (
+                    "It reaches the Drafts folder within moments, waiting for "
+                    "the user to review and send."
+                ),
             },
             ensure_ascii=False,
         )

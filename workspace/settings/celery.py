@@ -162,6 +162,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "mail.count_all_correspondents",
         "schedule": crontab(hour=4, minute=15),  # Every day at 4:15 AM
     },
+    "prune-mail-drafts": {
+        "task": "mail.prune_drafts",
+        "schedule": crontab(hour=4, minute=45),  # Every day at 4:45 AM
+    },
     "dispatch-scheduled-messages": {
         "task": "ai.dispatch_scheduled_messages",
         "schedule": 60.0,  # Every minute

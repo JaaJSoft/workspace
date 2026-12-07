@@ -20,6 +20,7 @@ from .models import (
     MailAccount,
     MailAttachment,
     MailCorrespondent,
+    MailDraft,
     MailExtraction,
     MailFolder,
     MailLabel,
@@ -93,6 +94,12 @@ class MailFolderSummarySerializer(ApiModelSerializer):
     class Meta:
         model = MailFolder
         fields = ["uuid", "name", "display_name", "type"]
+
+
+class MailMessageSummarySerializer(ApiModelSerializer):
+    class Meta:
+        model = MailMessage
+        fields = ["uuid", "subject"]
 
 
 class MailLabelSummarySerializer(ApiModelSerializer):
@@ -683,10 +690,93 @@ class DraftSaveSerializer(OutgoingMessageSerializer):
         allow_null=True,
         default=None,
         help_text=(
-            "An earlier draft this one supersedes. A server cannot edit a "
-            "message, so the new draft is another one, with its own uuid."
+            "A stored draft of the Drafts folder this one goes on with: its "
+            "copy is replaced by the first save. Sent alone, it only starts "
+            "the draft that does, with nothing saved."
         ),
     )
+
+
+class DraftTakeOverSerializer(serializers.Serializer):
+    replaces = serializers.UUIDField()
+
+    def validate_replaces(self, value):
+        """The stored draft as a row of the caller's Drafts folders. One out
+        of reach is refused in the words a nonexistent one gets."""
+        from .services.drafts import stored_draft
+
+        message = (
+            MailMessage.objects.filter(
+                uuid=value,
+                account__in=user_accounts(self.context["request"].user),
+            )
+            .select_related("account")
+            .first()
+        )
+        message = message and stored_draft(message.account, message.uuid)
+        if message is None:
+            raise unreachable()
+        return message
+
+
+class DraftUpdateSerializer(OutgoingMessageSerializer):
+    """A draft saved again. Its account is the one it was started on."""
+
+    account = SummaryField(
+        MailAccountSummarySerializer,
+        queryset=MailAccount.objects.all(),
+        narrow=_own_accounts,
+        required=False,
+    )
+
+    def validate_account(self, value):
+        if value != self.context["draft"].account:
+            raise serializers.ValidationError(
+                _("A draft stays on the account it was started on.")
+            )
+        return value
+
+
+class MailDraftSerializer(ApiModelSerializer):
+    """A draft and where its last save stands."""
+
+    account = SummaryField(MailAccountSummarySerializer, read_only=True)
+    progress = serializers.SerializerMethodField(
+        help_text="1 once the newest version is on the server, null before."
+    )
+    error = serializers.SerializerMethodField(
+        help_text="Why the last save did not reach the server, null when it did."
+    )
+    copy = MailMessageSummarySerializer(
+        read_only=True,
+        allow_null=True,
+        help_text=(
+            "The copy in the Drafts folder the last save left, null until one "
+            "is stored. A save replaces it with another, under another uuid."
+        ),
+    )
+
+    class Meta:
+        model = MailDraft
+        fields = [
+            "uuid",
+            "account",
+            "status",
+            "progress",
+            "error",
+            "copy",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    @extend_schema_field(serializers.FloatField(allow_null=True))
+    def get_progress(self, draft):
+        return 1.0 if draft.status == MailDraft.Status.COMPLETED else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_error(self, draft):
+        return draft.get_failure_display() if draft.failure else None
 
 
 class SaveAttachmentToFilesSerializer(serializers.Serializer):

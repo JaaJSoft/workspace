@@ -67,6 +67,22 @@ msgctxt "mail folder type"
 msgid "Other"
 msgstr "Autre"
 
+#: models.py
+msgid "The account has no Drafts folder."
+msgstr "Le compte n’a pas de dossier Brouillons."
+
+#: models.py
+msgid "An attachment is no longer available."
+msgstr "Une pièce jointe n’est plus disponible."
+
+#: models.py
+msgid "The mail server refused the draft."
+msgstr "Le serveur de messagerie a refusé le brouillon."
+
+#: models.py
+msgid "The mail server could not be reached."
+msgstr "Le serveur de messagerie est injoignable."
+
 #: serializers.py
 msgid ""
 "Invalid conditions: check field, op and value formats, and that the tree "
@@ -1099,8 +1115,8 @@ msgid "Failed to send email"
 msgstr "Échec de l’envoi de l’e-mail"
 
 #: views/compose.py
-msgid "Failed to save draft"
-msgstr "Échec de l’enregistrement du brouillon"
+msgid "Nothing was saved into this draft yet."
+msgstr "Rien n’a encore été enregistré dans ce brouillon."
 
 #: views/folders.py
 msgid "Cannot hide a special folder"
@@ -1301,6 +1317,10 @@ msgstr "Indiquez is_read, is_starred ou folder à modifier."
 #: serializers.py
 msgid "Name a rule, or give conditions to try."
 msgstr "Indiquez une règle, ou des conditions à essayer."
+
+#: serializers.py
+msgid "A draft stays on the account it was started on."
+msgstr "Un brouillon reste sur le compte où il a été commencé."
 
 #: services/folder_changes.py
 msgid "The parent is a folder of another account."

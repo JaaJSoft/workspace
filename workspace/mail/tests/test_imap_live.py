@@ -43,7 +43,7 @@ from imapclient import IMAPClient
 from workspace.common.booleans import is_truthy
 from workspace.mail import tasks as mail_tasks
 from workspace.mail.models import MailAccount, MailFolder, MailMessage
-from workspace.mail.services.drafts import save_composed_draft
+from workspace.mail.services import drafts
 from workspace.mail.services.imap_connection import connect_imap, test_imap_connection
 from workspace.mail.services.imap_folders import (
     create_folder,
@@ -53,7 +53,6 @@ from workspace.mail.services.imap_folders import (
 )
 from workspace.mail.services.imap_messages import (
     append_to_sent,
-    delete_draft,
     fetch_original,
 )
 from workspace.mail.services.imap_sync import sync_account, sync_folder_messages
@@ -528,32 +527,47 @@ class TriageCases:
         self.assertNotIn(b"Every byte.", headers)
         self.assertEqual(self.remote_flags("INBOX")[uid], set())
 
+    def save_draft(self, draft, **content):
+        """Record a version of `draft` and run the save it queues."""
+        with self.captureOnCommitCallbacks(execute=True):
+            drafts.save_draft(draft, {"to": ["you@example.com"], **content})
+        draft.refresh_from_db()
+        return draft
+
+    def discard_draft(self, draft):
+        with self.captureOnCommitCallbacks(execute=True):
+            drafts.discard_draft(draft)
+
     def test_a_draft_is_saved_replaced_and_deleted(self):
         self.sync()
 
-        draft = save_composed_draft(
-            self.account, to=["you@example.com"], subject="First", body_text="One"
+        draft = self.save_draft(
+            drafts.start_draft(self.account), subject="First", body_text="One"
         )
 
         self.assertEqual(self.remote_subjects("Drafts"), ["First"])
-        self.assertEqual(self.remote_flags("Drafts"), {draft.imap_uid: {DRAFT, SEEN}})
-        self.assertTrue(draft.is_draft)
-
-        replaced = save_composed_draft(
-            self.account,
-            to=["you@example.com"],
-            subject="Second",
-            body_text="Two",
-            replace_draft_uuid=draft.uuid,
+        self.assertEqual(
+            self.remote_flags("Drafts"), {draft.copy.imap_uid: {DRAFT, SEEN}}
         )
+        self.assertTrue(draft.copy.is_draft)
+
+        draft = self.save_draft(draft, subject="Second", body_text="Two")
 
         self.assertEqual(self.remote_subjects("Drafts"), ["Second"])
-        self.assertEqual(self.stored_uids("Drafts"), [replaced.imap_uid])
+        self.assertEqual(self.stored_uids("Drafts"), [draft.copy.imap_uid])
 
-        delete_draft(self.account, replaced)
+        self.discard_draft(draft)
 
         self.assertEqual(self.remote_uids("Drafts"), [])
         self.assertEqual(self.stored_uids("Drafts"), [])
+
+    def test_a_draft_written_elsewhere_is_taken_over(self):
+        uid = self.deliver("Drafts", "Written elsewhere")
+        self.sync()
+
+        self.save_draft(drafts.take_over(self.message("Drafts", uid)), subject="Mine")
+
+        self.assertEqual(self.remote_subjects("Drafts"), ["Mine"])
 
     def test_a_sent_copy_is_filed_once(self):
         self.sync()
@@ -667,18 +681,12 @@ class LiveImapTests(SyncCases, TriageCases, FolderCases, LiveImapCase):
     def test_replacing_a_draft_leaves_the_drafts_marked_deleted(self):
         marked = self.deliver("Drafts", "Marked deleted elsewhere", flags=[DELETED])
         self.sync()
-        draft = save_composed_draft(
-            self.account, to=["you@example.com"], subject="First", body_text="One"
+        draft = self.save_draft(
+            drafts.start_draft(self.account), subject="First", body_text="One"
         )
 
-        replaced = save_composed_draft(
-            self.account,
-            to=["you@example.com"],
-            subject="Second",
-            body_text="Two",
-            replace_draft_uuid=draft.uuid,
-        )
-        delete_draft(self.account, replaced)
+        draft = self.save_draft(draft, subject="Second", body_text="Two")
+        self.discard_draft(draft)
 
         self.assertEqual(self.remote_flags("Drafts"), {marked: {DELETED}})
 

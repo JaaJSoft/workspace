@@ -1,7 +1,7 @@
 import logging
 
 from django.conf import settings
-from django.utils import timezone
+from django.db import transaction
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
@@ -15,26 +15,28 @@ from workspace.common.closing import close_all
 from workspace.common.exceptions import BadGateway, Conflict
 from workspace.common.logging import scrub
 
-from ..models import MailFolder, MailMessage
-from ..queries import live_messages, message_rows
+from ..models import MailDraft, MailFolder, MailMessage
+from ..queries import live_messages, user_accounts
 from ..serializers import (
     ComposePrefillSerializer,
     ComposeQuerySerializer,
     DraftSaveSerializer,
-    MailMessageSerializer,
+    DraftTakeOverSerializer,
+    DraftUpdateSerializer,
+    MailDraftSerializer,
     SendEmailSerializer,
 )
 
 logger = logging.getLogger(__name__)
 
 
-def _outgoing_attachments(user, uploads=(), files=(), attachments=()):
-    """The attachments of an outgoing message, and the handles to close after.
+def _attachment_sources(user, uploads=(), files=(), attachments=()):
+    """The (name, content type, content) of each attachment of an outgoing
+    message, once the caller is known to reach them all within the size limit.
 
     *files* name Files nodes, *attachments* the attachments of the user's
     stored messages. Either list is all or nothing: one identifier the user
-    cannot reach refuses its field with the answer an unknown one gets. Every
-    opened handle is closed before a refusal is raised.
+    cannot reach refuses its field with the answer an unknown one gets.
     """
     from workspace.files.queries import resolve_accessible_files
 
@@ -51,9 +53,6 @@ def _outgoing_attachments(user, uploads=(), files=(), attachments=()):
             {"attachments": [_("One or more attachments not found.")]}
         )
 
-    sources = [(item.name, item.mime_type, item.content) for item in own_files] + [
-        (item.filename, item.content_type, item.content) for item in stored
-    ]
     total_size = (
         sum(upload.size for upload in uploads)
         + sum(item.size or 0 for item in own_files)
@@ -67,7 +66,18 @@ def _outgoing_attachments(user, uploads=(), files=(), attachments=()):
                 % {"limit": f"{limit_mb:g}"}
             }
         )
+    return [(item.name, item.mime_type, item.content) for item in own_files] + [
+        (item.filename, item.content_type, item.content) for item in stored
+    ]
 
+
+def _outgoing_attachments(user, uploads=(), files=(), attachments=()):
+    """The attachments of an outgoing message, and the handles to close after.
+
+    Refused as `_attachment_sources` refuses them. Every opened handle is
+    closed before a refusal is raised.
+    """
+    sources = _attachment_sources(user, uploads, files, attachments)
     handles = []
     for name, content_type, content in sources:
         try:
@@ -145,108 +155,127 @@ class MailSendView(_ComposeView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+_SAVE_QUEUED = (
+    "Answers once the version is recorded, without waiting on the mail "
+    "server: `status` follows the save, and `copy` names the message it left "
+    "in the Drafts folder once it is there."
+)
+
+
+class _DraftView(GenericAPIView):
+    permission_classes = [IsAuthenticated]
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+    queryset = MailDraft.objects.none()
+
+    def get_queryset(self):
+        return MailDraft.objects.filter(
+            account__in=user_accounts(self.request.user), discarded=False
+        ).select_related("account", "copy")
+
+    def _answer(self, draft, code):
+        return Response(
+            MailDraftSerializer(draft, context=self.get_serializer_context()).data,
+            status=code,
+        )
+
+
 @extend_schema(tags=["Mail - Messages"])
-class MailDraftListView(_ComposeView):
+class MailDraftListView(_DraftView):
     serializer_class = DraftSaveSerializer
 
     @extend_schema(
-        summary="Save a draft",
+        summary="Start a draft",
         description=(
-            "In the Drafts folder of the account. `replaces` names an earlier "
-            "draft this one supersedes: a server cannot edit a message, so "
-            "the answer is another message, with its own uuid."
+            "In the Drafts folder of the account. " + _SAVE_QUEUED + " A body "
+            "holding `replaces` alone starts the draft that goes on with that "
+            "stored draft and saves nothing: 201."
         ),
-        responses={201: MailMessageSerializer},
+        responses={202: MailDraftSerializer, 201: MailDraftSerializer},
     )
     def post(self, request):
+        from ..services import drafts
+
+        if request.data and set(request.data.keys()) <= {"replaces"}:
+            body = DraftTakeOverSerializer(
+                data=request.data, context=self.get_serializer_context()
+            )
+            body.is_valid(raise_exception=True)
+            draft = drafts.take_over(body.validated_data["replaces"])
+            return self._answer(draft, status.HTTP_201_CREATED)
+
         body = self.get_serializer(data=request.data)
         body.is_valid(raise_exception=True)
         data = body.validated_data
         account = data["account"]
+        if drafts.drafts_folder(account) is None:
+            raise Conflict(_("The account has no Drafts folder."))
+        _attachment_sources(request.user, attachments=data["attachments"])
 
-        from ..services.drafts import save_composed_draft
-
-        attachments, handles = _outgoing_attachments(
-            request.user, attachments=data["attachments"]
-        )
-        failed = BadGateway(_("Failed to save draft"))
-        try:
-            draft = save_composed_draft(
-                account,
-                to=data["to"],
-                subject=data["subject"],
-                body_html=data["body_html"],
-                body_text=data["body_text"],
-                cc=data["cc"],
-                bcc=data["bcc"],
-                reply_to=data["reply_to"],
-                attachments=attachments,
-                reply_message_id=data["in_reply_to"],
-                replace_draft_uuid=data["replaces"],
-            )
-        except Exception as error:
-            logger.error(
-                "Failed to save draft for %s: %s",
-                scrub(account.email),
-                scrub(str(error)),
-            )
-            raise failed from None
-        finally:
-            close_all(handles)
-        # No Drafts folder on the account, or the server refused the copy.
-        if draft is None:
-            raise failed
-        row = message_rows(MailMessage.objects.filter(pk=draft.pk)).get()
-        return Response(
-            MailMessageSerializer(row, context=self.get_serializer_context()).data,
-            status=status.HTTP_201_CREATED,
-        )
+        stored = drafts.stored_draft(account, data["replaces"])
+        with transaction.atomic():
+            draft = drafts.take_over(stored) if stored else drafts.start_draft(account)
+            draft = drafts.save_draft(draft, drafts.content_of(data))
+        return self._answer(draft, status.HTTP_202_ACCEPTED)
 
 
 @extend_schema(tags=["Mail - Messages"])
-class MailDraftDetailView(GenericAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = MailMessage.objects.none()
+class MailDraftDetailView(_DraftView):
+    serializer_class = DraftUpdateSerializer
     lookup_field = "uuid"
 
-    def get_queryset(self):
-        # A message filed anywhere else is no draft: deleting it here would
-        # take it off its server for good, past the Trash.
-        return (
-            live_messages(self.request.user)
-            .filter(folder__folder_type=MailFolder.FolderType.DRAFTS)
-            .select_related("account", "folder")
-        )
+    @extend_schema(summary="Read a draft", responses={200: MailDraftSerializer})
+    def get(self, request, uuid):
+        return self._answer(self.get_object(), status.HTTP_200_OK)
+
+    @extend_schema(
+        summary="Save a draft again, whole",
+        description=_SAVE_QUEUED,
+        responses={202: MailDraftSerializer},
+    )
+    def put(self, request, uuid):
+        return self._save(request, partial=False)
+
+    @extend_schema(
+        summary="Save a draft again, some fields changed",
+        description=(
+            _SAVE_QUEUED + " Answers 409 for a draft nothing was saved into "
+            "yet: there is no version to change."
+        ),
+        responses={202: MailDraftSerializer},
+    )
+    def patch(self, request, uuid):
+        return self._save(request, partial=True)
+
+    def _save(self, request, partial):
+        from ..services import drafts
+
+        draft = self.get_object()
+        context = {**self.get_serializer_context(), "draft": draft}
+        body = self.get_serializer(data=request.data, partial=partial, context=context)
+        body.is_valid(raise_exception=True)
+        content = drafts.content_of(body.validated_data)
+        if partial:
+            if draft.content is None:
+                raise Conflict(_("Nothing was saved into this draft yet."))
+            content = {**draft.content, **content}
+        _attachment_sources(request.user, attachments=content.get("attachments", []))
+        with transaction.atomic():
+            draft = drafts.save_draft(draft, content)
+        return self._answer(draft, status.HTTP_202_ACCEPTED)
 
     @extend_schema(
         summary="Delete a draft",
         description=(
-            "For good: a draft does not go through the Trash. A message that "
-            "is not in a Drafts folder answers like one that does not exist."
+            "With every copy of it, for good: a draft does not go through the "
+            "Trash. The copies leave the Drafts folder at once and the mail "
+            "server after any save still under way."
         ),
         responses={204: None},
     )
     def delete(self, request, uuid):
-        draft = self.get_object()
+        from ..services.drafts import discard_draft
 
-        from ..services.counts import refresh_folder_counts
-        from ..services.imap_messages import delete_draft
-
-        try:
-            delete_draft(draft.account, draft)
-        except Exception as error:
-            logger.warning(
-                "Failed to delete draft on IMAP for %s: %s",
-                draft.uuid,
-                scrub(str(error)),
-            )
-            # The draft is retired here all the same, so its author sees it
-            # go: delete_draft never reached that write. The next sync brings
-            # it back if the server still has it.
-            if draft.deleted_at is None:
-                draft.deleted_at = timezone.now()
-                draft.save(update_fields=["deleted_at", "updated_at"])
-        refresh_folder_counts(draft.folder)
+        discard_draft(self.get_object())
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

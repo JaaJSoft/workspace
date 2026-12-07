@@ -390,7 +390,7 @@ msgstr "Masquer ce à quoi vous accédez via les groupes, les partages et les pr
 
 #: templates/core/partials/search/scope_toggle.html
 msgid "Mine only"
-msgstr "Mes éléments"
+msgstr "À moi uniquement"
 
 #: templates/core/partials/search/search_results.html
 msgctxt "search match"

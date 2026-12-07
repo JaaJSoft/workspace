@@ -16,8 +16,15 @@ A contact belongs to one address book:
 
 The sidebar narrows the list to one book, and **All** shows every contact you
 can reach. *Move to* in a contact's Actions menu moves it to another book.
-The list is sorted alphabetically. The search box matches name, organization,
-email and phone, and ignores accents: "helene" finds "Hélène".
+The menu next to the search box sorts the list by name (grouped by initial),
+by **Recently added**, newest first under Today, Yesterday, the last 7 and
+30 days then one header per month, or by **Most contacted**: the messages
+your mail accounts exchanged with any of the contact's addresses, the number
+shown on each row, under 100 or more, 10 to 99, 1 to 9 and none. The choice
+is remembered. Mail recounts in the background
+shortly after a sync brings messages in or takes them away, so a message just
+received can take a minute to count. The search box matches name,
+organization, email and phone, and ignores accents: "helene" finds "Hélène".
 
 ## Contacts
 
@@ -95,3 +102,6 @@ for the instance.
 The REST API is documented in the [Swagger UI](/api/schema/swagger-ui). For
 developers: other modules add sections to a contact's card through the
 registry in `workspace/people/sections.py`, which is how Photos adds its own.
+The *Most contacted* order reads its counts through the registry in
+`workspace/people/message_counts.py`, where Mail registers its per-address
+counts (also listed at `GET /api/v1/mail/correspondents`).

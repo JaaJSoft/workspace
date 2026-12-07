@@ -1,13 +1,20 @@
 from django.db.models import Q
 from drf_spectacular.utils import extend_schema
+from rest_framework.generics import ListAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from workspace.common.mixins import CacheControlMixin
 
-from ..queries import user_account_ids
-from ..serializers import RecipientQuerySerializer, RecipientSerializer
+from ..filters import CorrespondentFilter
+from ..models import MailCorrespondent
+from ..queries import user_account_ids, user_correspondents
+from ..serializers import (
+    MailCorrespondentSerializer,
+    RecipientQuerySerializer,
+    RecipientSerializer,
+)
 from ..services.recipients import recipient_suggestions
 
 
@@ -37,4 +44,27 @@ class RecipientListView(CacheControlMixin, APIView):
         found = recipient_suggestions(request.user, query.validated_data["q"], history)
         return Response(
             RecipientSerializer(found, many=True, context={"request": request}).data
+        )
+
+
+@extend_schema(
+    tags=["Mail - Messages"],
+    summary="List the addresses the caller's accounts exchanged messages with",
+    description=(
+        "One row per account and address, the most messages first. Recounted "
+        "in the background shortly after a sync brings messages in or takes "
+        "them away, so a message just received can take a minute to count."
+    ),
+)
+class MailCorrespondentListView(ListAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = MailCorrespondent.objects.none()
+    serializer_class = MailCorrespondentSerializer
+    filterset_class = CorrespondentFilter
+
+    def get_queryset(self):
+        return (
+            user_correspondents(self.request.user)
+            .select_related("account")
+            .order_by("-message_count", "email", "uuid")
         )

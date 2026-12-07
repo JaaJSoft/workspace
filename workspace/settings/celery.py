@@ -157,6 +157,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "mail.backfill_ai",
         "schedule": crontab(minute=35),  # Every hour at :35
     },
+    # Correspondent counts no sync pass asked for: the nightly catch-up.
+    "count-mail-correspondents": {
+        "task": "mail.count_all_correspondents",
+        "schedule": crontab(hour=4, minute=15),  # Every day at 4:15 AM
+    },
     "dispatch-scheduled-messages": {
         "task": "ai.dispatch_scheduled_messages",
         "schedule": 60.0,  # Every minute

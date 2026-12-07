@@ -10,10 +10,18 @@ from workspace.common.filters import (
     KeyFilter,
     MultiValueFilter,
     OrderingFilter,
+    TextSearchFilter,
 )
 from workspace.users.services.settings import get_user_timezone
 
-from .models import MailFolder, MailLabel, MailMessage, MailMessageLabel, MailRule
+from .models import (
+    MailCorrespondent,
+    MailFolder,
+    MailLabel,
+    MailMessage,
+    MailMessageLabel,
+    MailRule,
+)
 from .queries import user_folders, user_labels
 from .search import fts_messages
 
@@ -58,6 +66,22 @@ class FolderFilter(_OfAccount):
 class LabelFilter(_OfAccount):
     class Meta:
         model = MailLabel
+        fields = []
+
+
+class CorrespondentFilter(_OfAccount):
+    q = TextSearchFilter(fields=("email", "name"))
+    ordering = OrderingFilter(
+        fields={
+            "message_count": "message_count",
+            "last_message_at": "last_message_at",
+            "email": "email",
+        },
+        tie_break=("email", "uuid"),
+    )
+
+    class Meta:
+        model = MailCorrespondent
         fields = []
 
 

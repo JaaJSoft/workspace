@@ -152,6 +152,11 @@ urlpatterns = [
         name="mail-recipients",
     ),
     path(
+        "api/v1/mail/correspondents",
+        contacts.MailCorrespondentListView.as_view(),
+        name="mail-correspondents",
+    ),
+    path(
         "api/v1/mail/trusted-senders",
         trusted_senders.MailTrustedSenderListView.as_view(),
         name="mail-trusted-senders",

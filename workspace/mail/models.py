@@ -547,3 +547,35 @@ class MailTrustedSender(models.Model):
 
     def __str__(self):
         return f"{self.owner_id} trusts {self.email}"
+
+
+class MailCorrespondent(models.Model):
+    """An address an account exchanged messages with, and how many.
+
+    Recounted from the stored messages by ``services/correspondents.py``,
+    never written anywhere else.
+    """
+
+    uuid = models.UUIDField(primary_key=True, default=uuid_v7_or_v4, editable=False)
+    account = models.ForeignKey(
+        MailAccount,
+        on_delete=models.CASCADE,
+        related_name="correspondents",
+    )
+    # Stored lowercased: the same person writes their address in any case.
+    email = models.CharField(max_length=254)
+    # The name the address shows up with most often.
+    name = models.CharField(max_length=255, blank=True, default="")
+    message_count = models.PositiveIntegerField(default=0)
+    last_message_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-message_count", "email", "uuid"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["account", "email"], name="mail_correspondent_unique"
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.email} ({self.message_count})"

@@ -577,3 +577,55 @@ msgid_plural "%(count)s years"
 msgstr[0] "%(count)s an"
 msgstr[1] "%(count)s d’ans"
 msgstr[2] "%(count)s ans"
+
+#: services/preferences.py
+msgctxt "contact sort order"
+msgid "Recently added"
+msgstr "Ajoutés récemment"
+
+#: services/preferences.py
+msgctxt "contact sort order"
+msgid "Most contacted"
+msgstr "Plus contactés"
+
+#: ui/templates/people/ui/partials/person_row.html
+#, python-format
+msgid "%(counter)s message exchanged"
+msgid_plural "%(counter)s messages exchanged"
+msgstr[0] "%(counter)s message échangé"
+msgstr[1] "%(counter)s de messages échangés"
+msgstr[2] "%(counter)s messages échangés"
+
+#: ui/templates/people/ui/partials/help_dialog.html
+msgid ""
+"The menu next to the search box sorts the list by name, by <strong>Recently "
+"added</strong> or by <strong>Most contacted</strong>: the messages exchanged "
+"with the contact in Mail. The choice is remembered."
+msgstr ""
+"Le menu à côté de la recherche trie la liste par nom, par <strong>Ajoutés "
+"récemment</strong> ou par <strong>Plus contactés</strong> : les messages "
+"échangés avec le contact dans Mail. Le choix est mémorisé."
+
+#: ui/views.py
+msgid "Last 7 days"
+msgstr "7 derniers jours"
+
+#: ui/views.py
+msgid "Last 30 days"
+msgstr "30 derniers jours"
+
+#: ui/views.py
+msgid "100 messages or more"
+msgstr "100 messages ou plus"
+
+#: ui/views.py
+msgid "10 to 99 messages"
+msgstr "10 à 99 messages"
+
+#: ui/views.py
+msgid "1 to 9 messages"
+msgstr "1 à 9 messages"
+
+#: ui/views.py
+msgid "No messages"
+msgstr "Aucun message"

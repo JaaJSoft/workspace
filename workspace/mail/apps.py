@@ -98,6 +98,11 @@ class MailConfig(AppConfig):
             )
         )
 
+        from workspace.mail.services.correspondents import correspondent_counts
+        from workspace.people.message_counts import message_count_registry
+
+        message_count_registry.register(correspondent_counts)
+
         import workspace.mail.signals  # noqa: F401
         from workspace.core.today_registry import TodaySource, today_registry
         from workspace.mail.today import important_mail, is_urgent_mail

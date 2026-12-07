@@ -553,3 +553,36 @@ test('a stale restore refreshes the list and the panel in place', () => {
   assert.deepEqual(swaps, ['/people', '/people/p1/panel']);
   assert.deepEqual(nav.writes, []);
 });
+
+test('a new order rewrites the address bar without a sort to override it', () => {
+  const nav = navStub();
+  const ctx = load(undefined, {
+    navHistory: nav,
+    saveUserSetting: () => Promise.resolve(),
+  });
+  const app = ctx.peopleApp({ sort: 'recently_added', scope: 'mine' });
+  const fragments = [];
+  app.$ajax = (url) => fragments.push(url);
+  app.setSort('name');
+  assert.deepEqual(nav.writes.map((w) => w.slice(0, 2)), [['replace', '/people?scope=mine']]);
+  assert.deepEqual(fragments, ['/people?scope=mine&sort=name']);
+});
+
+test('quick order changes are saved one after the other', async () => {
+  const saves = [];
+  const ctx = load(undefined, {
+    saveUserSetting: (module, key, value) =>
+      new Promise((resolve) => saves.push({ value, resolve })),
+  });
+  const app = ctx.peopleApp({});
+  app.$ajax = () => Promise.resolve();
+  app.setSort('recently_added');
+  const last = app.setSort('most_contacted');
+  await Promise.resolve();
+  assert.deepEqual(saves.map((s) => s.value), ['recently_added']);
+  saves[0].resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(saves.map((s) => s.value), ['recently_added', 'most_contacted']);
+  saves[1].resolve();
+  await last;
+});

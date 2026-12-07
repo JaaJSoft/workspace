@@ -216,18 +216,22 @@ class ListSortTests(TestCase):
                 self.assertEqual(names, [])
                 self.assertContains(response, "No contact matches")
 
-    def test_most_contacted_renders_without_a_query_per_person(self):
-        self._names(sort="most_contacted")  # the session's first-request writes
-        with CaptureQueriesContext(connection) as few:
-            self._names(sort="most_contacted")
-        for i in range(5):
-            linked = User.objects.create_user(username=f"linked{i}", password="x")
-            create_person(
-                group=self.team,
-                display_name=f"More {i}",
-                emails=_emails(f"more{i}@x.com"),
-                linked_user=linked,
-            )
-        with CaptureQueriesContext(connection) as many:
-            self._names(sort="most_contacted")
-        self.assertEqual(len(few.captured_queries), len(many.captured_queries))
+    def test_the_sorted_orders_render_without_a_query_per_person(self):
+        for sort in ("recently_added", "most_contacted"):
+            with self.subTest(sort=sort):
+                self._names(sort=sort)  # the session's first-request writes
+                with CaptureQueriesContext(connection) as few:
+                    self._names(sort=sort)
+                for i in range(5):
+                    linked = User.objects.create_user(
+                        username=f"{sort}{i}", password="x"
+                    )
+                    create_person(
+                        group=self.team,
+                        display_name=f"More {i}",
+                        emails=_emails(f"{sort}{i}@x.com"),
+                        linked_user=linked,
+                    )
+                with CaptureQueriesContext(connection) as many:
+                    self._names(sort=sort)
+                self.assertEqual(len(few.captured_queries), len(many.captured_queries))

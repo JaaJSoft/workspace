@@ -185,7 +185,9 @@ def _list_context(request):
     qs, applied = _filtered_persons(request)
     sort = _sort(request)
     if sort == RECENTLY_ADDED:
-        persons = list(qs.order_by("-created_at", "-uuid"))
+        persons = list(
+            qs.order_by("-created_at", "-uuid").only(*ROW_FIELDS, "created_at")
+        )
         section = _added_section(timezone.localdate())
     elif sort == MOST_CONTACTED:
         persons = _by_message_count(request.user, list(qs))

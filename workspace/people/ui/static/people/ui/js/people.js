@@ -147,12 +147,15 @@ window.peopleApp = function peopleApp(config) {
       this.refreshList();
     },
 
+    // Saves go one after the other, so the last choice is the one stored.
     setSort(sort) {
       this.sort = sort;
-      this.swapList();
-      return window.saveUserSetting('people', 'sort', sort).catch(() => {
-        AppAlert.show({ type: 'error', message: gettext('Could not save the sort order.') });
-      });
+      this.refreshList();
+      this._sortSave = (this._sortSave || Promise.resolve()).then(() =>
+        window.saveUserSetting('people', 'sort', sort).catch(() => {
+          AppAlert.show({ type: 'error', message: gettext('Could not save the sort order.') });
+        }));
+      return this._sortSave;
     },
 
     // Opening from the list adds an entry, so back closes the panel; switching

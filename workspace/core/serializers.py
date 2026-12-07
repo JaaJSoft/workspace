@@ -258,7 +258,11 @@ class CommandSerializer(serializers.Serializer):
     icon = serializers.CharField()
     url = serializers.CharField()
     kind = serializers.ChoiceField(choices=("navigate", "action"))
-    keywords = serializers.ListField(child=serializers.CharField())
+    keywords = serializers.ListField(
+        child=serializers.CharField(),
+        source="searchable_keywords",
+        help_text="The words that find the command: in the reader's language, then in English.",
+    )
     order = serializers.IntegerField()
     module = _ModuleField()
 

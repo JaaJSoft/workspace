@@ -88,6 +88,26 @@ class ModuleNamesLanguageTests(TestCase):
             [command["name"] for command in response.json()], ["Nouvel événement"]
         )
 
+    def test_palette_search_still_finds_an_english_keyword_in_french(self):
+        with translation.override("fr"):
+            found = [str(command.url) for command in registry.search_commands("inbox")]
+        self.assertEqual(found, ["/mail"])
+
+    def test_commands_api_hands_the_page_both_forms_of_each_keyword(self):
+        set_setting(self.user, "core", "language", "fr")
+        response = self.client.get("/api/v1/commands", {"q": "inbox"})
+        self.assertEqual(response.status_code, 200)
+        [mail] = response.json()
+        self.assertEqual(mail["url"], "/mail")
+        self.assertIn("boîte de réception", mail["keywords"])
+        self.assertIn("inbox", mail["keywords"])
+
+    def test_a_keyword_french_keeps_as_is_is_listed_once(self):
+        set_setting(self.user, "core", "language", "fr")
+        response = self.client.get("/api/v1/commands", {"q": "contacts"})
+        people = next(c for c in response.json() if c["url"] == "/people")
+        self.assertEqual(people["keywords"].count("contacts"), 1)
+
     def test_every_command_keyword_has_a_french_translation(self):
         french = trans_real.translation("fr")._catalog
         commands = registry.get_active_commands()

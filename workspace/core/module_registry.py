@@ -3,6 +3,8 @@ import threading
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
+from django.utils import translation
+
 from workspace.common.text import fold_text
 
 logger = logging.getLogger(__name__)
@@ -118,6 +120,14 @@ class CommandInfo:
     module_slug: str
     order: int = 0
 
+    def searchable_keywords(self) -> list[str]:
+        """The keywords in the reader's language, then in English: a French
+        reader still types the English words they know ("inbox")."""
+        translated = [str(keyword) for keyword in self.keywords]
+        with translation.override(None):
+            english = [str(keyword) for keyword in self.keywords]
+        return list(dict.fromkeys(translated + english))
+
 
 class ModuleRegistry:
     def __init__(self):
@@ -226,7 +236,7 @@ class ModuleRegistry:
                 continue
             if q in fold_text(str(cmd.name)):
                 name_matches.append(cmd)
-            elif any(q in fold_text(str(kw)) for kw in cmd.keywords):
+            elif any(q in fold_text(kw) for kw in cmd.searchable_keywords()):
                 keyword_matches.append(cmd)
         name_matches.sort(key=lambda c: c.order)
         keyword_matches.sort(key=lambda c: c.order)

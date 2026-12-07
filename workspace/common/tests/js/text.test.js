@@ -24,3 +24,7 @@ test('null and undefined fold to an empty string', () => {
   assert.equal(foldText(null), '');
   assert.equal(foldText(undefined), '');
 });
+
+test('a query cut at a sigma still finds the word it starts', () => {
+  assert.ok(foldText('Κώστας').includes(foldText('κωσ')));
+});

@@ -123,6 +123,19 @@ class StoreDraftTests(DraftMailboxTestCase):
         self.assertEqual(self._subjects(server), ["other", "new"])
         self.assertEqual(server.named("add_flags", "expunge", "uid_expunge"), [])
 
+    def test_a_message_id_merely_containing_the_drafts_stays(self):
+        """SEARCH HEADER matches a substring: only an exact Message-ID is a
+        copy of the draft."""
+        with fake_imap() as server:
+            lookalike = server.deliver(
+                "Drafts", raw=draft_bytes("lookalike", f"<x{OURS}x>")
+            )
+
+            self._store(server)
+
+        self.assertEqual(server.uids("Drafts")[0], lookalike)
+        self.assertEqual(self._subjects(server), ["lookalike", "new"])
+
     def test_a_taken_over_draft_goes_by_its_uid(self):
         """Written by another client, it carries another Message-ID."""
         with fake_imap() as server:
@@ -169,6 +182,14 @@ class RemoveDraftTests(DraftMailboxTestCase):
             remove_draft(self.account, self.drafts, OURS, replaced_uid=theirs)
 
         self.assertEqual(self._subjects(server), ["other"])
+
+    def test_a_message_id_merely_containing_the_drafts_stays(self):
+        with fake_imap() as server:
+            server.deliver("Drafts", raw=draft_bytes("lookalike", f"<x{OURS}x>"))
+
+            remove_draft(self.account, self.drafts, OURS)
+
+        self.assertEqual(self._subjects(server), ["lookalike"])
 
     def test_no_copy_left_expunges_nothing(self):
         with fake_imap() as server:

@@ -296,12 +296,14 @@ class TakeOverTests(DraftTestCase):
             is_draft=True,
         )
 
-    def test_the_draft_keeps_the_stored_ones_message_id(self):
+    def test_the_draft_gets_a_message_id_of_its_own(self):
+        """The stored one was written by anyone: its copies go by UID, never
+        by a Message-ID another message may share."""
         stored = self._stored_draft()
 
         draft = drafts.take_over(stored)
 
-        self.assertEqual(draft.message_id, "<thunderbird@example.com>")
+        self.assertNotEqual(draft.message_id, stored.message_id)
         self.assertEqual(draft.copy, stored)
         self.assertEqual(draft.status, MailDraft.Status.COMPLETED)
 
@@ -316,14 +318,6 @@ class TakeOverTests(DraftTestCase):
         stored = self._stored_draft()
 
         self.assertEqual(drafts.take_over(stored), drafts.take_over(stored))
-
-    def test_a_message_id_no_search_can_find_is_replaced(self):
-        stored = self._stored_draft(message_id="<café@example.com>")
-
-        draft = drafts.take_over(stored)
-
-        self.assertNotEqual(draft.message_id, stored.message_id)
-        self.assertTrue(draft.message_id.isascii())
 
 
 class DiscardTests(DraftTestCase):

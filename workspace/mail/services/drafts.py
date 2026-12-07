@@ -77,21 +77,19 @@ def take_over(message):
     """The draft that goes on with `message`, a stored draft of the Drafts
     folder: the one already doing so, or a new one.
 
-    Every copy of a draft carries its Message-ID, so the stored one's is kept
-    when it can be searched for. Without it, the stored copy is removed by
-    its UID once the first save lands.
+    The new draft gets a Message-ID of its own, minted here and so unique to
+    its copies: the stored one, written by anyone, goes by its UID once the
+    first save lands.
     """
-    from .imap_messages import searchable_message_id
     from .smtp import mint_message_id
 
     existing = MailDraft.objects.filter(copy=message, discarded=False).first()
     if existing is not None:
         return existing
-    message_id = message.message_id.strip()
-    if not message_id or not searchable_message_id(message_id):
-        message_id = mint_message_id(message.account)
     return MailDraft.objects.create(
-        account=message.account, message_id=message_id, copy=message
+        account=message.account,
+        message_id=mint_message_id(message.account),
+        copy=message,
     )
 
 

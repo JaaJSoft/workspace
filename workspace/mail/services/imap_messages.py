@@ -1,6 +1,8 @@
 """IMAP per-message operations: flags, delete, move, drafts, sent."""
 
 import logging
+from email import policy
+from email.parser import BytesHeaderParser
 from itertools import batched
 
 from django.utils import timezone as dj_timezone
@@ -303,5 +305,24 @@ def remove_draft(account, folder, message_id, replaced_uid=None):
 
 
 def _copies(client, message_id):
-    """The UIDs of the selected mailbox carrying `message_id`, lowest first."""
-    return sorted(client.search(["HEADER", "Message-ID", _astring(message_id)]))
+    """The UIDs of the selected mailbox carrying `message_id`, lowest first.
+
+    SEARCH HEADER matches a substring: each hit is read back and kept only
+    when its Message-ID is exactly this one, since what comes of the answer
+    is expunged.
+    """
+    found = client.search(["HEADER", "Message-ID", _astring(message_id)])
+    if not found:
+        return []
+    headers = client.fetch(found, ["BODY.PEEK[HEADER]"])
+    parser = BytesHeaderParser(policy=policy.default)
+    return sorted(
+        uid
+        for uid, item in headers.items()
+        if str(
+            parser.parsebytes(bytes(item.get(b"BODY[HEADER]") or b"")).get(
+                "Message-ID", ""
+            )
+        ).strip()
+        == message_id
+    )

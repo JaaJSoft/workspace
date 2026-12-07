@@ -722,3 +722,48 @@ msgstr ""
 #: ui/templates/imports/ui/index.html
 msgid "Start the import"
 msgstr "Lancer l’import"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "import"
+msgstr "importer"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "migrate"
+msgstr "migrer"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "nextcloud"
+msgstr "nextcloud"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "webdav"
+msgstr "webdav"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "cloud"
+msgstr "cloud"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "contacts"
+msgstr "contacts"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "imports"
+msgstr "importations"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "migration"
+msgstr "migration"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "jobs"
+msgstr "tâches"

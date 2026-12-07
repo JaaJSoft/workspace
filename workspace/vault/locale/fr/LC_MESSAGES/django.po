@@ -1156,3 +1156,37 @@ msgstr "Des entrées portent encore cette étiquette."
 msgid "The entries sent are not those that carry these tags."
 msgstr "Les entrées envoyées ne sont pas celles qui portent ces étiquettes."
 
+#: apps.py
+msgctxt "command palette keyword"
+msgid "passwords"
+msgstr "mots de passe"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "vault"
+msgstr "coffre-fort"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "secrets"
+msgstr "secrets"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "lock"
+msgstr "verrouiller"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "new"
+msgstr "nouveau"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "entry"
+msgstr "entrée"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "password"
+msgstr "mot de passe"

@@ -3,6 +3,10 @@ import threading
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
+from django.utils import translation
+
+from workspace.common.text import fold_text
+
 logger = logging.getLogger(__name__)
 
 # Tailwind hue names a module may claim as its identity color. The same list
@@ -116,6 +120,14 @@ class CommandInfo:
     module_slug: str
     order: int = 0
 
+    def searchable_keywords(self) -> list[str]:
+        """The keywords in the reader's language, then in English: a French
+        reader still types the English words they know ("inbox")."""
+        translated = [str(keyword) for keyword in self.keywords]
+        with translation.override(None):
+            english = [str(keyword) for keyword in self.keywords]
+        return list(dict.fromkeys(translated + english))
+
 
 class ModuleRegistry:
     def __init__(self):
@@ -215,16 +227,16 @@ class ModuleRegistry:
         )
 
     def search_commands(self, query: str) -> list[CommandInfo]:
-        q = query.lower()
+        q = fold_text(query)
         name_matches = []
         keyword_matches = []
         for cmd in self._commands:
             module = self._modules.get(cmd.module_slug)
             if not module or not module.active:
                 continue
-            if q in cmd.name.lower():
+            if q in fold_text(str(cmd.name)):
                 name_matches.append(cmd)
-            elif any(q in kw.lower() for kw in cmd.keywords):
+            elif any(q in fold_text(kw) for kw in cmd.searchable_keywords()):
                 keyword_matches.append(cmd)
         name_matches.sort(key=lambda c: c.order)
         keyword_matches.sort(key=lambda c: c.order)

@@ -1278,3 +1278,53 @@ msgstr "Journée"
 msgctxt "short event day format"
 msgid "M j"
 msgstr "j N"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "calendar"
+msgstr "calendrier"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "agenda"
+msgstr "agenda"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "events"
+msgstr "événements"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "planning"
+msgstr "planning"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "new event"
+msgstr "nouvel événement"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "meeting"
+msgstr "réunion"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "schedule"
+msgstr "planifier"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "new poll"
+msgstr "nouveau sondage"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "survey"
+msgstr "sondage"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "vote"
+msgstr "vote"

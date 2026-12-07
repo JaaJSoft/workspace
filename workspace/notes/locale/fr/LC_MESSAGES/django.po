@@ -340,3 +340,68 @@ msgstr "Mois suivant"
 #: ui/templates/notes/ui/partials/journal_calendar.html
 msgid "Create note"
 msgstr "Créer la note"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "notes"
+msgstr "notes"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "markdown"
+msgstr "markdown"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "writing"
+msgstr "écriture"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "new note"
+msgstr "nouvelle note"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "create note"
+msgstr "créer une note"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "journal"
+msgstr "journal"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "daily"
+msgstr "quotidien"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "today"
+msgstr "aujourd'hui"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "diary"
+msgstr "carnet"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "favorites"
+msgstr "favoris"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "starred notes"
+msgstr "notes étoilées"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "recent notes"
+msgstr "notes récentes"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "last edited"
+msgstr "modifiées récemment"

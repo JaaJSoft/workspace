@@ -1,5 +1,5 @@
 from django.apps import AppConfig
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, pgettext_lazy
 
 
 class PhotosConfig(AppConfig):
@@ -146,12 +146,12 @@ class PhotosConfig(AppConfig):
                 CommandInfo(
                     name=gettext_lazy("Photos"),
                     keywords=[
-                        "photos",
-                        "pictures",
-                        "images",
-                        "videos",
-                        "timeline",
-                        "gallery",
+                        pgettext_lazy("command palette keyword", "photos"),
+                        pgettext_lazy("command palette keyword", "pictures"),
+                        pgettext_lazy("command palette keyword", "images"),
+                        pgettext_lazy("command palette keyword", "videos"),
+                        pgettext_lazy("command palette keyword", "timeline"),
+                        pgettext_lazy("command palette keyword", "gallery"),
                     ],
                     icon="images",
                     url="/photos",
@@ -161,7 +161,11 @@ class PhotosConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("Favorite photos"),
-                    keywords=["favorites", "starred photos", "best pictures"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "favorites"),
+                        pgettext_lazy("command palette keyword", "starred photos"),
+                        pgettext_lazy("command palette keyword", "best pictures"),
+                    ],
                     icon="star",
                     url="/photos?favorites=1",
                     kind="navigate",
@@ -170,7 +174,12 @@ class PhotosConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("Videos"),
-                    keywords=["videos", "movies", "clips", "recordings"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "videos"),
+                        pgettext_lazy("command palette keyword", "movies"),
+                        pgettext_lazy("command palette keyword", "clips"),
+                        pgettext_lazy("command palette keyword", "recordings"),
+                    ],
                     icon="video",
                     url="/photos?type=video",
                     kind="navigate",
@@ -179,7 +188,12 @@ class PhotosConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("Undated photos"),
-                    keywords=["undated", "no date", "screenshots", "photos"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "undated"),
+                        pgettext_lazy("command palette keyword", "no date"),
+                        pgettext_lazy("command palette keyword", "screenshots"),
+                        pgettext_lazy("command palette keyword", "photos"),
+                    ],
                     icon="calendar-x",
                     url="/photos?date=undated",
                     kind="navigate",

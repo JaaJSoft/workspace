@@ -1,5 +1,5 @@
 from django.apps import AppConfig
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, pgettext_lazy
 
 
 class NotesConfig(AppConfig):
@@ -51,7 +51,11 @@ class NotesConfig(AppConfig):
             [
                 CommandInfo(
                     name=gettext_lazy("Notes"),
-                    keywords=["notes", "markdown", "writing"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "notes"),
+                        pgettext_lazy("command palette keyword", "markdown"),
+                        pgettext_lazy("command palette keyword", "writing"),
+                    ],
                     icon="notebook-pen",
                     url="/notes",
                     kind="navigate",
@@ -60,7 +64,10 @@ class NotesConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("New note"),
-                    keywords=["new note", "create note"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "new note"),
+                        pgettext_lazy("command palette keyword", "create note"),
+                    ],
                     icon="file-plus",
                     url="/notes?action=new",
                     kind="action",
@@ -69,7 +76,12 @@ class NotesConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("Today's journal"),
-                    keywords=["journal", "daily", "today", "diary"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "journal"),
+                        pgettext_lazy("command palette keyword", "daily"),
+                        pgettext_lazy("command palette keyword", "today"),
+                        pgettext_lazy("command palette keyword", "diary"),
+                    ],
                     icon="book-open",
                     url="/notes?view=journal",
                     kind="action",
@@ -78,7 +90,10 @@ class NotesConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("Favorite notes"),
-                    keywords=["favorites", "starred notes"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "favorites"),
+                        pgettext_lazy("command palette keyword", "starred notes"),
+                    ],
                     icon="star",
                     url="/notes?view=favorites",
                     kind="navigate",
@@ -87,7 +102,10 @@ class NotesConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("Recent notes"),
-                    keywords=["recent notes", "last edited"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "recent notes"),
+                        pgettext_lazy("command palette keyword", "last edited"),
+                    ],
                     icon="clock",
                     url="/notes?view=recent",
                     kind="navigate",

@@ -1,5 +1,5 @@
 from django.apps import AppConfig
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, pgettext_lazy
 
 
 class MailConfig(AppConfig):
@@ -59,7 +59,11 @@ class MailConfig(AppConfig):
             [
                 CommandInfo(
                     name=gettext_lazy("Mail"),
-                    keywords=["mail", "email", "inbox"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "mail"),
+                        pgettext_lazy("command palette keyword", "email"),
+                        pgettext_lazy("command palette keyword", "inbox"),
+                    ],
                     icon="mail",
                     url="/mail",
                     kind="navigate",
@@ -68,7 +72,11 @@ class MailConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("New email"),
-                    keywords=["new email", "compose", "send"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "new email"),
+                        pgettext_lazy("command palette keyword", "compose"),
+                        pgettext_lazy("command palette keyword", "send"),
+                    ],
                     icon="mail-plus",
                     url="/mail?compose=",
                     kind="action",

@@ -115,3 +115,33 @@ msgstr[2] "Afficher %(counter)s de plus"
 #, python-format
 msgid "See all in %(source)s"
 msgstr "Tout voir dans %(source)s"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "settings"
+msgstr "paramètres"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "preferences"
+msgstr "préférences"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "configuration"
+msgstr "configuration"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "profile"
+msgstr "profil"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "account"
+msgstr "compte"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "avatar"
+msgstr "avatar"

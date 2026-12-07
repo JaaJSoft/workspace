@@ -59,7 +59,12 @@ class CalendarConfig(AppConfig):
             [
                 CommandInfo(
                     name=gettext_lazy("Calendar"),
-                    keywords=["calendar", "agenda", "events", "planning"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "calendar"),
+                        pgettext_lazy("command palette keyword", "agenda"),
+                        pgettext_lazy("command palette keyword", "events"),
+                        pgettext_lazy("command palette keyword", "planning"),
+                    ],
                     icon="calendar",
                     url="/calendar",
                     kind="navigate",
@@ -68,7 +73,11 @@ class CalendarConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("New event"),
-                    keywords=["new event", "meeting", "schedule"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "new event"),
+                        pgettext_lazy("command palette keyword", "meeting"),
+                        pgettext_lazy("command palette keyword", "schedule"),
+                    ],
                     icon="calendar-plus",
                     url="/calendar?action=new-event",
                     kind="action",
@@ -77,7 +86,11 @@ class CalendarConfig(AppConfig):
                 ),
                 CommandInfo(
                     name=gettext_lazy("New poll"),
-                    keywords=["new poll", "survey", "vote", "sondage"],
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "new poll"),
+                        pgettext_lazy("command palette keyword", "survey"),
+                        pgettext_lazy("command palette keyword", "vote"),
+                    ],
                     icon="bar-chart-3",
                     url="/calendar?action=new-poll",
                     kind="action",

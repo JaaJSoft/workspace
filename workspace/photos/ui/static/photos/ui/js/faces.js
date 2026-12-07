@@ -247,17 +247,12 @@ function mergeKeeper(cards) {
   return cards.find((card) => card.person) || cards[0] || null;
 }
 
-// Case and accents set aside, so "lea" finds "Léa".
-function foldName(text) {
-  return (text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-}
-
 // The merge candidates a typed query keeps: the people whose name contains
 // it, plus whatever is already picked so the selection never drops out of sight.
 function filterMergeCandidates(clusters, query, selected) {
-  const q = foldName(query);
+  const q = foldText(query).trim();
   if (!q) return clusters;
-  return clusters.filter((c) => selected.includes(c.uuid) || foldName(c.person && c.person.name).includes(q));
+  return clusters.filter((c) => selected.includes(c.uuid) || foldText(c.person && c.person.name).includes(q));
 }
 
 window.photosFacesMixin = function photosFacesMixin() {

@@ -13,6 +13,8 @@ from collections import Counter, defaultdict
 from django.core.cache import cache
 from django.db import transaction
 
+from workspace.common.task_locks import task_lock
+
 from ..models import MailCorrespondent, MailFolder, MailMessage
 from ..queries import user_correspondents
 from .addresses import FROM_EMAIL_MAX_LENGTH, FROM_NAME_MAX_LENGTH
@@ -23,6 +25,9 @@ UNEXCHANGED_FOLDER_TYPES = (MailFolder.FolderType.SPAM, MailFolder.FolderType.DR
 
 # Seconds a queued recount waits, taking every change that arrives meanwhile.
 RECOUNT_DELAY = 60
+
+# Longer than any recount, so only a worker killed mid-run lets it expire.
+RECOUNT_LOCK_TIMEOUT = 15 * 60
 
 _ROWS_PER_FETCH = 2000
 
@@ -51,16 +56,21 @@ def _addresses(from_email, from_name, *recipient_lists):
 def count_correspondents(account):
     """Recount *account*'s correspondents from its live messages.
 
-    A message stored in several folders is counted once, by its Message-ID.
+    A message stored in several folders is counted once, by its Message-ID,
+    for everyone any of its copies names: the delivered copy of a message
+    sent to oneself has lost the Bcc that the Sent copy still carries.
     The account's own address is nobody it exchanges messages with.
     """
     own = account.email.strip().lower()
     counts = Counter()
     names = defaultdict(Counter)
     last_at = {}
-    seen = set()
+    counted_by_message = defaultdict(set)
     rows = (
-        MailMessage.objects.filter(account=account, deleted_at__isnull=True)
+        # A draft moved out of Drafts keeps its flag: it was still never sent.
+        MailMessage.objects.filter(
+            account=account, deleted_at__isnull=True, is_draft=False
+        )
         .exclude(folder__folder_type__in=UNEXCHANGED_FOLDER_TYPES)
         .values_list(
             "message_id",
@@ -74,13 +84,11 @@ def count_correspondents(account):
         .iterator(chunk_size=_ROWS_PER_FETCH)
     )
     for message_id, date, from_email, from_name, *recipients in rows:
-        if message_id:
-            if message_id in seen:
-                continue
-            seen.add(message_id)
+        counted = counted_by_message[message_id] if message_id else set()
         for email, name in _addresses(from_email, from_name, *recipients).items():
-            if email == own:
+            if email == own or email in counted:
                 continue
+            counted.add(email)
             counts[email] += 1
             if name:
                 names[email][name] += 1
@@ -101,6 +109,21 @@ def count_correspondents(account):
         MailCorrespondent.objects.filter(account=account).delete()
         MailCorrespondent.objects.bulk_create(correspondents, batch_size=500)
     return len(correspondents)
+
+
+def recount_correspondents(account):
+    """Recount *account*, or queue the recount when one is already running.
+
+    Two overlapping recounts would let the one that scanned first store its
+    older counts over the other's, so the second waits its turn. Returns the
+    number of correspondents, None when queued.
+    """
+    lock = f"mail:correspondents:counting:{account.pk}"
+    with task_lock(lock, RECOUNT_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            queue_correspondent_count(account)
+            return None
+        return count_correspondents(account)
 
 
 def queue_correspondent_count(account):

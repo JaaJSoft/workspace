@@ -222,12 +222,15 @@ def backfill_ai():
 def count_account_correspondents(account_uuid):
     """Recount the addresses one account exchanged messages with."""
     from workspace.mail.models import MailAccount
-    from workspace.mail.services.correspondents import count_correspondents
+    from workspace.mail.services.correspondents import recount_correspondents
 
     account = MailAccount.objects.filter(uuid=account_uuid).first()
     if account is None:
         return {"status": "not_found"}
-    return {"status": "ok", "correspondents": count_correspondents(account)}
+    counted = recount_correspondents(account)
+    if counted is None:
+        return {"status": "queued"}
+    return {"status": "ok", "correspondents": counted}
 
 
 @shared_task(

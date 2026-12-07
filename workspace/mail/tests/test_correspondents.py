@@ -7,6 +7,7 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from workspace.common.task_locks import task_lock
 from workspace.mail import tasks as mail_tasks
 from workspace.mail.models import (
     MailAccount,
@@ -112,6 +113,31 @@ class CountCorrespondentsTests(CorrespondentsMixin, TestCase):
         count_correspondents(self.account)
         self.assertEqual(self._counts(), {"bob@x.com": 2})
 
+    def test_a_recipient_only_one_copy_names_still_counts_once(self):
+        # Sent to oneself with a Bcc: the delivered copy has lost the Bcc.
+        self._message(
+            self.inbox,
+            ("me@example.com", ""),
+            to=[("me@example.com", "")],
+            message_id="<self@x.com>",
+        )
+        self._message(
+            self.sent,
+            ("me@example.com", ""),
+            to=[("me@example.com", "")],
+            bcc=[("bob@x.com", "")],
+            message_id="<self@x.com>",
+        )
+        self._message(
+            self._folder("Archive", "archive"),
+            ("me@example.com", ""),
+            to=[("me@example.com", "")],
+            bcc=[("bob@x.com", "")],
+            message_id="<self@x.com>",
+        )
+        count_correspondents(self.account)
+        self.assertEqual(self._counts(), {"bob@x.com": 1})
+
     def test_messages_without_a_message_id_each_count(self):
         self._message(self.inbox, ("bob@x.com", ""))
         self._message(self.inbox, ("bob@x.com", ""))
@@ -119,10 +145,12 @@ class CountCorrespondentsTests(CorrespondentsMixin, TestCase):
         self.assertEqual(self._counts(), {"bob@x.com": 2})
 
     def test_spam_drafts_and_deleted_messages_are_left_out(self):
+        # A draft moved out of Drafts keeps its flag.
         self._message(self._folder("Junk", "spam"), ("spammer@x.com", ""))
         self._message(self._folder("Drafts", "drafts"), to=[("draft@x.com", "")])
         self._message(self.inbox, ("gone@x.com", ""), deleted_at=timezone.now())
         self._message(self._folder("Trash", "trash"), ("binned@x.com", ""))
+        self._message(self.inbox, to=[("moved@x.com", "")], is_draft=True)
         count_correspondents(self.account)
         self.assertEqual(self._counts(), {"binned@x.com": 1})
 
@@ -201,6 +229,20 @@ class QueueCorrespondentCountTests(CorrespondentsMixin, TestCase):
         result = mail_tasks.count_account_correspondents(str(self.account.pk))
         self.assertEqual(result, {"status": "ok", "correspondents": 1})
         self.assertEqual(self._counts(), {"bob@x.com": 1})
+
+    def test_a_recount_waits_for_the_one_already_running(self):
+        self._message(self.inbox, ("bob@x.com", ""))
+        with (
+            task_lock(f"mail:correspondents:counting:{self.account.pk}", 60),
+            patch.object(
+                mail_tasks.count_account_correspondents, "apply_async"
+            ) as queued,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            result = mail_tasks.count_account_correspondents(str(self.account.pk))
+        self.assertEqual(result, {"status": "queued"})
+        self.assertEqual(self._counts(), {})
+        queued.assert_called_once()
 
     def test_the_nightly_pass_queues_every_active_account(self):
         idle = _account(self.user, "idle@example.com")

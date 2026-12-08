@@ -47,7 +47,7 @@ dependencies = [
     # mail
     # IMAP client (pure Python): parsed responses, modified UTF-7 folder names
     "imapclient>=4.3.0",
-    "cryptography>=50.0.2",
+    "cryptography>=51.0.1",
     "nh3>=0.3.8",
     "python-dateutil>=2.9",
     "icalendar>=7.3.2",

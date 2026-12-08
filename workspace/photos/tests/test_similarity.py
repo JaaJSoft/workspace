@@ -6,7 +6,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 
 from workspace.files.services import trash, tree
-from workspace.photos.models import HiddenFile, PhotoEmbedding
+from workspace.photos.models import HiddenFile, MediaItem, PhotoEmbedding
 from workspace.photos.queries import ALL, MINE, library_files
 from workspace.photos.services import similarity
 from workspace.photos.services.embedding.fake import FakeEmbeddingBackend
@@ -113,6 +113,24 @@ class SimilarPhotosTests(TestCase):
         PhotoEmbedding.objects.filter(file=other).update(model="clip_vit_b32")
 
         self.assertEqual(similar_photos(library_files(self.user), self.red), [])
+
+    def test_a_narrowed_library_is_ranked_past_what_crowds_the_partition(self):
+        # The KNN reads the owner's whole partition: three photos nearer than
+        # the video fill its k, and the library asked about holds videos alone.
+        for i in range(3):
+            library_photo(self.user, f"red-{i}.jpg", RED)
+        clip = library_video(self.user, "clip.webm", [(3.0, DARK_RED)])
+        videos = library_files(self.user).filter(
+            media_item__media_type=MediaItem.MediaType.VIDEO
+        )
+
+        with patch.object(similarity, "MAX_K", 3):
+            self.assertEqual(self._ids(similar_photos(videos, self.red)), [clip.pk])
+            with patch.object(similarity, "embed_query", side_effect=_query):
+                self.assertEqual(
+                    [m.file_id for m in search_by_description(videos, "red")],
+                    [clip.pk],
+                )
 
     def test_a_group_library_spans_every_members_photos(self):
         team = Group.objects.create(name="Team")

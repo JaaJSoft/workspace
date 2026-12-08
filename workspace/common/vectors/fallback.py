@@ -41,7 +41,7 @@ class NumpyNearest:
                 block = [(pk, blob) for pk, blob in block if len(blob) == width]
                 if not block:
                     continue
-                distances = self._distances(index, block, query)
+                distances = self.distances(index, block, query)
                 best_pks += [pk for pk, _ in block]
                 best = np.concatenate([best, distances])
                 if len(best) > k:
@@ -52,7 +52,7 @@ class NumpyNearest:
         return [(best_pks[i], float(best[i])) for i in order]
 
     @staticmethod
-    def _distances(index, block, query):
+    def distances(index, block, query):
         # One buffer, one copy: per-row arrays would dominate the cost.
         matrix = np.frombuffer(b"".join(blob for _, blob in block), dtype="<f4")
         matrix = matrix.reshape(len(block), index.dims)

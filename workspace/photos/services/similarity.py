@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from workspace.common.vectors import nearest
+from workspace.common.vectors import distances, nearest
 from workspace.common.vectors.encoding import from_bytes
 from workspace.common.vectors.schema import MAX_K
 
@@ -76,10 +76,22 @@ def _rank(files, vectors, *, max_distance, limit, exclude=()):
     k = min(MAX_K, max(8 * limit, 400))
     closest = {}
     for owner_id in embeddings.values_list("owner_id", flat=True).distinct():
+        candidates = None
         for vector in vectors:
-            for pk, distance in nearest(
-                PHOTO_EMBEDDINGS, vector, partition=owner_id, k=k
-            ):
+            hits = nearest(PHOTO_EMBEDDINGS, vector, partition=owner_id, k=k)
+            if len(hits) == k and hits[-1][1] <= max_distance:
+                # Every hit within reach: more of the partition may be, and
+                # a library narrowed to part of it (videos alone, one group's
+                # folder) may have none of its rows among the k. Rank its
+                # own rows exactly instead.
+                if candidates is None:
+                    candidates = list(
+                        embeddings.filter(owner_id=owner_id).values_list(
+                            "pk", "embedding"
+                        )
+                    )
+                hits = distances(PHOTO_EMBEDDINGS, candidates, vector)
+            for pk, distance in hits:
                 if distance <= max_distance:
                     closest[pk] = min(distance, closest.get(pk, distance))
     if not closest:

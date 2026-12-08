@@ -1,6 +1,5 @@
 import uuid
 from datetime import UTC, datetime
-from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -15,6 +14,7 @@ from workspace.mail.models import (
     MailFolder,
     MailMessage,
 )
+from workspace.mail.tests.imap_fake import fake_imap
 from workspace.mail.tests.test_ai_tools_compose import plain_body
 
 User = get_user_model()
@@ -219,19 +219,16 @@ class ComposePrefillViewTests(TestCase):
     def test_the_composer_and_the_assistant_answer_alike(self):
         composer = self._get(self.message.uuid, "reply_all").json()
 
-        draft = MailMessage.objects.create(
-            account=self.account, folder=self.drafts, imap_uid=99, is_draft=True
-        )
-        with patch(
-            "workspace.mail.services.imap_messages.save_draft", return_value=draft
-        ) as save:
+        with fake_imap() as server, self.captureOnCommitCallbacks(execute=True):
+            server.mailbox("Drafts")
             MailToolProvider().reply_to_email(
                 tool_context(user=self.user),
                 ReplyToEmailParams(
                     uuid=self.message.uuid, body="Thanks.", reply_all=True
                 ),
             )
-        raw = save.call_args.args[1]
+        (uid,) = server.uids("Drafts")
+        raw = server.mailboxes["Drafts"].messages[uid].raw
 
         self.assertIn(b"To: alice@example.com, bob@example.com", raw)
         self.assertIn(b"Cc: carol@example.com", raw)

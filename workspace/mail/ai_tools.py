@@ -377,34 +377,58 @@ Use read_email with the returned UUID to get the full content."""
 
     # -- compose ------------------------------------------------------------
 
-    def _save_draft(self, account, **fields):
-        """Park a composed message in Drafts and describe what landed there."""
-        from workspace.mail.models import MailFolder
-        from workspace.mail.queries import special_folder
-        from workspace.mail.services.drafts import save_composed_draft
+    def _save_draft(self, account, reply_message_id=None, **fields):
+        """Park a composed message in Drafts and describe what landed there.
 
-        if special_folder(account, MailFolder.FolderType.DRAFTS) is None:
+        Saved before answering, unlike the composer's saves: the tool runs in
+        a worker already, and the model must not report a draft the server
+        refused.
+        """
+        from workspace.mail.models import MailDraft
+        from workspace.mail.services import drafts
+        from workspace.mail.tasks import flush_draft
+
+        folder = drafts.drafts_folder(account)
+        if folder is None:
             return (
                 f"{account.email} has no Drafts folder, so there is nowhere to "
                 "put this message. Nothing was saved."
             )
 
-        draft, error = _run_remote("draft", save_composed_draft, account, **fields)
-        if error:
-            return error
-        if draft is None:
-            return "The mail server refused the draft. Nothing was saved."
+        content = drafts.content_of({**fields, "in_reply_to": reply_message_id})
+        draft = drafts.save_draft(drafts.start_draft(account), content, queue=False)
+        flush_draft(str(draft.pk))
+        draft.refresh_from_db()
+        landed = draft.status == MailDraft.Status.COMPLETED or (
+            draft.failure == MailDraft.Failure.INCOMPLETE
+        )
+        if draft.failure == MailDraft.Failure.UNREACHABLE:
+            # The APPEND may have landed before its answer was lost. The row
+            # stays for `retry_drafts`, which stores it again under the same
+            # Message-ID and so removes a copy that did land: a draft the
+            # model wrote again would be a second one.
+            return (
+                "The mail server could not be reached, so it is not known "
+                "whether the draft reached Drafts. It is saved again "
+                "automatically once the server answers: do not draft it again."
+            )
+        if not landed:
+            # Nothing reached the server, and nobody could reopen the row:
+            # the content is still in the conversation, for the model to retry.
+            failure = draft.get_failure_display() or "The draft was not stored."
+            draft.delete()
+            return f"{failure} Nothing was saved."
+        # None when the folder's sync failed after the copy landed: it shows
+        # up with the next one.
+        copy = draft.copy
         return json.dumps(
             {
                 "status": "draft saved",
-                "uuid": str(draft.uuid),
+                "uuid": str(copy.uuid) if copy else None,
                 "account": account.email,
-                "folder": draft.folder.display_name,
-                "subject": draft.subject or "(no subject)",
-                "to": [
-                    entry.get("email", "") if isinstance(entry, dict) else str(entry)
-                    for entry in draft.to_addresses
-                ],
+                "folder": folder.display_name,
+                "subject": content.get("subject") or "(no subject)",
+                "to": content.get("to") or [],
                 "note": "Waiting in Drafts for the user to review and send.",
             },
             ensure_ascii=False,

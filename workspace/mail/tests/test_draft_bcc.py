@@ -7,14 +7,14 @@ and re-parsed on open (imap_parse reads 'Bcc' into bcc_addresses). Without
 the header, reopening a saved draft silently drops every Bcc recipient.
 """
 
-from email import message_from_string
-from unittest.mock import patch
+from email import message_from_bytes
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from workspace.mail.models import MailAccount
+from workspace.mail.models import MailAccount, MailFolder
+from workspace.mail.tests.imap_fake import fake_imap
 
 User = get_user_model()
 
@@ -34,25 +34,26 @@ class DraftSaveBccTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
-    @patch("workspace.mail.services.imap_messages.save_draft")
-    def test_saved_draft_contains_bcc_header(self, mock_save):
-        mock_save.return_value = None
-
-        self.client.post(
-            "/api/v1/mail/drafts",
-            {
-                "account": str(self.account.uuid),
-                "to": ["bob@example.com"],
-                "subject": "Draft with bcc",
-                "body_text": "hi",
-                "bcc": ["dave@example.com"],
-            },
-            format="json",
+    def test_saved_draft_contains_bcc_header(self):
+        MailFolder.objects.create(
+            account=self.account, name="Drafts", folder_type="drafts"
         )
+        with fake_imap() as server, self.captureOnCommitCallbacks(execute=True):
+            server.mailbox("Drafts")
+            self.client.post(
+                "/api/v1/mail/drafts",
+                {
+                    "account": str(self.account.uuid),
+                    "to": ["bob@example.com"],
+                    "subject": "Draft with bcc",
+                    "body_text": "hi",
+                    "bcc": ["dave@example.com"],
+                },
+                format="json",
+            )
 
-        mock_save.assert_called_once()
-        raw_msg = mock_save.call_args[0][1]
-        msg = message_from_string(raw_msg.decode("utf-8"))
+        (uid,) = server.uids("Drafts")
+        msg = message_from_bytes(server.mailboxes["Drafts"].messages[uid].raw)
         self.assertEqual(
             msg["Bcc"],
             "dave@example.com",

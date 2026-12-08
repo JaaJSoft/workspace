@@ -18,7 +18,8 @@ function _defaultCompose() {
     account: '', to: [], cc: [], bcc: [],
     subject: '', body: '', is_reply: false, in_reply_to: null,
     mail_attachments: [], sending: false, error: '',
-    replaces: null, saving: false, last_saved: null,
+    replaces: null, draft: null, draft_account: null,
+    saving: false, last_saved: null,
     _saveTimer: null, _sigBlock: '',
   };
 }
@@ -190,7 +191,7 @@ test('a send that lands leaves alone the composer opened meanwhile', async () =>
   const sentComposer = app.compose;
   sentComposer.replaces = 'draft-of-the-sent-message';
   const deleted = [];
-  app._deleteDraft = (id) => deleted.push(id);
+  app._deleteDraft = (composer) => deleted.push(composer.replaces);
 
   const sending = app.sendEmail();
   const next = replaceComposer(app);

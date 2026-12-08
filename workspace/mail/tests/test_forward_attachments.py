@@ -17,6 +17,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from workspace.mail.models import MailAccount, MailAttachment, MailFolder, MailMessage
+from workspace.mail.tests.imap_fake import fake_imap
 from workspace.mail.tests.smtp_recorder import RecordingSMTP
 
 User = get_user_model()
@@ -141,37 +142,43 @@ class SendForwardedAttachmentsTests(_ForwardSetup):
         self.assertEqual(server.transactions, 0)
 
 
-@patch("workspace.mail.services.imap_messages.save_draft")
 class DraftForwardedAttachmentsTests(_ForwardSetup):
-    def _save(self, attachments):
-        return self.client.post(
-            "/api/v1/mail/drafts",
-            {
-                "account": str(self.account.uuid),
-                "to": ["bob@example.com"],
-                "subject": "Fwd: Numbers",
-                "body_text": "see below",
-                "attachments": [str(u) for u in attachments],
-            },
-            format="json",
+    def setUp(self):
+        super().setUp()
+        MailFolder.objects.create(
+            account=self.account, name="Drafts", folder_type="drafts"
         )
+        self.server = self.enterContext(fake_imap())
+        self.server.mailbox("Drafts")
 
-    def test_saved_draft_carries_the_forwarded_attachment(self, mock_save):
-        mock_save.return_value = None
+    def _save(self, attachments):
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.client.post(
+                "/api/v1/mail/drafts",
+                {
+                    "account": str(self.account.uuid),
+                    "to": ["bob@example.com"],
+                    "subject": "Fwd: Numbers",
+                    "body_text": "see below",
+                    "attachments": [str(u) for u in attachments],
+                },
+                format="json",
+            )
+
+    def test_saved_draft_carries_the_forwarded_attachment(self):
         original = _attachment(self.account)
 
         self._save([original.uuid])
 
-        mock_save.assert_called_once()
+        (uid,) = self.server.uids("Drafts")
         draft = email.message_from_bytes(
-            mock_save.call_args[0][1], policy=email.policy.default
+            self.server.mailboxes["Drafts"].messages[uid].raw,
+            policy=email.policy.default,
         )
         (part,) = _parts_named(draft, "report.pdf")
         self.assertEqual(part.get_payload(decode=True), PDF)
 
-    def test_attachment_of_another_users_message_answers_like_an_unknown_one(
-        self, mock_save
-    ):
+    def test_attachment_of_another_users_message_answers_like_an_unknown_one(self):
         foreign = _attachment(_account(self.other, "other@example.com"))
 
         hidden = self._save([foreign.uuid])
@@ -182,4 +189,4 @@ class DraftForwardedAttachmentsTests(_ForwardSetup):
             (hidden.status_code, hidden.content),
             (unknown.status_code, unknown.content),
         )
-        mock_save.assert_not_called()
+        self.assertEqual(self.server.uids("Drafts"), [])

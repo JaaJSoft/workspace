@@ -1,12 +1,13 @@
 import email
 import json
 import tempfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
+from django.utils import timezone
 
 from workspace.ai.models import BotProfile
 from workspace.ai.services.confirmation import (
@@ -14,6 +15,7 @@ from workspace.ai.services.confirmation import (
     request_bound_confirmation,
 )
 from workspace.ai.tests.agents import tool_context
+from workspace.mail import tasks as mail_tasks
 from workspace.mail.ai_tools import (
     SEND_ACTION,
     DraftEmailParams,
@@ -21,8 +23,9 @@ from workspace.mail.ai_tools import (
     ReplyToEmailParams,
     SendEmailParams,
 )
-from workspace.mail.models import MailAccount, MailFolder, MailMessage
+from workspace.mail.models import MailAccount, MailDraft, MailFolder, MailMessage
 from workspace.mail.services.smtp import SentMessage
+from workspace.mail.tests.imap_fake import FakeImapClient, fake_imap
 
 User = get_user_model()
 
@@ -75,9 +78,16 @@ class MailComposeToolsTestCase(TestCase):
             folder_type="sent",
         )
         self.tools = MailToolProvider()
+        self.server = self.enterContext(fake_imap())
+        self.server.mailbox("Drafts")
 
     def tearDown(self):
         cache.clear()
+
+    def _raw(self):
+        """The one draft the Drafts mailbox holds."""
+        (uid,) = self.server.uids("Drafts")
+        return self.server.mailboxes["Drafts"].messages[uid].raw
 
     def _bot(self, can_send_email=False):
         bot_user = User.objects.create_user(
@@ -88,95 +98,122 @@ class MailComposeToolsTestCase(TestCase):
         bot_user.refresh_from_db()
         return bot_user
 
-    def _draft_row(self, uid=99):
-        return MailMessage.objects.create(
-            account=self.account,
-            folder=self.drafts,
-            imap_uid=uid,
-            subject="Lunch",
-            to_addresses=[{"name": "", "email": "alice@example.com"}],
-            is_draft=True,
-        )
-
     def _call(self, tool, params, bot=None):
-        return tool(tool_context(user=self.user, bot=bot), params)
+        """Call the tool, and run the save it queues as a worker would."""
+        with self.captureOnCommitCallbacks(execute=True):
+            return tool(tool_context(user=self.user, bot=bot), params)
 
 
 class DraftEmailTests(MailComposeToolsTestCase):
     def test_draft_is_appended_and_described(self):
-        draft = self._draft_row()
-        with patch(
-            "workspace.mail.services.imap_messages.save_draft", return_value=draft
-        ) as save:
-            result = self._call(
-                self.tools.draft_email,
-                DraftEmailParams(
-                    to=["alice@example.com"], subject="Lunch", body="Friday?"
-                ),
-            )
+        result = self._call(
+            self.tools.draft_email,
+            DraftEmailParams(to=["alice@example.com"], subject="Lunch", body="Friday?"),
+        )
 
         payload = json.loads(result)
         self.assertEqual(payload["status"], "draft saved")
-        self.assertEqual(payload["uuid"], str(draft.uuid))
         self.assertEqual(payload["folder"], "Drafts")
-        account_arg, raw = save.call_args.args
-        self.assertEqual(account_arg, self.account)
+        self.assertEqual(payload["to"], ["alice@example.com"])
+        draft = MailDraft.objects.get()
+        self.assertEqual(draft.account, self.account)
+        self.assertEqual(payload["uuid"], str(draft.copy.uuid))
+        raw = self._raw()
         self.assertIn(b"To: alice@example.com", raw)
         self.assertIn(b"Subject: Lunch", raw)
 
     def test_bcc_is_written_into_the_draft_headers(self):
         # Drafts are re-parsed from IMAP on open, and the header is the only
         # place the Bcc list survives that round-trip.
-        with patch(
-            "workspace.mail.services.imap_messages.save_draft",
-            return_value=self._draft_row(),
-        ) as save:
-            self._call(
-                self.tools.draft_email,
-                DraftEmailParams(
-                    to=["alice@example.com"],
-                    subject="Lunch",
-                    body="Friday?",
-                    bcc=["hidden@example.com"],
-                ),
-            )
-        raw = save.call_args.args[1]
+        self._call(
+            self.tools.draft_email,
+            DraftEmailParams(
+                to=["alice@example.com"],
+                subject="Lunch",
+                body="Friday?",
+                bcc=["hidden@example.com"],
+            ),
+        )
+        raw = self._raw()
         self.assertIn(b"Bcc: hidden@example.com", raw)
 
     def test_rejects_a_recipient_that_is_not_an_address(self):
-        with patch("workspace.mail.services.imap_messages.save_draft") as save:
-            result = self._call(
-                self.tools.draft_email,
-                DraftEmailParams(to=["Alice"], subject="Lunch", body="Friday?"),
-            )
+        result = self._call(
+            self.tools.draft_email,
+            DraftEmailParams(to=["Alice"], subject="Lunch", body="Friday?"),
+        )
         self.assertIn("not a usable email address", result)
-        save.assert_not_called()
+        self.assertFalse(MailDraft.objects.exists())
 
     def test_missing_drafts_folder_is_reported(self):
         self.drafts.delete()
-        with patch(
-            "workspace.mail.services.imap_messages.save_draft", return_value=None
-        ):
-            result = self._call(
-                self.tools.draft_email,
-                DraftEmailParams(
-                    to=["alice@example.com"], subject="Lunch", body="Friday?"
-                ),
-            )
+        result = self._call(
+            self.tools.draft_email,
+            DraftEmailParams(to=["alice@example.com"], subject="Lunch", body="Friday?"),
+        )
         self.assertIn("no Drafts folder", result)
 
-    def test_imap_failure_comes_back_as_a_readable_result(self):
-        with patch(
-            "workspace.mail.services.imap_messages.save_draft",
-            side_effect=TimeoutError("timed out"),
-        ):
+    def test_a_draft_the_server_refuses_is_reported_unsaved(self):
+        """The tool waits on the server: it must not tell the model a draft
+        is in Drafts when it never got there."""
+        self.server.fail("append")
+
+        result = self._call(
+            self.tools.draft_email,
+            DraftEmailParams(to=["alice@example.com"], subject="Lunch", body="Friday?"),
+        )
+
+        self.assertEqual(
+            result, "The mail server refused the draft. Nothing was saved."
+        )
+        self.assertFalse(MailDraft.objects.exists())
+
+    def test_a_draft_stored_before_the_server_failed_is_reported_saved(self):
+        """The APPEND went through: the draft is in Drafts, whatever came
+        after it."""
+        self.server.fail("select")
+
+        result = self._call(
+            self.tools.draft_email,
+            DraftEmailParams(to=["alice@example.com"], subject="Lunch", body="Friday?"),
+        )
+
+        self.assertEqual(json.loads(result)["status"], "draft saved")
+        self.assertIn(b"Subject: Lunch", self._raw())
+        self.assertTrue(MailDraft.objects.exists())
+
+    def test_an_append_whose_answer_was_lost_is_reported_uncertain(self):
+        """The server stored the draft, then the connection dropped before it
+        said so: the draft is saved again later, never written twice."""
+        append = FakeImapClient.append
+
+        def store_then_drop(client, *args, **kwargs):
+            append(client, *args, **kwargs)
+            raise OSError("connection reset")
+
+        with patch.object(FakeImapClient, "append", store_then_drop):
             result = self._call(
                 self.tools.draft_email,
                 DraftEmailParams(
                     to=["alice@example.com"], subject="Lunch", body="Friday?"
                 ),
             )
-        self.assertIn("did not complete the draft", result)
+
+        self.assertIn("it is not known whether the draft reached Drafts", result)
+        self.assertIn("do not draft it again", result)
+        draft = MailDraft.objects.get()
+        self.assertEqual(draft.failure, MailDraft.Failure.UNREACHABLE)
+        self.assertEqual(len(self.server.uids("Drafts")), 1)
+
+        MailDraft.objects.filter(pk=draft.pk).update(
+            updated_at=timezone.now() - timedelta(minutes=6)
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            mail_tasks.retry_drafts()
+
+        self.assertEqual(len(self.server.uids("Drafts")), 1)
+        draft.refresh_from_db()
+        self.assertEqual(draft.status, MailDraft.Status.COMPLETED)
 
     def test_second_account_must_be_named(self):
         MailAccount.objects.create(
@@ -186,16 +223,13 @@ class DraftEmailTests(MailComposeToolsTestCase):
             smtp_host="smtp.example.com",
             username="other@example.com",
         )
-        with patch("workspace.mail.services.imap_messages.save_draft") as save:
-            result = self._call(
-                self.tools.draft_email,
-                DraftEmailParams(
-                    to=["alice@example.com"], subject="Lunch", body="Friday?"
-                ),
-            )
+        result = self._call(
+            self.tools.draft_email,
+            DraftEmailParams(to=["alice@example.com"], subject="Lunch", body="Friday?"),
+        )
         self.assertIn("account argument is required", result)
         self.assertIn("other@example.com", result)
-        save.assert_not_called()
+        self.assertFalse(MailDraft.objects.exists())
 
     def test_named_account_is_honoured(self):
         other = MailAccount.objects.create(
@@ -208,20 +242,16 @@ class DraftEmailTests(MailComposeToolsTestCase):
         MailFolder.objects.create(
             account=other, name="Drafts", display_name="Drafts", folder_type="drafts"
         )
-        with patch(
-            "workspace.mail.services.imap_messages.save_draft",
-            return_value=self._draft_row(),
-        ) as save:
-            self._call(
-                self.tools.draft_email,
-                DraftEmailParams(
-                    to=["alice@example.com"],
-                    subject="Lunch",
-                    body="Friday?",
-                    account="other@example.com",
-                ),
-            )
-        self.assertEqual(save.call_args.args[0], other)
+        self._call(
+            self.tools.draft_email,
+            DraftEmailParams(
+                to=["alice@example.com"],
+                subject="Lunch",
+                body="Friday?",
+                account="other@example.com",
+            ),
+        )
+        self.assertEqual(MailDraft.objects.get().account, other)
 
 
 class ReplyToEmailTests(MailComposeToolsTestCase):
@@ -245,17 +275,13 @@ class ReplyToEmailTests(MailComposeToolsTestCase):
         )
 
     def test_reply_threads_and_quotes(self):
-        with patch(
-            "workspace.mail.services.imap_messages.save_draft",
-            return_value=self._draft_row(),
-        ) as save:
-            result = self._call(
-                self.tools.reply_to_email,
-                ReplyToEmailParams(uuid=self.parent.uuid, body="Yes, Friday works."),
-            )
+        result = self._call(
+            self.tools.reply_to_email,
+            ReplyToEmailParams(uuid=self.parent.uuid, body="Yes, Friday works."),
+        )
 
         self.assertEqual(json.loads(result)["status"], "draft saved")
-        raw = save.call_args.args[1]
+        raw = self._raw()
         self.assertIn(b"In-Reply-To: <parent@example.com>", raw)
         self.assertIn(b"References: <root@example.com> <parent@example.com>", raw)
         self.assertIn(b"Subject: Re: Quarterly review", raw)
@@ -268,41 +294,29 @@ class ReplyToEmailTests(MailComposeToolsTestCase):
     def test_reply_carries_the_account_signature_above_the_quote(self):
         self.account.signature = "Me, from accounting"
         self.account.save(update_fields=["signature"])
-        with patch(
-            "workspace.mail.services.imap_messages.save_draft",
-            return_value=self._draft_row(),
-        ) as save:
-            self._call(
-                self.tools.reply_to_email,
-                ReplyToEmailParams(uuid=self.parent.uuid, body="Yes."),
-            )
-        body = plain_body(save.call_args.args[1]).replace("\r\n", "\n")
+        self._call(
+            self.tools.reply_to_email,
+            ReplyToEmailParams(uuid=self.parent.uuid, body="Yes."),
+        )
+        body = plain_body(self._raw()).replace("\r\n", "\n")
         self.assertTrue(body.startswith("Yes.\n-- \nMe, from accounting\n\n\n---\nOn "))
 
     def test_reply_all_widens_the_recipients(self):
-        with patch(
-            "workspace.mail.services.imap_messages.save_draft",
-            return_value=self._draft_row(),
-        ) as save:
-            self._call(
-                self.tools.reply_to_email,
-                ReplyToEmailParams(uuid=self.parent.uuid, body="Yes.", reply_all=True),
-            )
-        raw = save.call_args.args[1]
+        self._call(
+            self.tools.reply_to_email,
+            ReplyToEmailParams(uuid=self.parent.uuid, body="Yes.", reply_all=True),
+        )
+        raw = self._raw()
         self.assertIn(b"To: alice@example.com, bob@example.com", raw)
 
     def test_reply_goes_to_the_reply_to_address(self):
         self.parent.reply_to_addresses = [{"email": "support@example.com"}]
         self.parent.save(update_fields=["reply_to_addresses"])
-        with patch(
-            "workspace.mail.services.imap_messages.save_draft",
-            return_value=self._draft_row(),
-        ) as save:
-            self._call(
-                self.tools.reply_to_email,
-                ReplyToEmailParams(uuid=self.parent.uuid, body="Yes."),
-            )
-        self.assertIn(b"To: support@example.com\r\n", save.call_args.args[1])
+        self._call(
+            self.tools.reply_to_email,
+            ReplyToEmailParams(uuid=self.parent.uuid, body="Yes."),
+        )
+        self.assertIn(b"To: support@example.com\r\n", self._raw())
 
     def test_another_users_message_is_not_reachable(self):
         stranger = User.objects.create_user(username="stranger", password="pw")
@@ -322,13 +336,12 @@ class ReplyToEmailTests(MailComposeToolsTestCase):
         theirs = MailMessage.objects.create(
             account=other_account, folder=other_folder, imap_uid=1, subject="Private"
         )
-        with patch("workspace.mail.services.imap_messages.save_draft") as save:
-            result = self._call(
-                self.tools.reply_to_email,
-                ReplyToEmailParams(uuid=theirs.uuid, body="Hi"),
-            )
+        result = self._call(
+            self.tools.reply_to_email,
+            ReplyToEmailParams(uuid=theirs.uuid, body="Hi"),
+        )
         self.assertEqual(result, "Email not found or access denied.")
-        save.assert_not_called()
+        self.assertFalse(MailDraft.objects.exists())
 
 
 class SendEmailTests(MailComposeToolsTestCase):

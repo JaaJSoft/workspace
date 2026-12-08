@@ -13,7 +13,8 @@ function _defaultCompose() {
     account: '', to: [], cc: [], bcc: [],
     subject: '', body: '', is_reply: false, in_reply_to: null,
     mail_attachments: [], sending: false, error: '',
-    replaces: null, saving: false, last_saved: null,
+    replaces: null, draft: null, draft_account: null,
+    saving: false, last_saved: null,
     _saveTimer: null, _sigBlock: '',
   };
 }
@@ -53,7 +54,12 @@ function setup() {
     requests,
     pendingSaves,
     _fetch(url, options = {}) {
-      requests.push({ url, method: options.method || 'GET' });
+      requests.push({ url, method: options.method || 'GET', body: options.body });
+      const takeOver = options.body && Object.keys(options.body).join() === 'replaces';
+      if (url === '/api/v1/mail/drafts' && options.method === 'POST' && takeOver) {
+        const uuid = `taken-${options.body.replaces}`;
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ uuid }) });
+      }
       if (url === '/api/v1/mail/drafts' && options.method === 'POST') {
         return new Promise((resolve) => {
           pendingSaves.push((uuid) => resolve({ ok: true, json: () => Promise.resolve({ uuid }) }));
@@ -82,10 +88,11 @@ function fillCompose(instance) {
 const posts = (requests) => requests.filter((r) => r.method === 'POST');
 const deletes = (requests) => requests.filter((r) => r.method === 'DELETE').map((r) => r.url);
 
-test('discarding saves nothing and deletes the draft an autosave stored', async () => {
+test('discarding saves nothing and deletes the draft an autosave started', async () => {
   const { instance, localStorage } = setup();
   fillCompose(instance);
-  instance.compose.replaces = 'draft-1';
+  instance.compose.draft = 'draft-1';
+  instance.compose.draft_account = 'acc-1';
   localStorage.setItem('mail_compose_draft', '{}');
 
   await instance.discardCompose();
@@ -94,6 +101,18 @@ test('discarding saves nothing and deletes the draft an autosave stored', async 
   assert.deepEqual(deletes(instance.requests), ['/api/v1/mail/drafts/draft-1']);
   assert.equal(localStorage.getItem('mail_compose_draft'), null);
   assert.equal(instance.compose.subject, '');
+  assert.deepEqual(instance.refreshedAccounts, ['acc-1']);
+});
+
+test('a resumed draft never saved again is deleted through the draft taking it over', async () => {
+  const { instance } = setup();
+  fillCompose(instance);
+  instance.compose.replaces = 'msg-1';
+
+  await instance.discardCompose();
+
+  assert.deepEqual(posts(instance.requests).map((r) => ({ ...r.body })), [{ replaces: 'msg-1' }]);
+  assert.deepEqual(deletes(instance.requests), ['/api/v1/mail/drafts/taken-msg-1']);
   assert.deepEqual(instance.refreshedAccounts, ['acc-1']);
 });
 
@@ -118,7 +137,7 @@ test('a draft stored by an autosave still in flight is deleted too', async () =>
 
   assert.deepEqual(deletes(instance.requests), ['/api/v1/mail/drafts/draft-late']);
   assert.equal(localStorage.getItem('mail_compose_draft'), null);
-  assert.equal(instance.compose.replaces, null, 'the next compose must not inherit the draft');
+  assert.equal(instance.compose.draft, null, 'the next compose must not inherit the draft');
   assert.ok(instance.refreshedAccounts.length > 0);
   assert.ok(instance.refreshedAccounts.every((id) => id === 'acc-1'));
 });

@@ -210,6 +210,65 @@ def sync_folder(folder_uuid):
     return {"status": "ok"}
 
 
+# A flush is killed past DRAFT_TIME_LIMIT, so the lock outlives every run
+# that could still write to the server.
+DRAFT_TIME_LIMIT = 300
+DRAFT_LOCK_SECONDS = DRAFT_TIME_LIMIT + 60
+
+# A draft row nobody saved for this long is left behind: its composer was
+# closed, and reopening the stored copy takes it over again.
+DRAFT_RETENTION_DAYS = 30
+
+
+@shared_task(
+    name="mail.flush_draft",
+    priority=INTERACTIVE_PRIORITY,
+    max_retries=0,
+    soft_time_limit=DRAFT_TIME_LIMIT - 30,
+    time_limit=DRAFT_TIME_LIMIT,
+)
+def flush_draft(draft_uuid):
+    """Store the newest version of a draft on the server, or remove a
+    discarded one.
+
+    One run per draft at a time: two saves stored side by side could leave
+    the older one as the copy that stays. A run that finds the lock taken
+    leaves, and the holder looks again once it lets go. A holder that dies
+    first leaves it to `retry_drafts`.
+    """
+    from workspace.common.task_locks import task_lock
+    from workspace.mail.services import drafts
+
+    with task_lock(f"mail:draft:{draft_uuid}", DRAFT_LOCK_SECONDS) as held:
+        if not held:
+            return {"status": "skipped", "reason": "already_running"}
+        handled = drafts.flush_draft(draft_uuid)
+    if handled is None:
+        return {"status": "not_found"}
+    if drafts.has_unflushed(draft_uuid, handled):
+        flush_draft.delay(draft_uuid)
+    return {"status": "ok", "revision": handled}
+
+
+@shared_task(name="mail.retry_drafts", priority=LOW_PRIORITY, max_retries=0)
+def retry_drafts():
+    """Queue again the draft saves and removals no run is doing."""
+    from workspace.mail.services.drafts import retry_unflushed
+
+    return {"status": "ok", "queued": retry_unflushed()}
+
+
+@shared_task(name="mail.prune_drafts", priority=BACKGROUND_PRIORITY, max_retries=0)
+def prune_drafts():
+    """Drop the draft rows nobody saved for `DRAFT_RETENTION_DAYS`. Their
+    copies stay in the Drafts folder."""
+    from workspace.mail.models import MailDraft
+
+    cutoff = timezone.now() - timedelta(days=DRAFT_RETENTION_DAYS)
+    deleted, _ = MailDraft.objects.filter(updated_at__lt=cutoff).delete()
+    return {"status": "ok", "deleted": deleted}
+
+
 @shared_task(name="mail.backfill_ai", priority=BACKGROUND_PRIORITY, ignore_result=True)
 def backfill_ai():
     """Hand to the AI the mail first syncs imported, in each owner's night."""

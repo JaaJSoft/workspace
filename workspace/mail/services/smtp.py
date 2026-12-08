@@ -132,6 +132,11 @@ def text_to_html(text):
     return html.escape(text).replace("\n", "<br>\n")
 
 
+def mint_message_id(account):
+    """A fresh Message-ID on the domain of the account's address."""
+    return make_msgid(domain=account.email.split("@")[-1])
+
+
 def _build_mime(
     account,
     to=None,
@@ -145,6 +150,7 @@ def _build_mime(
     include_bcc=False,
     in_reply_to="",
     references="",
+    message_id="",
 ):
     """Assemble the MIME message. See build_draft_message for the parameters.
 
@@ -163,7 +169,7 @@ def _build_mime(
     msg["To"] = ", ".join(to)
     msg["Subject"] = subject
     msg["Date"] = formatdate(localtime=True)
-    msg["Message-ID"] = make_msgid(domain=account.email.split("@")[-1])
+    msg["Message-ID"] = message_id or mint_message_id(account)
     if cc:
         msg["Cc"] = ", ".join(cc)
     if include_bcc and bcc:
@@ -274,6 +280,7 @@ def build_draft_message(
     include_bcc=False,
     in_reply_to="",
     references="",
+    message_id="",
 ):
     """Build a MIME message and return the raw bytes.
 
@@ -303,6 +310,9 @@ def build_draft_message(
         Space-separated Message-ID chain of the thread, parent included.
         Both must be derived server-side from a stored message - a client
         supplied value would let a caller graft a reply onto any thread.
+    message_id : str
+        The Message-ID to write, a fresh one when empty. Every copy of one
+        draft carries the same: it is how a save finds the copies before it.
     """
     msg, placeholders = _build_mime(
         account,
@@ -317,6 +327,7 @@ def build_draft_message(
         include_bcc=include_bcc,
         in_reply_to=in_reply_to,
         references=references,
+        message_id=message_id,
     )
     raw = io.BytesIO()
     _write_mime(raw, msg, placeholders)

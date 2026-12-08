@@ -502,8 +502,10 @@ function _defaultCompose() {
     // Attachments of a stored message, sent by uuid (a forward's originals).
     mail_attachments: [],
     sending: false, error: '',
-    // The draft on the server that the next save supersedes.
-    replaces: null, saving: false, last_saved: null,
+    // The stored draft of the Drafts folder this compose goes on with, until
+    // a save starts the draft that does (`draft`, on `draft_account`).
+    replaces: null, draft: null, draft_account: null,
+    saving: false, last_saved: null,
     _saveTimer: null, _sigBlock: '',
     // What the last draft save stored, to skip saving it again unchanged.
     _savedFingerprint: null,

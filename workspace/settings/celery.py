@@ -162,6 +162,15 @@ CELERY_BEAT_SCHEDULE = {
         "task": "mail.count_all_correspondents",
         "schedule": crontab(hour=4, minute=15),  # Every day at 4:15 AM
     },
+    # Draft saves a failed queue or a lost worker left behind.
+    "retry-mail-drafts": {
+        "task": "mail.retry_drafts",
+        "schedule": 300.0,  # Every 5 minutes
+    },
+    "prune-mail-drafts": {
+        "task": "mail.prune_drafts",
+        "schedule": crontab(hour=4, minute=45),  # Every day at 4:45 AM
+    },
     "dispatch-scheduled-messages": {
         "task": "ai.dispatch_scheduled_messages",
         "schedule": 60.0,  # Every minute

@@ -100,6 +100,7 @@ SPECTACULAR_SETTINGS = {
         "ConversationRoleEnum": "workspace.chat.models.ConversationMember.Role",
         "MessageKindEnum": "workspace.chat.models.Message.Kind",
         "MailFolderTypeEnum": "workspace.mail.models.MailFolder.FolderType",
+        "MailDraftStatusEnum": "workspace.mail.models.MailDraft.Status",
         "FileNodeTypeEnum": "workspace.files.models.File.NodeType",
         "LinkNodeTypeEnum": [("file", "file"), ("folder", "folder")],
         "FilePermissionEnum": [

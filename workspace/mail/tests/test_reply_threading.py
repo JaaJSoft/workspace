@@ -12,7 +12,7 @@ a reply onto any thread, including another account's.
 """
 
 import uuid
-from email import message_from_string
+from email import message_from_bytes
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -21,6 +21,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from workspace.mail.models import MailAccount, MailFolder, MailMessage
+from workspace.mail.tests.imap_fake import fake_imap
 from workspace.mail.tests.smtp_recorder import RecordingSMTP
 
 User = get_user_model()
@@ -151,23 +152,25 @@ class ReplyThreadingTests(TestCase):
         self.parent.refresh_from_db()
         self.assertFalse(self.parent.is_answered)
 
-    @patch("workspace.mail.services.imap_messages.save_draft")
-    def test_saved_draft_reply_carries_threading_headers(self, mock_save):
-        mock_save.return_value = None
-
-        self.client.post(
-            "/api/v1/mail/drafts",
-            {
-                "account": str(self.account.uuid),
-                "to": ["bob@example.com"],
-                "subject": "Re: Hello",
-                "body_text": "later",
-                "in_reply_to": str(self.parent.uuid),
-            },
-            format="json",
+    def test_saved_draft_reply_carries_threading_headers(self):
+        MailFolder.objects.create(
+            account=self.account, name="Drafts", folder_type="drafts"
         )
+        with fake_imap() as server, self.captureOnCommitCallbacks(execute=True):
+            server.mailbox("Drafts")
+            self.client.post(
+                "/api/v1/mail/drafts",
+                {
+                    "account": str(self.account.uuid),
+                    "to": ["bob@example.com"],
+                    "subject": "Re: Hello",
+                    "body_text": "later",
+                    "in_reply_to": str(self.parent.uuid),
+                },
+                format="json",
+            )
 
-        mock_save.assert_called_once()
-        msg = message_from_string(mock_save.call_args[0][1].decode("utf-8"))
+        (uid,) = server.uids("Drafts")
+        msg = message_from_bytes(server.mailboxes["Drafts"].messages[uid].raw)
         self.assertEqual(msg["In-Reply-To"], "<parent@example.com>")
         self.assertEqual(msg["References"], "<root@example.com> <parent@example.com>")

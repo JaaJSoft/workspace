@@ -1,12 +1,10 @@
-"""The shared composition and delivery services.
+"""The shared delivery service.
 
-These are what the compose dialog's endpoints and the assistant's tools both
-call, so the invariants that used to live inside a view are pinned here once.
+It is what the compose dialog's endpoint and the assistant's tools both call,
+so the invariants that used to live inside a view are pinned here once.
 """
 
 import tempfile
-import uuid as uuid_mod
-from email import message_from_bytes
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -15,7 +13,6 @@ from django.utils import timezone
 
 from workspace.mail import tasks as mail_tasks
 from workspace.mail.models import MailAccount, MailFolder, MailMessage
-from workspace.mail.services.drafts import save_composed_draft
 from workspace.mail.services.sending import deliver_email
 from workspace.mail.services.smtp import SentMessage
 from workspace.mail.tests.imap_fake import fake_imap
@@ -31,110 +28,6 @@ def sent_message():
     file = tempfile.TemporaryFile()
     file.write(BCC_HEADER + OUTGOING)
     return SentMessage(file, "<hi@example.com>", outgoing_start=len(BCC_HEADER))
-
-
-class ComposedDraftTests(TestCase):
-    def setUp(self):
-        self.user = User.objects.create_user(username="drafter", password="pw")
-        self.account = MailAccount.objects.create(
-            owner=self.user,
-            email="me@example.com",
-            imap_host="imap.example.com",
-            smtp_host="smtp.example.com",
-            username="me@example.com",
-        )
-        self.inbox = MailFolder.objects.create(
-            account=self.account,
-            name="INBOX",
-            display_name="Inbox",
-            folder_type="inbox",
-        )
-        self.drafts = MailFolder.objects.create(
-            account=self.account,
-            name="Drafts",
-            display_name="Drafts",
-            folder_type="drafts",
-        )
-
-    def test_bcc_goes_into_the_header(self):
-        with patch("workspace.mail.services.imap_messages.save_draft") as save:
-            save_composed_draft(
-                self.account,
-                to=["bob@example.com"],
-                subject="Hi",
-                body_text="hello",
-                bcc=["hidden@example.com"],
-            )
-        raw = save.call_args.args[1]
-        self.assertEqual(
-            message_from_bytes(raw)["Bcc"],
-            "hidden@example.com",
-            "a draft's Bcc has no home but the header - it is re-parsed from "
-            "IMAP when reopened",
-        )
-
-    def test_threading_headers_come_from_the_stored_parent(self):
-        parent = MailMessage.objects.create(
-            account=self.account,
-            folder=self.inbox,
-            imap_uid=3,
-            message_id="<parent@example.com>",
-            references="<root@example.com>",
-        )
-        with patch("workspace.mail.services.imap_messages.save_draft") as save:
-            save_composed_draft(
-                self.account,
-                to=["bob@example.com"],
-                body_text="ok",
-                reply_message_id=parent.uuid,
-            )
-        parsed = message_from_bytes(save.call_args.args[1])
-        self.assertEqual(parsed["In-Reply-To"], "<parent@example.com>")
-        self.assertEqual(
-            parsed["References"], "<root@example.com> <parent@example.com>"
-        )
-
-    def test_a_parent_on_another_account_is_ignored(self):
-        stranger = User.objects.create_user(username="stranger", password="pw")
-        other = MailAccount.objects.create(
-            owner=stranger,
-            email="other@example.com",
-            imap_host="imap.example.com",
-            smtp_host="smtp.example.com",
-            username="other@example.com",
-        )
-        folder = MailFolder.objects.create(
-            account=other, name="INBOX", display_name="Inbox", folder_type="inbox"
-        )
-        theirs = MailMessage.objects.create(
-            account=other, folder=folder, imap_uid=1, message_id="<theirs@example.com>"
-        )
-        with patch("workspace.mail.services.imap_messages.save_draft") as save:
-            save_composed_draft(
-                self.account, to=["bob@example.com"], reply_message_id=theirs.uuid
-            )
-        self.assertIsNone(message_from_bytes(save.call_args.args[1])["In-Reply-To"])
-
-    def test_replacing_a_draft_passes_its_imap_uid(self):
-        previous = MailMessage.objects.create(
-            account=self.account, folder=self.drafts, imap_uid=77, is_draft=True
-        )
-        with patch("workspace.mail.services.imap_messages.save_draft") as save:
-            save_composed_draft(
-                self.account, to=["bob@example.com"], replace_draft_uuid=previous.uuid
-            )
-        self.assertEqual(save.call_args.kwargs["old_uid"], 77)
-
-    def test_a_draft_that_vanished_still_saves_a_fresh_one(self):
-        # Deleted from another device between two autosaves: replacing
-        # nothing is not a reason to lose what the user just typed.
-        with patch("workspace.mail.services.imap_messages.save_draft") as save:
-            save_composed_draft(
-                self.account,
-                to=["bob@example.com"],
-                replace_draft_uuid=uuid_mod.uuid4(),
-            )
-        self.assertIsNone(save.call_args.kwargs["old_uid"])
 
 
 class DeliverEmailTests(TestCase):

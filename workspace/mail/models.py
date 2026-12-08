@@ -397,6 +397,83 @@ class MailAttachment(models.Model):
         return self.filename
 
 
+class MailDraft(models.Model):
+    """A message being written, whose copy in the Drafts folder each save
+    replaces.
+
+    A server cannot edit a message: every save appends a new copy, and the
+    copies before it go. All of them carry `message_id`, which is how a save
+    finds the ones an earlier save left, even when that save failed half way.
+    `content` is the newest version, on the server once `saved_revision`
+    reaches `revision`.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        RUNNING = "running", "Running"
+        COMPLETED = "completed", "Completed"
+        FAILED = "failed", "Failed"
+
+    class Failure(models.TextChoices):
+        NO_DRAFTS_FOLDER = "no_drafts_folder", _("The account has no Drafts folder.")
+        ATTACHMENT_GONE = "attachment_gone", _("An attachment is no longer available.")
+        REFUSED = "refused", _("The mail server refused the draft.")
+        UNREACHABLE = "unreachable", _("The mail server could not be reached.")
+        INCOMPLETE = (
+            "incomplete",
+            _(
+                "The draft reached the mail server, but the copies it replaces may remain."
+            ),
+        )
+
+    uuid = models.UUIDField(primary_key=True, default=uuid_v7_or_v4, editable=False)
+    account = models.ForeignKey(
+        MailAccount, on_delete=models.CASCADE, related_name="drafts"
+    )
+    message_id = models.CharField(max_length=512)
+    # The copy in Drafts the last save left, or the stored draft this one
+    # took over until its first save lands.
+    copy = models.ForeignKey(
+        MailMessage,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    # A draft of another account this one moved from: discarded once this
+    # one's first save lands, so the content is never on neither server.
+    supersedes = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    content = models.JSONField(null=True, blank=True)
+    revision = models.PositiveIntegerField(default=0)
+    saved_revision = models.PositiveIntegerField(default=0)
+    discarded = models.BooleanField(default=False)
+    status = models.CharField(
+        max_length=16, choices=Status.choices, default=Status.COMPLETED
+    )
+    failure = models.CharField(
+        max_length=32, choices=Failure.choices, blank=True, default=""
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            # Two drafts going on with one stored copy would each keep their
+            # own copy of it.
+            models.UniqueConstraint(
+                fields=["copy"],
+                condition=models.Q(discarded=False),
+                name="unique_live_draft_copy",
+            ),
+        ]
+
+    def __str__(self):
+        return self.message_id
+
+
 class MailExtraction(models.Model):
     """One row per item extracted from a mail by an LLM (or future
     rule-based extractor). Polymorphic: `target` is a GenericForeignKey

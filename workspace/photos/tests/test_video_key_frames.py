@@ -18,7 +18,7 @@ from workspace.files.services.processors import get_processor
 from workspace.files.tests.videos import requires_ffmpeg
 from workspace.photos.indexes import PHOTO_EMBEDDINGS
 from workspace.photos.models import PhotoEmbedding
-from workspace.photos.queries import MINE
+from workspace.photos.queries import MINE, library_files
 from workspace.photos.services import similarity
 from workspace.photos.services.embedding.fake import FakeEmbeddingBackend, colour_vector
 from workspace.photos.services.photo_embeddings import (
@@ -159,7 +159,7 @@ class VideoKeyFrameTests(TestCase):
             "embed_query",
             side_effect=lambda text: list(FakeEmbeddingBackend().embed_text(text)),
         ):
-            (match,) = search_by_description(self.user, "blue", MINE)
+            (match,) = search_by_description(library_files(self.user, MINE), "blue")
         self.assertEqual(match.file_id, video.pk)
         self.assertEqual(match.timestamp, rows[-1].timestamp)
         self.assertGreater(match.timestamp, 8)

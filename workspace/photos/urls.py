@@ -10,6 +10,7 @@ from .views import (
     hidden,
     import_folder,
     media,
+    rankings,
     video_frames,
 )
 
@@ -22,9 +23,19 @@ urlpatterns = [
     path(f"{P}/media/batch", media.MediaBatchView.as_view(), name="photos-media-batch"),
     path(f"{P}/media/map", media.MediaMapView.as_view(), name="photos-media-map"),
     path(
+        f"{P}/media/matches",
+        rankings.DescribedMediaView.as_view(),
+        name="photos-media-matches",
+    ),
+    path(
         f"{P}/media/<uuid:uuid>",
         media.MediaDetailView.as_view(),
         name="photos-media-detail",
+    ),
+    path(
+        f"{P}/media/<uuid:uuid>/similar",
+        rankings.SimilarMediaView.as_view(),
+        name="photos-media-similar",
     ),
     # Albums.
     path(f"{P}/albums", albums.AlbumListView.as_view(), name="photo-albums"),

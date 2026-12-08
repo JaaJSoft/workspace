@@ -7,7 +7,7 @@ from django.test import TestCase, override_settings
 
 from workspace.files.services import trash, tree
 from workspace.photos.models import HiddenFile, PhotoEmbedding
-from workspace.photos.queries import ALL, MINE
+from workspace.photos.queries import ALL, MINE, library_files
 from workspace.photos.services import similarity
 from workspace.photos.services.embedding.fake import FakeEmbeddingBackend
 from workspace.photos.services.similarity import (
@@ -51,7 +51,7 @@ class SimilarPhotosTests(TestCase):
         dark = library_photo(self.user, "dark.jpg", DARK_RED)
         library_photo(self.user, "blue.jpg", BLUE)
 
-        matches = similar_photos(self.user, self.red)
+        matches = similar_photos(library_files(self.user), self.red)
 
         self.assertEqual(self._ids(matches), [burst.pk, dark.pk])
         self.assertEqual([m.near_duplicate for m in matches], [True, False])
@@ -62,7 +62,7 @@ class SimilarPhotosTests(TestCase):
         for i in range(31):
             library_photo(self.user, f"dark-{i}.jpg", DARK_RED)
 
-        matches = similar_photos(self.user, self.red)
+        matches = similar_photos(library_files(self.user), self.red)
 
         self.assertEqual({m.file_id for m in matches if m.near_duplicate}, bursts)
         self.assertEqual(sum(not m.near_duplicate for m in matches), 30)
@@ -71,7 +71,7 @@ class SimilarPhotosTests(TestCase):
         bursts = {library_photo(self.user, f"red-{i}.jpg", RED).pk for i in range(3)}
         dark = library_photo(self.user, "dark.jpg", DARK_RED)
 
-        matches = similar_photos(self.user, self.red, limit=3)
+        matches = similar_photos(library_files(self.user), self.red, limit=3)
 
         self.assertEqual({m.file_id for m in matches if m.near_duplicate}, bursts)
         self.assertEqual(
@@ -81,19 +81,19 @@ class SimilarPhotosTests(TestCase):
     def test_none_while_the_photo_has_no_embedding(self):
         pending = library_photo(self.user, "new.jpg", RED, embed=False)
 
-        self.assertIsNone(similar_photos(self.user, pending))
+        self.assertIsNone(similar_photos(library_files(self.user), pending))
 
     @override_settings(PHOTOS_SIMILAR_MAX_DISTANCE=0.05)
     def test_the_threshold_setting_narrows_the_answer(self):
         library_photo(self.user, "dark.jpg", DARK_RED)
 
-        self.assertEqual(similar_photos(self.user, self.red), [])
+        self.assertEqual(similar_photos(library_files(self.user), self.red), [])
 
     def test_never_returns_another_users_photo(self):
         bob = User.objects.create_user(username="bob", password="p")
         library_photo(bob, "red.jpg", RED)
 
-        self.assertEqual(similar_photos(self.user, self.red, ALL), [])
+        self.assertEqual(similar_photos(library_files(self.user, ALL), self.red), [])
 
     def test_trashed_and_hidden_photos_drop_out(self):
         trashed = library_photo(self.user, "trashed.jpg", RED)
@@ -101,16 +101,18 @@ class SimilarPhotosTests(TestCase):
         trash.soft_delete(trashed)
         HiddenFile.objects.create(owner=self.user, file=hidden)
 
-        self.assertEqual(similar_photos(self.user, self.red), [])
+        self.assertEqual(similar_photos(library_files(self.user), self.red), [])
 
         trash.restore(trashed)
-        self.assertEqual(self._ids(similar_photos(self.user, self.red)), [trashed.pk])
+        self.assertEqual(
+            self._ids(similar_photos(library_files(self.user), self.red)), [trashed.pk]
+        )
 
     def test_an_embedding_of_another_model_is_never_compared(self):
         other = library_photo(self.user, "red-2.jpg", RED)
         PhotoEmbedding.objects.filter(file=other).update(model="clip_vit_b32")
 
-        self.assertEqual(similar_photos(self.user, self.red), [])
+        self.assertEqual(similar_photos(library_files(self.user), self.red), [])
 
     def test_a_group_library_spans_every_members_photos(self):
         team = Group.objects.create(name="Team")
@@ -121,9 +123,10 @@ class SimilarPhotosTests(TestCase):
         bobs = library_photo(bob, "red.jpg", RED, parent=folder)
 
         self.assertEqual(
-            self._ids(similar_photos(self.user, self.red, team)), [bobs.pk]
+            self._ids(similar_photos(library_files(self.user, team), self.red)),
+            [bobs.pk],
         )
-        self.assertEqual(similar_photos(self.user, self.red, MINE), [])
+        self.assertEqual(similar_photos(library_files(self.user, MINE), self.red), [])
 
 
 @embeddings_on
@@ -139,7 +142,10 @@ class SearchByDescriptionTests(TestCase):
 
     def _search(self, text, scope=MINE):
         with patch.object(similarity, "embed_query", side_effect=_query):
-            return [m.file_id for m in search_by_description(self.user, text, scope)]
+            return [
+                m.file_id
+                for m in search_by_description(library_files(self.user, scope), text)
+            ]
 
     def test_ranks_the_photos_the_text_describes(self):
         self.assertEqual(self._search("red"), [self.red.pk, self.dark.pk])
@@ -152,7 +158,7 @@ class SearchByDescriptionTests(TestCase):
         bob = User.objects.create_user(username="bob", password="p")
 
         with patch.object(similarity, "embed_query", side_effect=_query):
-            self.assertEqual(search_by_description(bob, "red", ALL), [])
+            self.assertEqual(search_by_description(library_files(bob, ALL), "red"), [])
 
 
 @embeddings_on
@@ -171,7 +177,7 @@ class VideoSimilarityTests(TestCase):
             self.user, "clip.webm", [(0.0, BLUE), (4.0, RED), (9.0, DARK_RED)]
         )
 
-        (match,) = similar_photos(self.user, red)
+        (match,) = similar_photos(library_files(self.user), red)
 
         self.assertEqual(match.file_id, clip.pk)
         self.assertEqual(match.timestamp, 4.0)
@@ -183,7 +189,7 @@ class VideoSimilarityTests(TestCase):
         blue = library_photo(self.user, "blue.jpg", BLUE)
         other = library_video(self.user, "other.webm", [(2.0, DARK_RED)])
 
-        matches = similar_photos(self.user, clip)
+        matches = similar_photos(library_files(self.user), clip)
 
         self.assertEqual({m.file_id for m in matches}, {red.pk, blue.pk, other.pk})
         timestamps = {m.file_id: m.timestamp for m in matches}
@@ -194,14 +200,14 @@ class VideoSimilarityTests(TestCase):
         pending = make_video(self.user, "new.webm", None)
         unreadable = library_video(self.user, "broken.webm", [])
 
-        self.assertIsNone(similar_photos(self.user, pending))
-        self.assertIsNone(similar_photos(self.user, unreadable))
+        self.assertIsNone(similar_photos(library_files(self.user), pending))
+        self.assertIsNone(similar_photos(library_files(self.user), unreadable))
 
     def test_search_by_description_opens_a_video_at_the_moment_it_describes(self):
         clip = library_video(self.user, "clip.webm", [(0.0, GREEN), (6.5, BLUE)])
 
         with patch.object(similarity, "embed_query", side_effect=_query):
-            (match,) = search_by_description(self.user, "blue", MINE)
+            (match,) = search_by_description(library_files(self.user, MINE), "blue")
 
         self.assertEqual(match.file_id, clip.pk)
         self.assertEqual(match.timestamp, 6.5)

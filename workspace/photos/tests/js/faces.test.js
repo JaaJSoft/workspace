@@ -1625,6 +1625,51 @@ test('the menu of one face opens its photo and closes', () => {
   assert.equal(component.faceMenu.open, false);
 });
 
+// A board whose menu opens from the tile `a`, focus starting `inMenu` or not.
+function focusBoard(inMenu) {
+  const focused = [];
+  const opener = { focus: () => focused.push('tile') };
+  const row = { offsetParent: {}, focus: () => focused.push('row') };
+  const panel = {
+    querySelectorAll: () => [row],
+    querySelector: () => null,
+    contains: (el) => el === row,
+  };
+  const document = {
+    activeElement: null,
+    getElementById: (id) => {
+      if (id === 'photos-face-menu') return panel;
+      if (id === 'board-data') return { textContent: JSON.stringify({ total: 1, faces: [{ uuid: 'a' }] }) };
+      return null;
+    },
+  };
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], { innerWidth: 1000, innerHeight: 800, document });
+  const component = ctx.faceBoard('board-data');
+  component.$watch = () => {};
+  component.$nextTick = (fn) => fn();
+  component.init();
+  const tile = { querySelector: () => opener };
+  component.openFaceMenu({ clientX: 10, clientY: 10, target: { closest: () => tile } }, { uuid: 'a' });
+  document.activeElement = inMenu ? row : { elsewhere: true };
+  return { component, focused };
+}
+
+test('the menu takes the focus, and gives it back to its tile on close', () => {
+  const { component, focused } = focusBoard(true);
+
+  component.closeFaceMenu();
+
+  assert.deepEqual(focused, ['row', 'tile']);
+});
+
+test('a click outside the menu keeps the focus it gave', () => {
+  const { component, focused } = focusBoard(false);
+
+  component.closeFaceMenu();
+
+  assert.deepEqual(focused, ['row']);
+});
+
 test('a moment of a video reads the way its player shows it', () => {
   const ctx = loadScripts([...API_ERRORS, FACES_JS]);
 

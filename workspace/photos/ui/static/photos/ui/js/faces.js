@@ -992,6 +992,7 @@ const FACE_ACTIONS_BATCH = 500;
 // The face menu's panel (w-56) and its tallest list of rows.
 const FACE_MENU_WIDTH = 224;
 const FACE_MENU_HEIGHT = 300;
+const FACE_MENU_ID = 'photos-face-menu';
 
 // "2 faces confirmed": one whole sentence per action, so a translation can
 // put the count where its language wants it.
@@ -1141,6 +1142,7 @@ window.faceSelectionMixin = function faceSelectionMixin() {
     _assignGeneration: 0,
     _faceAnchor: null,
     faceMenu: { open: false, x: 0, y: 0, face: null },
+    _faceMenuOpener: null,
 
     initFaceSelection() {
       this.$watch('selectedFaces', () => this._loadFaceActions());
@@ -1220,10 +1222,33 @@ window.faceSelectionMixin = function faceSelectionMixin() {
         y: Math.max(4, Math.min(event.clientY, window.innerHeight - FACE_MENU_HEIGHT - 4)),
         face,
       };
+      const tile = event.target && event.target.closest ? event.target.closest('[data-face-uuid]') : null;
+      this._faceMenuOpener = tile ? tile.querySelector('button') : null;
+      if (this.$nextTick) this.$nextTick(() => this._focusFaceMenu());
     },
 
+    // The first row, or the list while its rows are loading: Tab reaches
+    // them from there, not after every other tile of the board.
+    _focusFaceMenu() {
+      const panel = document.getElementById(FACE_MENU_ID);
+      if (!panel || !this.faceMenu.open) return;
+      const row = Array.from(panel.querySelectorAll('li > button, li > a')).find((el) => el.offsetParent !== null);
+      const list = panel.querySelector('ul');
+      if (row) row.focus();
+      else if (list) {
+        list.tabIndex = -1;
+        list.focus();
+      }
+    },
+
+    // Focus goes back to the tile only from inside the menu: a click
+    // elsewhere keeps the focus it gave.
     closeFaceMenu() {
       this.faceMenu.open = false;
+      const panel = document.getElementById(FACE_MENU_ID);
+      const opener = this._faceMenuOpener;
+      this._faceMenuOpener = null;
+      if (opener && panel && panel.contains(document.activeElement)) opener.focus();
     },
 
     // The face the menu is about, or null when it speaks for several.

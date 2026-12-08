@@ -41,12 +41,11 @@ def _named(values, field="name"):
     return named
 
 
-class MediaFilter(filters.FilterSet):
-    q = filters.CharFilter(
-        method="search",
-        help_text="Text of the file's name. The best matches come first.",
-    )
-    # The list starts from the scope asked (``listed_media``).
+class LibraryFilter(filters.FilterSet):
+    """Which part of the library a request reads: the scope, a group's folder,
+    photos or videos. The rankings take these alone, the list takes more."""
+
+    # A request starts from the scope asked (``asked_filters``).
     scope = filters.ChoiceFilter(
         choices=[(scope, scope) for scope in SCOPES],
         method="keep",
@@ -64,6 +63,29 @@ class MediaFilter(filters.FilterSet):
     type = MultiValueFilter(
         field_name="media_item__media_type",
         child=forms.ChoiceField(choices=MediaItem.MediaType.choices),
+    )
+
+    class Meta:
+        model = File
+        fields = []
+
+    def keep(self, queryset, name, value):
+        return queryset
+
+    def _groups(self, condition):
+        return self.request.user.groups.filter(condition).values("pk")
+
+    def in_groups(self, queryset, name, values):
+        return queryset.filter(group_id__in=self._groups(Q(pk__in=values)))
+
+    def in_groups_named(self, queryset, name, values):
+        return queryset.filter(group_id__in=self._groups(_named(values)))
+
+
+class MediaFilter(LibraryFilter):
+    q = filters.CharFilter(
+        method="search",
+        help_text="Text of the file's name. The best matches come first.",
     )
     tag = MultiValueFilter(child=forms.UUIDField(), method="tagged")
     tag_name = KeyFilter(method="tagged_named")
@@ -102,13 +124,6 @@ class MediaFilter(filters.FilterSet):
         tie_break=("-created_at", "-uuid"),
     )
 
-    class Meta:
-        model = File
-        fields = []
-
-    def keep(self, queryset, name, value):
-        return queryset
-
     def filter_queryset(self, queryset):
         queryset = super().filter_queryset(queryset)
         asked = self.form.cleaned_data
@@ -117,15 +132,6 @@ class MediaFilter(filters.FilterSet):
         if asked.get("hidden") is False or not asked.get("include_hidden"):
             return queryset.filter(is_hidden=False)
         return queryset
-
-    def _groups(self, condition):
-        return self.request.user.groups.filter(condition).values("pk")
-
-    def in_groups(self, queryset, name, values):
-        return queryset.filter(group_id__in=self._groups(Q(pk__in=values)))
-
-    def in_groups_named(self, queryset, name, values):
-        return queryset.filter(group_id__in=self._groups(_named(values)))
 
     def _tagged(self, queryset, tags):
         # A subquery rather than a join: a file carrying two of the tags
@@ -207,20 +213,32 @@ class MediaFilter(filters.FilterSet):
         )
 
 
+def asked_filters(request, filterset_class):
+    """What a request asks for through *filterset_class*, cleaned, its scope
+    ``all`` by default: only that one reads everything the caller can open.
+    None when the request is malformed, refused by the filter backend next."""
+    asked = filterset_class(data=request.query_params, request=request).form
+    if not asked.is_valid():
+        return None
+    return {**asked.cleaned_data, "scope": asked.cleaned_data.get("scope") or ALL}
+
+
 def listed_media(request):
     """The photos and videos a list request reads from, before its filters
-    apply, carrying ``is_hidden``.
-
-    The scope it asks for, ``all`` by default: only that one reads everything
-    the caller can open.
-    """
-    asked = MediaFilter(data=request.query_params, request=request).form
-    # Refused by the filter backend next: nothing will be listed.
-    if not asked.is_valid():
+    apply, carrying ``is_hidden``."""
+    asked = asked_filters(request, MediaFilter)
+    if asked is None:
         return File.objects.none()
-    scope = asked.cleaned_data.get("scope") or ALL
     user = request.user
-    return with_hidden_flag(user, library_files(user, scope, hidden=None))
+    return with_hidden_flag(user, library_files(user, asked["scope"], hidden=None))
+
+
+class DescriptionFilter(LibraryFilter):
+    q = filters.CharFilter(
+        method="keep",
+        required=True,
+        help_text="What the photos show, in words: a place, an object, a scene.",
+    )
 
 
 class ClusterFilter(filters.FilterSet):

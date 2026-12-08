@@ -1820,12 +1820,16 @@ msgstr "Rien dans cette bibliothèque ne ressemble à cette vidéo."
 msgid "Nothing in this library looks like this photo."
 msgstr "Rien dans cette bibliothèque ne ressemble à cette photo."
 
+#: views/rankings.py
+msgid "This photo or video has not been analyzed yet."
+msgstr "Cette photo ou vidéo n’a pas encore été analysée."
+
 #: ui/views.py
 #, python-format
 msgid "Similar to %(name)s"
 msgstr "Similaires à %(name)s"
 
-#: ui/views.py
+#: ui/views.py views/rankings.py
 msgid "The search could not run right now. Try again in a moment."
 msgstr ""
 "La recherche n’a pas pu s’exécuter pour le moment. Réessayez dans un instant."

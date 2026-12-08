@@ -16,7 +16,13 @@ from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from django.test.utils import isolate_apps
 
 from workspace.common.uuids import uuid_v7_or_v4
-from workspace.common.vectors import active_backend, checks, indexing, nearest
+from workspace.common.vectors import (
+    active_backend,
+    checks,
+    distances,
+    indexing,
+    nearest,
+)
 from workspace.common.vectors import sqlite as sqlite_backend
 from workspace.common.vectors.encoding import from_bytes, normalize
 from workspace.common.vectors.fallback import NumpyNearest
@@ -704,6 +710,36 @@ class FallbackMathTests(SimpleTestCase):
         ]
         results = self._rank(index, rows, [1, 0], k=3)
         self.assertEqual([pk for pk, _ in results], ["near", "far", "zero"])
+
+
+class DistancesTests(SimpleTestCase):
+    """The exact ranking of rows a caller narrowed itself."""
+
+    def test_ranks_like_a_knn_over_the_same_rows(self):
+        vectors = _fixture_vectors(12)
+        rows = [(uuid.uuid4(), normalize(v, DIMS).tobytes()) for v in vectors]
+        query = _fixture_vectors(1, seed=21)[0]
+
+        ranked = distances(VECTORS, rows, query)
+        knn = FallbackMathTests._rank(VECTORS, rows, query, k=len(rows))
+
+        self.assertEqual([pk for pk, _ in ranked], [pk for pk, _ in knn])
+        np.testing.assert_allclose(
+            [d for _, d in ranked], [d for _, d in knn], atol=1e-6
+        )
+
+    def test_skips_what_is_not_a_vector_of_the_index(self):
+        good = uuid.uuid4()
+        rows = [
+            (good, normalize([1] * DIMS, DIMS).tobytes()),
+            (uuid.uuid4(), b"short"),
+            (uuid.uuid4(), None),
+        ]
+
+        self.assertEqual([pk for pk, _ in distances(VECTORS, rows, [1] * DIMS)], [good])
+
+    def test_no_rows(self):
+        self.assertEqual(distances(VECTORS, [], [1] * DIMS), [])
 
 
 @isolate_apps("workspace.common")

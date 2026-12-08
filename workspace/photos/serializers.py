@@ -225,6 +225,53 @@ class MediaSerializer(ApiModelSerializer):
         return attrs
 
 
+class RankedMediaSerializer(MediaSerializer):
+    """A photo or a video of a ranking, with what the ranking knows of it.
+
+    Read from ``match``, the ``similarity.Match`` the view sets on the row.
+    """
+
+    distance = serializers.FloatField(
+        source="match.distance",
+        read_only=True,
+        help_text="How far it is from what was asked: the smaller, the closer.",
+    )
+    is_near_duplicate = serializers.BooleanField(
+        source="match.near_duplicate",
+        read_only=True,
+        help_text=(
+            "Almost the same shot as the photo compared with; always false "
+            "in a search by description."
+        ),
+    )
+    match_offset = serializers.FloatField(
+        source="match.timestamp",
+        read_only=True,
+        allow_null=True,
+        help_text=(
+            "Seconds into a video of the moment that matched; null for a photo."
+        ),
+    )
+    match_frame_url = serializers.SerializerMethodField(
+        help_text="The picture of that moment; null for a photo."
+    )
+
+    class Meta(MediaSerializer.Meta):
+        fields = [
+            *MediaSerializer.Meta.fields,
+            "distance",
+            "is_near_duplicate",
+            "match_offset",
+            "match_frame_url",
+        ]
+
+    def get_match_frame_url(self, file_obj) -> str | None:
+        frame = file_obj.match.frame_id
+        if frame is None:
+            return None
+        return reverse("photos-video-frame", kwargs={"uuid": frame})
+
+
 class CaptureEditSerializer(serializers.Serializer):
     """The correction a batch applies to the date and the place of a selection."""
 

@@ -7,22 +7,22 @@ that frame: a result opens it at the moment that matched. A video asking for
 its look-alikes asks with every one of its key frames.
 
 The vector index narrows the search to one owner's files at a time; it
-authorizes nothing. Every answer re-enters the library through
-``queries.library_files(user, scope)``, so a file the user cannot open, or
-that is trashed, quarantined or hidden, never surfaces through a vector.
+authorizes nothing. A ranking runs over *files*, the library it was asked
+about (``queries.library_files(user, scope)``, narrowed as the caller wishes),
+and every answer re-enters it: a file the user cannot open, or that is
+trashed, quarantined or hidden, never surfaces through a vector.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from workspace.common.vectors import nearest
+from workspace.common.vectors import distances, nearest
 from workspace.common.vectors.encoding import from_bytes
 from workspace.common.vectors.schema import MAX_K
 
 from ..indexes import PHOTO_EMBEDDINGS
 from ..models import PhotoEmbedding
-from ..queries import MINE, library_files
 from .embedding.registry import (
     description_max_distance,
     duplicate_max_distance,
@@ -60,15 +60,13 @@ def _embeddings(files, model_key):
     )
 
 
-def _rank(user, scope, vectors, *, max_distance, limit, exclude=()):
-    """The files of the library in *scope* within *max_distance* of any of
-    *vectors*, nearest first, each once, as Match.
+def _rank(files, vectors, *, max_distance, limit, exclude=()):
+    """The *files* within *max_distance* of any of *vectors*, nearest first,
+    each once, as Match.
 
-    One KNN per owner whose files are in scope and per vector: the user
-    alone for their own library, the members of a group, whoever shared
-    photos with them.
+    One KNN per owner among *files* and per vector: the user alone for their
+    own library, the members of a group, whoever shared photos with them.
     """
-    files = library_files(user, scope)
     model_key = get_embedding_backend().model_key
     embeddings = _embeddings(files, model_key)
     # Each partition is asked for more than the limit: a video holds a row
@@ -78,10 +76,22 @@ def _rank(user, scope, vectors, *, max_distance, limit, exclude=()):
     k = min(MAX_K, max(8 * limit, 400))
     closest = {}
     for owner_id in embeddings.values_list("owner_id", flat=True).distinct():
+        candidates = None
         for vector in vectors:
-            for pk, distance in nearest(
-                PHOTO_EMBEDDINGS, vector, partition=owner_id, k=k
-            ):
+            hits = nearest(PHOTO_EMBEDDINGS, vector, partition=owner_id, k=k)
+            if len(hits) == k and hits[-1][1] <= max_distance:
+                # Every hit within reach: more of the partition may be, and
+                # a library narrowed to part of it (videos alone, one group's
+                # folder) may have none of its rows among the k. Rank its
+                # own rows exactly instead.
+                if candidates is None:
+                    candidates = list(
+                        embeddings.filter(owner_id=owner_id).values_list(
+                            "pk", "embedding"
+                        )
+                    )
+                hits = distances(PHOTO_EMBEDDINGS, candidates, vector)
+            for pk, distance in hits:
                 if distance <= max_distance:
                     closest[pk] = min(distance, closest.get(pk, distance))
     if not closest:
@@ -127,12 +137,13 @@ def file_vectors(file_obj):
     ]
 
 
-def similar_photos(user, source, scope=MINE, *, limit=RESULT_LIMIT):
-    """The photos and videos of *scope* that look like *source*, nearest
+def similar_photos(files, source, *, limit=RESULT_LIMIT):
+    """The photos and videos of *files* that look like *source*, nearest
     first: up to *limit* near-duplicates, flagged, then up to SIMILAR_LIMIT
     similar ones. None when *source* has no embedding yet.
 
-    *source* is a file the caller checked the user can open. A video is
+    *files* is a library of ``queries.library_files``, *source* a file the
+    caller checked the user can open. A video is
     never similar to itself, and one with several close frames is listed
     once, by the closest.
     """
@@ -149,8 +160,7 @@ def similar_photos(user, source, scope=MINE, *, limit=RESULT_LIMIT):
             frame_id=match.frame_id,
         )
         for match in _rank(
-            user,
-            scope,
+            files,
             vectors,
             max_distance=similar_max_distance(),
             # Room for both groups: a long burst alone could fill *limit*.
@@ -163,16 +173,15 @@ def similar_photos(user, source, scope=MINE, *, limit=RESULT_LIMIT):
     return near_duplicates[:limit] + similar[:SIMILAR_LIMIT]
 
 
-def search_by_description(user, text, scope=MINE, *, limit=RESULT_LIMIT):
-    """The photos and videos of *scope* that *text* describes, the best
-    match first.
+def search_by_description(files, text, *, limit=RESULT_LIMIT):
+    """The photos and videos of *files*, a library of
+    ``queries.library_files``, that *text* describes, the best match first.
 
     Raises photo_embeddings.QueryEmbeddingUnavailable when the text could not
     be embedded.
     """
     return _rank(
-        user,
-        scope,
+        files,
         [embed_query(text)],
         max_distance=description_max_distance(),
         limit=limit,

@@ -49,6 +49,28 @@ def nearest(index, query, *, partition=None, k, using=DEFAULT_DB_ALIAS):
     return [(_as_pk(pk), max(0.0, float(distance))) for pk, distance in rows]
 
 
+def distances(index, rows, query):
+    """*rows*, ``(pk, stored vector)`` pairs a caller narrowed itself, ranked
+    by their distance to *query* as [(pk, distance)], closest first.
+
+    Exact, in *index*'s metric, the way ``nearest`` measures it. For a caller
+    whose candidates are a part of a partition: a KNN over the whole of it
+    can fill its *k* with rows the caller then drops. A stored value that is
+    not a vector of *index* is skipped, as ``nearest`` skips it.
+    """
+    width = index.dims * 4
+    rows = [(pk, bytes(blob)) for pk, blob in rows if blob is not None]
+    rows = [(pk, blob) for pk, blob in rows if len(blob) == width]
+    if not rows:
+        return []
+    found = NumpyNearest.distances(index, rows, normalize(query, index.dims))
+    ranked = sorted(
+        zip((pk for pk, _ in rows), found.tolist(), strict=True),
+        key=lambda row: row[1],
+    )
+    return [(_as_pk(pk), max(0.0, distance)) for pk, distance in ranked]
+
+
 def active_backend(index, conn):
     """The backend serving *index* on *conn* right now."""
     if conn.vendor == "postgresql":  # pragma: no cover - exercised on PG only

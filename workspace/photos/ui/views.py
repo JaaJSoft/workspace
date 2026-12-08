@@ -709,7 +709,7 @@ def _similar_ranking(request, scope, raw_uuid):
     )
     if source is None:
         raise Http404
-    matches = similar_photos(request.user, source, scope)
+    matches = similar_photos(library_files(request.user, scope), source)
     is_video = source.media_item.media_type == MediaItem.MediaType.VIDEO
     if matches is None:
         empty_title = _("Not analyzed yet")
@@ -742,7 +742,7 @@ def _similar_ranking(request, scope, raw_uuid):
 def _description_ranking(request, scope, query):
     error = ""
     try:
-        matches = search_by_description(request.user, query, scope)
+        matches = search_by_description(library_files(request.user, scope), query)
     except QueryEmbeddingUnavailable:
         matches = []
         error = _("The search could not run right now. Try again in a moment.")

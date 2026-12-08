@@ -643,6 +643,32 @@ test('use as cover picks the face of the person in that photo, in the cluster it
   assert.equal(faces.reloads, 1);
 });
 
+test('a face tile of the person becomes their cover, offered to their contact', async () => {
+  const { faces, requests, errors } = personPage();
+  const tile = { uuid: 'f9', cluster: 'c1', crop_url: '/api/v1/photos/faces/f9/crop' };
+
+  await faces.useFaceAsCover(tile);
+
+  assert.deepEqual(requests, [
+    ['PATCH', `${API}/clusters/c1`, { cover: 'f9' }],
+    ['POST', `${API}/clusters/c1/use-cover-as-avatar`, null],
+  ]);
+  assert.deepEqual(errors, []);
+  assert.equal(faces.reloads, 1);
+});
+
+test('only a face of the person on screen, not their cover yet, is offered as the cover', () => {
+  const current = { clusters: ['c1', 'c2'], cover_url: '/crop/cover', person: null };
+  const faces = mixin({ 'photos-cluster-data': current });
+
+  assert.equal(faces.faceCoverable({ uuid: 'f', cluster: 'c2', crop_url: '/crop/f' }), true);
+  assert.equal(faces.faceCoverable({ uuid: 'f', cluster: 'elsewhere', crop_url: '/crop/f' }), false);
+  assert.equal(faces.faceCoverable({ uuid: 'f', cluster: null, crop_url: '/crop/f' }), false);
+  assert.equal(faces.faceCoverable({ uuid: 'cover', cluster: 'c1', crop_url: '/crop/cover' }), false);
+  assert.equal(faces.faceCoverable(null), false);
+  assert.equal(mixin().faceCoverable({ uuid: 'f', cluster: 'c1', crop_url: '/crop/f' }), false);
+});
+
 test('not this person detaches the face of every selected photo, past a failure', async () => {
   const { faces, requests, errors } = personPage((url) => (url.includes('face-p2')
     ? refusal(500, {})
@@ -1542,6 +1568,61 @@ test('on a person\'s board, a confirmed face stays and shows as confirmed', () =
 
   assert.deepEqual(Array.from(component.faces, (f) => f.assignment), ['confirmed', 'auto']);
   assert.equal(component.total, 2);
+});
+
+// A board of the faces `uuids`, on a 1000x800 window.
+function menuBoard(uuids) {
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], {
+    innerWidth: 1000,
+    innerHeight: 800,
+    document: {
+      getElementById: (id) => (id === 'board-data'
+        ? { textContent: JSON.stringify({ total: uuids.length, faces: uuids.map((uuid) => ({ uuid })) }) }
+        : null),
+    },
+  });
+  const component = ctx.faceBoard('board-data');
+  component.$watch = () => {};
+  component.init();
+  return { component };
+}
+
+test('a right-click on a face outside the selection picks it alone', () => {
+  const { component } = menuBoard(['a', 'b', 'c']);
+  component.toggleFace('a');
+  component.toggleFace('b');
+
+  component.openFaceMenu({ clientX: 990, clientY: 790 }, { uuid: 'c' });
+
+  assert.deepEqual(Array.from(component.selectedFaces), ['c']);
+  assert.equal(component.faceMenu.open, true);
+  assert.equal(component.faceMenuFace().uuid, 'c');
+  // Kept inside the window.
+  assert.equal(component.faceMenu.x, 1000 - 224 - 4);
+  assert.equal(component.faceMenu.y, 800 - 300 - 4);
+});
+
+test('a right-click on a face of a multiple selection speaks for all of it', () => {
+  const { component } = menuBoard(['a', 'b', 'c']);
+  component.toggleFace('a');
+  component.toggleFace('b');
+
+  component.openFaceMenu({ clientX: 10, clientY: 10 }, { uuid: 'b' });
+
+  assert.deepEqual(Array.from(component.selectedFaces), ['a', 'b']);
+  assert.equal(component.faceMenuFace(), null);
+});
+
+test('the menu of one face opens its photo and closes', () => {
+  const { component } = menuBoard(['a']);
+  const opened = [];
+  component.openFacePhoto = (face) => opened.push(face.uuid);
+  component.openFaceMenu({ clientX: 10, clientY: 10 }, { uuid: 'a' });
+
+  component.openFaceMenuPhoto();
+
+  assert.deepEqual(opened, ['a']);
+  assert.equal(component.faceMenu.open, false);
 });
 
 test('a moment of a video reads the way its player shows it', () => {

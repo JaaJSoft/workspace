@@ -1,12 +1,17 @@
 {% comment %}
   One face of a board, inside an x-for over `face` ({ uuid, crop_url, file,
-  file_name, file_type, timestamp, title? }). A click picks it; the corner
-  button opens the photo it was found in, or the video at the moment it was
-  seen. State in faceSelectionMixin() (faces.js).
+  file_name, file_type, timestamp, cluster?, title? }). A click picks it; the
+  corner button opens the photo it was found in, or the video at the moment
+  it was seen; a right-click opens face_menu.html. State in
+  faceSelectionMixin() (faces.js).
 {% endcomment %}
 {% load i18n %}
 {% translate "Face" as face_label %}
-<div class="group relative aspect-square" :data-face-uuid="face.uuid">
+<div
+  class="group relative aspect-square"
+  :data-face-uuid="face.uuid"
+  @contextmenu.prevent="faceBusy || openFaceMenu($event, face)"
+>
   <button
     type="button"
     class="absolute inset-0 overflow-hidden rounded-lg bg-base-200 ring-2 ring-offset-1 ring-offset-base-100 transition focus-visible:outline-hidden"

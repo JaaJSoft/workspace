@@ -19,7 +19,7 @@
   x-cloak
   x-transition.opacity
   class="sticky bottom-4 z-20 flex justify-center px-4 pointer-events-none"
-  @keydown.escape.window="if (!document.querySelector('dialog[open]')) clearFaceSelection()"
+  @keydown.escape.window="if (!faceMenu.open && !document.querySelector('dialog[open]')) clearFaceSelection()"
 >
   <div
     class="pointer-events-auto flex items-center gap-0.5 sm:gap-2 rounded-full shadow-xl bg-base-100 border border-base-300 pl-2 pr-2 py-1.5 max-w-full"

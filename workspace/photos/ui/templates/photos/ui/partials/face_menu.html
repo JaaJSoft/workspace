@@ -1,0 +1,48 @@
+{% comment %}
+  Rows of the menu a right-click on a face tile opens, inside the board's
+  scope (faceSelectionMixin() in faces.js). It acts on the selection, as the
+  selection bar does: one face gets its own rows (its photo, the cover), and
+  the corrections show once the registry offers them for every picked face.
+  `kind="silhouettes"` gives the silhouette board's answers instead, which
+  take no registry and cannot be a cover.
+{% endcomment %}
+{% load i18n %}
+{% translate "Open the photo" as open_photo_label %}
+{% translate "Open the video" as open_video_label %}
+{% with open_photo_js=open_photo_label|escapejs open_video_js=open_video_label|escapejs %}
+  {% with open_label_expr="faceMenuFace()?.timestamp != null ? '"|add:open_video_js|add:"' : '"|add:open_photo_js|add:"'" %}
+    <ul class="menu menu-sm p-0 w-full">
+      <li class="menu-title py-1" x-show="selectedFaces.length > 1">
+        <span
+          x-text="{% if kind == 'silhouettes' %}photosCountLabels.silhouettes(selectedFaces.length){% else %}photosCountLabels.faces(selectedFaces.length){% endif %}"
+        ></span>
+      </li>
+      {% include "ui/partials/context_menu_item.html" with show="faceMenuFace()" icon="video" icon_alt="image" icon_toggle="faceMenuFace()?.timestamp != null" label_expr=open_label_expr click="openFaceMenuPhoto()" only %}
+      {% if kind != "silhouettes" %}
+        {% include "ui/partials/context_menu_item.html" with show="faceCoverable(faceMenuFace())" icon="image-up" label=_("Set as cover") click="closeFaceMenu(); useFaceAsCover(faceMenuFace())" only %}
+      {% endif %}
+      <li
+        x-show="faceMenuFace()"
+        class="my-0.5 border-t border-base-300 pointer-events-none"
+        aria-hidden="true"
+      ></li>
+      {% if kind == "silhouettes" %}
+        {% include "ui/partials/context_menu_item.html" with show="canAnswerSilhouettes()" icon="user-round-pen" label=_("Move to...") click="closeFaceMenu(); openSilhouetteAssign()" only %}
+        {% include "ui/partials/context_menu_item.html" with show="canAnswerSilhouettes()" icon="user-x" label_expr="notPersonLabel(person.name)" tone="error" click="closeFaceMenu(); rejectSilhouettes()" only %}
+        {% include "ui/partials/context_menu_item.html" with show="canAnswerSilhouettes()" icon="eye-off" label=_("Hide") click="closeFaceMenu(); hideSilhouettes()" only %}
+      {% else %}
+        <li x-show="faceActions === null">
+          <span class="gap-3 rounded-sm pointer-events-none">
+            <span class="loading loading-spinner loading-xs"></span>
+            <span>{% translate "Loading…" %}</span>
+          </span>
+        </li>
+        {% include "ui/partials/context_menu_item.html" with show="faceAllows('assign')" icon="user-round-pen" label=_("Move to...") click="closeFaceMenu(); runFaceAction('assign')" only %}
+        {% include "ui/partials/context_menu_item.html" with show="faceAllows('confirm')" icon="check" label=_("That's right") click="closeFaceMenu(); runFaceAction('confirm')" only %}
+        {% include "ui/partials/context_menu_item.html" with show="faceAllows('unhide')" icon="eye" label=_("Unhide") click="closeFaceMenu(); runFaceAction('unhide')" only %}
+        {% include "ui/partials/context_menu_item.html" with show="faceAllows('hide')" icon="eye-off" label=_("Hide") click="closeFaceMenu(); runFaceAction('hide')" only %}
+        {% include "ui/partials/context_menu_item.html" with show="faceAllows('reject')" icon="user-x" label_expr="notPersonLabel(currentCluster()?.person?.name)" tone="error" click="closeFaceMenu(); runFaceAction('reject')" only %}
+      {% endif %}
+    </ul>
+  {% endwith %}
+{% endwith %}

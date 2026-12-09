@@ -487,7 +487,7 @@ Call this when the user explicitly asks you to forget something or when a stored
                 scrub(key),
             )
             return f'Deleted memory "{key}".'
-        return f'Memory "{key}" not found.'
+        raise ToolError(f'Memory "{key}" not found.')
 
     @tool(
         badge_icon="🖼️",

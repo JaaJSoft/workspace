@@ -50,7 +50,7 @@ Call this when the user asks if someone is available, reachable, or what their s
         try:
             target = User.objects.get(username__iexact=username, is_active=True)
         except User.DoesNotExist:
-            return f'User "{username}" not found.'
+            raise ToolError(f'User "{username}" not found.') from None
         status = get_status(target.id)
         display_name = target.get_full_name() or target.username
         last_seen = get_last_seen(target.id)

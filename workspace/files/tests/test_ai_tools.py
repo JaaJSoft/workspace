@@ -7,7 +7,12 @@ from django.core.cache import cache
 from django.test import TestCase
 
 from workspace.ai.tests.agents import tool_context
-from workspace.files.ai_tools import FilesToolProvider, SearchFilenamesParams
+from workspace.ai.tool_registry import ToolError
+from workspace.files.ai_tools import (
+    FilesToolProvider,
+    ReadFileParams,
+    SearchFilenamesParams,
+)
 from workspace.files.models import File, FileShare
 from workspace.users.services.settings import set_setting
 
@@ -172,5 +177,38 @@ class ReadFileToolTests(TestCase):
     def test_a_scan_says_it_has_nothing_to_show(self):
         from workspace.common.tests.pdf_fixtures import make_pdf
 
-        result = self._read("scan.pdf", "application/pdf", make_pdf([""]))
-        self.assertIn("Cannot read", result)
+        with self.assertRaises(ToolError) as caught:
+            self._read("scan.pdf", "application/pdf", make_pdf([""]))
+        self.assertEqual(
+            caught.exception.reason, 'Cannot read "scan.pdf": unsupported file type.'
+        )
+
+    def _read_uuid(self, file_uuid):
+        return FilesToolProvider().read_file(
+            tool_context(user=self.user), ReadFileParams(uuid=file_uuid)
+        )
+
+    def test_an_unknown_file_is_a_failure(self):
+        import uuid
+
+        with self.assertRaises(ToolError) as caught:
+            self._read_uuid(uuid.uuid4())
+        self.assertEqual(caught.exception.reason, "File not found or access denied.")
+        self.assertFalse(caught.exception.retryable)
+
+    def test_someone_elses_file_answers_like_an_unknown_one(self):
+        stranger = User.objects.create_user(username="stranger", password="pw")
+        theirs = File.objects.create(
+            owner=stranger, name="diary.txt", node_type=File.NodeType.FILE
+        )
+        with self.assertRaises(ToolError) as caught:
+            self._read_uuid(theirs.uuid)
+        self.assertEqual(caught.exception.reason, "File not found or access denied.")
+
+    def test_a_folder_is_a_failure(self):
+        folder = File.objects.create(
+            owner=self.user, name="Docs", node_type=File.NodeType.FOLDER
+        )
+        with self.assertRaises(ToolError) as caught:
+            self._read_uuid(folder.uuid)
+        self.assertEqual(caught.exception.reason, "This is a folder, not a file.")

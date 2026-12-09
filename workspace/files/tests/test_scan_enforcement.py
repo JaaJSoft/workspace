@@ -424,12 +424,14 @@ class AiEnforcementTests(APITestCase):
 
     @override_settings(**BLOCKING)
     def test_read_file_tool_refuses_a_quarantined_file(self):
+        from workspace.ai.tool_registry import ToolError
         from workspace.files.ai_tools import FilesToolProvider, ReadFileParams
 
-        result = FilesToolProvider().read_file(
-            tool_context(user=self.user), ReadFileParams(uuid=self.file.uuid)
-        )
-        self.assertEqual(result, "File is quarantined.")
+        with self.assertRaises(ToolError) as caught:
+            FilesToolProvider().read_file(
+                tool_context(user=self.user), ReadFileParams(uuid=self.file.uuid)
+            )
+        self.assertEqual(caught.exception.reason, "File is quarantined.")
 
     @override_settings(**BLOCKING, AI_IMAGE_MODEL="test-model", AI_API_KEY="k")
     def test_ai_edit_refuses_a_quarantined_image(self):

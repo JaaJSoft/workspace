@@ -175,6 +175,8 @@ A disk mirrors the file tree, which a bucket does not hold: the blobs have to be
 
 Do not skip step 3: on a disk the periodic sync trashes a file it does not find at its place in the tree.
 
+If `MEDIA_ROOT` still holds the tree the instance left when it moved to the bucket, set its `files/` and `trash/` directories aside before step 1. The bucket holds everything the app knows, and what was renamed or deleted since would otherwise come back as files of their own once the sync finds them there. A file whose content was written in the bucket is safe either way: step 3 puts that version over the older one.
+
 A bucket that still holds files under tree paths (see above) can leave empty directories on the disk, where a folder was renamed or deleted while the instance ran on the bucket. The sync picks each one up as an empty folder, which can simply be deleted.
 
 ### What changes on object storage

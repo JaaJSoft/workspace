@@ -22,7 +22,12 @@ from workspace.files.services import (
     trash_paths,
     tree,
 )
-from workspace.files.storage_layout import BLOBS_ROOT, FILES_ROOT, mirrors_tree
+from workspace.files.storage_layout import (
+    BLOBS_ROOT,
+    FILES_ROOT,
+    is_opaque,
+    mirrors_tree,
+)
 
 
 class Command(BaseCommand):
@@ -167,7 +172,7 @@ class Command(BaseCommand):
         if not mirrored:
             return
 
-        moved, repointed, kept = 0, 0, []
+        moved, replaced, repointed, kept = 0, 0, 0, []
         storage = File._meta.get_field("content").storage
         files = File.objects.filter(node_type=File.NodeType.FILE).select_related(
             "owner", "parent__owner"
@@ -191,12 +196,29 @@ class Command(BaseCommand):
                 # only the row was left behind.
                 File.objects.filter(pk=node.pk).update(content=expected)
                 repointed += 1
+            elif (
+                is_opaque(name)
+                and storage.exists(name)
+                and not File.objects.filter(content=expected).exists()
+            ):
+                # Written under an opaque key since this disk last held the
+                # tree: what it kept at the tree path is an older version,
+                # which no row names.
+                with transaction.atomic():
+                    storage_ops.move_node_storage(node, name, expected)
+                moved += 1
+                replaced += 1
             else:
                 kept.append(f"{node.pk} {name}: {expected} is taken")
         self.stdout.write(
             f"Moved {moved} blob(s) onto their tree path, repointed {repointed} "
             "file(s) at the blob already there."
         )
+        if replaced:
+            self.stdout.write(
+                f"{replaced} of the blobs moved replaced an older version of "
+                "their file, left at its tree path."
+            )
         self._report("blob(s) left off their tree path", kept, limit)
 
     def _report(self, label, items, limit):

@@ -190,6 +190,25 @@ class VerifyFileStorageOnDiskTests(IsolatedMediaRootMixin, TestCase):
         self.assertIn("0 folder(s) without a directory", output)
         self.assertIn("0 blob(s) no file points at", output)
 
+    def test_repair_replaces_the_version_a_disk_kept_of_a_file_written_since(self):
+        """A disk that held the tree before the instance moved to a bucket,
+        and kept it: a file written in the bucket comes back under an opaque
+        key, next to the older version still at its tree path."""
+        opaque = "blobs/01999999-0000-7000-8000-000000000003"
+        self.storage.save(opaque, ContentFile(b"written in the bucket"))
+        File.objects.filter(pk=self.file.pk).update(content=opaque)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            output = self.verify("--repair")
+
+        self.file.refresh_from_db()
+        self.assertEqual(self.file.content.name, "files/users/alice/Docs/a.txt")
+        with self.file.content.open("rb") as handle:
+            self.assertEqual(handle.read(), b"written in the bucket")
+        self.assertFalse(self.storage.exists(opaque))
+        self.assertIn("0 blob(s) left off their tree path", output)
+        self.assertIn("0 blob(s) off their file's tree path", output)
+
 
 class VerifyFileStorageOnObjectStorageTests(ObjectStorageTestCase):
     """Under opaque keys: every row's blob is there, and no blob is nobody's."""

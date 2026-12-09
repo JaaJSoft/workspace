@@ -144,12 +144,15 @@ class CheckUserStatusTests(TestCase):
         self.assertEqual(payload["username"], "alice")
 
     def test_inactive_user_is_treated_as_not_found(self):
-        result = self._call("ghost")
-        self.assertEqual(result, 'User "ghost" not found.')
+        with self.assertRaises(ToolError) as caught:
+            self._call("ghost")
+        self.assertEqual(caught.exception.reason, 'User "ghost" not found.')
 
-    def test_unknown_user_returns_message(self):
-        result = self._call("nobody")
-        self.assertEqual(result, 'User "nobody" not found.')
+    def test_unknown_user_is_a_failure(self):
+        with self.assertRaises(ToolError) as caught:
+            self._call("nobody")
+        self.assertEqual(caught.exception.reason, 'User "nobody" not found.')
+        self.assertFalse(caught.exception.retryable)
 
 
 class ListOnlineUsersTests(TestCase):

@@ -49,13 +49,13 @@ A scan with no text layer has nothing to return, and says so."""
 
         file_obj = File.objects.filter(uuid=args.uuid).select_related("owner").first()
         if not file_obj or not can_access(user, file_obj):
-            return "File not found or access denied."
+            raise ToolError("File not found or access denied.")
         if file_obj.node_type != File.NodeType.FILE:
-            return "This is a folder, not a file."
+            raise ToolError("This is a folder, not a file.")
         # The content leaves the instance for the configured LLM provider, so
         # the policy applies here exactly as it does to a download.
         if is_blocked(file_obj):
-            return "File is quarantined."
+            raise ToolError("File is quarantined.")
         # Try image first
         raw, mime = read_image_content(file_obj)
         if raw is not None:
@@ -67,7 +67,7 @@ A scan with no text layer has nothing to return, and says so."""
         # Fall back to text
         text = read_text_content(file_obj, max_bytes=32_768)
         if text is None:
-            return f'Cannot read "{file_obj.name}" — unsupported file type.'
+            raise ToolError(f'Cannot read "{file_obj.name}": unsupported file type.')
         header = f"File: {file_obj.name}"
         if file_obj.type:
             header += f" ({file_obj.type})"

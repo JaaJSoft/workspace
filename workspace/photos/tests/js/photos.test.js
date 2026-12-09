@@ -2933,3 +2933,70 @@ test('a similar photos navigation that never answered drops the loading veil', a
   assert.equal(app.contentLoading, false);
 });
 
+
+test('the Hide switch fetches the grid and the sidebar again once saved', async () => {
+  const swaps = [];
+  const app = load({
+    location: { href: '/photos' },
+    document: withPrefsData('{"hide_sensitive": false}'),
+    fetch: () => Promise.resolve({ ok: true }),
+    getCSRFToken: () => 't',
+  }).ctx.photosApp();
+  app.$ajax = (url, options) => { swaps.push(Array.from(options.targets)); return Promise.resolve(); };
+
+  await app.savePhotoPref('hide_sensitive', true);
+  await app._refreshing;
+
+  assert.equal(app.photoPrefs.hide_sensitive, true);
+  assert.deepEqual(swaps, [['photos-nav', 'photos-content']]);
+});
+
+// A photos app whose tiles leave through _removeTiles, recording what left
+// and what was fetched again.
+function sensitiveApp({ hide = false, blurOff = false } = {}) {
+  const removed = [];
+  const refreshed = [];
+  const { ctx } = load({
+    fileActions: { async setSensitive(uuids) { return uuids; } },
+  });
+  ctx.Alpine = { store: (name) => (name === 'sensitiveBlur' ? { isOff: () => blurOff } : undefined) };
+  const app = ctx.photosApp();
+  app.photoPrefs.hide_sensitive = hide;
+  app._removeTiles = (uuids) => removed.push(...uuids);
+  app._refresh = (targets) => { refreshed.push(Array.from(targets)); return Promise.resolve(); };
+  return { app, removed, refreshed };
+}
+
+test('under the Hide switch a photo marked sensitive leaves the grid', async () => {
+  const { app, removed, refreshed } = sensitiveApp({ hide: true });
+
+  await app.markSensitive(['u1'], true);
+  await app.markSensitive(['u2'], false);
+
+  assert.deepEqual(removed, ['u1']);
+  assert.deepEqual(refreshed, [['photos-nav', 'photos-content']]);
+});
+
+test('a photo marked sensitive stays, blurred, while the switch is off or blurs nothing', async () => {
+  for (const options of [{ hide: false }, { hide: true, blurOff: true }]) {
+    const { app, removed } = sensitiveApp(options);
+
+    await app.markSensitive(['u1'], true);
+
+    assert.deepEqual(removed, [], JSON.stringify(options));
+  }
+});
+
+test('a saved blur preference lists again under the Hide switch alone', () => {
+  for (const [options, expected] of [
+    [{ hide: true }, 1],
+    [{}, 0],
+  ]) {
+    const { app, refreshed } = sensitiveApp(options);
+
+    app.onSensitiveBlurSaved({ detail: { key: 'sensitive_blur', value: 'high' } });
+    app.onSensitiveBlurSaved({ detail: { key: 'reveal_sensitive_on_hover', value: true } });
+
+    assert.equal(refreshed.length, expected, JSON.stringify(options));
+  }
+});

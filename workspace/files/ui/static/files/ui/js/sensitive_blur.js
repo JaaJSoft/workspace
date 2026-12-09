@@ -137,7 +137,12 @@ document.addEventListener('alpine:init', () => {
   Alpine.store('sensitiveBlur', window.createSensitiveBlur({
     initial,
     root: document.documentElement,
-    save: (key, value) => window.saveUserSetting('core', key, value),
+    // A page that lists by the preference (Photos' Hide switch) lists again
+    // once the server holds the new value.
+    save: (key, value) => window.saveUserSetting('core', key, value).then((result) => {
+      window.dispatchEvent(new CustomEvent('sensitive-blur-saved', { detail: { key, value } }));
+      return result;
+    }),
     notifyError: () => window.AppAlert.error(gettext('Could not save the preference')),
   }));
 });

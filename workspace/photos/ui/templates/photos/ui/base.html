@@ -41,6 +41,7 @@
   @ajax:missing="keepMissingTarget($event)"
   @ajax:merged="onMerged($event)"
   @photo-map-preference.window="photoPrefs.show_map = $event.detail.enabled"
+  @sensitive-blur-saved.window="onSensitiveBlurSaved($event)"
 {% endblock %}
 
 {% block drawer_sidebar %}
@@ -69,6 +70,7 @@
             x-show="!sidebarCollapsed()"
             x-transition
           >
+            {% include "photos/ui/partials/sensitive_switch.html" %}
             {% include "ui/partials/preferences_popover.html" with content="photos/ui/partials/preferences_content.html" accent="text-module" button_class="hover:text-module" %}
           </div>
         </div>

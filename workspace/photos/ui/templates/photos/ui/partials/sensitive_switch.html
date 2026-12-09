@@ -1,0 +1,37 @@
+{% comment %}
+The Hide switch of the sidebar header: on, the Photos pages leave out what the
+blur preference blurs instead of blurring it (the `photos` / `hide_sensitive`
+setting, services/preferences.py). Gone while the preference blurs nothing,
+and on an instance where nothing can be sensitive.
+{% endcomment %}
+{% load i18n file_filters %}
+{% sensitive_blur_settings as sensitive_blur %}
+{% if sensitive_blur %}
+  {% translate "Hide sensitive photos" as hide_label %}
+  <button
+    type="button"
+    class="btn btn-ghost btn-sm btn-square hover:text-module{% if photos_prefs.hide_sensitive %} text-module{% endif %}{% if sensitive_blur.value == 'off' %} hidden{% endif %}"
+    :class="{ 'text-module': photoPrefs.hide_sensitive, hidden: $store.sensitiveBlur.isOff() }"
+    aria-pressed="{{ photos_prefs.hide_sensitive|yesno:'true,false' }}"
+    :aria-pressed="photoPrefs.hide_sensitive ? 'true' : 'false'"
+    aria-label="{{ hide_label }}"
+    title="{{ hide_label }}"
+    @click="savePhotoPref('hide_sensitive', !photoPrefs.hide_sensitive)"
+    data-testid="photos-hide-sensitive"
+  >
+    <span
+      class="inline-flex{% if not photos_prefs.hide_sensitive %} hidden{% endif %}"
+      :class="{ hidden: !photoPrefs.hide_sensitive }"
+      x-show="photoPrefs.hide_sensitive"
+    >
+      <i data-lucide="eye-off" class="w-4 h-4"></i>
+    </span>
+    <span
+      class="inline-flex{% if photos_prefs.hide_sensitive %} hidden{% endif %}"
+      :class="{ hidden: photoPrefs.hide_sensitive }"
+      x-show="!photoPrefs.hide_sensitive"
+    >
+      <i data-lucide="eye" class="w-4 h-4"></i>
+    </span>
+  </button>
+{% endif %}

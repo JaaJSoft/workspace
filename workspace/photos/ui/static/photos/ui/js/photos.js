@@ -38,6 +38,7 @@ const PHOTO_PREF_REFRESH = {
   show_hidden: ['photos-nav'],
   default_scope: ['photos-nav', 'photos-content'],
   default_media_type: ['photos-nav', 'photos-content'],
+  hide_sensitive: ['photos-nav', 'photos-content'],
 };
 
 // The sensitivity level of a photo marked by hand (files.sensitivity.MAX_LEVEL):
@@ -922,6 +923,13 @@ window.photosApp = function photosApp() {
         if (tile) tile.dataset.sensitive = sensitive ? String(SENSITIVE_MARKED_LEVEL) : '0';
       });
       this._forgetActions(marked);
+      if (marked.length && this._sensitiveMarkLeaves(sensitive)) {
+        if (marked.includes(this.propertiesUuid)) this.closePropertiesPanel();
+        this._removeTiles(marked);
+        // Emptied: the whole listing, for its empty state.
+        const emptied = !document.querySelector('#timeline-grid [data-uuid]');
+        this._refresh(['photos-nav', emptied ? 'photos-content' : 'photos-header']);
+      }
       return !refused;
     },
 
@@ -931,6 +939,21 @@ window.photosApp = function photosApp() {
       tile.querySelectorAll('img[alt]').forEach((el) => { el.alt = name; });
       const menuButton = tile.querySelector('[aria-haspopup="menu"]');
       if (menuButton) menuButton.setAttribute('aria-label', interpolate(gettext('More actions for %(name)s'), { name }, true));
+    },
+
+    // Whether photos just marked (or unmarked) sensitive leave the listing on
+    // screen: a mark blurs under every preference but off, so the Hide switch
+    // leaves them out.
+    _sensitiveMarkLeaves(sensitive) {
+      if (!sensitive || !this.photoPrefs.hide_sensitive) return false;
+      const blur = Alpine.store('sensitiveBlur');
+      return !!blur && !blur.isOff();
+    },
+
+    // The blur preference saved: what the Hide switch leaves out moved with it.
+    onSensitiveBlurSaved(event) {
+      if (event.detail.key !== 'sensitive_blur') return;
+      if (this.photoPrefs.hide_sensitive) this._refresh(['photos-nav', 'photos-content']);
     },
 
     async renamePhoto(uuid, name) {

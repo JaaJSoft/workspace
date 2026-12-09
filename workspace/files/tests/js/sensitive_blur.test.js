@@ -229,6 +229,7 @@ test('the page store starts from the rendered settings and writes the core setti
   const listeners = {};
   const stores = {};
   const requests = [];
+  const dispatched = [];
   const root = fakeRoot();
   const initial = { value: 'high', reveal_on_hover: true, reveal_in_viewer: false, choices: CHOICES };
   loadScript('workspace/files/ui/static/files/ui/js/sensitive_blur.js', {
@@ -237,6 +238,8 @@ test('the page store starts from the rendered settings and writes the core setti
       getElementById: (id) => (id === 'sensitive-blur-data' ? { textContent: JSON.stringify(initial) } : null),
       documentElement: root,
     },
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
+    dispatchEvent: (event) => dispatched.push(event),
     Alpine: { store: (name, value) => { stores[name] = value; } },
     saveUserSetting: (module, key, value) => {
       requests.push([module, key, value]);
@@ -255,6 +258,11 @@ test('the page store starts from the rendered settings and writes the core setti
   assert.deepEqual(requests.map((r) => Array.from(r)), [
     ['core', 'sensitive_blur', 'standard'],
     ['core', 'reveal_sensitive_in_viewer', true],
+  ]);
+  // Once each write is through: a page listing by the preference lists again.
+  assert.deepEqual(dispatched.map((e) => [e.type, { ...e.detail }]), [
+    ['sensitive-blur-saved', { key: 'sensitive_blur', value: 'standard' }],
+    ['sensitive-blur-saved', { key: 'reveal_sensitive_in_viewer', value: true }],
   ]);
 });
 

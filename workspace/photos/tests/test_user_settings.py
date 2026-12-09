@@ -30,6 +30,7 @@ class PhotosSettingsTests(SettingsApiTestCase):
             "auto_tags",
             "show_map",
             "faces_enabled",
+            "hide_sensitive",
         ):
             self.assertAccepts(key, [True, False])
             self.assertRefuses(key, ["sometimes", 7, []])

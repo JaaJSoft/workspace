@@ -2115,3 +2115,7 @@ msgstr "sans date"
 msgctxt "command palette keyword"
 msgid "screenshots"
 msgstr "captures d'écran"
+
+#: ui/templates/photos/ui/partials/sensitive_switch.html
+msgid "Hide sensitive photos"
+msgstr "Masquer les photos sensibles"

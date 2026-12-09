@@ -42,15 +42,16 @@ class AlbumCard:
         return media_item.sensitive_level if media_item else 0
 
 
-def album_cards(user, albums):
+def album_cards(user, albums, *, blurred=None):
     """An ``AlbumCard`` per album of *albums*, in the same order.
 
     The counts, covers and roles are the viewer's (``queries.album_summaries``,
-    ``queries.album_roles``). A handful of queries whatever the number of
+    ``queries.album_roles``), of the items *blurred* asks for
+    (``queries.with_blur``). A handful of queries whatever the number of
     albums.
     """
     albums = list(albums)
-    summaries = album_summaries(user, albums)
+    summaries = album_summaries(user, albums, blurred=blurred)
     roles = album_roles(user, albums)
     cover_ids = {s["cover_id"] for s in summaries.values() if s["cover_id"]}
     covers = (
@@ -73,14 +74,14 @@ def _by_title(albums):
     return albums.select_related("owner").order_by(Lower("title"), "uuid")
 
 
-def own_album_cards(user):
+def own_album_cards(user, *, blurred=None):
     """``album_cards`` for the albums *user* holds, by title."""
-    return album_cards(user, _by_title(own_albums(user)))
+    return album_cards(user, _by_title(own_albums(user)), blurred=blurred)
 
 
-def shared_album_cards(user):
+def shared_album_cards(user, *, blurred=None):
     """``album_cards`` for the albums shared with *user*, by title."""
-    return album_cards(user, _by_title(shared_albums(user)))
+    return album_cards(user, _by_title(shared_albums(user)), blurred=blurred)
 
 
 def user_album_cards(user):

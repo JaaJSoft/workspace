@@ -16,6 +16,7 @@ from workspace.common.serializers import (
     UuidListSerializer,
 )
 from workspace.files.models import File
+from workspace.files.sensitivity import blur_preference, is_blurred
 from workspace.files.serializers import FolderSummarySerializer
 from workspace.files.services.image_edits import versioned_thumbnail_url
 from workspace.people.models import Person
@@ -141,6 +142,12 @@ class MediaSerializer(ApiModelSerializer):
         read_only=True,
         help_text="From 0 (nothing to hide) to 4.",
     )
+    is_blurred = serializers.SerializerMethodField(
+        help_text=(
+            "Blurred under the caller's blur preference, the level of the "
+            "`core` `sensitive_blur` setting: what the `blurred` filter reads."
+        )
+    )
     is_favorite = serializers.BooleanField(read_only=True)
     is_hidden = serializers.BooleanField(
         read_only=True,
@@ -174,6 +181,7 @@ class MediaSerializer(ApiModelSerializer):
             "camera_make",
             "camera_model",
             "sensitive_level",
+            "is_blurred",
             "is_favorite",
             "is_hidden",
             "owner",
@@ -186,6 +194,12 @@ class MediaSerializer(ApiModelSerializer):
             "created_at",
         ]
         read_only_fields = ["uuid", "name", "mime_type", "size", "created_at"]
+
+    def get_is_blurred(self, file_obj) -> bool:
+        preference = _per_root(
+            self, "_blur_preference", lambda rows: blur_preference(_user(self))
+        )
+        return is_blurred(file_obj.media_item.sensitive_level, preference)
 
     def get_duration(self, file_obj) -> float | None:
         info = getattr(file_obj, "media_info", None)

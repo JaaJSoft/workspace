@@ -27,6 +27,7 @@ from workspace.files.services.content_writes import (
     update_content,
 )
 from workspace.files.services.processors import get_processor
+from workspace.files.tests.layouts import tree_layout_only
 from workspace.files.webdav.resources import FileResource
 
 from .catch_up import run_catch_up
@@ -164,6 +165,7 @@ class WebDavHashTests(TestCase):
         self.assertEqual(self.file.content_hash, _sha256(b"new content"))
 
 
+@tree_layout_only
 class SyncHashTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="synchash", password="pass")

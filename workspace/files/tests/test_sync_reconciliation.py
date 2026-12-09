@@ -25,10 +25,12 @@ from workspace.common.tests.media import IsolatedMediaRootMixin, local_storage_o
 from workspace.files.models import File, FileEvent, FileShare
 from workspace.files.services import disk_sync, trash, tree
 from workspace.files.services.shortcuts import create_shortcut
+from workspace.files.tests.layouts import tree_layout_only
 
 User = get_user_model()
 
 
+@tree_layout_only
 class SyncReconciliationTestCase(IsolatedMediaRootMixin, TestCase):
     """Shared disk-tree scaffolding rooted at the canonical storage prefix.
 

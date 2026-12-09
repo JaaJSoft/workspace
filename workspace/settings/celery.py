@@ -123,6 +123,12 @@ CELERY_BEAT_SCHEDULE = {
         "task": "files.settle_relocations",
         "schedule": crontab(hour=2, minute=50),  # Every day at 2:50 AM
     },
+    # Blobs stored under an opaque key (object storage) that no file names: a
+    # write whose row never landed, or one replaced whose delete failed.
+    "purge-orphan-blobs": {
+        "task": "files.purge_orphan_blobs",
+        "schedule": crontab(hour=2, minute=45),  # Every day at 2:45 AM
+    },
     # Storage counters a write path missed, reset to the files' total.
     "reconcile-storage-usage": {
         "task": "files.reconcile_storage_usage",
@@ -241,9 +247,9 @@ CELERY_BEAT_SCHEDULE = {
     },
 }
 
-# The periodic sync adopts files dropped into MEDIA_ROOT out of band. On object
-# storage it would list every user's prefix on a timer to catch a change that
-# rarely happens there; the on-demand sync (files UI, sync_files) still runs.
+# The periodic sync adopts files dropped into MEDIA_ROOT out of band. Object
+# storage keeps each file under an opaque key, which nothing dropped into the
+# bucket could be adopted from: there is no sync there.
 if STORAGE_BACKEND == "local":
     CELERY_BEAT_SCHEDULE["sync-all-user-files"] = {
         "task": "files.sync_all_users",

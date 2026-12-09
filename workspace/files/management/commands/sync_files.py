@@ -3,10 +3,11 @@
 import logging
 
 from django.contrib.auth import get_user_model
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from workspace.files.models import File
 from workspace.files.services import disk_sync
+from workspace.files.storage_layout import mirrors_tree
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -47,6 +48,12 @@ class Command(BaseCommand):
         username = options["user"]
         folder_uuid = options["folder"]
         shallow = options["shallow"]
+
+        if not mirrors_tree():
+            raise CommandError(
+                "Nothing to sync: this storage keeps each file under an opaque "
+                "key, so it holds nothing the database does not already name."
+            )
 
         if folder_uuid:
             if not username:

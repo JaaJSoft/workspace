@@ -1,8 +1,9 @@
 """The journal of unfinished moves, and settling what a crash or a rollback left.
 
-Each case runs on a disk, where a move is a rename and a rollback leaves the
-bytes at the destination, and on object storage, where a move copies and a
-crash leaves both sides.
+On a disk, where the storage mirrors the tree: a move is a rename, and a
+rollback leaves the bytes at the destination. Object storage keeps its blobs
+under opaque keys and moves nothing; what is left to settle there is a move
+journaled before the bucket took that layout.
 """
 
 from datetime import timedelta
@@ -17,10 +18,11 @@ from django.utils import timezone
 
 from workspace.common.tests.media import IsolatedMediaRootMixin
 from workspace.common.tests.parameter_limit import sqlite_parameter_limit
-from workspace.common.tests.s3 import S3StoragesMixin
 from workspace.files import tasks as files_tasks
 from workspace.files.models import File
 from workspace.files.services import disk_sync, relocations, tree
+from workspace.files.tests.layouts import tree_layout_only
+from workspace.files.tests.object_storage import ObjectStorageTestCase
 
 User = get_user_model()
 
@@ -29,7 +31,8 @@ class _RolledBack(Exception):
     """The request failed after the move went through."""
 
 
-class RelocationCases:
+@tree_layout_only
+class RelocationTests(IsolatedMediaRootMixin, TestCase):
     def setUp(self):
         super().setUp()
         self.user = User.objects.create_user(username="alice", password="pw")
@@ -161,12 +164,48 @@ class RelocationCases:
         self.assert_tree_mirrors_rows()
 
 
-class RelocationOnDiskTests(RelocationCases, IsolatedMediaRootMixin, TestCase):
-    pass
+class RelocationOnObjectStorageTests(ObjectStorageTestCase):
+    def settle(self):
+        later = timezone.now() + timedelta(seconds=5)
+        return relocations.settle_stale(older_than=timedelta(0), now=later)
 
+    def test_a_rename_journals_nothing(self):
+        docs = tree.create_folder(self.user, "Docs")
+        self.upload("a.txt", b"bytes", parent=docs)
 
-class RelocationOnObjectStorageTests(RelocationCases, S3StoragesMixin, TestCase):
-    pass
+        tree.rename(docs, "Archive")
+
+        self.assertEqual(relocations.entries(), [])
+
+    def test_settling_drops_the_source_a_move_left_under_the_tree_layout(self):
+        """The rows moved, the worker died before dropping the source."""
+        archive = tree.create_folder(self.user, "Archive")
+        f = self.written_under_the_tree_layout("a.txt", b"bytes", parent=archive)
+        self.s3.put_object(
+            Bucket=self.bucket, Key="files/users/alice/Docs/a.txt", Body=b"bytes"
+        )
+        relocations.begin("files/users/alice/Docs", "files/users/alice/Archive")
+
+        settled = self.settle()
+
+        self.assertEqual(settled.dropped, ["files/users/alice/Docs/a.txt"])
+        self.assertEqual(relocations.entries(), [])
+        self.assertEqual(self.keys(), ["files/users/alice/Archive/a.txt"])
+        self.assertEqual(self.read(f), b"bytes")
+
+    def test_settling_drops_the_copy_of_a_move_that_rolled_back(self):
+        docs = tree.create_folder(self.user, "Docs")
+        f = self.written_under_the_tree_layout("a.txt", b"bytes", parent=docs)
+        self.s3.put_object(
+            Bucket=self.bucket, Key="files/users/alice/Archive/a.txt", Body=b"bytes"
+        )
+        relocations.begin("files/users/alice/Docs", "files/users/alice/Archive")
+
+        settled = self.settle()
+
+        self.assertEqual(settled.dropped, ["files/users/alice/Archive/a.txt"])
+        self.assertEqual(self.keys(), ["files/users/alice/Docs/a.txt"])
+        self.assertEqual(self.read(f), b"bytes")
 
 
 class ReferencedNamesTests(TestCase):

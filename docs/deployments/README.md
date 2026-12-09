@@ -118,7 +118,9 @@ DB_POOL_MAX_SIZE × GUNICORN_WORKERS × web containers
 
 ## Object Storage (S3-compatible)
 
-Uploaded files live under `MEDIA_ROOT` by default. Set `STORAGE_BACKEND=s3` to keep them in a bucket on any S3-compatible store instead - AWS S3, Garage, SeaweedFS, Ceph, Cloudflare R2, Backblaze B2 and the like. The bucket mirrors what `MEDIA_ROOT` would hold, key for key (`files/users/alice/Documents/report.pdf`), so it can be read and synced on its own, and the data does not depend on the database to make sense.
+Uploaded files live under `MEDIA_ROOT` by default. Set `STORAGE_BACKEND=s3` to keep them in a bucket on any S3-compatible store instead - AWS S3, Garage, SeaweedFS, Ceph, Cloudflare R2, Backblaze B2 and the like.
+
+A bucket does not mirror the file tree the way `MEDIA_ROOT` does. Each file's content sits under a key of its own, `blobs/<uuid>`, that says nothing about it: its name, its folder and its owner are in the database, and nowhere else. A bucket has no rename, so this is what lets a folder be renamed, moved or trashed without touching a single object. The price is that **the bucket makes no sense without the database**: back the two up together, since a bucket restored alone holds anonymous blobs.
 
 | Variable                  | Default   | Effect |
 |---------------------------|-----------|--------|
@@ -147,24 +149,41 @@ By default the app streams every download out of the bucket itself, a window at 
 [{"AllowedOrigins": ["https://workspace.example.com"], "AllowedMethods": ["GET", "HEAD"], "AllowedHeaders": ["*"], "MaxAgeSeconds": 3600}]
 ```
 
-A signed URL works for whoever holds it until it expires; it is only handed out after the access checks. It names the file's path, so until then it also serves a newer version written there - unless the bucket keeps versions: with versioning enabled, the URL names the version that passed the checks (the credentials then also need `s3:GetObjectVersion`, and a lifecycle rule should expire noncurrent versions). Revoking a share or quarantining the file does not withdraw a URL already handed out: where access must end the moment it is revoked, leave `S3_SIGNED_URLS` off.
+A signed URL works for whoever holds it until it expires; it is only handed out after the access checks. It names one version of the file: a later version is stored under another key, and the URL stops working once the version it names is replaced or deleted - unless the bucket keeps versions: with versioning enabled, the URL keeps serving the version that passed the checks until it expires (the credentials then also need `s3:GetObjectVersion`, and a lifecycle rule should expire noncurrent versions). Revoking a share or quarantining the file does not withdraw a URL already handed out: where access must end the moment it is revoked, leave `S3_SIGNED_URLS` off.
 
 ### Moving an existing instance to a bucket
 
-The layout is the same on both sides, so moving is a copy. With the app stopped (or at least with nobody uploading):
+A file is read where the database says its content is, so moving is a copy: nothing has to be converted. With the app stopped (or at least with nobody uploading):
 
 1. Keep `STORAGE_BACKEND=local` and set `S3_BUCKET` and the other `S3_*` variables.
 2. `python manage.py copy_blobs --to s3` copies every blob from `MEDIA_ROOT` to the bucket - and only the blobs: the SQLite database and the model weights stay where they are. It skips a blob already there with the same size and copied after the source last changed, so it can run again to catch up, and `--dry-run` shows what it would do.
 3. Set `STORAGE_BACKEND=s3` and start the app.
-4. `python manage.py verify_file_storage` checks that every file's blob is in the bucket at its place in the tree. `--repair` puts right what it can: it recreates the folders a copy left without a directory (an empty folder copied by a tool that skips empty directories), moves blobs stored off their tree path back onto it, and composes the names stored decomposed (macOS writes "é" as "e" plus an accent; names are stored composed).
+4. `python manage.py verify_file_storage` checks that every file's blob is in the bucket, and lists the blobs no file points at.
 
-`copy_blobs --to local` goes the other way. Keep the old copy until the new one has served for a while: neither command deletes anything.
+The files copied this way keep the key they had on the disk, which is their path in the tree as it was that day (`files/users/alice/Documents/report.pdf`). They are read from there and never moved: renaming one afterwards leaves its key as it is, and the key stops telling where the file is. Each takes an opaque key the next time its content is written. The same goes for an instance that already ran on a bucket before files were kept under opaque keys.
 
-What changes on object storage:
+Keep the old copy until the new one has served for a while: `copy_blobs` deletes nothing.
 
-- Renaming or moving a folder copies each of its files inside the store (no bytes go through the app) and then deletes the originals, so it takes longer on a large folder than on a disk. Saves to the files it moves wait until it is done - and on SQLite, which takes one writer at a time, every write does, so prefer PostgreSQL with object storage.
-- A move is journaled under `.relocations/` until it is done. One a killed worker left half done - copies nobody points at, or originals it never deleted - is settled by a nightly task once it is a day old, and the sync leaves both sides alone until then rather than show them as extra files. `verify_file_storage` lists unfinished moves; with the app stopped, `--repair --settle-after 0` settles them at once.
-- The periodic sync that picks up files dropped into `MEDIA_ROOT` by hand is not scheduled; the on-demand sync in the files view still runs.
+### Moving back to a disk
+
+A disk mirrors the file tree, which a bucket does not hold: the blobs have to be put back on it before anything reads them there. With the app stopped:
+
+1. `python manage.py copy_blobs --to local` copies every blob to `MEDIA_ROOT`, the files under the opaque keys they have in the bucket.
+2. Set `STORAGE_BACKEND=local`, and do not start the app yet.
+3. `python manage.py verify_file_storage --repair` moves each file's blob onto its path in the tree and gives every folder its directory.
+4. Start the app.
+
+Do not skip step 3: on a disk the periodic sync trashes a file it does not find at its place in the tree.
+
+A bucket that still holds files under tree paths (see above) can leave empty directories on the disk, where a folder was renamed or deleted while the instance ran on the bucket. The sync picks each one up as an empty folder, which can simply be deleted.
+
+### What changes on object storage
+
+- Renaming, moving, trashing or restoring a file or a folder changes rows in the database and nothing in the bucket, however much the folder holds.
+- Replacing a file's content stores the new version under a new key and deletes the previous one once the change is recorded. A write never replaces an object in place.
+- A worker killed between storing a blob and recording it leaves a blob no file points at. A nightly task deletes those under `blobs/` once they are a day old. `verify_file_storage` lists them at any age.
+- Nothing dropped into the bucket by hand is picked up: an object there has no name and no folder to be filed under. The periodic sync is not scheduled, the sync of the files view changes nothing, and `sync_files` refuses to run.
+- A move left unfinished by a version that still mirrored the tree in the bucket is journaled under `.relocations/`, and settled by a nightly task once it is a day old. `verify_file_storage` lists such moves; with the app stopped, `--repair --settle-after 0` settles them at once.
 - The data volume still holds the SQLite database, if you use it, the uploads spooled while they arrive and before they go to the bucket (`FILE_UPLOAD_TEMP_DIR`), and the face detection model weights (`PHOTOS_MODEL_DIR`). A resumable upload keeps its chunks in that spool between requests, so with several web replicas it stays on a volume they share.
 
 ## Reverse Proxy

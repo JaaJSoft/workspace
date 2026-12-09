@@ -1,10 +1,15 @@
-"""Replacing a file's content: the row first, then the bytes.
+"""Replacing a file's content.
 
 Every content write is a conditional UPDATE that carries the lock predicate,
 and the caller's expectation when there is one: the statement that verifies
 the conditions is the one that invalidates them, so two writers cannot both
-pass. The bytes follow the row, never the other way round, because a blob
-lives at the path its row derives and the storage overwrites in place.
+pass.
+
+Where the layout mirrors the tree the bytes follow the row, never the other
+way round, because a blob lives at the path its row derives and the storage
+overwrites in place. Under the opaque layout the bytes go first, under a key
+of their own: they replace nothing until the UPDATE names them, and the blob
+that UPDATE stops naming is dropped once it commits.
 """
 
 import codecs
@@ -21,7 +26,7 @@ from workspace.common.logging import scrub
 
 from ..metrics import FILES_UPLOAD_BYTES
 from ..models import File, FileEvent
-from ..storage_layout import live_path
+from ..storage_layout import live_path, mirrors_tree, new_blob_key
 from . import bucket_usage, detection, locking, storage_ops
 from .content_hash import upload_hash
 from .events import record_event
@@ -131,14 +136,15 @@ def update_content(
     and is not available: SQLite backs dev and the whole test suite, and
     has no row locks.
 
-    The row is written before the bytes, which is the opposite of what
-    ``save()`` does and is the point: the blob lives at a path derived from
-    the file's name and the storage overwrites in place, so bytes committed
-    ahead of a refused write would destroy the very content the refusal
-    exists to protect. The two commit together, in a transaction this
-    method opens itself rather than borrowing from a caller: the UPDATE
-    holds the row until the bytes are down, and a storage failure takes the
-    row that already points at them with it.
+    Where the layout mirrors the tree the row is written before the bytes,
+    which is the opposite of what ``save()`` does and is the point: the blob
+    lives at a path derived from the file's name and the storage overwrites
+    in place, so bytes committed ahead of a refused write would destroy the
+    very content the refusal exists to protect. The two commit together, in
+    a transaction this method opens itself rather than borrowing from a
+    caller: the UPDATE holds the row until the bytes are down, and a storage
+    failure takes the row that already points at them with it. Under the
+    opaque layout the bytes are stored first (``_store_as_new_blob``).
 
     Callers that pass no ``expected_hash`` keep last-write-wins against
     other writers. The lock is not theirs to opt out of.
@@ -204,6 +210,11 @@ def update_content(
     )
     if converted_from:
         del fields["image_edit"]
+    if not mirrors_tree():
+        _store_as_new_blob(file_obj, content, acting_user, expected_hash, fields)
+        return _content_written(
+            file_obj, acting_user, fields, bulk, note_save, converted_from
+        )
     with transaction.atomic():
         _write_content_row(file_obj, acting_user, expected_hash, fields)
         # The path comes from the row as claimed, not from the instance
@@ -221,6 +232,43 @@ def update_content(
             # row is ours until this block commits, so it can follow.
             File.objects.filter(pk=file_obj.pk).update(content=stored)
             fields["content"] = stored
+    return _content_written(
+        file_obj, acting_user, fields, bulk, note_save, converted_from
+    )
+
+
+def _store_as_new_blob(file_obj, content, acting_user, expected_hash, fields):
+    """Store *content* under a key of its own, then point the row at it.
+
+    The opaque layout's content write. The bytes go first, outside any
+    transaction: under a key no row names they replace nothing, so a refused
+    write has only its own blob to take back, and neither the row nor
+    SQLite's writer is held while they travel. The blob the row named until
+    then goes once the UPDATE commits.
+    """
+    storage = File._meta.get_field("content").storage
+    key = storage.save(new_blob_key(), content)
+    try:
+        with transaction.atomic():
+            before = _write_content_row(
+                file_obj, acting_user, expected_hash, {**fields, "content": key}
+            )
+    except BaseException:
+        storage_ops.drop_blob(key)
+        raise
+    fields["content"] = key
+    _drop_replaced_blob(before, key)
+
+
+def _drop_replaced_blob(before, key):
+    """Drop the blob a row named until a write pointed it at *key*."""
+    previous = before["content"]
+    if previous and previous != key:
+        storage_ops.drop_blob_on_commit(previous)
+
+
+def _content_written(file_obj, acting_user, fields, bulk, note_save, converted_from):
+    """Bring *file_obj* in line with the row just written, and say so."""
     for field, value in fields.items():
         setattr(file_obj, field, value)
     # Ordering is load-bearing: after the write (nothing here is atomic, so a
@@ -257,6 +305,9 @@ def _claimed_row(file_obj):
 def _write_content_row(file_obj, acting_user, expected_hash, fields):
     """Write the content fields onto the row, or refuse.
 
+    Returns what the row held until then, read under its lock: the blob it
+    named among it.
+
     The WHERE clause is the guard. The lock predicate is always in it; the
     caller's expectation joins it when there is one, and ``""`` counts as
     an expectation - a row the hash backfill has not reached stores exactly
@@ -273,7 +324,7 @@ def _write_content_row(file_obj, acting_user, expected_hash, fields):
         # from the size this write replaces, not from the caller's copy.
         before = (
             claim.select_for_update()
-            .values("size", "owner_id", "group_id", "node_type")
+            .values("size", "owner_id", "group_id", "node_type", "content")
             .first()
         )
         if expected_hash is not None:
@@ -289,7 +340,7 @@ def _write_content_row(file_obj, acting_user, expected_hash, fields):
                     before["group_id"],
                     (fields["size"] or 0) - (before["size"] or 0),
                 )
-            return
+            return before
     _refuse_write(file_obj, acting_user, expected_hash)
 
 
@@ -370,6 +421,9 @@ def move_content_from(target, source, *, acting_user=None):
             group=target.group_id,
             additional_bytes=(source.size or 0) - (target.size or 0),
         )
+    if not mirrors_tree():
+        _take_blob_of(target, source, acting_user)
+        return
     storage = target.content.storage
     storage_path = live_path(target)
     source_path = source.content.name
@@ -411,6 +465,29 @@ def move_content_from(target, source, *, acting_user=None):
             logger.warning("Could not remove replaced blob %s", scrub(backup_path))
 
 
+def _take_blob_of(target, source, acting_user):
+    """Point *target* at *source*'s blob, then drop *source*.
+
+    ``move_content_from`` under the opaque layout, where the blob stays
+    under its key: the rows change hands and nothing is moved.
+    """
+    with transaction.atomic():
+        replace_content_storage(
+            target,
+            storage_path=source.content.name,
+            size=source.size,
+            content_hash=source.content_hash,
+            viewer=source.viewer,
+            acting_user=acting_user,
+        )
+        # The blob is the target's now: the source's row must not take it
+        # along when its deletion cleans up after it.
+        File.objects.filter(pk=source.pk).update(content="")
+        source.content = None
+        delete_for_good(source, acting_user=acting_user)
+        touch_folders(source.parent_id)
+
+
 def replace_content_storage(
     file_obj,
     *,
@@ -429,9 +506,12 @@ def replace_content_storage(
     ``expected_hash`` that write is replacing. That is what lets a mounted
     client carry a precondition through an upload that takes minutes.
 
-    The ordering constraint is the caller's here: the bytes must not be
-    moved into place until this returns, or a refused write has already
-    overwritten the content it was refused for.
+    The ordering constraint is the caller's here, where the layout mirrors
+    the tree: the bytes must not be moved into place until this returns, or
+    a refused write has already overwritten the content it was refused for.
+    Under the opaque layout *storage_path* is a key of its own, and the blob
+    the row named until then is dropped once the caller's transaction
+    commits.
 
     *storage_path* was derived from *file_obj* as the caller holds it, so
     a rename, a move or a trip to the trash that committed while the claim
@@ -453,9 +533,11 @@ def replace_content_storage(
         processing_status=File.ProcessingStatus.PENDING,
     )
     with transaction.atomic():
-        _write_content_row(file_obj, acting_user, expected_hash, fields)
+        before = _write_content_row(file_obj, acting_user, expected_hash, fields)
         if _location(_claimed_row(file_obj)) != _location(file_obj):
             raise locking.Relocated()
+        if not mirrors_tree():
+            _drop_replaced_blob(before, storage_path)
     for field, value in fields.items():
         setattr(file_obj, field, value)
     # Same ordering constraint, and the same deliberate lack of a guard, as

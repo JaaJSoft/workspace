@@ -45,7 +45,7 @@ from workspace.files.services.transfers import (
     move_onto,
 )
 from workspace.files.services.trash import trash_item
-from workspace.files.storage_layout import live_path
+from workspace.files.storage_layout import live_path, write_key
 
 from . import namespace
 
@@ -564,10 +564,13 @@ class FileResource(_LockKeyed, DAVNonCollection):
             self._file.content_hash if if_match and if_match != "*" else None
         )
 
-        storage_path = live_path(self._file)
-        self._storage_path = storage_path
+        # Where the file sits as the PUT begins, and the key its bytes are
+        # staged for: its tree path where the layout mirrors the tree, a key
+        # of its own otherwise.
+        self._tree_path = live_path(self._file)
+        self._storage_path = write_key(self._file)
         self._write_buf = _StreamingWriteBuffer(
-            self._file.content.storage.staged_writer(storage_path),
+            self._file.content.storage.staged_writer(self._storage_path),
             DjangoFile.DEFAULT_CHUNK_SIZE,
             max_bytes=ceiling,
         )
@@ -656,12 +659,13 @@ class FileResource(_LockKeyed, DAVNonCollection):
                         parent=parent,
                         acting_user=self._user,
                     )
-                # The bytes are staged under the path the file had when the PUT
-                # began; a rename, a move or a trip to the trash since has its
-                # blob somewhere else.
+                # The client wrote to the path the file had when the PUT
+                # began. A rename, a move or a trip to the trash since leaves
+                # another file there, or none - and, where the layout mirrors
+                # the tree, has the blob somewhere else than the staged bytes.
                 if (
                     self._file.deleted_at is not None
-                    or live_path(self._file) != self._storage_path
+                    or live_path(self._file) != self._tree_path
                 ):
                     raise Relocated()
                 replace_content_storage(

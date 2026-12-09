@@ -57,8 +57,10 @@ FILE_UPLOAD_HANDLERS = [
 ]
 
 # Where blobs live: "local" (MEDIA_ROOT, the default) or "s3" (any
-# S3-compatible object storage, configured by the S3_* variables below). The
-# key layout is the same on both: a bucket mirrors what MEDIA_ROOT would hold.
+# S3-compatible object storage, configured by the S3_* variables below). A
+# blob has the same name on both, but the files module does not name its own
+# the same way: a disk mirrors the file tree, a bucket keeps each file under
+# an opaque key (workspace/files/storage_layout.py).
 STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "local").strip().lower() or "local"
 
 # Every backend this instance can reach, by name: the one in use, and the
@@ -117,9 +119,10 @@ if STORAGE_BACKEND not in BLOB_BACKENDS:
 _BLOB_OPTIONS = BLOB_BACKENDS[STORAGE_BACKEND]
 
 # Blob storage (workspace/common/storage). Two aliases over the same backend.
-# "files" holds File.content, whose key is the node's tree path, name as given:
-# a new version goes over the old one, and Django's rewrite of the name would
-# send "a b.txt" and "a_b.txt" to the same key. "default" keeps a taken name's
+# "files" holds File.content under the key the files module gives it. On a
+# disk that is the node's tree path, name as given: a new version goes over
+# the old one, and Django's rewrite of the name would send "a b.txt" and
+# "a_b.txt" to the same key. "default" keeps a taken name's
 # blob and picks another name: mail attachments are keyed by their file name,
 # and two "invoice.pdf" in one account are two blobs.
 _BLOBS = {"BACKEND": "workspace.common.storage.facade.BlobStorage"}

@@ -118,6 +118,34 @@ class CopyBlobsTests(S3TestMixin, SimpleTestCase):
             self.assertEqual(handle.read(), b"a")
         self.assertTrue(self.local.is_dir("files/users/alice/Empty"))
 
+    def test_files_under_opaque_keys_go_to_a_bucket_as_they_are(self):
+        key = "blobs/01999999-0000-7000-8000-000000000000"
+        self.local.save(key, ContentFile(b"opaque"))
+
+        output = self.copy("--to", "s3")
+
+        self.assertIn(key, self.keys())
+        self.assertNotIn("verify_file_storage", output)
+
+    def test_files_under_opaque_keys_reach_a_disk_off_its_tree(self):
+        """Copied as they are: the rows still name them. The disk's layout
+        is for ``verify_file_storage --repair`` to restore, with the rows."""
+        key = "blobs/01999999-0000-7000-8000-000000000000"
+        self.bucket_storage.save(key, ContentFile(b"opaque"))
+
+        output = self.copy("--to", "local")
+
+        with self.local.open(key) as handle:
+            self.assertEqual(handle.read(), b"opaque")
+        self.assertIn("verify_file_storage --repair", output)
+
+    def test_a_bucket_that_mirrors_the_tree_needs_no_repair_on_a_disk(self):
+        self.bucket_storage.save("files/users/alice/a.txt", ContentFile(b"a"))
+
+        output = self.copy("--to", "local")
+
+        self.assertNotIn("verify_file_storage", output)
+
     def test_a_dry_run_writes_nothing(self):
         self.local.save("files/users/alice/a.txt", ContentFile(b"a"))
 

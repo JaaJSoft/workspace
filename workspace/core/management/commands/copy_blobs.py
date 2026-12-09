@@ -1,10 +1,17 @@
 """Copy every blob of the instance from one storage backend to another.
 
-The layout is the same on both sides - a bucket mirrors what MEDIA_ROOT
-holds - so moving an instance between them is a copy, not a transformation.
-Only the directories the app stores blobs under are copied: MEDIA_ROOT can
-also hold the SQLite database and the face detection weights, which are not
-blobs and never belong in a bucket.
+Each blob keeps its name, so the rows that point at it need no change:
+moving an instance between backends is a copy, not a transformation. Only the
+directories the app stores blobs under are copied: MEDIA_ROOT can also hold
+the SQLite database and the face detection weights, which are not blobs and
+never belong in a bucket.
+
+The two backends do not lay the file tree out the same way
+(``workspace.files.storage_layout``): a disk mirrors it, a bucket keeps each
+blob under an opaque key. A file is read where its row says, so a bucket
+serves the tree a disk held as it is. A disk expects more of what a bucket
+held: ``verify_file_storage --repair`` brings those blobs onto the tree
+before the app starts on them.
 """
 
 from datetime import timedelta
@@ -14,11 +21,13 @@ from django.core.management.base import BaseCommand, CommandError
 
 from workspace.common.logging import scrub
 from workspace.common.storage.facade import BlobStorage
+from workspace.files.storage_layout import BLOBS_ROOT
 
 # Every top-level directory a module stores blobs under.
 BLOB_ROOTS = (
-    "files",  # the file tree (files.storage_layout)
-    "trash",  # trashed nodes (files.services.trash_paths)
+    "files",  # the file tree, where storage mirrors it (files.storage_layout)
+    "trash",  # trashed nodes, there too (files.services.trash_paths)
+    BLOBS_ROOT,  # the files kept under opaque keys (files.storage_layout)
     "thumbnails",  # file previews
     "chat",  # message attachments
     "mail",  # mail attachments
@@ -96,9 +105,12 @@ class Command(BaseCommand):
         dry_run = options["dry_run"]
 
         copied = skipped = failed = size = 0
+        off_the_tree = False
         for root in BLOB_ROOTS:
             if not origin.is_dir(root):
                 continue
+            if root == BLOBS_ROOT and destination.moves_by_rename():
+                off_the_tree = True
             existing = {blob.name: blob for blob in destination.iter_blobs(root)}
             for directory in origin.iter_dirs(root):
                 if not dry_run:
@@ -125,5 +137,13 @@ class Command(BaseCommand):
             f"{verb} {copied} blob(s), {size} bytes, from {source} to {target}; "
             f"{skipped} already there."
         )
+        if off_the_tree:
+            self.stdout.write(
+                self.style.WARNING(
+                    f"The files under {BLOBS_ROOT}/ are not where a disk keeps "
+                    f"them. With STORAGE_BACKEND={target} and before the app "
+                    "starts on it, run: manage.py verify_file_storage --repair"
+                )
+            )
         if failed:
             raise CommandError(f"{failed} blob(s) could not be copied; run again.")

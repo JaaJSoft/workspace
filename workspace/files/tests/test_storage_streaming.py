@@ -13,6 +13,7 @@ from django.test import TestCase
 
 from workspace.files.models import File
 from workspace.files.services import tree
+from workspace.files.tests.layouts import tree_layout_only
 
 User = get_user_model()
 
@@ -20,6 +21,7 @@ MB = 1024 * 1024
 PAYLOAD = b"0123456789abcdef" * (MB // 16) * 32  # 32 MB
 
 
+@tree_layout_only
 class StreamedBlobMoveTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="mover", password="pw")

@@ -81,13 +81,12 @@ class SignedDownloadTests(_ObjectStorageContent):
     def test_content_redirects_to_the_blob(self):
         location, query = self._redirect(self.client.get(self.content_url))
 
-        self.assertTrue(
-            urlsplit(location).path.endswith(
-                "/files/users/alice/clip%20%C3%A9t%C3%A9.mp4"
-            )
-        )
+        self.assertTrue(urlsplit(location).path.endswith(f"/{self.file.content.name}"))
         self.assertEqual(query["response-content-type"], ["video/mp4"])
-        self.assertTrue(query["response-content-disposition"][0].startswith("inline;"))
+        # The key says nothing of the file: its name travels in the URL.
+        disposition = query["response-content-disposition"][0]
+        self.assertTrue(disposition.startswith("inline;"))
+        self.assertIn("clip%20%C3%A9t%C3%A9.mp4", disposition)
         self.assertIn("X-Amz-Signature", query)
         self.assertEqual(requests.get(location, timeout=10).content, self.payload)
 

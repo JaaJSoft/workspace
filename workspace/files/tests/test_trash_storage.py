@@ -19,6 +19,7 @@ from workspace.files.services import trash, tree
 from workspace.files.services.content_writes import update_content
 from workspace.files.services.hard_delete import hard_delete_tree
 from workspace.files.services.names import check_name_available
+from workspace.files.tests.layouts import tree_layout_only
 
 User = get_user_model()
 
@@ -39,6 +40,7 @@ class TrashStorageTestCase(IsolatedMediaRootMixin, TestCase):
             hard_delete_tree(node)
 
 
+@tree_layout_only
 class TrashStorageLayoutTests(TrashStorageTestCase):
     def setUp(self):
         super().setUp()
@@ -310,6 +312,7 @@ class GroupTrashStorageTests(TrashStorageTestCase):
         self.user.groups.add(self.group)
         self.root = tree.create_folder(self.user, "Marketing", group=self.group)
 
+    @tree_layout_only
     def test_a_trashed_group_file_leaves_the_shared_tree(self):
         f = tree.create_file(
             self.user,
@@ -348,6 +351,7 @@ class GroupTrashStorageTests(TrashStorageTestCase):
         with second.content.open("rb") as fh:
             self.assertEqual(fh.read(), b"THEIRS")
 
+    @tree_layout_only
     def test_deleting_the_group_trashes_its_files_out_of_the_tree(self):
         f = tree.create_file(
             self.user,

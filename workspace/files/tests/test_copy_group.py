@@ -16,6 +16,7 @@ from django.test import TestCase, override_settings
 from workspace.files.models import File
 from workspace.files.queries import user_group_files_qs
 from workspace.files.services import tree
+from workspace.files.tests.layouts import tree_layout_only
 
 User = get_user_model()
 
@@ -39,6 +40,7 @@ class CopyIntoGroupFolderTests(TestCase):
         copied.refresh_from_db()
         self.assertEqual(copied.group_id, self.group.pk)
 
+    @tree_layout_only
     def test_copied_blob_lands_under_the_group_storage_root(self):
         copied = tree.copy(self._file(), self.group_root, self.user)
         self.assertTrue(

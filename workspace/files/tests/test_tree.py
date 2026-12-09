@@ -23,6 +23,7 @@ from workspace.files.services.locking import Relocated
 from workspace.files.services.names import check_name_available
 from workspace.files.services.refusals import Refusal, Refused
 from workspace.files.services.transfers import move_item
+from workspace.files.tests.layouts import tree_layout_only
 
 User = get_user_model()
 
@@ -99,6 +100,7 @@ class TestCreateFolder(TestCase):
         self.assertEqual(folder.color, "#ff0000")
 
 
+@tree_layout_only
 class TestCreateFolderOnStorage(TestCase):
     """Verify create_folder creates directories on FileSystemStorage."""
 
@@ -182,6 +184,7 @@ class TestRename(TestCase):
         f.refresh_from_db()
         self.assertEqual(f.name, "new.txt")
 
+    @tree_layout_only
     def test_rename_to_a_name_without_extension_keeps_the_blob_at_that_name(self):
         """The blob lives at the node's tree path, the name it was given."""
         content = ContentFile(b"data", name="notes.txt")
@@ -214,6 +217,7 @@ class TestRename(TestCase):
         folder.refresh_from_db()
         self.assertEqual(folder.name, "NewFolder")
 
+    @tree_layout_only
     def test_rename_nested_same_named_folder_only_rewrites_target_segment(self):
         # Layout: Docs/Sub/Docs/file.txt -- the inner "Docs" shares its name
         # with the outer "Docs". Renaming the inner one must rewrite only the
@@ -309,6 +313,7 @@ class TestUpdateContent(TestCase):
         with f.content.storage.open(f.content.name, "rb") as fh:
             self.assertEqual(fh.read(), b"fresh content")
 
+    @tree_layout_only
     def test_a_storage_failure_takes_the_row_with_it(self):
         """The row and the bytes commit together or not at all.
 
@@ -395,6 +400,7 @@ class TestUpdateContent(TestCase):
 
         self.assertEqual(self._blobs_beside(f), ["doc.txt"])
 
+    @tree_layout_only
     def test_a_successful_write_leaves_no_staging_file_behind(self):
         f = tree.create_file(
             self.user,
@@ -571,8 +577,9 @@ class TestReplaceContentStorage(TestCase):
         self.assertEqual(f.content.name, "dav/streamed/doc.txt")
 
     def test_refused_for_a_file_moved_since_it_was_loaded(self):
-        """The caller staged its bytes under a path derived from the row as it
-        loaded it; a move that committed while the claim waited empties it."""
+        """The caller wrote for the file as it loaded it. Where the storage
+        mirrors the tree its bytes are staged under a path derived from that
+        row, which a move that committed while the claim waited empties."""
         folder = tree.create_folder(self.user, "Docs")
         f = tree.create_file(
             self.user,
@@ -582,6 +589,7 @@ class TestReplaceContentStorage(TestCase):
         )
         loaded = File.objects.get(pk=f.pk)
         tree.rename(folder, "Archive")
+        moved = File.objects.get(pk=f.pk)
 
         with self.assertRaises(Relocated):
             replace_content_storage(
@@ -592,7 +600,8 @@ class TestReplaceContentStorage(TestCase):
             )
 
         f.refresh_from_db()
-        self.assertEqual(f.content.name, "files/users/svcuser_rcs/Archive/doc.txt")
+        self.assertEqual(f.content.name, moved.content.name)
+        self.assertEqual(f.content_hash, moved.content_hash)
 
     def test_refused_for_a_file_trashed_since_it_was_loaded(self):
         """The trash leaves the tree path as it was and moves the blob all the
@@ -604,6 +613,7 @@ class TestReplaceContentStorage(TestCase):
         )
         loaded = File.objects.get(pk=f.pk)
         trash.soft_delete(f, acting_user=self.user)
+        trashed = File.objects.get(pk=f.pk)
 
         with self.assertRaises(Relocated):
             replace_content_storage(
@@ -614,7 +624,8 @@ class TestReplaceContentStorage(TestCase):
             )
 
         f.refresh_from_db()
-        self.assertEqual(f.content.name, f"trash/users/svcuser_rcs/{f.uuid}/doc.txt")
+        self.assertEqual(f.content.name, trashed.content.name)
+        self.assertEqual(f.content_hash, trashed.content_hash)
 
 
 class TestCopy(TestCase):
@@ -805,6 +816,7 @@ class TestMoveOnStorage(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             tree.move(node, parent)
 
+    @tree_layout_only
     def test_move_folder_moves_directory_on_disk(self):
         src = tree.create_folder(self.user, "Src")
         dest = tree.create_folder(self.user, "Dest")
@@ -817,6 +829,7 @@ class TestMoveOnStorage(TestCase):
         self.assertFalse(self._is_dir("Src", "Child"))
         self.assertTrue(self._is_dir("Dest", "Child"))
 
+    @tree_layout_only
     def test_move_folder_to_root(self):
         parent = tree.create_folder(self.user, "Parent")
         child = tree.create_folder(self.user, "Child", parent=parent)
@@ -828,6 +841,7 @@ class TestMoveOnStorage(TestCase):
         self.assertFalse(self._is_dir("Parent", "Child"))
         self.assertTrue(self._is_dir("Child"))
 
+    @tree_layout_only
     def test_move_folder_updates_descendant_content_names(self):
         src = tree.create_folder(self.user, "Src")
         dest = tree.create_folder(self.user, "Dest")
@@ -850,6 +864,7 @@ class TestMoveOnStorage(TestCase):
             f"Expected path starting with files/users/moveuser/Dest/Src/, got {new_content_name}",
         )
 
+    @tree_layout_only
     def test_move_file_moves_on_disk(self):
         src = tree.create_folder(self.user, "Src")
         dest = tree.create_folder(self.user, "Dest")
@@ -918,6 +933,7 @@ class TestMoveFromStaleInstance(TestCase):
         self.stale = File.objects.get(pk=self.node.pk)
         with self.captureOnCommitCallbacks(execute=True):
             tree.move(File.objects.get(pk=self.node.pk), self.second)
+        self.blob = File.objects.get(pk=self.node.pk).content.name
         self.long_ago = timezone.now() - timedelta(days=1)
         File.objects.filter(
             pk__in=[self.first.pk, self.second.pk, self.third.pk]
@@ -931,8 +947,8 @@ class TestMoveFromStaleInstance(TestCase):
     def _assert_still_in_second(self):
         current = File.objects.get(pk=self.node.pk)
         self.assertEqual(current.parent_id, self.second.pk)
-        self.assertTrue(default_storage.is_file(current.content.name))
-        self.assertIn("/Second/", current.content.name)
+        self.assertEqual(current.content.name, self.blob)
+        self.assertTrue(default_storage.is_file(self.blob))
 
     def _assert_undated(self, *folders):
         for folder in folders:

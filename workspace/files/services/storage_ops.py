@@ -1,8 +1,11 @@
 """Where a node's bytes sit on storage, and what moves, copies or drops them.
 
-The paths a row's blob and a folder's directory derive from, live or
-trashed, and the storage half of every tree operation. Each move is
-journaled (``relocations``) from before it touches a blob.
+The storage half of every tree operation. Where the layout mirrors the tree
+(``storage_layout``), a row's blob and a folder's directory derive their path
+from the node, live or trashed, and follow it: each move is journaled
+(``relocations``) from before it touches a blob. Under the opaque layout a
+blob stays where it was written and the row is all there is to change, so
+the moves below do nothing there.
 """
 
 import logging
@@ -18,7 +21,7 @@ from workspace.common.logging import scrub
 from workspace.common.text import caseless
 
 from ..models import File, canonical_name
-from ..storage_layout import FILES_ROOT, live_path
+from ..storage_layout import FILES_ROOT, live_path, mirrors_tree
 from . import relocations, trash_paths
 from .content_hash import hash_stream
 
@@ -26,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 
 def node_storage_path(node):
-    """Where *node*'s bytes belong according to its row, trashed or not.
+    """Where the tree layout puts *node*'s bytes, trashed or not.
 
     A trashed node lives under ``trash/`` instead of the live tree; see
     ``trash_paths`` for why and for the layout.
@@ -60,7 +63,7 @@ def reconcile_trashed_children(node, trashed_at):
     directory. A child trashed on its own before already has a directory of
     its own, and its live path may belong to the node that replaced it.
     """
-    if node.node_type != File.NodeType.FOLDER:
+    if node.node_type != File.NodeType.FOLDER or not mirrors_tree():
         return
     still_trashed = (
         File.objects.filter(
@@ -81,8 +84,13 @@ def reconcile_trashed_children(node, trashed_at):
 
 
 def ensure_folder_on_storage(folder):
-    """Keep the folder's directory on storage, even while it is empty."""
-    default_storage.make_dir(node_storage_path(folder))
+    """Keep the folder's directory on storage, even while it is empty.
+
+    Only where the layout mirrors the tree: a folder is a row and nothing
+    else under the opaque one.
+    """
+    if mirrors_tree():
+        default_storage.make_dir(node_storage_path(folder))
 
 
 def delete_node_storage(node):
@@ -110,6 +118,9 @@ def _delete_file_storage(node):
     if not node.content:
         return
     file_path = node.content.name
+    if not mirrors_tree():
+        drop_blob(file_path)
+        return
     try:
         if file_path and default_storage.exists(file_path):
             default_storage.delete(file_path)
@@ -140,6 +151,10 @@ def _remove_empty_parents(dir_path):
 
 
 def _delete_folder_storage(node):
+    # A folder holds nothing of its own under the opaque layout, and the path
+    # its name derives may be where a folder renamed since left its blobs.
+    if not mirrors_tree():
+        return
     try:
         storage_path = node_storage_path(node)
         # Fail closed on '.'/'..' components: they resolve to an ancestor
@@ -278,8 +293,11 @@ def move_node_storage(node, source, destination):
     riding inside it) before touching the disk, so the rename is the last
     step: a failure there leaves the surrounding transaction free to roll
     back with nothing moved.
+
+    Nothing moves under the opaque layout: a blob stays under its key
+    whatever happens to its node.
     """
-    if source == destination:
+    if source == destination or not mirrors_tree():
         return
 
     is_folder = node.node_type == File.NodeType.FOLDER
@@ -297,6 +315,26 @@ def move_node_storage(node, source, destination):
 
     if _relocate_on_storage(source, destination, expect_dir=is_folder):
         logger.info("Moved %s -> %s", scrub(source), scrub(destination))
+
+
+def drop_blob(name):
+    """Delete a blob no row names any more.
+
+    Best effort: one that stays is nobody's, and the orphan sweep takes it
+    (``orphan_blobs``).
+    """
+    try:
+        default_storage.delete(name)
+    except OSError as exc:
+        logger.warning("Could not delete blob %s: %s", scrub(name), scrub(exc))
+
+
+def drop_blob_on_commit(name):
+    """Delete a blob once the transaction that stopped naming it commits.
+
+    A rollback puts the row back on it, and it stays.
+    """
+    transaction.on_commit(lambda: drop_blob(name))
 
 
 def unique_copy_name(base_name, node_type, existing_names):

@@ -21,6 +21,10 @@ case or accent encoding, whether or not the disk does:
   row of that name already exists.
 
 Only a user's personal tree is walked: group folders are not synced.
+
+And only where the storage mirrors the tree (``storage_layout``). Under the
+opaque layout a blob's key says nothing of a name or a folder, so storage
+holds nothing a row could be made for, and a sync changes nothing.
 """
 
 import logging
@@ -36,7 +40,7 @@ from workspace.common.text import caseless
 
 from ..models import File, canonical_name
 from ..queries import user_files_qs
-from ..storage_layout import user_root
+from ..storage_layout import mirrors_tree, user_root
 from . import relocations, trash, tree
 from .shortcuts import rename_aside
 from .storage_ops import unique_copy_name
@@ -275,6 +279,8 @@ class _Level:
 def sync_user_tree(user, *, dry_run=False, log=None) -> SyncResult:
     """Sync *user*'s whole personal tree with their directory."""
     result = SyncResult()
+    if not mirrors_tree():
+        return result
     storage_prefix = user_root(user.username)
 
     if not default_storage.is_dir(storage_prefix):
@@ -302,6 +308,8 @@ def sync_folder_level(user, folder=None, *, dry_run=False, log=None) -> SyncResu
     ):
         raise NotPersonalFolder()
     result = SyncResult()
+    if not mirrors_tree():
+        return result
 
     storage_prefix = user_root(user.username)
     if folder is not None:

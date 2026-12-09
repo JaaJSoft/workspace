@@ -13,9 +13,10 @@ from workspace.common.logging import scrub
 from workspace.common.text import caseless
 
 from ..models import File, canonical_name, tree_q
+from ..storage_layout import mirrors_tree, new_blob_key
 from . import bucket_usage
 from .folder_dates import touch_folders
-from .storage_ops import blob_held_elsewhere, unique_copy_name
+from .storage_ops import blob_held_elsewhere, drop_blob, unique_copy_name
 
 logger = logging.getLogger(__name__)
 
@@ -76,22 +77,39 @@ class _Staged:
         self.name = name
 
 
+class _Stored:
+    """Bytes written under the key their row will name, waiting for it."""
+
+    def __init__(self, name):
+        self.name = name
+        self.named = False
+
+
 @contextmanager
 def _staged(content):
     """*content* written out before any transaction opens.
 
     The transaction that inserts the row holds SQLite's write lock from its
     first statement, so the bytes - a large copy, an upload spooled on another
-    device - must not be written inside it. A storage that moves a blob by
-    copying it would write them a second time, inside the transaction all the
-    same, and gets *content* back as is.
+    device - must not be written inside it.
+
+    Where the layout mirrors the tree the blob's path derives from the name
+    the INSERT is about to claim, so the bytes wait in the staging area and
+    are renamed into place once the row holds the name. Under the opaque
+    layout they go straight under their own key, which nothing can hold
+    already, and stay there unless no row comes to name them.
     """
     if content is None:
         yield None
         return
     storage = File._meta.get_field("content").storage
-    if not storage.moves_by_rename():
-        yield content
+    if not mirrors_tree():
+        stored = _Stored(storage.save(new_blob_key(), content))
+        try:
+            yield stored
+        finally:
+            if not stored.named:
+                drop_blob(stored.name)
         return
     staged = storage.save(posixpath.join(STAGING_DIR, uuid.uuid4().hex), content)
     try:
@@ -144,16 +162,21 @@ def _place(storage, staged, node):
 
 
 def _insert(node, content):
-    """INSERT *node*, then move *content* to the path its name derives from.
+    """INSERT *node* over the bytes :func:`_staged` wrote out for it.
 
-    The row goes first because it is what reserves the name: the blob path
-    derives from the name and the storage overwrites in place, so bytes put
-    there before a refused INSERT would land on the sibling that holds the
-    name. Both commit together, so a failed move takes the row with it.
+    Where the layout mirrors the tree the row goes first because it is what
+    reserves the name: the blob path derives from the name and the storage
+    overwrites in place, so bytes put there before a refused INSERT would
+    land on the sibling that holds the name. The staged bytes are then moved
+    to that path, and both commit together: a failed move takes the row with
+    it. Under the opaque layout the bytes already sit under their key, and
+    the row only has to name it.
     """
     field = File._meta.get_field("content")
     with transaction.atomic():
-        if content is not None:
+        if isinstance(content, _Stored):
+            node.content = content.name
+        elif content is not None:
             node.path = File._build_path_for(node.name, node.parent_id)
             node.content = field.storage.get_available_name(
                 field.generate_filename(node, node.name),
@@ -164,16 +187,10 @@ def _insert(node, content):
         touch_folders(node.parent_id)
         if isinstance(content, _Staged):
             _place(field.storage, content, node)
-        elif content is not None:
-            if blob_held_elsewhere(field.storage, node.content.name, node):
-                raise NameTaken()
-            stored = field.storage.save(node.content.name, content)
-            if stored != node.content.name:
-                # A storage that renames around a collision moved the blob.
-                File.objects.filter(pk=node.pk).update(content=stored)
-                node.content = stored
         if node.node_type == File.NodeType.FILE and node.size:
             bucket_usage.charge_row(node.owner_id, node.group_id, node.size)
+    if isinstance(content, _Stored):
+        content.named = True
     return node
 
 

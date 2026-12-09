@@ -14,10 +14,12 @@ from django.core.files.storage import default_storage
 from django.test import TestCase
 
 from workspace.files.services import tree
+from workspace.files.tests.layouts import tree_layout_only
 
 User = get_user_model()
 
 
+@tree_layout_only
 class FailedStorageMoveTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="mover", password="pw")

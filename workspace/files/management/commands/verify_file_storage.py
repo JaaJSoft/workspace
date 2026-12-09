@@ -1,9 +1,12 @@
-"""Check that the stored blobs mirror the file tree, and put right what can be.
+"""Check that storage holds what the rows say, and put right what can be.
 
-A file's blob sits at its node's tree path (under ``trash/`` while trashed),
-and a folder has a directory, kept by a marker on object storage when empty.
-That is what makes a bucket or a media directory readable without the
-database, and what the sync relies on; nothing else checks it.
+Every file's blob is where its row names it, and no blob is left that no row
+names. Where the storage mirrors the tree (``storage_layout``) there is more
+to hold: a file's blob sits at its node's tree path (under ``trash/`` while
+trashed), and a folder has a directory. That is what makes a media directory
+readable without the database, and what the sync relies on; nothing else
+checks it. It is also what brings the blobs copied from a bucket, which sit
+under opaque keys, onto the tree a disk expects.
 """
 
 from datetime import timedelta
@@ -19,12 +22,14 @@ from workspace.files.services import (
     trash_paths,
     tree,
 )
+from workspace.files.storage_layout import BLOBS_ROOT, FILES_ROOT, mirrors_tree
 
 
 class Command(BaseCommand):
     help = (
-        "Verify that every file's blob exists at its tree path and every folder "
-        "has a directory; list the blobs no file points at. --repair puts right "
+        "Verify that every file's blob exists and list the blobs no file points "
+        "at; on a storage that mirrors the tree, also that every blob sits at "
+        "its tree path and every folder has a directory. --repair puts right "
         "what can be."
     )
 
@@ -34,9 +39,10 @@ class Command(BaseCommand):
             action="store_true",
             help=(
                 "Settle the moves a dead worker or a rolled-back transaction "
-                "left unfinished, compose the names stored decomposed, move each "
-                "blob off its tree path back onto it, and give every folder "
-                "without a directory one."
+                "left unfinished and compose the names stored decomposed; on a "
+                "storage that mirrors the tree, also move each blob off its "
+                "tree path back onto it and give every folder without a "
+                "directory one."
             ),
         )
         parser.add_argument(
@@ -59,15 +65,22 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         limit = options["limit"]
+        # Under the opaque layout a blob has no place to be but where its row
+        # says, and a folder nothing on storage: the tree checks do not apply.
+        mirrored = mirrors_tree()
         if options["repair"]:
-            self._repair(timedelta(minutes=options["settle_after"]), limit)
+            self._repair(timedelta(minutes=options["settle_after"]), limit, mirrored)
 
         storage = File._meta.get_field("content").storage
         blobs, directories = set(), set()
-        for root in ("files", trash_paths.TRASH_ROOT):
+        # Both layouts' roots on either storage: a bucket filled under the
+        # tree layout keeps those keys, and a disk filled from a bucket holds
+        # opaque ones until --repair moves them.
+        for root in (FILES_ROOT, trash_paths.TRASH_ROOT, BLOBS_ROOT):
             if storage.is_dir(root):
                 blobs.update(blob.name for blob in storage.iter_blobs(root))
-                directories.update(storage.iter_dirs(root))
+                if mirrored:
+                    directories.update(storage.iter_dirs(root))
 
         missing, misplaced, dirless, decomposed, referenced = [], [], [], [], set()
         nodes = File.objects.select_related("owner", "parent__owner").order_by("path")
@@ -75,7 +88,7 @@ class Command(BaseCommand):
             if node.deleted_at is None and node.name != canonical_name(node.name):
                 decomposed.append(f"{node.pk} {node.path}")
             if node.node_type == File.NodeType.FOLDER:
-                if storage_ops.node_storage_path(node) not in directories:
+                if mirrored and storage_ops.node_storage_path(node) not in directories:
                     dirless.append(node)
                 continue
             if not node.content:
@@ -84,7 +97,7 @@ class Command(BaseCommand):
             referenced.add(name)
             if name not in blobs:
                 missing.append(f"{node.pk} {name}")
-            elif name != storage_ops.node_storage_path(node):
+            elif mirrored and name != storage_ops.node_storage_path(node):
                 misplaced.append(
                     f"{node.pk} {name} (expected {storage_ops.node_storage_path(node)})"
                 )
@@ -92,13 +105,18 @@ class Command(BaseCommand):
         pending = relocations.entries()
 
         self._report("file(s) whose blob is missing", missing, limit)
-        self._report("blob(s) off their file's tree path", misplaced, limit)
+        if mirrored:
+            self._report("blob(s) off their file's tree path", misplaced, limit)
         self._report("blob(s) no file points at", orphans, limit)
-        self._report(
-            "folder(s) without a directory",
-            [f"{node.pk} {storage_ops.node_storage_path(node)}" for node in dirless],
-            limit,
-        )
+        if mirrored:
+            self._report(
+                "folder(s) without a directory",
+                [
+                    f"{node.pk} {storage_ops.node_storage_path(node)}"
+                    for node in dirless
+                ],
+                limit,
+            )
         self._report("name(s) stored decomposed", decomposed, limit)
         self._report(
             "move(s) not finished yet",
@@ -117,7 +135,7 @@ class Command(BaseCommand):
             raise CommandError(f"{len(missing)} file(s) point at a blob that is gone.")
         self.stdout.write(self.style.SUCCESS("Every file's blob is in storage."))
 
-    def _repair(self, settle_after, limit):
+    def _repair(self, settle_after, limit, mirrored):
         settled = relocations.settle_stale(older_than=settle_after)
         self.stdout.write(
             f"Settled {settled.entries} unfinished move(s): dropped "
@@ -146,6 +164,8 @@ class Command(BaseCommand):
                 refused.append(f"{pk} {path}: {exc}")
         self.stdout.write(f"Composed {renamed} decomposed name(s).")
         self._report("name(s) left decomposed", refused, limit)
+        if not mirrored:
+            return
 
         moved, repointed, kept = 0, 0, []
         storage = File._meta.get_field("content").storage

@@ -37,10 +37,11 @@ class StaleContent(Exception):
 class Relocated(Exception):
     """A write was refused because the file moved while its bytes were staged.
 
-    An upload staged under the path the file had when it began cannot follow
-    a rename, a move or a trip to the trash that committed meanwhile: that
-    move deletes what is left under the old path once it commits, bytes
-    published there included.
+    The caller wrote for the file as it was when the upload began, and a
+    rename, a move or a trip to the trash committed meanwhile. Where the
+    storage mirrors the tree the bytes cannot follow: they are staged under
+    the path the file had, and that move deletes what is left there once it
+    commits, bytes published there included.
     """
 
     def __init__(self):

@@ -1,5 +1,4 @@
 import io
-import posixpath
 import zipfile
 from unittest.mock import patch
 
@@ -285,7 +284,7 @@ class ExtractZipServiceTests(TestCase):
                 extract_zip(archive, self.dest, acting_user=self.user)
 
         self.assertEqual(File.objects.filter(parent=self.dest).count(), 0)
-        self.assertEqual([posixpath.basename(blob) for blob in blobs], ["ok.txt"])
+        self.assertEqual(len(blobs), 1)
         self.assertFalse(default_storage.exists(blobs[0]))
 
     def test_extract_streams_entries_via_tempfile_not_contentfile(self):

@@ -12,6 +12,7 @@ from django.test import TestCase
 from workspace.common.tests.migrations import schema_editor_stub
 from workspace.files.models import File
 from workspace.files.services import trash, tree
+from workspace.files.tests.layouts import tree_layout_only
 
 migration = importlib.import_module(
     "workspace.files.migrations.0063_resolve_duplicate_names"
@@ -231,6 +232,7 @@ class ResolveDuplicateNamesMigrationTests(TestCase):
         self.assertEqual(self._read(keeper), b"bytes")
         self.assertEqual(self._read(twin), b"bytes")
 
+    @tree_layout_only
     def test_a_duplicate_folder_takes_its_own_subtree_along(self):
         keeper = self._row("Docs", node_type="folder")
         kept_child = self._row("x.txt", b"kept", parent=keeper)
@@ -253,6 +255,7 @@ class ResolveDuplicateNamesMigrationTests(TestCase):
         self.assertEqual(self._read(kept_child), b"kept")
         self.assertEqual(kept_child.path, "Docs/x.txt")
 
+    @tree_layout_only
     def test_a_file_row_pointing_at_a_directory_leaves_the_directory_alone(self):
         folder = self._row("Docs", node_type="folder")
         inside = self._row("x.txt", b"inside", parent=folder)

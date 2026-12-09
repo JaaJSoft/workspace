@@ -22,6 +22,7 @@ from workspace.files.services.optimization import converted_name, optimize_item
 from workspace.files.services.refusals import Refusal, Refused
 from workspace.files.services.transfers import Outcome
 from workspace.files.services.trash import restore, soft_delete
+from workspace.files.tests.layouts import tree_layout_only
 from workspace.files.tests.operations import outcome_of, run_operation
 from workspace.photos.services.exif import read_metadata
 
@@ -334,6 +335,7 @@ class OptimizeItemTests(OptimizeFixture):
             (recovered.name, _read(recovered)), ("recovered.jpg", self.original)
         )
 
+    @tree_layout_only
     def test_bytes_another_file_put_at_the_old_path_are_not_converted(self):
         # Loaded before the rename, as the operation runner holds it.
         loaded = File.objects.get(pk=self.photo.pk)

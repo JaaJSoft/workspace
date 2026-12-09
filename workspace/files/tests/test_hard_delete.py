@@ -83,11 +83,16 @@ class HardDeleteBatchingTests(APITestCase):
     def _trash_dir_on_disk(self, root):
         return trash_dir(root)
 
+    def _blobs(self):
+        files = File.objects.filter(owner=self.user).with_blob()
+        return list(files.values_list("content", flat=True))
+
     def test_emptying_the_trash_deletes_in_bounded_batches(self):
         root = self._build_tree()
         tree_size = File.objects.filter(owner=self.user).count()
         self.assertEqual(tree_size, 111)
-        self.assertTrue(default_storage.is_dir(self._trash_dir_on_disk(root)))
+        blobs = self._blobs()
+        self.assertTrue(all(default_storage.is_file(blob) for blob in blobs))
 
         with collector_peak() as state:
             response = run_operation(self.client, "empty_trash")
@@ -95,6 +100,7 @@ class HardDeleteBatchingTests(APITestCase):
         self.assertEqual(outcome_of(response), ({"done": 1}, []))
         self.assertLessEqual(state["peak"], BATCH_SIZE)
         self.assertFalse(File.objects.filter(owner=self.user).exists())
+        self.assertFalse(any(default_storage.exists(blob) for blob in blobs))
         self.assertFalse(default_storage.exists(self._trash_dir_on_disk(root)))
 
     def test_a_level_wider_than_one_statement_binds(self):

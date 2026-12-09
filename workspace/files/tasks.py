@@ -248,6 +248,18 @@ def settle_relocations():
     }
 
 
+@shared_task(name="files.purge_orphan_blobs", priority=BACKGROUND_PRIORITY)
+def purge_orphan_blobs():
+    """Delete the blobs under opaque keys that no file has named for a day:
+    what a killed worker or a rolled-back write stored and never used."""
+    from workspace.files.services.orphan_blobs import purge_orphans
+
+    purged = purge_orphans()
+    if purged:
+        logger.info("Removed %d orphan blob(s)", purged)
+    return {"purged": purged}
+
+
 # Each pass queues one catch_up_file task per pending file of every
 # registered processor (services/processors.py), so the work spreads over every
 # worker. The bound, per processor, caps what one pass puts on the broker; a

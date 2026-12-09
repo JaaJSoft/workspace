@@ -11,6 +11,7 @@ from django.core.files.base import ContentFile
 from django.test import TestCase
 
 from workspace.files.services import tree
+from workspace.files.tests.layouts import tree_layout_only
 
 User = get_user_model()
 
@@ -34,6 +35,7 @@ class StorageNameTests(TestCase):
         self.assertEqual(self.read(first), b"first")
         self.assertEqual(self.read(second), b"second")
 
+    @tree_layout_only
     def test_the_blob_sits_at_the_node_tree_path(self):
         folder = tree.create_folder(self.user, "My Docs")
         f = tree.create_file(

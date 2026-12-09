@@ -402,11 +402,53 @@ class DatasetTests(SimpleTestCase):
             with self.subTest(tag=tag.text):
                 self.assertEqual(len(tag.labels), 1)
 
+    def test_a_tag_is_right_on_one_of_its_narrower_labels(self):
+        food = dataset.Query("food", "", ("Food",), ("Dish", "Cuisine"))
+
+        self.assertTrue(food.matches(frozenset({"Food"})))
+        self.assertTrue(food.matches(frozenset({"Dish", "Table"})))
+        self.assertFalse(food.matches(frozenset({"Table"})))
+
+    def test_a_query_needs_every_label_and_no_narrower_one(self):
+        both = dataset.Query("dog in the snow", "", ("Dog", "Snow"))
+
+        self.assertTrue(both.matches(frozenset({"Dog", "Snow", "Tree"})))
+        self.assertFalse(both.matches(frozenset({"Dog"})))
+
     def test_every_query_asks_for_labels_and_speaks_french(self):
         for query in dataset.QUERIES:
             with self.subTest(query=query.text):
                 self.assertTrue(query.labels)
                 self.assertTrue(query.french)
+
+
+class CachedVectorsTests(SimpleTestCase):
+    PHOTOS = [dataset.BenchPhoto("a", frozenset({"Dog"}))]
+    QUERIES = [dataset.Query("dog", "chien", ("Dog",))]
+
+    def test_a_change_to_the_texts_alone_keeps_the_photos_vectors(self):
+        before = bench._fingerprints(self.PHOTOS, self.QUERIES, [], 10, True)
+        renamed = [dataset.Query("puppy", "chiot", ("Dog",))]
+
+        after = bench._fingerprints(self.PHOTOS, renamed, [], 10, True)
+
+        self.assertEqual(before["images"], after["images"])
+        self.assertNotEqual(before["texts"], after["texts"])
+
+    def test_the_video_frames_are_part_of_the_photos_vectors(self):
+        with_frames = bench._fingerprints(self.PHOTOS, self.QUERIES, [], 10, True)
+        without = bench._fingerprints(self.PHOTOS, self.QUERIES, [], 10, False)
+
+        self.assertNotEqual(with_frames["images"], without["images"])
+
+    def test_the_photos_are_filmed_once_and_only_when_asked(self):
+        footage = bench.Footage(self.PHOTOS, {}, "frames")
+        with patch.object(bench, "film_all") as film_all:
+            self.assertFalse(film_all.called)
+            self.assertEqual(footage.ready(), "frames")
+            footage.ready()
+
+        film_all.assert_called_once_with(self.PHOTOS, {}, "frames")
 
 
 @override_settings(PHOTOS_EMBEDDING_BACKEND="fake")

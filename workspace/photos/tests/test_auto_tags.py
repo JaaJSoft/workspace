@@ -143,6 +143,47 @@ class ClassicTagTests(AutoTagTestCase):
 
         self.assertEqual(_tags(red), set())
 
+    def _catch_up(self):
+        pending = list(get_processor("auto_tags").pending_files())
+        for file_obj in pending:
+            refresh_auto_tags(file_obj)
+        return pending
+
+    def test_a_tag_the_table_gains_reaches_the_photos_tagged_before(self):
+        blue = library_photo(self.user, "blue.jpg", BLUE)
+        self.assertEqual(_tags(blue), set())
+
+        with patch.object(
+            FakeEmbeddingBackend, "tag_thresholds", {"red": 0.1, "blue": 0.1}
+        ):
+            pending = self._catch_up()
+
+            self.assertEqual(pending, [blue])
+            self.assertEqual(_tags(blue), {("Blue", FileTag.Source.AUTO)})
+            self.assertFalse(pending_auto_tags_qs().exists())
+
+    def test_a_tag_taken_off_stays_off_when_the_table_grows(self):
+        red = library_photo(self.user, "red.jpg", RED)
+        FileTag.objects.filter(file=red).delete()
+
+        with patch.object(
+            FakeEmbeddingBackend, "tag_thresholds", {"red": 0.2, "blue": 0.1}
+        ):
+            self.assertEqual(self._catch_up(), [red])
+
+        self.assertEqual(_tags(red), set())
+
+    def test_a_tag_the_table_drops_then_takes_back_is_not_judged_again(self):
+        red = library_photo(self.user, "red.jpg", RED)
+        FileTag.objects.filter(file=red).delete()
+
+        with patch.object(FakeEmbeddingBackend, "tag_thresholds", {"blue": 0.1}):
+            self._catch_up()
+        self._catch_up()
+
+        self.assertEqual(_tags(red), set())
+        self.assertFalse(pending_auto_tags_qs().exists())
+
     def test_a_new_vector_tags_the_photo_again(self):
         photo = library_photo(self.user, "photo.jpg", BLUE)
         self.assertEqual(_tags(photo), set())

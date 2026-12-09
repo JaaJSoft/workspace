@@ -13,9 +13,11 @@ placed for it before, whatever it is called now, else the tag of its name in
 the owner's language (matched case-insensitively, created on first use with
 the classic tag's icon).
 
-A file is tagged once, after it is embedded (``PhotoEmbedding.auto_tagged_at``,
-stamped on every row of the file, reset with every new vector): a tag its
-owner took off stays off.
+A file is judged once for each tag, after it is embedded: its rows record
+the tags it was judged for (``PhotoEmbedding.auto_tags_judged``, reset with
+every new vector or a new owner), so a tag its owner took off stays off. A
+table that gains a tag (a new vocabulary, a refitted model) sends the files
+judged under the previous one back to the catch-up, for the new tags alone.
 
 Only personal files: a Tag belongs to its owner, and the files API tags
 nothing else. Runs in the worker, after the embedding and from the hourly
@@ -29,7 +31,7 @@ import logging
 
 import numpy as np
 from django.core.cache import cache
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone, translation
 from django.utils.translation import gettext
 
@@ -85,6 +87,12 @@ def vocabulary(thresholds):
     return tags, vectors, np.array([thresholds[tag.text] for tag in tags])
 
 
+def table_digest(thresholds):
+    """What PhotoEmbedding.auto_tag_table records of the table *thresholds*:
+    the tags it holds, whatever their thresholds."""
+    return hashlib.sha256("\n".join(sorted(thresholds)).encode()).hexdigest()[:16]
+
+
 def tags_for(vectors, thresholds):
     """The classic tags of the table *thresholds* the frames *vectors* (unit
     length, a row each: a photo's one, a video's key frames) show: those
@@ -119,15 +127,21 @@ def owner_tag_ids(owner, classics):
 
 
 def tag_file(row):
-    """Give the photo or video of the PhotoEmbedding *row* its automatic
-    tags, once: a video from all its key frames together.
+    """Give the photo or video of the PhotoEmbedding *row* the automatic tags
+    it was never judged for: a video from all its key frames together.
 
     Returns True when the file is settled: tagged, or nothing to tag (no
     vector, a group file, trashed, the owner turned the tags off). A file
-    tagged already is left as it is.
+    judged under the current table already is left as it is.
     """
-    if row.auto_tagged_at is not None:
+    # A video's rows are its key frames, each with its timestamp.
+    is_video = row.timestamp is not None
+    thresholds = video_tag_thresholds() if is_video else tag_thresholds()
+    if row.auto_tagged_at is not None and row.auto_tag_table == table_digest(
+        thresholds
+    ):
         return True
+    judged = set(row.auto_tags_judged) if row.auto_tagged_at is not None else set()
     file_obj = row.file
     # The file's rows are written together: those of the vector in hand.
     rows = list(
@@ -151,9 +165,10 @@ def tag_file(row):
         and auto_tags(file_obj.owner)
     )
     if taggable:
-        is_video = any(timestamp is not None for _pk, timestamp, _e in rows)
-        thresholds = video_tag_thresholds() if is_video else tag_thresholds()
-        tag_ids = owner_tag_ids(file_obj.owner, tags_for(np.stack(vectors), thresholds))
+        shown = tags_for(np.stack(vectors), thresholds)
+        tag_ids = owner_tag_ids(
+            file_obj.owner, [tag for tag in shown if tag.text not in judged]
+        )
         # A tag the file already carries, by hand or not, keeps its row.
         FileTag.objects.bulk_create(
             [
@@ -167,7 +182,11 @@ def tag_file(row):
     # again.
     PhotoEmbedding.objects.filter(
         pk__in=[pk for pk, _timestamp, _embedding in rows], owner_id=row.owner_id
-    ).update(auto_tagged_at=timezone.now())
+    ).update(
+        auto_tagged_at=timezone.now(),
+        auto_tags_judged=sorted(judged | set(thresholds)),
+        auto_tag_table=table_digest(thresholds),
+    )
     return True
 
 
@@ -183,14 +202,23 @@ def tag_file_safely(row):
 
 def pending_auto_tags_qs(*, reanalyze=False):
     """The live personal photos and videos embedded with a vector of the
-    current model but not tagged yet."""
+    current model but not judged under its current tag table yet."""
     rows = PhotoEmbedding.objects.filter(
         file=OuterRef("pk"),
         embedding__isnull=False,
         model=get_embedding_backend().model_key,
     )
     if not reanalyze:
-        rows = rows.filter(auto_tagged_at__isnull=True)
+        judged_photo = Q(
+            timestamp__isnull=True, auto_tag_table=table_digest(tag_thresholds())
+        )
+        judged_video = Q(
+            timestamp__isnull=False,
+            auto_tag_table=table_digest(video_tag_thresholds()),
+        )
+        rows = rows.exclude(
+            Q(auto_tagged_at__isnull=False) & (judged_photo | judged_video)
+        )
     return File.objects.alive().filter(Exists(rows), group__isnull=True)
 
 

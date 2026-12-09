@@ -359,6 +359,114 @@ msgstr "Capture d'écran"
 msgid "Document"
 msgstr "Document"
 
+#: services/tag_vocabulary.py
+msgid "Food"
+msgstr "Nourriture"
+
+#: services/tag_vocabulary.py
+msgid "Dessert"
+msgstr "Dessert"
+
+#: services/tag_vocabulary.py
+msgid "Ice cream"
+msgstr "Glace"
+
+#: services/tag_vocabulary.py
+msgid "Drinks"
+msgstr "Boissons"
+
+#: services/tag_vocabulary.py
+msgid "Pizza"
+msgstr "Pizza"
+
+#: services/tag_vocabulary.py
+msgid "Barbecue"
+msgstr "Barbecue"
+
+#: services/tag_vocabulary.py
+msgid "Church"
+msgstr "Église"
+
+#: services/tag_vocabulary.py
+msgid "Castle"
+msgstr "Château"
+
+#: services/tag_vocabulary.py
+msgid "Animals"
+msgstr "Animaux"
+
+#: services/tag_vocabulary.py
+msgid "Fish"
+msgstr "Poisson"
+
+#: services/tag_vocabulary.py
+msgid "Butterfly"
+msgstr "Papillon"
+
+#: services/tag_vocabulary.py
+msgid "Soccer"
+msgstr "Football"
+
+#: services/tag_vocabulary.py
+msgid "Tennis"
+msgstr "Tennis"
+
+#: services/tag_vocabulary.py
+msgid "Surfing"
+msgstr "Surf"
+
+#: services/tag_vocabulary.py
+msgid "Underwater"
+msgstr "Sous l'eau"
+
+#: services/tag_vocabulary.py
+msgid "Dance"
+msgstr "Danse"
+
+#: services/tag_vocabulary.py
+msgid "Playground"
+msgstr "Aire de jeux"
+
+#: services/tag_vocabulary.py
+msgid "Waterfall"
+msgstr "Cascade"
+
+#: services/tag_vocabulary.py
+msgid "Desert"
+msgstr "Désert"
+
+#: services/tag_vocabulary.py
+msgid "Field"
+msgstr "Champ"
+
+#: services/tag_vocabulary.py
+msgid "Train"
+msgstr "Train"
+
+#: services/tag_vocabulary.py
+msgid "Bus"
+msgstr "Bus"
+
+#: services/tag_vocabulary.py
+msgid "Motorcycle"
+msgstr "Moto"
+
+#: services/tag_vocabulary.py
+msgid "Painting"
+msgstr "Peinture"
+
+#: services/tag_vocabulary.py
+msgid "Statue"
+msgstr "Statue"
+
+#: services/tag_vocabulary.py
+msgid "Fireworks"
+msgstr "Feux d'artifice"
+
+#: services/tag_vocabulary.py
+msgid "Halloween"
+msgstr "Halloween"
+
 #: ui/templates/photos/ui/base.html
 msgid "Drop photos and videos to import them"
 msgstr "Déposez des photos et des vidéos pour les importer"

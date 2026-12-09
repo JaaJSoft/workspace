@@ -97,7 +97,9 @@ corrected.
   as ordinary file tags the user can remove, rename or recolour. Each is
   created in its owner's language and stays that owner's tag for that subject
   through a rename or a language change. Users can turn them off in the
-  Preferences.
+  Preferences. A photo is judged once for each tag: a tag removed by hand
+  never comes back, and a tag a new version learns reaches the photos
+  tagged before it through the hourly catch-up.
 
 Videos take part through their key frames: a result opens the video at the
 moment that matched.

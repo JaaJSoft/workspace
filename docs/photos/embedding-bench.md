@@ -16,13 +16,15 @@ uv run python scripts/embedding_bench.py --no-video-frames              # photos
 `--vectors` keeps each backend's vectors in that folder, and a later run
 over the same photos, queries and tags reads them back instead of embedding
 again: a change to the scoring or to a threshold is measured in seconds
-rather than the better part of an hour. The vectors are scored at the
-thresholds the app reads at that moment.
+rather than the better part of an hour, and a change to the texts alone (a
+query, a tag's name) embeds the texts alone. The photos are only filmed for
+a backend that embeds them. The vectors are scored at the thresholds the app
+reads at that moment.
 
 On Windows, run it with `PYTHONUTF8=1`: fastembed reads SigLIP 2's tokenizer
 configuration in the console's code page, and fails on it otherwise.
 
-The first run downloads about 2,000 photos (about 600 MB, kept downscaled: 110 MB)
+The first run downloads about 2,500 photos (about 750 MB, kept downscaled: 140 MB)
 into `~/.cache/workspace/embedding-dataset` (beside the face bench's,
 `PHOTO_DATASET_CACHE` moves both, `--cache-dir` this one alone), and each
 model's weights into `PHOTOS_MODEL_DIR`, where the app finds them afterwards.
@@ -52,7 +54,7 @@ them in a fixed order, the same on every machine:
 - up to 30 photos for each of 45 queries of what people look for in their own
   library - animals, vehicles, landscapes, food, objects, and pairs such as
   "dog in the snow" or "cake with candles", which ask for both labels;
-- up to 30 photos for each of the app's 33 classic tags
+- up to 30 photos for each of the app's 60 classic tags
   (`workspace/photos/services/tag_vocabulary.py`), the automatic tags;
 - 300 photos showing none of the queries, the rest of a library a search
   must leave out.
@@ -84,7 +86,11 @@ the others; a right answer shows one of the same. mAP and precision in the
 first 10, the similar threshold, and the one with the best F1.
 
 **Automatic tags.** Each classic tag, placed on every photo whose distance to
-the tag's name is under a threshold. A tag shows on a photo alone, with no
+the tag's name is under a threshold. A tag is right on a photo carrying its
+label or one of the narrower labels it names (`ClassicTag.also`): Open
+Images often labels a plate only *Dish* or *Cuisine*, a building only
+*Facade* or *Skyscraper*, and scored against its one label a broad tag
+counted most of its right answers as mistakes. A tag shows on a photo alone, with no
 ranking to bury a mistake under better answers, so it needs a precision a
 search does without: 90% (`TAG_PRECISION`). `P` is the share of the tags
 placed that are right, `R` the share of each tag's photos it tags, averaged
@@ -112,13 +118,19 @@ is what goes into `tag_thresholds` in
 yes or no, its threshold does not depend on how many other tags the
 vocabulary holds.
 
-On 1,971 photos, the description threshold tags at 69% precision with
-SigLIP 2: one tag in three wrong. One shared threshold misses 90% (86%),
-because the right threshold differs a lot from one tag to the next: it
-tags "car" on 2% of its photos and "skiing" on 93%, with 30% of them wrong.
-One threshold per tag holds 90% with 35% recall, on the 24 tags SigLIP 2
-tells apart (23 for Jina CLIP, 13 for CLIP). Events and settings rank
-badly on every model: "party", "city" and "meal" are never placed.
+On 2,470 photos, the description threshold tags at 71% precision with
+SigLIP 2: more than one tag in four wrong. One threshold per tag holds 93%
+with 40% recall, on the 50 tags SigLIP 2 tells apart (45 for Jina CLIP, 29
+for CLIP). Events and people rank badly on every model: "party",
+"birthday", "city", "meal", "baby" and "child" are never placed. So do the
+broadest things, even scored against their narrower labels: buildings,
+trees, landscapes, indoors, people in a portrait or a crowd, sports and
+music were measured and left out of the vocabulary.
+
+The name of a tag is embedded as it is: "dog", not "a photo of a dog".
+Prompt templates ("a photo of a dog", "this is a photo of a dog.", the mean
+of five phrasings) gained CLIP 2 points of recall held out and cost SigLIP 2
+and Jina CLIP 1 to 5.
 
 Tags learnt from a few photos are not worth it: at 90% precision they find
 about one photo in ten, from 3 photos as from 10, and a classifier trained
@@ -196,17 +208,17 @@ shot a second apart are always within it (a median distance of 0.01): a still
 or slowly moving shot is one key frame.
 
 Automatic tags need a table of their own on videos, and are placed from the
-closest key frame. Held out, on 1,971 photos filmed:
+closest key frame. Held out, on 2,470 photos filmed:
 
 | Model | Photos, one per tag | Videos of 1 / 3 / 6 scenes, closest frame | Mean of the frames, 3 / 6 scenes |
 |---|---|---|---|
-| SigLIP 2 | P 90% R 35% | P 91% / 92% / 92%, R 31-32% | P 90% R 1% / R 0% |
-| CLIP ViT-B/32 | P 86% R 14% | P 93% / 94% / 96%, R 10-11% | P 55% / 43% |
-| Jina CLIP v1 | P 89% R 33% | P 91% / 91% / 92%, R 28-30% | P 100% R 0% / R 0% |
+| SigLIP 2 | P 93% R 40% | P 92% / 93% / 93%, R 38-39% | P 100% R 0% / R 0% |
+| CLIP ViT-B/32 | P 89% R 23% | P 92% / 92% / 92%, R 16-17% | P 59% / 41%, R 12% |
+| Jina CLIP v1 | P 92% R 39% | P 93% / 93% / 93%, R 34-35% | P 100% R 0% / R 0% |
 
 A frame costs a few points of recall, not precision: the video tables are
 fitted on frames to the same 97%, and hold 90% held out as the photos' do.
-The photos' own table on frames keeps 89-97%, but on the photos it was
+The photos' own table on frames keeps 87-97%, but on the photos it was
 fitted on, so it says little.
 
 More scenes do not cost precision with the closest frame. A video of six

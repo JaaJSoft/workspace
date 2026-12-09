@@ -55,11 +55,17 @@ _JPEG_QUALITY = 90
 @dataclass(frozen=True)
 class Query:
     """A search as a user types it, in English and in French, and the labels
-    a photo must all carry to be a right answer."""
+    a photo must all carry to be a right answer - or one of `also`."""
 
     text: str
     french: str
     labels: tuple[str, ...]
+    # Labels each enough on its own: a tag's narrower labels (ClassicTag.also).
+    also: tuple[str, ...] = ()
+
+    def matches(self, labels):
+        """Whether a photo carrying *labels* is a right answer."""
+        return set(self.labels) <= labels or not labels.isdisjoint(self.also)
 
 
 # What people look for in their own photos, among the labels Open Images
@@ -123,9 +129,9 @@ def _classic_tags():
 
 
 # The tags the app places on every library, as the queries they are scored
-# like: a tag is right on a photo carrying its label. No French twin: a tag
-# is matched in English.
-TAGS = tuple(Query(tag.text, "", (tag.label,)) for tag in _classic_tags())
+# like: a tag is right on a photo carrying its label or one of its `also`.
+# No French twin: a tag is matched in English.
+TAGS = tuple(Query(tag.text, "", (tag.label,), tag.also) for tag in _classic_tags())
 
 # Photos picked per query, at most, and how many show none of the queries'
 # labels: the rest of a library, which a search must leave out.
@@ -197,7 +203,7 @@ def usable_queries(photos, queries=QUERIES, *, minimum=5):
     return [
         query
         for query in queries
-        if sum(set(query.labels) <= photo.labels for photo in photos) >= minimum
+        if sum(query.matches(photo.labels) for photo in photos) >= minimum
     ]
 
 

@@ -1,20 +1,30 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.cache import cache
-from django.test import TestCase
+from django.core.files.base import ContentFile
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from pydantic import ValidationError
 
-from workspace.ai.tests.agents import tool_context
-from workspace.files.ai_tools import FilesToolProvider, SearchFilenamesParams
-from workspace.files.models import File, FileShare
+from workspace.ai.tests.agents import run_tool, tool_context
+from workspace.ai.tool_registry import ToolError
+from workspace.files.ai_tools import FilesToolProvider, FindFilesParams
+from workspace.files.models import File, FileScan, FileShare
+from workspace.files.services import tree
+from workspace.files.services.content_writes import update_content
+from workspace.files.services.trash import trash_item
+from workspace.files.tests.test_scan_enforcement import BLOCKING
 from workspace.users.services.settings import set_setting
 
 User = get_user_model()
 
 
-class SearchFilesTimezoneTests(TestCase):
+class FindFilesTimezoneTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="tzfiles", password="pw")
 
@@ -32,14 +42,14 @@ class SearchFilesTimezoneTests(TestCase):
             updated_at=datetime(2026, 1, 31, 23, 30, tzinfo=UTC)
         )
         set_setting(self.user, "core", "timezone", "Europe/Paris")
-        result = FilesToolProvider().search_filenames(
-            tool_context(user=self.user), SearchFilenamesParams(query="boundary-report")
+        result = FilesToolProvider().find_files(
+            tool_context(user=self.user), FindFilesParams(name="boundary-report")
         )
-        payload = json.loads(result)
-        self.assertEqual(payload[0]["updated_at"], "2026-02-01 00:30")
+        [hit] = json.loads(result)["items"]
+        self.assertEqual(hit["updated_at"], "2026-02-01 00:30")
 
 
-class SearchFilenamesScopeTests(TestCase):
+class FindFilesScopeTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="alice", password="pw")
         self.bob = User.objects.create_user(username="bob", password="pw")
@@ -51,10 +61,10 @@ class SearchFilenamesScopeTests(TestCase):
 
     def _search(self, query):
         return json.loads(
-            FilesToolProvider().search_filenames(
-                tool_context(user=self.user), SearchFilenamesParams(query=query)
+            FilesToolProvider().find_files(
+                tool_context(user=self.user), FindFilesParams(name=query)
             )
-        )
+        )["items"]
 
     def test_group_folder_files_are_found(self):
         root = File.objects.create(
@@ -118,10 +128,10 @@ class SearchFilenamesScopeTests(TestCase):
             owner=self.bob, name="budget.xlsx", node_type=File.NodeType.FILE
         )
         self.assertEqual(
-            FilesToolProvider().search_filenames(
-                tool_context(user=self.user), SearchFilenamesParams(query="budget")
+            FilesToolProvider().find_files(
+                tool_context(user=self.user), FindFilesParams(name="budget")
             ),
-            'No files found matching "budget".',
+            "No file matches.",
         )
 
 
@@ -174,3 +184,896 @@ class ReadFileToolTests(TestCase):
 
         result = self._read("scan.pdf", "application/pdf", make_pdf([""]))
         self.assertIn("Cannot read", result)
+
+
+class FileToolFixtures:
+    """Alice, who the tools act for, Bob, whose files she must not reach,
+    and a group they are both in."""
+
+    def setUp(self):
+        self.alice = User.objects.create_user(username="alice", password="pw")
+        self.bob = User.objects.create_user(username="bob", password="pw")
+        self.team = Group.objects.create(name="Team")
+        self.alice.groups.add(self.team)
+        self.bob.groups.add(self.team)
+
+    def tearDown(self):
+        cache.clear()
+
+    def call(self, name, arguments=None, **deps):
+        deps.setdefault("user", self.alice)
+        return run_tool(name, arguments, **deps)
+
+    def payload(self, name, arguments=None, **deps):
+        return json.loads(self.call(name, arguments, **deps))
+
+    def refusal(self, name, arguments=None, **deps):
+        """The reason the model reads when the call is refused."""
+        with self.assertRaises(ToolError) as raised:
+            self.call(name, arguments, **deps)
+        return raised.exception.reason
+
+    def folder(self, name, owner=None, parent=None, group=None):
+        owner = owner or self.alice
+        return tree.create_folder(
+            owner, name, parent=parent, group=group, acting_user=owner
+        )
+
+    def file(self, name, text="", owner=None, parent=None, group=None):
+        owner = owner or self.alice
+        return tree.create_file(
+            owner,
+            name,
+            parent=parent,
+            content=ContentFile(text.encode(), name=name),
+            group=group,
+            acting_user=owner,
+        )
+
+    def text_of(self, node):
+        node.refresh_from_db()
+        with node.content.open("rb") as handle:
+            return handle.read().decode()
+
+
+class ListFolderTests(FileToolFixtures, TestCase):
+    def test_the_top_level_shows_own_files_group_folders_and_shares(self):
+        docs = self.folder("Docs")
+        self.file("todo.md", "- buy milk\n")
+        team_root = self.folder("Team files", owner=self.bob, group=self.team)
+        shared = self.file("budget.csv", "a,b\n", owner=self.bob)
+        FileShare.objects.create(
+            file=shared, shared_by=self.bob, shared_with=self.alice
+        )
+        self.file("private.md", owner=self.bob)
+
+        listing = self.payload("list_folder")
+
+        self.assertEqual(
+            [(i["name"], i["node_type"]) for i in listing["items"]],
+            [("Docs", "folder"), ("todo.md", "file")],
+        )
+        self.assertEqual(listing["items"][0]["uuid"], str(docs.uuid))
+        self.assertEqual(listing["items"][1]["size"], 11)
+        self.assertEqual(
+            [i["uuid"] for i in listing["group_folders"]], [str(team_root.uuid)]
+        )
+        self.assertEqual(
+            [i["uuid"] for i in listing["shared_with_me"]], [str(shared.uuid)]
+        )
+
+    def test_a_folder_lists_what_it_holds_and_not_what_was_trashed(self):
+        docs = self.folder("Docs")
+        self.folder("Drafts", parent=docs)
+        self.file("a.md", "x", parent=docs)
+        gone = self.file("gone.md", parent=docs)
+        trash_item(self.alice, gone)
+
+        listing = self.payload("list_folder", {"folder": str(docs.uuid)})
+
+        self.assertEqual(listing["folder"], "Docs")
+        self.assertEqual(listing["path"], "Docs")
+        self.assertEqual(listing["total"], 2)
+        self.assertEqual([i["name"] for i in listing["items"]], ["Drafts", "a.md"])
+
+    def test_a_group_folder_lists_what_another_member_put_there(self):
+        root = self.folder("Team files", owner=self.bob, group=self.team)
+        self.file("plan.md", owner=self.bob, parent=root)
+
+        listing = self.payload("list_folder", {"folder": str(root.uuid)})
+
+        self.assertEqual([i["name"] for i in listing["items"]], ["plan.md"])
+
+    def test_a_long_folder_is_cut_and_says_how_much_it_holds(self):
+        docs = self.folder("Docs")
+        for index in range(5):
+            self.file(f"n{index}.md", parent=docs)
+
+        with patch("workspace.files.ai_tools.LIST_LIMIT", 3):
+            listing = self.payload("list_folder", {"folder": str(docs.uuid)})
+
+        self.assertEqual(len(listing["items"]), 3)
+        self.assertEqual(listing["total"], 5)
+
+    def test_someone_elses_folder_answers_like_one_that_does_not_exist(self):
+        private = self.folder("Bob private", owner=self.bob)
+        self.file("secret.md", owner=self.bob, parent=private)
+
+        hidden = self.refusal("list_folder", {"folder": str(private.uuid)})
+        absent = self.refusal("list_folder", {"folder": str(uuid4())})
+
+        self.assertEqual(hidden, absent)
+
+    def test_a_folder_of_a_group_the_user_left_is_out_of_reach(self):
+        root = self.folder("Team files", owner=self.alice, group=self.team)
+        self.alice.groups.remove(self.team)
+
+        self.assertEqual(
+            self.refusal("list_folder", {"folder": str(root.uuid)}),
+            self.refusal("list_folder", {"folder": str(uuid4())}),
+        )
+
+    def test_a_file_is_no_folder_to_list(self):
+        note = self.file("a.md")
+
+        self.assertEqual(
+            self.refusal("list_folder", {"folder": str(note.uuid)}),
+            self.refusal("list_folder", {"folder": str(uuid4())}),
+        )
+
+
+class FindFilesFilterTests(FileToolFixtures, TestCase):
+    def find(self, **arguments):
+        result = self.call("find_files", arguments)
+        if result == "No file matches.":
+            return []
+        return [item["name"] for item in json.loads(result)["items"]]
+
+    def test_kind_keeps_files_or_folders(self):
+        self.folder("budget 2026")
+        self.file("budget.csv")
+
+        self.assertEqual(self.find(name="budget", kind="folder"), ["budget 2026"])
+        self.assertEqual(self.find(name="budget", kind="file"), ["budget.csv"])
+
+    def test_a_folder_narrows_to_what_it_holds_at_any_depth(self):
+        reports = self.folder("Reports")
+        deep = self.folder("2026", parent=reports)
+        self.file("q1.md", parent=deep)
+        self.file("elsewhere.md")
+
+        self.assertEqual(
+            self.find(folder=str(reports.uuid), sort="name"), ["2026", "q1.md"]
+        )
+
+    def test_a_folder_of_the_same_path_in_another_tree_stays_out(self):
+        # Paths repeat across owners: Bob's Reports is not Alice's.
+        mine = self.folder("Reports")
+        self.file("mine.md", parent=mine)
+        his = self.folder("Reports", owner=self.bob)
+        shared = self.file("his.md", owner=self.bob, parent=his)
+        FileShare.objects.create(
+            file=shared, shared_by=self.bob, shared_with=self.alice
+        )
+
+        self.assertEqual(self.find(folder=str(mine.uuid)), ["mine.md"])
+
+    def test_someone_elses_folder_answers_like_one_that_does_not_exist(self):
+        private = self.folder("Bob private", owner=self.bob)
+
+        self.assertEqual(
+            self.refusal("find_files", {"folder": str(private.uuid)}),
+            self.refusal("find_files", {"folder": str(uuid4())}),
+        )
+
+    def test_a_size_range_only_matches_files(self):
+        self.folder("big things")
+        self.file("small.md", "x")
+        self.file("big.md", "x" * 5000)
+
+        self.assertEqual(self.find(min_size=1000), ["big.md"])
+        self.assertEqual(self.find(max_size=10), ["small.md"])
+
+    def test_largest_first_ranks_an_empty_file_last(self):
+        self.file("small.md", "x")
+        self.file("big.md", "x" * 5000)
+        File.objects.create(
+            owner=self.alice, name="empty.md", node_type=File.NodeType.FILE
+        )
+
+        self.assertEqual(self.find(sort="largest"), ["big.md", "small.md", "empty.md"])
+        self.assertEqual(self.find(sort="smallest"), ["empty.md", "small.md", "big.md"])
+
+    def test_the_total_counts_what_the_limit_left_out(self):
+        for index in range(4):
+            self.file(f"n{index}.md")
+
+        found = self.payload("find_files", {"limit": 2, "sort": "name"})
+
+        self.assertEqual([i["name"] for i in found["items"]], ["n0.md", "n1.md"])
+        self.assertEqual(found["total"], 4)
+
+    def test_a_match_names_the_folder_it_can_be_listed_from(self):
+        docs = self.folder("Docs")
+        self.file("a.md", parent=docs)
+
+        [hit] = self.payload("find_files", {"name": "a.md"})["items"]
+
+        self.assertEqual(hit["parent_folder"], "Docs")
+        self.assertEqual(hit["parent_uuid"], str(docs.uuid))
+
+
+class FindFilesDayBoundaryTests(FileToolFixtures, TestCase):
+    """A day asked for is the user's day, not the server's."""
+
+    def changed_at(self, name, moment):
+        node = File.objects.create(
+            owner=self.alice, name=name, node_type=File.NodeType.FILE
+        )
+        File.objects.filter(pk=node.pk).update(updated_at=moment)
+
+    def find(self, **arguments):
+        result = self.call("find_files", arguments)
+        if result == "No file matches.":
+            return []
+        return [item["name"] for item in json.loads(result)["items"]]
+
+    def test_east_of_utc_the_evening_before_is_already_the_day(self):
+        set_setting(self.alice, "core", "timezone", "Asia/Tokyo")
+        # 16:00 UTC on the 9th is 01:00 on the 10th in Tokyo.
+        self.changed_at("late.md", datetime(2026, 3, 9, 16, 0, tzinfo=UTC))
+
+        self.assertEqual(self.find(modified_after="2026-03-10"), ["late.md"])
+        self.assertEqual(self.find(modified_before="2026-03-09"), [])
+
+    def test_west_of_utc_the_small_hours_still_belong_to_the_day_before(self):
+        set_setting(self.alice, "core", "timezone", "America/Los_Angeles")
+        # 03:00 UTC on the 10th is 20:00 on the 9th in Los Angeles.
+        self.changed_at("evening.md", datetime(2026, 3, 10, 3, 0, tzinfo=UTC))
+
+        self.assertEqual(self.find(modified_before="2026-03-09"), ["evening.md"])
+        self.assertEqual(self.find(modified_after="2026-03-10"), [])
+
+    def test_both_days_are_included(self):
+        set_setting(self.alice, "core", "timezone", "Europe/Paris")
+        self.changed_at("first.md", datetime(2026, 3, 9, 23, 30, tzinfo=UTC))
+        self.changed_at("last.md", datetime(2026, 3, 11, 22, 30, tzinfo=UTC))
+        self.changed_at("after.md", datetime(2026, 3, 11, 23, 30, tzinfo=UTC))
+
+        self.assertEqual(
+            self.find(
+                modified_after="2026-03-10", modified_before="2026-03-11", sort="name"
+            ),
+            ["first.md", "last.md"],
+        )
+
+
+class CreateFileTests(FileToolFixtures, TestCase):
+    def test_a_text_file_lands_at_the_top_level_with_its_text(self):
+        created = self.payload(
+            "create_file", {"name": "plan.md", "content": "# Plan\n- étape 1\n"}
+        )
+
+        node = File.objects.get(pk=created["uuid"])
+        self.assertEqual(
+            (node.owner, node.parent, node.group), (self.alice, None, None)
+        )
+        self.assertEqual(node.type, "markdown")
+        self.assertEqual(self.text_of(node), "# Plan\n- étape 1\n")
+        self.assertEqual(created["size"], len("# Plan\n- étape 1\n".encode()))
+
+    def test_it_lands_in_the_folder_given_and_takes_its_group(self):
+        root = self.folder("Team files", owner=self.bob, group=self.team)
+
+        created = self.payload(
+            "create_file", {"name": "notes.txt", "folder": str(root.uuid)}
+        )
+
+        node = File.objects.get(pk=created["uuid"])
+        self.assertEqual(
+            (node.parent, node.group, node.owner), (root, self.team, self.alice)
+        )
+
+    def test_a_name_already_taken_is_refused_and_nothing_is_written(self):
+        existing = self.file("plan.md", "kept")
+
+        reason = self.refusal("create_file", {"name": "plan.md", "content": "new"})
+
+        self.assertIn("already holds an item with this name", reason)
+        self.assertEqual(self.text_of(existing), "kept")
+        self.assertEqual(File.objects.filter(name="plan.md").count(), 1)
+
+    def test_only_text_can_be_written(self):
+        for name in ("report.pdf", "photo.jpg", "sheet.xlsx"):
+            with self.subTest(name=name):
+                self.assertIn(
+                    "not a text file",
+                    self.refusal("create_file", {"name": name, "content": "x"}),
+                )
+        self.assertFalse(File.objects.exists())
+
+    def test_a_name_without_a_known_extension_is_taken_for_text(self):
+        created = self.payload("create_file", {"name": "Makefile", "content": "all:\n"})
+        self.assertEqual(self.text_of(File.objects.get(pk=created["uuid"])), "all:\n")
+
+    def test_a_name_that_is_a_path_is_refused(self):
+        self.assertIn("'/'", self.refusal("create_file", {"name": "a/b.md"}))
+        self.assertIn("required", self.refusal("create_file", {"name": "  "}))
+
+    def test_a_folder_out_of_reach_answers_like_one_that_does_not_exist(self):
+        private = self.folder("Bob private", owner=self.bob)
+
+        hidden = self.refusal(
+            "create_file", {"name": "a.md", "folder": str(private.uuid)}
+        )
+        absent = self.refusal("create_file", {"name": "a.md", "folder": str(uuid4())})
+
+        self.assertEqual(hidden, absent)
+        self.assertFalse(File.objects.filter(name="a.md").exists())
+
+    def test_a_trashed_folder_takes_nothing(self):
+        docs = self.folder("Docs")
+        trash_item(self.alice, docs)
+
+        self.assertEqual(
+            self.refusal("create_file", {"name": "a.md", "folder": str(docs.uuid)}),
+            self.refusal("create_file", {"name": "a.md", "folder": str(uuid4())}),
+        )
+
+    def test_the_text_is_bounded(self):
+        with self.assertRaises(ValidationError):
+            self.call("create_file", {"name": "a.md", "content": "x" * 100_001})
+
+
+class CreateFolderTests(FileToolFixtures, TestCase):
+    def test_a_folder_is_created_where_asked(self):
+        docs = self.folder("Docs")
+
+        created = self.payload(
+            "create_folder", {"name": "2026", "folder": str(docs.uuid)}
+        )
+
+        node = File.objects.get(pk=created["uuid"])
+        self.assertEqual(
+            (node.node_type, node.parent, node.owner), ("folder", docs, self.alice)
+        )
+
+    def test_a_name_already_taken_is_refused(self):
+        self.folder("Docs")
+        self.assertIn(
+            "already holds an item with this name",
+            self.refusal("create_folder", {"name": "Docs"}),
+        )
+
+    def test_a_folder_out_of_reach_answers_like_one_that_does_not_exist(self):
+        private = self.folder("Bob private", owner=self.bob)
+
+        self.assertEqual(
+            self.refusal("create_folder", {"name": "x", "folder": str(private.uuid)}),
+            self.refusal("create_folder", {"name": "x", "folder": str(uuid4())}),
+        )
+        self.assertFalse(File.objects.filter(name="x").exists())
+
+
+class UpdateFileTests(FileToolFixtures, TestCase):
+    CONVERSATION = "11111111-1111-1111-1111-111111111111"
+
+    def ask(self, node, text, **deps):
+        context = {}
+        answer = self.payload(
+            "update_file",
+            {"file": str(node.uuid), "content": text},
+            context=context,
+            conversation_id=self.CONVERSATION,
+            **deps,
+        )
+        return answer, context
+
+    def confirm(self, token, **deps):
+        deps.setdefault("conversation_id", self.CONVERSATION)
+        return self.call("update_file", {"confirmation_token": token}, **deps)
+
+    def test_the_first_call_writes_nothing_and_asks_the_user(self):
+        note = self.file("plan.md", "old")
+
+        answer, context = self.ask(note, "new")
+
+        self.assertEqual(answer["status"], "awaiting confirmation")
+        self.assertEqual(self.text_of(note), "old")
+        self.assertIn('"plan.md"', context["question"]["question"])
+        self.assertTrue(context["stop_after_round"])
+
+    def test_the_confirmed_call_writes_what_the_user_was_asked_about(self):
+        note = self.file("plan.md", "old")
+        answer, _ = self.ask(note, "new text")
+
+        done = json.loads(self.confirm(answer["confirmation_token"]))
+
+        self.assertEqual(done["uuid"], str(note.uuid))
+        self.assertEqual(self.text_of(note), "new text")
+
+    def test_the_confirming_call_cannot_change_the_file_or_the_text(self):
+        note = self.file("plan.md", "old")
+        other = self.file("other.md", "untouched")
+        answer, _ = self.ask(note, "agreed")
+
+        self.call(
+            "update_file",
+            {
+                "confirmation_token": answer["confirmation_token"],
+                "file": str(other.uuid),
+                "content": "swapped",
+            },
+            conversation_id=self.CONVERSATION,
+        )
+
+        self.assertEqual(self.text_of(note), "agreed")
+        self.assertEqual(self.text_of(other), "untouched")
+
+    def test_a_token_is_spent_once(self):
+        note = self.file("plan.md", "old")
+        answer, _ = self.ask(note, "new")
+        self.confirm(answer["confirmation_token"])
+
+        with self.assertRaises(ToolError):
+            self.confirm(answer["confirmation_token"])
+
+    def test_a_token_is_no_use_to_someone_else_or_somewhere_else(self):
+        note = self.file("plan.md", "old")
+        answer, _ = self.ask(note, "new")
+        token = answer["confirmation_token"]
+
+        with self.assertRaises(ToolError):
+            self.confirm(token, user=self.bob)
+        with self.assertRaises(ToolError):
+            self.confirm(token, conversation_id="22222222-2222-2222-2222-222222222222")
+        self.assertEqual(self.text_of(note), "old")
+
+    def test_a_file_that_changed_since_the_question_is_left_alone(self):
+        note = self.file("plan.md", "old")
+        answer, _ = self.ask(note, "from the assistant")
+        update_content(
+            File.objects.get(pk=note.pk),
+            ContentFile(b"typed by the user meanwhile", name="plan.md"),
+            acting_user=self.alice,
+        )
+
+        with self.assertRaises(ToolError) as raised:
+            self.confirm(answer["confirmation_token"])
+
+        self.assertIn("changed in the meantime", raised.exception.reason)
+        self.assertEqual(self.text_of(note), "typed by the user meanwhile")
+
+    def test_access_withdrawn_since_the_question_stops_the_write(self):
+        note = self.file("shared.md", "bob's", owner=self.bob)
+        share = FileShare.objects.create(
+            file=note, shared_by=self.bob, shared_with=self.alice, permission="rw"
+        )
+        answer, _ = self.ask(note, "alice's")
+        share.delete()
+
+        with self.assertRaises(ToolError):
+            self.confirm(answer["confirmation_token"])
+
+        self.assertEqual(self.text_of(note), "bob's")
+
+    def test_a_read_write_share_may_rewrite_and_a_read_only_one_may_not(self):
+        note = self.file("shared.md", "bob's", owner=self.bob)
+        share = FileShare.objects.create(
+            file=note, shared_by=self.bob, shared_with=self.alice, permission="ro"
+        )
+
+        reason = self.refusal("update_file", {"file": str(note.uuid), "content": "x"})
+        self.assertIn("cannot replace", reason)
+
+        share.permission = "rw"
+        share.save(update_fields=["permission"])
+        answer, _ = self.ask(note, "alice's")
+        self.confirm(answer["confirmation_token"])
+        self.assertEqual(self.text_of(note), "alice's")
+
+    def test_a_file_out_of_reach_answers_like_one_that_does_not_exist(self):
+        secret = self.file("secret.md", "bob's", owner=self.bob)
+
+        hidden = self.refusal("update_file", {"file": str(secret.uuid), "content": "x"})
+        absent = self.refusal("update_file", {"file": str(uuid4()), "content": "x"})
+
+        self.assertEqual(hidden, absent)
+
+    def test_a_file_someone_else_locked_is_refused_before_asking(self):
+        root = self.folder("Team files", owner=self.bob, group=self.team)
+        note = self.file("plan.md", "old", owner=self.bob, parent=root)
+        File.objects.filter(pk=note.pk).update(
+            locked_by=self.bob,
+            locked_at=timezone.now(),
+            lock_expires_at=timezone.now() + timedelta(minutes=5),
+        )
+        context = {}
+
+        with self.assertRaises(ToolError) as raised:
+            self.call(
+                "update_file",
+                {"file": str(note.uuid), "content": "new"},
+                context=context,
+            )
+
+        self.assertIn("locked", raised.exception.reason)
+        self.assertNotIn("question", context)
+
+    def test_only_a_text_file_can_be_rewritten(self):
+        picture = File.objects.create(
+            owner=self.alice,
+            name="photo.png",
+            node_type=File.NodeType.FILE,
+            mime_type="image/png",
+            type="png",
+            category="image",
+        )
+        docs = self.folder("Docs")
+
+        self.assertIn(
+            "not a text file",
+            self.refusal("update_file", {"file": str(picture.uuid), "content": "x"}),
+        )
+        self.assertIn(
+            "not a file",
+            self.refusal("update_file", {"file": str(docs.uuid), "content": "x"}),
+        )
+
+
+class MoveFilesTests(FileToolFixtures, TestCase):
+    def test_files_move_into_a_folder_with_their_content(self):
+        docs = self.folder("Docs")
+        one = self.file("one.md", "1")
+        two = self.file("two.md", "2")
+
+        report = self.payload(
+            "move_files",
+            {"files": [str(one.uuid), str(two.uuid)], "destination": str(docs.uuid)},
+        )
+
+        self.assertEqual((report["done"], report["failed"]), (2, 0))
+        one.refresh_from_db()
+        self.assertEqual((one.parent, one.path), (docs, "Docs/one.md"))
+        self.assertEqual(self.text_of(one), "1")
+        self.assertEqual(self.text_of(two), "2")
+
+    def test_no_destination_is_the_top_level(self):
+        docs = self.folder("Docs")
+        note = self.file("a.md", parent=docs)
+
+        self.payload("move_files", {"files": [str(note.uuid)]})
+
+        note.refresh_from_db()
+        self.assertIsNone(note.parent)
+
+    def test_a_folder_moved_before_its_child_does_not_strand_it(self):
+        # The child is read again at its turn: its folder has just moved.
+        docs = self.folder("Docs")
+        target = self.folder("Archive")
+        child = self.file("a.md", "kept", parent=docs)
+
+        report = self.payload(
+            "move_files",
+            {
+                "files": [str(docs.uuid), str(child.uuid)],
+                "destination": str(target.uuid),
+            },
+        )
+
+        self.assertEqual(report["done"], 2)
+        child.refresh_from_db()
+        self.assertEqual(child.path, "Archive/a.md")
+        self.assertEqual(self.text_of(child), "kept")
+
+    def test_a_file_out_of_reach_and_one_that_does_not_exist_read_the_same(self):
+        docs = self.folder("Docs")
+        secret = self.file("secret.md", owner=self.bob)
+        mine = self.file("mine.md")
+        missing = uuid4()
+
+        report = self.payload(
+            "move_files",
+            {
+                "files": [str(secret.uuid), str(missing), str(mine.uuid)],
+                "destination": str(docs.uuid),
+            },
+        )
+
+        hidden, absent, moved = report["items"]
+        self.assertEqual(
+            {k: v for k, v in hidden.items() if k != "uuid"},
+            {k: v for k, v in absent.items() if k != "uuid"},
+        )
+        self.assertEqual(moved["result"], "moved")
+        self.assertEqual((report["done"], report["failed"]), (1, 2))
+        secret.refresh_from_db()
+        self.assertIsNone(secret.parent)
+
+    def test_a_destination_out_of_reach_answers_like_one_that_does_not_exist(self):
+        private = self.folder("Bob private", owner=self.bob)
+        note = self.file("a.md")
+
+        hidden = self.refusal(
+            "move_files", {"files": [str(note.uuid)], "destination": str(private.uuid)}
+        )
+        absent = self.refusal(
+            "move_files", {"files": [str(note.uuid)], "destination": str(uuid4())}
+        )
+
+        self.assertEqual(hidden, absent)
+        note.refresh_from_db()
+        self.assertIsNone(note.parent)
+
+    def test_a_name_taken_in_the_destination_leaves_the_file_where_it_was(self):
+        docs = self.folder("Docs")
+        self.file("a.md", "there", parent=docs)
+        coming = self.file("a.md", "coming")
+
+        report = self.payload(
+            "move_files", {"files": [str(coming.uuid)], "destination": str(docs.uuid)}
+        )
+
+        self.assertIn("already holds", report["items"][0]["error"])
+        coming.refresh_from_db()
+        self.assertIsNone(coming.parent)
+
+    def test_the_root_folder_of_a_group_stays_where_it_is(self):
+        root = self.folder("Team files", owner=self.alice, group=self.team)
+        docs = self.folder("Docs")
+
+        report = self.payload(
+            "move_files", {"files": [str(root.uuid)], "destination": str(docs.uuid)}
+        )
+
+        self.assertEqual(report["done"], 0)
+        root.refresh_from_db()
+        self.assertIsNone(root.parent)
+
+    def test_a_folder_cannot_go_inside_itself(self):
+        docs = self.folder("Docs")
+        inner = self.folder("Inner", parent=docs)
+
+        report = self.payload(
+            "move_files", {"files": [str(docs.uuid)], "destination": str(inner.uuid)}
+        )
+
+        self.assertIn("inside itself", report["items"][0]["error"])
+
+    def test_a_file_shared_read_write_is_not_the_recipients_to_move(self):
+        note = self.file("shared.md", owner=self.bob)
+        FileShare.objects.create(
+            file=note, shared_by=self.bob, shared_with=self.alice, permission="rw"
+        )
+        docs = self.folder("Docs")
+
+        report = self.payload(
+            "move_files", {"files": [str(note.uuid)], "destination": str(docs.uuid)}
+        )
+
+        self.assertEqual(report["done"], 0)
+        note.refresh_from_db()
+        self.assertEqual((note.parent, note.owner), (None, self.bob))
+
+    def test_more_than_the_limit_is_refused_whole(self):
+        with self.assertRaises(ValidationError):
+            self.call("move_files", {"files": [str(uuid4()) for _ in range(51)]})
+
+
+class RenameFilesTests(FileToolFixtures, TestCase):
+    def test_each_item_takes_its_new_name_and_stays_in_its_folder(self):
+        docs = self.folder("Docs")
+        one = self.file("draft-1.txt", "1", parent=docs)
+        two = self.file("draft-2.txt", "2", parent=docs)
+
+        report = self.payload(
+            "rename_files",
+            {
+                "renames": [
+                    {"file": str(one.uuid), "name": "final-1.md"},
+                    {"file": str(two.uuid), "name": "final-2.md"},
+                ]
+            },
+        )
+
+        self.assertEqual(report["done"], 2)
+        self.assertEqual(
+            [i["name"] for i in report["items"]], ["final-1.md", "final-2.md"]
+        )
+        one.refresh_from_db()
+        self.assertEqual(
+            (one.name, one.parent, one.path), ("final-1.md", docs, "Docs/final-1.md")
+        )
+        self.assertEqual(self.text_of(one), "1")
+
+    def test_a_name_taken_or_unusable_fails_that_item_only(self):
+        self.file("taken.md")
+        first = self.file("a.md")
+        second = self.file("b.md")
+        third = self.file("c.md")
+
+        report = self.payload(
+            "rename_files",
+            {
+                "renames": [
+                    {"file": str(first.uuid), "name": "taken.md"},
+                    {"file": str(second.uuid), "name": "x/y.md"},
+                    {"file": str(third.uuid), "name": "fine.md"},
+                ]
+            },
+        )
+
+        self.assertEqual((report["done"], report["failed"]), (1, 2))
+        self.assertIn("already holds", report["items"][0]["error"])
+        self.assertIn("'/'", report["items"][1]["error"])
+        first.refresh_from_db()
+        self.assertEqual(first.name, "a.md")
+
+    def test_a_file_out_of_reach_and_one_that_does_not_exist_read_the_same(self):
+        secret = self.file("secret.md", owner=self.bob)
+
+        report = self.payload(
+            "rename_files",
+            {
+                "renames": [
+                    {"file": str(secret.uuid), "name": "mine-now.md"},
+                    {"file": str(uuid4()), "name": "mine-now.md"},
+                ]
+            },
+        )
+
+        hidden, absent = report["items"]
+        self.assertEqual(
+            {k: v for k, v in hidden.items() if k != "uuid"},
+            {k: v for k, v in absent.items() if k != "uuid"},
+        )
+        secret.refresh_from_db()
+        self.assertEqual(secret.name, "secret.md")
+
+
+class CopyFilesTests(FileToolFixtures, TestCase):
+    def test_a_copy_is_a_file_of_its_own(self):
+        docs = self.folder("Docs")
+        source = self.file("a.md", "original")
+
+        report = self.payload(
+            "copy_files", {"files": [str(source.uuid)], "destination": str(docs.uuid)}
+        )
+
+        [item] = report["items"]
+        copy = File.objects.get(pk=item["copy_uuid"])
+        self.assertEqual(
+            (copy.parent, copy.name, copy.owner), (docs, "a.md", self.alice)
+        )
+        self.assertNotEqual(copy.content.name, source.content.name)
+        self.assertEqual(self.text_of(copy), "original")
+
+    def test_a_name_taken_gives_the_copy_a_free_one_and_says_which(self):
+        source = self.file("a.md", "original")
+
+        report = self.payload("copy_files", {"files": [str(source.uuid)]})
+
+        [item] = report["items"]
+        self.assertNotEqual(item["copy_name"], "a.md")
+        self.assertTrue(File.objects.filter(pk=item["copy_uuid"]).exists())
+
+    def test_a_file_shared_with_the_user_is_not_theirs_to_copy(self):
+        # The registry keeps a copy for whoever may edit the file: a share
+        # hands over the reading, and a shortcut is how it is kept at hand.
+        shared = self.file("budget.csv", "a,b\n", owner=self.bob)
+        FileShare.objects.create(
+            file=shared, shared_by=self.bob, shared_with=self.alice, permission="rw"
+        )
+
+        report = self.payload("copy_files", {"files": [str(shared.uuid)]})
+
+        self.assertIn("not allowed", report["items"][0]["error"])
+        self.assertFalse(File.objects.filter(owner=self.alice).exists())
+
+    def test_a_file_out_of_reach_and_one_that_does_not_exist_read_the_same(self):
+        secret = self.file("secret.md", "bob's", owner=self.bob)
+
+        report = self.payload("copy_files", {"files": [str(secret.uuid), str(uuid4())]})
+
+        hidden, absent = report["items"]
+        self.assertEqual(
+            {k: v for k, v in hidden.items() if k != "uuid"},
+            {k: v for k, v in absent.items() if k != "uuid"},
+        )
+        self.assertFalse(File.objects.filter(owner=self.alice).exists())
+
+    @override_settings(**BLOCKING)
+    def test_a_quarantined_file_is_not_copied(self):
+        source = self.file("a.md", "original")
+        FileScan.objects.create(
+            file=source,
+            status=FileScan.Status.INFECTED,
+            signature="Unit.Test",
+            scanned_at="2026-08-30T12:00:00Z",
+        )
+
+        report = self.payload("copy_files", {"files": [str(source.uuid)]})
+
+        self.assertEqual(report["done"], 0)
+        self.assertEqual(File.objects.filter(owner=self.alice).count(), 1)
+
+
+class TrashFilesTests(FileToolFixtures, TestCase):
+    def test_a_folder_goes_to_the_trash_with_what_it_holds(self):
+        docs = self.folder("Docs")
+        inside = self.file("a.md", parent=docs)
+        kept = self.file("kept.md")
+
+        report = self.payload("trash_files", {"files": [str(docs.uuid)]})
+
+        self.assertEqual(report["done"], 1)
+        for node in (docs, inside):
+            node.refresh_from_db()
+            self.assertIsNotNone(node.deleted_at)
+        kept.refresh_from_db()
+        self.assertIsNone(kept.deleted_at)
+
+    def test_a_file_out_of_reach_and_one_that_does_not_exist_read_the_same(self):
+        secret = self.file("secret.md", owner=self.bob)
+
+        report = self.payload(
+            "trash_files", {"files": [str(secret.uuid), str(uuid4())]}
+        )
+
+        hidden, absent = report["items"]
+        self.assertEqual(
+            {k: v for k, v in hidden.items() if k != "uuid"},
+            {k: v for k, v in absent.items() if k != "uuid"},
+        )
+        secret.refresh_from_db()
+        self.assertIsNone(secret.deleted_at)
+
+    def test_an_item_already_in_the_trash_reads_like_one_that_does_not_exist(self):
+        note = self.file("a.md")
+        trash_item(self.alice, note)
+
+        report = self.payload("trash_files", {"files": [str(note.uuid), str(uuid4())]})
+
+        trashed, absent = report["items"]
+        self.assertEqual(
+            {k: v for k, v in trashed.items() if k != "uuid"},
+            {k: v for k, v in absent.items() if k != "uuid"},
+        )
+
+    def test_a_shared_file_is_not_the_recipients_to_trash(self):
+        note = self.file("shared.md", owner=self.bob)
+        FileShare.objects.create(
+            file=note, shared_by=self.bob, shared_with=self.alice, permission="rw"
+        )
+
+        report = self.payload("trash_files", {"files": [str(note.uuid)]})
+
+        self.assertEqual(report["done"], 0)
+        note.refresh_from_db()
+        self.assertIsNone(note.deleted_at)
+
+    def test_the_root_folder_of_a_group_is_not_trashed(self):
+        root = self.folder("Team files", owner=self.alice, group=self.team)
+
+        report = self.payload("trash_files", {"files": [str(root.uuid)]})
+
+        self.assertEqual(report["done"], 0)
+        root.refresh_from_db()
+        self.assertIsNone(root.deleted_at)
+
+    def test_a_group_member_trashes_what_another_member_put_there(self):
+        root = self.folder("Team files", owner=self.bob, group=self.team)
+        note = self.file("plan.md", owner=self.bob, parent=root)
+
+        report = self.payload("trash_files", {"files": [str(note.uuid)]})
+
+        self.assertEqual(report["done"], 1)
+
+    def test_an_item_named_twice_is_handled_once(self):
+        note = self.file("a.md")
+
+        report = self.payload(
+            "trash_files", {"files": [str(note.uuid), str(note.uuid)]}
+        )
+
+        self.assertEqual((report["done"], len(report["items"])), (1, 1))

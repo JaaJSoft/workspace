@@ -506,6 +506,13 @@ class ConcurrentToolFlagTests(TestCase):
         "move_task",
         "update_task",
         "comment_on_task",
+        "create_file",
+        "update_file",
+        "create_folder",
+        "move_files",
+        "rename_files",
+        "copy_files",
+        "trash_files",
     }
 
     def _declared_flags(self):

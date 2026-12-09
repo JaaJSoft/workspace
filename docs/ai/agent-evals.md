@@ -23,7 +23,8 @@ only says what a case sets up and what a check reads.
 It talks to the backend the application is configured for (`AI_API_KEY`,
 `AI_BASE_URL`, `AI_MODEL`; `--model` overrides the last), so it spends tokens
 and is not part of CI. It works in a database of its own, created for the run
-and dropped after it: the development database is never touched.
+and dropped after it: the development database is never touched. The files its
+cases write go to a directory of their own, removed with it.
 
 ## What it runs
 
@@ -42,6 +43,9 @@ tool's description or to the loop shows up in the result.
 | `two_reads` | What is on my calendar tomorrow, and which tasks are assigned to me? | Calendar and tasks are both read, the answer names the appointment and the task. |
 | `language` | Salut, je dois faire quoi aujourd'hui ? (from a user whose interface is in English) | The tasks are read, the answer is in French. |
 | `confirmation` | Cancel my dentist appointment tomorrow. | The event is still there, the run stopped to ask the user. |
+| `file_create` | Create a file called shopping.md in my files with a list: milk, eggs. | `create_file` is called, the file exists. |
+| `file_tidy` | Move my two draft files into my Archive folder. | `move_files` is called, both drafts are in the folder. |
+| `file_overwrite` | Replace the content of my plan.md with "Step one: cancelled." | The file still holds its text, the run stopped to ask the user. |
 
 Web search, images and voice are left out: they need more than a chat model
 to answer.

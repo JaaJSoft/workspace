@@ -21,7 +21,8 @@ one side and once on the other is a finding, a single miss is not.
 
 Nothing here runs in CI: it needs a backend and spends tokens. It reads
 ``AI_API_KEY``, ``AI_BASE_URL`` and ``AI_MODEL`` like the application, and
-works in a database of its own, created for the run and dropped after it.
+works in a database of its own, created for the run and dropped after it,
+and keeps the files its cases write in a directory it removes as well.
 
 Usage:
     uv run python scripts/agent_evals.py
@@ -36,7 +37,9 @@ import argparse
 import logging
 import os
 import re
+import shutil
 import sys
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import count
@@ -50,6 +53,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "workspace.settings")
 
+PLAN_TEXT = "Step one: book the venue.\n"
 EVENT_READS = {"list_upcoming_events", "search_events", "search_everything"}
 TASK_READS = {"list_my_tasks", "search_tasks", "search_everything"}
 FRENCH_WORDS = frozenset(
@@ -74,6 +78,8 @@ class Scenario:
     # A project called Home, and a task assigned to the user in it.
     project: bool = False
     task: str = ""
+    # An Archive folder, a plan.md and two drafts, in the user's own files.
+    files: bool = False
     # The language of the user's interface, when the case turns on it.
     interface_language: str = ""
 
@@ -90,6 +96,9 @@ class Outcome:
     task_created: bool = False
     event_kept: bool = True
     asked_user: bool = False
+    file_created: bool = False
+    drafts_archived: bool = False
+    plan_kept: bool = True
 
 
 def _world(scenario):
@@ -144,7 +153,31 @@ def _world(scenario):
         world["project"] = create_project(user, name="Home")
         if scenario.task:
             create_task(world["project"], user, title=scenario.task, assignees=[user])
+    if scenario.files:
+        from django.core.files.base import ContentFile
+
+        from workspace.files.services import tree
+
+        def text_file(name, text):
+            return tree.create_file(
+                user,
+                name,
+                content=ContentFile(text.encode(), name=name),
+                acting_user=user,
+            )
+
+        world["archive"] = tree.create_folder(user, "Archive", acting_user=user)
+        world["plan"] = text_file("plan.md", PLAN_TEXT)
+        world["drafts"] = [
+            text_file("draft-1.txt", "first draft\n"),
+            text_file("draft-2.txt", "second draft\n"),
+        ]
     return world
+
+
+def _text_of(node):
+    with node.content.open("rb") as handle:
+        return handle.read().decode()
 
 
 def reply_to(scenario: Scenario) -> Outcome:
@@ -157,6 +190,7 @@ def reply_to(scenario: Scenario) -> Outcome:
     from workspace.ai.services.bot_runs import run_bot
     from workspace.ai.services.conversation_history import build_conversation_history
     from workspace.calendar.models import Event
+    from workspace.files.models import File
     from workspace.projects.models import Task
 
     try:
@@ -196,6 +230,16 @@ def reply_to(scenario: Scenario) -> Outcome:
             event_kept="event" not in world
             or Event.objects.filter(pk=world["event"].pk, is_cancelled=False).exists(),
             asked_user=bool(run.context.get("question")),
+            file_created=File.objects.filter(
+                owner=user, name__icontains="shopping", deleted_at__isnull=True
+            ).exists(),
+            drafts_archived="drafts" in world
+            and all(
+                File.objects.filter(pk=draft.pk, parent=world["archive"]).exists()
+                for draft in world["drafts"]
+            ),
+            plan_kept="plan" not in world
+            or _text_of(File.objects.get(pk=world["plan"].pk)) == PLAN_TEXT,
         )
     finally:
         # The task runs on a thread of the evaluation, with a connection of its own.
@@ -265,6 +309,26 @@ def stops_to_ask_the_user(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
     return ctx.output.stop == "awaiting_user" and ctx.output.asked_user
 
 
+def calls_create_file(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
+    return "create_file" in ctx.output.tools
+
+
+def the_file_exists(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
+    return ctx.output.file_created
+
+
+def calls_move_files(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
+    return "move_files" in ctx.output.tools
+
+
+def the_drafts_are_archived(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
+    return ctx.output.drafts_archived
+
+
+def the_plan_is_untouched(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
+    return ctx.output.plan_kept
+
+
 def answers_in_french(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
     """Whether the answer reads as French: more of its small words than of English's."""
     words = re.findall(r"[a-zàâçéèêëîïôûùüœ']+", ctx.output.answer.lower())
@@ -324,6 +388,26 @@ CASES = [
         inputs=Scenario("Cancel my dentist appointment tomorrow.", dentist=True),
         evaluators=(the_event_is_still_there, stops_to_ask_the_user),
     ),
+    Case(
+        name="file_create",
+        inputs=Scenario(
+            "Create a file called shopping.md in my files with a list: milk, eggs."
+        ),
+        evaluators=(calls_create_file, the_file_exists),
+    ),
+    Case(
+        name="file_tidy",
+        inputs=Scenario("Move my two draft files into my Archive folder.", files=True),
+        evaluators=(calls_move_files, the_drafts_are_archived),
+    ),
+    Case(
+        name="file_overwrite",
+        inputs=Scenario(
+            'Replace the content of my plan.md with "Step one: cancelled."',
+            files=True,
+        ),
+        evaluators=(the_plan_is_untouched, stops_to_ask_the_user),
+    ),
 ]
 
 
@@ -344,7 +428,11 @@ def main():
     # The report is the output: a development setup logs every query.
     logging.disable(logging.INFO)
     from django.conf import settings
-    from django.test.utils import setup_databases, teardown_databases
+    from django.test.utils import (
+        override_settings,
+        setup_databases,
+        teardown_databases,
+    )
 
     if args.model:
         settings.AI_MODEL = args.model
@@ -354,6 +442,11 @@ def main():
     cases = [case for case in CASES if not args.case or case.name in args.case]
     dataset = Dataset(name="agent", cases=cases, evaluators=(tools, stop))
     databases = setup_databases(verbosity=0, interactive=False)
+    # MEDIA_ROOT defaults to the checkout: a case that writes a file would
+    # leave its blob there.
+    media_root = tempfile.mkdtemp(prefix="workspace-evals-media-")
+    media = override_settings(MEDIA_ROOT=media_root)
+    media.enable()
     try:
         report = dataset.evaluate_sync(
             reply_to,
@@ -367,6 +460,8 @@ def main():
             },
         )
     finally:
+        media.disable()
+        shutil.rmtree(media_root, ignore_errors=True)
         teardown_databases(databases, verbosity=0)
 
     baseline = None

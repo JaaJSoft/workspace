@@ -375,6 +375,40 @@ class ObjectStorageContentWriteTests(ObjectStorageTestCase):
         self.assertEqual(self.keys(), [moved_key])
         self.assertEqual(self.read(target), b"moved")
 
+    def test_a_move_onto_a_file_takes_what_the_source_holds_now(self):
+        """The caller loaded the source before a write gave it another blob,
+        and dropped the one that copy names."""
+        target = self.upload("report.txt", b"in place")
+        source = self.upload(
+            "draft.txt", b"first", parent=tree.create_folder(self.user, "Drafts")
+        )
+        loaded = File.objects.get(pk=source.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            update_content(source, ContentFile(b"second", name="draft.txt"))
+
+        with self.captureOnCommitCallbacks(execute=True):
+            move_content_from(target, loaded, acting_user=self.user)
+
+        self.assertEqual(self.read(target), b"second")
+        self.assertEqual(
+            (target.content_hash, target.size), (source.content_hash, source.size)
+        )
+        self.assertEqual(self.keys(), [self.key_of(target)])
+
+    def test_a_move_onto_a_file_from_a_source_gone_meanwhile_is_refused(self):
+        target = self.upload("report.txt", b"in place")
+        source = self.upload(
+            "draft.txt", b"moved", parent=tree.create_folder(self.user, "Drafts")
+        )
+        loaded = File.objects.get(pk=source.pk)
+        hard_delete_tree(source)
+
+        with self.assertRaises(StaleContent):
+            move_content_from(target, loaded, acting_user=self.user)
+
+        self.assertEqual(self.read(target), b"in place")
+        self.assertEqual(self.keys(), [self.key_of(target)])
+
     def test_a_move_onto_a_file_rolled_back_keeps_both(self):
         target = self.upload("report.txt", b"in place")
         source = self.upload(

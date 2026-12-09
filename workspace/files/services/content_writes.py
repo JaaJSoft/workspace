@@ -472,12 +472,23 @@ def _take_blob_of(target, source, acting_user):
     under its key: the rows change hands and nothing is moved.
     """
     with transaction.atomic():
+        # What the source holds now, held until its row is gone. A write
+        # that landed since the caller loaded it stored its bytes under
+        # another key and dropped the one that copy names.
+        held = (
+            File.objects.select_for_update()
+            .filter(pk=source.pk)
+            .values("content", "size", "content_hash", "viewer")
+            .first()
+        )
+        if held is None or not held["content"]:
+            raise locking.StaleContent("")
         replace_content_storage(
             target,
-            storage_path=source.content.name,
-            size=source.size,
-            content_hash=source.content_hash,
-            viewer=source.viewer,
+            storage_path=held["content"],
+            size=held["size"],
+            content_hash=held["content_hash"],
+            viewer=held["viewer"],
             acting_user=acting_user,
         )
         # The blob is the target's now: the source's row must not take it

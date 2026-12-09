@@ -25,12 +25,13 @@ From a Raspberry Pi to a Kubernetes cluster. One app, any scale.
 
 ## Features
 
-Every module ships in light and dark, with 13 themes of each.
+Every app runs on the same account and shares one search, one notification center, one address book and one file store: a chat attachment is saved to Files in a click, a task links the documents it needs, and the dashboard gathers your day from all of them.
 
 <p align="center">
   <img src="docs/images/home.png" width="49%" alt="Dashboard, light theme">
   <img src="docs/images/home_dark.png" width="49%" alt="Dashboard, dark theme">
 </p>
+<p align="center"><sub>The dashboard in light and dark: each user picks among 13 themes of each.</sub></p>
 
 ### [Files](docs/files/)
 The file manager behind Notes and Photos: folders and resumable drag-and-drop uploads, viewers and editors for images, PDF, Markdown, code, video, e-books and (with a WOPI editor) office documents, and sharing with people, groups and public links that can also accept uploads. Group folders, tags, a storage analysis view, trash, WebDAV access and optional ClamAV malware scanning.

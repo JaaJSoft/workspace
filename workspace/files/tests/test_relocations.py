@@ -193,6 +193,43 @@ class RelocationOnObjectStorageTests(ObjectStorageTestCase):
         self.assertEqual(self.keys(), ["files/users/alice/Archive/a.txt"])
         self.assertEqual(self.read(f), b"bytes")
 
+    def test_settling_keeps_bytes_no_file_names(self):
+        stray = "files/users/alice/stray.txt"
+        self.s3.put_object(Bucket=self.bucket, Key=stray, Body=b"stray")
+        relocations.begin(stray, "files/users/alice/gone.txt")
+
+        settled = self.settle()
+
+        self.assertEqual(settled.undecided, [stray])
+        self.assertEqual(self.keys(), [stray])
+
+    def test_settling_drops_them_for_a_move_of_blobs_only_a_row_can_claim(self):
+        """A blob re-keyed, then left by its file before the move settled."""
+        original = "files/users/alice/old.txt"
+        self.s3.put_object(Bucket=self.bucket, Key=original, Body=b"old")
+        relocations.begin(
+            original, "blobs/01999999-0000-7000-8000-000000000000", discard_unnamed=True
+        )
+
+        settled = self.settle()
+
+        self.assertEqual(settled.dropped, [original])
+        self.assertEqual(settled.undecided, [])
+        self.assertEqual(self.keys(), [])
+
+    def test_such_a_move_still_keeps_the_side_a_file_names(self):
+        docs = tree.create_folder(self.user, "Docs")
+        f = self.written_under_the_tree_layout("a.txt", b"bytes", parent=docs)
+        copy = "blobs/01999999-0000-7000-8000-000000000000"
+        self.s3.put_object(Bucket=self.bucket, Key=copy, Body=b"bytes")
+        relocations.begin("files/users/alice/Docs/a.txt", copy, discard_unnamed=True)
+
+        settled = self.settle()
+
+        self.assertEqual(settled.dropped, [copy])
+        self.assertEqual(self.keys(), ["files/users/alice/Docs/a.txt"])
+        self.assertEqual(self.read(f), b"bytes")
+
     def test_settling_drops_the_copy_of_a_move_that_rolled_back(self):
         docs = tree.create_folder(self.user, "Docs")
         f = self.written_under_the_tree_layout("a.txt", b"bytes", parent=docs)

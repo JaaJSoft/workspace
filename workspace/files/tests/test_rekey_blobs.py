@@ -4,6 +4,7 @@ import io
 from datetime import timedelta
 from unittest import mock
 
+from django.core.files.base import ContentFile
 from django.core.files.storage import storages
 from django.core.management import CommandError, call_command
 from django.test import TestCase
@@ -11,6 +12,7 @@ from django.utils import timezone
 
 from workspace.files.models import File
 from workspace.files.services import relocations, trash, tree
+from workspace.files.services.content_writes import update_content
 from workspace.files.tests.layouts import tree_layout_only
 from workspace.files.tests.object_storage import OPAQUE_KEY, ObjectStorageTestCase
 
@@ -128,6 +130,38 @@ class RekeyBlobsTests(ObjectStorageTestCase):
 
         self.assertEqual(self.keys(), [self.key_of(f)])
         self.assertEqual(self.read(f), b"a")
+
+    def test_an_original_left_behind_goes_though_its_file_was_written_since(self):
+        """The row names neither side by the time the move is settled: what
+        is left of a re-keyed blob is nobody's all the same."""
+        f = self.written_under_the_tree_layout("a.txt", b"old")
+        backend = storages["files"].backend
+        with mock.patch.object(backend, "_delete_quietly", lambda keys, name: keys):
+            rekey()
+        with self.captureOnCommitCallbacks(execute=True):
+            update_content(f, ContentFile(b"new", name="a.txt"))
+
+        later = timezone.now() + timedelta(seconds=5)
+        relocations.settle_stale(older_than=timedelta(0), now=later)
+
+        self.assertEqual(self.keys(), [self.key_of(f)])
+        self.assertEqual(self.read(f), b"new")
+
+    def test_a_blob_two_files_name_goes_with_the_last_of_them(self):
+        """What an older layout could leave: each gets a copy of its own, and
+        the original stays until none of them names it."""
+        first = self.written_under_the_tree_layout("a.txt", b"shared")
+        second = tree.register_disk_file(
+            self.user, "b.txt", None, "files/users/alice/a.txt", size=6
+        )
+
+        rekey()
+
+        keys = {self.key_of(first), self.key_of(second)}
+        self.assertEqual(len(keys), 2)
+        self.assertEqual(self.keys(), sorted(keys))
+        self.assertEqual(self.read(first), b"shared")
+        self.assertEqual(self.read(second), b"shared")
 
     def test_a_move_that_went_through_leaves_no_journal_entry(self):
         self.written_under_the_tree_layout("a.txt", b"a")

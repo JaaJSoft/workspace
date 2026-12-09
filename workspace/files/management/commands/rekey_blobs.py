@@ -14,6 +14,8 @@ so what a run cut short or a delete the store refused leaves on either side
 is settled with the other unfinished moves.
 """
 
+from collections import Counter
+
 from django.core.management.base import BaseCommand, CommandError
 
 from workspace.common.logging import scrub
@@ -58,9 +60,12 @@ class Command(BaseCommand):
             self.stdout.write(f"Would move {len(named)} blob(s) to an opaque key.")
             return
 
+        # How many rows still name each blob. One named by several, which an
+        # older layout could leave, is dropped with the last of them.
+        naming = Counter(name for _, name in named)
         counts = dict.fromkeys((MOVED, KEPT, SKIPPED, MISSING), 0)
         for pk, name in named:
-            outcome = self._rekey(storage, pk, name)
+            outcome = self._rekey(storage, pk, name, naming)
             counts[outcome] += 1
             if outcome == MISSING:
                 self.stderr.write(f"  {pk}: no blob at {scrub(name)}")
@@ -87,14 +92,14 @@ class Command(BaseCommand):
                 f"{counts[MISSING]} file(s) point at a blob that is gone."
             )
 
-    def _rekey(self, storage, pk, name):
+    def _rekey(self, storage, pk, name, naming):
         """Move one file's blob from *name* to an opaque key; what became of it."""
         row = File.objects.filter(pk=pk, content=name)
         # A row naming what is a directory would take all it holds.
         if not storage.is_file(name):
             return self._gone(row)
         key = new_blob_key()
-        entry = relocations.begin(name, key)
+        entry = relocations.begin(name, key, discard_unnamed=True)
         try:
             relocation = storage.relocate(name, key)
         except FileNotFoundError:
@@ -106,6 +111,11 @@ class Command(BaseCommand):
             storage.delete(key)
             relocations.end(entry)
             return SKIPPED
+        naming[name] -= 1
+        if naming[name]:
+            # Still another row's blob: nothing of this move is left to drop.
+            relocations.end(entry)
+            return MOVED
         if not relocation.commit():
             return KEPT
         relocations.end(entry)

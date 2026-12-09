@@ -52,6 +52,7 @@ class DisplayPreferencesTests(PreferencesTestCase):
                 "show_hidden": False,
                 "auto_tags": True,
                 "show_map": False,
+                "hide_sensitive": False,
             },
         )
 
@@ -66,6 +67,7 @@ class DisplayPreferencesTests(PreferencesTestCase):
             "show_hidden": True,
             "auto_tags": False,
             "show_map": True,
+            "hide_sensitive": True,
         }.items():
             set_setting(self.user, "photos", key, value)
 
@@ -80,6 +82,7 @@ class DisplayPreferencesTests(PreferencesTestCase):
         self.assertIs(prefs["show_hidden"], True)
         self.assertIs(prefs["auto_tags"], False)
         self.assertIs(prefs["show_map"], True)
+        self.assertIs(prefs["hide_sensitive"], True)
 
     def test_a_malformed_value_reads_as_the_default(self):
         """Written before the API checked it, or by hand: never a broken page."""
@@ -93,6 +96,7 @@ class DisplayPreferencesTests(PreferencesTestCase):
             "show_hidden": 1,
             "auto_tags": "no",
             "show_map": "true",
+            "hide_sensitive": "on",
         }.items():
             set_setting(self.user, "photos", key, value)
 
@@ -108,6 +112,7 @@ class DisplayPreferencesTests(PreferencesTestCase):
                 "show_hidden": False,
                 "auto_tags": True,
                 "show_map": False,
+                "hide_sensitive": False,
             },
         )
 

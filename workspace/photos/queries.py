@@ -23,6 +23,10 @@ narrow them to the files the library still shows.
 What the user hid (``HiddenFile``: photos, videos, and whole folders) is out
 of every helper here, albums and faces included, unless one is asked for it
 with ``hidden=True``: the Hidden view is the only way back to it.
+
+What the user's blur preference blurs (files/sensitivity.py) stays in, blurred
+on screen, unless a helper is asked ``blurred=False`` to leave it out (the
+Hide preference of the Photos pages) or ``blurred=True`` for it alone.
 """
 
 from django.contrib.auth import get_user_model
@@ -52,6 +56,7 @@ from workspace.files.queries import (
     user_files_qs,
     user_group_files_qs,
 )
+from workspace.files.sensitivity import blur_from, blur_preference
 from workspace.files.services.scanning.policy import exclude_blocked
 from workspace.people.queries import user_persons
 from workspace.photos.models import (
@@ -135,6 +140,26 @@ def _visibility(user, files, hidden):
     return files.exclude(_hidden_q(user))
 
 
+def blurred_q(user):
+    """What *user*'s blur preference blurs, as a condition on ``File``; None
+    when it blurs nothing."""
+    threshold = blur_from(blur_preference(user))
+    if threshold is None:
+        return None
+    return Q(media_item__sensitive_level__gte=threshold)
+
+
+def with_blur(user, files, blurred):
+    """*files* that *user*'s blur preference blurs when *blurred*, those it
+    does not when it is False, and both when it is None."""
+    if blurred is None:
+        return files
+    condition = blurred_q(user)
+    if condition is None:
+        return files.none() if blurred else files
+    return files.filter(condition) if blurred else files.exclude(condition)
+
+
 def with_hidden_flag(user, files):
     """*files* carrying ``is_hidden``: hidden by *user* on their own, or
     through a folder they hid around them."""
@@ -171,18 +196,22 @@ def _scoped_media(user, scope, hidden=False):
     return _visibility(user, _media(files), hidden)
 
 
-def library_files(user, scope=MINE, *, hidden=False):
+def library_files(user, scope=MINE, *, hidden=False, blurred=None):
     """The analyzed photos and videos in *scope*, as live ``File`` rows.
 
     Trashed files drop out through the files helpers and come back on
     restore: their MediaItem row is left alone the whole time. So do hidden
     ones, unless *hidden* asks for them alone (True) or along with the rest
-    (None).
+    (None). *blurred* narrows to what the blur preference blurs (``with_blur``).
 
     ``ALL`` reads everything the user can open before anything narrows it:
     for a list. A request about files it names asks ``library_among``.
     """
-    return _scoped_media(user, scope, hidden).filter(media_item__isnull=False)
+    return with_blur(
+        user,
+        _scoped_media(user, scope, hidden).filter(media_item__isnull=False),
+        blurred,
+    )
 
 
 def _named_media(uuids):
@@ -233,12 +262,14 @@ def unanalyzed_count(user, scope=MINE):
     )
 
 
-def library_tags(user, scope=MINE):
+def library_tags(user, scope=MINE, *, blurred=None):
     """The user's tags carried by at least one photo in *scope*, with ``photo_count``."""
     return (
         Tag.objects.filter(
             owner=user,
-            file_tags__file__in=library_files(user, scope).values("pk"),
+            file_tags__file__in=library_files(user, scope, blurred=blurred).values(
+                "pk"
+            ),
         )
         .annotate(photo_count=Count("file_tags"))
         .order_by(Lower("name"))
@@ -453,14 +484,15 @@ def vouched_items_q():
     )
 
 
-def visible_album_items(user, albums):
+def visible_album_items(user, albums, *, blurred=None):
     """The items of *albums* whose file *user* can see there.
 
     A member sees every item its contributor vouches for (``vouched_items_q``),
     plus those they can open through Files anyway. Trashed and quarantined
     files drop out, and what *user* hid from their library stays hidden.
+    *blurred* narrows to what the blur preference blurs (``with_blur``).
     """
-    media = _visibility(user, _live_media(), hidden=False)
+    media = with_blur(user, _visibility(user, _live_media(), hidden=False), blurred)
     return AlbumItem.objects.filter(
         album__in=albums, file_id__in=media.values("pk")
     ).filter(
@@ -489,7 +521,7 @@ def visible_item_ids(user, album, file_ids):
     return vouched | {node.pk for node in _opened(user, others)}
 
 
-def album_files(user, album):
+def album_files(user, album, *, blurred=None):
     """The album's photos and videos *user* can see, as live ``File`` rows.
 
     Empty for an album the user cannot open.
@@ -497,7 +529,7 @@ def album_files(user, album):
     if get_album_role(user, album) is None:
         return File.objects.none()
     return File.objects.filter(
-        pk__in=visible_album_items(user, [album]).values("file_id")
+        pk__in=visible_album_items(user, [album], blurred=blurred).values("file_id")
     )
 
 
@@ -562,7 +594,7 @@ def _summaries(albums, items):
     return summaries
 
 
-def album_summaries(user, albums):
+def album_summaries(user, albums, *, blurred=None):
     """What a listing shows of each album, keyed by album uuid.
 
     Each value is ``{"count": int, "cover_id": uuid | None}``. The cover is
@@ -571,7 +603,9 @@ def album_summaries(user, albums):
     nothing. Three queries whatever the number of albums.
     """
     albums = list(albums)
-    return _summaries(albums, visible_album_items(user, [a.uuid for a in albums]))
+    return _summaries(
+        albums, visible_album_items(user, [a.uuid for a in albums], blurred=blurred)
+    )
 
 
 def album_date_range(files):
@@ -582,8 +616,9 @@ def album_date_range(files):
     return bounds["first"], bounds["last"]
 
 
-def user_face_clusters(user):
-    """The user's face clusters, with ``photo_count``: live photos only, and
+def user_face_clusters(user, *, blurred=None):
+    """The user's face clusters, with ``photo_count``: live photos only, those
+    *blurred* asks for (``with_blur``), and
     ``person_visible``: whether the user can still see the contact a cluster
     is named after (read the name through ``cluster_person``).
 
@@ -593,7 +628,7 @@ def user_face_clusters(user):
     clusters = FaceCluster.objects.filter(owner=user)
     if not faces_enabled(user):
         clusters = clusters.none()
-    live = Q(faces__file__in=library_files(user).values("pk"))
+    live = Q(faces__file__in=library_files(user, blurred=blurred).values("pk"))
     return clusters.annotate(
         photo_count=Count("faces", filter=live),
         person_visible=Exists(user_persons(user).filter(pk=OuterRef("person_id"))),

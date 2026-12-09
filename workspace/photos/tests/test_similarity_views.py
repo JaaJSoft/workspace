@@ -12,12 +12,14 @@ from django.core.files.storage import default_storage
 from django.test import TestCase, override_settings
 
 from workspace.core.module_registry import SearchScope
+from workspace.files.sensitivity import MAX_LEVEL
 from workspace.files.services import tree
-from workspace.photos.models import HiddenFile, PhotoEmbedding
+from workspace.photos.models import HiddenFile, MediaItem, PhotoEmbedding
 from workspace.photos.search import search_by_description_entry, search_photos
 from workspace.photos.services import similarity
 from workspace.photos.services.embedding.fake import FakeEmbeddingBackend
 from workspace.photos.services.photo_embeddings import QueryEmbeddingUnavailable
+from workspace.users.services.settings import set_setting
 
 from .embeddings import (
     BLUE,
@@ -167,6 +169,17 @@ class DescriptionSearchViewTests(RankedViewTestCase):
         )
         self.assertIsNotNone(back)
         self.assertEqual(back.group(1), "/photos?scope=all")
+
+    def test_what_the_hide_preference_leaves_out_takes_no_place_in_the_limit(self):
+        dark = library_photo(self.user, "dark.jpg", DARK_RED)
+        MediaItem.objects.filter(file=self.red).update(sensitive_level=MAX_LEVEL)
+        set_setting(self.user, "photos", "hide_sensitive", True)
+        limit_one = patch.dict(similarity.search_by_description.__kwdefaults__, limit=1)
+
+        with limit_one, patch.object(similarity, "embed_query", side_effect=_query):
+            response = self.client.get("/photos?q=red")
+
+        self.assertEqual(self._tiles(response), [str(dark.pk)])
 
     def test_no_match_says_so(self):
         with patch.object(similarity, "embed_query", side_effect=_query):

@@ -229,6 +229,7 @@ test('the page store starts from the rendered settings and writes the core setti
   const listeners = {};
   const stores = {};
   const requests = [];
+  const dispatched = [];
   const root = fakeRoot();
   const initial = { value: 'high', reveal_on_hover: true, reveal_in_viewer: false, choices: CHOICES };
   loadScript('workspace/files/ui/static/files/ui/js/sensitive_blur.js', {
@@ -237,6 +238,8 @@ test('the page store starts from the rendered settings and writes the core setti
       getElementById: (id) => (id === 'sensitive-blur-data' ? { textContent: JSON.stringify(initial) } : null),
       documentElement: root,
     },
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
+    dispatchEvent: (event) => dispatched.push(event),
     Alpine: { store: (name, value) => { stores[name] = value; } },
     saveUserSetting: (module, key, value) => {
       requests.push([module, key, value]);
@@ -256,6 +259,56 @@ test('the page store starts from the rendered settings and writes the core setti
     ['core', 'sensitive_blur', 'standard'],
     ['core', 'reveal_sensitive_in_viewer', true],
   ]);
+  // Once each write is through: a page listing by the preference lists again.
+  assert.deepEqual(dispatched.map((e) => [e.type, { ...e.detail }]), [
+    ['sensitive-blur-settled', { key: 'sensitive_blur', value: 'standard' }],
+    ['sensitive-blur-settled', { key: 'reveal_sensitive_in_viewer', value: true }],
+  ]);
+});
+
+test('a refused write says which value the option is back on', async () => {
+  const settled = [];
+  const ctx = loadScript('workspace/files/ui/static/files/ui/js/sensitive_blur.js', {
+    document: { addEventListener() {} },
+  });
+  const store = ctx.createSensitiveBlur({
+    initial: { value: 'high', reveal_on_hover: false, reveal_in_viewer: false, choices: CHOICES },
+    root: fakeRoot(),
+    save: () => Promise.reject(new Error('500')),
+    notifyError: () => {},
+    settled: (key, value) => settled.push([key, value]),
+  });
+
+  await store.commit(4);
+
+  assert.equal(store.value, 'high');
+  assert.deepEqual(settled, [['sensitive_blur', 'high']]);
+});
+
+test('only the latest write of an option settles it', async () => {
+  const settled = [];
+  const pending = [];
+  const ctx = loadScript('workspace/files/ui/static/files/ui/js/sensitive_blur.js', {
+    document: { addEventListener() {} },
+  });
+  const store = ctx.createSensitiveBlur({
+    initial: { value: 'high', reveal_on_hover: false, reveal_in_viewer: false, choices: CHOICES },
+    root: fakeRoot(),
+    save: () => new Promise((resolve) => pending.push(resolve)),
+    notifyError: () => {},
+    settled: (key, value) => settled.push([key, value]),
+  });
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+  store.commit(4);
+  await tick();
+  const last = store.commit(2);
+  pending[0]();
+  await tick();
+  pending[1]();
+  await last;
+
+  assert.deepEqual(settled, [['sensitive_blur', 'standard']]);
 });
 
 test('a page without the rendered settings registers no store', () => {

@@ -3,7 +3,9 @@ The blur of sensitive previews, in a module's Preferences panel: one core
 setting for the whole of Workspace (files/sensitivity.py), so the panel of
 every module shows the same value. Reads the `sensitiveBlur` store, which the
 page loads with sensitive_blur_data.html; renders nothing without it, its
-separator from the rows above included.
+separator from the rows above included. A module adds rows of its own under
+the level, shown while it blurs something, with `extra_prefs`: the template
+holding them.
 {% endcomment %}
 {% load i18n file_filters %}
 {% sensitive_blur_settings as sensitive_blur %}
@@ -48,6 +50,9 @@ separator from the rows above included.
         {% include "ui/partials/pref_toggle.html" with label=_("Unblur on hover") state="$store.sensitiveBlur.reveal_on_hover" change="$store.sensitiveBlur.setReveal('reveal_on_hover', $event.target.checked)" accent="toggle-module" %}
       </div>
       {% include "ui/partials/pref_toggle.html" with label=_("Show in the viewer without asking") state="$store.sensitiveBlur.reveal_in_viewer" change="$store.sensitiveBlur.setReveal('reveal_in_viewer', $event.target.checked)" accent="toggle-module" %}
+      {% if extra_prefs %}
+        {% include extra_prefs %}
+      {% endif %}
     </div>
   </div>
 {% endif %}

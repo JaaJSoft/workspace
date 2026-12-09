@@ -114,6 +114,17 @@ and may unblur on hover or skip the cover.
 With detection on, every photo gets a level from 0 to 4 automatically. A mark
 set by hand always wins.
 
+*Hide instead of blurring*, under the blur level of the Photos Preferences,
+leaves out what that level blurs: those photos leave the timeline, search, the
+map, albums (their counts and covers included) and the People counts, with no
+view of their own to find them by. Turning it off brings them back, blurred,
+where they were. The preference is the user's own (`photos` /
+`hide_sensitive`), applies to Photos alone and follows the blur level: set to
+Off, it hides nothing and the row is not shown. The API never follows
+it: `GET /api/v1/photos/media?blurred=false` leaves out what the caller's blur
+setting blurs, `blurred=true` lists it alone, and every photo says
+`is_blurred`.
+
 ## Administration
 
 Every feature that runs a model is off by default. All of them run in the

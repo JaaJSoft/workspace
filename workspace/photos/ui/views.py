@@ -110,6 +110,7 @@ from workspace.photos.services.preferences import (
     resolve_scope,
     show_hidden,
     show_map,
+    shown_blurred,
 )
 from workspace.photos.services.silhouettes import silhouette_groups
 from workspace.photos.services.similarity import (
@@ -287,11 +288,12 @@ def _who(request):
 
 
 def _filtered_library(user, scope, favorites, tag, who=None, hidden=False):
-    """The library in *scope* narrowed by the sidebar view, every media type.
+    """The library in *scope* narrowed by the sidebar view, every media type,
+    without what the Hide preference leaves out.
 
     *hidden* swaps the library for what the user hid from it.
     """
-    files = library_files(user, scope, hidden=hidden)
+    files = library_files(user, scope, hidden=hidden, blurred=shown_blurred(user))
     if favorites:
         files = files.filter(favorites__owner=user)
     if tag is not None:
@@ -471,7 +473,7 @@ def _album_page_context(request, album, role, files, cursor, tz):
 
 def _sidebar_albums(user, active_album=None):
     """The sidebar's two album lists: the user's own, and the ones shared
-    with them."""
+    with them, counted and covered without what the Hide preference leaves out."""
 
     def items(cards):
         return [
@@ -483,9 +485,10 @@ def _sidebar_albums(user, active_album=None):
             for card in cards
         ]
 
+    blurred = shown_blurred(user)
     return {
-        "albums": items(own_album_cards(user)),
-        "shared_albums": items(shared_album_cards(user)),
+        "albums": items(own_album_cards(user, blurred=blurred)),
+        "shared_albums": items(shared_album_cards(user, blurred=blurred)),
     }
 
 
@@ -709,7 +712,9 @@ def _similar_ranking(request, scope, raw_uuid):
     )
     if source is None:
         raise Http404
-    matches = similar_photos(library_files(request.user, scope), source)
+    # Ranked among what the page shows, so its limits count no photo it hides.
+    shown = library_files(request.user, scope, blurred=shown_blurred(request.user))
+    matches = similar_photos(shown, source)
     is_video = source.media_item.media_type == MediaItem.MediaType.VIDEO
     if matches is None:
         empty_title = _("Not analyzed yet")
@@ -742,7 +747,8 @@ def _similar_ranking(request, scope, raw_uuid):
 def _description_ranking(request, scope, query):
     error = ""
     try:
-        matches = search_by_description(library_files(request.user, scope), query)
+        shown = library_files(request.user, scope, blurred=shown_blurred(request.user))
+        matches = search_by_description(shown, query)
     except QueryEmbeddingUnavailable:
         matches = []
         error = _("The search could not run right now. Try again in a moment.")
@@ -801,9 +807,9 @@ def _ranked(request, query, similar):
     by_pk = {
         photo.pk: photo
         for photo in with_timeline_fields(
-            library_files(request.user, scope).filter(
-                pk__in=[m.file_id for m in matches]
-            ),
+            library_files(
+                request.user, scope, blurred=shown_blurred(request.user)
+            ).filter(pk__in=[m.file_id for m in matches]),
             request.user,
         )
     }
@@ -844,7 +850,9 @@ def _ranked(request, query, similar):
                 "url": _url_with(scope_params | {"tag": str(t.uuid)}),
                 "active": False,
             }
-            for t in library_tags(request.user, scope)
+            for t in library_tags(
+                request.user, scope, blurred=shown_blurred(request.user)
+            )
         ],
         "timeline_url": _url_with(scope_params),
         "recent_url": _url_with(scope_params | {"recent": "1"}),
@@ -978,7 +986,9 @@ def index(request):
                 "url": _url_with(scope_params | {"tag": str(t.uuid)} | type_params),
                 "active": tag is not None and t.pk == tag.pk,
             }
-            for t in library_tags(request.user, scope)
+            for t in library_tags(
+                request.user, scope, blurred=shown_blurred(request.user)
+            )
         ],
         "timeline_url": _url_with(scope_params | type_params),
         "recent_url": _url_with(scope_params | {"recent": "1"} | type_params),
@@ -1088,12 +1098,15 @@ def _map_query(scope, media_type, period=None):
     return query
 
 
-def _points_query(scope, media_type):
+def _points_query(scope, media_type, blurred=None):
     """What ``_map_query`` names, as the media API takes it: a group is a
-    filter of its own there, and no type is both kinds."""
+    filter of its own there, no type is both kinds, and what the Hide preference
+    leaves out is ``blurred=false``."""
     query = {"scope": scope} if isinstance(scope, str) else {"group": scope.pk}
     if media_type is not None:
         query["type"] = media_type.value
+    if blurred is False:
+        query["blurred"] = "false"
     return query
 
 
@@ -1117,7 +1130,10 @@ def library_map(request):
         period = _map_period(request)
     except ValueError:
         period = None
-    counts = media_type_counts(located(library_files(request.user, scope)))
+    blurred = shown_blurred(request.user)
+    counts = media_type_counts(
+        located(library_files(request.user, scope, blurred=blurred))
+    )
     scope_params = _scope_params(scope, defaults)
     type_params = _type_params(media_type, defaults)
     query = urlencode(_map_query(scope, media_type))
@@ -1136,7 +1152,7 @@ def library_map(request):
             "maxZoom": MAP_MAX_ZOOM,
             "pointsUrl": (
                 f"{reverse('photos-media-map')}"
-                f"?{urlencode(_points_query(scope, media_type))}"
+                f"?{urlencode(_points_query(scope, media_type, blurred))}"
             ),
             "photosUrl": f"{reverse('photos_ui:map_photos')}?{query}",
             "view": _map_view(request),
@@ -1160,7 +1176,9 @@ def library_map(request):
                 "url": _url_with(scope_params | {"tag": str(t.uuid)} | type_params),
                 "active": False,
             }
-            for t in library_tags(request.user, scope)
+            for t in library_tags(
+                request.user, scope, blurred=shown_blurred(request.user)
+            )
         ],
         "timeline_url": _url_with(scope_params | type_params),
         "recent_url": _url_with(scope_params | {"recent": "1"} | type_params),
@@ -1196,7 +1214,13 @@ def library_map_photos(request):
     except ValueError:
         return HttpResponseBadRequest("Invalid area, period or cursor.")
     tz = get_user_timezone(request.user)
-    files = in_area(_of_type(library_files(request.user, scope), media_type), area)
+    files = in_area(
+        _of_type(
+            library_files(request.user, scope, blurred=shown_blurred(request.user)),
+            media_type,
+        ),
+        area,
+    )
     if period is not None:
         files = in_period(files, *period, tz)
     view_params = _map_query(scope, media_type, period) | {
@@ -1243,8 +1267,9 @@ def album(request, uuid):
     role = get_album_role(request.user, album)
     mark_source_read(request.user, album)
     tz = get_user_timezone(request.user)
-    files = album_files(request.user, album)
-    card = album_cards(request.user, [album])[0]
+    blurred = shown_blurred(request.user)
+    files = album_files(request.user, album, blurred=blurred)
+    card = album_cards(request.user, [album], blurred=blurred)[0]
     first, last = album_date_range(files)
     library_url = _url_with({})
     context = {
@@ -1266,7 +1291,9 @@ def album(request, uuid):
         },
         "tags": [
             {"tag": t, "url": _url_with({"tag": str(t.uuid)}), "active": False}
-            for t in library_tags(request.user, MINE)
+            for t in library_tags(
+                request.user, MINE, blurred=shown_blurred(request.user)
+            )
         ],
         "timeline_url": library_url,
         "recent_url": _url_with({"recent": "1"}),
@@ -1291,7 +1318,7 @@ def album_timeline(request, uuid):
             request,
             album,
             get_album_role(request.user, album),
-            album_files(request.user, album),
+            album_files(request.user, album, blurred=shown_blurred(request.user)),
             request.GET.get("cursor", ""),
             get_user_timezone(request.user),
         )
@@ -1506,6 +1533,34 @@ def shared_album_timeline(request, token):
     return render(request, "photos/ui/partials/timeline_page.html", context)
 
 
+def _people_clusters(user):
+    """The user's clusters holding a live photo, largest first, each counting
+    in ``photo_count`` the photos the Hide preference leaves shown.
+
+    A cluster seen only in what Hide leaves out stays in the list: a person's
+    card renames and merges every cluster it holds, and one left out of it
+    would keep the old name. Their cards drop it by its count once grouped.
+    """
+    clusters = list(
+        user_face_clusters(user)
+        .filter(photo_count__gt=0)
+        .select_related("person")
+        .order_by("-photo_count", "-face_count", "created_at")
+    )
+    blurred = shown_blurred(user)
+    if blurred is None:
+        return clusters
+    shown = dict(
+        user_face_clusters(user, blurred=blurred)
+        .filter(pk__in=[c.pk for c in clusters])
+        .values_list("pk", "photo_count")
+    )
+    for cluster in clusters:
+        cluster.photo_count = shown.get(cluster.pk, 0)
+    clusters.sort(key=lambda c: (-c.photo_count, -c.face_count, c.created_at))
+    return clusters
+
+
 @login_required
 @ensure_csrf_cookie
 def people(request):
@@ -1514,23 +1569,15 @@ def people(request):
         raise Http404
     show_hidden = is_truthy(request.GET.get("hidden"))
     enabled = faces_enabled(request.user)
-    clusters = list(
-        user_face_clusters(request.user)
-        .filter(photo_count__gt=0)
-        .select_related("person")
-        .order_by("-photo_count", "-face_count", "created_at")
-    )
-    persons = person_cards(clusters)
+    clusters = _people_clusters(request.user)
+    persons = [card for card in person_cards(clusters) if card.photo_count]
+    loose = [c for c in clusters if cluster_person(c) is None and c.photo_count]
     named = [_person_card(card) for card in persons if card.hidden == show_hidden]
-    unnamed = [
-        _cluster_card(cluster)
-        for cluster in clusters
-        if cluster_person(cluster) is None and cluster.hidden == show_hidden
-    ]
+    unnamed = [_cluster_card(c) for c in loose if c.hidden == show_hidden]
     hidden = hidden_faces(request.user)
     has_hidden = (
         any(card.hidden for card in persons)
-        or any(c.hidden for c in clusters if cluster_person(c) is None)
+        or any(c.hidden for c in loose)
         or hidden.total > 0
     )
     progress = face_progress(request.user) if enabled else None
@@ -1539,9 +1586,7 @@ def people(request):
         "named": named,
         "unnamed": unnamed,
         "people_count": len(named) + len(unnamed),
-        "unnamed_count": sum(
-            not c.hidden for c in clusters if cluster_person(c) is None
-        ),
+        "unnamed_count": sum(not c.hidden for c in loose),
         "show_hidden": show_hidden,
         "hidden_faces": (
             {"faces": _face_items(hidden.face_ids), "total": hidden.total}
@@ -1564,7 +1609,7 @@ def _people_shell_context(user):
         "title": _("People"),
         "tags": [
             {"tag": t, "url": _url_with({"tag": str(t.uuid)}), "active": False}
-            for t in library_tags(user, MINE)
+            for t in library_tags(user, MINE, blurred=shown_blurred(user))
         ],
         "timeline_url": _url_with({}),
         "recent_url": _url_with({"recent": "1"}),

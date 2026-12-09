@@ -28,6 +28,7 @@ from .queries import (
     library_files,
     user_albums,
     user_face_clusters,
+    with_blur,
     with_hidden_flag,
 )
 
@@ -108,6 +109,13 @@ class MediaFilter(LibraryFilter):
     include_hidden = BooleanFilter(
         method="keep", help_text="Lists what the caller hid along with the rest."
     )
+    blurred = BooleanFilter(
+        method="blurred_only",
+        help_text=(
+            "What the caller's blur preference blurs (`is_blurred`): `false` "
+            "leaves it out, `true` lists it alone."
+        ),
+    )
     has_location = BooleanFilter(method="located")
     # Two filters rather than a range: a day that cannot be read is refused
     # under the parameter that held it.
@@ -132,6 +140,9 @@ class MediaFilter(LibraryFilter):
         if asked.get("hidden") is False or not asked.get("include_hidden"):
             return queryset.filter(is_hidden=False)
         return queryset
+
+    def blurred_only(self, queryset, name, value):
+        return with_blur(self.request.user, queryset, value)
 
     def _tagged(self, queryset, tags):
         # A subquery rather than a join: a file carrying two of the tags

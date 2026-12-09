@@ -80,7 +80,7 @@
   {% if embeddings_available %}
     {% include "ui/partials/pref_toggle.html" with label=_("Tag photos automatically") state="photoPrefs.auto_tags" change="savePhotoPref('auto_tags', $event.target.checked)" accent="toggle-module" %}
   {% endif %}
-  {% include "files/ui/partials/sensitive_blur_prefs.html" %}
+  {% include "files/ui/partials/sensitive_blur_prefs.html" with extra_prefs="photos/ui/partials/sensitive_hide_pref.html" %}
   {% if map_available %}
     <div data-testid="photos-pref-show-map">
       {% include "ui/partials/pref_toggle.html" with label=_("Show locations on a map") state="photoPrefs.show_map" change="savePhotoPref('show_map', $event.target.checked)" accent="toggle-module" %}

@@ -41,6 +41,7 @@
   @ajax:missing="keepMissingTarget($event)"
   @ajax:merged="onMerged($event)"
   @photo-map-preference.window="photoPrefs.show_map = $event.detail.enabled"
+  @sensitive-blur-settled.window="onSensitiveBlurSettled($event)"
 {% endblock %}
 
 {% block drawer_sidebar %}

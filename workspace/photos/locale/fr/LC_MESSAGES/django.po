@@ -2115,3 +2115,11 @@ msgstr "sans date"
 msgctxt "command palette keyword"
 msgid "screenshots"
 msgstr "captures d'écran"
+
+#: ui/templates/photos/ui/partials/sensitive_hide_pref.html
+msgid "Hide instead of blurring"
+msgstr "Masquer au lieu de flouter"
+
+#: ui/templates/photos/ui/partials/sensitive_hide_pref.html
+msgid "Left out of the timeline, albums and the map, in Photos only."
+msgstr "Retirées de la chronologie, des albums et de la carte, dans Photos seulement."

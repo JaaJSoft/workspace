@@ -23,6 +23,7 @@ class PhotosSettings(SidebarSettings):
     show_hidden = serializers.BooleanField()
     auto_tags = serializers.BooleanField()
     show_map = serializers.BooleanField()
+    hide_sensitive = serializers.BooleanField()
     faces_enabled = serializers.BooleanField()
     # Set through the import folder endpoint, which checks the folder.
     import_folder = serializers.UUIDField(read_only=True)

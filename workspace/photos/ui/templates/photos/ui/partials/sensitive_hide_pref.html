@@ -1,0 +1,12 @@
+{% comment %}
+The Hide preference, under the blur level of the Photos Preferences: on, the
+Photos pages leave out what the level blurs instead of blurring it (the
+`photos` / `hide_sensitive` setting, services/preferences.py).
+{% endcomment %}
+{% load i18n %}
+<div data-testid="photos-pref-hide-sensitive">
+  {% include "ui/partials/pref_toggle.html" with label=_("Hide instead of blurring") state="photoPrefs.hide_sensitive" change="savePhotoPref('hide_sensitive', $event.target.checked)" accent="toggle-module" %}
+  <p class="text-xs text-base-content/50 mt-1">
+    {% translate "Left out of the timeline, albums and the map, in Photos only." %}
+  </p>
+</div>

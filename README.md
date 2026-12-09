@@ -25,12 +25,13 @@ From a Raspberry Pi to a Kubernetes cluster. One app, any scale.
 
 ## Features
 
-Every module ships in light and dark, with 13 themes of each.
+The apps are built to work together: one sign-in, one search, one notification center, and the same files and contacts everywhere.
 
 <p align="center">
   <img src="docs/images/home.png" width="49%" alt="Dashboard, light theme">
   <img src="docs/images/home_dark.png" width="49%" alt="Dashboard, dark theme">
 </p>
+<p align="center"><sub>The dashboard in light and dark: each user picks among 13 themes of each.</sub></p>
 
 ### [Files](docs/files/)
 The file manager behind Notes and Photos: folders and resumable drag-and-drop uploads, viewers and editors for images, PDF, Markdown, code, video, e-books and (with a WOPI editor) office documents, and sharing with people, groups and public links that can also accept uploads. Group folders, tags, a storage analysis view, trash, WebDAV access and optional ClamAV malware scanning.
@@ -134,25 +135,18 @@ An end-to-end encrypted password manager: logins, passwords, authenticator codes
 
 ## Tech Stack
 
-| Layer              | Technology                                                   |
-|--------------------|--------------------------------------------------------------|
-| **Backend**        | Django 6, Django REST Framework, drf-spectacular (OpenAPI)   |
-| **Frontend**       | Server-rendered templates, Alpine.js and alpine-ajax, Tailwind CSS 4, daisyUI 5, Lucide icons. Editors and viewers (Milkdown, Monaco, FullCalendar, Leaflet, foliate-js) are vendored builds, never loaded from a CDN |
-| **Real-time**      | Server-Sent Events, WebRTC for audio and video calls         |
-| **Database**       | SQLite (WAL mode) by default, PostgreSQL for larger instances |
-| **Search**         | Full-text search on SQLite FTS5 or PostgreSQL, vector search with sqlite-vec or pgvector |
-| **Cache / Broker** | Redis: cache, sessions, task queue and WebDAV locks. Optional in development, required in production |
-| **Task Queue**     | Celery workers, Celery Beat for periodic tasks               |
-| **Server**         | Gunicorn with gevent workers, WhiteNoise, Brotli compression |
-| **Storage**        | Local filesystem or any S3-compatible object store           |
-| **Sync**           | WebDAV (files), CalDAV (calendars), CardDAV (contacts)       |
-| **Mail**           | IMAP and SMTP, OAuth2 sign-in for Gmail and Microsoft 365    |
-| **AI**             | Any OpenAI-compatible API (OpenAI, Ollama, LM Studio...), SearXNG for web search |
-| **Media**          | Pillow, libheif (HEIC), LibRaw (camera RAW), libjxl (JPEG XL), CairoSVG, ffmpeg; ONNX Runtime and FastEmbed for faces and photo search |
-| **Documents**      | Magika (file type detection), Apache Tika (text extraction), optional ClamAV scanning |
-| **Auth**           | Session login, API tokens, OpenID Connect                    |
-| **Monitoring**     | Prometheus metrics, Kubernetes health probes                 |
-| **Tooling**        | uv, Ruff, djLint, Playwright, Docker                         |
+| Layer               | Technology                                                          |
+|---------------------|---------------------------------------------------------------------|
+| **Backend**         | Django 6 and Django REST Framework                                  |
+| **Frontend**        | Server-rendered templates, Alpine.js, Tailwind CSS and daisyUI; no CDN |
+| **Real-time**       | Server-Sent Events, WebRTC for audio and video calls                |
+| **Database**        | SQLite by default, PostgreSQL for larger instances                  |
+| **Search**          | Full-text and vector search on either database                      |
+| **Background work** | Celery, with Redis as broker and cache                              |
+| **Storage**         | Local disk or any S3-compatible object store                        |
+| **Protocols**       | WebDAV, CalDAV and CardDAV for sync, IMAP and SMTP for mail          |
+| **AI**              | Any OpenAI-compatible API, local models included (Ollama, LM Studio) |
+| **Media**           | ffmpeg, LibRaw, libheif; ONNX Runtime for faces and photo search    |
 
 
 ## Architecture

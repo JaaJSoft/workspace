@@ -215,11 +215,15 @@ class ExecuteToolCallTests(TestCase):
         )
 
     def test_delete_memory_not_found(self):
-        result = run_tool(
-            "delete_memory", {"key": "nonexistent"}, user=self.user, bot=self.bot_user
-        )
+        with self.assertRaises(ToolError) as caught:
+            run_tool(
+                "delete_memory",
+                {"key": "nonexistent"},
+                user=self.user,
+                bot=self.bot_user,
+            )
 
-        self.assertIn("not found", result.lower())
+        self.assertEqual(caught.exception.reason, 'Memory "nonexistent" not found.')
 
     def test_unknown_tool(self):
         self.assertNotIn(

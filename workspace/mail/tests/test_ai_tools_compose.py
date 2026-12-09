@@ -15,6 +15,7 @@ from workspace.ai.services.confirmation import (
     request_bound_confirmation,
 )
 from workspace.ai.tests.agents import tool_context
+from workspace.ai.tool_registry import ToolError
 from workspace.mail import tasks as mail_tasks
 from workspace.mail.ai_tools import (
     SEND_ACTION,
@@ -336,11 +337,12 @@ class ReplyToEmailTests(MailComposeToolsTestCase):
         theirs = MailMessage.objects.create(
             account=other_account, folder=other_folder, imap_uid=1, subject="Private"
         )
-        result = self._call(
-            self.tools.reply_to_email,
-            ReplyToEmailParams(uuid=theirs.uuid, body="Hi"),
-        )
-        self.assertEqual(result, "Email not found or access denied.")
+        with self.assertRaises(ToolError) as caught:
+            self._call(
+                self.tools.reply_to_email,
+                ReplyToEmailParams(uuid=theirs.uuid, body="Hi"),
+            )
+        self.assertEqual(caught.exception.reason, "Email not found or access denied.")
         self.assertFalse(MailDraft.objects.exists())
 
 

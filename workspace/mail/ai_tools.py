@@ -284,7 +284,7 @@ or when the user asks to read, open, or see the details of a specific email."""
             .first()
         )
         if not msg:
-            return "Email not found or access denied."
+            raise ToolError("Email not found or access denied.")
 
         def _fmt_addr(addr):
             if isinstance(addr, dict):
@@ -488,7 +488,7 @@ Call read_email first when you need the content you are answering."""
 
         message = reachable_message(user, args.uuid)
         if not message:
-            return "Email not found or access denied."
+            raise ToolError("Email not found or access denied.")
 
         reply = build_reply(
             message,
@@ -741,7 +741,7 @@ mark read what they have decided to ignore."""
 
         message = reachable_message(user, args.uuid)
         if not message:
-            return "Email not found or access denied."
+            raise ToolError("Email not found or access denied.")
 
         synced = set_flag(message, args.action)
         subject = message.subject or "(no subject)"
@@ -766,11 +766,11 @@ To throw a message away, use delete_email instead."""
         user = ctx.deps.user
         message = reachable_message(user, args.uuid)
         if not message:
-            return "Email not found or access denied."
+            raise ToolError("Email not found or access denied.")
 
         target, error = _resolve_folder(message.account, args.folder)
         if error:
-            return error
+            raise ToolError(error)
         return self._move(message, target)
 
     @tool(
@@ -788,13 +788,13 @@ the user wants a message gone."""
 
         message = reachable_message(user, args.uuid)
         if not message:
-            return "Email not found or access denied."
+            raise ToolError("Email not found or access denied.")
 
         trash = special_folder(message.account, MailFolder.FolderType.TRASH)
         if not trash:
             # Never fall back to an IMAP delete: that expunges the message for
             # good, and nothing in this loop is worth an irreversible one.
-            return (
+            raise ToolError(
                 f"{message.account.email} has no trash folder, so there is "
                 "nowhere to put this message. Nothing was deleted."
             )
@@ -830,14 +830,14 @@ label can be applied."""
 
         message = reachable_message(user, args.uuid)
         if not message:
-            return "Email not found or access denied."
+            raise ToolError("Email not found or access denied.")
 
         name = args.label.strip()
         label = MailLabel.objects.filter(
             account=message.account, name__iexact=name
         ).first()
         if not label:
-            return (
+            raise ToolError(
                 f'No label named "{name}" on {message.account.email}. '
                 "Call list_labels to see what exists."
             )

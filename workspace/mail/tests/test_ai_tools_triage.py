@@ -6,6 +6,7 @@ from django.core.cache import cache
 from django.test import TestCase
 
 from workspace.ai.tests.agents import tool_context
+from workspace.ai.tool_registry import ToolError
 from workspace.mail.ai_tools import (
     DeleteEmailParams,
     LabelEmailParams,
@@ -13,6 +14,7 @@ from workspace.mail.ai_tools import (
     MailToolProvider,
     MarkEmailParams,
     MoveEmailParams,
+    ReadEmailParams,
 )
 from workspace.mail.models import (
     MailAccount,
@@ -108,6 +110,62 @@ class ListFoldersAndLabelsTests(MailTriageToolsTestCase):
         self.assertIn("No active mail account", result)
 
 
+class UnreachableMessageTests(MailTriageToolsTestCase):
+    """A message out of reach fails the call, whichever tool names it."""
+
+    def _tools_naming(self, message_uuid):
+        return {
+            "read_email": (self.tools.read_email, ReadEmailParams(uuid=message_uuid)),
+            "mark_email": (
+                self.tools.mark_email,
+                MarkEmailParams(uuid=message_uuid, action="read"),
+            ),
+            "move_email": (
+                self.tools.move_email,
+                MoveEmailParams(uuid=message_uuid, folder="Archive"),
+            ),
+            "delete_email": (
+                self.tools.delete_email,
+                DeleteEmailParams(uuid=message_uuid),
+            ),
+            "label_email": (
+                self.tools.label_email,
+                LabelEmailParams(uuid=message_uuid, label="Urgent"),
+            ),
+        }
+
+    def _assert_unreachable(self, message_uuid):
+        for name, (tool, params) in self._tools_naming(message_uuid).items():
+            with self.subTest(tool=name), self.assertRaises(ToolError) as caught:
+                self._call(tool, params)
+            self.assertEqual(
+                caught.exception.reason, "Email not found or access denied."
+            )
+            self.assertFalse(caught.exception.retryable)
+
+    def test_an_unknown_message(self):
+        import uuid as uuid_mod
+
+        self._assert_unreachable(uuid_mod.uuid4())
+
+    def test_another_users_message(self):
+        stranger = User.objects.create_user(username="stranger", password="pw")
+        account = MailAccount.objects.create(
+            owner=stranger,
+            email="stranger@example.com",
+            imap_host="imap.example.com",
+            smtp_host="smtp.example.com",
+            username="stranger@example.com",
+        )
+        folder = MailFolder.objects.create(
+            account=account, name="INBOX", display_name="Inbox", folder_type="inbox"
+        )
+        theirs = MailMessage.objects.create(
+            account=account, folder=folder, imap_uid=1, subject="Private"
+        )
+        self._assert_unreachable(theirs.uuid)
+
+
 class MarkEmailTests(MailTriageToolsTestCase):
     def test_starring_updates_the_row_and_the_server(self):
         with patch("workspace.mail.services.imap_messages.star_message") as star:
@@ -146,11 +204,12 @@ class MarkEmailTests(MailTriageToolsTestCase):
     def test_unknown_message(self):
         import uuid as uuid_mod
 
-        result = self._call(
-            self.tools.mark_email,
-            MarkEmailParams(uuid=uuid_mod.uuid4(), action="read"),
-        )
-        self.assertEqual(result, "Email not found or access denied.")
+        with self.assertRaises(ToolError) as caught:
+            self._call(
+                self.tools.mark_email,
+                MarkEmailParams(uuid=uuid_mod.uuid4(), action="read"),
+            )
+        self.assertEqual(caught.exception.reason, "Email not found or access denied.")
 
 
 class MoveEmailTests(MailTriageToolsTestCase):
@@ -168,14 +227,17 @@ class MoveEmailTests(MailTriageToolsTestCase):
         self.assertEqual(move.call_args.args[2], self.archive)
 
     def test_unknown_folder_lists_nothing_and_moves_nothing(self):
-        with patch(
-            "workspace.mail.services.imap_messages.move_message", return_value=900
-        ) as move:
-            result = self._call(
+        with (
+            patch(
+                "workspace.mail.services.imap_messages.move_message", return_value=900
+            ) as move,
+            self.assertRaises(ToolError) as caught,
+        ):
+            self._call(
                 self.tools.move_email,
                 MoveEmailParams(uuid=self.message.uuid, folder="Nowhere"),
             )
-        self.assertIn("Call list_folders", result)
+        self.assertIn("Call list_folders", caught.exception.reason)
         move.assert_not_called()
         self.message.refresh_from_db()
         self.assertEqual(self.message.folder, self.inbox)
@@ -226,11 +288,12 @@ class DeleteEmailTests(MailTriageToolsTestCase):
         with (
             patch("workspace.mail.services.imap_messages.move_message") as move,
             patch("workspace.mail.services.imap_messages.delete_message") as hard,
+            self.assertRaises(ToolError) as caught,
         ):
-            result = self._call(
+            self._call(
                 self.tools.delete_email, DeleteEmailParams(uuid=self.message.uuid)
             )
-        self.assertIn("no trash folder", result)
+        self.assertIn("no trash folder", caught.exception.reason)
         move.assert_not_called()
         hard.assert_not_called()
         self.message.refresh_from_db()
@@ -276,11 +339,12 @@ class LabelEmailTests(MailTriageToolsTestCase):
         )
 
     def test_unknown_label(self):
-        result = self._call(
-            self.tools.label_email,
-            LabelEmailParams(uuid=self.message.uuid, label="Nope"),
-        )
-        self.assertIn("Call list_labels", result)
+        with self.assertRaises(ToolError) as caught:
+            self._call(
+                self.tools.label_email,
+                LabelEmailParams(uuid=self.message.uuid, label="Nope"),
+            )
+        self.assertIn("Call list_labels", caught.exception.reason)
 
     def test_a_label_from_another_account_is_not_reachable(self):
         other = MailAccount.objects.create(
@@ -291,11 +355,12 @@ class LabelEmailTests(MailTriageToolsTestCase):
             username="other@example.com",
         )
         MailLabel.objects.create(account=other, name="Foreign")
-        result = self._call(
-            self.tools.label_email,
-            LabelEmailParams(uuid=self.message.uuid, label="Foreign"),
-        )
-        self.assertIn("No label named", result)
+        with self.assertRaises(ToolError) as caught:
+            self._call(
+                self.tools.label_email,
+                LabelEmailParams(uuid=self.message.uuid, label="Foreign"),
+            )
+        self.assertIn("No label named", caught.exception.reason)
 
     def test_label_unread_count_is_refreshed(self):
         self.message.is_read = False

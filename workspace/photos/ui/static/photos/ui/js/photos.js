@@ -250,6 +250,8 @@ window.photosApp = function photosApp() {
     _tileWidths: tile.widths,
     photoPrefs: photosPrefs(),
     _prefVersions: {},
+    _prefWrites: {},
+    _prefSaved: {},
     _hoverPreview: null,
     ctxMenu: { open: false, x: 0, y: 0, photo: null, actions: null },
     _ctxGeneration: 0,
@@ -473,34 +475,50 @@ window.photosApp = function photosApp() {
     },
 
     // ── Preferences ─────────────────────────────────────
-    // Applied at once; a refused write puts the previous value back, unless
-    // a later change of the same preference has been made since.
+    // Applied at once, written in the background. The writes of one
+    // preference go out one at a time, and a change made while one is in
+    // flight replaces whatever was waiting behind it: nothing orders two
+    // requests on the server, so the last value chosen could otherwise be
+    // stored before an older one. When the latest write is refused, the
+    // preference goes back to the last value the server accepted, and what
+    // the page drew from it is fetched again: under Hide, tiles may have
+    // left the grid meanwhile.
 
     savePhotoPref(key, value) {
-      const previous = this.photoPrefs[key];
       const version = (this._prefVersions[key] || 0) + 1;
       this._prefVersions[key] = version;
+      if (!(key in this._prefSaved)) this._prefSaved[key] = this.photoPrefs[key];
       this.photoPrefs[key] = value;
       if (key === 'video_hover_preview' && !value) this.stopHoverPreview();
-      return window.saveUserSetting('photos', key, value)
-        .then(() => {
-          // Server-rendered from the preference: the Hidden entry of the
-          // sidebar, and for the defaults, what a URL without ?scope= or
-          // ?type= shows and every link of the page, which leave out
-          // whatever equals the default.
-          if (PHOTO_PREF_REFRESH[key]) this._refresh(PHOTO_PREF_REFRESH[key]);
-          // The open panel's Photo section renders the map, or the offer,
-          // and so does the Map page.
-          if (key === 'show_map') {
-            this.reloadPropertiesPanel();
-            if (document.getElementById('library-map-page')) this._refresh(['photos-nav', 'photos-content']);
-          }
-        })
-        .catch(() => {
-          if (this._prefVersions[key] !== version) return;
-          this.photoPrefs[key] = previous;
-          window.AppAlert.error(gettext('Could not save the preference'));
-        });
+      const isLatest = () => this._prefVersions[key] === version;
+      const write = () => {
+        if (!isLatest()) return undefined;
+        return window.saveUserSetting('photos', key, value).then(
+          () => {
+            this._prefSaved[key] = value;
+            if (!isLatest()) return;
+            // Server-rendered from the preference: the Hidden entry of the
+            // sidebar, and for the defaults, what a URL without ?scope= or
+            // ?type= shows and every link of the page, which leave out
+            // whatever equals the default.
+            if (PHOTO_PREF_REFRESH[key]) this._refresh(PHOTO_PREF_REFRESH[key]);
+            // The open panel's Photo section renders the map, or the offer,
+            // and so does the Map page.
+            if (key === 'show_map') {
+              this.reloadPropertiesPanel();
+              if (document.getElementById('library-map-page')) this._refresh(['photos-nav', 'photos-content']);
+            }
+          },
+          () => {
+            if (!isLatest()) return;
+            this.photoPrefs[key] = this._prefSaved[key];
+            if (PHOTO_PREF_REFRESH[key]) this._refresh(PHOTO_PREF_REFRESH[key]);
+            window.AppAlert.error(gettext('Could not save the preference'));
+          },
+        );
+      };
+      this._prefWrites[key] = (this._prefWrites[key] || Promise.resolve()).then(write);
+      return this._prefWrites[key];
     },
 
     // ── Video preview on hover ──────────────────────────
@@ -926,9 +944,12 @@ window.photosApp = function photosApp() {
       if (marked.length && this._sensitiveMarkLeaves(sensitive)) {
         if (marked.includes(this.propertiesUuid)) this.closePropertiesPanel();
         this._removeTiles(marked);
-        // Emptied: the whole listing, for its empty state.
+        // Emptied: the whole listing, for its empty state. The Map page has
+        // no header: its counts and points come back with the content, at the
+        // view its address keeps.
         const emptied = !document.querySelector('#timeline-grid [data-uuid]');
-        this._refresh(['photos-nav', emptied ? 'photos-content' : 'photos-header']);
+        const onMap = !!document.getElementById('library-map-page');
+        this._refresh(['photos-nav', emptied || onMap ? 'photos-content' : 'photos-header']);
       }
       return !refused;
     },
@@ -950,8 +971,9 @@ window.photosApp = function photosApp() {
       return !!blur && !blur.isOff();
     },
 
-    // The blur preference saved: what the Hide preference leaves out moved with it.
-    onSensitiveBlurSaved(event) {
+    // The blur preference saved, or put back after a refusal: what the Hide
+    // preference leaves out moved with it.
+    onSensitiveBlurSettled(event) {
       if (event.detail.key !== 'sensitive_blur') return;
       if (this.photoPrefs.hide_sensitive) this._refresh(['photos-nav', 'photos-content']);
     },

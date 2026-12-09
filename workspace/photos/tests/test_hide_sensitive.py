@@ -10,10 +10,12 @@ from django.utils import timezone
 
 from workspace.files.models import File
 from workspace.files.sensitivity import MAX_LEVEL
-from workspace.photos.models import FaceCluster, MediaItem
+from workspace.people.services.persons import create_person
+from workspace.photos.models import Face, FaceCluster, MediaItem
 from workspace.photos.queries import MINE, library_files, user_face_clusters
 from workspace.photos.services.album_cards import album_cards
 from workspace.photos.services.albums import add_items, create_album
+from workspace.photos.services.face_corrections import start_cluster
 from workspace.photos.services.face_grouping import cluster_owner
 from workspace.photos.services.timeline import encode_cursor, with_timeline_fields
 from workspace.users.services.settings import set_setting
@@ -227,7 +229,7 @@ class HidePreferenceMapTests(SensitiveLibraryTestCase):
 
         self.assertEqual(parse_qs(urlsplit(url).query).get("blurred"), ["false"])
         self.assertEqual(response.context["count_label"], "2 photos")
-        points = self.client.get(url).json()
+        points = self.client.get(url).json()["points"]
         self.assertNotIn(str(self.blurred.uuid), [point[0] for point in points])
         self.assertEqual(len(points), 2)
 
@@ -328,3 +330,33 @@ class HidePreferencePeopleTests(FacesTestMixin, TestCase):
         response = self.client.get("/photos/people")
 
         self.assertEqual(response.context["unnamed"], [])
+
+    def name_both_looks(self):
+        """Alice in two clusters: the clear photo's, and the blurred one's."""
+        alice = create_person(owner=self.user, display_name="Alice")
+        FaceCluster.objects.filter(pk=self.cluster.pk).update(person=alice)
+        return start_cluster(Face.objects.get(file=self.second), alice)
+
+    def test_a_persons_card_keeps_the_clusters_seen_only_in_blurred_photos(self):
+        # Its menu renames and merges every cluster it holds: one left out
+        # would keep the old name, and show again once Hide is off.
+        blurred_only = self.name_both_looks()
+        hide_sensitive(self.user)
+
+        response = self.client.get("/photos/people")
+
+        (card,) = response.context["named"]
+        self.assertEqual(
+            set(card["clusters"]), {str(self.cluster.pk), str(blurred_only.pk)}
+        )
+        self.assertEqual(card["photo_count"], 1)
+
+    def test_a_person_seen_only_in_blurred_photos_leaves_the_page(self):
+        self.name_both_looks()
+        MediaItem.objects.filter(file=self.first).update(sensitive_level=MAX_LEVEL)
+        hide_sensitive(self.user)
+
+        response = self.client.get("/photos/people")
+
+        self.assertEqual(response.context["named"], [])
+        self.assertEqual(response.context["people_count"], 0)

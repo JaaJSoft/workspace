@@ -2140,33 +2140,85 @@ test('a refused save puts the previous value back and says so', async () => {
     fetch: () => Promise.resolve({ ok: false, status: 400 }),
     getCSRFToken: () => 't',
     AppAlert: { error: (message) => errors.push(message) },
+    location: { href: '/photos' },
   }).ctx.photosApp();
+  const swaps = [];
+  app.$ajax = (url, options) => { swaps.push(Array.from(options.targets)); return Promise.resolve(); };
 
   await app.savePhotoPref('default_scope', 'all');
+  await app._refreshing;
 
   assert.equal(app.photoPrefs.default_scope, 'mine');
   assert.equal(errors.length, 1);
+  // What the page drew from the value it had applied is drawn again.
+  assert.deepEqual(swaps, [['photos-nav', 'photos-content']]);
 });
 
-test('a refused save does not undo a later change that went through', async () => {
+// A photos app whose settings writes wait to be answered, in order.
+function pendingPrefsApp(prefs) {
   const pending = [];
   const errors = [];
+  const swaps = [];
   const app = load({
-    document: withPrefsData('{"tile_shape": "square"}'),
-    fetch: () => new Promise((resolve) => pending.push(resolve)),
+    location: { href: '/photos' },
+    document: withPrefsData(prefs),
+    fetch: (url, opts) => new Promise((resolve) => pending.push({ body: opts.body, resolve })),
     getCSRFToken: () => 't',
     AppAlert: { error: (message) => errors.push(message) },
   }).ctx.photosApp();
+  app.$ajax = (url, options) => { swaps.push(Array.from(options.targets)); return Promise.resolve(); };
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  return { app, pending, errors, swaps, settle };
+}
+
+test('a refused save does not undo a later change that went through', async () => {
+  const { app, pending, errors, settle } = pendingPrefsApp('{"tile_shape": "square"}');
 
   const first = app.savePhotoPref('tile_shape', 'original');
+  await settle();
   const second = app.savePhotoPref('tile_shape', 'square');
-  pending[1]({ ok: true });
-  await second;
-  pending[0]({ ok: false, status: 500 });
+  pending[0].resolve({ ok: false, status: 500 });
   await first;
+  await settle();
+  pending[1].resolve({ ok: true });
+  await second;
 
   assert.equal(app.photoPrefs.tile_shape, 'square');
   assert.equal(errors.length, 0);
+});
+
+test('the writes of one preference go out one at a time, the last choice last', async () => {
+  const { app, pending, settle } = pendingPrefsApp('{"hide_sensitive": false}');
+
+  app.savePhotoPref('hide_sensitive', true);
+  await settle();
+  app.savePhotoPref('hide_sensitive', false);
+  app.savePhotoPref('hide_sensitive', true);
+  const last = app.savePhotoPref('hide_sensitive', false);
+  await settle();
+  assert.equal(pending.length, 1, 'one write in flight');
+  pending[0].resolve({ ok: true });
+  await settle();
+  pending[1].resolve({ ok: true });
+  await last;
+
+  // The two choices made meanwhile were never sent.
+  assert.deepEqual(pending.map((p) => p.body), ['{"value":true}', '{"value":false}']);
+  assert.equal(app.photoPrefs.hide_sensitive, false);
+});
+
+test('a refused Hide puts the switch back and fetches the listing again', async () => {
+  const { app, pending, errors, swaps, settle } = pendingPrefsApp('{"hide_sensitive": false}');
+
+  const saving = app.savePhotoPref('hide_sensitive', true);
+  await settle();
+  pending[0].resolve({ ok: false, status: 500 });
+  await saving;
+  await app._refreshing;
+
+  assert.equal(app.photoPrefs.hide_sensitive, false);
+  assert.deepEqual(swaps, [['photos-nav', 'photos-content']]);
+  assert.equal(errors.length, 1);
 });
 
 // ── Video preview on hover ───────────────────────────────
@@ -2953,11 +3005,12 @@ test('the Hide preference fetches the grid and the sidebar again once saved', as
 
 // A photos app whose tiles leave through _removeTiles, recording what left
 // and what was fetched again.
-function sensitiveApp({ hide = false, blurOff = false } = {}) {
+function sensitiveApp({ hide = false, blurOff = false, document } = {}) {
   const removed = [];
   const refreshed = [];
   const { ctx } = load({
     fileActions: { async setSensitive(uuids) { return uuids; } },
+    ...(document ? { document } : {}),
   });
   ctx.Alpine = { store: (name) => (name === 'sensitiveBlur' ? { isOff: () => blurOff } : undefined) };
   const app = ctx.photosApp();
@@ -2977,6 +3030,20 @@ test('under the Hide preference a photo marked sensitive leaves the grid', async
   assert.deepEqual(refreshed, [['photos-nav', 'photos-content']]);
 });
 
+test('under the Hide preference a mark refreshes the header of a grid it leaves tiles in, the whole Map page', async () => {
+  for (const [onMap, expected] of [[false, 'photos-header'], [true, 'photos-content']]) {
+    const document = {
+      getElementById: (id) => (onMap && id === 'library-map-page' ? {} : null),
+      querySelector: () => ({ dataset: { uuid: 'u2' } }),
+    };
+    const { app, refreshed } = sensitiveApp({ hide: true, document });
+
+    await app.markSensitive(['u1'], true);
+
+    assert.deepEqual(refreshed, [['photos-nav', expected]], `onMap=${onMap}`);
+  }
+});
+
 test('a photo marked sensitive stays, blurred, while the switch is off or blurs nothing', async () => {
   for (const options of [{ hide: false }, { hide: true, blurOff: true }]) {
     const { app, removed } = sensitiveApp(options);
@@ -2994,8 +3061,8 @@ test('a saved blur preference lists again under the Hide preference alone', () =
   ]) {
     const { app, refreshed } = sensitiveApp(options);
 
-    app.onSensitiveBlurSaved({ detail: { key: 'sensitive_blur', value: 'high' } });
-    app.onSensitiveBlurSaved({ detail: { key: 'reveal_sensitive_on_hover', value: true } });
+    app.onSensitiveBlurSettled({ detail: { key: 'sensitive_blur', value: 'high' } });
+    app.onSensitiveBlurSettled({ detail: { key: 'reveal_sensitive_on_hover', value: true } });
 
     assert.equal(refreshed.length, expected, JSON.stringify(options));
   }

@@ -16,7 +16,9 @@ const SENSITIVE_BLUR_REVEALS = {
 
 // `initial` is what sensitive_blur_settings rendered: the preference, its two
 // softenings and the slider's steps, strictest first, the last one off.
-window.createSensitiveBlur = function createSensitiveBlur({ initial, root, save, notifyError }) {
+// `settled(key, value)` hears the value an option ends on once its latest
+// write is answered: the one saved, or the one put back on a refusal.
+window.createSensitiveBlur = function createSensitiveBlur({ initial, root, save, notifyError, settled = () => {} }) {
   return {
     value: initial.value,
     reveal_on_hover: !!initial.reveal_on_hover,
@@ -92,12 +94,16 @@ window.createSensitiveBlur = function createSensitiveBlur({ initial, root, save,
       const write = () => {
         if (!isLatest()) return undefined;
         return save(key, value).then(
-          () => { this._saved[field] = value; },
+          () => {
+            this._saved[field] = value;
+            if (isLatest()) settled(key, value);
+          },
           () => {
             if (!isLatest()) return;
             this[field] = this._saved[field];
             apply(this[field]);
             notifyError();
+            settled(key, this[field]);
           },
         );
       };
@@ -137,12 +143,12 @@ document.addEventListener('alpine:init', () => {
   Alpine.store('sensitiveBlur', window.createSensitiveBlur({
     initial,
     root: document.documentElement,
-    // A page that lists by the preference (Photos' Hide preference) lists again
-    // once the server holds the new value.
-    save: (key, value) => window.saveUserSetting('core', key, value).then((result) => {
-      window.dispatchEvent(new CustomEvent('sensitive-blur-saved', { detail: { key, value } }));
-      return result;
-    }),
+    save: (key, value) => window.saveUserSetting('core', key, value),
     notifyError: () => window.AppAlert.error(gettext('Could not save the preference')),
+    // A page that lists by the preference (Photos' Hide preference) lists
+    // again from the value the server holds, saved or put back.
+    settled: (key, value) => {
+      window.dispatchEvent(new CustomEvent('sensitive-blur-settled', { detail: { key, value } }));
+    },
   }));
 });

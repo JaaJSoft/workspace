@@ -25,7 +25,7 @@ From a Raspberry Pi to a Kubernetes cluster. One app, any scale.
 
 ## Features
 
-Every app runs on the same account and shares one search, one notification center, one address book and one file store: a chat attachment is saved to Files in a click, a task links the documents it needs, and the dashboard gathers your day from all of them.
+The apps are built to work together: one sign-in, one search, one notification center, and the same files and contacts everywhere.
 
 <p align="center">
   <img src="docs/images/home.png" width="49%" alt="Dashboard, light theme">

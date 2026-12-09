@@ -1589,11 +1589,17 @@ def _person_summary(card):
 def _face_items(face_ids):
     """What a board shows of each of *face_ids*, in that order: the crop, and
     the photo or the moment of the video it was found in, for the tile to
-    open it."""
+    open it, and the cluster it is in, for its menu to make it the cover."""
     rows = {
         row[0]: row
         for row in Face.objects.filter(pk__in=face_ids).values_list(
-            "pk", "file_id", "file__name", "file__type", "assignment", "timestamp"
+            "pk",
+            "file_id",
+            "file__name",
+            "file__type",
+            "assignment",
+            "timestamp",
+            "cluster_id",
         )
     }
     return [
@@ -1605,6 +1611,7 @@ def _face_items(face_ids):
             "file_type": rows[pk][3],
             "assignment": rows[pk][4],
             "timestamp": rows[pk][5],
+            "cluster": str(rows[pk][6]) if rows[pk][6] else None,
         }
         for pk in face_ids
         if pk in rows

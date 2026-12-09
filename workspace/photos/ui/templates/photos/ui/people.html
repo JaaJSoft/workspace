@@ -233,6 +233,7 @@
         <div class="flex-1" aria-hidden="true"></div>
         {% include "photos/ui/partials/face_selection_bar.html" %}
         {% include "photos/ui/partials/face_assign_dialog.html" %}
+        {% include "ui/partials/context_menu_panel.html" with items="photos/ui/partials/face_menu.html" open="faceMenu.open" close="closeFaceMenu()" x="faceMenu.x" y="faceMenu.y" id="photos-face-menu" %}
       {% endif %}
     </div>
   {% else %}

@@ -164,6 +164,7 @@ class PersonFacesTests(FacesTestMixin, TestCase):
         self.assertEqual(len(faces), 3)
         self.assertEqual(faces[-1]["uuid"], str(self.confirmed.pk))
         self.assertEqual(faces[-1]["assignment"], "confirmed")
+        self.assertEqual({f["cluster"] for f in faces}, {str(self.alice.pk)})
 
     def test_narrows_to_the_confirmed_faces_or_the_others(self):
         confirmed = self.get(show="confirmed").context["board"]["faces"]

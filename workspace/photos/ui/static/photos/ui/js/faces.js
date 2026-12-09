@@ -846,17 +846,37 @@ window.photosFacesMixin = function photosFacesMixin() {
       this.closeCtxMenu();
       try {
         const face = await this._faceInCurrentCluster(photo);
-        if (!face) return;
-        const cluster = face.cluster.uuid;
-        await facesRequest(`${FACES_API}/clusters/${cluster}`, {
-          method: 'PATCH',
-          body: { cover: face.uuid },
-        });
-        await this._offerCoverToContact(this.currentCluster().person, cluster);
-        await this._reloadView();
+        if (face) await this._setCover(face.uuid, face.cluster.uuid);
       } catch (err) {
         window.AppAlert.error(err.message || gettext('Could not change the cover'));
       }
+    },
+
+    // A tile of a board (see face_tile.html) that may stand for the person
+    // on screen: one of their faces, not already their cover.
+    faceCoverable(face) {
+      const current = this.currentCluster();
+      return !!(face && face.cluster && current)
+        && current.clusters.includes(face.cluster)
+        && face.crop_url !== current.cover_url;
+    },
+
+    async useFaceAsCover(face) {
+      if (!this.faceCoverable(face)) return;
+      try {
+        await this._setCover(face.uuid, face.cluster);
+      } catch (err) {
+        window.AppAlert.error(err.message || gettext('Could not change the cover'));
+      }
+    },
+
+    async _setCover(faceUuid, clusterUuid) {
+      await facesRequest(`${FACES_API}/clusters/${clusterUuid}`, {
+        method: 'PATCH',
+        body: { cover: faceUuid },
+      });
+      await this._offerCoverToContact(this.currentCluster().person, clusterUuid);
+      await this._reloadView();
     },
 
     // The new cover of a named person may become their contact photo too:
@@ -969,6 +989,10 @@ window.facesProgress = function facesProgress(analyzed, total) {
 // the toast offers back.
 
 const FACE_ACTIONS_BATCH = 500;
+// The face menu's panel (w-56) and its tallest list of rows.
+const FACE_MENU_WIDTH = 224;
+const FACE_MENU_HEIGHT = 300;
+const FACE_MENU_ID = 'photos-face-menu';
 
 // "2 faces confirmed": one whole sentence per action, so a translation can
 // put the count where its language wants it.
@@ -1117,6 +1141,8 @@ window.faceSelectionMixin = function faceSelectionMixin() {
     _faceActionsGeneration: 0,
     _assignGeneration: 0,
     _faceAnchor: null,
+    faceMenu: { open: false, x: 0, y: 0, face: null },
+    _faceMenuOpener: null,
 
     initFaceSelection() {
       this.$watch('selectedFaces', () => this._loadFaceActions());
@@ -1179,6 +1205,62 @@ window.faceSelectionMixin = function faceSelectionMixin() {
     // A face of a video opens it at the moment the face was seen.
     openFacePhoto(face) {
       openInViewer(face.file, face.file_name, face.file_type, face.timestamp);
+    },
+
+    // ── Right-click menu ────────────────────────────────
+    // The menu acts on the selection, as the bar does: a face outside it is
+    // picked alone first, a face inside it speaks for all of it.
+
+    openFaceMenu(event, face) {
+      if (!this.isFaceSelected(face.uuid)) {
+        this.selectedFaces = [face.uuid];
+        this._faceAnchor = face.uuid;
+      }
+      this.faceMenu = {
+        open: true,
+        x: Math.max(4, Math.min(event.clientX, window.innerWidth - FACE_MENU_WIDTH - 4)),
+        y: Math.max(4, Math.min(event.clientY, window.innerHeight - FACE_MENU_HEIGHT - 4)),
+        face,
+      };
+      const tile = event.target && event.target.closest ? event.target.closest('[data-face-uuid]') : null;
+      this._faceMenuOpener = tile ? tile.querySelector('button') : null;
+      if (this.$nextTick) this.$nextTick(() => this._focusFaceMenu());
+    },
+
+    // The first row, or the list while its rows are loading: Tab reaches
+    // them from there, not after every other tile of the board.
+    _focusFaceMenu() {
+      const panel = document.getElementById(FACE_MENU_ID);
+      if (!panel || !this.faceMenu.open) return;
+      const row = Array.from(panel.querySelectorAll('li > button, li > a')).find((el) => el.offsetParent !== null);
+      const list = panel.querySelector('ul');
+      if (row) row.focus();
+      else if (list) {
+        list.tabIndex = -1;
+        list.focus();
+      }
+    },
+
+    // Focus goes back to the tile only from inside the menu: a click
+    // elsewhere keeps the focus it gave.
+    closeFaceMenu() {
+      this.faceMenu.open = false;
+      const panel = document.getElementById(FACE_MENU_ID);
+      const opener = this._faceMenuOpener;
+      this._faceMenuOpener = null;
+      if (opener && panel && panel.contains(document.activeElement)) opener.focus();
+    },
+
+    // The face the menu is about, or null when it speaks for several.
+    faceMenuFace() {
+      const face = this.faceMenu.face;
+      return face && this.selectedFaces.length === 1 && this.selectedFaces[0] === face.uuid ? face : null;
+    },
+
+    openFaceMenuPhoto() {
+      const face = this.faceMenuFace();
+      this.closeFaceMenu();
+      if (face) this.openFacePhoto(face);
     },
 
     // Asks the registry about the faces it has not answered for yet; the

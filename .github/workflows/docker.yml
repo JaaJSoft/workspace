@@ -203,7 +203,6 @@ jobs:
           docker run -d --name workspace-smoke --network host \
             -e DATABASE_URL=postgres://workspace:workspace@127.0.0.1:5432/workspace \
             -e REDIS_URL=redis://127.0.0.1:6379 \
-            -e DEBUG=False \
             -e ALLOWED_HOSTS=127.0.0.1,localhost \
             -e SECRET_KEY=smoke-test-key-not-secret \
             workspace:ci
@@ -239,14 +238,12 @@ jobs:
             -e PROCESS_TYPE=worker \
             -e DATABASE_URL=postgres://workspace:workspace@127.0.0.1:5432/workspace \
             -e REDIS_URL=redis://127.0.0.1:6379 \
-            -e DEBUG=False \
             -e SECRET_KEY=smoke-test-key-not-secret \
             workspace:ci
           docker run -d --name workspace-beat --network host \
             -e PROCESS_TYPE=beat \
             -e DATABASE_URL=postgres://workspace:workspace@127.0.0.1:5432/workspace \
             -e REDIS_URL=redis://127.0.0.1:6379 \
-            -e DEBUG=False \
             -e SECRET_KEY=smoke-test-key-not-secret \
             workspace:ci
           # A single-node deployment runs the scheduler inside its one worker.
@@ -255,7 +252,6 @@ jobs:
             -e CELERY_WORKER_BEAT=1 \
             -e DATABASE_URL=postgres://workspace:workspace@127.0.0.1:5432/workspace \
             -e REDIS_URL=redis://127.0.0.1:6379 \
-            -e DEBUG=False \
             -e SECRET_KEY=smoke-test-key-not-secret \
             workspace:ci
 
@@ -296,7 +292,6 @@ jobs:
             status=0
             out=$(timeout 90 docker run --rm \
               -e PROCESS_TYPE="$process" \
-              -e DEBUG=False \
               -e ALLOWED_HOSTS=127.0.0.1,localhost \
               -e SECRET_KEY=smoke-test-key-not-secret \
               workspace:ci 2>&1) || status=$?
@@ -306,6 +301,27 @@ jobs:
             grep -q 'core.E001' <<< "$out" \
               || { echo "$out"; echo "PROCESS_TYPE=$process stopped without saying why" >&2; exit 1; }
             echo "PROCESS_TYPE=$process refused to start (exit $status)"
+          done
+
+      # The image runs with DEBUG off unless told otherwise, so a missing key
+      # or one anyone can read must stop every process before it serves.
+      - name: Refuse to start without a secret key of its own
+        run: |
+          for key in "" "change-me-to-a-real-secret-key"; do
+            for process in web worker beat; do
+              status=0
+              out=$(timeout 90 docker run --rm \
+                -e PROCESS_TYPE="$process" \
+                -e SECRET_KEY="$key" \
+                -e REDIS_URL=redis://127.0.0.1:6379 \
+                workspace:ci 2>&1) || status=$?
+              if [ "$status" -eq 0 ] || [ "$status" -eq 124 ]; then
+                echo "$out"; echo "PROCESS_TYPE=$process ran with SECRET_KEY='$key'" >&2; exit 1
+              fi
+              grep -q 'SECRET_KEY is unset or still a published placeholder' <<< "$out" \
+                || { echo "$out"; echo "PROCESS_TYPE=$process stopped without saying why" >&2; exit 1; }
+              echo "PROCESS_TYPE=$process refused SECRET_KEY='$key' (exit $status)"
+            done
           done
 
       # The file the Docker Compose guide hands out, run as is on the image

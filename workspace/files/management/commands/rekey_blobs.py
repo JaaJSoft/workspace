@@ -8,21 +8,27 @@ to a key of its own, its row is pointed at the copy, and the original is
 dropped.
 
 Safe to run while the app serves and to run again: a file written, trashed
-or deleted meanwhile is left to that change, and what an interrupted run
-copied without naming it is an orphan the nightly sweep removes.
+or deleted meanwhile is left to that change. Each move is journaled like a
+move of the tree (``services/relocations.py``) until its original is gone,
+so what a run cut short or a delete the store refused leaves on either side
+is settled with the other unfinished moves.
 """
 
 from django.core.management.base import BaseCommand, CommandError
 
 from workspace.common.logging import scrub
 from workspace.files.models import File
-from workspace.files.services import trash_paths
+from workspace.files.services import relocations, trash_paths
 from workspace.files.storage_layout import (
     BLOBS_ROOT,
     FILES_ROOT,
     mirrors_tree,
     new_blob_key,
 )
+
+# What became of one blob: moved, moved with its original kept by a failed
+# delete, left to a change that landed meanwhile, or missing from storage.
+MOVED, KEPT, SKIPPED, MISSING = "moved", "kept", "skipped", "missing"
 
 
 class Command(BaseCommand):
@@ -52,37 +58,67 @@ class Command(BaseCommand):
             self.stdout.write(f"Would move {len(named)} blob(s) to an opaque key.")
             return
 
-        moved = skipped = missing = 0
+        counts = dict.fromkeys((MOVED, KEPT, SKIPPED, MISSING), 0)
         for pk, name in named:
-            key = new_blob_key()
-            try:
-                # A row naming what is a directory would take all it holds.
-                if not storage.is_file(name):
-                    raise FileNotFoundError(name)
-                relocation = storage.relocate(name, key)
-            except FileNotFoundError:
-                missing += 1
+            outcome = self._rekey(storage, pk, name)
+            counts[outcome] += 1
+            if outcome == MISSING:
                 self.stderr.write(f"  {pk}: no blob at {scrub(name)}")
-                continue
-            # Only while the row still names the blob that was copied: one
-            # written again since has a key of its own, one deleted has none.
-            if File.objects.filter(pk=pk, content=name).update(content=key):
-                relocation.commit()
-                moved += 1
-            else:
-                storage.delete(key)
-                skipped += 1
-            if moved and moved % 500 == 0:
+            moved = counts[MOVED] + counts[KEPT]
+            if outcome in (MOVED, KEPT) and moved % 500 == 0:
                 self.stdout.write(f"  {moved} blob(s) moved so far...")
 
         markers = self._drop_empty_directories(storage)
         self.stdout.write(
-            f"Moved {moved} blob(s) to an opaque key; {skipped} changed "
-            f"meanwhile and were left alone. Dropped {markers} empty "
-            "directory marker(s)."
+            f"Moved {counts[MOVED] + counts[KEPT]} blob(s) to an opaque key; "
+            f"{counts[SKIPPED]} changed meanwhile and were left alone. Dropped "
+            f"{markers} empty directory marker(s)."
         )
-        if missing:
-            raise CommandError(f"{missing} file(s) point at a blob that is gone.")
+        if counts[KEPT]:
+            self.stdout.write(
+                self.style.WARNING(
+                    f"{counts[KEPT]} original(s) could not be deleted. Their "
+                    "moves stay journaled, and the nightly settling of "
+                    "unfinished moves drops them."
+                )
+            )
+        if counts[MISSING]:
+            raise CommandError(
+                f"{counts[MISSING]} file(s) point at a blob that is gone."
+            )
+
+    def _rekey(self, storage, pk, name):
+        """Move one file's blob from *name* to an opaque key; what became of it."""
+        row = File.objects.filter(pk=pk, content=name)
+        # A row naming what is a directory would take all it holds.
+        if not storage.is_file(name):
+            return self._gone(row)
+        key = new_blob_key()
+        entry = relocations.begin(name, key)
+        try:
+            relocation = storage.relocate(name, key)
+        except FileNotFoundError:
+            relocations.end(entry)
+            return self._gone(row)
+        # Only while the row still names the blob that was copied: one
+        # written again since has a key of its own, one deleted has none.
+        if not row.update(content=key):
+            storage.delete(key)
+            relocations.end(entry)
+            return SKIPPED
+        if not relocation.commit():
+            return KEPT
+        relocations.end(entry)
+        return MOVED
+
+    @staticmethod
+    def _gone(row):
+        """A blob that is not there: missing only if its row still names it.
+
+        A write or a deletion that landed since the rows were read took it
+        away, and left the row on another blob or on none.
+        """
+        return MISSING if row.exists() else SKIPPED
 
     def _drop_empty_directories(self, storage):
         """Remove the markers of the directories nothing sits under any more."""

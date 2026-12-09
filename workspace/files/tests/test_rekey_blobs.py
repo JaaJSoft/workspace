@@ -1,14 +1,16 @@
 """Moving the blobs a bucket holds under tree paths to opaque keys."""
 
 import io
+from datetime import timedelta
 from unittest import mock
 
 from django.core.files.storage import storages
 from django.core.management import CommandError, call_command
 from django.test import TestCase
+from django.utils import timezone
 
 from workspace.files.models import File
-from workspace.files.services import trash, tree
+from workspace.files.services import relocations, trash, tree
 from workspace.files.tests.layouts import tree_layout_only
 from workspace.files.tests.object_storage import OPAQUE_KEY, ObjectStorageTestCase
 
@@ -86,6 +88,53 @@ class RekeyBlobsTests(ObjectStorageTestCase):
         # The copy went, the original is that write's to drop.
         self.assertEqual(self.keys(), sorted([newer, "files/users/alice/a.txt"]))
         self.assertIn("1 changed meanwhile", output)
+
+    def test_a_file_written_before_its_turn_is_not_reported_missing(self):
+        """The write gave it another blob and dropped the one the run read."""
+        f = self.written_under_the_tree_layout("a.txt", b"old")
+        newer = self.upload("b.txt", b"new").content.name
+        backend = storages["files"].backend
+        is_file = backend.is_file
+
+        def written_first(name):
+            if name == "files/users/alice/a.txt":
+                self.s3.delete_object(Bucket=self.bucket, Key=name)
+                File.objects.filter(pk=f.pk).update(content=newer)
+            return is_file(name)
+
+        with mock.patch.object(backend, "is_file", written_first):
+            output = rekey()
+
+        self.assertEqual(self.key_of(f), newer)
+        self.assertIn("1 changed meanwhile", output)
+
+    def test_an_original_the_store_would_not_delete_is_settled_later(self):
+        f = self.written_under_the_tree_layout("a.txt", b"a")
+        backend = storages["files"].backend
+
+        with mock.patch.object(backend, "_delete_quietly", lambda keys, name: keys):
+            output = rekey()
+
+        self.assertRegex(self.key_of(f), OPAQUE_KEY)
+        self.assertIn("1 original(s) could not be deleted", output)
+        (entry,) = relocations.entries()
+        self.assertEqual(
+            (entry.source, entry.destination),
+            ("files/users/alice/a.txt", self.key_of(f)),
+        )
+
+        later = timezone.now() + timedelta(seconds=5)
+        relocations.settle_stale(older_than=timedelta(0), now=later)
+
+        self.assertEqual(self.keys(), [self.key_of(f)])
+        self.assertEqual(self.read(f), b"a")
+
+    def test_a_move_that_went_through_leaves_no_journal_entry(self):
+        self.written_under_the_tree_layout("a.txt", b"a")
+
+        rekey()
+
+        self.assertEqual(relocations.entries(), [])
 
     def test_a_file_whose_blob_is_gone_fails_the_run_after_the_others(self):
         kept = self.written_under_the_tree_layout("kept.txt", b"kept")

@@ -942,7 +942,7 @@ window.photosApp = function photosApp() {
     },
 
     // Whether photos just marked (or unmarked) sensitive leave the listing on
-    // screen: a mark blurs under every preference but off, so the Hide switch
+    // screen: a mark blurs under every preference but off, so the Hide preference
     // leaves them out.
     _sensitiveMarkLeaves(sensitive) {
       if (!sensitive || !this.photoPrefs.hide_sensitive) return false;
@@ -950,7 +950,7 @@ window.photosApp = function photosApp() {
       return !!blur && !blur.isOff();
     },
 
-    // The blur preference saved: what the Hide switch leaves out moved with it.
+    // The blur preference saved: what the Hide preference leaves out moved with it.
     onSensitiveBlurSaved(event) {
       if (event.detail.key !== 'sensitive_blur') return;
       if (this.photoPrefs.hide_sensitive) this._refresh(['photos-nav', 'photos-content']);

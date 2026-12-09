@@ -109,13 +109,14 @@ def show_map(user):
 
 def hide_sensitive(user):
     """Whether the Photos pages leave out what the blur preference blurs
-    rather than blur it: the Hide switch of the sidebar. Off by default."""
+    rather than blur it: the Hide preference, under the blur level of the
+    Photos Preferences. Off by default."""
     return _flag(user, HIDE_SENSITIVE, False)
 
 
 def shown_blurred(user):
     """The ``blurred`` the Photos pages hand the query helpers
-    (``queries.with_blur``): False under the Hide switch, None otherwise."""
+    (``queries.with_blur``): False under the Hide preference, None otherwise."""
     return False if hide_sensitive(user) else None
 
 

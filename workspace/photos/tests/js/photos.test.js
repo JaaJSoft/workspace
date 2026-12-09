@@ -2934,7 +2934,7 @@ test('a similar photos navigation that never answered drops the loading veil', a
 });
 
 
-test('the Hide switch fetches the grid and the sidebar again once saved', async () => {
+test('the Hide preference fetches the grid and the sidebar again once saved', async () => {
   const swaps = [];
   const app = load({
     location: { href: '/photos' },
@@ -2967,7 +2967,7 @@ function sensitiveApp({ hide = false, blurOff = false } = {}) {
   return { app, removed, refreshed };
 }
 
-test('under the Hide switch a photo marked sensitive leaves the grid', async () => {
+test('under the Hide preference a photo marked sensitive leaves the grid', async () => {
   const { app, removed, refreshed } = sensitiveApp({ hide: true });
 
   await app.markSensitive(['u1'], true);
@@ -2987,7 +2987,7 @@ test('a photo marked sensitive stays, blurred, while the switch is off or blurs 
   }
 });
 
-test('a saved blur preference lists again under the Hide switch alone', () => {
+test('a saved blur preference lists again under the Hide preference alone', () => {
   for (const [options, expected] of [
     [{ hide: true }, 1],
     [{}, 0],

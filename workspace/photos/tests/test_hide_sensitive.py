@@ -1,4 +1,4 @@
-"""The Hide switch: the Photos pages leave out what the blur preference blurs."""
+"""The Hide preference: the Photos pages leave out what the blur preference blurs."""
 
 import re
 from urllib.parse import parse_qs, urlsplit
@@ -97,7 +97,7 @@ class WithBlurTests(SensitiveLibraryTestCase):
         self.assertEqual(self.names(blurred=True), set())
 
 
-class HideSwitchPageTests(SensitiveLibraryTestCase):
+class HidePreferencePageTests(SensitiveLibraryTestCase):
     def setUp(self):
         super().setUp()
         self.client.force_login(self.user)
@@ -149,14 +149,14 @@ class HideSwitchPageTests(SensitiveLibraryTestCase):
 
         self.assertEqual(tiles(response), {"clear.jpg", "mild.jpg", "blurred.jpg"})
 
-    def test_the_switch_renders_pressed_once_on(self):
-        off = self.client.get("/photos")
-        hide_sensitive(self.user)
-        on = self.client.get("/photos")
+    def test_the_preference_sits_under_the_blur_level_of_photos_alone(self):
+        photos = self.client.get("/photos")
+        files = self.client.get("/files")
 
-        self.assertContains(off, 'data-testid="photos-hide-sensitive"')
-        self.assertContains(off, 'aria-pressed="false"')
-        self.assertContains(on, 'aria-pressed="true"')
+        self.assertContains(photos, 'data-testid="sensitive-blur-prefs"')
+        self.assertContains(photos, 'data-testid="photos-pref-hide-sensitive"')
+        self.assertContains(files, 'data-testid="sensitive-blur-prefs"')
+        self.assertNotContains(files, 'data-testid="photos-pref-hide-sensitive"')
 
     def test_a_photo_marked_by_hand_leaves_the_timeline(self):
         hide_sensitive(self.user)
@@ -169,7 +169,7 @@ class HideSwitchPageTests(SensitiveLibraryTestCase):
         self.assertEqual(tiles(response), {"mild.jpg"})
 
 
-class HideSwitchAlbumTests(SensitiveLibraryTestCase):
+class HidePreferenceAlbumTests(SensitiveLibraryTestCase):
     def setUp(self):
         super().setUp()
         self.album = create_album(self.user, "Trip")
@@ -209,7 +209,7 @@ class HideSwitchAlbumTests(SensitiveLibraryTestCase):
 
 
 @map_on
-class HideSwitchMapTests(SensitiveLibraryTestCase):
+class HidePreferenceMapTests(SensitiveLibraryTestCase):
     def setUp(self):
         super().setUp()
         MediaItem.objects.update(latitude=48.85, longitude=2.35)
@@ -295,7 +295,7 @@ class BlurredFilterApiTests(SensitiveLibraryTestCase):
 
 
 @faces_on
-class HideSwitchPeopleTests(FacesTestMixin, TestCase):
+class HidePreferencePeopleTests(FacesTestMixin, TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="alice", password="p")
         self.client.force_login(self.user)

@@ -137,7 +137,7 @@ document.addEventListener('alpine:init', () => {
   Alpine.store('sensitiveBlur', window.createSensitiveBlur({
     initial,
     root: document.documentElement,
-    // A page that lists by the preference (Photos' Hide switch) lists again
+    // A page that lists by the preference (Photos' Hide preference) lists again
     // once the server holds the new value.
     save: (key, value) => window.saveUserSetting('core', key, value).then((result) => {
       window.dispatchEvent(new CustomEvent('sensitive-blur-saved', { detail: { key, value } }));

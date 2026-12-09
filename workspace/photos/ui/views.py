@@ -289,7 +289,7 @@ def _who(request):
 
 def _filtered_library(user, scope, favorites, tag, who=None, hidden=False):
     """The library in *scope* narrowed by the sidebar view, every media type,
-    without what the Hide switch leaves out.
+    without what the Hide preference leaves out.
 
     *hidden* swaps the library for what the user hid from it.
     """
@@ -473,7 +473,7 @@ def _album_page_context(request, album, role, files, cursor, tz):
 
 def _sidebar_albums(user, active_album=None):
     """The sidebar's two album lists: the user's own, and the ones shared
-    with them, counted and covered without what the Hide switch leaves out."""
+    with them, counted and covered without what the Hide preference leaves out."""
 
     def items(cards):
         return [
@@ -1097,7 +1097,7 @@ def _map_query(scope, media_type, period=None):
 
 def _points_query(scope, media_type, blurred=None):
     """What ``_map_query`` names, as the media API takes it: a group is a
-    filter of its own there, no type is both kinds, and what the Hide switch
+    filter of its own there, no type is both kinds, and what the Hide preference
     leaves out is ``blurred=false``."""
     query = {"scope": scope} if isinstance(scope, str) else {"group": scope.pk}
     if media_type is not None:

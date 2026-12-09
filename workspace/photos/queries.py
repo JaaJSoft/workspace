@@ -26,7 +26,7 @@ with ``hidden=True``: the Hidden view is the only way back to it.
 
 What the user's blur preference blurs (files/sensitivity.py) stays in, blurred
 on screen, unless a helper is asked ``blurred=False`` to leave it out (the
-Hide switch of the Photos pages) or ``blurred=True`` for it alone.
+Hide preference of the Photos pages) or ``blurred=True`` for it alone.
 """
 
 from django.contrib.auth import get_user_model

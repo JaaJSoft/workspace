@@ -68,9 +68,12 @@ LABEL org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.created="${CREATED}"
 
+# A checkout defaults to DEBUG on, the image never does: a container started
+# without DEBUG serves no debug pages and refuses a published SECRET_KEY.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PATH=/app/.venv/bin:$PATH
+    PATH=/app/.venv/bin:$PATH \
+    DEBUG=0
 
 # System deps required at runtime (cairosvg needs libcairo, video frames need ffmpeg).
 # `apt-get upgrade` pulls pending Debian security patches without waiting for the
@@ -133,7 +136,7 @@ ENV PHOTOS_MODEL_DIR=${FACE_MODELS:+/opt/face-models}
 
 # Collect static files in the image
 ENV DJANGO_SETTINGS_MODULE=workspace.settings
-RUN SECRET_KEY=build-secret DEBUG=0 python manage.py collectstatic --noinput
+RUN SECRET_KEY=build-secret python manage.py collectstatic --noinput
 
 EXPOSE 8000
 

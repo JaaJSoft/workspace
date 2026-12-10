@@ -259,9 +259,8 @@ on annonce le plafond, on paie la moyenne, exactement comme Google.
 | Dédié · 500 u | 379 € | 15 To | ~5 To | ≈ 255 € | 33 % | ≈ 75 € | **80 %** |
 
 Servis depuis du bloc à 43,10 €/To, les paliers restent bénéficiaires, mais la
-marge tombe de 62-82 % à 32-54 %. Le chantier objet du §7 vaut donc 30 à 45
-points de marge : il n'est pas un préalable à la publication de la grille, il en
-est le financement.
+marge tombe de 62-82 % à 32-54 %. Le backend objet, livré en novembre 2026
+(§7), vaut donc 30 à 45 points de marge - pour une variable d'environnement.
 
 | Offre | VPS | Users indicatifs | Stockage inclus | Prix/mois | Coût VPS | Coût objet | Marge |
 |---|---|---|---|---|---|---|---|
@@ -375,75 +374,82 @@ métrique qui n'a aucun rapport avec la performance ressentie.
 que ce que ce client rapporte.** Ce n'est pas la marge qui contraint le bas de
 gamme, c'est le temps humain.
 
-Cinq automatismes conditionnent donc l'ouverture du palier à 12 €, et ils sont à
+Six automatismes conditionnent donc l'ouverture du palier à 12 €, et ils sont à
 construire avant le premier client payant, pas après le vingtième :
 
 1. **Provisioning** par Terraform et cloud-init, sans jamais ouvrir une session SSH.
 2. **Mises à jour** par pull d'image sur minuterie, avec `unattended-upgrades` en
    dessous. Le VPS est jetable, il ne se répare pas à la main.
-3. **Sauvegarde** nocturne par `VACUUM INTO` puis envoi vers le stockage objet,
-   rétention 30 jours.
+3. **Sauvegarde** continue de la base : Litestream réplique le WAL SQLite vers le
+   stockage objet avec un RPO de quelques secondes, là où un dump nocturne en
+   laisse 24 h. Rétention 30 jours.
 4. **Métriques** poussées vers un Prometheus central : le pull ne passera pas sur
    deux cents adresses.
 5. **Restauration** complète depuis zéro, sous forme d'un script déjà exécuté au
    moins une fois pour de vrai.
+6. **Un stock de VPS prêts.** Commander un VPS prend de quelques minutes à
+   quelques heures selon le stock du datacenter ; un client qui s'inscrit veut
+   son instance tout de suite. Le stock reste générique - OS durci, Docker, image
+   tirée, supervision installée, aucun secret ni domaine ni donnée - et
+   l'attribution injecte les secrets, `ALLOWED_HOSTS` et le DNS, lance `migrate`
+   et crée le compte admin ; un certificat wildcard rend le TLS immédiat. Règles :
+   - taille ≈ inscriptions par jour × délai de réapprovisionnement, plus une
+     marge - deux ou trois VPS-1 au démarrage, ~11 €/mois ;
+   - facturation mensuelle sans engagement pour le stock : une machine engagée
+     un an qui ne trouve pas preneur coûte l'année ;
+   - le stock reçoit les mêmes mises à jour que la production, l'attribution
+     tire toujours la dernière image, et une machine qui attend trop est
+     recyclée plutôt que rafraîchie ;
+   - ne stocker que des VPS-1, et monter de modèle à l'attribution si OVH le
+     permet sans recréer la machine (à vérifier sur la gamme 2027) ;
+   - un stock par région vendue, une seule région au départ.
 
-Si les cinq ne sont pas vrais, ne vendez pas le palier à 12 € : commencez à 39 €,
+   Le stock sert aussi de **machines de secours** - un VPS client mort est
+   remplacé depuis le stock puis restauré, sans attendre une commande - et
+   d'**essais**, qui ne retournent jamais au stock : une machine qui a porté des
+   données client est détruite.
+
+Si les six ne sont pas vrais, ne vendez pas le palier à 12 € : commencez à 39 €,
 où une intervention manuelle reste payable.
 
-### Le chantier bloquant : sortir les blobs vers l'objet
+### Le stockage des fichiers : livré, et à séparer de la base
 
-C'est le chemin critique de tout ce document. `STORAGES["default"]` est un
-`FileSystemStorage` et le code appelle `default_storage.path()`, qui lève
-`NotImplementedError` sur tout backend objet. Le périmètre réel est cependant
-contenu - hors tests et hors migrations déjà appliquées :
+Le backend objet est livré (#547, fermée le 21 novembre 2026). `STORAGE_BACKEND`
+vaut `local` (`MEDIA_ROOT`, le défaut) ou `s3`, compatible avec tout stockage S3 -
+objet managé, Garage, SeaweedFS, Ceph. Les clés reproduisent `MEDIA_ROOT` à
+l'identique (`files/users/alice/Documents/report.pdf`) : le bucket se lit et se
+synchronise seul, et la donnée ne dépend pas de la base pour avoir un sens. Le
+choix entre bloc et objet est donc une variable d'environnement, par tenant.
 
-| Fichier | Ce qui accroche |
-|---|---|
-| `files/services/_storage_ops.py` | 11 appels à `.path()` - l'essentiel du travail |
-| `files/webdav/resources.py` | 1 appel, dans la copie de ressource |
-| `files/sync.py` | `os.scandir` pour la réconciliation disque / base |
-| `chat/management/commands/purge_orphan_attachments.py` | `os.scandir` sur l'arborescence des pièces jointes |
+**Sur un VPS, la base ne va jamais sur le disque additionnel.** Ce disque est du
+bloc réseau répliqué trois fois : chaque fsync y part sur le réseau. Le
+découpage :
 
-La difficulté n'est pas mécanique, elle est conceptuelle : **le stockage objet
-n'a pas de répertoires.** Renommer un dossier ne peut pas rester une opération
-de système de fichiers.
+| Donnée | Emplacement | Pourquoi |
+|---|---|---|
+| Base SQLite (+ `-wal`, `-shm`) | NVMe local | fsync à chaque transaction, écrivain unique |
+| Redis (`appendonly`) | NVMe local | même profil d'écriture |
+| `MEDIA_ROOT` | disque additionnel, ou objet | gros fichiers séquentiels, durabilité |
 
-**Décision : la clé de stockage reste le chemin logique.** Le bucket et le
-disque reflètent exactement l'arborescence du workspace, comme le fait Nextcloud.
-Un `rclone` du bucket rend un workspace lisible, la donnée survit à la perte de
-la base, et le support peut regarder le stockage et comprendre. Un bucket en
-UUID n'offre aucune de ces trois garanties. Le coût de ce choix est assumé et
-gérable :
+`DATABASE_URL` et `MEDIA_ROOT` sont indépendants : le compose de référence les met
+tous deux sous `/app/data`, il suffit de deux volumes -
+`DATABASE_URL=sqlite:////app/db/db.sqlite3` sur le NVMe, `MEDIA_ROOT=/app/data`
+sur le disque additionnel. Laisser `FILE_UPLOAD_TEMP_DIR` à son défaut, qui vit
+sous `MEDIA_ROOT` : le backend local y finalise un upload par un renommage, qui
+n'est atomique que sur le même système de fichiers.
 
-- **OVHcloud ne facture ni les requêtes API, ni l'entrée, ni la sortie** sur
-  l'Object Storage. Un déplacement de dossier en O(n) copies est donc un problème
-  de latence, pas de facture.
-- **Les dossiers vides ont besoin d'un objet marqueur** à clé terminée par `/` -
-  la convention que tous les navigateurs S3 comprennent.
-- **L'ordre des opérations doit s'inverser** par rapport au code actuel : copier
-  toutes les clés, puis basculer les lignes en base dans une transaction, puis
-  supprimer les sources. Aujourd'hui la base est réécrite en premier, ce qui est
-  correct devant un `os.rename` atomique et faux devant dix mille copies S3.
-- **Au-delà d'un millier d'objets, le déplacement part en tâche de fond.** La
-  bascule en base reste synchrone, le miroir converge derrière.
-- **Une commande d'audit** vérifie que `content.name` vaut bien le chemin attendu
-  pour chaque ligne, et répare les écarts. C'est elle qui fait du miroir une
-  garantie vérifiable plutôt qu'une intention - rien ne contrôle cet invariant
-  aujourd'hui, même sur le système de fichiers.
+Deux pièges :
 
-Effet de bord bienvenu, et il est important : **disque local et objet partagent
-la même disposition**, donc la donnée d'un client se déplace de l'un à l'autre
-par simple synchronisation, sans transformation. Le choix du stockage devient un
-drapeau de déploiement, et la montée d'un palier d'hébergement à l'autre cesse
-d'être une migration.
+- **Monter le disque avant de démarrer les conteneurs.** Sinon l'application
+  écrit dans le point de montage vide, sur le disque système, sans erreur - et
+  les fichiers disparaissent derrière le montage au redémarrage suivant.
+- **Vérifier si la sauvegarde 24 h du VPS couvre le disque additionnel.** Rien ne
+  le garantit.
 
-Un piège à traiter en même temps : `_relocate_on_storage` retombe sur
-`_relocate_without_paths` quand le backend n'a pas de `path()`, or ce fallback ne
-sait traiter qu'un objet unique. Sur un dossier il renvoie False sans rien faire,
-**après** que la base a déjà été repointée sur le nouveau préfixe. Inoffensif
-aujourd'hui puisque le backend est toujours un système de fichiers ; activé le
-jour de la bascule.
+Le découpage a un effet heureux sur la durabilité : les fichiers sont sur du
+stockage répliqué trois fois, la base sur un NVMe local qui ne l'est pas. La
+partie fragile est donc la base, et c'est exactement celle que Litestream
+protège.
 
 ## 8. Points de vigilance
 

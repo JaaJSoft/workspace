@@ -12,7 +12,7 @@ from django.test.utils import CaptureQueriesContext
 
 from workspace.ai.tests.agents import tool_context
 from workspace.files.actions import ActionRegistry
-from workspace.files.ai_tools import FilesToolProvider
+from workspace.files.ai_tools import FilesToolProvider, FindFilesParams
 from workspace.files.models import FileShare
 from workspace.files.queries import get_permission
 from workspace.files.services import trash, tree
@@ -238,13 +238,9 @@ class CreateShortcutActionTests(ShortcutBrowserFixtures, TestCase):
 class ShortcutAssistantSearchTests(ShortcutBrowserFixtures, TestCase):
     def test_the_assistant_finds_targets_not_shortcuts(self):
         create_shortcut(self.alice, self.report, self.docs, name="report link")
-        provider = FilesToolProvider()
-
-        class Args:
-            query = "report"
-            file_type = ""
-
-        result = provider.search_filenames(tool_context(user=self.alice), Args())
+        result = FilesToolProvider().find_files(
+            tool_context(user=self.alice), FindFilesParams(name="report")
+        )
 
         self.assertIn("report.txt", result)
         self.assertNotIn("report link", result)

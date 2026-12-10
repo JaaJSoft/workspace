@@ -53,7 +53,9 @@ have its tools turned off entirely.
 | | `create_poll`, `get_poll_results` | Run a scheduling poll and read its votes. |
 | Projects | `list_projects`, `list_my_tasks`, `search_tasks` | See what is on your plate. |
 | | `create_task`, `move_task`, `update_task`, `comment_on_task` | Create, move, reassign or reschedule tasks, and comment on them. |
-| Files | `search_filenames`, `read_file` | Find files by name and read them: text, PDF, office documents, ebooks, images. |
+| Files | `list_folder`, `find_files`, `read_file` | Browse folders, find files by name, size, date or place, and read them: text, PDF, office documents, ebooks, images. |
+| | `create_file`, `create_folder`, `move_files`, `rename_files`, `copy_files`, `trash_files` | Write text files and tidy up: create, move, rename, copy or trash, several at once. What is trashed stays in your trash. |
+| | `update_file` | Rewrite a text file. Always shown to you for confirmation first, since the previous text is lost. |
 | Chat | `search_messages`, `read_conversation`, `summarize_conversation` | Find and recap discussions. |
 | | `ask_user_question` | Offer suggested answers as buttons. |
 | People | `search_users`, `check_user_status`, `list_online_users`, `get_current_user_info` | Find a colleague from part of a name, see who is online, read your profile. |

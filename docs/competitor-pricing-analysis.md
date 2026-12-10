@@ -235,19 +235,23 @@ client. **Les blobs vont dans le stockage objet, jamais sur un disque de VPS.**
 Ce n'est pas une préférence d'architecture, c'est ce qui sépare une entreprise
 rentable d'une entreprise déficitaire :
 
-| Palier | Prix | Stockage promis | Servi en bloc | Marge | Servi en objet | Marge |
-|---|---|---|---|---|---|---|
-| Perso | 12 € | 100 Go | 8,12 € | 32 % | 4,51 € | **62 %** |
-| Équipe | 39 € | 500 Go | 28,75 € | 26 % | 10,71 € | **73 %** |
-| Studio | 89 € | 1 To | 53,50 € | 40 % | 17,40 € | **80 %** |
-| Entreprise | 189 € | 2 To | 106,16 € | 44 % | 33,96 € | **82 %** |
-| Dédié | 379 € | 4 To | ≈ 222 € | 41 % | ≈ 78 € | **79 %** |
+Base de calcul, la même dans les deux colonnes : la capacité **affichée** est de
+30 Go par utilisateur mutualisés, le coût porte sur la consommation **réelle**
+attendue, de l'ordre de 10 Go par utilisateur. C'est ce que permet le pooling -
+on annonce le plafond, on paie la moyenne, exactement comme Google.
+
+| Palier | Prix | Affiché | Réel | Servi en bloc | Marge | Servi en objet | Marge |
+|---|---|---|---|---|---|---|---|
+| Perso · 10 u | 12 € | 300 Go | ~100 Go | 8,12 € | 32 % | 4,51 € | **62 %** |
+| Équipe · 25 u | 39 € | 750 Go | ~250 Go | 17,99 € | 54 % | 8,96 € | **77 %** |
+| Studio · 75 u | 89 € | 2,25 To | ~750 Go | 42,73 € | 52 % | 15,65 € | **82 %** |
+| Entreprise · 200 u | 189 € | 6 To | ~2 To | 106,16 € | 44 % | 33,96 € | **82 %** |
+| Dédié · 500 u | 379 € | 15 To | ~5 To | ≈ 255 € | 33 % | ≈ 75 € | **80 %** |
 
 Servis depuis du bloc à 43,10 €/To, les paliers restent bénéficiaires, mais la
-marge tombe de 62-82 % à 26-44 % - et c'est le palier Équipe, celui qu'on veut
-vendre, qui souffre le plus. Le chantier objet du §7 vaut donc 30 à 45 points de
-marge : il n'est pas un préalable à la publication de la grille, il en est le
-financement.
+marge tombe de 62-82 % à 32-54 %. Le chantier objet du §7 vaut donc 30 à 45
+points de marge : il n'est pas un préalable à la publication de la grille, il en
+est le financement.
 
 | Offre | VPS | Users indicatifs | Stockage inclus | Prix/mois | Coût VPS | Coût objet | Marge |
 |---|---|---|---|---|---|---|---|

@@ -837,6 +837,18 @@ class UpdateFileTests(FileToolFixtures, TestCase):
         current = File.objects.get(pk=long.pk).content_hash
         self.assertIn("cannot be rewritten", self.refused_before_asking(long, current))
 
+    def test_text_past_a_long_blank_stretch_is_not_lost_to_a_rewrite(self):
+        # The read stops inside the blank stretch and shows "A" alone, and so
+        # does the beginning of the stored bytes once trimmed.
+        spaced = self.file("spaced.txt", "A" + " " * 140_000 + "B")
+        current = File.objects.get(pk=spaced.pk).content_hash
+
+        self.assertIsNone(self.version_read(spaced))
+        self.assertIn(
+            "cannot be rewritten", self.refused_before_asking(spaced, current)
+        )
+        self.assertTrue(self.text_of(spaced).endswith("B"))
+
     def test_a_file_read_without_its_markup_is_not_rewritten(self):
         page = self.file("page.html", "<html><body><h1>Title</h1></body></html>\n")
 

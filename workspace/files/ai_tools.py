@@ -302,11 +302,14 @@ def _shown_whole(node, text):
         return False
     if text is None:
         return not node.size
+    # No character takes more than four bytes, so a file a read shows whole
+    # is no longer than this. A longer one is not compared by its beginning:
+    # what follows a long run of white space would pass for the end.
+    longest = READ_MAX_CHARS * 4
     try:
         with node.content.open("rb") as handle:
-            # No character takes more than four bytes.
-            stored = handle.read(READ_MAX_CHARS * 4 + 1)
-        return stored.decode().strip() == text
+            stored = handle.read(longest + 1)
+        return len(stored) <= longest and stored.decode().strip() == text
     except OSError, ValueError:
         return False
 

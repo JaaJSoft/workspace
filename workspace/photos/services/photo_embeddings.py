@@ -332,10 +332,17 @@ def _move(file_obj, rows):
         # file that kept its owner stay as tagged as they were.
         PhotoEmbedding.objects.filter(file_id=file_obj.pk).exclude(
             owner_id=file_obj.owner_id
-        ).update(owner_id=file_obj.owner_id, auto_tagged_at=None)
+        ).update(
+            owner_id=file_obj.owner_id,
+            auto_tagged_at=None,
+            auto_tags_judged=[],
+            auto_tag_table="",
+        )
         for row in rows:
             if row.owner_id != file_obj.owner_id:
                 row.auto_tagged_at = None
+                row.auto_tags_judged = []
+                row.auto_tag_table = ""
             row.owner_id = file_obj.owner_id
             if row.embedding:
                 # Re-derives the partition from the row.

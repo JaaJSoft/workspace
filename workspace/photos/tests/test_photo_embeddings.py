@@ -153,6 +153,22 @@ class EmbedPhotoTests(TestCase):
             nearest(PHOTO_EMBEDDINGS, vector, partition=self.user.pk, k=1), []
         )
 
+    def test_a_photo_given_to_someone_else_forgets_what_it_was_judged_for(self):
+        bob = User.objects.create_user(username="bob", password="p")
+        photo = upload(self.user, "a.jpg", jpeg_bytes(color=RED))
+        embed_file(photo)
+        File.objects.filter(pk=photo.pk).update(owner=bob)
+        photo.refresh_from_db()
+
+        with patch.object(photo_embeddings, "tag_file_safely"):
+            (moved,) = embed_file(photo)
+
+        stored = PhotoEmbedding.objects.get(pk=moved.pk)
+        for row in (moved, stored):
+            self.assertIsNone(row.auto_tagged_at)
+            self.assertEqual(row.auto_tags_judged, [])
+            self.assertEqual(row.auto_tag_table, "")
+
     def test_a_group_folders_photo_is_embedded_in_its_uploaders_partition(self):
         team = Group.objects.create(name="Team")
         self.user.groups.add(team)

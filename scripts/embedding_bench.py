@@ -228,6 +228,21 @@ def film_all(photos, paths, frames_dir):
             _progress("filming photos", done, len(photos))
 
 
+class Footage:
+    """The photos filmed into *folder*, on first use: a run whose vectors are
+    all read back never pays for the filming."""
+
+    def __init__(self, photos, paths, folder):
+        self.photos, self.paths, self.folder = photos, paths, folder
+        self.filmed = False
+
+    def ready(self):
+        if not self.filmed:
+            film_all(self.photos, self.paths, self.folder)
+            self.filmed = True
+        return self.folder
+
+
 # -- scoring -----------------------------------------------------------------
 
 
@@ -616,7 +631,7 @@ def score(vectors, photos, queries, tags):
     wanted = [frozenset(q.labels) for q in queries]
     relevant = np.array([[w <= p.labels for p in photos] for w in wanted])
     query_labels = frozenset().union(*wanted)
-    tagged = np.array([[set(t.labels) <= p.labels for p in photos] for t in tags])
+    tagged = np.array([[t.matches(p.labels) for p in photos] for t in tags])
     thresholds = vectors["thresholds"]
     images = vectors["images"]
     english = score_search(
@@ -725,10 +740,8 @@ def _load_image(path, size):
         return img
 
 
-def embed(key, photos, paths, queries, duplicates, tags=(), frames_dir=None):
-    """Run backend *key* over the bench, in this process: its vectors, its
-    thresholds and what it cost. *frames_dir* holds the photos filmed (see
-    film), when the video frames are measured."""
+def _load_backend(key):
+    """Backend *key* as the app builds it, in this process, and its registry."""
     os.environ["PHOTOS_EMBEDDING_BACKEND"] = key
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "workspace.settings")
     sys.path.insert(0, str(REPO_ROOT))
@@ -740,6 +753,33 @@ def embed(key, photos, paths, queries, duplicates, tags=(), frames_dir=None):
     backend = registry.get_embedding_backend()
     if isinstance(backend, registry.MisconfiguredBackend):
         raise BenchError(backend.health().detail)
+    return backend, registry
+
+
+def embed_texts(backend, queries, tags):
+    """The queries in English and in French, the tags, and the CPU time of
+    an English query."""
+    english, text_ms = [], []
+    for query in queries:
+        started = time.process_time()
+        english.append(backend.embed_text(query.text))
+        text_ms.append((time.process_time() - started) * 1000)
+    return {
+        "english": np.asarray(english, dtype=np.float64),
+        "french": np.asarray(
+            [backend.embed_text(query.french) for query in queries], dtype=np.float64
+        ),
+        "tags": np.asarray(
+            [backend.embed_text(tag.text) for tag in tags], dtype=np.float64
+        ),
+    }, float(np.mean(text_ms))
+
+
+def embed(key, photos, paths, queries, duplicates, tags=(), frames_dir=None):
+    """Run backend *key* over the bench, in this process: its vectors, its
+    thresholds and what it cost. *frames_dir* holds the photos filmed (see
+    film), when the video frames are measured."""
+    backend, registry = _load_backend(key)
     baseline = _maxrss_mb()
     started = time.perf_counter()
     backend.prepare()
@@ -766,22 +806,14 @@ def embed(key, photos, paths, queries, duplicates, tags=(), frames_dir=None):
                 )
             _progress(f"{key}: video frames", index + 1, len(photos))
 
-    english, text_ms = [], []
-    for query in queries:
-        started = time.process_time()
-        english.append(backend.embed_text(query.text))
-        text_ms.append((time.process_time() - started) * 1000)
-    french = [backend.embed_text(query.french) for query in queries]
-    tag_vectors = [backend.embed_text(tag.text) for tag in tags]
+    texts, text_ms = embed_texts(backend, queries, tags)
 
     return {
         "images": np.asarray(images, dtype=np.float64),
         "copies": np.asarray(copies, dtype=np.float64),
         "frames": np.asarray(frames, dtype=np.float64),
         "shots": np.asarray(shots, dtype=np.float64),
-        "english": np.asarray(english, dtype=np.float64),
-        "french": np.asarray(french, dtype=np.float64),
-        "tags": np.asarray(tag_vectors, dtype=np.float64),
+        **texts,
         "thresholds": _thresholds(registry),
         "cost": {
             "load_s": load_s,
@@ -789,7 +821,7 @@ def embed(key, photos, paths, queries, duplicates, tags=(), frames_dir=None):
             # 15.6 ms ticks, so each sample is 0 or a tick, and only their
             # mean converges on the real cost.
             "image_ms": float(np.mean(image_ms)),
-            "text_ms": float(np.mean(text_ms)),
+            "text_ms": text_ms,
             "weights_mb": _weights_mb(backend),
             "memory_mb": _maxrss_mb() - baseline,
         },
@@ -814,6 +846,17 @@ def _worker(args):
     paths = embedding_dataset.fetch_images(photos, args.cache_dir)
     queries = embedding_dataset.usable_queries(photos)
     tags = embedding_dataset.usable_queries(photos, embedding_dataset.TAGS)
+    meta_path = Path(args.out).with_suffix(".json")
+    if args.texts_only:
+        # The photos' vectors of an earlier run, the texts embedded again.
+        backend, registry = _load_backend(args.worker)
+        texts, text_ms = embed_texts(backend, queries, tags)
+        np.savez(args.out, **(dict(np.load(args.out)) | texts))
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta["thresholds"] = _thresholds(registry)
+        meta["cost"]["text_ms"] = text_ms
+        meta_path.write_text(json.dumps(meta), encoding="utf-8")
+        return
     duplicates = min(args.duplicates, len(photos))
     run = embed(
         args.worker,
@@ -826,18 +869,25 @@ def _worker(args):
     )
     meta = {k: run.pop(k) for k in ("thresholds", "cost", "label", "dims")}
     np.savez(args.out, **run)
-    Path(args.out).with_suffix(".json").write_text(json.dumps(meta), encoding="utf-8")
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
 
 
-def _fingerprint(photos, queries, tags, duplicates, frames):
-    """What a run's vectors depend on, the model aside."""
+def _fingerprints(photos, queries, tags, duplicates, frames):
+    """What a run's photo vectors and its text vectors depend on, the model
+    aside: a change to the texts alone embeds the texts alone."""
     import hashlib
 
-    parts = [p.image_id for p in photos]
-    parts += [f"{q.text}|{q.french}" for q in queries]
-    parts += [t.text for t in tags]
-    parts.append(f"{duplicates}|{bool(frames)}")
-    return hashlib.sha256("\n".join(parts).encode()).hexdigest()
+    def digest(parts):
+        return hashlib.sha256("\n".join(parts).encode()).hexdigest()
+
+    return {
+        "images": digest(
+            [p.image_id for p in photos] + [f"{duplicates}|{bool(frames)}"]
+        ),
+        "texts": digest(
+            [f"{q.text}|{q.french}" for q in queries] + [t.text for t in tags]
+        ),
+    }
 
 
 def _current_thresholds(key):
@@ -874,7 +924,7 @@ def _thresholds(registry):
     }
 
 
-def _embed_in_worker(key, args, out, frames_dir=None):
+def _embed_in_worker(key, args, out, frames_dir=None, *, texts_only=False):
     command = [
         sys.executable,
         str(Path(__file__).resolve()),
@@ -891,23 +941,26 @@ def _embed_in_worker(key, args, out, frames_dir=None):
         command += ["--cache-dir", str(args.cache_dir)]
     if frames_dir:
         command += ["--frames-dir", str(frames_dir)]
+    if texts_only:
+        command.append("--texts-only")
     result = subprocess.run(command, cwd=REPO_ROOT, check=False)
     if result.returncode:
         raise BenchError(f"{key}: the run failed (exit {result.returncode})")
 
 
-def run_backend(key, args, frames_dir=None):
-    """Run backend *key* in a process of its own; its report. *frames_dir*
-    holds the photos filmed, when the video frames are measured.
+def run_backend(key, args, footage=None):
+    """Run backend *key* in a process of its own; its report. *footage* is
+    the photos filmed (Footage), when the video frames are measured.
 
     With --vectors, the vectors of a run on the same photos, queries and tags
     are read back instead of embedded again, and scored at the thresholds
-    the app reads now: a scoring change or a threshold change takes seconds.
+    the app reads now: a scoring change or a threshold change takes seconds,
+    a change to the queries' or the tags' texts embeds the texts alone.
     """
     photos = embedding_dataset.load(args.cache_dir, limit=args.images)
     queries = embedding_dataset.usable_queries(photos)
     tags = embedding_dataset.usable_queries(photos, embedding_dataset.TAGS)
-    fingerprint = _fingerprint(photos, queries, tags, args.duplicates, frames_dir)
+    fingerprints = _fingerprints(photos, queries, tags, args.duplicates, footage)
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(args.vectors) if args.vectors else Path(tmp)
         folder.mkdir(parents=True, exist_ok=True)
@@ -918,10 +971,14 @@ def run_backend(key, args, frames_dir=None):
             if args.vectors and out.is_file() and meta_path.is_file()
             else None
         )
-        if meta is None or meta.get("fingerprint") != fingerprint:
-            _embed_in_worker(key, args, out, frames_dir)
+        cached = meta.get("fingerprints", {}) if meta else {}
+        if cached.get("images") != fingerprints["images"]:
+            _embed_in_worker(key, args, out, footage and footage.ready())
+        elif cached.get("texts") != fingerprints["texts"]:
+            _embed_in_worker(key, args, out, texts_only=True)
+        if cached != fingerprints:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            meta["fingerprint"] = fingerprint
+            meta["fingerprints"] = fingerprints
             meta_path.write_text(json.dumps(meta), encoding="utf-8")
         else:
             meta["thresholds"] = _current_thresholds(key)
@@ -1121,6 +1178,7 @@ def main(argv=None):
     parser.add_argument("--thresholds", help=argparse.SUPPRESS)
     parser.add_argument("--frames-dir", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--out", help=argparse.SUPPRESS)
+    parser.add_argument("--texts-only", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     if args.worker:
@@ -1145,17 +1203,16 @@ def main(argv=None):
     )
     reports, failed = [], []
     with tempfile.TemporaryDirectory(prefix="embedding-bench-frames-") as tmp:
-        frames_dir = None
+        footage = None
         if args.no_video_frames:
             pass
         elif not shutil.which("ffmpeg"):
             print("ffmpeg is not installed: no video frames", file=sys.stderr)
         else:
-            film_all(photos, paths, tmp)
-            frames_dir = tmp
+            footage = Footage(photos, paths, tmp)
         for key in args.backend or LOCAL_BACKENDS:
             try:
-                reports.append(run_backend(key, args, frames_dir))
+                reports.append(run_backend(key, args, footage))
             except BenchError as exc:
                 # One model that cannot run (weights out of reach, a remote
                 # endpoint down) leaves the others' results standing.

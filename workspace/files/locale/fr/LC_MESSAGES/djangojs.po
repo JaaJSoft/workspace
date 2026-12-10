@@ -467,6 +467,13 @@ msgstr[1] "%(count)s conservés sous un nouveau nom"
 msgstr[2] "%(count)s conservés sous un nouveau nom"
 
 #: ui/static/files/ui/js/file_operations.js
+msgid "%(count)s file in quarantine left out"
+msgid_plural "%(count)s files in quarantine left out"
+msgstr[0] "%(count)s fichier en quarantaine non copié"
+msgstr[1] "%(count)s fichiers en quarantaine non copiés"
+msgstr[2] "%(count)s fichiers en quarantaine non copiés"
+
+#: ui/static/files/ui/js/file_operations.js
 #: ui/static/files/ui/js/upload_queue.js
 msgid "%(count)s skipped"
 msgid_plural "%(count)s skipped"

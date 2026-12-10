@@ -455,9 +455,12 @@ class FolderResource(_TreeFolder, _Collection):
             return
         # WsgiDAV visits every descendant after this one: the whole tree is
         # copied here, in one go, and the visits that follow find it done.
-        _copy_to(self._file, self._user, dest_path)
+        result = _copy_to(self._file, self._user, dest_path)
         self.environ.setdefault("workspace.copied_trees", []).append(
             "/".join(dest_parts)
+        )
+        self.environ.setdefault("workspace.left_out", set()).update(
+            node.pk for node in result.left_out
         )
 
     def support_recursive_move(self, dest_path):
@@ -763,6 +766,10 @@ class FileResource(_LockKeyed, DAVNonCollection):
         if is_move:
             _move_to(self._file, self._user, dest_path)
             self._moved = True
+        elif self._file.pk in self.environ.get("workspace.left_out", ()):
+            # Left behind by the copy of a folder above: the visit reports it,
+            # so the answer is a 207 naming each file in quarantine.
+            raise DAVError(HTTP_FORBIDDEN, "File is quarantined")
         elif not _inside_copied_tree(self.environ, dest_path):
             _copy_to(self._file, self._user, dest_path)
 
@@ -869,7 +876,9 @@ def _copy_to(file_obj, user, dest_path):
     dest_parts = _dest_parts(dest_path)
     dest_parent = _dest_parent(user, dest_parts[:-1], "COPY")
     with _dav_refusals("COPY"):
-        copy_item(user, file_obj, dest_parent, OnConflict.ERROR, name=dest_parts[-1])
+        return copy_item(
+            user, file_obj, dest_parent, OnConflict.ERROR, name=dest_parts[-1]
+        )
 
 
 def _inside_copied_tree(environ, dest_path):

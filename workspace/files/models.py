@@ -1721,7 +1721,8 @@ class FileOperation(models.Model):
     bytes_total = models.BigIntegerField(null=True, blank=True)
     bytes_done = models.BigIntegerField(default=0)
     # {outcome: number of items}, the outcomes being those of
-    # ``services.transfers.Outcome`` plus "failed".
+    # ``services.transfers.Outcome`` plus "failed"; and "left_out", a number
+    # of files: those in quarantine the folder copies left behind.
     counts = models.JSONField(default=dict)
     # [{"uuid": ..., "name": ..., "reason": ...}], capped by the runner.
     errors = models.JSONField(default=list)

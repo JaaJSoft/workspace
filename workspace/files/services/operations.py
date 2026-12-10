@@ -52,6 +52,8 @@ _MAX_ERRORS = 50
 NOT_FOUND = "not_found"
 TIMEOUT = "timeout"
 FAILED = "failed"
+# Not an outcome: the files in quarantine the folder copies left behind.
+LEFT_OUT = "left_out"
 
 Kind = FileOperation.Kind
 
@@ -311,9 +313,12 @@ class _Runner:
         user = self.user
         kind = self.operation.kind
         if kind == Kind.COPY:
-            return copy_item(
+            result = copy_item(
                 user, node, self._target(), item["on_conflict"], checkpoint=self._copied
-            ).outcome
+            )
+            if result.left_out:
+                self._count(LEFT_OUT, len(result.left_out))
+            return result.outcome
         if kind == Kind.MOVE:
             return move_item(user, node, self._target(), item["on_conflict"]).outcome
         if kind == Kind.OPTIMIZE:
@@ -374,9 +379,9 @@ class _Runner:
         if state[1] is not None:
             raise _Stopped(FileOperation.Status.CANCELLED)
 
-    def _count(self, outcome):
+    def _count(self, key, number=1):
         counts = self.operation.counts
-        counts[str(outcome)] = counts.get(str(outcome), 0) + 1
+        counts[str(key)] = counts.get(str(key), 0) + number
 
     def _record_failure(self, item, node, reason):
         self._count(FAILED)

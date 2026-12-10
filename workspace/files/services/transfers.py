@@ -51,7 +51,8 @@ class Outcome(StrEnum):
 
 # ``node`` is what the transfer left in the destination: the copy, the moved
 # node, or the file whose content was replaced. None when it was skipped.
-TransferResult = namedtuple("TransferResult", "outcome node")
+# ``left_out`` holds the files in quarantine a folder copy left behind.
+TransferResult = namedtuple("TransferResult", "outcome node left_out", defaults=((),))
 
 
 def _require_target(user, node, parent):
@@ -87,7 +88,8 @@ def copy_item(
 
     *name* defaults to the node's own. Only a file can replace, skip or be
     refused on a taken name; a folder or a shortcut is always stored under a
-    free one. *checkpoint* is handed to ``tree.copy``.
+    free one. *checkpoint* is handed to ``tree.copy``. A folder is copied
+    without the files the scanning policy blocks, which the result lists.
     """
     require_action("copy", user, node)
     _require_target(user, node, parent)
@@ -106,15 +108,23 @@ def copy_item(
             announce_replaced(existing, user)
             return TransferResult(Outcome.REPLACED, existing)
 
+    left_out = []
     with refusals():
         copied = tree.copy(
-            node, parent, user, name=wanted, acting_user=user, checkpoint=checkpoint
+            node,
+            parent,
+            user,
+            name=wanted,
+            acting_user=user,
+            checkpoint=checkpoint,
+            left_out=left_out,
         )
     # A duplicate made next to its source is named "(Copy)" by design: that
     # is not a conflict the user has to hear about.
     same_folder = node.parent_id == (parent.pk if parent is not None else None)
     renamed = copied.name != wanted and not same_folder
-    return TransferResult(Outcome.RENAMED if renamed else Outcome.DONE, copied)
+    outcome = Outcome.RENAMED if renamed else Outcome.DONE
+    return TransferResult(outcome, copied, tuple(left_out))
 
 
 def move_onto(user, node, existing):

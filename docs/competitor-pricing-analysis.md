@@ -63,8 +63,10 @@ publique. Trafic illimité et sauvegarde automatisée à un jour incluses partou
 | VPS-3 | 6 | 12 Go | 100 Go | 2 Gbit/s | **10,40 €** | 0,87 € |
 | VPS-4 | 8 | 24 Go | 200 Go | 3 Gbit/s | **19,96 €** | 0,83 € |
 
-Espace de stockage externe (disque additionnel, triple réplication annoncee),
-et comparaison avec l'objet :
+Disques additionnels pour VPS, gamme 2027 (« espace de stockage externe »,
+triple réplication annoncée). Tarifs HT relevés sur la page publique ; ils
+remplacent des relevés antérieurs deux fois et demie plus chers, qui portaient
+sur une gamme précédente et ne doivent plus servir de référence.
 
 | Taille | Prix HT/mois | Ramené au To |
 |---|---|---|

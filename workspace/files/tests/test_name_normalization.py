@@ -19,6 +19,7 @@ from workspace.files.models import File
 from workspace.files.services import disk_sync, tree
 from workspace.files.services.content_writes import update_content
 from workspace.files.services.shortcuts import create_shortcut
+from workspace.files.tests.layouts import tree_layout_only
 from workspace.files.webdav.namespace import PERSONAL
 from workspace.files.webdav.provider import WorkspaceDAVProvider
 from workspace.files.webdav.resources import FolderResource
@@ -56,6 +57,7 @@ class NameFormsTestCase(IsolatedMediaRootMixin, TestCase):
 
 
 class ServiceNameTests(NameFormsTestCase):
+    @tree_layout_only
     def test_a_decomposed_name_is_stored_composed(self):
         f = tree.create_file(
             self.user, DECOMPOSED, content=ContentFile(b"x", name=DECOMPOSED)
@@ -65,6 +67,7 @@ class ServiceNameTests(NameFormsTestCase):
         self.assertEqual(f.content.name, f"files/users/nfc/{COMPOSED}")
         self.assertEqual(self.blobs("files/users/nfc"), [COMPOSED])
 
+    @tree_layout_only
     def test_a_decomposed_folder_name_is_stored_composed(self):
         folder = tree.create_folder(self.user, FOLDER_DECOMPOSED)
 
@@ -84,6 +87,7 @@ class ServiceNameTests(NameFormsTestCase):
         with self.assertRaises(ValueError):
             tree.create_file(self.user, DECOMPOSED)
 
+    @tree_layout_only
     def test_renaming_to_the_other_form_changes_nothing(self):
         f = tree.create_file(
             self.user, COMPOSED, content=ContentFile(b"x", name=COMPOSED)
@@ -95,6 +99,7 @@ class ServiceNameTests(NameFormsTestCase):
         self.assertEqual(f.name, COMPOSED)
         self.assertEqual(self.blobs("files/users/nfc"), [COMPOSED])
 
+    @tree_layout_only
     def test_a_rename_stores_the_new_name_composed(self):
         f = tree.create_file(
             self.user, "a.txt", content=ContentFile(b"x", name="a.txt")
@@ -108,6 +113,7 @@ class ServiceNameTests(NameFormsTestCase):
         self.assertEqual(f.content.name, f"files/users/nfc/{COMPOSED}")
         self.assertEqual(self.blobs("files/users/nfc"), [COMPOSED])
 
+    @tree_layout_only
     def test_a_copy_of_a_decomposed_name_is_composed(self):
         """A row named before names were composed copies into the new form."""
         source = tree.create_file(
@@ -126,6 +132,7 @@ class ServiceNameTests(NameFormsTestCase):
         self.assertEqual(copied.name, COMPOSED)
         self.assertEqual(copied.content.name, f"files/users/nfc/Copies/{COMPOSED}")
 
+    @tree_layout_only
     def test_replacing_content_keeps_the_blob_at_the_tree_path(self):
         """Whatever the upload is called: a "REPORT.TXT" written over
         "report.txt" (the names match case-insensitively) or the same name
@@ -169,6 +176,7 @@ class ApiNameTests(NameFormsTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(File.objects.filter(owner=self.user).count(), 1)
 
+    @tree_layout_only
     def test_an_upload_named_decomposed_replaces_the_composed_file(self):
         response = self.upload(on_conflict="replace")
 
@@ -179,6 +187,7 @@ class ApiNameTests(NameFormsTestCase):
         self.assertEqual(self.blobs("files/users/nfc"), [COMPOSED])
 
 
+@tree_layout_only
 class SyncNameTests(NameFormsTestCase):
     def sync(self):
         return disk_sync.sync_user_tree(self.user)

@@ -121,7 +121,7 @@ class FileAdminDeletionTests(TestCase):
     def test_delete_button_purges_a_trashed_node(self):
         with self.captureOnCommitCallbacks(execute=True):
             trash.soft_delete(self.child)
-        trashed_blob = storage_ops.trash_node_path(self.child)
+        trashed_blob = File.objects.get(pk=self.child.pk).content.name
         self.assertTrue(default_storage.is_file(trashed_blob))
 
         response = self._confirm_delete(self.child)

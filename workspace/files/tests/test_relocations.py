@@ -1,8 +1,8 @@
 """The journal of unfinished moves, and settling what a crash or a rollback left.
 
-Each case runs on a disk, where a move is a rename and a rollback leaves the
-bytes at the destination, and on object storage, where a move copies and a
-crash leaves both sides.
+On a disk, where the storage mirrors the tree: a move is a rename, and a
+rollback leaves the bytes at the destination. Object storage keeps its blobs
+under opaque keys and moves nothing, so it journals nothing.
 """
 
 from datetime import timedelta
@@ -17,10 +17,11 @@ from django.utils import timezone
 
 from workspace.common.tests.media import IsolatedMediaRootMixin
 from workspace.common.tests.parameter_limit import sqlite_parameter_limit
-from workspace.common.tests.s3 import S3StoragesMixin
 from workspace.files import tasks as files_tasks
 from workspace.files.models import File
 from workspace.files.services import disk_sync, relocations, tree
+from workspace.files.tests.layouts import tree_layout_only
+from workspace.files.tests.object_storage import ObjectStorageTestCase
 
 User = get_user_model()
 
@@ -29,7 +30,8 @@ class _RolledBack(Exception):
     """The request failed after the move went through."""
 
 
-class RelocationCases:
+@tree_layout_only
+class RelocationTests(IsolatedMediaRootMixin, TestCase):
     def setUp(self):
         super().setUp()
         self.user = User.objects.create_user(username="alice", password="pw")
@@ -161,12 +163,14 @@ class RelocationCases:
         self.assert_tree_mirrors_rows()
 
 
-class RelocationOnDiskTests(RelocationCases, IsolatedMediaRootMixin, TestCase):
-    pass
+class RelocationOnObjectStorageTests(ObjectStorageTestCase):
+    def test_a_rename_journals_nothing(self):
+        docs = tree.create_folder(self.user, "Docs")
+        self.upload("a.txt", b"bytes", parent=docs)
 
+        tree.rename(docs, "Archive")
 
-class RelocationOnObjectStorageTests(RelocationCases, S3StoragesMixin, TestCase):
-    pass
+        self.assertEqual(relocations.entries(), [])
 
 
 class ReferencedNamesTests(TestCase):

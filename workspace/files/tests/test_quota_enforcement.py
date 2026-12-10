@@ -722,7 +722,6 @@ class ExtractEnforcementTests(TestCase):
 
         self.assertFalse(File.objects.filter(name__in=["a.bin", "b.bin"]).exists())
         self.assertEqual(len(blobs), 1)
-        self.assertIn("a.bin", blobs[0])
         self.assertFalse(default_storage.exists(blobs[0]))
 
     def test_an_archive_that_fits_still_extracts(self):

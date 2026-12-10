@@ -51,7 +51,7 @@ class TrashedFilePreviewTests(APITestCase):
         self.assertEqual(self._body(resp), b"fake-webp-bytes")
 
     def test_the_owner_gets_the_content_from_the_trash(self):
-        self.assertTrue(self.file.content.name.startswith("trash/"))
+        self.assertIsNotNone(self.file.deleted_at)
         self.client.force_authenticate(user=self.owner)
 
         resp = self.client.get(f"/api/v1/files/{self.file.uuid}/content")

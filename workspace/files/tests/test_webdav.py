@@ -42,6 +42,7 @@ from workspace.files.models import (
 )
 from workspace.files.services import quota, trash, tree
 from workspace.files.services.content_writes import update_content
+from workspace.files.tests.layouts import tree_layout_only
 from workspace.files.webdav.dc import DjangoBasicDomainController
 from workspace.files.webdav.namespace import GROUPS, PERSONAL, SHARED
 from workspace.files.webdav.provider import WorkspaceDAVProvider
@@ -525,6 +526,7 @@ class FolderResourceMoveStorageTests(TestCase):
         )
         self.environ = _make_environ(user=self.user)
 
+    @tree_layout_only
     def test_move_recursive_migrates_descendant_content(self):
         """Moving a folder via WebDAV must update descendant content paths."""
         src = tree.create_folder(self.user, "Src")
@@ -551,6 +553,7 @@ class FolderResourceMoveStorageTests(TestCase):
         self.assertTrue(default_storage.is_file(note.content.name))
         self.assertFalse(default_storage.is_file(old_name))
 
+    @tree_layout_only
     def test_move_recursive_rename_collision_with_old_sibling(self):
         """MOVE /A/Sub -> /B/Target while /A/Target exists: renaming before
         moving collides with the sibling's directory on storage (os.rename
@@ -851,6 +854,7 @@ class FileResourceTests(IsolatedMediaRootMixin, TestCase):
         with self.file.content.storage.open(self.file.content.name, "rb") as f:
             self.assertEqual(f.read(), b"hello world")
 
+    @tree_layout_only
     def test_an_upload_refused_because_its_folder_moved_leaves_no_partial_file(self):
         """Its bytes wait outside the user's tree: the rename does not carry
         them into the renamed folder, where the sync would adopt them."""
@@ -871,6 +875,7 @@ class FileResourceTests(IsolatedMediaRootMixin, TestCase):
         self.assertEqual(refused.exception.value, 409)
         self.assertEqual(sorted(self._files_on_disk()), ["a.txt", "test.txt"])
 
+    @tree_layout_only
     def test_an_upload_whose_file_was_trashed_meanwhile_is_refused(self):
         """Its bytes are staged under the file's live path, which the trash
         freed for the next file of that name."""
@@ -892,6 +897,7 @@ class FileResourceTests(IsolatedMediaRootMixin, TestCase):
             self.assertEqual(handle.read(), b"hello world")
         self.assertEqual(self._files_on_disk(), [])
 
+    @tree_layout_only
     def test_successful_overwrite_leaves_single_file_on_disk(self):
         """After a completed overwrite no temp/partial files may remain."""
         buf = self.res.begin_write()
@@ -932,6 +938,7 @@ class FileResourceTests(IsolatedMediaRootMixin, TestCase):
         with self.file.content.storage.open(self.file.content.name, "rb") as f:
             self.assertEqual(f.read(), b"hello world")
 
+    @tree_layout_only
     def test_a_database_error_before_the_publish_leaves_no_partial_file(self):
         buf = self.res.begin_write()
         buf.write(b"new content")
@@ -989,6 +996,7 @@ class FileResourceTests(IsolatedMediaRootMixin, TestCase):
         # Bytes follow the rename.
         self.assertTrue(default_storage.is_file(self.file.content.name))
 
+    @tree_layout_only
     def test_copy_move_single_move_migrates_content_storage(self):
         """A WebDAV MOVE on a file must migrate its bytes on disk.
 

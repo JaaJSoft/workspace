@@ -318,7 +318,6 @@ class ConcurrentRenameAndMoveTests(TestCase):
         tree.move(folder, target, acting_user=self.user)
         inside = File.objects.get(pk=inside.pk)
         self.assertEqual(inside.path, "Target/Docs/x.txt")
-        self.assertEqual(inside.content.name, "files/users/alice/Target/Docs/x.txt")
         self.assertEqual(read(inside), b"inside")
 
 

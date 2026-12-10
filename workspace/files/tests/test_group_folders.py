@@ -14,6 +14,7 @@ from workspace.files.queries import can_access, user_files_qs, user_group_files_
 from workspace.files.services import trash, tree
 from workspace.files.services.names import check_name_available
 from workspace.files.services.storage_ops import node_storage_path
+from workspace.files.tests.layouts import tree_layout_only
 from workspace.files.tests.operations import outcome_of, run_operation
 from workspace.files.ui.views import build_breadcrumbs
 
@@ -131,6 +132,7 @@ class GroupStoragePathTests(TestCase):
         path = node_storage_path(personal)
         self.assertEqual(path, "files/users/alice/Personal")
 
+    @tree_layout_only
     def test_file_upload_path_for_group_file(self):
         from workspace.files.models import file_upload_path
 
@@ -145,6 +147,7 @@ class GroupStoragePathTests(TestCase):
         result = file_upload_path(f, "report.pdf")
         self.assertEqual(result, "files/groups/Marketing Files/report.pdf")
 
+    @tree_layout_only
     def test_file_upload_path_for_group_file_in_subfolder(self):
         from workspace.files.models import file_upload_path
 
@@ -166,6 +169,7 @@ class GroupStoragePathTests(TestCase):
         result = file_upload_path(f, "report.pdf")
         self.assertEqual(result, "files/groups/Marketing Files/Reports/report.pdf")
 
+    @tree_layout_only
     def test_file_upload_path_personal_unchanged(self):
         from workspace.files.models import file_upload_path
 

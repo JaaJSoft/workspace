@@ -669,7 +669,7 @@ jobs:
           WORKSPACE_S3_SECRET_ACCESS_KEY: ci-s3-password-7d1e
           PYTHONWARNINGS: default
         run: |
-          uv run python manage.py test workspace.common.tests.test_storage workspace.files.tests.test_object_storage workspace.files.tests.test_verify_file_storage workspace.files.tests.test_relocations workspace.files.tests.test_signed_downloads workspace.core.tests.test_copy_blobs -v 2
+          uv run python manage.py test workspace.common.tests.test_storage workspace.files.tests.test_object_storage workspace.files.tests.test_verify_file_storage workspace.files.tests.test_relocations workspace.files.tests.test_signed_downloads workspace.files.tests.test_storage_migration workspace.core.tests.test_copy_blobs -v 2
 
   # The files suite a second time, every blob of it in a bucket: the same
   # tests on both backends is what keeps them behaving alike. Tests that can

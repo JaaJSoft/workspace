@@ -7,15 +7,23 @@ from django.core.management import CommandError, call_command
 from django.test import TestCase
 
 from workspace.common.tests.media import IsolatedMediaRootMixin
-from workspace.common.tests.s3 import S3StoragesMixin
 from workspace.files.models import File
 from workspace.files.services import trash, tree
+from workspace.files.tests.layouts import tree_layout_only
+from workspace.files.tests.object_storage import ObjectStorageTestCase
 
 User = get_user_model()
 
 
-class VerifyFileStorageCases:
-    """The same checks on any backend; the tree mirrors the rows or it does not."""
+def verify(*args):
+    output = io.StringIO()
+    call_command("verify_file_storage", *args, stdout=output)
+    return output.getvalue()
+
+
+@tree_layout_only
+class VerifyFileStorageOnDiskTests(IsolatedMediaRootMixin, TestCase):
+    """On a storage that mirrors the tree: it mirrors the rows or it does not."""
 
     def setUp(self):
         super().setUp()
@@ -27,9 +35,7 @@ class VerifyFileStorageCases:
         )
 
     def verify(self, *args):
-        output = io.StringIO()
-        call_command("verify_file_storage", *args, stdout=output)
-        return output.getvalue()
+        return verify(*args)
 
     def test_a_tree_that_mirrors_its_rows(self):
         trashed = tree.create_folder(self.user, "Old")
@@ -156,13 +162,60 @@ class VerifyFileStorageCases:
         self.assertIn("1 move(s) not finished yet", output)
 
 
-class VerifyFileStorageOnDiskTests(
-    VerifyFileStorageCases, IsolatedMediaRootMixin, TestCase
-):
-    pass
+class VerifyFileStorageOnObjectStorageTests(ObjectStorageTestCase):
+    """Under opaque keys: every row's blob is there, and no blob is nobody's."""
 
+    def setUp(self):
+        super().setUp()
+        self.docs = tree.create_folder(self.user, "Docs")
+        self.file = self.upload("a.txt", b"a", parent=self.docs)
 
-class VerifyFileStorageOnObjectStorageTests(
-    VerifyFileStorageCases, S3StoragesMixin, TestCase
-):
-    pass
+    def test_a_bucket_that_holds_what_its_rows_name(self):
+        trashed = tree.create_folder(self.user, "Old")
+        self.upload("b.txt", b"b", parent=trashed)
+        trash.soft_delete(trashed)
+        tree.rename(self.docs, "Archive")
+
+        output = verify()
+
+        self.assertIn("0 file(s) whose blob is missing", output)
+        self.assertIn("0 blob(s) no file points at", output)
+        self.assertIn("Every file's blob is in storage.", output)
+
+    def test_the_tree_checks_do_not_apply(self):
+        output = verify("--repair")
+
+        self.assertNotIn("tree path", output)
+        self.assertNotIn("without a directory", output)
+        self.assertNotIn("move(s)", output)
+
+    def test_a_missing_blob_fails(self):
+        self.s3.delete_object(Bucket=self.bucket, Key=self.file.content.name)
+
+        with self.assertRaises(CommandError):
+            verify()
+
+    def test_a_blob_no_file_points_at_is_listed(self):
+        orphan = "blobs/01999999-0000-7000-8000-000000000000"
+        self.s3.put_object(Bucket=self.bucket, Key=orphan, Body=b"x")
+
+        output = verify()
+
+        self.assertIn("1 blob(s) no file points at", output)
+        self.assertIn(orphan, output)
+
+    def test_repair_composes_a_name_and_leaves_its_blob(self):
+        decomposed = unicodedata.normalize("NFD", "été.txt")
+        key = self.file.content.name
+        File.objects.filter(pk=self.file.pk).update(
+            name=decomposed, path=f"Docs/{decomposed}"
+        )
+        self.assertIn("1 name(s) stored decomposed", verify())
+
+        output = verify("--repair")
+
+        self.file.refresh_from_db()
+        self.assertEqual(self.file.name, unicodedata.normalize("NFC", "été.txt"))
+        self.assertEqual(self.file.content.name, key)
+        self.assertEqual(self.keys(), [key])
+        self.assertIn("0 name(s) stored decomposed", output)

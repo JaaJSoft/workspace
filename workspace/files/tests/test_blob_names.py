@@ -18,6 +18,7 @@ from workspace.files.models import File
 from workspace.files.services import disk_sync, tree
 from workspace.files.services.content_writes import update_content
 from workspace.files.services.names import NameTaken
+from workspace.files.tests.layouts import tree_layout_only
 
 resolve_caseless = importlib.import_module(
     "workspace.files.migrations.0066_resolve_caseless_names"
@@ -49,6 +50,7 @@ class BlobNameTests(IsolatedMediaRootMixin, TestCase):
             self.user, name, parent=self.folder, content=ContentFile(data), **kwargs
         )
 
+    @tree_layout_only
     def test_a_file_is_stored_under_its_own_name(self):
         created = self._create("my doc (1).txt", b"x")
 
@@ -97,6 +99,7 @@ class BlobNameTests(IsolatedMediaRootMixin, TestCase):
         self.assertIsNone(created.deleted_at)
         self.assertEqual((result.files_created, result.files_soft_deleted), (0, 0))
 
+    @tree_layout_only
     def test_new_content_lands_under_the_file_name_not_the_upload_name(self):
         created = self._create("report.txt", b"old")
 

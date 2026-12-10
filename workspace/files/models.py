@@ -19,7 +19,7 @@ from django.utils.translation import gettext_lazy, pgettext_lazy
 from workspace.common.text import caseless, fold_text
 from workspace.common.uuids import uuid_v7_or_v4
 
-from .storage_layout import live_path
+from .storage_layout import live_path, mirrors_tree, new_blob_key
 
 User = get_user_model()
 
@@ -69,18 +69,22 @@ def _forget_files_storage(*, setting, **kwargs):
 def files_storage():
     """The storage holding File.content (the "files" alias in STORAGES).
 
-    A blob's name is its node's tree path, so a new version is saved over the
-    previous one rather than beside it - unlike ``default_storage``.
+    A save goes under the name it was given, unlike ``default_storage``:
+    where the layout mirrors the tree a blob's name is its node's tree path,
+    and a new version is saved over the previous one rather than beside it.
     """
     return _files_storage
 
 
 def file_upload_path(instance, filename):
-    """Where a blob named *filename* goes: in the live directory of its node.
+    """The key a new blob of *instance* named *filename* gets.
 
-    The FileField's ``upload_to``. The services pass the node's own name, so
-    a blob's key is its node's ``live_path``.
+    The FileField's ``upload_to``. Where the layout mirrors the tree, the live
+    directory of the node: the services pass the node's own name, so a blob's
+    key is its node's ``live_path``. A key of its own everywhere else.
     """
+    if not mirrors_tree():
+        return new_blob_key()
     return posixpath.join(posixpath.dirname(live_path(instance)), filename)
 
 
@@ -470,9 +474,10 @@ class File(models.Model):
                 name="unique_group_root_folder",
             ),
             # One live node per name and folder, caselessly, scoped like
-            # services.names.sibling_nodes. A file's blob path derives from
-            # its name, so this is also what keeps two live files off one
-            # blob. The INSERT is the lock that a check-then-save cannot be:
+            # services.names.sibling_nodes. Where the storage mirrors the
+            # tree a file's blob path derives from its name, so this is also
+            # what keeps two live files off one blob. The INSERT is the lock
+            # that a check-then-save cannot be:
             # two creates racing for the same free name both pass the check.
             # Roots need their own constraint because a NULL parent never
             # collides in a unique index.

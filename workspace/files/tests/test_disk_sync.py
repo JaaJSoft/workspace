@@ -9,10 +9,12 @@ from django.test import TestCase
 from workspace.common.tests.media import IsolatedMediaRootMixin
 from workspace.files.models import File
 from workspace.files.services import disk_sync, tree
+from workspace.files.tests.layouts import tree_layout_only
 
 User = get_user_model()
 
 
+@tree_layout_only
 class DiskSyncStoragePrefixTests(TestCase):
     """Verify the sync service uses the canonical ``files/users/<username>/`` prefix.
 
@@ -92,6 +94,7 @@ class DiskSyncStoragePrefixTests(TestCase):
         self.assertIsNone(f.deleted_at)
 
 
+@tree_layout_only
 class SyncUnsafeUsernameTests(IsolatedMediaRootMixin, TestCase):
     """A username that is not a plain path segment must not widen the walk.
 

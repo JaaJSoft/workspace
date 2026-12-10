@@ -377,16 +377,22 @@ class MoveItemTests(TransferFixture):
 
     def test_replace_keeps_the_existing_row_and_takes_the_moved_bytes(self):
         existing = _file(self.alice, "report.txt", self.dst, b"existing")
-        source_blob = self.report.content.name
+        report_pk = self.report.pk
+        blobs = {self.report.content.name, existing.content.name}
 
-        result = move_item(self.alice, self.report, self.dst, OnConflict.REPLACE)
+        with self.captureOnCommitCallbacks(execute=True):
+            result = move_item(self.alice, self.report, self.dst, OnConflict.REPLACE)
 
         self.assertEqual(result.outcome, Outcome.REPLACED)
         self.assertEqual(result.node.pk, existing.pk)
         self.assertEqual(_bytes(existing), b"source")
-        # Moved, not copied: the moved row is gone and so is its old blob.
-        self.assertFalse(File.objects.filter(pk=self.report.pk).exists())
-        self.assertFalse(default_storage.exists(source_blob))
+        # Moved, not copied: the moved row is gone, and of the two blobs one
+        # is left, which holds the moved bytes.
+        self.assertFalse(File.objects.filter(pk=report_pk).exists())
+        self.assertEqual(
+            [blob for blob in blobs if default_storage.exists(blob)],
+            [File.objects.get(pk=existing.pk).content.name],
+        )
         self.assertEqual(_names(self.dst), ["report.txt"])
         self.assertEqual(_names(self.src), [])
 

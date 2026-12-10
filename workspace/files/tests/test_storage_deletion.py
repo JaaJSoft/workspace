@@ -15,6 +15,7 @@ from django.test import TestCase
 from workspace.files.models import File
 from workspace.files.services import disk_sync, trash, tree
 from workspace.files.services.hard_delete import hard_delete_tree
+from workspace.files.tests.layouts import tree_layout_only
 
 User = get_user_model()
 
@@ -50,6 +51,7 @@ class HardDeleteStorageTests(TestCase):
 
         self.assertFalse(default_storage.exists(blob))
 
+    @tree_layout_only
     def test_purge_trashed_folder_removes_directory(self):
         folder = tree.create_folder(self.user, "Docs")
         folder_dir = f"{self._user_root()}/Docs"
@@ -59,6 +61,7 @@ class HardDeleteStorageTests(TestCase):
 
         self.assertFalse(default_storage.exists(folder_dir))
 
+    @tree_layout_only
     def test_purge_nested_trashed_folder_removes_directory(self):
         # The old signal stripped the first segment of ``path``, so a nested
         # folder pointed at the wrong directory even relative to its base.
@@ -72,6 +75,7 @@ class HardDeleteStorageTests(TestCase):
         self.assertFalse(default_storage.exists(sub_dir))
         self.assertTrue(default_storage.is_dir(f"{self._user_root()}/Docs"))
 
+    @tree_layout_only
     def test_purge_group_folder_removes_directory(self):
         group = Group.objects.create(name="Team")
         folder = tree.create_folder(self.user, "Team", group=group)
@@ -93,6 +97,7 @@ class HardDeleteStorageTests(TestCase):
             with self.assertRaises(ValueError):
                 tree.create_folder(self.user, name)
 
+    @tree_layout_only
     def test_purge_refuses_dot_dot_path_components(self):
         # A row named '.' or '..' (legacy data, hand-edited DB) resolves to an
         # ancestor directory; the cleanup must fail closed instead of running

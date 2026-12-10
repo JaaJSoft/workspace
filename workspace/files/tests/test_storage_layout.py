@@ -7,6 +7,7 @@ from django.test import TestCase
 from workspace.files.models import File, file_upload_path
 from workspace.files.services import storage_ops, tree
 from workspace.files.storage_layout import live_path, user_root
+from workspace.files.tests.layouts import tree_layout_only
 
 User = get_user_model()
 
@@ -33,6 +34,7 @@ class LivePathTests(TestCase):
         self.assertEqual(live_path(self.team), "files/groups/Team")
         self.assertEqual(live_path(self.minutes), "files/groups/Team/minutes.md")
 
+    @tree_layout_only
     def test_a_blob_named_after_its_node_is_stored_at_the_nodes_live_path(self):
         for node in (self.loose, self.report, self.minutes):
             with self.subTest(node=node.name):
@@ -43,12 +45,14 @@ class LivePathTests(TestCase):
             with self.subTest(node=node.name):
                 self.assertEqual(storage_ops.node_storage_path(node), live_path(node))
 
+    @tree_layout_only
     def test_a_blob_under_another_name_lands_beside_its_node(self):
         self.assertEqual(
             file_upload_path(self.report, "upload.tmp"),
             "files/users/alice/Docs/upload.tmp",
         )
 
+    @tree_layout_only
     def test_a_nested_node_with_no_stored_path_still_lands_in_its_folder(self):
         """``path`` is filled on save: a node read before it was at its
         owner's root, whatever folder it was headed for."""

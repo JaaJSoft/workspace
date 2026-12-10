@@ -53,9 +53,6 @@ class Entry:
     source: str
     destination: str
     written: datetime
-    # Whether settling drops what no row names of it, where it otherwise
-    # keeps it for review (see ``begin``).
-    discard_unnamed: bool = False
 
 
 @dataclass
@@ -68,23 +65,10 @@ class Settled:
     undecided: list = field(default_factory=list)
 
 
-def begin(source, destination, *, discard_unnamed=False):
-    """Journal a move of *source* to *destination*; returns the entry's name.
-
-    *discard_unnamed* is for a move of blobs only a row can ever claim: one
-    re-keyed on object storage, where nothing found in the store is adopted.
-    Once no row names either side, what is left of it is nobody's and
-    settling drops it. Elsewhere such bytes may be a file someone put there,
-    and are kept.
-    """
+def begin(source, destination):
+    """Journal a move of *source* to *destination*; returns the entry's name."""
     name = posixpath.join(JOURNAL_DIR, f"{uuid.uuid4().hex}.json")
-    body = json.dumps(
-        {
-            "source": source,
-            "destination": destination,
-            "discard_unnamed": discard_unnamed,
-        }
-    )
+    body = json.dumps({"source": source, "destination": destination})
     default_storage.replace(name, ContentFile(body.encode()))
     return name
 
@@ -107,13 +91,7 @@ def entries():
             with default_storage.open(blob.name, "rb") as handle:
                 body = json.loads(handle.read())
             found.append(
-                Entry(
-                    blob.name,
-                    body["source"],
-                    body["destination"],
-                    blob.modified,
-                    bool(body.get("discard_unnamed")),
-                )
+                Entry(blob.name, body["source"], body["destination"], blob.modified)
             )
         except (OSError, ValueError, KeyError, TypeError) as exc:
             logger.warning(
@@ -161,8 +139,7 @@ def settle(entry, result):
     side holds the bytes too, moved there when it does not - a disk renames,
     so after a rollback the destination holds the only copy. A pair that no
     row, or two rows, point at is left alone: nothing says which side is the
-    right one - unless the move is one of blobs only a row can claim, whose
-    unnamed sides are dropped (``begin``).
+    right one.
     """
     storage = default_storage
     folder_pairs, folders_found = _directory_pairs(entry.source, entry.destination)
@@ -171,21 +148,15 @@ def settle(entry, result):
     for source, destination, source_exists, destination_exists in pairs:
         if (source in referenced) == (destination in referenced):
             if source not in referenced:
-                unnamed = [
+                # Nobody's bytes: listed, never deleted on a guess.
+                result.undecided.extend(
                     name
                     for name, exists in (
                         (source, source_exists),
                         (destination, destination_exists),
                     )
                     if exists
-                ]
-                if entry.discard_unnamed:
-                    for name in unnamed:
-                        storage.delete(name)
-                    result.dropped.extend(unnamed)
-                else:
-                    # Nobody's bytes: listed, never deleted on a guess.
-                    result.undecided.extend(unnamed)
+                )
             continue
         if source in referenced:
             keep, keep_exists, drop, drop_exists = (

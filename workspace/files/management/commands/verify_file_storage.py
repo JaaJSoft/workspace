@@ -43,11 +43,10 @@ class Command(BaseCommand):
             "--repair",
             action="store_true",
             help=(
-                "Settle the moves a dead worker or a rolled-back transaction "
-                "left unfinished and compose the names stored decomposed; on a "
-                "storage that mirrors the tree, also move each blob off its "
-                "tree path back onto it and give every folder without a "
-                "directory one."
+                "Compose the names stored decomposed; on a storage that mirrors "
+                "the tree, also settle the moves a dead worker or a rolled-back "
+                "transaction left unfinished, move each blob off its tree path "
+                "back onto it and give every folder without a directory one."
             ),
         )
         parser.add_argument(
@@ -78,8 +77,8 @@ class Command(BaseCommand):
 
         storage = File._meta.get_field("content").storage
         blobs, directories = set(), set()
-        # Both layouts' roots on either storage: a bucket filled under the
-        # tree layout keeps those keys, and a disk filled from a bucket holds
+        # Both layouts' roots on either storage: a bucket filled from a disk
+        # holds the keys the disk had, and a disk filled from a bucket holds
         # opaque ones until --repair moves them.
         for root in (FILES_ROOT, trash_paths.TRASH_ROOT, BLOBS_ROOT):
             if storage.is_dir(root):
@@ -107,7 +106,6 @@ class Command(BaseCommand):
                     f"{node.pk} {name} (expected {storage_ops.node_storage_path(node)})"
                 )
         orphans = sorted(blobs - referenced)
-        pending = relocations.entries()
 
         self._report("file(s) whose blob is missing", missing, limit)
         if mirrored:
@@ -123,14 +121,16 @@ class Command(BaseCommand):
                 limit,
             )
         self._report("name(s) stored decomposed", decomposed, limit)
-        self._report(
-            "move(s) not finished yet",
-            [
-                f"{entry.source} -> {entry.destination} ({entry.written:%Y-%m-%d %H:%M})"
-                for entry in pending
-            ],
-            limit,
-        )
+        if mirrored:
+            self._report(
+                "move(s) not finished yet",
+                [
+                    f"{entry.source} -> {entry.destination} "
+                    f"({entry.written:%Y-%m-%d %H:%M})"
+                    for entry in relocations.entries()
+                ],
+                limit,
+            )
 
         if dirless and options["repair"]:
             for node in dirless:
@@ -141,15 +141,8 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS("Every file's blob is in storage."))
 
     def _repair(self, settle_after, limit, mirrored):
-        settled = relocations.settle_stale(older_than=settle_after)
-        self.stdout.write(
-            f"Settled {settled.entries} unfinished move(s): dropped "
-            f"{len(settled.dropped)} leftover(s), put {len(settled.restored)} "
-            f"blob(s) back where their file points."
-        )
-        self._report(
-            "blob(s) of those moves no file points at, kept", settled.undecided, limit
-        )
+        if mirrored:
+            self._settle_moves(settle_after, limit)
 
         renamed, refused = 0, []
         live = File.objects.filter(deleted_at__isnull=True)
@@ -220,6 +213,17 @@ class Command(BaseCommand):
                 "their file, left at its tree path."
             )
         self._report("blob(s) left off their tree path", kept, limit)
+
+    def _settle_moves(self, settle_after, limit):
+        settled = relocations.settle_stale(older_than=settle_after)
+        self.stdout.write(
+            f"Settled {settled.entries} unfinished move(s): dropped "
+            f"{len(settled.dropped)} leftover(s), put {len(settled.restored)} "
+            f"blob(s) back where their file points."
+        )
+        self._report(
+            "blob(s) of those moves no file points at, kept", settled.undecided, limit
+        )
 
     def _report(self, label, items, limit):
         self.stdout.write(f"{len(items)} {label}")

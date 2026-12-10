@@ -433,11 +433,11 @@ class ObjectStorageContentWriteTests(ObjectStorageTestCase):
 
 
 class TreeLayoutBlobsOnObjectStorageTests(ObjectStorageTestCase):
-    """A bucket filled before the opaque layout keeps its tree-path keys.
+    """A bucket filled from a disk (``copy_blobs``) holds the disk's keys.
 
-    A blob is read where its row says, so those need no migration: they stay
-    where they are, are never moved again, and go when their row is deleted
-    or written again.
+    A blob is read where its row says, so the copy needs no conversion: those
+    blobs stay at their tree paths, are never moved, and go when their row is
+    deleted or written again.
     """
 
     def test_it_is_read_where_it_is(self):

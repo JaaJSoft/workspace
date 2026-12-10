@@ -8,7 +8,7 @@ from django.test import TestCase
 
 from workspace.common.tests.media import IsolatedMediaRootMixin
 from workspace.files.models import File
-from workspace.files.services import relocations, trash, tree
+from workspace.files.services import trash, tree
 from workspace.files.tests.layouts import tree_layout_only
 from workspace.files.tests.object_storage import ObjectStorageTestCase
 
@@ -223,7 +223,7 @@ class VerifyFileStorageOnObjectStorageTests(ObjectStorageTestCase):
         self.upload("b.txt", b"b", parent=trashed)
         trash.soft_delete(trashed)
         tree.rename(self.docs, "Archive")
-        self.written_under_the_tree_layout("legacy.txt", b"legacy")
+        self.written_under_the_tree_layout("from-a-disk.txt", b"copied")
 
         output = verify()
 
@@ -232,10 +232,11 @@ class VerifyFileStorageOnObjectStorageTests(ObjectStorageTestCase):
         self.assertIn("Every file's blob is in storage.", output)
 
     def test_the_tree_checks_do_not_apply(self):
-        output = verify()
+        output = verify("--repair")
 
         self.assertNotIn("tree path", output)
         self.assertNotIn("without a directory", output)
+        self.assertNotIn("move(s)", output)
 
     def test_a_missing_blob_fails(self):
         self.s3.delete_object(Bucket=self.bucket, Key=self.file.content.name)
@@ -273,8 +274,8 @@ class VerifyFileStorageOnObjectStorageTests(ObjectStorageTestCase):
         self.assertIn("0 name(s) stored decomposed", output)
 
     def test_repair_moves_no_blob(self):
-        """A blob written under the tree layout is where its row says, which
-        is all the opaque layout asks of it."""
+        """A blob copied from a disk sits at the tree path it had there. It
+        is where its row says, which is all the opaque layout asks of it."""
         legacy = self.written_under_the_tree_layout("legacy.txt", b"legacy")
         tree.rename(legacy, "renamed.txt")
         before = self.keys()
@@ -283,17 +284,3 @@ class VerifyFileStorageOnObjectStorageTests(ObjectStorageTestCase):
 
         self.assertEqual(self.keys(), before)
         self.assertEqual(self.read(legacy), b"legacy")
-
-    def test_repair_settles_a_move_left_under_the_tree_layout(self):
-        self.written_under_the_tree_layout("moved.txt", b"moved")
-        self.s3.put_object(
-            Bucket=self.bucket, Key="files/users/alice/before.txt", Body=b"moved"
-        )
-        relocations.begin("files/users/alice/before.txt", "files/users/alice/moved.txt")
-        self.assertIn("1 move(s) not finished yet", verify())
-
-        output = verify("--repair", "--settle-after", "0")
-
-        self.assertIn("Settled 1 unfinished move(s)", output)
-        self.assertIn("0 move(s) not finished yet", output)
-        self.assertIn("0 blob(s) no file points at", output)

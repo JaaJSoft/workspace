@@ -160,7 +160,7 @@ A file is read where the database says its content is, so moving is a copy: noth
 3. Set `STORAGE_BACKEND=s3` and start the app.
 4. `python manage.py verify_file_storage` checks that every file's blob is in the bucket, and lists the blobs no file points at.
 
-The files copied this way keep the key they had on the disk, which is their path in the tree as it was that day (`files/users/alice/Documents/report.pdf`). They are read from there and never moved: renaming one afterwards leaves its key as it is, and the key stops telling where the file is. Each takes an opaque key the next time its content is written. The same goes for an instance that already ran on a bucket before files were kept under opaque keys.
+The files copied this way keep the key they had on the disk, which is their path in the tree as it was that day (`files/users/alice/Documents/report.pdf`). They are read from there and never moved: renaming one afterwards leaves its key as it is, and the key stops telling where the file is. Each takes an opaque key the next time its content is written.
 
 Keep the old copy until the new one has served for a while: `copy_blobs` deletes nothing.
 
@@ -177,7 +177,7 @@ Do not skip step 3: on a disk the periodic sync trashes a file it does not find 
 
 If `MEDIA_ROOT` still holds the tree the instance left when it moved to the bucket, set its `files/` and `trash/` directories aside before step 1. The bucket holds everything the app knows, and what was renamed or deleted since would otherwise come back as files of their own once the sync finds them there. A file whose content was written in the bucket is safe either way: step 3 puts that version over the older one.
 
-A bucket that still holds files under tree paths (see above) can leave empty directories on the disk, where a folder was renamed or deleted while the instance ran on the bucket. The sync picks each one up as an empty folder, which can simply be deleted.
+A bucket filled from a disk, which still holds files under tree paths (see above), can leave empty directories on the disk, where a folder was renamed or deleted while the instance ran on the bucket. The sync picks each one up as an empty folder, which can simply be deleted.
 
 ### What changes on object storage
 
@@ -185,7 +185,6 @@ A bucket that still holds files under tree paths (see above) can leave empty dir
 - Replacing a file's content stores the new version under a new key and deletes the previous one once the change is recorded. A write never replaces an object in place.
 - A worker killed between storing a blob and recording it leaves a blob no file points at. A nightly task deletes those under `blobs/` once they are a day old. `verify_file_storage` lists them at any age.
 - Nothing dropped into the bucket by hand is picked up: an object there has no name and no folder to be filed under. The periodic sync is not scheduled, the sync of the files view changes nothing, and `sync_files` refuses to run.
-- A move left unfinished by a version that still mirrored the tree in the bucket is journaled under `.relocations/`, and settled by a nightly task once it is a day old. `verify_file_storage` lists such moves; with the app stopped, `--repair --settle-after 0` settles them at once.
 - The data volume still holds the SQLite database, if you use it, the uploads spooled while they arrive and before they go to the bucket (`FILE_UPLOAD_TEMP_DIR`), and the face detection model weights (`PHOTOS_MODEL_DIR`). A resumable upload keeps its chunks in that spool between requests, so with several web replicas it stays on a volume they share.
 
 ## Reverse Proxy

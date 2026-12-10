@@ -105,6 +105,22 @@ L'échelle complète, à durabilité comparable :
 La conclusion ne change pas : l'objet pour les blobs, le bloc pour le jeu de
 données chaud uniquement - OS, base, cache de vignettes.
 
+### Dimensionner : l'add-on bat la montée de gamme quand il ne faut que du disque
+
+À 43,10 €/To linéaire, ajouter un disque coûte moins cher que passer au VPS
+supérieur, dès lors que le besoin porte sur le stockage et non sur le CPU ou la
+RAM :
+
+| Besoin | Via disque additionnel | Via VPS supérieur |
+|---|---|---|
+| ~90 Go | VPS-1 + 50 Go = **5,96 €** (2c / 4 Go) | VPS-3 = 10,40 € (6c / 12 Go) |
+| ~240 Go | VPS-1 + 200 Go = **12,41 €** (2c / 4 Go) | VPS-4 = 19,96 € (8c / 24 Go, 200 Go) |
+| ~540 Go | VPS-1 + 500 Go = **25,35 €** | aucun VPS ne monte si haut |
+
+Monter de gamme reste le bon choix quand le tenant a besoin des vCore et de la
+RAM qui viennent avec - ce qui est le cas dès le palier Studio. L'add-on est
+l'outil du tenant qui stocke beaucoup et calcule peu.
+
 Trois choses à lire dans ce tableau :
 
 - **Le prix du Go de RAM est plat** — 0,95 € sur le VPS-1, 0,83 € sur le VPS-4.

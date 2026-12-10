@@ -37,6 +37,13 @@ FIND_LIMIT = 50
 BATCH_LIMIT = 50
 # A model looping on its own output would otherwise write megabytes.
 CONTENT_MAX_CHARS = 100_000
+# How much of a file's text a read hands the model.
+READ_MAX_CHARS = 32_768
+# The version of a file that holds no byte yet, which has no hash to go by.
+EMPTY_VERSION = "empty"
+# Days the database can still convert to and from every user's zone.
+EARLIEST_DAY = date(1970, 1, 1)
+LATEST_DAY = date(9000, 1, 1)
 
 # Names the write a confirmation token may redeem, so one minted here can
 # never be spent on another tool's pending action.
@@ -88,10 +95,14 @@ class FindFilesParams(BaseModel):
     )
     modified_after: date | None = Field(
         default=None,
+        ge=EARLIEST_DAY,
+        le=LATEST_DAY,
         description="Only what changed on or after this day (YYYY-MM-DD).",
     )
     modified_before: date | None = Field(
         default=None,
+        ge=EARLIEST_DAY,
+        le=LATEST_DAY,
         description="Only what changed on or before this day (YYYY-MM-DD).",
     )
     sort: Literal["newest", "oldest", "largest", "smallest", "name"] = Field(
@@ -129,6 +140,13 @@ class UpdateFileParams(BaseModel):
         default="",
         max_length=CONTENT_MAX_CHARS,
         description="The full new text. It replaces everything the file holds.",
+    )
+    version: str = Field(
+        default="",
+        description=(
+            "The version read_file gave for this file. Proof that the new "
+            "text was written from what the file holds now."
+        ),
     )
     confirmation_token: str = Field(
         default="",
@@ -267,6 +285,32 @@ def _holds_text(label, category):
     return category == "unknown" or bool(detection.get_label_info(label).get("is_text"))
 
 
+def _version(node):
+    """What names the content *node* holds now, for a rewrite to quote."""
+    return node.content_hash or EMPTY_VERSION
+
+
+def _shown_whole(node, text):
+    """Whether *text*, what a read shows of *node*, is its content to the
+    letter, the white space around it aside.
+
+    A rewrite starts from what was read, so anything the read left out is
+    lost with it: the end of a long file, the markup of an HTML page, the
+    bytes of a file that is not UTF-8 text at all.
+    """
+    if not _holds_text(node.type, node.category):
+        return False
+    if text is None:
+        return not node.size
+    try:
+        with node.content.open("rb") as handle:
+            # No character takes more than four bytes.
+            stored = handle.read(READ_MAX_CHARS * 4 + 1)
+        return stored.decode().strip() == text
+    except OSError, ValueError:
+        return False
+
+
 def _entry(node, user_tz):
     entry = {
         "uuid": str(node.uuid),
@@ -278,6 +322,12 @@ def _entry(node, user_tz):
         entry["type"] = node.type or ""
         entry["size"] = node.size or 0
     return entry
+
+
+def _without_shortcuts(nodes):
+    """*nodes* less the shortcuts: what one opens is found under its own
+    name, and a shortcut holds nothing to read."""
+    return nodes.exclude(node_type=File.NodeType.SHORTCUT)
 
 
 def _listing(nodes, user_tz):
@@ -336,9 +386,10 @@ class FilesToolProvider(ToolProvider):
         "list_folder, find_files or search_everything before acting on it.\n"
         "- list_folder with no folder shows the top level; call it again "
         "with a folder's UUID to go down.\n"
-        "- trash_files is safe: the user can restore from the trash. "
-        "update_file is not, since the previous text is lost, so the user is "
-        "always asked first.\n"
+        "- trash_files is safe: the user can restore from the trash.\n"
+        "- update_file replaces a whole file and its previous text is lost: "
+        "read the file first, pass the version read_file gives, and the user "
+        "is always asked before anything is written.\n"
         "- You only write text files. Never try to produce a PDF, an office "
         "document or an image with create_file."
     )
@@ -356,7 +407,8 @@ class FilesToolProvider(ToolProvider):
         """Read the content of a file by its UUID. Returns text for text files and for documents (PDF, Word, Excel, PowerPoint, OpenDocument, rich text, ebooks), and the image itself for images. \
 Call this after finding a file via list_folder, find_files or search_everything to get its content, \
 or when the user asks to read, open, view, or see a specific file. \
-A scan with no text layer has nothing to return, and says so."""
+A scan with no text layer has nothing to return, and says so. \
+A long text is cut and says so. A text file shown whole comes with its version, which update_file asks for."""
         user = ctx.deps.user
         from workspace.files.queries import can_access
         from workspace.files.services.content_reading import (
@@ -383,13 +435,20 @@ A scan with no text layer has nothing to return, and says so."""
             )
 
         # Fall back to text
-        text = read_text_content(file_obj, max_bytes=32_768)
-        if text is None:
+        text = read_text_content(file_obj, max_bytes=READ_MAX_CHARS)
+        whole = _shown_whole(file_obj, text)
+        if text is None and not whole:
             raise ToolError(f'Cannot read "{file_obj.name}": unsupported file type.')
         header = f"File: {file_obj.name}"
         if file_obj.type:
             header += f" ({file_obj.type})"
-        return f"{header}\n\n{text}"
+        if whole:
+            header += f"\nVersion: {_version(file_obj)}"
+        elif len(text) >= READ_MAX_CHARS:
+            header += (
+                f"\nTruncated: only the first {READ_MAX_CHARS} characters are shown."
+            )
+        return f"{header}\n\n{text or ''}"
 
     @tool(
         badge_icon="📂",
@@ -415,7 +474,9 @@ Use this to browse or to see what is in a place; use find_files to look for some
         user_tz = get_user_timezone(user)
         if args.folder is None:
             own, own_total = _listing(
-                listing.view_nodes(user, listing.ListingView()).folders_first(),
+                _without_shortcuts(
+                    listing.view_nodes(user, listing.ListingView())
+                ).folders_first(),
                 user_tz,
             )
             groups, _ = _listing(
@@ -442,7 +503,9 @@ Use this to browse or to see what is in a place; use find_files to look for some
         folder = listing.listable_folder(user, args.folder)
         if folder is None:
             raise ToolError(FOLDER_NOT_FOUND)
-        children = listing.view_nodes(user, listing.ListingView(folder=folder))
+        children = _without_shortcuts(
+            listing.view_nodes(user, listing.ListingView(folder=folder))
+        )
         items, total = _listing(children.folders_first(), user_tz)
         return json.dumps(
             {
@@ -474,12 +537,8 @@ Call it for "my budget spreadsheet", "the largest files", "what changed last wee
         from workspace.users.services.settings import get_user_timezone
 
         user_tz = get_user_timezone(user)
-        matches = File.objects.filter(
-            pk__in=accessible_file_ids(user, include_deleted=False)
-        ).exclude(
-            # The target of a shortcut is found under its own name, and a
-            # shortcut has no content to read.
-            node_type=File.NodeType.SHORTCUT
+        matches = _without_shortcuts(
+            File.objects.filter(pk__in=accessible_file_ids(user, include_deleted=False))
         )
         name = args.name.strip()
         if name:
@@ -596,14 +655,16 @@ Only text: this cannot produce a PDF, an office document or an image."""
     )
     def update_file(self, ctx: RunContext[ToolDeps], args: UpdateFileParams) -> str:
         """Replace the whole text of an existing text file. \
-The previous text is lost for good, so this takes two calls: the first, with the file and its new text, writes nothing and asks the user to confirm; \
+Read the file first with read_file: it gives the version to pass here, and the new text is that text with your changes - whatever you leave out is gone. \
+The previous text is lost for good, so this takes two calls: the first, with the file, its version and its new text, writes nothing and asks the user to confirm; \
 the second, with only the confirmation_token the first one returned, writes exactly what the user was asked about. \
-Read the file first with read_file and send back its full text with your changes: whatever you leave out is gone. \
-Only for text files; to add a new file, call create_file."""
+Only a file read_file shows whole can be rewritten: plain text, Markdown, CSV, JSON, code. \
+One it cuts short, or shows without its markup (HTML, XML), has no version; to add a new file, call create_file."""
         user = ctx.deps.user
         conversation_id = ctx.deps.conversation_id
         from workspace.ai.services.confirmation import request_bound_confirmation
         from workspace.files.queries import FilePermission
+        from workspace.files.services.content_reading import read_text_content
         from workspace.files.services.refusals import Refused, require_unlocked
 
         token = args.confirmation_token.strip()
@@ -617,16 +678,25 @@ Only for text files; to add a new file, call create_file."""
             raise ToolError(FILE_NOT_FOUND)
         if node.node_type != File.NodeType.FILE:
             raise ToolError(f'"{node.name}" is not a file.')
-        if not _holds_text(node.type, node.category):
-            raise ToolError(
-                f'"{node.name}" is not a text file, so its content cannot be rewritten.'
-            )
         if permission < FilePermission.WRITE:
             raise ToolError(_refusal_text("not_replaceable"))
         try:
             require_unlocked(user, node)
         except Refused as refused:
             raise ToolError(_refusal_text(refused.reason)) from None
+        shown = read_text_content(node, max_bytes=READ_MAX_CHARS)
+        if not _shown_whole(node, shown):
+            raise ToolError(
+                f'"{node.name}" cannot be rewritten: read_file does not show it '
+                "whole. It is too long, is not plain text, or is in a format "
+                "whose markup a read leaves out."
+            )
+        if args.version.strip() != _version(node):
+            raise ToolError(
+                "That is not the version the file is in now: it changed since "
+                "you read it, or you have not read it. Call read_file again "
+                "and write the new text from what it shows."
+            )
 
         size = len(args.content.encode())
         token, blocked = request_bound_confirmation(
@@ -702,6 +772,16 @@ Only for text files; to add a new file, call create_file."""
         except Refused as refused:
             raise ToolError(
                 f"{_refusal_text(refused.reason)} Nothing was written."
+            ) from None
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception:
+            # Past the content write the service still has work that can
+            # fail: saying "failed" would deny a rewrite that happened.
+            logger.exception("File tool failed while rewriting a file")
+            raise ToolError(
+                "Something went wrong while writing. The file may or may not "
+                "hold the new text: read it again before anything else."
             ) from None
         return json.dumps(
             {"uuid": str(node.uuid), "name": node.name, "size": node.size or 0},
@@ -795,7 +875,7 @@ Keep a file's extension unless the user asks to change it. A name already taken 
     )
     def copy_files(self, ctx: RunContext[ToolDeps], args: CopyFilesParams) -> str:
         """Copy files and folders into a folder, or to the top level of the user's own files when no destination is given. \
-A folder is copied with everything it holds. Takes several at once and reports each one with the UUID and the name of its copy. \
+A folder is copied with what it holds, less any file held in quarantine. Takes several at once and reports each one with the UUID and the name of its copy. \
 When the name is taken in the destination the copy gets a free one, which the report gives."""
         user = ctx.deps.user
         from workspace.files.services.transfers import OnConflict, copy_item

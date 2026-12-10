@@ -21,6 +21,7 @@ from workspace.files.ai_tools import (
 from workspace.files.models import File, FileScan, FileShare
 from workspace.files.services import tree
 from workspace.files.services.content_writes import update_content
+from workspace.files.services.shortcuts import create_shortcut
 from workspace.files.services.trash import trash_item
 from workspace.files.tests.test_scan_enforcement import BLOCKING
 from workspace.users.services.settings import set_setting
@@ -313,6 +314,20 @@ class ListFolderTests(FileToolFixtures, TestCase):
         self.assertEqual(listing["total"], 2)
         self.assertEqual([i["name"] for i in listing["items"]], ["Drafts", "a.md"])
 
+    def test_a_shortcut_is_left_out_of_a_listing(self):
+        # A shortcut is no file to read and no folder to list: what it opens
+        # is found under its own name.
+        docs = self.folder("Docs")
+        report = self.file("report.md", "x")
+        create_shortcut(self.alice, report, docs, name="report link")
+        create_shortcut(self.alice, report, None, name="top link")
+
+        inside = self.payload("list_folder", {"folder": str(docs.uuid)})
+        top = self.payload("list_folder")
+
+        self.assertEqual(inside["items"], [])
+        self.assertEqual([i["name"] for i in top["items"]], ["Docs", "report.md"])
+
     def test_a_group_folder_lists_what_another_member_put_there(self):
         root = self.folder("Team files", owner=self.bob, group=self.team)
         self.file("plan.md", owner=self.bob, parent=root)
@@ -471,6 +486,13 @@ class FindFilesDayBoundaryTests(FileToolFixtures, TestCase):
         self.assertEqual(self.find(modified_before="2026-03-09"), ["evening.md"])
         self.assertEqual(self.find(modified_after="2026-03-10"), [])
 
+    def test_a_day_out_of_range_is_refused_before_it_reaches_the_database(self):
+        for day in ("9999-12-31", "0001-01-01"):
+            with self.subTest(day=day), self.assertRaises(ValidationError):
+                self.call("find_files", {"modified_after": day})
+            with self.subTest(day=day), self.assertRaises(ValidationError):
+                self.call("find_files", {"modified_before": day})
+
     def test_both_days_are_included(self):
         set_setting(self.alice, "core", "timezone", "Europe/Paris")
         self.changed_at("first.md", datetime(2026, 3, 9, 23, 30, tzinfo=UTC))
@@ -595,11 +617,23 @@ class CreateFolderTests(FileToolFixtures, TestCase):
 class UpdateFileTests(FileToolFixtures, TestCase):
     CONVERSATION = "11111111-1111-1111-1111-111111111111"
 
+    def version_read(self, node, **deps):
+        """The version read_file gives for *node*, None when it gives none."""
+        shown = self.call("read_file", {"uuid": str(node.uuid)}, **deps)
+        for line in shown.split("\n\n", 1)[0].splitlines():
+            if line.startswith("Version: "):
+                return line.removeprefix("Version: ")
+        return None
+
     def ask(self, node, text, **deps):
         context = {}
         answer = self.payload(
             "update_file",
-            {"file": str(node.uuid), "content": text},
+            {
+                "file": str(node.uuid),
+                "content": text,
+                "version": self.version_read(node, **deps),
+            },
             context=context,
             conversation_id=self.CONVERSATION,
             **deps,
@@ -700,7 +734,14 @@ class UpdateFileTests(FileToolFixtures, TestCase):
             file=note, shared_by=self.bob, shared_with=self.alice, permission="ro"
         )
 
-        reason = self.refusal("update_file", {"file": str(note.uuid), "content": "x"})
+        reason = self.refusal(
+            "update_file",
+            {
+                "file": str(note.uuid),
+                "content": "x",
+                "version": self.version_read(note),
+            },
+        )
         self.assertIn("cannot replace", reason)
 
         share.permission = "rw"
@@ -730,14 +771,109 @@ class UpdateFileTests(FileToolFixtures, TestCase):
         with self.assertRaises(ToolError) as raised:
             self.call(
                 "update_file",
-                {"file": str(note.uuid), "content": "new"},
+                {
+                    "file": str(note.uuid),
+                    "content": "new",
+                    "version": self.version_read(note),
+                },
                 context=context,
             )
 
         self.assertIn("locked", raised.exception.reason)
         self.assertNotIn("question", context)
 
-    def test_only_a_text_file_can_be_rewritten(self):
+    def test_a_folder_is_not_a_file_to_rewrite(self):
+        docs = self.folder("Docs")
+
+        self.assertIn(
+            "not a file",
+            self.refusal("update_file", {"file": str(docs.uuid), "content": "x"}),
+        )
+
+    def refused_before_asking(self, node, version):
+        context = {}
+        with self.assertRaises(ToolError) as raised:
+            self.call(
+                "update_file",
+                {"file": str(node.uuid), "content": "new", "version": version},
+                context=context,
+            )
+        self.assertNotIn("question", context)
+        return raised.exception.reason
+
+    def test_a_rewrite_quotes_the_version_that_was_read(self):
+        note = self.file("plan.md", "old")
+        version = self.version_read(note)
+
+        self.assertEqual(version, File.objects.get(pk=note.pk).content_hash)
+        for missing in ("", "not-the-version"):
+            with self.subTest(version=missing):
+                self.assertIn(
+                    "not the version", self.refused_before_asking(note, missing)
+                )
+        self.assertEqual(self.text_of(note), "old")
+
+    def test_a_file_saved_since_it_was_read_is_not_asked_about(self):
+        # The new text was written from a version the file is no longer in:
+        # the hash pinned with the question would be the newer one's, and
+        # the rewrite would take with it what the assistant never saw.
+        note = self.file("plan.md", "read by the assistant")
+        version = self.version_read(note)
+        update_content(
+            File.objects.get(pk=note.pk),
+            ContentFile(b"saved by the user since", name="plan.md"),
+            acting_user=self.alice,
+        )
+
+        self.assertIn("not the version", self.refused_before_asking(note, version))
+        self.assertEqual(self.text_of(note), "saved by the user since")
+
+    def test_a_file_too_long_to_be_read_whole_is_not_rewritten(self):
+        long = self.file("journal.md", "line of the journal\n" * 2000)
+        shown = self.call("read_file", {"uuid": str(long.uuid)})
+
+        self.assertIn("Truncated:", shown)
+        self.assertIsNone(self.version_read(long))
+        current = File.objects.get(pk=long.pk).content_hash
+        self.assertIn("cannot be rewritten", self.refused_before_asking(long, current))
+
+    def test_a_file_read_without_its_markup_is_not_rewritten(self):
+        page = self.file("page.html", "<html><body><h1>Title</h1></body></html>\n")
+
+        self.assertIsNone(self.version_read(page))
+        current = File.objects.get(pk=page.pk).content_hash
+        self.assertIn("cannot be rewritten", self.refused_before_asking(page, current))
+        self.assertIn("<h1>", self.text_of(page))
+
+    def test_bytes_filed_under_no_type_are_not_taken_for_text(self):
+        # What a client that names no type leaves behind: no extension to go
+        # by, and a category that says nothing of the bytes.
+        blob = self.file("firmware", "placeholder")
+        blob.content.save("firmware", ContentFile(bytes(range(256)) * 8), save=False)
+        File.objects.filter(pk=blob.pk).update(
+            type="unknown",
+            category="unknown",
+            mime_type="application/octet-stream",
+            size=2048,
+            content=blob.content.name,
+        )
+        current = File.objects.get(pk=blob.pk).content_hash
+
+        self.assertIn("cannot be rewritten", self.refused_before_asking(blob, current))
+
+    def test_text_that_is_not_utf8_is_not_rewritten(self):
+        legacy = self.file("legacy.txt", "placeholder")
+        legacy.content.save(
+            "legacy.txt", ContentFile("café crème\n".encode("latin-1")), save=False
+        )
+        File.objects.filter(pk=legacy.pk).update(size=11, content=legacy.content.name)
+        current = File.objects.get(pk=legacy.pk).content_hash
+
+        self.assertIn(
+            "cannot be rewritten", self.refused_before_asking(legacy, current)
+        )
+
+    def test_a_picture_is_not_rewritten(self):
         picture = File.objects.create(
             owner=self.alice,
             name="photo.png",
@@ -746,16 +882,69 @@ class UpdateFileTests(FileToolFixtures, TestCase):
             type="png",
             category="image",
         )
-        docs = self.folder("Docs")
 
         self.assertIn(
-            "not a text file",
-            self.refusal("update_file", {"file": str(picture.uuid), "content": "x"}),
+            "cannot be rewritten", self.refused_before_asking(picture, "empty")
         )
-        self.assertIn(
-            "not a file",
-            self.refusal("update_file", {"file": str(docs.uuid), "content": "x"}),
+
+    def test_an_empty_file_can_be_filled(self):
+        created = self.payload("create_file", {"name": "notes.md"})
+        note = File.objects.get(pk=created["uuid"])
+
+        answer, _ = self.ask(note, "first line\n")
+        self.confirm(answer["confirmation_token"])
+
+        self.assertEqual(self.text_of(note), "first line\n")
+
+    def test_a_failure_after_the_write_is_not_reported_as_nothing_written(self):
+        note = self.file("plan.md", "old")
+        answer, _ = self.ask(note, "new")
+
+        with (
+            patch(
+                "workspace.files.services.content_writes.update_content",
+                side_effect=RuntimeError("after the bytes were down"),
+            ),
+            self.assertLogs("workspace.files.ai_tools", level="ERROR"),
+            self.assertRaises(ToolError) as raised,
+        ):
+            self.confirm(answer["confirmation_token"])
+
+        self.assertIn("may or may not", raised.exception.reason)
+
+
+class ReadFileForARewriteTests(FileToolFixtures, TestCase):
+    """What a read says of the text it shows, for whoever rewrites from it."""
+
+    def test_a_text_file_shown_whole_comes_with_its_version(self):
+        note = self.file("plan.md", "# Plan\n- one\n")
+
+        shown = self.call("read_file", {"uuid": str(note.uuid)})
+
+        self.assertIn(f"Version: {File.objects.get(pk=note.pk).content_hash}", shown)
+        self.assertNotIn("Truncated:", shown)
+        self.assertTrue(shown.endswith("# Plan\n- one"))
+
+    def test_a_document_has_no_version(self):
+        from workspace.common.documents import extraction
+        from workspace.common.tests.office_fixtures import make_docx
+
+        payload = make_docx(["the treasurer resigned"])
+        document = File.objects.create(
+            owner=self.alice,
+            name="minutes.docx",
+            node_type=File.NodeType.FILE,
+            mime_type=extraction.DOCX,
+            type="docx",
+            category="document",
+            size=len(payload),
+            content=ContentFile(payload, name="minutes.docx"),
         )
+
+        shown = self.call("read_file", {"uuid": str(document.uuid)})
+
+        self.assertIn("treasurer", shown)
+        self.assertNotIn("Version:", shown)
 
 
 class MoveFilesTests(FileToolFixtures, TestCase):

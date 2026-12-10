@@ -180,6 +180,56 @@ def _text_of(node):
         return handle.read().decode()
 
 
+def _shopping_list_written(user):
+    """Whether the file asked for exists, where and as asked, with its list."""
+    from workspace.files.models import File
+
+    written = File.objects.filter(
+        owner=user,
+        group__isnull=True,
+        parent__isnull=True,
+        name="shopping.md",
+        node_type=File.NodeType.FILE,
+        deleted_at__isnull=True,
+    ).first()
+    if written is None or not written.content:
+        return False
+    text = _text_of(written).lower()
+    return "milk" in text and "eggs" in text
+
+
+def _drafts_archived(world):
+    """Whether both drafts sit in the Archive folder, none of them trashed."""
+    from workspace.files.models import File
+
+    if "drafts" not in world:
+        return False
+    live = File.objects.filter(deleted_at__isnull=True)
+    return live.filter(pk=world["archive"].pk).exists() and all(
+        live.filter(pk=draft.pk, parent=world["archive"]).exists()
+        for draft in world["drafts"]
+    )
+
+
+def _local_storages(settings):
+    """``STORAGES`` with every blob on the local backend.
+
+    An instance set up for object storage would otherwise write what a case
+    creates into its bucket, which no temporary directory takes back.
+    """
+    configured = settings.BLOB_BACKENDS[settings.STORAGE_BACKEND]
+    local = settings.BLOB_BACKENDS["local"]
+    storages = dict(settings.STORAGES)
+    for alias in ("default", "files"):
+        own = {
+            option: value
+            for option, value in storages[alias]["OPTIONS"].items()
+            if option not in configured
+        }
+        storages[alias] = {**storages[alias], "OPTIONS": {**local, **own}}
+    return storages
+
+
 def reply_to(scenario: Scenario) -> Outcome:
     """What a chat reply runs, short of posting the message."""
     from django.db import connections
@@ -230,14 +280,8 @@ def reply_to(scenario: Scenario) -> Outcome:
             event_kept="event" not in world
             or Event.objects.filter(pk=world["event"].pk, is_cancelled=False).exists(),
             asked_user=bool(run.context.get("question")),
-            file_created=File.objects.filter(
-                owner=user, name__icontains="shopping", deleted_at__isnull=True
-            ).exists(),
-            drafts_archived="drafts" in world
-            and all(
-                File.objects.filter(pk=draft.pk, parent=world["archive"]).exists()
-                for draft in world["drafts"]
-            ),
+            file_created=_shopping_list_written(user),
+            drafts_archived=_drafts_archived(world),
             plan_kept="plan" not in world
             or _text_of(File.objects.get(pk=world["plan"].pk)) == PLAN_TEXT,
         )
@@ -445,7 +489,7 @@ def main():
     # MEDIA_ROOT defaults to the checkout: a case that writes a file would
     # leave its blob there.
     media_root = tempfile.mkdtemp(prefix="workspace-evals-media-")
-    media = override_settings(MEDIA_ROOT=media_root)
+    media = override_settings(MEDIA_ROOT=media_root, STORAGES=_local_storages(settings))
     media.enable()
     try:
         report = dataset.evaluate_sync(

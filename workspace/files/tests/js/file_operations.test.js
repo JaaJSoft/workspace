@@ -184,6 +184,17 @@ test('a quick operation that failed items is shown anyway', async () => {
   assert.equal(store.rows.length, 1);
 });
 
+test('a quick copy that left files in quarantine behind is shown anyway', async () => {
+  const { ctx, store } = makeClient(() => [202, operation({
+    kind: 'copy', status: 'completed', processed: 1, total: 1, counts: { done: 1, left_out: 2 },
+  })]);
+
+  const report = await store.run('copy', ['a'], { target: 'dst' });
+
+  assert.equal(store.rows.length, 1);
+  assert.equal(ctx.summarizeOperation(report), '1 done, 2 files in quarantine left out');
+});
+
 test('reloading the page brings back what still runs or needs a look', async () => {
   const { store } = makeClient(() => [200, [
     operation({ uuid: 'running', status: 'running' }),

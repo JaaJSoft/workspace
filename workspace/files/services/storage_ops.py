@@ -322,7 +322,16 @@ def unique_copy_name(base_name, node_type, existing_names):
         counter += 1
 
 
-def copy_node(node, parent, owner, _sibling_names=None, *, name=None, checkpoint=None):
+def copy_node(
+    node,
+    parent,
+    owner,
+    _sibling_names=None,
+    *,
+    name=None,
+    checkpoint=None,
+    left_out=None,
+):
     """Recursively copy a single node, the top one under *name* if given.
 
     The top-level copy competes for its name with every other writer of
@@ -333,11 +342,15 @@ def copy_node(node, parent, owner, _sibling_names=None, *, name=None, checkpoint
     stop there. A copy that stops halfway, for that reason or any other, takes
     back what it had created: half a folder under the name of the whole one is
     worse than no copy.
+
+    The files of a folder the scanning policy blocks are left behind: a copy
+    has no verdict of its own, and would come out unblocked. Each is appended
+    to *left_out* when a list is given.
     """
     # Imported here because names imports from this module.
     from .hard_delete import hard_delete_tree
     from .names import insert_node, insert_node_keeping_both
-    from .scanning.policy import exclude_blocked
+    from .scanning.policy import is_blocked, with_scan
 
     copied = File(
         owner=owner,
@@ -405,8 +418,19 @@ def copy_node(node, parent, owner, _sibling_names=None, *, name=None, checkpoint
             # The folder was just created - no children yet, so start empty.
             child_names = set()
             children = File.objects.filter(parent=node, deleted_at__isnull=True)
-            for child in exclude_blocked(children):
-                copy_node(child, copied, owner, child_names, checkpoint=checkpoint)
+            for child in with_scan(children):
+                if is_blocked(child):
+                    if left_out is not None:
+                        left_out.append(child)
+                    continue
+                copy_node(
+                    child,
+                    copied,
+                    owner,
+                    child_names,
+                    checkpoint=checkpoint,
+                    left_out=left_out,
+                )
         if checkpoint is not None:
             checkpoint(copied)
     except Exception:

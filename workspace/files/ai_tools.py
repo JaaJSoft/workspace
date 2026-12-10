@@ -887,11 +887,15 @@ When the name is taken in the destination the copy gets a free one, which the re
             result = copy_item(
                 user, node, _destination(user, args.destination), OnConflict.RENAME
             )
-            return {
+            report = {
                 "result": "copied",
                 "copy_uuid": str(result.node.uuid),
                 "copy_name": result.node.name,
             }
+            if result.left_out:
+                report["result"] = "copied without its files in quarantine"
+                report["left_out"] = [node.name for node in result.left_out]
+            return report
 
         _destination(user, args.destination)
         return _each(user, args.files, copy)

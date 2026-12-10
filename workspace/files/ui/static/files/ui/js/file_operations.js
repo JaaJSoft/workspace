@@ -48,7 +48,8 @@ window.isOperationFinished = function isOperationFinished(operation) {
 
 // A finished operation the user should hear about even when it was quick.
 window.operationNeedsAttention = function operationNeedsAttention(operation) {
-  return operation.status !== 'completed' || Boolean(operation.counts && operation.counts.failed);
+  const counts = operation.counts || {};
+  return operation.status !== 'completed' || Boolean(counts.failed || counts.left_out);
 };
 
 // "Move 3 items to Reports": what the operation was asked to do.
@@ -79,6 +80,10 @@ window.summarizeOperation = function summarizeOperation(operation) {
     [counts.renamed, (n) => ngettext('%(count)s kept under a new name', '%(count)s kept under a new name', n)],
     [counts.skipped, (n) => ngettext('%(count)s skipped', '%(count)s skipped', n)],
     [counts.failed, (n) => ngettext('%(count)s failed', '%(count)s failed', n)],
+    // Files, not items: those in quarantine a folder copy left behind.
+    [counts.left_out, (n) => ngettext(
+      '%(count)s file in quarantine left out', '%(count)s files in quarantine left out', n,
+    )],
   ]
     .filter(([count]) => count)
     .map(([count, text]) => interpolate(text(count), { count }, true));
@@ -368,10 +373,11 @@ window.fileOperations = {
     const store = window.Alpine.store('fileOperations');
     if (store.panel && store.items.some((operation) => operation.uuid === report.uuid)) return;
     const failed = (report.counts && report.counts.failed) || 0;
+    const leftOut = (report.counts && report.counts.left_out) || 0;
     if (report.status === 'failed') {
       window.AppAlert.error(gettext('The operation was interrupted'));
-    } else if (failed) {
-      const first = report.errors && report.errors[0];
+    } else if (failed || leftOut) {
+      const first = failed && report.errors && report.errors[0];
       const text = window.summarizeOperation(report);
       window.AppAlert.warning(first ? `${text} - ${first.message}` : text);
     } else if (summary) {

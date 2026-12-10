@@ -450,14 +450,21 @@ def rename(file_obj, new_name, *, acting_user=None):
 
 
 def copy(
-    file_obj, target_parent, owner, *, name=None, acting_user=None, checkpoint=None
+    file_obj,
+    target_parent,
+    owner,
+    *,
+    name=None,
+    acting_user=None,
+    checkpoint=None,
+    left_out=None,
 ):
     """Recursively copy a file or folder to *target_parent*.
 
     The copy is named *name*, *file_obj*'s own name by default, or the next
     free variant of it when the destination already holds it. Blocked
-    descendants of a folder are left behind; a blocked file raises
-    ``QuarantinedSource``. *checkpoint* is called with each node once it is
+    descendants of a folder are left behind, appended to *left_out* when a
+    list is given; a blocked file raises ``QuarantinedSource``. *checkpoint* is called with each node once it is
     copied and may raise to abandon the copy, which then leaves nothing
     behind.
     """
@@ -469,7 +476,12 @@ def copy(
         additional_bytes=subtree_bytes(file_obj, include_trashed=False),
     )
     copied = storage_ops.copy_node(
-        file_obj, target_parent, owner, name=name, checkpoint=checkpoint
+        file_obj,
+        target_parent,
+        owner,
+        name=name,
+        checkpoint=checkpoint,
+        left_out=left_out,
     )
     record_event(
         copied,

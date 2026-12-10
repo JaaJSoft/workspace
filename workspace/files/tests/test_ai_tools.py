@@ -1235,6 +1235,29 @@ class CopyFilesTests(FileToolFixtures, TestCase):
         self.assertEqual(report["done"], 0)
         self.assertEqual(File.objects.filter(owner=self.alice).count(), 1)
 
+    @override_settings(**BLOCKING)
+    def test_a_folder_copy_names_the_files_in_quarantine_it_left_behind(self):
+        docs = self.folder("Docs")
+        self.file("kept.md", "fine", parent=docs)
+        infected = self.file("bad.md", "payload", parent=docs)
+        FileScan.objects.create(
+            file=infected,
+            status=FileScan.Status.INFECTED,
+            signature="Unit.Test",
+            scanned_at="2026-08-30T12:00:00Z",
+        )
+
+        report = self.payload("copy_files", {"files": [str(docs.uuid)]})
+
+        [item] = report["items"]
+        self.assertEqual(item["result"], "copied without its files in quarantine")
+        self.assertEqual(item["left_out"], ["bad.md"])
+        copy = File.objects.get(pk=item["copy_uuid"])
+        self.assertEqual(
+            list(File.objects.filter(parent=copy).values_list("name", flat=True)),
+            ["kept.md"],
+        )
+
 
 class TrashFilesTests(FileToolFixtures, TestCase):
     def test_a_folder_goes_to_the_trash_with_what_it_holds(self):

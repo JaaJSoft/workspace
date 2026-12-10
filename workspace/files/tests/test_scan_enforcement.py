@@ -14,6 +14,7 @@ from workspace.files.search import search_files
 from workspace.files.services import tree
 from workspace.files.services.content_writes import replace_content_from
 from workspace.files.services.search_index import index_file
+from workspace.files.services.transfers import Outcome, copy_item
 from workspace.files.tests.operations import outcome_of, run_operation
 from workspace.files.tests.test_actions import actions_of
 
@@ -645,6 +646,58 @@ class CopyEnforcementTests(APITestCase):
         self.assertEqual(names, {"child_good.txt"})
 
     @override_settings(**BLOCKING)
+    def test_folder_copy_names_the_files_it_left_behind(self):
+        folder = self._folder_with_children()
+        inner = File.objects.create(
+            owner=self.user,
+            name="Inner",
+            node_type=File.NodeType.FOLDER,
+            parent=folder,
+        )
+        File.objects.filter(pk=self.infected.pk).update(parent=inner)
+
+        result = copy_item(self.user, folder, None)
+
+        self.assertEqual(result.outcome, Outcome.DONE)
+        self.assertEqual(
+            sorted(node.name for node in result.left_out),
+            ["bad.txt", "child_bad.txt"],
+        )
+
+    @override_settings(**BLOCKING)
+    def test_rest_folder_copy_counts_the_files_it_left_behind(self):
+        folder = self._folder_with_children()
+        target = File.objects.create(
+            owner=self.user, name="Target", node_type=File.NodeType.FOLDER
+        )
+
+        resp = run_operation(self.client, "copy", [folder], target)
+
+        self.assertEqual(outcome_of(resp), ({"done": 1, "left_out": 1}, []))
+
+    @override_settings(**BLOCKING)
+    def test_webdav_folder_copy_answers_207_naming_the_files_left_behind(self):
+        from workspace.files.tests import test_webdav
+
+        self._folder_with_children()
+
+        code, _, body = self._dav()._request(
+            "COPY",
+            f"{test_webdav.HOME}/Mixed",
+            headers={"Destination": f"{test_webdav.DAV_HOME}/Copied"},
+        )
+
+        self.assertEqual(code, 207)
+        self.assertIn(b"child_bad.txt", body)
+        self.assertIn(b"403", body)
+        self.assertNotIn(b"child_good.txt", body)
+        copied = File.objects.get(name="Copied", deleted_at__isnull=True)
+        self.assertEqual(
+            list(File.objects.filter(parent=copied).values_list("name", flat=True)),
+            ["child_good.txt"],
+        )
+
+    @override_settings(**BLOCKING)
     def test_replacing_content_from_an_infected_file_raises(self):
         target = tree.create_file(
             self.user, "target.txt", content=ContentFile(b"clean", name="target.txt")
@@ -656,8 +709,7 @@ class CopyEnforcementTests(APITestCase):
         with target.content.open("rb") as fh:
             self.assertEqual(fh.read(), b"clean")
 
-    @override_settings(**BLOCKING)
-    def test_webdav_copy_of_an_infected_file_is_forbidden(self):
+    def _dav(self):
         from workspace.files.tests import test_webdav
         from workspace.files.webdav.app import create_webdav_app
 
@@ -667,8 +719,13 @@ class CopyEnforcementTests(APITestCase):
         # a cached login from an earlier test names a user it rolled back.
         clear_auth_cache()
         dav.auth = test_webdav._basic_auth_header("enf", "p")
+        return dav
 
-        code, _, _ = dav._request(
+    @override_settings(**BLOCKING)
+    def test_webdav_copy_of_an_infected_file_is_forbidden(self):
+        from workspace.files.tests import test_webdav
+
+        code, _, _ = self._dav()._request(
             "COPY",
             f"{test_webdav.HOME}/bad.txt",
             headers={"Destination": f"{test_webdav.DAV_HOME}/copied.txt"},

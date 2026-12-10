@@ -1433,6 +1433,15 @@ class FileOperationSerializer(serializers.ModelSerializer):
             "finished_at",
         ]
         read_only_fields = fields
+        extra_kwargs = {
+            "counts": {
+                "help_text": (
+                    "How many items ended each way: done, replaced, renamed, "
+                    "skipped or failed. 'left_out' counts files instead: those "
+                    "in quarantine a folder copy left behind."
+                )
+            }
+        }
 
     @extend_schema_field(
         {

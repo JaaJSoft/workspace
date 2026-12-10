@@ -191,19 +191,29 @@ facturés séparément :
 
 ### SQLite ou PostgreSQL : la frontière tombe sur les paliers
 
-Sans `REDIS_URL`, `workspace/settings/celery.py` bascule le broker sur
-`memory://` avec `CELERY_TASK_ALWAYS_EAGER`, et `cache.py` retombe en mémoire.
-Un petit tenant est donc **un seul conteneur** - ni Redis, ni worker, ni beat, ni
-PostgreSQL - qui consomme de l'ordre de 300 à 400 Mo, et non les 2,3 Go de socle
-du manifeste Kubernetes, lequel décrit la stack complète.
+**En production, Redis est obligatoire.** `CELERY_TASK_ALWAYS_EAGER` n'est
+actif qu'avec `DEBUG`, et avec `DEBUG` off - le défaut de l'image Docker - web,
+worker et beat refusent de démarrer sans `REDIS_URL` (`core.E001` dans
+`workspace/core/checks.py`) : sans broker partagé, une tâche envoyée par le web
+n'atteindrait jamais le worker.
+
+Le socle minimal d'un tenant est donc la stack de référence de
+`docs/deployments/docker-compose/` : **web, worker Celery, beat et Redis**, plus
+`migrate` au démarrage, la base SQLite et les fichiers sur un même volume. Le
+worker lance un enfant par CPU disponible, chacun recyclé au-delà de 512 Mio
+(`CELERY_WORKER_MAX_MEMORY_PER_CHILD`) : compter **1,5 à 2 Go au pire sur un
+VPS-1**, qui en a 4. Le palier Perso tient, sans marge de manœuvre pour héberger
+autre chose à côté.
 
 SQLite est configuré sérieusement dans `workspace/settings/db.py` : WAL,
 `synchronous=NORMAL`, `busy_timeout=60000`, `transaction_mode=IMMEDIATE`. Sur du
 NVMe local c'est excellent. Deux limites décident du palier :
 
-- **SQLite n'a qu'un écrivain à la fois.** Avec `IMMEDIATE` et un busy_timeout de
-  60 s, la contention se manifeste en latence, pas en erreurs - le bon réglage,
-  mais la dégradation est silencieuse. Chat, SSE, accusés de lecture et présence
+- **SQLite n'a qu'un écrivain à la fois, partagé entre le web et le worker.**
+  Avec `IMMEDIATE` et un busy_timeout de 60 s, la contention se manifeste en
+  latence, pas en erreurs - le bon réglage, mais la dégradation est silencieuse,
+  et les écritures de fond du worker (traitement des fichiers, synchro mail)
+  passent dans la même file que les requêtes des utilisateurs. Chat, SSE, accusés de lecture et présence
   génèrent beaucoup de petites écritures : confortable jusqu'à ~25 utilisateurs,
   risqué au-delà.
 - **SQLite sur stockage réseau est à proscrire.** Sur du bloc répliqué (Longhorn,
@@ -218,7 +228,7 @@ productisée.
 
 | Palier | Base | Placement |
 |---|---|---|
-| Perso, Équipe | SQLite WAL, un conteneur | VPS dédié, NVMe local |
+| Perso, Équipe | SQLite WAL, web + worker + beat + Redis | VPS dédié, NVMe local |
 | Studio, Entreprise | PostgreSQL + Redis + Celery | VPS plus gros ou nœud dédié |
 | Sur mesure | PostgreSQL managé | Kubernetes managé |
 
@@ -293,16 +303,19 @@ Options, facturées à part parce que ce sont les vrais postes de coût :
   la suppression d'un tenant repérée en fin de mois. La sauvegarde applicative
   vers l'objet reste obligatoire, et c'est elle qu'on facture en option.
 
-### Densité : ce qu'on laisse sur la table en restant en 1:1
+### Densité : la consolidation ne rapporte presque rien
 
-Un tenant de 5 personnes consomme environ 400 Mo sur les 4 Go du VPS-1 - 10 % de
-la machine. Consolider huit tenants de ce profil sur un VPS-2 ramène le coût à
-0,90 € par tenant au lieu de 3,81 €, et la marge du palier Perso de 62 % à 92 %.
+Avec quatre processus et 1,5 à 2 Go par tenant au pire, un VPS-2 (8 Go) en loge
+trois ou quatre, pas huit. Le coût par tenant descend de 3,81 € à ~2 €, la marge
+du palier Perso de 62 % à ~80 % - pour une isolation perdue et un domaine de
+panne partagé.
 
-**Rester en 1:1 quand même, au démarrage.** C'est plus simple à automatiser, ça
-se vend (« votre serveur, dans votre pays »), et l'écart représente environ 36 €
-par client et par an - réel, mais pas existentiel. La densité est une
-optimisation qui n'a de sens qu'avec le volume qui la justifie.
+**Le 1:1 n'est donc plus seulement le choix le plus simple, c'est aussi le bon
+calcul.** Si la consolidation revient un jour sur la table, un piège : le worker
+dimensionne sa concurrence sur les CPU que son conteneur peut utiliser. Sans
+limite CPU par conteneur, chaque tenant d'une machine partagée forkerait un
+enfant par cœur de l'hôte - poser `CELERY_WORKER_CONCURRENCY` ou une limite CPU
+par tenant.
 
 ## 6. Grille d'expertise
 

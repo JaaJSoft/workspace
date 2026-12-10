@@ -63,30 +63,47 @@ publique. Trafic illimité et sauvegarde automatisée à un jour incluses partou
 | VPS-3 | 6 | 12 Go | 100 Go | 2 Gbit/s | **10,40 €** | 0,87 € |
 | VPS-4 | 8 | 24 Go | 200 Go | 3 Gbit/s | **19,96 €** | 0,83 € |
 
-Disques additionnels pour VPS, et comparaison avec l'objet :
+Espace de stockage externe (disque additionnel, triple réplication annoncee),
+et comparaison avec l'objet :
 
-| Poste | Prix HT/mois | Ramené au To |
+| Taille | Prix HT/mois | Ramené au To |
 |---|---|---|
-| Disque additionnel 50 Go | 5,50 € | **110 €/To** |
-| Disque additionnel 100 Go | 11,00 € | **110 €/To** |
-| Disque additionnel 200 Go | 16,50 € | **82,50 €/To** |
-| Disque additionnel 500 Go | 33,00 € | **66 €/To** |
-| Stockage objet S3, classe Standard | ≈ 7 €/To | **7 €/To**, sortie gratuite |
+| 50 Go | 2,15 € | 43,00 €/To |
+| 100 Go | 4,31 € | 43,10 €/To |
+| 200 Go | 8,60 € | 43,00 €/To |
+| 500 Go | 21,54 € | 43,08 €/To |
+| 1 To | 43,10 € | 43,10 €/To |
+| 5 To | 215,50 € | 43,10 €/To |
+| 10 To | 431,00 € | 43,10 €/To |
+| **Stockage objet S3, classe Standard** | ≈ 7 €/To | **7 €/To**, sortie gratuite |
 | Kubernetes managé | control plane **gratuit** | dès ~18 €/mois |
 
-**Le bloc coûte 9 à 16 fois l'objet.** C'est le chiffre qui commande toute la
-grille - voir §5.
+Trois lectures :
 
-**Ne jamais acheter un disque additionnel : monter d'un cran de VPS.** Pour
-chaque taille d'add-on, le VPS supérieur coûte autant ou moins et apporte le CPU
-et la RAM en plus.
+- **Le bloc coûte environ six fois l'objet.** 43,10 € contre 7 €/To. C'est
+  moins brutal que ce que laissaient croire des relevés antérieurs plus chers,
+  mais c'est le chiffre qui commande la grille du §5.
+- **Le tarif est parfaitement linéaire, de 50 Go à 10 To. Aucune remise de
+  volume.** Le coût de stockage croît exactement comme la capacité vendue, pour
+  toujours. C'est la seule ligne du modèle qui ne bénéficie d'aucune économie
+  d'échelle - le coût par tenant du CPU, de la RAM et du support, lui, baisse
+  quand le compte grossit.
+- **Ce qu'on paie, c'est la triple réplication**, et elle a une valeur réelle :
+  c'est la garantie de durabilité qu'il faudrait sinon construire soi-même. Un
+  Garage auto-hébergé en réplication 3 sur du dédié bon marché revient autour de
+  14 €/To, soit trois fois moins - plus l'exploitation, les disques à remplacer
+  et la responsabilité de la perte.
 
-| Besoin | Via disque additionnel | Via VPS supérieur |
+L'échelle complète, à durabilité comparable :
+
+| Option | € / To / mois | Exploitation |
 |---|---|---|
-| ~90 Go | VPS-1 + 50 Go = 9,31 € (2c / 4 Go) | VPS-3 = 10,40 € (6c / 12 Go, 100 Go) |
-| ~240 Go | VPS-1 + 200 Go = 20,31 € (2c / 4 Go) | **VPS-4 = 19,96 €** (8c / 24 Go, 200 Go) |
+| Objet managé, classe Standard | **7 €** | aucune |
+| Garage auto-hébergé, réplication 3 | ~14 € | la vôtre |
+| Espace de stockage externe (bloc, triple réplication) | **43 €** | aucune |
 
-Au-delà de 200 Go, aucun des deux ne tient : c'est l'objet, ou rien.
+La conclusion ne change pas : l'objet pour les blobs, le bloc pour le jeu de
+données chaud uniquement - OS, base, cache de vignettes.
 
 Trois choses à lire dans ce tableau :
 
@@ -200,18 +217,19 @@ client. **Les blobs vont dans le stockage objet, jamais sur un disque de VPS.**
 Ce n'est pas une préférence d'architecture, c'est ce qui sépare une entreprise
 rentable d'une entreprise déficitaire :
 
-| Palier | Prix | Stockage promis | Servi en disque VPS | Marge | Servi en objet | Marge |
+| Palier | Prix | Stockage promis | Servi en bloc | Marge | Servi en objet | Marge |
 |---|---|---|---|---|---|---|
-| Perso | 12 € | 100 Go | 14,81 € | **−23 %** | 4,51 € | **62 %** |
-| Équipe | 39 € | 500 Go | 40,21 € | **−3 %** | 10,71 € | **73 %** |
-| Studio | 89 € | 1 To | 76,40 € | 14 % | 17,40 € | **80 %** |
-| Entreprise | 189 € | 2 To | 151,96 € | 20 % | 33,96 € | **82 %** |
-| Dédié | 379 € | 4 To | ≈ 314 € | 17 % | ≈ 78 € | **79 %** |
+| Perso | 12 € | 100 Go | 8,12 € | 32 % | 4,51 € | **62 %** |
+| Équipe | 39 € | 500 Go | 28,75 € | 26 % | 10,71 € | **73 %** |
+| Studio | 89 € | 1 To | 53,50 € | 40 % | 17,40 € | **80 %** |
+| Entreprise | 189 € | 2 To | 106,16 € | 44 % | 33,96 € | **82 %** |
+| Dédié | 379 € | 4 To | ≈ 222 € | 41 % | ≈ 78 € | **79 %** |
 
-Servis depuis des disques additionnels, les deux paliers d'entrée sont vendus à
-perte et les autres tombent sous 20 % de marge. **Tant que les blobs ne sont pas
-sortis vers l'objet, cette grille tarifaire ne peut pas être publiée** - voir §7
-pour le chantier correspondant.
+Servis depuis du bloc à 43,10 €/To, les paliers restent bénéficiaires, mais la
+marge tombe de 62-82 % à 26-44 % - et c'est le palier Équipe, celui qu'on veut
+vendre, qui souffre le plus. Le chantier objet du §7 vaut donc 30 à 45 points de
+marge : il n'est pas un préalable à la publication de la grille, il en est le
+financement.
 
 | Offre | VPS | Users indicatifs | Stockage inclus | Prix/mois | Coût VPS | Coût objet | Marge |
 |---|---|---|---|---|---|---|---|

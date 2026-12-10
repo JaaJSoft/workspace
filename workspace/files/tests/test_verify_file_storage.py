@@ -161,54 +161,6 @@ class VerifyFileStorageOnDiskTests(IsolatedMediaRootMixin, TestCase):
         self.assertIn("Settled 0 unfinished move(s)", output)
         self.assertIn("1 move(s) not finished yet", output)
 
-    def test_repair_brings_what_was_copied_from_a_bucket_onto_the_tree(self):
-        """A bucket keeps each blob under an opaque key and a folder nowhere:
-        copied key for key, they are not where a disk expects them yet."""
-        opaque = "blobs/01999999-0000-7000-8000-000000000001"
-        self.storage.move(self.file.content.name, opaque)
-        File.objects.filter(pk=self.file.pk).update(content=opaque)
-        trashed = tree.create_file(self.user, "old.txt", content=ContentFile(b"old"))
-        with self.captureOnCommitCallbacks(execute=True):
-            trash.soft_delete(trashed)
-        trashed.refresh_from_db()
-        in_the_trash = "blobs/01999999-0000-7000-8000-000000000002"
-        self.storage.move(trashed.content.name, in_the_trash)
-        File.objects.filter(pk=trashed.pk).update(content=in_the_trash)
-        self.storage.delete_prefix("files/users/alice/Docs")
-
-        with self.captureOnCommitCallbacks(execute=True):
-            self.verify("--repair")
-
-        self.file.refresh_from_db()
-        trashed.refresh_from_db()
-        self.assertEqual(self.file.content.name, "files/users/alice/Docs/a.txt")
-        self.assertEqual(
-            trashed.content.name, f"trash/users/alice/{trashed.pk}/old.txt"
-        )
-        output = self.verify()
-        self.assertIn("0 blob(s) off their file's tree path", output)
-        self.assertIn("0 folder(s) without a directory", output)
-        self.assertIn("0 blob(s) no file points at", output)
-
-    def test_repair_replaces_the_version_a_disk_kept_of_a_file_written_since(self):
-        """A disk that held the tree before the instance moved to a bucket,
-        and kept it: a file written in the bucket comes back under an opaque
-        key, next to the older version still at its tree path."""
-        opaque = "blobs/01999999-0000-7000-8000-000000000003"
-        self.storage.save(opaque, ContentFile(b"written in the bucket"))
-        File.objects.filter(pk=self.file.pk).update(content=opaque)
-
-        with self.captureOnCommitCallbacks(execute=True):
-            output = self.verify("--repair")
-
-        self.file.refresh_from_db()
-        self.assertEqual(self.file.content.name, "files/users/alice/Docs/a.txt")
-        with self.file.content.open("rb") as handle:
-            self.assertEqual(handle.read(), b"written in the bucket")
-        self.assertFalse(self.storage.exists(opaque))
-        self.assertIn("0 blob(s) left off their tree path", output)
-        self.assertIn("0 blob(s) off their file's tree path", output)
-
 
 class VerifyFileStorageOnObjectStorageTests(ObjectStorageTestCase):
     """Under opaque keys: every row's blob is there, and no blob is nobody's."""
@@ -223,7 +175,6 @@ class VerifyFileStorageOnObjectStorageTests(ObjectStorageTestCase):
         self.upload("b.txt", b"b", parent=trashed)
         trash.soft_delete(trashed)
         tree.rename(self.docs, "Archive")
-        self.written_under_the_tree_layout("from-a-disk.txt", b"copied")
 
         output = verify()
 
@@ -247,15 +198,11 @@ class VerifyFileStorageOnObjectStorageTests(ObjectStorageTestCase):
     def test_a_blob_no_file_points_at_is_listed(self):
         orphan = "blobs/01999999-0000-7000-8000-000000000000"
         self.s3.put_object(Bucket=self.bucket, Key=orphan, Body=b"x")
-        self.s3.put_object(
-            Bucket=self.bucket, Key="files/users/alice/stray.txt", Body=b"x"
-        )
 
         output = verify()
 
-        self.assertIn("2 blob(s) no file points at", output)
+        self.assertIn("1 blob(s) no file points at", output)
         self.assertIn(orphan, output)
-        self.assertIn("files/users/alice/stray.txt", output)
 
     def test_repair_composes_a_name_and_leaves_its_blob(self):
         decomposed = unicodedata.normalize("NFD", "été.txt")
@@ -272,15 +219,3 @@ class VerifyFileStorageOnObjectStorageTests(ObjectStorageTestCase):
         self.assertEqual(self.file.content.name, key)
         self.assertEqual(self.keys(), [key])
         self.assertIn("0 name(s) stored decomposed", output)
-
-    def test_repair_moves_no_blob(self):
-        """A blob copied from a disk sits at the tree path it had there. It
-        is where its row says, which is all the opaque layout asks of it."""
-        legacy = self.written_under_the_tree_layout("legacy.txt", b"legacy")
-        tree.rename(legacy, "renamed.txt")
-        before = self.keys()
-
-        verify("--repair")
-
-        self.assertEqual(self.keys(), before)
-        self.assertEqual(self.read(legacy), b"legacy")

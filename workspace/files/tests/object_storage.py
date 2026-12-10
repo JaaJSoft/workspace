@@ -35,10 +35,3 @@ class ObjectStorageTestCase(S3StoragesMixin, TestCase):
 
     def key_of(self, file_obj):
         return File.objects.get(pk=file_obj.pk).content.name
-
-    def written_under_the_tree_layout(self, name, data, parent=None):
-        """A file as a bucket filled from a disk holds it: at its tree path."""
-        path = "/".join(filter(None, [parent.path if parent else "", name]))
-        key = f"files/users/{self.username}/{path}"
-        self.s3.put_object(Bucket=self.bucket, Key=key, Body=data)
-        return tree.register_disk_file(self.user, name, parent, key, size=len(data))

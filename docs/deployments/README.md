@@ -153,31 +153,22 @@ A signed URL works for whoever holds it until it expires; it is only handed out 
 
 ### Moving an existing instance to a bucket
 
-A file is read where the database says its content is, so moving is a copy: nothing has to be converted. With the app stopped (or at least with nobody uploading):
+A disk and a bucket do not lay the files out the same way, so the move has two steps: every blob is copied to where the bucket keeps it, then the files are pointed at those copies. The first can run while the app serves, which keeps the stop short.
 
 1. Keep `STORAGE_BACKEND=local` and set `S3_BUCKET` and the other `S3_*` variables.
-2. `python manage.py copy_blobs --to s3` copies every blob from `MEDIA_ROOT` to the bucket - and only the blobs: the SQLite database and the model weights stay where they are. It skips a blob already there with the same size and copied after the source last changed, so it can run again to catch up, and `--dry-run` shows what it would do.
-3. Set `STORAGE_BACKEND=s3` and start the app.
-4. `python manage.py verify_file_storage` checks that every file's blob is in the bucket, and lists the blobs no file points at.
+2. `python manage.py copy_blobs --to s3` copies every blob from `MEDIA_ROOT` to the bucket - and only the blobs: the SQLite database and the model weights stay where they are. Each file goes under an opaque key, and nothing of the tree reaches the bucket. It skips a blob already there with the same size and copied after the source last changed, so it can run again to catch up, and `--dry-run` shows what it would do.
+3. Stop the app.
+4. `python manage.py copy_blobs --to s3 --switch` copies what changed since, then points every file at its blob in the bucket. From here on the database names keys the disk does not hold.
+5. Set `STORAGE_BACKEND=s3` and start the app.
+6. `python manage.py verify_file_storage` checks that every file's blob is in the bucket, and lists the blobs no file points at.
 
-The files copied this way keep the key they had on the disk, which is their path in the tree as it was that day (`files/users/alice/Documents/report.pdf`). They are read from there and never moved: renaming one afterwards leaves its key as it is, and the key stops telling where the file is. Each takes an opaque key the next time its content is written.
-
-Keep the old copy until the new one has served for a while: `copy_blobs` deletes nothing.
+Nothing is deleted from `MEDIA_ROOT`: keep it until the bucket has served for a while.
 
 ### Moving back to a disk
 
-A disk mirrors the file tree, which a bucket does not hold: the blobs have to be put back on it before anything reads them there. With the app stopped:
+The same two steps with `--to local`, the app stopped from the first one. A disk mirrors the tree, so each file is copied to its place in it (under `trash/` for a trashed one), each folder gets its directory, and `--switch` points the files there. Then set `STORAGE_BACKEND=local` and start the app.
 
-1. `python manage.py copy_blobs --to local` copies every blob to `MEDIA_ROOT`, the files under the opaque keys they have in the bucket.
-2. Set `STORAGE_BACKEND=local`, and do not start the app yet.
-3. `python manage.py verify_file_storage --repair` moves each file's blob onto its path in the tree and gives every folder its directory.
-4. Start the app.
-
-Do not skip step 3: on a disk the periodic sync trashes a file it does not find at its place in the tree.
-
-If `MEDIA_ROOT` still holds the tree the instance left when it moved to the bucket, set its `files/` and `trash/` directories aside before step 1. The bucket holds everything the app knows, and what was renamed or deleted since would otherwise come back as files of their own once the sync finds them there. A file whose content was written in the bucket is safe either way: step 3 puts that version over the older one.
-
-A bucket filled from a disk, which still holds files under tree paths (see above), can leave empty directories on the disk, where a folder was renamed or deleted while the instance ran on the bucket. The sync picks each one up as an empty folder, which can simply be deleted.
+The disk must hold nothing else under `files/` and `trash/`: the periodic sync takes whatever it finds there for a new file. `--switch` refuses to go through when it finds files there that no row names, and lists them. That is what the tree the instance left behind when it moved to the bucket holds, wherever a file was renamed or deleted since: set those aside, or start from an empty `files/` and `trash/`, and run it again. An older version of a file that still exists is simply replaced.
 
 ### What changes on object storage
 

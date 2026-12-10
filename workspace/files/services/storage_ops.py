@@ -151,8 +151,7 @@ def _remove_empty_parents(dir_path):
 
 
 def _delete_folder_storage(node):
-    # A folder holds nothing of its own under the opaque layout, and the path
-    # its name derives may be where a folder renamed since left its blobs.
+    # A folder holds nothing of its own under the opaque layout.
     if not mirrors_tree():
         return
     try:

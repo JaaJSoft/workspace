@@ -23,10 +23,9 @@ happens to the node afterwards - a rename, a move, a trip to the trash -
 touches storage. A write never replaces a blob in place: it stores a new one
 and repoints the row.
 
-A blob is always read where its row says, whichever layout wrote it. That is
-what lets ``copy_blobs`` move an instance between a disk and a bucket key for
-key: a bucket filled from a disk holds the tree paths the disk had, until each
-blob is written again or deleted.
+One backend, one layout: a bucket never holds a tree path, nor a disk an
+opaque key. Changing backend takes every blob to the other layout
+(``services/storage_migration.py``).
 """
 
 import posixpath

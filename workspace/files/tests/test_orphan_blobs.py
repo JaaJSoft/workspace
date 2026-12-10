@@ -48,8 +48,7 @@ class OrphanBlobSweepTests(ObjectStorageTestCase):
         self.assertEqual(self.keys(), [key])
 
     def test_only_opaque_keys_are_swept(self):
-        """What no row names under the tree layout's roots is for
-        ``verify_file_storage`` to list, never deleted on a guess."""
+        """Whatever else someone put in the bucket is not the sweep's."""
         key = self.orphan("files/users/alice/dropped.txt")
 
         self.assertEqual(orphan_blobs.purge_orphans(now=self.later()), 0)

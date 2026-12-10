@@ -16,7 +16,7 @@ import shutil
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from django.core.exceptions import SuspiciousFileOperation
 
@@ -56,6 +56,25 @@ class Blob:
     name: str
     size: int
     modified: datetime
+
+
+# Object stores report modification times to the second: a copy is only known
+# to postdate its source when it is at least that much newer.
+_TIMESTAMP_RESOLUTION = timedelta(seconds=1)
+
+
+def is_current_copy(copy, blob):
+    """Whether *copy*, a :class:`Blob` of another storage, holds *blob*'s bytes.
+
+    None for no copy at all. The size alone cannot tell: an edit that kept it
+    - a byte fixed in a text file - would leave a stale copy looking current.
+    A copy made after its source last changed is the only one that is.
+    """
+    return (
+        copy is not None
+        and copy.size == blob.size
+        and copy.modified >= blob.modified + _TIMESTAMP_RESOLUTION
+    )
 
 
 def checked_name(name):

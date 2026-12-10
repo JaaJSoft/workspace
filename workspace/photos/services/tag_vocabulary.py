@@ -28,9 +28,7 @@ class ClassicTag(NamedTuple):
     name: str
     # The Lucide icon the tag is created with; its owner can change it.
     icon: str = "tag"
-    # Other labels that mean the tag is right: Open Images splits a broad
-    # thing across narrower labels (a plate of food is often only Dish or
-    # Cuisine), and the bench would count each as a mistake.
+    # Narrower labels that also make it right on the bench (Food: Dish, Cuisine).
     also: tuple[str, ...] = ()
 
     @property
@@ -176,8 +174,8 @@ CLASSIC_TAGS = (
     ClassicTag("Butterfly", gettext_noop("Butterfly"), "bug"),
     ClassicTag("Soccer", gettext_noop("Soccer"), "volleyball"),
     ClassicTag("Tennis", gettext_noop("Tennis"), "circle-dot"),
-    ClassicTag("Surfing", gettext_noop("Surfing"), "waves"),
-    ClassicTag("Underwater", gettext_noop("Underwater"), "fish"),
+    ClassicTag("Surfing", gettext_noop("Surfing"), "wind"),
+    ClassicTag("Underwater", gettext_noop("Underwater"), "shell"),
     ClassicTag("Dance", gettext_noop("Dance"), "footprints"),
     ClassicTag("Playground", gettext_noop("Playground"), "ferris-wheel"),
     ClassicTag("Waterfall", gettext_noop("Waterfall"), "droplets"),

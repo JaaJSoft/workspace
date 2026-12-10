@@ -52,26 +52,26 @@ class AutoTagsJudgedMigrationTests(TestCase):
 
         judged = self._judged(row)
 
-        self.assertIn("dog", judged)
-        self.assertIn("swimming pool", judged)
-        self.assertNotIn("food", judged)
+        self.assertIn("Dog", judged)
+        self.assertIn("Swimming pool", judged)
+        self.assertNotIn("Food", judged)
 
     def test_a_tagged_video_was_judged_for_its_models_video_table(self):
         row = self._row("siglip2_base", timestamp=4.0)
 
         judged = self._judged(row)
 
-        self.assertIn("dog", judged)
+        self.assertIn("Dog", judged)
         # In the photo table of the time, not in its video table.
-        self.assertNotIn("child", judged)
+        self.assertNotIn("Child", judged)
 
     def test_each_model_has_its_own_table(self):
         row = self._row("clip_vit_b32")
 
         judged = self._judged(row)
 
-        self.assertIn("garden", judged)
-        self.assertNotIn("beach", judged)
+        self.assertIn("Garden", judged)
+        self.assertNotIn("Beach", judged)
 
     def test_a_photo_never_tagged_was_judged_for_nothing(self):
         row = self._row("siglip2_base", tagged=False)

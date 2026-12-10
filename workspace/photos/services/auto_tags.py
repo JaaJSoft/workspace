@@ -14,10 +14,13 @@ the owner's language (matched case-insensitively, created on first use with
 the classic tag's icon).
 
 A file is judged once for each tag, after it is embedded: its rows record
-the tags it was judged for (``PhotoEmbedding.auto_tags_judged``, reset with
-every new vector or a new owner), so a tag its owner took off stays off. A
-table that gains a tag (a new vocabulary, a refitted model) sends the files
-judged under the previous one back to the catch-up, for the new tags alone.
+the labels of the tags it was judged for (``PhotoEmbedding.auto_tags_judged``,
+reset with every new vector or a new owner), so a tag its owner took off
+stays off, even once its text is reworded. A table that gains a tag (a new
+vocabulary, a refitted model) sends the files judged under the previous one
+back to the catch-up, for the new tags alone. A threshold refitted on a tag
+the table already held only reaches the files judged after it: no pass,
+``--reanalyze`` included, judges a file twice for one tag.
 
 Only personal files: a Tag belongs to its owner, and the files API tags
 nothing else. Runs in the worker, after the embedding and from the hourly
@@ -167,7 +170,7 @@ def tag_file(row):
     if taggable:
         shown = tags_for(np.stack(vectors), thresholds)
         tag_ids = owner_tag_ids(
-            file_obj.owner, [tag for tag in shown if tag.text not in judged]
+            file_obj.owner, [tag for tag in shown if tag.label not in judged]
         )
         # A tag the file already carries, by hand or not, keeps its row.
         FileTag.objects.bulk_create(
@@ -184,7 +187,9 @@ def tag_file(row):
         pk__in=[pk for pk, _timestamp, _embedding in rows], owner_id=row.owner_id
     ).update(
         auto_tagged_at=timezone.now(),
-        auto_tags_judged=sorted(judged | set(thresholds)),
+        auto_tags_judged=sorted(
+            judged | {tag.label for tag in CLASSIC_TAGS if tag.text in thresholds}
+        ),
         auto_tag_table=table_digest(thresholds),
     )
     return True

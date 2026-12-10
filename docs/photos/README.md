@@ -99,7 +99,9 @@ corrected.
   through a rename or a language change. Users can turn them off in the
   Preferences. A photo is judged once for each tag: a tag removed by hand
   never comes back, and a tag a new version learns reaches the photos
-  tagged before it through the hourly catch-up.
+  tagged before it through the hourly catch-up. A refitted threshold on a
+  tag the photos were already judged for only applies to the photos added
+  after it, and `catch_up auto_tags --reanalyze` judges nothing again.
 
 Videos take part through their key frames: a result opens the video at the
 moment that matched.

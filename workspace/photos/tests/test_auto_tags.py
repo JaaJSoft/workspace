@@ -184,6 +184,48 @@ class ClassicTagTests(AutoTagTestCase):
         self.assertEqual(_tags(red), set())
         self.assertFalse(pending_auto_tags_qs().exists())
 
+    def test_a_tag_taken_off_stays_off_once_its_text_is_reworded(self):
+        red = library_photo(self.user, "red.jpg", RED)
+        FileTag.objects.filter(file=red).delete()
+        reworded = (ClassicTag("Red", "Red photo", "flame"), _COLOUR_VOCABULARY[1])
+
+        with (
+            patch.object(auto_tags, "CLASSIC_TAGS", reworded),
+            patch.object(FakeEmbeddingBackend, "tag_thresholds", {"red photo": 0.1}),
+        ):
+            self.assertEqual(self._catch_up(), [red])
+
+        self.assertEqual(_tags(red), set())
+
+    def test_a_tag_the_video_table_gains_reaches_the_videos_alone(self):
+        photo = library_photo(self.user, "blue.jpg", BLUE)
+        video = library_video(self.user, "clip.webm", [(0.0, BLUE)])
+        grown = {**FakeEmbeddingBackend.video_tag_thresholds, "blue": 0.05}
+
+        with patch.object(FakeEmbeddingBackend, "video_tag_thresholds", grown):
+            pending = self._catch_up()
+
+            self.assertEqual(pending, [video])
+            self.assertEqual(_tags(video), {("Blue", FileTag.Source.AUTO)})
+            self.assertEqual(_tags(photo), set())
+            self.assertFalse(pending_auto_tags_qs().exists())
+
+    def test_a_photo_left_by_the_migration_is_judged_for_the_new_tags_alone(self):
+        red = library_photo(self.user, "red.jpg", RED)
+        blue = library_photo(self.user, "blue.jpg", BLUE)
+        FileTag.objects.filter(file=red).delete()
+        # What migration 0029 leaves: judged for the old table, no digest.
+        PhotoEmbedding.objects.update(auto_tags_judged=["Red"], auto_tag_table="")
+
+        with patch.object(
+            FakeEmbeddingBackend, "tag_thresholds", {"red": 0.1, "blue": 0.1}
+        ):
+            self.assertCountEqual(self._catch_up(), [red, blue])
+
+            self.assertEqual(_tags(red), set())
+            self.assertEqual(_tags(blue), {("Blue", FileTag.Source.AUTO)})
+            self.assertFalse(pending_auto_tags_qs().exists())
+
     def test_a_new_vector_tags_the_photo_again(self):
         photo = library_photo(self.user, "photo.jpg", BLUE)
         self.assertEqual(_tags(photo), set())

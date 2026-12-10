@@ -594,13 +594,9 @@ class PhotoEmbedding(models.Model):
     # When the file was given its automatic tags (services/auto_tags.py), on
     # every row of the file, reset with every new vector or a new owner.
     auto_tagged_at = models.DateTimeField(null=True, blank=True)
-    # The classic tags (their text) the file was judged for: each is judged
-    # once, so a tag its owner took off never comes back on its own, and a
-    # tag the table gains later is judged on the files tagged before it.
+    # Labels of the classic tags the file was judged for, each judged once.
     auto_tags_judged = models.JSONField(default=list, blank=True)
-    # The digest of the tag table the file was last judged under
-    # (auto_tags.table_digest): another one sends the file back to the
-    # catch-up.
+    # auto_tags.table_digest of the table last judged under; another means pending.
     auto_tag_table = models.CharField(max_length=16, blank=True, default="")
 
     class Meta:

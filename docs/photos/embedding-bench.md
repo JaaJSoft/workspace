@@ -88,11 +88,11 @@ first 10, the similar threshold, and the one with the best F1.
 **Automatic tags.** Each classic tag, placed on every photo whose distance to
 the tag's name is under a threshold. A tag is right on a photo carrying its
 label or one of the narrower labels it names (`ClassicTag.also`): Open
-Images often labels a plate only *Dish* or *Cuisine*, a building only
-*Facade* or *Skyscraper*, and scored against its one label a broad tag
-counted most of its right answers as mistakes. A tag shows on a photo alone, with no
-ranking to bury a mistake under better answers, so it needs a precision a
-search does without: 90% (`TAG_PRECISION`). `P` is the share of the tags
+Images often labels a plate only *Dish* or *Cuisine*, a city only
+*Skyscraper* or *Downtown*, and scored against its one label a broad tag
+counted most of its right answers as mistakes. A tag shows on a photo
+alone, with no ranking to bury a mistake under better answers, so it needs
+a precision a search does without: 90% (`TAG_PRECISION`). `P` is the share of the tags
 placed that are right, `R` the share of each tag's photos it tags, averaged
 over the tags, then the tags per photo and how many tags are ever placed.
 Rows:
@@ -122,7 +122,7 @@ On 2,470 photos, the description threshold tags at 71% precision with
 SigLIP 2: more than one tag in four wrong. One threshold per tag holds 93%
 with 40% recall, on the 50 tags SigLIP 2 tells apart (45 for Jina CLIP, 29
 for CLIP). Events and people rank badly on every model: "party",
-"birthday", "city", "meal", "baby" and "child" are never placed. So do the
+"birthday", "city", "meal", "baby", "child" and "bird" are never placed. So do the
 broadest things, even scored against their narrower labels: buildings,
 trees, landscapes, indoors, people in a portrait or a crowd, sports and
 music were measured and left out of the vocabulary.

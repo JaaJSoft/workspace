@@ -19,13 +19,24 @@ executed from what was stored, so the model cannot alter between the two
 rounds what the user was shown. Use it wherever a changed argument on the
 second call would be worse than no confirmation at all — an email is the
 worked example: the recipients are the whole point of the question.
+
+The token is also bound to the question it was minted for: it redeems only
+once the user who asked picked that question's first option, the one that
+approves. Any other answer - another option, a typed reply, none at all -
+spends it, so a model that calls again anyway (one following instructions
+planted in the email or file it just read) gets nothing.
 """
 
 import uuid
 
 from django.core.cache import cache
 
+from workspace.common.uuids import uuid_v7_or_v4
+
 CONFIRM_OPTIONS = ["Yes, go ahead", "No, cancel"]
+
+# The option of a bound confirmation that approves it; every other one declines.
+APPROVING_OPTION = 0
 
 # How long a pinned action stays redeemable. Long enough for the user to
 # read the question and answer it, short enough that a confirmation they
@@ -67,7 +78,9 @@ def request_bound_confirmation(
 
     *action* names the kind of write ("mail.send"), so a token minted for
     one cannot redeem another. The pin is scoped to the user and the
-    conversation the question was asked in.
+    conversation the question was asked in, and to the question itself:
+    its uuid is set in ``context["question_uuid"]`` for the interaction the
+    reply is posted with. The first of *options* is the one that approves.
 
     Returns ``(token, blocked)``. ``blocked`` is a tool result to return
     as-is when another question already holds the round: nothing is stored
@@ -86,11 +99,14 @@ def request_bound_confirmation(
         )
 
     token = uuid.uuid4().hex
+    question_uuid = str(uuid_v7_or_v4())
+    context["question_uuid"] = question_uuid
     cache.set(
         _pending_key(action, token),
         {
             "user_id": user.pk,
             "conversation_id": str(conversation_id) if conversation_id else None,
+            "question": question_uuid,
             "payload": payload,
         },
         PENDING_TTL,
@@ -102,8 +118,8 @@ def consume_bound_confirmation(action, user, conversation_id, token):
     """Return the payload pinned under *token*, once. None if it cannot be.
 
     Unknown, expired, already redeemed, minted for another action, another
-    user or another conversation all answer the same way: the caller cannot
-    tell them apart, and neither should the model.
+    user or another conversation, or not approved by *user* all answer the
+    same way: the caller cannot tell them apart, and neither should the model.
     """
     if not token:
         return None
@@ -124,4 +140,20 @@ def consume_bound_confirmation(action, user, conversation_id, token):
     # Redis, lock-held on LocMem - so exactly one of them proceeds.
     if not cache.delete(key):
         return None
+    # Checked after the claim, so a call made without the user's yes spends
+    # the token: a later click on the approving option cannot revive it. A pin
+    # with no question has nothing a yes could have been recorded on.
+    question = pending.get("question")
+    if not question or not _approved(question, user):
+        return None
     return pending["payload"]
+
+
+def _approved(question_uuid, user):
+    from workspace.chat.models import MessageInteraction
+
+    return MessageInteraction.objects.filter(
+        uuid=question_uuid,
+        interacted_by=user,
+        state__selected_index=APPROVING_OPTION,
+    ).exists()

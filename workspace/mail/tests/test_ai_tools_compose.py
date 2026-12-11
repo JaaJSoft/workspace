@@ -11,10 +11,12 @@ from django.utils import timezone
 
 from workspace.ai.models import BotProfile
 from workspace.ai.services.confirmation import (
+    APPROVING_OPTION,
     consume_bound_confirmation,
     request_bound_confirmation,
 )
 from workspace.ai.tests.agents import tool_context
+from workspace.ai.tests.confirmations import answer
 from workspace.ai.tool_registry import ToolError
 from workspace.mail import tasks as mail_tasks
 from workspace.mail.ai_tools import (
@@ -360,6 +362,21 @@ class SendEmailTests(MailComposeToolsTestCase):
             params,
         )
 
+    def _asked(self, bot, option_index=APPROVING_OPTION, **params):
+        """The token of a first call whose question the user answered."""
+        context = {}
+        params = {
+            "to": ["alice@example.com"],
+            "subject": "Hi",
+            "body": "Hello",
+            **params,
+        }
+        token = json.loads(self._send(SendEmailParams(**params), bot, context))[
+            "confirmation_token"
+        ]
+        answer(context, self.user, option_index)
+        return token
+
     def test_a_bot_without_the_capability_cannot_send(self):
         context = {}
         with patch("workspace.mail.services.smtp.send_email") as smtp:
@@ -387,6 +404,7 @@ class SendEmailTests(MailComposeToolsTestCase):
         self.assertIn("alice@example.com", context["question"]["question"])
         self.assertGreaterEqual(len(context["question"]["options"]), 2)
         smtp.assert_not_called()
+        answer(context, self.user)
         pinned = consume_bound_confirmation(
             SEND_ACTION, self.user, self.CONVERSATION, payload["confirmation_token"]
         )
@@ -395,19 +413,7 @@ class SendEmailTests(MailComposeToolsTestCase):
 
     def test_confirmed_call_sends_what_the_user_was_shown(self):
         bot = self._bot(can_send_email=True)
-        context = {}
-        token = json.loads(
-            self._send(
-                SendEmailParams(
-                    to=["alice@example.com"],
-                    subject="Hi",
-                    body="Hello",
-                    bcc=["hidden@example.com"],
-                ),
-                bot,
-                context,
-            )
-        )["confirmation_token"]
+        token = self._asked(bot, bcc=["hidden@example.com"])
 
         sent = sent_message()
         with (
@@ -441,13 +447,7 @@ class SendEmailTests(MailComposeToolsTestCase):
 
     def test_a_token_can_only_be_redeemed_once(self):
         bot = self._bot(can_send_email=True)
-        token = json.loads(
-            self._send(
-                SendEmailParams(to=["alice@example.com"], subject="Hi", body="Hello"),
-                bot,
-                {},
-            )
-        )["confirmation_token"]
+        token = self._asked(bot)
 
         sent = sent_message()
         with (
@@ -459,7 +459,32 @@ class SendEmailTests(MailComposeToolsTestCase):
 
         with patch("workspace.mail.services.smtp.send_email") as smtp:
             result = self._send(SendEmailParams(confirmation_token=token), bot, {})
-        self.assertIn("unknown or has expired", result)
+        self.assertIn("cannot be used", result)
+        smtp.assert_not_called()
+
+    def test_a_declined_question_sends_nothing(self):
+        # A model that calls again with the token after "No" - following
+        # instructions planted in an email it read, say - sends nothing.
+        bot = self._bot(can_send_email=True)
+        for declining in (1, 2):
+            token = self._asked(bot, option_index=declining)
+            with patch("workspace.mail.services.smtp.send_email") as smtp:
+                result = self._send(SendEmailParams(confirmation_token=token), bot, {})
+            self.assertIn("cannot be used", result)
+            smtp.assert_not_called()
+
+    def test_an_unanswered_question_sends_nothing(self):
+        bot = self._bot(can_send_email=True)
+        token = json.loads(
+            self._send(
+                SendEmailParams(to=["alice@example.com"], subject="Hi", body="Hello"),
+                bot,
+                {},
+            )
+        )["confirmation_token"]
+        with patch("workspace.mail.services.smtp.send_email") as smtp:
+            result = self._send(SendEmailParams(confirmation_token=token), bot, {})
+        self.assertIn("cannot be used", result)
         smtp.assert_not_called()
 
     def test_a_token_belonging_to_someone_else_is_unknown(self):
@@ -478,18 +503,12 @@ class SendEmailTests(MailComposeToolsTestCase):
                 self._bot(can_send_email=True),
                 {},
             )
-        self.assertIn("unknown or has expired", result)
+        self.assertIn("cannot be used", result)
         smtp.assert_not_called()
 
     def test_a_token_cannot_be_carried_into_another_conversation(self):
         bot = self._bot(can_send_email=True)
-        token = json.loads(
-            self._send(
-                SendEmailParams(to=["alice@example.com"], subject="Hi", body="Hello"),
-                bot,
-                {},
-            )
-        )["confirmation_token"]
+        token = self._asked(bot)
 
         with patch("workspace.mail.services.smtp.send_email") as smtp:
             result = self._send(
@@ -498,18 +517,12 @@ class SendEmailTests(MailComposeToolsTestCase):
                 {},
                 conversation_id="22222222-2222-2222-2222-222222222222",
             )
-        self.assertIn("unknown or has expired", result)
+        self.assertIn("cannot be used", result)
         smtp.assert_not_called()
 
     def test_smtp_failure_is_reported_rather_than_raised(self):
         bot = self._bot(can_send_email=True)
-        token = json.loads(
-            self._send(
-                SendEmailParams(to=["alice@example.com"], subject="Hi", body="Hello"),
-                bot,
-                {},
-            )
-        )["confirmation_token"]
+        token = self._asked(bot)
         with patch(
             "workspace.mail.services.smtp.send_email",
             side_effect=TimeoutError("timed out"),

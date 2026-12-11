@@ -755,8 +755,10 @@ One it cuts short, or shows without its markup (HTML, XML), has no version; to a
         )
         if pending is None:
             raise ToolError(
-                "That confirmation is unknown or has expired. Call update_file "
-                "again without a token to ask the user afresh."
+                "That confirmation cannot be used: the user did not pick the "
+                "option that approves it, or it expired or was already used. "
+                "Nothing was written. If they want it written, call update_file "
+                "again without a token to ask them afresh."
             )
         node, permission = _reachable(user, pending["file"])
         if node is None or node.node_type != File.NodeType.FILE:

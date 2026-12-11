@@ -99,13 +99,15 @@ def post_bot_message(conversation, bot_user, run, ai_task, *, body=None):
         tool_data=tool_data,
     )
 
-    # If a tool wrote tool_context['question'] (currently only the
-    # ask_user_question tool does this), persist it as an interactive UI
-    # block attached to the bot message. The surrounding @transaction.atomic
-    # decorator on post_bot_message guarantees both rows commit together.
+    # A question a tool put to the user (ask_user_question, a confirmation)
+    # is persisted as an interactive block on the bot message; the atomic
+    # decorator commits both rows together. A bound confirmation minted the
+    # question's uuid ahead, so its token can find the answer this row records.
     question = tool_context.get("question")
     if question:
+        minted = tool_context.get("question_uuid")
         MessageInteraction.objects.create(
+            **({"uuid": minted} if minted else {}),
             message=bot_message,
             kind=MessageInteraction.Kind.QUESTION,
             payload=question,

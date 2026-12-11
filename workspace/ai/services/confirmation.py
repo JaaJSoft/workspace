@@ -141,8 +141,10 @@ def consume_bound_confirmation(action, user, conversation_id, token):
     if not cache.delete(key):
         return None
     # Checked after the claim, so a call made without the user's yes spends
-    # the token: a later click on the approving option cannot revive it.
-    if not _approved(pending["question"], user):
+    # the token: a later click on the approving option cannot revive it. A pin
+    # with no question has nothing a yes could have been recorded on.
+    question = pending.get("question")
+    if not question or not _approved(question, user):
         return None
     return pending["payload"]
 

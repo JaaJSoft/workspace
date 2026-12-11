@@ -164,6 +164,15 @@ class BoundConfirmationTests(TestCase):
             )
         )
 
+    def test_a_pin_bound_to_no_question_redeems_nothing(self):
+        # Pinned before tokens recorded their question: nothing can prove the
+        # user approved it, and it must be refused rather than raise.
+        cache.set(
+            _pending_key("test.write", "legacy"),
+            {"user_id": self.user.pk, "conversation_id": CONVERSATION, "payload": {}},
+        )
+        self.assertIsNone(self._redeem("legacy"))
+
     def test_an_unknown_token_is_simply_absent(self):
         self.assertIsNone(
             consume_bound_confirmation("test.write", self.user, CONVERSATION, "nope")

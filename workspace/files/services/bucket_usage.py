@@ -18,6 +18,9 @@ transaction that makes the change, so the two commit or roll back together:
 
 Soft delete and restore leave the counter alone: trashed rows count.
 
+Each bucket a write moves is then checked against its quota's warning
+thresholds, after the commit (``storage_alerts``).
+
 A bucket nobody has checked yet has no row. A write leaves it that way, and
 the first read seeds it from the aggregate. Anything that changes file rows
 past these paths makes the counter drift; ``reconcile`` resets it to the
@@ -67,13 +70,19 @@ def charge(totals):
     """Move each bucket of *totals* (``{bucket_key: delta}``) by its delta.
 
     A bucket without a row is left without one: its first read seeds it
-    from the aggregate, which then includes this write.
+    from the aggregate, which then includes this write. Every bucket that
+    has one is checked against its quota thresholds once the write commits.
     """
+    from .storage_alerts import check_after_commit  # imports quota, which imports us
+
+    moved = []
     for key, delta in totals.items():
-        if delta:
-            StorageUsage.objects.filter(**_bucket_filter(key)).update(
-                bytes=F("bytes") + delta
-            )
+        if delta and StorageUsage.objects.filter(**_bucket_filter(key)).update(
+            bytes=F("bytes") + delta
+        ):
+            moved.append(key)
+    if moved:
+        check_after_commit(moved)
 
 
 def charge_row(owner_id, group_id, delta):

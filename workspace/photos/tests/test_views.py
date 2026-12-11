@@ -43,6 +43,12 @@ def _next_url(response):
     return match and json.loads(f'"{match[1]}"')
 
 
+def _previous_url(response):
+    """The url the sentinel above the grid will fetch, or None when nothing is newer."""
+    match = re.search(r"timelineSentinel\('([^']+)', true\)", response.content.decode())
+    return match and json.loads(f'"{match[1]}"')
+
+
 class PhotosViewTestCase(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="alice", password="p")
@@ -482,6 +488,44 @@ class DateTests(PhotosViewTestCase):
 
         self.assertEqual(self._tiles(response), [str(self.old.uuid)])
         self.assertContains(response, "Back to latest")
+
+    def test_a_date_leads_up_to_the_newer_photos(self):
+        page = self.client.get("/photos?date=2019")
+        previous_url = _previous_url(page)
+        self.assertTrue(previous_url.startswith("/photos/timeline?newer="))
+        self.assertContains(page, 'id="timeline-newer"')
+
+        newer = self.client.get(previous_url)
+
+        self.assertEqual(newer.status_code, 200)
+        self.assertTemplateUsed(newer, "photos/ui/partials/timeline_newer_page.html")
+        self.assertEqual(self._tiles(newer), [str(self.recent.uuid)])
+        self.assertContains(newer, 'data-month="2024-07"')
+        self.assertContains(newer, 'id="timeline-less"')
+        self.assertIsNone(_previous_url(newer))
+
+    def test_the_latest_photos_have_nothing_above(self):
+        for path in ("/photos", "/photos?date=2024"):
+            with self.subTest(path=path):
+                page = self.client.get(path)
+                self.assertIsNone(_previous_url(page))
+                self.assertNotContains(page, 'id="timeline-newer"')
+
+    def test_the_page_above_keeps_the_filters(self):
+        FileFavorite.objects.create(owner=self.user, file=self.recent)
+        FileFavorite.objects.create(owner=self.user, file=self.old)
+
+        previous_url = _previous_url(self.client.get("/photos?favorites=1&date=2019"))
+
+        self.assertIn("favorites=1", previous_url)
+
+    def test_invalid_newer_cursor_is_400(self):
+        for value in ("", "nope", "a1.zzz"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    self.client.get(f"/photos/timeline?newer={value}").status_code,
+                    400,
+                )
 
     def test_invalid_date_is_400(self):
         for value in ("2019-13", "soon", "2019-02-30"):

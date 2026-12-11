@@ -201,6 +201,7 @@ test('coming into view loads the next page into both targets, once', async () =>
   s.init();
   observers[0].callback([{ isIntersecting: true }]);
   observers[0].callback([{ isIntersecting: true }]);
+  await new Promise((r) => setImmediate(r));
   assert.equal(calls.length, 1);
   assert.equal(calls[0][0], '/photos/timeline?cursor=c');
   assert.deepEqual(Array.from(calls[0][1].targets), ['timeline-grid', 'timeline-more']);
@@ -215,6 +216,61 @@ test('a failed load leaves the button usable for a retry', async () => {
   const s = sentinel(ctx, () => Promise.reject(new Error('offline')));
   await s.load();
   assert.equal(s.loading, false);
+});
+
+test('the sentinel above the grid puts the newer page on top without moving what is on screen', async () => {
+  const anchor = { top: 100, isConnected: true, getBoundingClientRect() { return { top: this.top }; } };
+  const scrolls = [];
+  const root = { scrollBy: (options) => scrolls.push(options.top) };
+  const { ctx, observers } = load({
+    document: {
+      getElementById: () => null,
+      querySelector: (selector) => (selector === '#timeline-grid [data-uuid]' ? anchor : null),
+    },
+  });
+  const calls = [];
+  const s = ctx.timelineSentinel('/photos/timeline?newer=c', true);
+  s.$el = { closest: (selector) => (selector === '#photos-content' ? root : null) };
+  s.$ajax = (url, opts) => {
+    calls.push([url, opts]);
+    anchor.top = 640;
+    return Promise.resolve();
+  };
+  s.init();
+  assert.equal(observers[0].options.rootMargin, '800px 0px 0px 0px');
+
+  observers[0].callback([{ isIntersecting: true }]);
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(calls[0][0], '/photos/timeline?newer=c');
+  assert.deepEqual(Array.from(calls[0][1].targets), ['timeline-newer', 'timeline-less']);
+  assert.deepEqual(scrolls, [540]);
+});
+
+test('the two sentinels never load at once', async () => {
+  // The one below swaps #timeline-grid, which would drop the one above's
+  // pending #timeline-newer.
+  const { ctx } = load();
+  const calls = [];
+  const finish = {};
+  const ajax = (name) => (url) => {
+    calls.push(name);
+    return new Promise((resolve) => { finish[name] = resolve; });
+  };
+  const above = ctx.timelineSentinel('/photos/timeline?newer=c', true);
+  above.$el = { closest: () => ({ scrollBy() {} }) };
+  above.$ajax = ajax('above');
+  const below = sentinel(ctx, ajax('below'));
+
+  const loads = [above.load(), below.load()];
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(calls, ['above']);
+
+  finish.above();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(calls, ['above', 'below']);
+  finish.below();
+  await Promise.all(loads);
 });
 
 test('leaving the view does not load', () => {
@@ -2592,8 +2648,12 @@ test('My Files itself cannot be hidden', async () => {
 // _removeTiles: rows are 'month:<Y-m>', 'day:<Y-m-d>:<uuid>,<uuid>',
 // 'undated' and 'tile:<uuid>' (an undated photo), in grid order. Appending a
 // page is pushing more rows; `more` says whether a sentinel follows the grid.
-function timeline(rows) {
+// With `newer`, the grid opens with #timeline-newer, which `prepend` fills as
+// the sentinel above the grid does.
+function timeline(rows, { newer = false } = {}) {
   const grid = { children: [] };
+  const run = { id: 'timeline-newer', children: [] };
+  if (newer) grid.children.push(run);
   const tiles = {};
   const state = { more: false };
   const node = (attr, value, parent) => ({
@@ -2603,31 +2663,36 @@ function timeline(rows) {
     matches: (selector) => selector.split(',').some((part) => part.trim() === `[data-${attr}]`),
     remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); this.removed = true; },
   });
-  const push = (row) => {
+  const build = (row, parent) => {
     const [kind, value, uuids] = row.split(':');
-    if (kind === 'month' || kind === 'undated') {
-      grid.children.push(node(kind, value || '', grid));
-      return;
-    }
-    const day = kind === 'day' ? node('day', value, grid) : null;
+    if (kind === 'month' || kind === 'undated') return [node(kind, value || '', parent)];
+    const day = kind === 'day' ? node('day', value, parent) : null;
     if (day) {
-      day.querySelector = () => day.children[0] || null;
-      grid.children.push(day);
+      day.title = { replaceWith(blank) { day.title = blank; } };
+      day.querySelector = (selector) => (selector === 'h3' ? day.title : day.children[0] || null);
     }
+    const out = day ? [day] : [];
     for (const uuid of (day ? uuids : value).split(',')) {
-      const t = node('uuid', uuid, day || grid);
+      const t = node('uuid', uuid, day || parent);
       t.closest = () => day;
-      (day || grid).children.push(t);
+      (day ? day.children : out).push(t);
       tiles[uuid] = t;
     }
+    return out;
   };
+  const push = (row) => grid.children.push(...build(row, grid));
   rows.forEach(push);
+  const flat = () => grid.children.flatMap((child) => (child === run ? run.children : [child]));
   return {
     state,
     append: (more, ...next) => { next.forEach(push); state.more = more; },
-    headers: () => grid.children
+    prepend: (...next) => { run.children.unshift(...next.flatMap((row) => build(row, run))); },
+    headers: () => flat()
       .filter((child) => child.matches('[data-month], [data-undated]'))
       .map((child) => child.dataset.month || 'undated'),
+    titled: () => flat()
+      .filter((child) => child.dataset.day)
+      .map((child) => `${child.dataset.day}${child.title.className ? ' (untitled)' : ''}`),
     document: {
       getElementById: (id) => ({
         'timeline-grid': grid,
@@ -2638,6 +2703,7 @@ function timeline(rows) {
         const t = match && tiles[match[1]];
         return t && !t.removed ? t : null;
       },
+      createElement: () => ({ setAttribute() {} }),
     },
   };
 }
@@ -2709,6 +2775,38 @@ test('hiding every photo of a month takes its header off with it', async () => {
   await app.setPhotosHidden(['a', 'b'], true);
 
   assert.deepEqual(page.headers(), ['2026-08']);
+});
+
+test('a page put on top keeps one header for the month it shares with the page below', () => {
+  const page = timeline(['month:2024-07', 'day:2024-07-14:a'], { newer: true });
+  const app = load({ document: page.document }).ctx.photosApp();
+
+  page.prepend('month:2024-08', 'day:2024-08-01:n', 'month:2024-07', 'day:2024-07-20:m');
+  app.onMerged({ target: { id: 'timeline-newer' } });
+
+  assert.deepEqual(page.headers(), ['2024-08', '2024-07']);
+  assert.deepEqual(page.titled(), ['2024-08-01', '2024-07-20', '2024-07-14']);
+});
+
+test('a day cut across the seam is titled once, at its top', () => {
+  const page = timeline(['month:2024-07', 'day:2024-07-14:a'], { newer: true });
+  const app = load({ document: page.document }).ctx.photosApp();
+
+  page.prepend('month:2024-07', 'day:2024-07-14:b');
+  app.onMerged({ target: { id: 'timeline-newer' } });
+
+  assert.deepEqual(page.headers(), ['2024-07']);
+  assert.deepEqual(page.titled(), ['2024-07-14', '2024-07-14 (untitled)']);
+});
+
+test('removing every photo of a month put on top takes its header off', () => {
+  const page = timeline(['month:2024-07', 'day:2024-07-14:a'], { newer: true });
+  page.prepend('month:2024-08', 'day:2024-08-01:n');
+  const app = load({ document: page.document }).ctx.photosApp();
+
+  app._removeTiles(['n']);
+
+  assert.deepEqual(page.headers(), ['2024-07']);
 });
 
 // ── Shared albums ───────────────────────────────────

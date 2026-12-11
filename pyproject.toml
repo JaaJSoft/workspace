@@ -186,7 +186,7 @@ dev = [
     # An independent QR code reader. workspace/common/qr.py draws the codes
     # itself, so the tests read them back with somebody else's decoder rather
     # than trust the drawing. Never imported by application code.
-    "zxing-cpp>=3.2.0",
+    "zxing-cpp>=3.2.1",
 ]
 
 [tool.djlint]

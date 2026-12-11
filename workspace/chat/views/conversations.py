@@ -55,7 +55,7 @@ from ..services.conversations import (
 )
 from ..services.group_sync import create_group_conversation, is_group_linked
 from ..services.members import add_member
-from ..services.reading import mark_conversation_read
+from ..services.reading import mark_all_conversations_read, mark_conversation_read
 from ..services.typing import started_typing
 from .context import (
     GROUP_ADMINS_ONLY,
@@ -364,6 +364,25 @@ class ConversationReadView(ConversationMixin, APIView):
     )
     def post(self, request, uuid):
         mark_conversation_read(self.membership)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema(tags=["Chat - Conversations"])
+class MarkAllReadView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        summary="Mark every conversation as read",
+        description=(
+            "What marking each conversation read does, for all of the "
+            "caller's conversations: their unread counts, the unread replies "
+            "of their threads and their notifications."
+        ),
+        request=None,
+        responses={204: None},
+    )
+    def post(self, request):
+        mark_all_conversations_read(request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

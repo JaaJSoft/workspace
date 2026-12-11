@@ -25,6 +25,11 @@ urlpatterns = [
         name="chat-conversations",
     ),
     path(
+        f"{CONVERSATIONS}/mark-all-read",
+        conversations.MarkAllReadView.as_view(),
+        name="chat-conversations-mark-all-read",
+    ),
+    path(
         f"{CONVERSATIONS}/reorder",
         conversations.ConversationReorderView.as_view(),
         name="chat-conversation-reorder",

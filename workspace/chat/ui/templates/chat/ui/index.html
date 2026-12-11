@@ -18,6 +18,7 @@
 
 {% block drawer_attrs %}
   x-data="chatApp({{ user.id }})"
+  x-effect="showUnreadTotal()"
   @ajax:missing="_onAjaxMissing($event)"
   @sse:chat-message-created.dot.window="handleSSEMessage($event.detail)"
   @sse:chat-message-updated.dot.window="handleSSEMessageEdited($event.detail)"
@@ -54,6 +55,7 @@
   if ($event.altKey && $event.key === 'n') { $event.preventDefault(); showNewConversationDialog(); }
   if (($event.ctrlKey || $event.metaKey) && $event.key === 'f' && activeConversation) { $event.preventDefault(); toggleSearchPanel(); }
   if ($event.altKey && $event.key === 'i' && activeConversation) { $event.preventDefault(); toggleInfoPanel(); }
+  if ($event.altKey && $event.shiftKey && ($event.key === 'ArrowDown' || $event.key === 'ArrowUp')) { $event.preventDefault(); openNextUnread($event.key === 'ArrowDown' ? 1 : -1); }
   "
 {% endblock %}
 
@@ -148,6 +150,44 @@
               <i data-lucide="x" class="w-3 h-3"></i>
             </button>
           </label>
+          <div class="flex items-center gap-2 mt-2">
+            <div
+              role="tablist"
+              class="tabs tabs-box tabs-xs"
+              aria-label="{% translate 'Conversations to show' %}"
+            >
+              <button
+                type="button"
+                role="tab"
+                class="tab tab-active"
+                :class="{ 'tab-active': !unreadOnly }"
+                :aria-selected="!unreadOnly"
+                @click="unreadOnly = false"
+              >
+                {% translate "All" context "conversations" %}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="tab"
+                :class="{ 'tab-active': unreadOnly }"
+                :aria-selected="unreadOnly"
+                @click="unreadOnly = true"
+              >
+                {% translate "Unread" context "conversations" %}
+              </button>
+            </div>
+            <button
+              type="button"
+              class="btn btn-ghost btn-xs btn-square ml-auto hover:text-module"
+              :disabled="!hasUnreadConversations()"
+              @click="markAllConversationsRead()"
+              title="{% translate 'Mark all as read' %}"
+              aria-label="{% translate 'Mark all as read' %}"
+            >
+              <i data-lucide="check-check" class="w-4 h-4"></i>
+            </button>
+          </div>
         </div>
         {% comment %}
           The cloak wrapper stays outside the #conversation-list swap target so

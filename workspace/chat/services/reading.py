@@ -9,7 +9,11 @@ from workspace.core.events import emit
 
 from ..events import ConversationRead
 from ..models import Conversation, ConversationMember
-from .threads import mark_conversation_threads_read, mark_thread_read
+from .threads import (
+    mark_conversation_threads_read,
+    mark_thread_read,
+    mark_threads_read_in,
+)
 
 
 @transaction.atomic
@@ -42,6 +46,29 @@ def mark_conversation_read(membership):
     # Opening a conversation already read moves no receipt: nothing to tell.
     if caught_up:
         emit(ConversationRead, conversation, actor=membership.user)
+
+
+@transaction.atomic
+def mark_all_conversations_read(user):
+    """``mark_conversation_read`` for every conversation *user* is in.
+    Returns how many it caught up."""
+    from workspace.notifications.services.notifications import mark_sources_read
+
+    memberships = ConversationMember.objects.filter(user=user, left_at__isnull=True)
+    conversation_ids = list(memberships.values_list("conversation_id", flat=True))
+    behind = memberships.filter(Q(unread_count__gt=0) | Q(last_read_at__isnull=True))
+    caught_up = list(behind.values_list("conversation_id", flat=True))
+    if caught_up:
+        # Through *behind* again: a conversation another tab caught up in
+        # between is left as that tab wrote it.
+        behind.filter(conversation_id__in=caught_up).update(
+            last_read_at=timezone.now(), unread_count=0
+        )
+    mark_threads_read_in(user.pk, conversation_ids)
+    mark_sources_read(user, [Conversation(pk=pk) for pk in conversation_ids])
+    for pk in caught_up:
+        emit(ConversationRead, Conversation(pk=pk), actor=user)
+    return len(caught_up)
 
 
 @transaction.atomic

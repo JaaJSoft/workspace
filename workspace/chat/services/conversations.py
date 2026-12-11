@@ -523,20 +523,25 @@ def get_or_create_dm(user, other_user):
 
 
 def get_unread_counts(user):
-    """Return unread message counts for each conversation the user is in."""
+    """Return unread message counts for each conversation the user is in.
+
+    The total leaves out the conversations set to notify of nothing: their
+    own count still shows in the list, where the user goes looking for them.
+    """
     from ..models import ConversationMember
 
     memberships = ConversationMember.objects.filter(
         user=user,
         left_at__isnull=True,
         unread_count__gt=0,
-    ).values_list("conversation_id", "unread_count")
+    ).values_list("conversation_id", "unread_count", "notification_level")
 
     conversations = {}
     total = 0
-    for conv_id, count in memberships:
+    for conv_id, count, level in memberships:
         conversations[str(conv_id)] = count
-        total += count
+        if level != ConversationMember.NotificationLevel.NONE:
+            total += count
 
     return {"total": total, "conversations": conversations}
 

@@ -52,7 +52,7 @@ reference the parent chatApp() x-data scope.
 
     {# ── Pinned ── #}
     {% if pinned_conversations %}
-      <div>
+      <div x-show="listsAnyRow($el)">
         <h3
           class="text-sm font-semibold text-base-content/60 uppercase tracking-wider overflow-hidden transition-all duration-200"
           :class="collapsed ? 'max-h-0 mb-0 opacity-0' : 'max-h-6 mb-3 opacity-100'"
@@ -74,6 +74,7 @@ reference the parent chatApp() x-data scope.
         <hr
           class="my-3 border-base-300 transition-all duration-200"
           :class="collapsed ? 'opacity-0' : 'opacity-100'"
+          x-show="listsAnyRow($el.previousElementSibling) && listsAnyRow($el.nextElementSibling)"
         />
       {% endif %}
     {% endif %}
@@ -86,6 +87,26 @@ reference the parent chatApp() x-data scope.
         {% endfor %}
       </ul>
     {% endif %}
+
+    <div
+      class="text-center py-8"
+      x-show="unreadOnly && !collapsed && !listsAnyRow($el.parentElement)"
+      x-cloak
+    >
+      <div
+        class="w-12 h-12 mx-auto mb-3 rounded-full bg-module/15 flex items-center justify-center"
+      >
+        <i data-lucide="check-check" class="w-6 h-6 text-module"></i>
+      </div>
+      <p class="text-sm text-base-content/60 mb-3">{% translate "You are all caught up" %}</p>
+      <button
+        type="button"
+        class="btn btn-ghost btn-xs"
+        @click="unreadOnly = false"
+      >
+        {% translate "Show all conversations" %}
+      </button>
+    </div>
 
   {% endif %}
 

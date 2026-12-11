@@ -252,11 +252,6 @@ window.chatSseMixin = function chatSseMixin() {
     },
 
     handleSSEUnread(detail) {
-      if (typeof Alpine !== 'undefined' && Alpine.store('chat')) {
-        Alpine.store('chat').totalUnread = detail.total;
-        Alpine.store('chat').conversationUnreads = detail.conversations;
-      }
-
       for (const conv of this.conversations) {
         const count = detail.conversations[conv.uuid] || 0;
         // The open conversation reads as caught up, unless its read is

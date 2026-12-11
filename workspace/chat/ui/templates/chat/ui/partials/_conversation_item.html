@@ -22,7 +22,9 @@ refreshes (refreshConversationItems in conversations.js) - keep it stable.
 
 <li
   id="conv-item-{{ conv.uuid }}"
+  data-conversation-row="{{ conv.uuid }}"
   class="list-none group/conv"
+  x-show="listsConversation('{{ conv.uuid|escapejs }}')"
   {% if pinned %} draggable="true" data-conversation-uuid="{{ conv.uuid }}" @dragstart="onPinnedDragStart($event, '{{ conv.uuid|escapejs }}')" @dragend="onPinnedDragEnd($event)" @dragover.prevent="onPinnedDragOver($event, '{{ conv.uuid|escapejs }}')" @drop.prevent="onPinnedDrop($event, '{{ conv.uuid|escapejs }}')" :class="dragOverPinned === '{{ conv.uuid|escapejs }}' ? 'border-t-2 border-module' : ''" {% endif %}
   @contextmenu="openConvContextMenu($event, '{{ conv.uuid|escapejs }}', '{{ conv.kind|escapejs }}'{% if pinned %}, true{% endif %})"
 >

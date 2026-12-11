@@ -13,7 +13,13 @@ from workspace.common.filters import (
 )
 from workspace.users.services.settings import get_user_timezone
 
-from .models import Conversation, Message, MessageAttachment, PinnedMessage
+from .models import (
+    Conversation,
+    ConversationMember,
+    Message,
+    MessageAttachment,
+    PinnedMessage,
+)
 from .services.conversations import members_named
 from .services.message_search import fts_messages
 
@@ -57,6 +63,10 @@ class ConversationFilter(filters.FilterSet):
     pinned = BooleanFilter(
         method="by_pin", help_text="Whether the caller pinned the conversation."
     )
+    has_unread = BooleanFilter(
+        method="by_unread",
+        help_text="Whether the caller has unread messages in the conversation.",
+    )
     ordering = OrderingFilter(
         fields={"updated_at": "updated_at", "pin_position": "pin_position"},
         tie_break=("-updated_at", "-uuid"),
@@ -81,6 +91,17 @@ class ConversationFilter(filters.FilterSet):
     def by_pin(self, queryset, name, value):
         pinned = Q(pins__owner=self.request.user)
         return queryset.filter(pinned) if value else queryset.exclude(pinned)
+
+    def by_unread(self, queryset, name, value):
+        unread = Exists(
+            ConversationMember.objects.filter(
+                conversation=OuterRef("pk"),
+                user=self.request.user,
+                left_at__isnull=True,
+                unread_count__gt=0,
+            )
+        )
+        return queryset.filter(unread) if value else queryset.exclude(unread)
 
 
 class MessageFilter(filters.FilterSet):

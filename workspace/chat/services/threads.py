@@ -129,6 +129,15 @@ def mark_conversation_threads_read(user_ids, conversation_id):
     ).update(unread_count=0, last_read_at=timezone.now())
 
 
+def mark_threads_read_in(user_id, conversation_ids):
+    """``mark_conversation_threads_read`` for one user across several
+    conversations, in one UPDATE."""
+    ThreadParticipant.objects.filter(
+        user_id=user_id,
+        root_message__conversation_id__in=conversation_ids,
+    ).update(unread_count=0, last_read_at=timezone.now())
+
+
 def recount_thread(root):
     """Recompute *root*'s denormalised counters from its live replies.
 

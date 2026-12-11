@@ -28,6 +28,24 @@ function markOwnChatGroups(groups) {
 }
 window.markOwnChatGroups = markOwnChatGroups;
 
+// The conversation of *order* with unread messages that comes after
+// *current* (before it when *step* is -1), round the end of the list. Null
+// when no other one has any.
+function chatNextUnread(order, isUnread, current, step = 1) {
+  const count = order.length;
+  const start = order.indexOf(current);
+  for (let i = 1; i <= count; i++) {
+    // Without a current one, the first step lands on either end of the list.
+    const at = start === -1
+      ? (step > 0 ? i - 1 : count - i)
+      : (((start + step * i) % count) + count) % count;
+    const uuid = order[at];
+    if (uuid !== current && isUnread(uuid)) return uuid;
+  }
+  return null;
+}
+window.chatNextUnread = chatNextUnread;
+
 window.chatConversationsMixin = function chatConversationsMixin() {
   // Read the URL-targeted conversation UUID synchronously from the embedded
   // JSON so the first Alpine binding pass already knows we're going to have
@@ -74,6 +92,11 @@ window.chatConversationsMixin = function chatConversationsMixin() {
     titleRegeneratingUuid: null,
     // The sidebar search field's query.
     conversationSearch: '',
+    // The Unread tab of the list: the conversations with unread messages,
+    // and the open one, which reading has just cleared.
+    unreadOnly: false,
+    // The tab's title without its unread count.
+    _pageTitle: null,
 
     // ── List loading ─────────────────────────────────────────
     // The list is paged: every page is read, so the sidebar holds them all.
@@ -125,6 +148,82 @@ window.chatConversationsMixin = function chatConversationsMixin() {
       const query = this.conversationSearch.trim();
       const url = '/chat/conversations' + (query ? '?q=' + encodeURIComponent(query) : '');
       this.$ajax(url, { target: 'conversation-list' });
+    },
+
+    // ── Unread ───────────────────────────────────────────────
+    _hasUnread(uuid) {
+      return this.conversations.find(c => c.uuid === uuid)?.unread_count > 0;
+    },
+
+    listsConversation(uuid) {
+      return !this.unreadOnly || uuid === this.activeConversation?.uuid || this._hasUnread(uuid);
+    },
+
+    // Whether the rows under *el* (a section of the list, or all of it) keep
+    // one in view. Read off the rendered rows: a search leaves some of
+    // `conversations` out of the list.
+    listsAnyRow(el) {
+      const rows = el ? el.querySelectorAll('[data-conversation-row]') : [];
+      return Array.from(rows).some(row => this.listsConversation(row.dataset.conversationRow));
+    },
+
+    hasUnreadConversations() {
+      return this.conversations.some(c => c.unread_count > 0);
+    },
+
+    // What the tab title counts. A conversation set to notify of nothing
+    // keeps its badge and stays out of the count, as it does from the
+    // stream's total (get_unread_counts).
+    unreadTotal() {
+      return this.conversations
+        .filter(c => this.notificationLevel(c) !== 'none')
+        .reduce((total, c) => total + (c.unread_count || 0), 0);
+    },
+
+    showUnreadTotal() {
+      this._pageTitle ??= document.title;
+      const total = this.unreadTotal();
+      document.title = total > 0 ? `(${total}) ${this._pageTitle}` : this._pageTitle;
+    },
+
+    // Alt+Shift+Down and Up: the next conversation with unread messages in
+    // the order of the sidebar, then those the search leaves out of it.
+    async openNextUnread(step = 1) {
+      const rows = document.querySelectorAll('#conversation-list [data-conversation-row]');
+      const order = [...new Set([
+        ...Array.from(rows, row => row.dataset.conversationRow),
+        ...this.conversations.map(c => c.uuid),
+      ])];
+      const next = window.chatNextUnread(
+        order, uuid => this._hasUnread(uuid), this.activeConversation?.uuid ?? null, step,
+      );
+      if (!next) {
+        window.AppAlert.info(gettext('No unread conversations'));
+        return;
+      }
+      document.getElementById(`conv-item-${next}`)?.scrollIntoView({ block: 'nearest' });
+      await this.selectConversationById(next);
+    },
+
+    async markAllConversationsRead() {
+      let resp = null;
+      try {
+        resp = await fetch('/api/v1/chat/conversations/mark-all-read', {
+          method: 'POST',
+          headers: { 'X-CSRFToken': getCSRFToken() },
+          credentials: 'same-origin',
+        });
+      } catch (e) {
+        // Reported below, like a refusal.
+      }
+      if (!resp?.ok) {
+        window.AppAlert.error(
+          await window.apiErrorFrom(resp, gettext('Could not mark the conversations as read')),
+        );
+        return;
+      }
+      for (const conv of this.conversations) conv.unread_count = 0;
+      this.unreadWhileAway = null;
     },
 
     // Targeted refresh of individual sidebar rows after a message lands in a

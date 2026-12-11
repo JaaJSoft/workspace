@@ -30,7 +30,13 @@ User = get_user_model()
 UNREAD_COUNTS_SCHEMA = {
     "type": "object",
     "properties": {
-        "total": {"type": "integer"},
+        "total": {
+            "type": "integer",
+            "description": (
+                "The unread messages of every conversation but those whose "
+                "notification level is `none`."
+            ),
+        },
         "conversations": {
             "type": "object",
             "additionalProperties": {"type": "integer"},

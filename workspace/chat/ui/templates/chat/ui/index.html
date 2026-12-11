@@ -125,8 +125,9 @@
           so the list below it paints at its final offset before Alpine binds
           (the rail below lg never shows it, hence the permanent max-lg:hidden).
         {% endcomment %}
+        {# The negative margin eats the list's top padding under the tabs; z-10 keeps them clickable over it. #}
         <div
-          class="px-3 pt-3 max-lg:hidden{% if workspace_sidebar_collapsed %} hidden{% endif %}"
+          class="relative z-10 -mb-2 px-3 pt-3 max-lg:hidden{% if workspace_sidebar_collapsed %} hidden{% endif %}"
           :class="{ hidden: collapsed }"
         >
           <label class="input input-sm w-full flex items-center gap-2">
@@ -150,7 +151,7 @@
               <i data-lucide="x" class="w-3 h-3"></i>
             </button>
           </label>
-          <div class="flex items-center gap-2 mt-2">
+          <div class="flex items-center gap-2 mt-1.5">
             <div
               role="tablist"
               class="tabs tabs-box tabs-xs bg-base-300/60"

@@ -205,6 +205,12 @@ storage_quota_report --over` lists the users and groups over their quota.
 A resumable upload counts against the quota from the moment it starts; one left
 untouched for a day is deleted with the chunks it received.
 
+Before a write is refused, the bucket's users are warned: a notification (in
+the app and by push) when usage crosses 80% of the quota, another at 95%, each
+linking to the Storage view. A personal bucket warns its user, a group bucket
+every active member of the group. A threshold warns once, and again only after
+usage has dropped 5 points below it. A bucket without a quota never warns.
+
 ### Opening files in a tab
 
 A file is served from Workspace's own address. So that an uploaded page

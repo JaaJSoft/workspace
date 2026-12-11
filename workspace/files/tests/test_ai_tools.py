@@ -11,7 +11,9 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from pydantic import ValidationError
 
+from workspace.ai.services.confirmation import APPROVING_OPTION
 from workspace.ai.tests.agents import run_tool, tool_context
+from workspace.ai.tests.confirmations import answer
 from workspace.ai.tool_registry import ToolError
 from workspace.files.ai_tools import (
     FilesToolProvider,
@@ -625,9 +627,10 @@ class UpdateFileTests(FileToolFixtures, TestCase):
                 return line.removeprefix("Version: ")
         return None
 
-    def ask(self, node, text, **deps):
+    def ask(self, node, text, option_index=APPROVING_OPTION, **deps):
+        """The first call, its question then answered with *option_index*."""
         context = {}
-        answer = self.payload(
+        asked = self.payload(
             "update_file",
             {
                 "file": str(node.uuid),
@@ -638,7 +641,9 @@ class UpdateFileTests(FileToolFixtures, TestCase):
             conversation_id=self.CONVERSATION,
             **deps,
         )
-        return answer, context
+        if option_index is not None:
+            answer(context, deps.get("user", self.alice), option_index)
+        return asked, context
 
     def confirm(self, token, **deps):
         deps.setdefault("conversation_id", self.CONVERSATION)
@@ -680,6 +685,17 @@ class UpdateFileTests(FileToolFixtures, TestCase):
 
         self.assertEqual(self.text_of(note), "agreed")
         self.assertEqual(self.text_of(other), "untouched")
+
+    def test_a_token_redeems_nothing_unless_the_user_said_yes(self):
+        note = self.file("plan.md", "old")
+        declined, _ = self.ask(note, "after no", option_index=1)
+        ignored, _ = self.ask(note, "after nothing", option_index=None)
+
+        for asked in (declined, ignored):
+            with self.assertRaises(ToolError) as raised:
+                self.confirm(asked["confirmation_token"])
+            self.assertIn("did not pick the option", raised.exception.reason)
+        self.assertEqual(self.text_of(note), "old")
 
     def test_a_token_is_spent_once(self):
         note = self.file("plan.md", "old")

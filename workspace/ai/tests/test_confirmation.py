@@ -4,6 +4,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 
+from workspace.ai.models import AITask
 from workspace.ai.services.confirmation import (
     CONFIRM_OPTIONS,
     _pending_key,
@@ -11,6 +12,13 @@ from workspace.ai.services.confirmation import (
     request_bound_confirmation,
     request_confirmation,
 )
+from workspace.ai.services.responses import post_bot_message
+from workspace.chat.models import Conversation, ConversationMember, MessageInteraction
+from workspace.chat.services.interactions import answer_question
+
+from .agents import reply
+from .confirmations import answer
+from .test_responses import _run
 
 User = get_user_model()
 CONVERSATION = "11111111-1111-1111-1111-111111111111"
@@ -64,20 +72,53 @@ class BoundConfirmationTests(TestCase):
             payload=payload or {"to": "alice@example.test"},
         )
 
-    def test_pinning_halts_the_loop_and_returns_the_payload_once(self):
+    def _approved(self, **payload):
+        """A token whose question the user answered with its approving option."""
+        context = {}
+        token, _ = self._pin(context, **payload)
+        answer(context, self.user)
+        return token
+
+    def _redeem(self, token):
+        return consume_bound_confirmation("test.write", self.user, CONVERSATION, token)
+
+    def test_pinning_halts_the_loop_and_returns_the_payload_once_approved(self):
         context = {}
         token, blocked = self._pin(context, to="alice@example.test")
 
         self.assertIsNone(blocked)
         self.assertTrue(context["stop_after_round"])
         self.assertEqual(context["question"]["question"], "Send this?")
-        self.assertEqual(
-            consume_bound_confirmation("test.write", self.user, CONVERSATION, token),
-            {"to": "alice@example.test"},
-        )
+        answer(context, self.user)
+        self.assertEqual(self._redeem(token), {"to": "alice@example.test"})
+
+    def test_an_unanswered_question_redeems_nothing_and_spends_the_token(self):
+        # The user ignored the question and wrote something else: the token
+        # is in the model's tool history, and nothing said yes.
+        context = {}
+        token, _ = self._pin(context)
+
+        self.assertIsNone(self._redeem(token))
+        answer(context, self.user)
+        self.assertIsNone(self._redeem(token), "a later yes must not revive it")
+
+    def test_a_declined_question_redeems_nothing(self):
+        context = {}
+        token, _ = self._pin(context)
+        answer(context, self.user, option_index=1)
+
+        self.assertIsNone(self._redeem(token))
+
+    def test_only_the_user_the_token_was_minted_for_can_approve_it(self):
+        context = {}
+        token, _ = self._pin(context)
+        someone_else = User.objects.create_user(username="member", password="pw")
+        answer(context, someone_else)
+
+        self.assertIsNone(self._redeem(token))
 
     def test_a_token_is_single_use(self):
-        token, _ = self._pin()
+        token = self._approved()
         consume_bound_confirmation("test.write", self.user, CONVERSATION, token)
         self.assertIsNone(
             consume_bound_confirmation("test.write", self.user, CONVERSATION, token)
@@ -88,7 +129,7 @@ class BoundConfirmationTests(TestCase):
         # the confirm option twice starts two generations, on two workers.
         # Reading the pin is not the claim; deleting it is, and exactly one
         # caller wins that.
-        token, _ = self._pin()
+        token = self._approved()
         pinned = cache.get(_pending_key("test.write", token))
 
         with patch("workspace.ai.services.confirmation.cache.get", return_value=pinned):
@@ -103,20 +144,20 @@ class BoundConfirmationTests(TestCase):
         self.assertIsNone(second, "the loser of the race must not send anything")
 
     def test_a_token_is_bound_to_its_action(self):
-        token, _ = self._pin()
+        token = self._approved()
         self.assertIsNone(
             consume_bound_confirmation("other.write", self.user, CONVERSATION, token)
         )
 
     def test_a_token_is_bound_to_its_user(self):
         stranger = User.objects.create_user(username="stranger", password="pw")
-        token, _ = self._pin()
+        token = self._approved()
         self.assertIsNone(
             consume_bound_confirmation("test.write", stranger, CONVERSATION, token)
         )
 
     def test_a_token_is_bound_to_its_conversation(self):
-        token, _ = self._pin()
+        token = self._approved()
         self.assertIsNone(
             consume_bound_confirmation(
                 "test.write", self.user, "22222222-2222-2222-2222-222222222222", token
@@ -156,3 +197,52 @@ class BoundConfirmationTests(TestCase):
             context["question"]["options"], ["Yes, send it", "No, keep it as a draft"]
         )
         self.assertNotEqual(context["question"]["options"], CONFIRM_OPTIONS)
+
+
+class ConfirmationThroughTheChatTests(TestCase):
+    """The question a token was minted for, posted and answered for real."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="alice", password="pw")
+        self.bot = User.objects.create_user(username="bot", password="pw")
+        self.conv = Conversation.objects.create(
+            kind=Conversation.Kind.DM, created_by=self.user
+        )
+        ConversationMember.objects.create(conversation=self.conv, user=self.user)
+        ConversationMember.objects.create(conversation=self.conv, user=self.bot)
+
+    def tearDown(self):
+        cache.clear()
+
+    def _ask(self):
+        context = {}
+        token, _ = request_bound_confirmation(
+            context,
+            "Send this?",
+            action="test.write",
+            user=self.user,
+            conversation_id=self.conv.uuid,
+            payload={"to": "alice@example.test"},
+        )
+        ai_task = AITask.objects.create(owner=self.user, task_type=AITask.TaskType.CHAT)
+        _, message = post_bot_message(
+            self.conv, self.bot, _run(reply("Send this?"), context=context), ai_task
+        )
+        return token, message, MessageInteraction.objects.get(message=message)
+
+    def _redeem(self, token):
+        return consume_bound_confirmation(
+            "test.write", self.user, self.conv.uuid, token
+        )
+
+    def test_the_approving_option_redeems_the_token(self):
+        token, message, interaction = self._ask()
+        answer_question(message, interaction, self.user, 0)
+
+        self.assertEqual(self._redeem(token), {"to": "alice@example.test"})
+
+    def test_no_cancel_redeems_nothing(self):
+        token, message, interaction = self._ask()
+        answer_question(message, interaction, self.user, 1)
+
+        self.assertIsNone(self._redeem(token))

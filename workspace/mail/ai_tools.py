@@ -613,8 +613,10 @@ and a sent email cannot be recalled."""
         pending = consume_bound_confirmation(SEND_ACTION, user, conversation_id, token)
         if pending is None:
             return (
-                "That confirmation is unknown or has expired. Call send_email "
-                "again without a token to show the user the message afresh."
+                "That confirmation cannot be used: the user did not pick the "
+                "option that approves it, or it expired or was already used. "
+                "Nothing was sent. If they want it sent, call send_email again "
+                "without a token to show them the message afresh."
             )
 
         account, error = _resolve_account(user, pending["account_id"])

@@ -3,6 +3,7 @@
 import uuid
 from unittest.mock import patch
 
+from django.conf import settings
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework import status
@@ -135,6 +136,30 @@ class MessageApiTests(ChatTestMixin, APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(list(resp.data), ["body"])
 
+    def test_a_body_past_the_limit_is_refused_under_body(self, _push):
+        limit = settings.CHAT_MESSAGE_MAX_LENGTH
+        resp = self._send("x" * (limit + 1))
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["body"])
+        self.assertIn(str(limit), resp.data["body"][0])
+        self.assertFalse(Message.objects.exists())
+
+    def test_a_body_past_the_limit_is_refused_alongside_a_file(self, _push):
+        upload = SimpleUploadedFile("note.txt", b"hello", content_type="text/plain")
+        resp = self.client.post(
+            self.messages_url(),
+            {"body": "x" * (settings.CHAT_MESSAGE_MAX_LENGTH + 1), "file": upload},
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["body"])
+        self.assertFalse(Message.objects.exists())
+
+    def test_a_body_at_the_limit_is_sent_once_trimmed(self, _push):
+        body = "x" * settings.CHAT_MESSAGE_MAX_LENGTH
+        resp = self._send(f"  {body}\n")
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Message.objects.get().body, body)
+
     def test_more_files_than_a_message_takes_are_refused_under_files(self, _push):
         uploads = [
             SimpleUploadedFile(f"note{i}.txt", b"hello", content_type="text/plain")
@@ -214,6 +239,17 @@ class MessageApiTests(ChatTestMixin, APITestCase):
                 resp = self.client.patch(self.url(sent["uuid"]), body, format="json")
                 self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertEqual(list(resp.data), ["body"])
+        self.assertEqual(Message.objects.get(pk=sent["uuid"]).body, "hello")
+
+    def test_an_edit_past_the_limit_is_refused_under_body(self, _push):
+        sent = self._send().json()
+        limit = settings.CHAT_MESSAGE_MAX_LENGTH
+        resp = self.client.patch(
+            self.url(sent["uuid"]), {"body": "x" * (limit + 1)}, format="json"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(list(resp.data), ["body"])
+        self.assertIn(str(limit), resp.data["body"][0])
         self.assertEqual(Message.objects.get(pk=sent["uuid"]).body, "hello")
 
     # -- deleting

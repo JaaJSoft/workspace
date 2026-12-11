@@ -1,6 +1,12 @@
-from django.test import TestCase
+from unittest.mock import patch
 
-from workspace.chat.services.rendering import render_message_body
+from django.test import TestCase
+from pygments.lexers import guess_lexer
+
+from workspace.chat.services.rendering import (
+    GUESS_LEXER_SAMPLE_CHARS,
+    render_message_body,
+)
 
 
 class RenderMessageBodyTest(TestCase):
@@ -29,6 +35,17 @@ class RenderMessageBodyTest(TestCase):
     def test_fenced_code_block_without_language(self):
         html = render_message_body("```\nfoo = 1\n```")
         self.assertIn('class="code-block"', html)
+
+    def test_a_long_block_without_language_is_guessed_from_its_start(self):
+        code = "def f():\n    return 1\n" * 2000
+        with patch(
+            "workspace.chat.services.rendering.guess_lexer", wraps=guess_lexer
+        ) as guess:
+            html = render_message_body(f"```\n{code}```")
+        [(sample,), _kwargs] = guess.call_args
+        self.assertEqual(sample, code[:GUESS_LEXER_SAMPLE_CHARS])
+        # The whole block is still rendered, not only the sample.
+        self.assertEqual(html.count("return"), 2000)
 
     def test_unordered_list(self):
         html = render_message_body("- one\n- two\n- three")

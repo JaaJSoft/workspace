@@ -427,6 +427,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
 
     // ── Sending messages ───────────────────────────────────
     async sendOrEdit() {
+      if (this.messageTooLong()) return;
       if (this.editingMessageUuid) {
         await this.saveEdit();
       } else {

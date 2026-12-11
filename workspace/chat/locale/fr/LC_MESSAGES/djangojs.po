@@ -299,6 +299,20 @@ msgstr[0] "%(name)s et %(count)s autre écrivent"
 msgstr[1] "%(name)s et %(count)s d’autres écrivent"
 msgstr[2] "%(name)s et %(count)s autres écrivent"
 
+#: ui/static/chat/ui/js/input.js
+msgid "%(count)s character too many"
+msgid_plural "%(count)s characters too many"
+msgstr[0] "%(count)s caractère en trop"
+msgstr[1] "%(count)s de caractères en trop"
+msgstr[2] "%(count)s caractères en trop"
+
+#: ui/static/chat/ui/js/input.js
+msgid "%(count)s character left"
+msgid_plural "%(count)s characters left"
+msgstr[0] "%(count)s caractère restant"
+msgstr[1] "%(count)s de caractères restants"
+msgstr[2] "%(count)s caractères restants"
+
 #: ui/static/chat/ui/js/members.js
 msgid "Rename conversation"
 msgstr "Renommer la conversation"

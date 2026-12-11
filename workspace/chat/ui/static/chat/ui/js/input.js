@@ -177,6 +177,40 @@ window.chatInputMixin = function chatInputMixin() {
         || this.pendingPickedFiles.length > 0;
     },
 
+    // ── Length limit ─────────────────────────────────────────
+    messageMaxLength() {
+      const el = document.getElementById('message-max-length-data');
+      return el ? JSON.parse(el.textContent) : Infinity;
+    },
+
+    // Counted like the server counts: the trimmed body, in code points, so an
+    // emoji is one character and not the two UTF-16 units of `.length`.
+    messageCharsLeft() {
+      const body = (this.messageBody || '').trim();
+      const surrogatePairs = body.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g);
+      const length = body.length - (surrogatePairs ? surrogatePairs.length : 0);
+      return this.messageMaxLength() - length;
+    },
+
+    messageTooLong() {
+      return this.messageCharsLeft() < 0;
+    },
+
+    // The counter shows over the last tenth of the limit only.
+    messageNearLimit() {
+      const max = this.messageMaxLength();
+      return Number.isFinite(max) && this.messageCharsLeft() <= max / 10;
+    },
+
+    messageLimitLabel() {
+      const left = this.messageCharsLeft();
+      const count = Math.abs(left).toLocaleString(window.getUserLocale());
+      const text = left < 0
+        ? ngettext('%(count)s character too many', '%(count)s characters too many', -left)
+        : ngettext('%(count)s character left', '%(count)s characters left', left);
+      return interpolate(text, { count }, true);
+    },
+
     // ── Autoresize + emoji insert ────────────────────────────
     insertEmoji(emoji) {
       if (this._richInput()) {

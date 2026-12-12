@@ -123,6 +123,7 @@ from workspace.photos.services.timeline import (
     manual_page,
     mark_album_tiles,
     mark_tile_actions,
+    newer_page,
     parse_cursor,
     parse_date_position,
     parse_manual_cursor,
@@ -396,12 +397,19 @@ def _scope_tabs(user, scope, filter_params, defaults, page="photos_ui:index"):
 
 
 def _paging(page, page_url, view_params=None):
-    """The entries of *page* and the URL of the one after it, if any."""
-    next_url = None
-    if page.next_cursor:
-        params = (view_params or {}) | {"cursor": page.next_cursor}
-        next_url = f"{page_url}?{urlencode(params)}"
-    return {"entries": page.entries, "next_url": next_url}
+    """The entries of *page* and the URLs of the pages after and above it,
+    if any."""
+
+    def url(key, cursor):
+        if not cursor:
+            return None
+        return f"{page_url}?{urlencode((view_params or {}) | {key: cursor})}"
+
+    return {
+        "entries": page.entries,
+        "next_url": url("cursor", page.next_cursor),
+        "previous_url": url("newer", page.previous_cursor),
+    }
 
 
 def _page_context(request, page, page_url, view_params=None):
@@ -412,11 +420,15 @@ def _page_context(request, page, page_url, view_params=None):
 
 
 def _timeline_page_context(
-    request, files, position, tz, view_params, recent=False, who=None
+    request, files, position, tz, view_params, recent=False, who=None, newer=False
 ):
     """A page of the timeline, or with *recent* of Recently added, whose
-    *position* then comes from ``parse_recent_cursor``."""
-    paginate = recent_page if recent else timeline_page
+    *position* then comes from ``parse_recent_cursor``. With *newer*, the
+    page of the timeline above *position* instead."""
+    if recent:
+        paginate = recent_page
+    else:
+        paginate = newer_page if newer else timeline_page
     page = paginate(with_timeline_fields(files, request.user), position, tz)
     if who is not None and who.person is not None:
         _mark_ages(page.entries, who.person.birthday)
@@ -1020,16 +1032,19 @@ def pending(request):
 
 @login_required
 def timeline(request):
-    """The page after ``?cursor=``, appended to the grid by alpine-ajax."""
+    """The page after ``?cursor=``, appended to the grid by alpine-ajax, or
+    with ``?newer=`` the page above that photo, put on top of it."""
     who = _who(request)
     defaults = _defaults(request.user)
     hidden = who is None and is_truthy(request.GET.get("hidden"))
     recent = _recent(request, who, hidden)
     scope = _view_scope(request, defaults, who, hidden)
     favorites, media_type, tag = _filters(request, defaults)
+    # Recently added opens on no date, so it has nothing above its first page.
+    newer = not recent and "newer" in request.GET
     parse = parse_recent_cursor if recent else parse_cursor
     try:
-        position = parse(request.GET.get("cursor", ""))
+        position = parse(request.GET.get("newer" if newer else "cursor", ""))
     except ValueError:
         return HttpResponseBadRequest("Invalid cursor.")
     files = _of_type(
@@ -1046,8 +1061,10 @@ def timeline(request):
         | _type_params(media_type, defaults),
         recent,
         who,
+        newer,
     )
-    return render(request, "photos/ui/partials/timeline_page.html", context)
+    template = "timeline_newer_page" if newer else "timeline_page"
+    return render(request, f"photos/ui/partials/{template}.html", context)
 
 
 # Leaflet's deepest zoom on the usual tile servers: street level and a bit.

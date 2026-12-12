@@ -1,0 +1,25 @@
+{% comment %}
+  A sentinel of the timeline: loads the page at url as it scrolls into view,
+  the one below the grid or, with newer, the one above it.
+{% endcomment %}
+{% load i18n %}
+<div
+  x-data="timelineSentinel('{{ url|escapejs }}'{% if newer %}, true{% endif %})"
+  class="flex justify-center py-6"
+>
+  <button
+    type="button"
+    class="btn btn-ghost btn-sm gap-2"
+    @click="load()"
+    :disabled="loading"
+  >
+    <span class="inline-flex" x-show="loading" x-cloak>
+      <span class="loading loading-spinner loading-sm"></span>
+    </span>
+    {% if newer %}
+      {% translate "Load newer" %}
+    {% else %}
+      {% translate "Load more" %}
+    {% endif %}
+  </button>
+</div>

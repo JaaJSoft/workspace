@@ -9,87 +9,31 @@
   photos does not cost a row of its own. Undated photos are direct children,
   which lets the next page go on filling the row this one stopped on.
 
+  A timeline opened on a date also has newer photos above it: previous_url,
+  whose sentinel sits in #timeline-less and puts the pages it loads
+  (timeline_newer_page.html) in #timeline-newer, a box at the head of the
+  grid that lays its children out in the grid's own rows.
+
   tile_template swaps the tile: a public album link draws its own, with
   nothing but the picture and the way to open it.
 {% endcomment %}
-{% load i18n %}
-{# Translators: Django date format of a month header in the photo timeline, e.g. "November 2026". #}
-{% translate "F Y" context "month header date format" as month_format %}
-{# Translators: Django date format of a day header in the photo timeline, e.g. "Fri 13 Nov". #}
-{% translate "D j M" context "day header date format" as day_format %}
-{# Translators: Django date format of a day header's tooltip in the photo timeline, e.g. "Friday 13 November 2026". #}
-{% translate "l j F Y" context "day header full date format" as day_title_format %}
+{% if previous_url %}
+  <div id="timeline-less">
+    {% include "photos/ui/partials/timeline_sentinel.html" with url=previous_url newer=True %}
+  </div>
+{% endif %}
 <div
   id="timeline-grid"
   x-merge="append"
   class="flex flex-wrap items-start gap-1"
 >
-  {% for entry in entries %}
-    {% if entry.kind == "month" %}
-      <h2
-        class="basis-full px-1 pt-5 first:pt-0 text-xl font-bold"
-        data-month="{{ entry.date|date:'Y-m' }}"
-      >
-        {{ entry.date|date:month_format }}
-        {% if entry.age %}
-          <span class="ml-2 text-base font-normal text-base-content/60" data-age>{{ entry.age }}</span>
-        {% endif %}
-      </h2>
-    {% elif entry.kind == "day" %}
-      {# No margin on a phone: three tiles and their gaps fill the line exactly, as in a grid. #}
-      <section
-        class="max-w-full sm:max-w-[calc(100%-1rem)] sm:mr-4 mb-3"
-        data-day="{{ entry.date|date:'Y-m-d' }}"
-      >
-        {% if entry.continued %}
-          {# The rest of a day a previous page began: aligned under nothing. #}
-          <div class="h-7" aria-hidden="true"></div>
-        {% else %}
-          <h3
-            class="h-7 px-1 text-sm font-medium leading-7 text-base-content/70 whitespace-nowrap"
-            title="{{ entry.date|date:day_title_format }}"
-          >
-            {{ entry.date|date:day_format }}
-          </h3>
-        {% endif %}
-        <div class="flex flex-wrap gap-1">
-          {% for file in entry.photos %}
-            {% include tile_template|default:"photos/ui/partials/photo_tile.html" %}
-          {% endfor %}
-        </div>
-      </section>
-    {% elif entry.kind == "heading" %}
-      <div class="basis-full px-1 pt-5 first:pt-0 pb-2" data-ranking-heading>
-        <h2 class="text-xl font-bold">{{ entry.title }}</h2>
-        {% if entry.note %}<p class="text-sm text-base-content/60">{{ entry.note }}</p>{% endif %}
-      </div>
-    {% elif entry.kind == "undated" %}
-      <div class="basis-full px-1 pt-5 first:pt-0 pb-2" data-undated>
-        <h2 class="text-xl font-bold">{% translate "Undated" %}</h2>
-        <p class="text-sm text-base-content/60">{% translate "No capture date in these files. Most recent upload first." %}</p>
-      </div>
-    {% else %}
-      {% include tile_template|default:"photos/ui/partials/photo_tile.html" with file=entry.file %}
-    {% endif %}
-  {% endfor %}
+  {% if previous_url %}
+    <div id="timeline-newer" class="contents" x-merge="prepend"></div>
+  {% endif %}
+  {% include "photos/ui/partials/timeline_entries.html" %}
 </div>
 <div id="timeline-more">
   {% if next_url %}
-    <div
-      x-data="timelineSentinel('{{ next_url|escapejs }}')"
-      class="flex justify-center py-6"
-    >
-      <button
-        type="button"
-        class="btn btn-ghost btn-sm gap-2"
-        @click="load()"
-        :disabled="loading"
-      >
-        <span class="inline-flex" x-show="loading" x-cloak>
-          <span class="loading loading-spinner loading-sm"></span>
-        </span>
-        {% translate "Load more" %}
-      </button>
-    </div>
+    {% include "photos/ui/partials/timeline_sentinel.html" with url=next_url %}
   {% endif %}
 </div>

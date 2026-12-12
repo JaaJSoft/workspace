@@ -5,8 +5,18 @@
 // the session expired) must leave the live element alone: alpine-ajax's
 // default is to remove it, which would empty the timeline.
 const PHOTOS_SWAP_TARGETS = [
-  'photos-nav', 'photos-content', 'photos-header', 'timeline-grid', 'timeline-more', 'map-photos',
+  'photos-nav', 'photos-content', 'photos-header', 'timeline-grid', 'timeline-more',
+  'timeline-newer', 'timeline-less', 'map-photos',
 ];
+
+// The headers and day groups of #timeline-grid in reading order. The pages
+// put on top of a timeline opened on a date sit in #timeline-newer, a
+// display: contents box at the head of the grid, so they flow in its rows.
+function timelineRows(grid) {
+  return Array.from(grid.children).flatMap((child) => (
+    child.id === 'timeline-newer' ? Array.from(child.children) : [child]
+  ));
+}
 
 // The file actions a photo's context menu offers, out of everything the files
 // registry may return for it. The registry still decides which of these the
@@ -430,8 +440,9 @@ window.photosApp = function photosApp() {
         this.syncHiddenView();
       }
       if (id === 'photos-content' || id === 'photos-header') this.syncAlbum();
-      if (id === 'timeline-grid') this._removeEmptyHeaders();
-      if (id === 'photos-content' || id === 'timeline-grid') this._applyTileSizes();
+      if (id === 'timeline-newer') this._mendNewerSeam();
+      if (id === 'timeline-grid' || id === 'timeline-newer') this._removeEmptyHeaders();
+      if (['photos-content', 'timeline-grid', 'timeline-newer'].includes(id)) this._applyTileSizes();
     },
 
     closeDrawer() {
@@ -1044,7 +1055,7 @@ window.photosApp = function photosApp() {
       const more = document.getElementById('timeline-more');
       let header = null;
       let headsPhotos = false;
-      for (const child of Array.from(grid.children)) {
+      for (const child of timelineRows(grid)) {
         if (child.matches('[data-month], [data-undated]')) {
           if (header && !headsPhotos) header.remove();
           header = child;
@@ -1055,6 +1066,40 @@ window.photosApp = function photosApp() {
         }
       }
       if (header && !headsPhotos && !(more && more.firstElementChild)) header.remove();
+      this._titleDays();
+    },
+
+    // A page put on top of the grid opens with its own headers, and so did
+    // the page below it: where the two meet, the month goes on under the
+    // header above.
+    _mendNewerSeam() {
+      const grid = document.getElementById('timeline-grid');
+      if (!grid) return;
+      let month = null;
+      for (const child of timelineRows(grid)) {
+        if (!child.matches('[data-month]')) continue;
+        if (child.dataset.month === month) child.remove();
+        else month = child.dataset.month;
+      }
+    },
+
+    // A day cut across a page put on top and the one below (past
+    // DAY_OVERFLOW) is titled once, on its first part: the title of a later
+    // part is hidden, keeping its line, and shows again once the parts above
+    // it are gone.
+    _titleDays() {
+      const grid = document.getElementById('timeline-grid');
+      if (!grid) return;
+      let previous = null;
+      for (const child of timelineRows(grid)) {
+        const title = child.matches('[data-day]') && child.querySelector('h3');
+        if (title) {
+          const continues = previous && previous.matches('[data-day]')
+            && previous.dataset.day === child.dataset.day;
+          title.style.visibility = continues ? 'hidden' : '';
+        }
+        previous = child;
+      }
     },
 
     // Re-renders parts of the page after a write. Chained, never concurrent:

@@ -16,6 +16,7 @@ from workspace.photos.services.timeline import (
     encode_cursor,
     encode_recent_cursor,
     mark_tile_actions,
+    newer_page,
     parse_cursor,
     parse_date_position,
     parse_recent_cursor,
@@ -289,6 +290,142 @@ class DatePositionTests(TimelineTestCase):
 
         self.assertEqual(
             _shape(page.entries)[:3], ["#2024-07", "2024-07-02", "jul02.jpg"]
+        )
+
+
+class NewerPageTests(TimelineTestCase):
+    """Scrolling up a timeline opened on a date: the pages above it."""
+
+    def _newer(self, cursor, page_size=None, tz=UTC):
+        return newer_page(self._files(), parse_cursor(cursor), tz, page_size=page_size)
+
+    def _walk_up(self, raw, page_size=None):
+        """The shapes of the pages above the date *raw*, nearest first."""
+        page = self._page(parse_date_position(raw, UTC), page_size=page_size)
+        pages = []
+        while page.previous_cursor:
+            page = self._newer(page.previous_cursor, page_size=page_size)
+            pages.append(_shape(page.entries))
+        return pages
+
+    def test_a_date_leads_up_to_the_newer_photos(self):
+        make_photo(self.user, "aug.jpg", _at(2024, 8, 1, 12))
+        make_photo(self.user, "jul14.jpg", _at(2024, 7, 14, 12))
+        make_photo(self.user, "2023.jpg", _at(2023, 5, 5, 12))
+
+        self.assertEqual(
+            self._walk_up("2023"),
+            [
+                [
+                    "#2024-08",
+                    "2024-08-01",
+                    "aug.jpg",
+                    "#2024-07",
+                    "2024-07-14",
+                    "jul14.jpg",
+                ]
+            ],
+        )
+
+    def test_pages_up_are_cut_on_days_and_meet_without_a_gap(self):
+        for hour in (9, 12, 15):
+            make_photo(self.user, f"jul14-{hour}.jpg", _at(2024, 7, 14, hour))
+        make_photo(self.user, "jul13.jpg", _at(2024, 7, 13, 12))
+        make_photo(self.user, "jul12.jpg", _at(2024, 7, 12, 12))
+        make_photo(self.user, "jun.jpg", _at(2024, 6, 1, 12))
+
+        self.assertEqual(
+            self._walk_up("2024-06", page_size=2),
+            [
+                [
+                    "#2024-07",
+                    "2024-07-13",
+                    "jul13.jpg",
+                    "2024-07-12",
+                    "jul12.jpg",
+                ],
+                [
+                    "#2024-07",
+                    "2024-07-14",
+                    "jul14-15.jpg",
+                    "jul14-12.jpg",
+                    "jul14-9.jpg",
+                ],
+            ],
+        )
+
+    def test_the_day_is_taken_in_the_viewers_timezone(self):
+        # 22:30 UTC on the 13th is already the 14th in Paris.
+        make_photo(self.user, "a.jpg", _at(2024, 7, 14, 12))
+        make_photo(self.user, "b.jpg", _at(2024, 7, 13, 22, 30))
+        below = make_photo(self.user, "c.jpg", _at(2024, 7, 1, 12))
+
+        page = self._newer(encode_cursor(below), page_size=1, tz=PARIS)
+
+        self.assertEqual(
+            _shape(page.entries), ["#2024-07", "2024-07-14", "a.jpg", "b.jpg"]
+        )
+        self.assertIsNone(page.previous_cursor)
+
+    def test_undated_leads_up_to_the_oldest_dated_photos(self):
+        make_photo(self.user, "new.jpg", _at(2024, 8, 1, 12))
+        make_photo(self.user, "old.jpg", _at(2020, 1, 1, 12))
+        self._undated("u.jpg", _at(2025, 1, 1))
+
+        self.assertEqual(
+            self._walk_up("undated", page_size=1),
+            [
+                ["#2020-01", "2020-01-01", "old.jpg"],
+                ["#2024-08", "2024-08-01", "new.jpg"],
+            ],
+        )
+
+    def test_the_last_representable_day_reads_up(self):
+        # EXIF takes 9999:12:31: the day after it is past what a date holds.
+        make_photo(self.user, "last-a.jpg", _at(9999, 12, 31, 9))
+        make_photo(self.user, "last-b.jpg", _at(9999, 12, 31, 12))
+        below = make_photo(self.user, "below.jpg", _at(2024, 7, 14, 12))
+
+        page = self._newer(encode_cursor(below), page_size=1)
+
+        self.assertEqual(
+            _shape(page.entries),
+            ["#9999-12", "9999-12-31", "last-b.jpg", "last-a.jpg"],
+        )
+        self.assertIsNone(page.previous_cursor)
+
+    def test_same_instant_photos_are_neither_repeated_nor_skipped(self):
+        burst = [
+            make_photo(self.user, f"burst{i}.jpg", _at(2024, 7, 14, 12))
+            for i in range(5)
+        ]
+        in_order = sorted(burst, key=lambda f: f.uuid, reverse=True)
+
+        with patch("workspace.photos.services.timeline.DAY_OVERFLOW", 1):
+            page = self._newer(encode_cursor(in_order[-1]), page_size=1)
+            seen = [f.name for f in page.photos]
+            while page.previous_cursor:
+                page = self._newer(page.previous_cursor, page_size=1)
+                seen = [f.name for f in page.photos] + seen
+
+        self.assertEqual(seen, [f.name for f in in_order[:-1]])
+
+    def test_the_start_and_its_next_pages_have_nothing_above(self):
+        for day in (14, 13, 12):
+            make_photo(self.user, f"d{day}.jpg", _at(2024, 7, day, 12))
+        first = self._page(page_size=1)
+        second = self._page(parse_cursor(first.next_cursor), page_size=1)
+
+        self.assertIsNone(first.previous_cursor)
+        self.assertIsNone(second.previous_cursor)
+
+    def test_the_newest_date_has_nothing_above(self):
+        make_photo(self.user, "a.jpg", _at(2024, 7, 14, 12))
+        make_photo(self.user, "b.jpg", _at(2023, 7, 14, 12))
+
+        self.assertIsNone(self._page(parse_date_position("2024", UTC)).previous_cursor)
+        self.assertIsNotNone(
+            self._page(parse_date_position("2023", UTC)).previous_cursor
         )
 
 

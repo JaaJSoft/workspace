@@ -237,9 +237,47 @@ class PhotosTimelineTests(PlaywrightTestCase):
         )
 
         expect(self.page.locator(f"{VIEWER} h3")).to_have_text("day12.jpg")
-        expect(self.page.locator(TILES).first).to_have_attribute(
-            "data-uuid", str(target.uuid)
+        # The newer days load above it, so the photo keeps its place in order.
+        expect(self.page.locator(TILES)).to_have_count(6)
+        uuids = self.page.eval_on_selector_all(
+            TILES, "tiles => tiles.map(t => t.dataset.uuid)"
         )
+        self.assertEqual(uuids, [str(f.uuid) for f in [*self.photos, self.undated]])
+
+    @patch("workspace.photos.services.timeline.PAGE_SIZE", 1)
+    def test_a_date_jump_scrolls_up_to_the_newer_photos(self):
+        older = make_photo(self.user, "june.jpg", datetime(2024, 6, 2, 12, tzinfo=UTC))
+        self.page.set_viewport_size({"width": 1280, "height": 400})
+        self._open("/photos?date=2024-06")
+        target = self.page.locator(f"{TILES}[data-uuid='{older.uuid}']")
+        expect(target).to_be_visible()
+
+        # The newer days are put above it as the top comes into reach, and
+        # the photo jumped to stays where it was on screen.
+        expect(self.page.locator(TILES)).to_have_count(7)
+        expect(target).to_be_in_viewport()
+        self.assertGreater(
+            self.page.evaluate("document.getElementById('photos-content').scrollTop"),
+            0,
+        )
+        for _ in range(4):
+            self.page.evaluate(
+                "document.getElementById('photos-content').scrollTo(0, 0)"
+            )
+            self.page.wait_for_timeout(300)
+
+        uuids = self.page.eval_on_selector_all(
+            TILES, "tiles => tiles.map(t => t.dataset.uuid)"
+        )
+        self.assertEqual(
+            uuids, [str(f.uuid) for f in [*self.photos, older, self.undated]]
+        )
+        # One header per month, July's only on top of July, each day titled once.
+        expect(self.page.locator("#timeline-grid [data-month]")).to_have_text(
+            ["July 2024", "June 2024"]
+        )
+        expect(self.page.locator("#timeline-grid [data-day] h3")).to_have_count(6)
+        expect(self.page.locator("#timeline-less [x-data]")).to_have_count(0)
 
     def test_sidebar_swaps_the_listing_in_place(self):
         FileFavorite.objects.create(owner=self.user, file=self.photos[1])

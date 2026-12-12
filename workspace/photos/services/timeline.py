@@ -14,6 +14,11 @@ the position it starts from, never repeated.
 The Undated bucket has no days to group by. Its photos are laid out one by
 one, so its pages simply go on filling the row the previous one stopped on.
 
+A timeline opened on a date also pages the other way (``newer_page``): the
+photos above the date, read up from it and laid out newest first, a page
+the top of the grid grows by as the viewer scrolls up. A position is the
+same cut both ways, so the two directions never overlap nor leave a gap.
+
 Recently added (``recent_page``) pages the library the same way by upload
 date, ``created_at``, under the days it was uploaded on: every file has one,
 so it has no Undated bucket.
@@ -209,6 +214,37 @@ def _newest_first(files_qs, field, position):
     return files_qs.filter(_after(field, position)).order_by(f"-{field}", "-uuid")
 
 
+def _ahead(field, position):
+    """The rows ahead of *position* in newest-first order: what ``_after``
+    leaves out."""
+    if position.after_uuid is None:
+        return Q(**{f"{field}__gte": position.before})
+    return Q(**{f"{field}__gt": position.before}) | Q(
+        **{field: position.before, "uuid__gt": position.after_uuid}
+    )
+
+
+def _oldest_first(files_qs, field, position):
+    return files_qs.filter(_ahead(field, position)).order_by(field, "uuid")
+
+
+def _newer(files_qs, position):
+    """The photos ahead of *position* in timeline order, nearest first, as
+    two querysets: the newer undated ones when it is in the Undated bucket,
+    then the dated ones from the oldest up. Both empty at the start."""
+    undated = files_qs.filter(media_item__taken_at__isnull=True)
+    dated = files_qs.filter(media_item__taken_at__isnull=False)
+    if not position.undated:
+        if position.before is None:
+            return undated.none(), dated.none()
+        return undated.none(), _oldest_first(dated, "media_item__taken_at", position)
+    if position.before is None:
+        undated = undated.none()
+    else:
+        undated = _oldest_first(undated, "created_at", position)
+    return undated, dated.order_by("media_item__taken_at", "uuid")
+
+
 def _dated(files_qs, position):
     return _newest_first(
         files_qs.filter(media_item__taken_at__isnull=False),
@@ -240,6 +276,24 @@ def _rest_of_day(ordered, field, instant, tz):
     return list(ordered.filter(**{f"{field}__gte": day_start})[:DAY_OVERFLOW])
 
 
+def _rest_of_day_up(ordered, field, instant, tz):
+    """The rows of *ordered* (oldest first, from a page's newest photo up)
+    whose *field* falls on the local day of *instant*, up to the cap."""
+    day = timezone.localtime(instant, tz).date()
+    # Nothing comes after the last day a date holds (EXIF takes 9999:12:31).
+    if day < date.max:
+        day_end = timezone.make_aware(
+            datetime.combine(day + timedelta(days=1), time.min), tz
+        )
+        ordered = ordered.filter(**{f"{field}__lt": day_end})
+    return list(ordered[:DAY_OVERFLOW])
+
+
+def _has_newer(files_qs, position):
+    undated, dated = _newer(files_qs, position)
+    return undated.exists() or dated.exists()
+
+
 def _has_more(files_qs, position):
     if position.undated:
         return _undated(files_qs, position).exists()
@@ -254,6 +308,8 @@ class TimelinePage:
     entries: list
     next_cursor: str | None
     photos: list
+    # The page above this one (``newer_page``), on a timeline opened on a date.
+    previous_cursor: str | None = None
 
 
 def timeline_page(files_qs, position, tz, *, page_size=None):
@@ -280,10 +336,49 @@ def timeline_page(files_qs, position, tz, *, page_size=None):
     next_cursor = None
     if photos and _has_more(files_qs, position_after(photos[-1])):
         next_cursor = encode_cursor(photos[-1])
+    # Nothing is above the start, and a page continuing another is below it.
+    previous_cursor = None
+    opened_on_a_date = position != START and not position.continues_page
+    if opened_on_a_date and photos and _has_newer(files_qs, position_after(photos[0])):
+        previous_cursor = encode_cursor(photos[0])
     return TimelinePage(
         entries=_entries(photos, position, tz),
         next_cursor=next_cursor,
         photos=photos,
+        previous_cursor=previous_cursor,
+    )
+
+
+def newer_page(files_qs, position, tz, *, page_size=None):
+    """The page of *files_qs* right above *position*, newest first.
+
+    *position* is the first photo of the page below (``parse_cursor``). The
+    page is read up from it and, like ``timeline_page``, runs on to the end
+    of the day it stops in. Its headers are its own: the page below opened
+    with them too, and the grid shows one of each where the two meet.
+    """
+    page_size = page_size or PAGE_SIZE
+    undated, dated = _newer(files_qs, position)
+    photos = list(undated[:page_size])
+    if len(photos) < page_size:
+        photos += list(dated[: page_size - len(photos)])
+        if len(photos) == page_size and _taken_at(photos[-1]) is not None:
+            last = photos[-1]
+            photos += _rest_of_day_up(
+                _newer(files_qs, position_after(last))[1],
+                "media_item__taken_at",
+                _taken_at(last),
+                tz,
+            )
+    photos.reverse()
+    previous_cursor = None
+    if photos and _has_newer(files_qs, position_after(photos[0])):
+        previous_cursor = encode_cursor(photos[0])
+    return TimelinePage(
+        entries=_entries(photos, START, tz),
+        next_cursor=None,
+        photos=photos,
+        previous_cursor=previous_cursor,
     )
 
 

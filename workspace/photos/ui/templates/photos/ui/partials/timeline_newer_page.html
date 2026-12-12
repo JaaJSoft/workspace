@@ -1,0 +1,13 @@
+{% comment %}
+  The page of a timeline opened on a date right above what it shows: the
+  timeline endpoint with ?newer= returns it, alpine-ajax puts its
+  #timeline-newer children on top of the live one (x-merge="prepend") and
+  its #timeline-less replaces the spent sentinel. Its headers are its own,
+  and photos.js mends the seam with the page below.
+{% endcomment %}
+<div id="timeline-newer">{% include "photos/ui/partials/timeline_entries.html" %}</div>
+<div id="timeline-less">
+  {% if previous_url %}
+    {% include "photos/ui/partials/timeline_sentinel.html" with url=previous_url newer=True %}
+  {% endif %}
+</div>

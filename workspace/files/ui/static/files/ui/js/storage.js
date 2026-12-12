@@ -220,7 +220,12 @@ window.storageAnalysis = function storageAnalysis() {
       this.bulkActionsLoading = uuids.length > 0;
       if (!uuids.length) return;
       this._bulkFetchTimer = setTimeout(async () => {
-        const answer = await window.fileActions.fetchBatchActions({ uuids });
+        let answer = null;
+        try {
+          answer = await window.fileActions.fetchBatchActions({ uuids });
+        } catch (_) {
+          // Unreadable answer: nothing is offered, and the bar stops waiting.
+        }
         if (gen !== this._bulkFetchGen) return;
         this.bulkActions = (answer && answer.actions) || [];
         this.bulkActionsLoading = false;
@@ -294,8 +299,10 @@ window.storageAnalysis = function storageAnalysis() {
       // A name already taken there keeps both files, the moved one renamed.
       const items = uuids.map((uuid) => ({ uuid, on_conflict: 'rename' }));
       await this._runOnSelection('move', items, { target: folder.uuid || null }, (report) => {
-        const done = (report.counts && report.counts.done) || 0;
-        return interpolate(ngettext('Moved %(count)s item', 'Moved %(count)s items', done), { count: done }, true);
+        // A move under a taken name keeps both files: renamed, yet moved.
+        const counts = report.counts || {};
+        const moved = (counts.done || 0) + (counts.renamed || 0);
+        return interpolate(ngettext('Moved %(count)s item', 'Moved %(count)s items', moved), { count: moved }, true);
       });
     },
 

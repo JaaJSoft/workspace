@@ -116,7 +116,9 @@ window.operationStatusText = function operationStatusText(operation) {
 // next refresh of its listing puts them back.
 window.operationDoneUuids = function operationDoneUuids(report, uuids) {
   const failed = new Set((report.errors || []).map((error) => error.uuid));
-  return report.status === 'completed' ? uuids.filter((uuid) => !failed.has(uuid)) : [];
+  // An item is a uuid, or an object carrying it with its conflict choice.
+  const uuidOf = (item) => (typeof item === 'string' ? item : item.uuid);
+  return report.status === 'completed' ? uuids.filter((item) => !failed.has(uuidOf(item))) : [];
 };
 
 // The most items one operation takes, as the operations panel embeds it:

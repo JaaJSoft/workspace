@@ -8,7 +8,9 @@ const FOLDER = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
 const A = '0190a1b2-c3d4-7e5f-8a9b-00000000000a';
 const B = '0190a1b2-c3d4-7e5f-8a9b-00000000000b';
 
-function analysis({ confirm = true, actions = ['delete', 'cut'], report = null, folder = '', cleanup = null } = {}) {
+function analysis({
+  confirm = true, actions = ['delete', 'cut'], report = null, folder = '', cleanup = null, batchActions = null,
+} = {}) {
   const calls = { runInBatches: [], run: [], confirms: [], announced: [], batchAsked: [] };
   const swapped = { dataset: { url: `/files/storage/${FOLDER}`, folder } };
   const elements = {
@@ -31,11 +33,13 @@ function analysis({ confirm = true, actions = ['delete', 'cut'], report = null, 
       formatFileSize: (bytes) => `${bytes} B`,
       AppDialog: {
         confirm: async (options) => { calls.confirms.push(options); return confirm; },
+        folderPicker: async () => ({ uuid: FOLDER, name: 'Archive' }),
       },
       AppAlert: { error: (message) => { throw new Error(message); } },
       fileActions: {
         fetchBatchActions: async (selection) => {
           calls.batchAsked.push(selection.uuids);
+          if (batchActions) return batchActions();
           return { count: selection.uuids.length, actions: actions.map((id) => ({ id })) };
         },
         confirmOptimize: async () => confirm,
@@ -50,7 +54,8 @@ function analysis({ confirm = true, actions = ['delete', 'cut'], report = null, 
           calls.run.push({ kind, items, options });
           return { status: 'completed', counts: { done: 1 }, errors: [] };
         },
-        announce: (done) => calls.announced.push(done),
+        // What the toast reads: the caller's summary of the report.
+        announce: (done, { summary } = {}) => calls.announced.push(summary ? summary(done) : null),
       },
       folderNav: { refreshListing: () => {} },
       dispatchEvent: () => {},
@@ -86,6 +91,33 @@ test('an action is offered once the server says every ticked file takes it', asy
   assert.deepEqual(calls.batchAsked.map((uuids) => Array.from(uuids)), [[A]]);
   assert.equal(component.offers('delete'), true);
   assert.equal(component.offers('cut'), false);
+});
+
+test('an unreadable answer offers nothing and stops the bar waiting', async () => {
+  const { component } = analysis({ batchActions: () => { throw new SyntaxError('Unexpected end of JSON input'); } });
+  component.toggle(A, 300);
+
+  await settle();
+
+  assert.equal(component.bulkActionsLoading, false);
+  assert.equal(component.offers('delete'), false);
+});
+
+test('a move counts the files kept under a new name as moved', async () => {
+  const report = { status: 'completed', counts: { done: 1, renamed: 1 }, errors: [], done: [] };
+  const { component, calls } = analysis({ report });
+  component.toggle(A, 300);
+  component.toggle(B, 700);
+  await settle();
+
+  await component.moveSelection();
+
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.runInBatches[0])), {
+    kind: 'move',
+    items: [{ uuid: A, on_conflict: 'rename' }, { uuid: B, on_conflict: 'rename' }],
+    options: { target: FOLDER },
+  });
+  assert.equal(calls.announced[0], 'Moved 2 items');
 });
 
 test('trashing the selection hides what went and keeps what failed ticked', async () => {

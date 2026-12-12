@@ -407,6 +407,34 @@ msgstr ""
 "%(limit)s) et cette écriture nécessite %(needed)s. Libérez de l’espace ou "
 "demandez à un administrateur d’augmenter la limite."
 
+#: services/storage_alerts.py
+#, python-format
+msgid "The group folder \"%(name)s\" is %(percent)d%% full"
+msgstr "Le dossier de groupe « %(name)s » est plein à %(percent)d %%"
+
+#: services/storage_alerts.py
+#, python-format
+msgid ""
+"%(used)s of %(limit)s used. Free up space or ask an administrator to raise "
+"the limit before uploads are refused."
+msgstr ""
+"%(used)s utilisés sur %(limit)s. Libérez de l’espace ou demandez à un "
+"administrateur d’augmenter la limite avant que les envois soient refusés."
+
+#: services/storage_alerts.py
+#, python-format
+msgid "Your storage is %(percent)d%% full"
+msgstr "Votre stockage est plein à %(percent)d %%"
+
+#: services/storage_alerts.py
+#, python-format
+msgid ""
+"%(used)s of %(limit)s used. Free up space or empty the trash before uploads "
+"are refused."
+msgstr ""
+"%(used)s utilisés sur %(limit)s. Libérez de l’espace ou videz la corbeille "
+"avant que les envois soient refusés."
+
 #: services/scanning/policy.py
 msgid "Malware detected"
 msgstr "Logiciel malveillant détecté"

@@ -1600,6 +1600,9 @@ class StorageUsage(models.Model):
         related_name="storage_usage",
     )
     bytes = models.BigIntegerField(default=0)
+    # The highest quota threshold, in percent, the bucket's users were warned
+    # of (``services/storage_alerts.py``); 0 for none.
+    warned_level = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
         constraints = [

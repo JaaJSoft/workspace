@@ -68,6 +68,12 @@ class EnvelopeBrowserCase(VaultBrowserCase):
             timeout=60000,
         )
 
+    def _wait_locked(self, page):
+        page.wait_for_function(
+            "() => window.vaultSession && !window.vaultSession.isUnlocked()",
+            timeout=60000,
+        )
+
     def _rotate_requests(self):
         seen = []
         self.page.on(
@@ -479,6 +485,13 @@ class RecoveryKeyBrowserTests(EnvelopeBrowserCase):
         )
         # The key that was shown is void, so it leaves the screen.
         self.assertEqual(self.page.locator(RECOVERY_KEY).count(), 0)
+        # The button that had the focus left with the second step: the first
+        # one takes it back, or the keyboard would be on the page behind.
+        self.page.wait_for_function(
+            "() => document.activeElement"
+            " === document.querySelector('[data-testid=recovery-password]')",
+            timeout=5000,
+        )
         self.assertTrue(self.page.evaluate("() => window.vaultSession.isUnlocked()"))
         self.assertEqual(_envelope(self.user), before)
         self.assertEqual(self._remembered(), self.secret)
@@ -588,8 +601,7 @@ class RecoveryKeyBrowserTests(EnvelopeBrowserCase):
 
         self._restore_the_connection()
         self._unlock_on(self.page)
-        self._wait_unlocked(self.page)
-        self.page.wait_for_selector(KEY_LANDED_NOTICE, timeout=30000)
+        self.page.wait_for_selector(KEY_LANDED_NOTICE, timeout=60000)
         self.assertEqual(self.page.locator(KEY_DISCARDED_NOTICE).count(), 0)
         after = _envelope(self.user)
         self.assertNotEqual(after["wrapped_kex_priv"], before["wrapped_kex_priv"])
@@ -598,7 +610,9 @@ class RecoveryKeyBrowserTests(EnvelopeBrowserCase):
         self.assertEqual(after["previous_wrapped_kex_priv"], before["wrapped_kex_priv"])
         self.assertIsNone(self._remembered())
 
-        self.page.evaluate("() => window.vaultSession.lock()")
+        # The session the old key opened is locked, as after any replacement:
+        # the gate asks for the key that was just put in place.
+        self._wait_locked(self.page)
         self._unlock_with(self.page, new_secret)
         self._wait_unlocked(self.page)
         self.page.evaluate("() => window.vaultSession.envelopeWrites()")
@@ -668,7 +682,7 @@ class RecoveryKeyBrowserTests(EnvelopeBrowserCase):
         """Two keys in doubt at once could not both be answered for: asking
         for the dialog over an unsettled rotation settles that one instead."""
         before = _envelope(self.user)
-        self._draw_a_new_key()
+        new_secret = self._draw_a_new_key()
         self._lose_the_connection(rotation_reaches_the_server=False)
         self._confirm_with_no_answer()
         self.page.click("[data-testid=recovery-cancel]")
@@ -699,7 +713,11 @@ class RecoveryKeyBrowserTests(EnvelopeBrowserCase):
         )
         self.assertIsNone(self._remembered())
 
-        # Nothing is in doubt any more.
+        # The key is in place and the vault locked on it. Nothing is in doubt
+        # any more: once unlocked with the new key, the dialog opens.
+        self._wait_locked(self.page)
+        self._unlock_with(self.page, new_secret)
+        self._wait_unlocked(self.page)
         self._open_dialog()
 
     def test_a_key_put_in_place_and_then_used_elsewhere_is_not_called_void(self):

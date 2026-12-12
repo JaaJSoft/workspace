@@ -42,7 +42,7 @@ function harness(overrides = {}) {
   const order = [];
   const windowEvents = [];
   const kits = [];
-  const session = { locks: 0, remembered: overrides.remembered || null, envelope: overrides.envelope || ENVELOPE };
+  const session = { locks: 0, unlocked: true, remembered: overrides.remembered || null, envelope: overrides.envelope || ENVELOPE };
   const fresh = (n) => { const b = Uint8Array.from({ length: 4 }, () => n); buffers.push(b); return b; };
   const ctx = loadScripts(
     [
@@ -94,7 +94,9 @@ function harness(overrides = {}) {
         rememberDevice: (text) => { order.push(['remember', text]); session.remembered = text; },
         forgetDevice: () => { order.push(['forget']); session.remembered = null; },
         envelopeWrites: overrides.envelopeWrites || (() => null),
-        lock: () => { order.push(['lock']); session.locks += 1; },
+        lock: () => { order.push(['lock']); session.locks += 1; session.unlocked = false; },
+        isUnlocked: () => session.unlocked,
+        openedWithPrevious: () => false,
       },
       // Already on the page, so the loader resolves without a script tag.
       vaultOnboardingTools: overrides.vaultOnboardingTools === undefined
@@ -115,9 +117,14 @@ function harness(overrides = {}) {
   const component = ctx.vaultRecoveryKeyChange();
   const events = [];
   component.$dispatch = (name) => events.push(name);
-  component.$root = { dataset: { email: 'owner@example.com', kitBundle: '/static/kit.js' } };
+  const focused = [];
+  component.$root = {
+    dataset: { email: 'owner@example.com', kitBundle: '/static/kit.js' },
+    querySelector: (selector) => ({ focus: () => focused.push({ selector, busy: component.busy }) }),
+  };
+  component.$nextTick = (callback) => callback();
   component.init();
-  return { ctx, component, posts, derived, decoded, buffers, session, events, windowEvents, order, kits };
+  return { ctx, component, posts, derived, decoded, buffers, session, events, windowEvents, order, kits, focused };
 }
 
 function typed(component, overrides = {}) {
@@ -300,6 +307,24 @@ test('a kit that cannot be built says to write the key down', async () => {
 
 // --- the second step: the rotation, and only once the key is acknowledged
 
+test('a kit asked for a key since withdrawn is not saved', async () => {
+  // The bundle was still loading when a conflict sent the step back: the kit
+  // of that key would read exactly like a valid one.
+  for (const fails of [false, true]) {
+    const h = await shown({ remembered: OLD_KEY });
+    let settle;
+    h.ctx.vaultEmergencyKit.load = () => new Promise((resolve, reject) => {
+      settle = () => (fails ? reject(new Error('no bundle')) : resolve());
+    });
+    const asked = h.component.downloadKit();
+    h.component.withdraw();
+    settle();
+    await asked;
+    assert.deepStrictEqual(h.kits, [], `fails ${fails}`);
+    assert.equal(h.component.error, '', `fails ${fails}`);
+  }
+});
+
 test('nothing is sent until the key is acknowledged as saved', async () => {
   const h = await shown();
   assert.equal(h.component.canReplace(), false);
@@ -389,6 +414,17 @@ test('a 409 says this attempt replaced nothing, withdraws the new key and keeps 
   assert.equal(h.session.remembered, OLD_KEY);
   assert.equal(h.session.locks, 0);
   assert.deepStrictEqual(told(h), ['sending', 'absent']);
+  // The button that was focused left with the second step. The first one
+  // takes the focus once its fields are usable: a disabled field refuses it.
+  assert.deepStrictEqual(h.focused.map((entry) => ({ ...entry })), [{ selector: '[data-step-focus]', busy: false }]);
+});
+
+test('a step that stays on screen keeps the focus where it is', async () => {
+  const h = await shown({ remembered: OLD_KEY, rotateEnvelope: async () => { throw gone(429); } });
+  h.component.acknowledged = true;
+  await h.component.replace();
+  assert.equal(h.component.step, 'kit');
+  assert.equal(h.focused.length, 0);
 });
 
 test('a throttled rotation keeps the key on screen for a later attempt', async () => {
@@ -431,6 +467,34 @@ test('a rotation the server itself refused replaced nothing', async () => {
   assert.equal(h.session.remembered, OLD_KEY);
   assert.deepStrictEqual(acts(h), []);
   assert.deepStrictEqual(told(h), ['sending', 'absent']);
+});
+
+test('a refusal the server made itself stands when the envelope cannot be read back', async () => {
+  // Throttled, or refused as malformed: the one copy there is was turned
+  // away, whatever the read that follows becomes. Called unknown, it would be
+  // sent again at the next unlock without anyone asking.
+  for (const [status, message] of [[429, /Too many changes to this account/], [400, /could not be replaced\. Try again\./]]) {
+    const h = await shown({ remembered: OLD_KEY, rotateEnvelope: async () => { throw gone(status); } });
+    h.session.offline = true;
+    h.component.acknowledged = true;
+    await h.component.replace();
+    assert.deepStrictEqual(told(h), ['sending', 'absent'], `status ${status}`);
+    assert.match(h.component.error, message, `status ${status}`);
+    assert.equal(h.component.outcomeUnknown, false, `status ${status}`);
+    assert.equal(h.component.step, 'kit', `status ${status}`);
+  }
+});
+
+test('a conflict with the envelope out of reach stays open', async () => {
+  // The one refusal that speaks of the envelope: it is no longer the one
+  // named, and may be this rotation's own.
+  const h = await shown({ remembered: OLD_KEY, rotateEnvelope: async () => { throw gone(409); } });
+  h.session.offline = true;
+  h.component.acknowledged = true;
+  await h.component.replace();
+  assert.deepStrictEqual(told(h), ['sending', 'unknown']);
+  assert.match(h.component.error, /could not check/);
+  assert.equal(h.component.step, 'kit');
 });
 
 test('a rotation that got no answer is not called absent on an envelope read too early', async () => {
@@ -813,6 +877,9 @@ test('closing on a rotation nobody answered does not say the key opens nothing',
   assert.equal(mixin.recoveryKeyNotice, 'unsettled');
   assert.match(mixin.recoveryKeyNoticeText(), /could not check/);
   assert.doesNotMatch(mixin.recoveryKeyNoticeText(), /opens nothing|not replaced/);
+  // It checks again, and may still not know: no answer is promised.
+  assert.match(mixin.recoveryKeyNoticeText(), /checks again at your next unlock/);
+  assert.doesNotMatch(mixin.recoveryKeyNoticeText(), /will say which/);
 });
 
 test('an unanswered rotation heard after a lock replaces the notice that lock left', () => {
@@ -926,6 +993,65 @@ test('an unlock sends again a rotation still waiting on the envelope it names', 
   // The session was opened by the old key, which the device must stop offering.
   assert.equal(h.session.remembered, null);
   assert.deepStrictEqual(reads, ['read']);
+  // And it locks, as after any replacement: the next unlock proves the new key.
+  assert.equal(h.session.locks, 1);
+  assert.deepStrictEqual(h.order.filter(([name]) => name !== 'rotate').map(([name]) => name), ['forget', 'lock']);
+});
+
+test('a rotation found in place does not lock the session that found it', async () => {
+  // The old key opened through the previous envelope, with its banner: that
+  // is the state every replacement leaves until the new key is used.
+  const { h } = await unlockedAfterAnUnansweredRotation({ envelope: LANDED, openedWithPrevious: true });
+  assert.equal(h.session.locks, 0);
+});
+
+test('a lock during the check does not cost the old key its cleanup', async () => {
+  // The session says how it opened only while it lasts. Read after the wait,
+  // a lock in between would leave the device offering the key that was replaced.
+  let answer;
+  const { h, mixin } = unanswered({ openedWithPrevious: true });
+  h.ctx.vaultApi.fetchEnvelope = () => new Promise((resolve) => { answer = () => resolve(LANDED); });
+  mixin.recoveryKeyUnlocked();
+  await tick();
+  h.ctx.vaultSession.openedWithPrevious = () => false;
+  h.session.unlocked = false;
+  answer();
+  await tick();
+  assert.equal(mixin.recoveryKeyNotice, 'landed');
+  assert.equal(h.session.remembered, null, 'the device still offers the key that was replaced');
+});
+
+test('a key remembered by an unlock made during the check is kept, and that session left open', async () => {
+  // The page's own copy lands, its answer is slow, and the user unlocks with
+  // the new key meanwhile and has it remembered.
+  let answer;
+  const { h, mixin } = unanswered({
+    rotateEnvelope: () => new Promise((resolve) => { answer = () => resolve(null); }),
+  });
+  mixin.recoveryKeyUnlocked();
+  await tick();
+  h.session.remembered = NEW_KEY_GROUPED;
+  mixin.recoveryKeyUnlocked();
+  await tick();
+  answer();
+  await tick();
+  assert.equal(mixin.recoveryKeyNotice, 'landed');
+  assert.equal(h.session.remembered, NEW_KEY_GROUPED, 'the key a later unlock stored was dropped');
+  assert.equal(h.session.locks, 0, 'a session the new key opened was locked');
+});
+
+test('a session locked during the check is not locked again', async () => {
+  let answer;
+  const { h, mixin } = unanswered({
+    rotateEnvelope: () => new Promise((resolve) => { answer = () => resolve(null); }),
+  });
+  mixin.recoveryKeyUnlocked();
+  await tick();
+  h.session.unlocked = false;
+  answer();
+  await tick();
+  assert.equal(mixin.recoveryKeyNotice, 'landed');
+  assert.equal(h.session.remembered, null);
   assert.equal(h.session.locks, 0);
 });
 

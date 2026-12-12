@@ -38,15 +38,20 @@
 window.vaultRecoveryKeyOutcome = async function vaultRecoveryKeyOutcome(pending, err, inDoubt) {
   const sent = !!(err && err.rotationSent);
   if (!sent && !inDoubt) return 'absent';
+  const status = err && err.status;
+  // The server itself refused the only copy there is.
+  const refused = !inDoubt && sent && status >= 400 && status < 500;
   let envelope;
   try {
     envelope = await window.vaultApi.fetchEnvelope();
   } catch (readError) {
-    return 'unknown';
+    // A conflict is the one refusal that speaks of the envelope: it is no
+    // longer the one named, and may be this rotation's own, applied by a copy
+    // the transport sent twice. Every other refusal stands without the read.
+    return refused && status !== 409 ? 'absent' : 'unknown';
   }
   if (envelope.wrapped_kex_priv === pending.sealed.wrapped_kex_priv) return 'landed';
-  const status = err && err.status;
-  if (!inDoubt && sent && status >= 400 && status < 500) return 'absent';
+  if (refused) return 'absent';
   return envelope.wrapped_kex_priv === pending.expected ? 'unknown' : 'superseded';
 };
 
@@ -77,6 +82,9 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
     // Whether a copy of that rotation is out right now, the dialog's or this
     // page's own. Its answer will say, and a second copy would only race it.
     recoveryKeyInFlight: false,
+    // How many times this page was unlocked: what tells a check that the
+    // session it started in is still the one on screen.
+    recoveryKeyUnlocks: 0,
 
     // One rotation in doubt at a time. A second replacement started over it
     // would leave two keys that may each be the one in place, and a page
@@ -119,7 +127,7 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
         return gettext('Your recovery key was not replaced: nothing changed. The new key you were shown opens nothing - discard it, and any emergency kit saved with it.');
       }
       if (this.recoveryKeyNotice === 'unsettled') {
-        return gettext('This page could not check whether your recovery key was replaced. Keep the new key and its emergency kit with the old ones for now: your next unlock on this page will say which is in place.');
+        return gettext('This page could not check whether your recovery key was replaced. Keep the new key and its emergency kit with the old ones for now: this page checks again at your next unlock.');
       }
       if (this.recoveryKeyNotice === 'landed') {
         return gettext('Your recovery key was replaced after all. Keep the new key and its emergency kit, and unlock with it from now on: that is what retires the old one.');
@@ -175,6 +183,7 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
     // Once a session is open: the notices have had their say, and the server
     // is in reach again for the one question left open.
     recoveryKeyUnlocked() {
+      this.recoveryKeyUnlocks += 1;
       this.recoveryKeyNotice = '';
       if (this.recoveryKeyUnsettled) this.recoveryKeySettle();
     },
@@ -199,6 +208,12 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
         return;
       }
       this.recoveryKeyInFlight = true;
+      // Read before the first await. A lock during the check resets what the
+      // session says of how it opened, and an unlock made meanwhile may hand
+      // the device another key.
+      const unlocks = this.recoveryKeyUnlocks;
+      const openedWithOld = window.vaultSession.openedWithPrevious();
+      const offered = window.vaultSession.rememberedSecret();
       let outcome;
       // Whether this page sent the rotation itself. It then landed under a
       // session the old key had opened, whichever envelope that was.
@@ -238,12 +253,20 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
       // A device that holds the old key must not go on offering it: the new
       // one would never be proved and the old one never retired. The dialog
       // that knew the new key is gone, so the device is left remembering
-      // none - unless the new key itself opened this session.
-      if (resent || window.vaultSession.openedWithPrevious()) {
+      // none. Only the value it held when the check began is dropped: an
+      // unlock made since with the new key may have had it remembered.
+      const openedByOldKey = resent || openedWithOld;
+      if (openedByOldKey && offered && window.vaultSession.rememberedSecret() === offered) {
         window.vaultSession.forgetDevice();
         this.readRememberedSecret();
       }
       this.recoveryKeyNotice = 'landed';
+      // The page just put the new key in place under a session the old one
+      // opened: it locks, as after any replacement, so that the next unlock
+      // proves the new key. A session opened since is left alone.
+      if (resent && unlocks === this.recoveryKeyUnlocks && window.vaultSession.isUnlocked()) {
+        window.vaultSession.lock();
+      }
     },
   };
 };
@@ -379,14 +402,18 @@ window.vaultRecoveryKeyChange = function vaultRecoveryKeyChange() {
 
     async downloadKit() {
       const life = this.life;
+      const pending = this.pending;
       const kit = { email: this.$root.dataset.email, secretText: this.nextSecretText };
+      // The bundle may still be loading when the key it was asked for is
+      // withdrawn: a kit of that key would read exactly like a valid one.
+      const stale = () => life !== this.life || pending !== this.pending;
       this.error = '';
       try {
         await window.vaultEmergencyKit.load(this.$root.dataset.kitBundle);
-        if (life !== this.life) return;
+        if (stale()) return;
         window.vaultEmergencyKit.download(kit);
       } catch (err) {
-        if (life !== this.life) return;
+        if (stale()) return;
         this.error = gettext('The emergency kit could not be produced. Write the key down instead, or try again.');
       }
     },
@@ -414,8 +441,21 @@ window.vaultRecoveryKeyChange = function vaultRecoveryKeyChange() {
       this.step = 'credentials';
     },
 
+    // The button that had the focus leaves with the second step, and the trap
+    // does not bring focus back into the dialog by itself. Asked for once the
+    // step's fields are usable again: a disabled field refuses the focus.
+    focusFirstStep(dialog) {
+      this.$nextTick(() => {
+        const field = dialog.querySelector('[data-step-focus]');
+        if (field) field.focus();
+      });
+    },
+
     async replace() {
       if (!this.canReplace()) return;
+      // Read while the button that asked is still in the dialog: $root looks
+      // up from it, and finds nothing once its step has left the page.
+      const dialog = this.$root;
       const life = this.life;
       const pending = this.pending;
       const remember = this.remember;
@@ -471,6 +511,7 @@ window.vaultRecoveryKeyChange = function vaultRecoveryKeyChange() {
         if (!gone()) this.error = gettext('Your recovery key could not be replaced. Try again.');
       } finally {
         this.busy = false;
+        if (!gone() && this.step === 'credentials') this.focusFirstStep(dialog);
       }
     },
   };

@@ -172,8 +172,9 @@ test('keys that do not seal, or do not read back, are one refusal', async () => 
 
 test('a caller that went away is not served past the step it left at', async () => {
   // The whole sequence is five awaits long; each one is a place a lock can
-  // land, and what follows it must not run with the keys still in hand.
-  const steps = ['writes', 'fetch', 'open', 'derive'];
+  // land, and what follows it must not run with the keys still in hand. The
+  // last one hands nothing back either: a rotation is for a caller still there.
+  const steps = ['writes', 'fetch', 'open', 'derive', 'seal'];
   for (let stop = 0; stop < steps.length; stop += 1) {
     const h = harness();
     const cancelled = () => h.calls.some((call) => call[0] === steps[stop]);
@@ -183,6 +184,16 @@ test('a caller that went away is not served past the step it left at', async () 
     assert.deepStrictEqual(reached, steps.slice(0, stop + 1), `left after ${steps[stop]}`);
     for (const buffer of h.buffers) assert.deepStrictEqual(Array.from(buffer), [0, 0, 0, 0]);
   }
+});
+
+test('a seal that fails for a caller that went away is not reported', async () => {
+  const h = harness({
+    sealAndReread: async () => { h.calls.push(['seal']); throw new Error('does not read back'); },
+  });
+  const cancelled = () => h.calls.some((call) => call[0] === 'seal');
+  const rotation = await h.R.prepare(OLD, { password: 'new password', secretText: OLD.secretText }, cancelled);
+  assert.equal(rotation, null);
+  for (const buffer of h.buffers) assert.deepStrictEqual(Array.from(buffer), [0, 0, 0, 0]);
 });
 
 // --- commit -----------------------------------------------------------------
@@ -213,6 +224,14 @@ test('a refused confirm sends no rotation', async () => {
   const h = harness({ confirmEnvelope: async () => { throw refused(429); } });
   await assert.rejects(h.R.commit({ ...ROTATION, confirmFirst: true }, never), (err) => err.status === 429);
   assert.deepStrictEqual(h.calls, []);
+});
+
+test('a caller already gone sends nothing, confirm included', async () => {
+  for (const confirmFirst of [false, true]) {
+    const h = harness();
+    assert.equal(await h.R.commit({ ...ROTATION, confirmFirst }, () => true), false);
+    assert.deepStrictEqual(h.calls, [], `confirmFirst ${confirmFirst}`);
+  }
 });
 
 test('a caller that went away during the confirm sends no rotation', async () => {

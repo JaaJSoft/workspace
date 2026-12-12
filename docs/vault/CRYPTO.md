@@ -310,8 +310,10 @@ same `rotate` endpoint. From a dialog in the sidebar, in two steps.
    step 1, after a `confirm` when that envelope opened as the current one and
    still had a previous.
 
-Showing before sending is deliberate. A page lost between the two steps has
-changed nothing, and the next screen says that the key it showed opens nothing.
+Showing before sending is deliberate. A page left between the two steps has
+changed nothing, and it says that the key it showed opens nothing when the
+dialog closes or the vault locks. A reload loses that notice with the page:
+nothing then says it.
 The other way round, a page lost after the rotation would leave the current
 envelope under a key nobody ever saw.
 
@@ -344,15 +346,19 @@ out what it proves:
 The page is told that a rotation is out before it leaves, so a lock or an unlock
 during the request claims nothing. If the dialog is closed or locked while the
 outcome is unknown, the page keeps the rotation it sent (ciphertext only), says
-that it could not check, and settles it at the next unlock by the same rule. It
-reads the envelope: its own means the rotation landed, a third one that it is
+that it could not check, and checks again at the next unlock by the same rule.
+It reads the envelope: its own means the rotation landed, a third one that it is
 over and that nothing can be said of the key. With the envelope of step 1 still
 in place it sends the rotation again, the one its owner confirmed and
-conditional on that same envelope, and the answer decides. A rotation found or
-put in place has the device forget the old key it unlocked with, so that the
-next unlock is made with the new one. Until it is settled no second replacement
-starts from that page: asking for the dialog runs the same check instead,
-because a page with two keys in doubt could only answer for the last.
+conditional on that same envelope, and the answer decides. A second copy that
+gets no answer either, or is throttled, leaves the outcome as unknown as it was:
+an unlock does not promise an answer. A rotation found or put in place has the
+device forget the old key it held when the check began, so that the next unlock
+is made with the new one, and a rotation the page itself put in place locks the
+session the old key had opened, as a replacement does. Until it is settled no
+second replacement starts from that page: asking for the dialog runs the same
+check instead, because a page with two keys in doubt could only answer for the
+last.
 
 On success the key this device remembers is replaced or dropped, the session
 locks, and the next unlock opens the current envelope with the new key and sends

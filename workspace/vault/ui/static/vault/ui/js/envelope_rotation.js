@@ -85,8 +85,10 @@ window.vaultEnvelopeRotation = (function () {
       try {
         sealed = await E.sealAndReread(newKey, keys, envelope.uuid);
       } catch (err) {
+        if (cancelled()) return null;
         throw ResealError(err);
       }
+      if (cancelled()) return null;
       return {
         sealed: sealed,
         expected: envelope.wrapped_kex_priv,
@@ -115,6 +117,7 @@ window.vaultEnvelopeRotation = (function () {
   // reports what became of it needs to tell it from a confirm that failed
   // with nothing sent.
   async function commit(rotation, cancelled) {
+    if (cancelled()) return false;
     if (rotation.confirmFirst) {
       await window.vaultApi.confirmEnvelope(rotation.expected);
       if (cancelled()) return false;

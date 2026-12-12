@@ -1,6 +1,7 @@
 """Storage warnings: a notification per quota threshold a bucket crosses."""
 
 import itertools
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -13,7 +14,8 @@ from workspace.files.models import GroupStorageQuota, StorageUsage, UserStorageQ
 from workspace.files.services import tree
 from workspace.files.services.content_writes import update_content
 from workspace.files.services.hard_delete import hard_delete_tree
-from workspace.files.services.storage_alerts import next_level
+from workspace.files.services.quota import effective_quota
+from workspace.files.services.storage_alerts import check_bucket, next_level
 from workspace.notifications.models import Notification
 from workspace.users.services.settings import set_setting
 
@@ -143,6 +145,42 @@ class StorageAlertTests(TestCase):
         self._upload(1)
         self.assertEqual(self._warnings(), [])
         self.assertEqual(StorageUsage.objects.get(owner=self.user).warned_level, 0)
+
+    def test_a_write_rolled_back_is_not_checked_by_a_later_commit(self):
+        self._upload(50)
+        UserStorageQuota.objects.filter(user=self.user).update(quota_bytes=60)
+        try:
+            with transaction.atomic():
+                tree.create_file(
+                    self.user, "big.bin", content=ContentFile(b"x", name="big.bin")
+                )
+                raise RuntimeError
+        except RuntimeError:
+            pass
+        other = User.objects.create_user(username="bob", password="pw")
+        self._upload(1, owner=other)
+        self.assertEqual(self._warnings(), [])
+
+    def test_a_check_that_loses_a_race_reads_the_bucket_again(self):
+        self._upload(50)
+        StorageUsage.objects.filter(owner=self.user).update(bytes=96)
+        calls = []
+
+        def another_check_wins_first(owner_id):
+            if not calls:
+                StorageUsage.objects.filter(owner=self.user).update(warned_level=80)
+            calls.append(owner_id)
+            return effective_quota(owner_id)
+
+        with patch(
+            "workspace.files.services.storage_alerts.effective_quota",
+            side_effect=another_check_wins_first,
+        ):
+            check_bucket((self.user.pk, None))
+        warnings = self._warnings()
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(warnings[0].title, "Your storage is 96% full")
+        self.assertEqual(StorageUsage.objects.get(owner=self.user).warned_level, 95)
 
     def test_a_bucket_without_a_quota_never_notifies(self):
         UserStorageQuota.objects.filter(user=self.user).update(quota_bytes=None)

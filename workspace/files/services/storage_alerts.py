@@ -12,6 +12,7 @@ roll back, and runs once per bucket however many rows the transaction wrote.
 
 import logging
 import threading
+from functools import partial
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -55,21 +56,28 @@ def next_level(used, limit, warned):
 def check_after_commit(keys):
     """Check the buckets of *keys* once the current transaction commits.
 
-    A callback is registered on every call: one registered by a transaction
-    that rolled back is gone, while the buckets it left in the set are not.
-    The first callback to run checks them all, the others find nothing left.
+    Each call registers a callback for its own buckets, so a write that
+    rolls back takes its buckets with it. The shared set only lets the first
+    callback of a commit check a bucket and the ones after it skip it.
     """
+    keys = frozenset(keys)
+    _pending_buckets().update(keys)
+    transaction.on_commit(partial(_check_pending, keys), robust=True)
+
+
+def _pending_buckets():
     buckets = getattr(_pending, "buckets", None)
     if buckets is None:
         buckets = _pending.buckets = set()
-    buckets.update(keys)
-    transaction.on_commit(_check_pending, robust=True)
+    return buckets
 
 
-def _check_pending():
-    buckets = getattr(_pending, "buckets", None) or set()
-    _pending.buckets = set()
-    for key in buckets:
+def _check_pending(keys):
+    pending = _pending_buckets()
+    for key in keys:
+        if key not in pending:
+            continue
+        pending.discard(key)
         try:
             check_bucket(key)
         except Exception:
@@ -82,31 +90,41 @@ def _bucket_filter(owner_id, group_id):
     return {"owner_id": owner_id}
 
 
-def check_bucket(key):
+def check_bucket(key, *, attempts=3):
     """Move the bucket of *key* to its level, warning its users of a rise."""
     owner_id, group_id = key
-    usage = (
-        StorageUsage.objects.filter(**_bucket_filter(owner_id, group_id))
-        .values("pk", "bytes", "warned_level")
-        .first()
-    )
-    if usage is None:
-        return
-    if group_id is not None:
-        limit = effective_group_quota(group_id)
-    else:
-        limit = effective_quota(owner_id)
-    warned = usage["warned_level"]
-    level = next_level(usage["bytes"], limit, warned)
-    if level == warned:
-        return
-    with transaction.atomic():
-        # Conditional, so two checks racing on one bucket warn once.
-        moved = StorageUsage.objects.filter(pk=usage["pk"], warned_level=warned).update(
-            warned_level=level
+    for _ in range(attempts):
+        usage = (
+            StorageUsage.objects.filter(**_bucket_filter(owner_id, group_id))
+            .values("pk", "bytes", "warned_level")
+            .first()
         )
-        if moved and level > warned:
-            _warn(owner_id, group_id, used=usage["bytes"], limit=limit, level=level)
+        if usage is None:
+            return
+        if group_id is not None:
+            limit = effective_group_quota(group_id)
+        else:
+            limit = effective_quota(owner_id)
+        warned = usage["warned_level"]
+        level = next_level(usage["bytes"], limit, warned)
+        if level == warned:
+            return
+        with transaction.atomic():
+            # Conditional, so two checks racing on one bucket warn once; the
+            # one that loses reads the bucket again.
+            moved = StorageUsage.objects.filter(
+                pk=usage["pk"], warned_level=warned
+            ).update(warned_level=level)
+            if moved:
+                if level > warned:
+                    _warn(
+                        owner_id,
+                        group_id,
+                        used=usage["bytes"],
+                        limit=limit,
+                        level=level,
+                    )
+                return
 
 
 def _warn(owner_id, group_id, *, used, limit, level):

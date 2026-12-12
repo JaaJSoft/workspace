@@ -318,7 +318,7 @@ test('a kit download leaves what the step says of a rotation in doubt', async ()
   const h = await shown({
     remembered: OLD_KEY,
     rotateEnvelope: async () => { throw new TypeError('network error'); },
-    vaultOnboardingTools: { buildEmergencyKitPdf: (kit) => build(kit) },
+    vaultOnboardingTools: { buildEmergencyKitPdf: () => build() },
   });
   h.component.acknowledged = true;
   await h.component.replace();
@@ -1065,7 +1065,7 @@ test('only the notices that warn are shown as warnings', () => {
 // is the first moment the server is known to be in reach.
 function unanswered(options = {}) {
   const h = harness({ remembered: OLD_KEY, ...options });
-  const { mixin, reads } = root(h, options);
+  const { mixin, reads } = root(h);
   mixin.openRecoveryKeyDialog();
   mixin.recoveryKeyWasShown();
   mixin.recoveryKeyOutcome('sending', ROTATION);

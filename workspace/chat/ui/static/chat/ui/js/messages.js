@@ -794,8 +794,9 @@ window.chatMessagesMixin = function chatMessagesMixin() {
       const body = this.messageBody.trim();
       if (!body || !this.editingMessageUuid) return;
 
+      let resp = null;
       try {
-        const resp = await fetch(
+        resp = await fetch(
           `/api/v1/chat/messages/${this.editingMessageUuid}`,
           {
             method: 'PATCH',
@@ -807,16 +808,18 @@ window.chatMessagesMixin = function chatMessagesMixin() {
             body: JSON.stringify({ body }),
           }
         );
-
-        if (resp.ok) {
-          this._showEdit(await resp.json());
-        }
       } catch (e) {
         console.error('Failed to edit message', e);
       }
 
-      this.editingMessageUuid = null;
-      this.messageBody = '';
+      if (resp && resp.ok) {
+        this._showEdit(await resp.json());
+        this.editingMessageUuid = null;
+        this.messageBody = '';
+        return;
+      }
+      // A refused edit stays open, so its text can be fixed and saved again.
+      window.AppAlert.error(await window.apiErrorFrom(resp, gettext('Could not edit the message.')));
     },
 
     // ── Deleting ───────────────────────────────────────────

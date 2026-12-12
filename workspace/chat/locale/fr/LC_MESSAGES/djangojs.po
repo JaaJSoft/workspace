@@ -42,6 +42,10 @@ msgstr "Le titre et l’objectif sont requis."
 msgid "Could not save the goal. Please try again."
 msgstr "Impossible d’enregistrer l’objectif. Veuillez réessayer."
 
+#: ui/static/chat/ui/js/messages.js
+msgid "Could not edit the message."
+msgstr "Impossible de modifier le message."
+
 #: ui/static/chat/ui/js/bot.js
 msgid "Stop goal"
 msgstr "Arrêter l’objectif"

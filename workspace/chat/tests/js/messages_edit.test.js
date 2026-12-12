@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 
 /**
  * A rendered message bubble, modelling only what the edit path touches:
@@ -27,22 +27,28 @@ function bubble(uuid, body) {
   return el;
 }
 
-function buildApp(bubbles, { editedBody }) {
-  const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/messages.js', {
+function buildApp(bubbles, { editedBody, fetch = null }) {
+  const alerts = [];
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/chat/ui/static/chat/ui/js/messages.js',
+  ], {
     getCSRFToken: () => 'csrf-token',
+    AppAlert: { error: (message) => alerts.push(message) },
     document: {
       querySelectorAll: (sel) =>
         bubbles.filter((b) => sel.includes(b.dataset.messageUuid)),
       createElement: () => ({ className: '', textContent: '' }),
     },
-    fetch: async () => ({
+    fetch: fetch || (async () => ({
       ok: true,
       json: async () => ({
         uuid: 'm1',
         body: editedBody,
         body_html: `<p>${editedBody}</p>`,
       }),
-    }),
+    })),
   });
 
   const app = ctx.chatMessagesMixin();
@@ -55,6 +61,7 @@ function buildApp(bubbles, { editedBody }) {
       if (fn) fn();
     },
   });
+  app.alerts = alerts;
   return app;
 }
 
@@ -127,4 +134,41 @@ test('starting an edit puts the caret at the end of the prefilled body', () => {
 
   assert.equal(textarea.focused, true);
   assert.deepStrictEqual(textarea.selection, ['hello world'.length, 'hello world'.length]);
+});
+
+test('a refused edit says why and stays open with its text', async () => {
+  // Regression: saveEdit closed the edit whatever the answer, so a refused
+  // body (past the length limit, from a page loaded before it) vanished
+  // without a word.
+  const copies = [bubble('m1', 'before')];
+  const app = buildApp(copies, {
+    editedBody: 'too long',
+    fetch: async () => ({
+      ok: false,
+      status: 400,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ body: ['Ensure this field has no more than 20000 characters.'] }),
+    }),
+  });
+
+  await app.saveEdit();
+
+  assert.deepStrictEqual(app.alerts, ['Ensure this field has no more than 20000 characters.']);
+  assert.equal(app.editingMessageUuid, 'm1');
+  assert.equal(app.messageBody, 'too long');
+  assert.equal(copies[0].dataset.body, 'before');
+});
+
+test('an edit lost to the network says so and stays open', async () => {
+  const copies = [bubble('m1', 'before')];
+  const app = buildApp(copies, {
+    editedBody: 'after',
+    fetch: async () => { throw new TypeError('Failed to fetch'); },
+  });
+
+  await app.saveEdit();
+
+  assert.deepStrictEqual(app.alerts, ['Could not edit the message.']);
+  assert.equal(app.editingMessageUuid, 'm1');
+  assert.equal(app.messageBody, 'after');
 });

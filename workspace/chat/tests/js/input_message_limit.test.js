@@ -21,6 +21,16 @@ test('characters left count the trimmed body', () => {
   assert.equal(makeComposer('  hello \n').messageCharsLeft(), 95);
 });
 
+test('the ends the server trims are not counted, U+0085 and U+001C included', () => {
+  // String#trim keeps both: a body at the limit read one character too long.
+  assert.equal(makeComposer('\x1c' + 'x'.repeat(100) + '\x85').messageTooLong(), false);
+});
+
+test('a U+FEFF the server keeps is counted', () => {
+  // Python strips the U+0085 and stops there; String#trim would take the U+FEFF too.
+  assert.equal(makeComposer('x'.repeat(100) + '﻿\x85').messageTooLong(), true);
+});
+
 test('an emoji counts as one character, like the server counts it', () => {
   assert.equal(makeComposer('😀😀').messageCharsLeft(), 98);
 });

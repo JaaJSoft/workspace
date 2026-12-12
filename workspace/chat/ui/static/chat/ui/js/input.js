@@ -183,10 +183,14 @@ window.chatInputMixin = function chatInputMixin() {
       return el ? JSON.parse(el.textContent) : Infinity;
     },
 
-    // Counted like the server counts: the trimmed body, in code points, so an
-    // emoji is one character and not the two UTF-16 units of `.length`.
+    // Counted like the server counts, in code points, so an emoji is one
+    // character and not the two UTF-16 units of `.length`. The body is sent
+    // trimmed by String#trim, then trimmed again by Python's str.strip, which
+    // also takes U+001C-U+001F and U+0085 and leaves U+FEFF.
     messageCharsLeft() {
-      const body = (this.messageBody || '').trim();
+      const pythonSpace = '[\\t-\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]';
+      const pythonEnds = new RegExp(`^${pythonSpace}+|${pythonSpace}+$`, 'g');
+      const body = (this.messageBody || '').trim().replace(pythonEnds, '');
       const surrogatePairs = body.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g);
       const length = body.length - (surrogatePairs ? surrogatePairs.length : 0);
       return this.messageMaxLength() - length;

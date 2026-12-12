@@ -1443,3 +1443,37 @@ msgstr "nouvelle discussion"
 msgctxt "command palette keyword"
 msgid "message"
 msgstr "message"
+
+#: ui/templates/chat/ui/index.html
+msgid "Conversations to show"
+msgstr "Conversations à afficher"
+
+#: ui/templates/chat/ui/index.html
+msgctxt "conversations"
+msgid "All"
+msgstr "Toutes"
+
+#: ui/templates/chat/ui/index.html
+msgctxt "conversations"
+msgid "Unread"
+msgstr "Non lues"
+
+#: ui/templates/chat/ui/index.html
+msgid "Mark all as read"
+msgstr "Tout marquer comme lu"
+
+#: ui/templates/chat/ui/partials/conversation_list.html
+msgid "You are all caught up"
+msgstr "Vous êtes à jour"
+
+#: ui/templates/chat/ui/partials/conversation_list.html
+msgid "Show all conversations"
+msgstr "Afficher toutes les conversations"
+
+#: ui/templates/chat/ui/partials/help_dialog.html
+msgid "Next unread conversation"
+msgstr "Conversation non lue suivante"
+
+#: ui/templates/chat/ui/partials/help_dialog.html
+msgid "Previous unread conversation"
+msgstr "Conversation non lue précédente"

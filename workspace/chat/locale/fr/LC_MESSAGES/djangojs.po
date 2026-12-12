@@ -472,3 +472,11 @@ msgstr "Impossible de rejoindre l'appel."
 #: ui/static/chat/ui/js/bot.js
 msgid "Round %(round)s · %(elapsed)s"
 msgstr "Tour %(round)s · %(elapsed)s"
+
+#: ui/static/chat/ui/js/conversations.js
+msgid "No unread conversations"
+msgstr "Aucune conversation non lue"
+
+#: ui/static/chat/ui/js/conversations.js
+msgid "Could not mark the conversations as read"
+msgstr "Impossible de marquer les conversations comme lues"

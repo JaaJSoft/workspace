@@ -188,6 +188,23 @@ class GetUnreadCountsTests(ChatAuthzMixin, TestCase):
         counts = get_unread_counts(self.alice)
         self.assertEqual(counts["total"], 0)
 
+    def test_a_conversation_set_to_nothing_keeps_its_count_out_of_the_total(self):
+        quiet = self._make_conversation(members=[self.alice])
+        loud = self._make_conversation(members=[self.alice])
+        ConversationMember.objects.filter(conversation=quiet, user=self.alice).update(
+            unread_count=4,
+            notification_level=ConversationMember.NotificationLevel.NONE,
+        )
+        ConversationMember.objects.filter(conversation=loud, user=self.alice).update(
+            unread_count=1,
+            notification_level=ConversationMember.NotificationLevel.MENTIONS,
+        )
+
+        counts = get_unread_counts(self.alice)
+
+        self.assertEqual(counts["total"], 1)
+        self.assertEqual(counts["conversations"], {str(quiet.pk): 4, str(loud.pk): 1})
+
 
 # ── dm_partners ─────────────────────────────────────────────────
 

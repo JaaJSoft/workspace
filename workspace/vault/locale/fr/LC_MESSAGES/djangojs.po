@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-12 15:08+0000\n"
+"POT-Creation-Date: 2026-12-12 16:35+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -426,12 +426,12 @@ msgstr ""
 
 #: ui/static/vault/ui/js/vault_recovery_key.js
 msgid ""
-"Your recovery key was not replaced: nothing changed. The new key you were "
-"shown opens nothing - discard it, and any emergency kit saved with it."
+"Your recovery key was not replaced. The new key you were shown opens nothing "
+"- discard it, and any emergency kit saved with it."
 msgstr ""
-"Votre clé de récupération n’a pas été remplacée : rien n’a changé. La "
-"nouvelle clé qui vous a été montrée n’ouvre rien - jetez-la, ainsi que tout "
-"kit de secours enregistré avec elle."
+"Votre clé de récupération n’a pas été remplacée. La nouvelle clé qui vous a "
+"été montrée n’ouvre rien - jetez-la, ainsi que tout kit de secours "
+"enregistré avec elle."
 
 #: ui/static/vault/ui/js/vault_recovery_key.js
 msgid ""
@@ -451,10 +451,6 @@ msgstr ""
 "Votre clé de récupération a bien été remplacée. Gardez la nouvelle clé et "
 "son kit de secours, et déverrouillez désormais avec elle : c’est ce qui "
 "retire l’ancienne."
-
-#: ui/static/vault/ui/js/vault_recovery_key.js
-msgid "Master password is incorrect."
-msgstr "Le mot de passe principal est incorrect."
 
 #: ui/static/vault/ui/js/vault_recovery_key.js
 msgid "Master password or recovery key is incorrect."

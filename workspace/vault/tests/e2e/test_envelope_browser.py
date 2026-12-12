@@ -34,6 +34,9 @@ ENVELOPE_COLUMNS = (
 )
 ROTATE_ROUTE = "**/api/v1/vault/account/rotate"
 ENVELOPE_ROUTE = "**/api/v1/vault/account"
+# The start of what the unlock form and the two dialogs say when the account
+# did not open with a key the device remembers: the password or that key.
+REMEMBERED_KEY_REFUSED = "text=That did not open this account"
 
 
 def _envelope(user):
@@ -72,6 +75,22 @@ class EnvelopeBrowserCase(VaultBrowserCase):
         page.wait_for_function(
             "() => window.vaultSession && !window.vaultSession.isUnlocked()",
             timeout=60000,
+        )
+
+    def _remembered(self, page=None):
+        return (page or self.page).evaluate(
+            "() => window.vaultSession.rememberedSecret()"
+        )
+
+    def _remember_a_stale_key(self):
+        """What a device holds once the key was replaced from another one: a
+        well-formed key that no longer opens the account."""
+        return self.page.evaluate(
+            """() => {
+                const stale = window.vaultCrypto.crockfordEncode(new Uint8Array(32).fill(7));
+                window.vaultSession.rememberDevice(stale);
+                return stale;
+            }"""
         )
 
     def _rotate_requests(self):
@@ -272,9 +291,42 @@ class PasswordChangeBrowserTests(EnvelopeBrowserCase):
         before = _envelope(self.user)
         self._fill_dialog(current="not-the-password-at-all")
         self.page.click("[data-testid=password-submit]")
-        self.page.wait_for_selector("text=Current password is incorrect", timeout=60000)
+        # The device remembers the key, which the user cannot see: the dialog
+        # cannot say which of the two failed.
+        self.page.wait_for_selector(REMEMBERED_KEY_REFUSED, timeout=60000)
         self.assertEqual(seen, [])
         self.assertEqual(_envelope(self.user), before)
+
+    def test_a_change_made_with_a_typed_key_drops_the_stale_one_the_device_held(self):
+        stale = self._remember_a_stale_key()
+        self._fill_dialog()
+        self.assertEqual(self.page.locator("[data-testid=password-secret]").count(), 0)
+        self.page.click("[data-testid=password-submit]")
+        self.page.wait_for_selector(REMEMBERED_KEY_REFUSED, timeout=60000)
+        self.assertEqual(self._remembered(), stale)
+
+        # The device's key is set aside, not printed, and stays where it is
+        # until a key is proved right.
+        self.page.click("[data-testid=password-another-key]")
+        field = self.page.locator("[data-testid=password-secret]")
+        field.wait_for()
+        self.assertEqual(field.input_value(), "")
+        self.page.wait_for_function(
+            "() => document.activeElement.matches('[data-testid=password-secret]')"
+        )
+        self.assertEqual(self._remembered(), stale)
+        field.fill(self.secret)
+        self.page.click("[data-testid=password-submit]:not([disabled])")
+        self.page.wait_for_selector("text=Password changed", timeout=60000)
+
+        # The gate that follows asks for the key, empty, instead of offering
+        # the stale one with the new password.
+        self.assertIsNone(self._remembered())
+        gate_field = self.page.locator("input[spellcheck='false']")
+        gate_field.wait_for()
+        self.assertEqual(gate_field.input_value(), "")
+        self._unlock_on(self.page, NEW_PASSWORD)
+        self._wait_unlocked(self.page)
 
 
 RECOVERY_KEY = "[data-recovery-key]"
@@ -317,11 +369,6 @@ class RecoveryKeyBrowserTests(EnvelopeBrowserCase):
     def _confirm(self):
         self.page.check("[data-testid=recovery-acknowledged]")
         self.page.click("[data-testid=recovery-replace]")
-
-    def _remembered(self, page=None):
-        return (page or self.page).evaluate(
-            "() => window.vaultSession.rememberedSecret()"
-        )
 
     def _unlock_with(self, page, secret, password=GOOD_PASSWORD):
         """Unlock *page* with a key typed by hand, whatever the field held."""
@@ -442,10 +489,49 @@ class RecoveryKeyBrowserTests(EnvelopeBrowserCase):
         self._open_dialog()
         self.page.fill("[data-testid=recovery-password]", "not-the-password-at-all")
         self.page.click("[data-testid=recovery-prepare]")
-        self.page.wait_for_selector("text=Master password is incorrect", timeout=60000)
+        # The device remembers the key, which the user cannot see: the dialog
+        # cannot say which of the two failed.
+        self.page.wait_for_selector(REMEMBERED_KEY_REFUSED, timeout=60000)
         self.assertEqual(self.page.locator(RECOVERY_KEY).count(), 0)
         self.assertEqual(seen, [])
         self.assertEqual(_envelope(self.user), before)
+
+    def test_a_remembered_key_replaced_elsewhere_gives_way_to_the_one_typed(self):
+        seen = self._rotate_requests()
+        before = _envelope(self.user)
+        stale = self._remember_a_stale_key()
+        self._open_dialog()
+        self.assertEqual(self.page.locator("[data-testid=recovery-secret]").count(), 0)
+        self.page.fill("[data-testid=recovery-password]", GOOD_PASSWORD)
+        self.page.click("[data-testid=recovery-prepare]")
+        self.page.wait_for_selector(REMEMBERED_KEY_REFUSED, timeout=60000)
+        self.assertEqual(self.page.locator(RECOVERY_KEY).count(), 0)
+
+        # The device's key is set aside, not printed, and stays where it is
+        # until a key is proved right.
+        self.page.click("[data-testid=recovery-another-key]")
+        field = self.page.locator("[data-testid=recovery-secret]")
+        field.wait_for()
+        self.assertEqual(field.input_value(), "")
+        self.page.wait_for_function(
+            "() => document.activeElement.matches('[data-testid=recovery-secret]')"
+        )
+        self.assertEqual(self._remembered(), stale)
+        field.fill(self.secret)
+        self.page.click("[data-testid=recovery-prepare]")
+        self.page.wait_for_selector(RECOVERY_KEY, timeout=60000)
+        new_secret = self.page.inner_text(RECOVERY_KEY)
+        self.assertEqual(seen, [])
+        self.assertEqual(_envelope(self.user), before)
+
+        # The device remembered a key when the dialog came up: it is handed
+        # the new one, and the stale one is gone.
+        self.assertTrue(self.page.is_checked("[data-testid=recovery-remember]"))
+        self._confirm()
+        self.page.wait_for_selector(KEY_REPLACED_NOTICE, timeout=60000)
+        self.assertEqual(self._remembered(), new_secret)
+        self._unlock_on(self.page)
+        self._wait_unlocked(self.page)
 
     def test_cancelling_once_the_key_is_shown_changes_nothing_and_says_so(self):
         seen = self._rotate_requests()
@@ -748,6 +834,78 @@ class RecoveryKeyBrowserTests(EnvelopeBrowserCase):
         route.fulfill(response=response)
         self.page.wait_for_selector(KEY_LANDED_NOTICE, timeout=30000)
         self.assertIsNone(self._remembered())
+        self.assertTrue(self.page.evaluate("() => window.vaultSession.isUnlocked()"))
+
+    def test_an_answer_that_comes_while_the_new_key_is_typed_at_the_gate_leaves_it_there(
+        self,
+    ):
+        """The answer is held and a lock takes the dialog. At the gate the
+        user sets the remembered key aside and types the new one; the answer
+        that then tells the device to forget must not empty that field."""
+        new_secret = self._draw_a_new_key()
+        self.page.uncheck("[data-testid=recovery-remember]")
+        held = []
+
+        def hold(route):
+            # The server applies the rotation, and its answer waits here.
+            held.append((route, route.fetch()))
+
+        self.page.route(ROTATE_ROUTE, hold)
+        self._confirm()
+        self._wait_for_the_warning_to_go()
+        for _ in range(100):
+            if held:
+                break
+            self.page.wait_for_timeout(100)
+        self.assertEqual(len(held), 1)
+
+        self.page.evaluate("() => window.vaultSession.lock()")
+        self.page.wait_for_selector(KEY_UNSETTLED_NOTICE)
+        self.page.locator("details > summary").click()
+        self.page.get_by_role("button", name="Replace", exact=True).click()
+        self.page.fill("input[spellcheck='false']", new_secret)
+
+        route, response = held[0]
+        route.fulfill(response=response)
+        self.page.wait_for_selector(KEY_REPLACED_NOTICE, timeout=30000)
+        self.assertIsNone(self._remembered())
+        self.assertEqual(self.page.input_value("input[spellcheck='false']"), new_secret)
+        self.page.fill("input[autocomplete='current-password']", GOOD_PASSWORD)
+        self.page.click("button:has-text('Unlock')")
+        self._wait_unlocked(self.page)
+
+    def test_the_first_step_can_be_left_while_it_reads_the_account(self):
+        """The first step sends nothing. A read that stalls must not hold its
+        user in the dialog: Cancel takes it, and the key that read would have
+        led to is never shown."""
+        seen = self._rotate_requests()
+        before = _envelope(self.user)
+        self._open_dialog()
+        held = []
+        self.page.route(ENVELOPE_ROUTE, held.append)
+        self.page.fill("[data-testid=recovery-password]", GOOD_PASSWORD)
+        self.page.click("[data-testid=recovery-prepare]")
+        for _ in range(100):
+            if held:
+                break
+            self.page.wait_for_timeout(100)
+        self.assertEqual(len(held), 1)
+
+        self.page.click("[data-testid=recovery-cancel]")
+        self.page.wait_for_selector("[data-testid=recovery-password]", state="detached")
+        with self.page.expect_response(ENVELOPE_ROUTE):
+            held[0].continue_()
+        self.page.unroute(ENVELOPE_ROUTE)
+
+        # The read came back to a dialog that had left: no key was shown, so
+        # opening the dialog again and leaving it has nothing to call void.
+        self._open_dialog()
+        self.assertEqual(self.page.locator(RECOVERY_KEY).count(), 0)
+        self.page.keyboard.press("Escape")
+        self.page.wait_for_selector("[data-testid=recovery-password]", state="detached")
+        self.assertEqual(self.page.locator("[data-testid=recovery-notice]").count(), 0)
+        self.assertEqual(seen, [])
+        self.assertEqual(_envelope(self.user), before)
         self.assertTrue(self.page.evaluate("() => window.vaultSession.isUnlocked()"))
 
     def test_an_account_with_no_vault_is_told_what_became_of_a_key_too(self):

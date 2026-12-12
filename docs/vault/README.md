@@ -100,6 +100,13 @@ rules as the setup. The recovery key does not change. The vault then locks and
 asks for the new password. Until the new password has been used once, the old
 one still opens the account, with a banner saying so.
 
+A device may remember a recovery key that was replaced from another device
+since. The dialog then refuses, saying that the password or that key is wrong:
+*Use another key* asks for the one from the emergency kit instead. The same
+holds when replacing the recovery key. A password changed with a typed key
+makes the device forget the one it held, so the unlock that follows asks for
+the key.
+
 ## Replacing the recovery key
 
 *Recovery key* in the sidebar replaces the key when someone else may have seen
@@ -120,10 +127,11 @@ meantime, the page says that it can no longer tell, and stops waiting: the key
 in use is then the one that unlocks without the banner about a previous password
 or recovery key.
 
-The vault then locks and asks for the new key. Until the new key has been used
-once, the old one still opens the account, with a banner saying so. After that,
-a device that remembered the old key is asked for the new one. The master
-password does not change, and no vault is re-encrypted.
+The vault then locks and asks for the new key. The old one still opens the
+account, with a banner saying so, until an unlock with the new key has told the
+server to drop it. The first one normally does; if its request fails, the next
+one does. After that, a device that remembered the old key is asked for the new
+one. The master password does not change, and no vault is re-encrypted.
 
 ## Export
 

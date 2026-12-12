@@ -18,18 +18,31 @@ function harness(overrides = {}) {
   const buffers = [];
   const zeroAtSend = [];
   const order = [];
+  // What a change that went through does once the server has answered.
+  const ending = [];
+  const decoded = [];
+  const focused = [];
   const session = { locks: 0, remembered: overrides.remembered || null };
   const fresh = (n) => { const b = Uint8Array.from({ length: 4 }, () => n); buffers.push(b); return b; };
   const ctx = loadScripts(
     [
+      // For the one sentence the gate and the dialogs share.
+      'workspace/vault/ui/static/vault/ui/js/vault_unlock.js',
       'workspace/vault/ui/static/vault/ui/js/envelope_rotation.js',
+      'workspace/vault/ui/static/vault/ui/js/opening_key.js',
       'workspace/vault/ui/static/vault/ui/js/vault_password_floor.js',
       'workspace/vault/ui/static/vault/ui/js/vault_password.js',
     ],
     {
       vaultCrypto: {
         CURRENT_SUITE: { kdf: CURRENT },
-        crockfordDecode: overrides.crockfordDecode || (() => fresh(9)),
+        // One byte value per key, dashes and case aside, as the real decoder
+        // reads them: enough to tell two keys apart.
+        crockfordDecode: overrides.crockfordDecode || ((text) => {
+          decoded.push(text);
+          return fresh(text.replace(/-/g, '').toUpperCase().charCodeAt(0));
+        }),
+        equalBytes: (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]),
         fromBase64Url: () => new Uint8Array(32),
       },
       vaultEnvelope: {
@@ -70,8 +83,9 @@ function harness(overrides = {}) {
       },
       vaultSession: {
         rememberedSecret: () => session.remembered,
+        forgetDevice: () => { ending.push('forget'); session.remembered = null; },
         envelopeWrites: overrides.envelopeWrites || (() => null),
-        lock: () => { session.locks += 1; },
+        lock: () => { ending.push('lock'); session.locks += 1; },
       },
       fetch: async () => ({ ok: true, text: async () => '' }),
       crypto: globalThis.crypto,
@@ -80,8 +94,10 @@ function harness(overrides = {}) {
   );
   const component = ctx.vaultPasswordChange();
   const events = [];
-  component.$dispatch = (name) => events.push(name);
-  return { ctx, component, posts, derived, buffers, session, events, zeroAtSend, order };
+  component.$dispatch = (name) => { ending.push('told'); events.push(name); };
+  component.$root = { querySelector: (selector) => ({ focus: () => focused.push(selector) }) };
+  component.$nextTick = (callback) => callback();
+  return { ctx, component, posts, derived, decoded, buffers, session, events, zeroAtSend, order, ending, focused };
 }
 
 // Opens the floor without a network round trip: the floor's own behaviour is
@@ -115,18 +131,107 @@ test('a wrong current password sends nothing', async () => {
   assert.equal(h.session.locks, 0);
 });
 
-test('with a remembered key, a failed open can only blame the password', async () => {
-  const h = harness({ remembered: 'B'.repeat(53), openKeys: async () => { throw new Error('tag mismatch'); } });
+// --- a key this device remembers, which may have been replaced from elsewhere
+
+const DEVICE_KEY = 'B'.repeat(53);
+const TYPED_KEY = 'C'.repeat(53);
+
+test('with a remembered key, a failed open blames neither the password nor the key alone', async () => {
+  const h = harness({ remembered: DEVICE_KEY, openKeys: async () => { throw new Error('tag mismatch'); } });
   h.component.init();
   ready(h.component, { secretText: h.component.secretText });
   await h.component.submit();
-  assert.equal(h.component.error, 'Current password is incorrect.');
+  // The same tag fails for both, and the key is one the user cannot see:
+  // the message names the two causes, in the unlock form's words.
+  assert.match(h.component.error, /Either the master password is wrong/);
+  assert.match(h.component.error, /the recovery key remembered on this device is not the right one/);
+  assert.match(h.component.error, /was replaced since/);
   assert.deepStrictEqual(h.posts, []);
+  // A mistyped password fails the same way: the device keeps its key.
+  assert.equal(h.session.remembered, DEVICE_KEY);
+  assert.equal(h.component.secretRemembered, true);
+});
+
+test('setting the remembered key aside asks for one, and leaves the device as it is', () => {
+  const h = harness({ remembered: DEVICE_KEY });
+  h.component.init();
+  assert.equal(h.component.secretRemembered, true);
+  h.component.typeAnotherKey();
+  assert.equal(h.component.secretRemembered, false);
+  assert.equal(h.component.secretText, '', 'the remembered key was printed into the field');
+  assert.deepStrictEqual(h.focused, ['[data-opening-key]']);
+  assert.equal(h.session.remembered, DEVICE_KEY);
+  ready(h.component, { secretText: '' });
+  assert.equal(h.component.canSubmit(), false);
+  h.component.secretText = TYPED_KEY;
+  assert.equal(h.component.canSubmit(), true);
+});
+
+async function changedWith(typed, overrides = {}) {
+  const h = harness({ remembered: DEVICE_KEY, ...overrides });
+  h.component.init();
+  if (typed !== null) h.component.typeAnotherKey();
+  ready(h.component, { secretText: typed === null ? h.component.secretText : typed });
+  await h.component.submit();
+  return h;
+}
+
+test('a key typed in place of the remembered one opens the account and seals it again', async () => {
+  const h = await changedWith(TYPED_KEY);
+  assert.equal(h.posts.length, 1, h.component.error);
+  assert.deepStrictEqual(h.decoded.slice(0, 1), [TYPED_KEY]);
+});
+
+test('a change made with a typed key drops another key the device held, before the gate comes up', async () => {
+  const h = await changedWith(TYPED_KEY);
+  // The page reads the device when it is told, and the lock puts the gate on
+  // screen: a key still there at either moment is offered with the new
+  // password, and fails as a wrong password does.
+  assert.deepStrictEqual(h.ending, ['forget', 'told', 'lock']);
+  assert.equal(h.session.remembered, null);
+});
+
+test('the device keeps its key when that is the one typed again, however it was spelled', async () => {
+  const spelled = DEVICE_KEY.toLowerCase().replace(/(.{4})/g, '$1-');
+  const h = await changedWith(spelled);
+  assert.deepStrictEqual(h.ending, ['told', 'lock']);
+  assert.equal(h.session.remembered, DEVICE_KEY);
+});
+
+test('a change made with the key the device remembers leaves it there', async () => {
+  const h = await changedWith(null);
+  assert.deepStrictEqual(h.ending, ['told', 'lock']);
+  assert.equal(h.session.remembered, DEVICE_KEY);
+});
+
+test('a device key that no longer decodes is dropped once another key went through', async () => {
+  const h = await changedWith(TYPED_KEY, {
+    crockfordDecode: (text) => {
+      if (text === DEVICE_KEY) throw new Error('bad symbol');
+      return Uint8Array.of(3, 3, 3, 3);
+    },
+  });
+  assert.deepStrictEqual(h.ending, ['forget', 'told', 'lock']);
+});
+
+test('a change that was refused leaves the device its key', async () => {
+  const h = await changedWith(TYPED_KEY, {
+    rotateEnvelope: async () => { const e = new Error('x'); e.status = 409; throw e; },
+  });
+  assert.deepStrictEqual(h.ending, []);
+  assert.equal(h.session.remembered, DEVICE_KEY);
+});
+
+test('a device that remembers nothing has nothing to drop', async () => {
+  const h = harness();
+  ready(h.component);
+  await h.component.submit();
+  assert.deepStrictEqual(h.ending, ['told', 'lock']);
 });
 
 test('a recovery key that does not decode says so, sends nothing and asks for the key', async () => {
   const h = harness({
-    remembered: 'B'.repeat(53),
+    remembered: DEVICE_KEY,
     crockfordDecode: () => { throw new Error('bad symbol'); },
   });
   h.component.init();
@@ -290,11 +395,17 @@ test('a generated password fills both fields and is followed until the user type
 test('the root mixin closes the dialog on lock and shows the notice after a change', () => {
   const h = harness();
   const root = h.ctx.vaultResealDialogMixin();
+  // The unlock mixin's, spread into the same root.
+  let deviceReads = 0;
+  root.readRememberedSecret = () => { deviceReads += 1; };
   root.openPasswordDialog();
   assert.equal(root.passwordDialogOpen, true);
   root.passwordChangeSucceeded();
   assert.equal(root.passwordDialogOpen, false);
   assert.equal(root.passwordChangedNotice, true);
+  // The dialog may have dropped the device's key: the gate that follows
+  // must ask for one instead of offering what it read at page load.
+  assert.equal(deviceReads, 1);
   root.openPasswordDialog();
   assert.equal(root.passwordChangedNotice, false);
   root.closePasswordDialog();
@@ -306,6 +417,7 @@ test('a copied master password is named and outlives an entry password', async (
   const ctx = loadScripts(
     [
       'workspace/vault/ui/static/vault/ui/js/clipboard.js',
+      'workspace/vault/ui/static/vault/ui/js/opening_key.js',
       'workspace/vault/ui/static/vault/ui/js/vault_password_floor.js',
       'workspace/vault/ui/static/vault/ui/js/vault_password.js',
     ],

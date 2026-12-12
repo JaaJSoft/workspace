@@ -30,6 +30,12 @@ window.vaultUnlockMixin = (function () {
     'password-or-recovery-key': gettext('That did not open this account. Either the master password is wrong, or the recovery key remembered on this device is not the right one: it was replaced since, or it belongs to another account. Both fail the same way. Nothing was sent to the server.'),
   };
 
+  // The dialogs that open the account again from its credentials meet the
+  // same failure with a remembered key, and say it in the same words.
+  window.vaultRememberedKeyRefusedText = function () {
+    return MESSAGES['password-or-recovery-key'];
+  };
+
   return function vaultUnlockMixin() {
     return {
       state: 'locked',

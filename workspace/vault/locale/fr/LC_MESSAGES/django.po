@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-12 15:46+0000\n"
+"POT-Creation-Date: 2026-12-12 16:34+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -941,6 +941,21 @@ msgstr ""
 msgid "Create a vault"
 msgstr "Créer un coffre-fort"
 
+#: ui/templates/vault/ui/partials/opening_key_field.html
+#: ui/templates/vault/ui/partials/unlock_form.html
+msgid "From your emergency kit. Dashes and case are ignored."
+msgstr "Depuis votre kit de secours. Tirets et casse ignorés."
+
+#: ui/templates/vault/ui/partials/opening_key_field.html
+msgid "Recovery key remembered on this device. It is used without being shown."
+msgstr ""
+"Clé de récupération mémorisée sur cet appareil. Elle est utilisée sans être "
+"affichée."
+
+#: ui/templates/vault/ui/partials/opening_key_field.html
+msgid "Use another key"
+msgstr "Autre clé"
+
 #: ui/templates/vault/ui/partials/password_dialog.html
 msgid "Change master password"
 msgstr "Changer le mot de passe principal"
@@ -956,19 +971,6 @@ msgstr ""
 #: ui/templates/vault/ui/partials/password_dialog.html
 msgid "Current master password"
 msgstr "Mot de passe principal actuel"
-
-#: ui/templates/vault/ui/partials/password_dialog.html
-#: ui/templates/vault/ui/partials/recovery_key_dialog.html
-#: ui/templates/vault/ui/partials/unlock_form.html
-msgid "From your emergency kit. Dashes and case are ignored."
-msgstr "Depuis votre kit de secours. Tirets et casse ignorés."
-
-#: ui/templates/vault/ui/partials/password_dialog.html
-#: ui/templates/vault/ui/partials/recovery_key_dialog.html
-msgid "Recovery key remembered on this device. It is used without being shown."
-msgstr ""
-"Clé de récupération mémorisée sur cet appareil. Elle est utilisée sans être "
-"affichée."
 
 #: ui/templates/vault/ui/partials/password_dialog.html
 msgid "New master password"

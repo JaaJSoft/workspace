@@ -313,7 +313,9 @@ same `rotate` endpoint. From a dialog in the sidebar, in two steps.
 Showing before sending is deliberate. A page left between the two steps has
 changed nothing, and it says that the key it showed opens nothing when the
 dialog closes or the vault locks. A reload loses that notice with the page:
-nothing then says it.
+nothing then says it. The notice speaks of the key and of nothing else: a lock
+that falls between the `confirm` and the `rotate` of step 2 leaves it too, and
+that `confirm` did retire the envelope before the current one.
 The other way round, a page lost after the rotation would leave the current
 envelope under a key nobody ever saw.
 
@@ -359,7 +361,9 @@ itself, which the page tells by the envelope that unlock opened and not by the
 previous-credentials flag: the old key opens the current envelope right up to
 the moment the rotation lands. That unlock chose what the device keeps. A
 rotation the page itself put in place locks the session the old key had opened,
-as a replacement does. Until it is settled no second replacement starts from
+as a replacement does: the one the check began in, or one opened since through
+the envelope the rotation replaces, which was still the current one while the
+copy was on its way. Until it is settled no second replacement starts from
 that page: asking for the dialog runs the same check instead, because a page
 with two keys in doubt could only answer for the last.
 
@@ -367,24 +371,52 @@ An answer can outlive its dialog. A lock takes the dialog while the request is
 out, and the user may have unlocked again by the time it comes. If the new key
 itself opened that session, the dialog applies none of its own choices: what the
 device remembers is that unlock's, and a session that has proved the key is not
-locked. The page says what was found. In every other case the session locks, as
-after any replacement, and the device ends up holding the new key only where the
-dialog asked for it and nothing was decided since - a device told to forget
-while the answer was out stays that way, and a key it was handed meanwhile is an
-older one, which it drops.
+locked. The page says what was found. If that session went through an envelope
+from after the rotation - the new key was replaced in turn from another device -
+the dialog applies nothing either, and the page says that the account has moved
+on. In every other case the session locks, as after any replacement, and the
+device ends up holding the new key only where the dialog asked for it and
+nothing was decided since - a device told to forget while the answer was out
+stays that way, and a key it was handed meanwhile is an older one, which it
+drops. The unlock form then reads the device again, except over a key being
+typed at a gate that came up meanwhile.
 
 On success the key this device remembers is replaced or dropped, the session
 locks, and the next unlock opens the current envelope with the new key and sends
-`confirm`. The cost is the one a password change accepts: until that unlock, the
-previous envelope still opens with the **old** secret key. A device that
-remembers the old key keeps opening through it during that window, with the
-banner, and is asked for the new one afterwards.
+`confirm`. The cost is the one a password change accepts: until that `confirm`
+is applied, the previous envelope still opens with the **old** secret key. It is
+sent once the session is open and never awaited, so an unlock whose `confirm`
+failed leaves the old key working until the next one. A device that remembers
+the old key keeps opening through it during that window, with the banner, and is
+asked for the new one afterwards.
+
+### A remembered key that no longer opens
+
+Both dialogs open the account again from its credentials, and use a key the
+device remembers without printing it, as the unlock form does. That key may
+have been replaced from another device since. It then decodes, opens nothing,
+and fails with the very tag a wrong password fails with, so the dialog cannot
+tell which of the two is wrong: it says both, in the unlock form's words, and
+*Use another key* sets the device's key aside for the one the user types. The
+field comes up empty, and the choice holds until the dialog closes.
+
+Setting a key aside leaves the device as it is, because a mistyped password
+fails the same way. Only a dialog that went through knows which key was right:
+
+- a **password change** made with another key than the device holds drops the
+  device's, compared as the bytes they decode to. The account now opens with
+  the key that was typed, and the gate that follows would otherwise offer the
+  other one with the new password, where it fails as a wrong password does;
+- a **replacement** hands the device the new key or drops the one it held, as
+  it does for any device.
 
 A replacement does not change the private keys. An envelope copied before it,
 from the database or through the account's own Workspace session, still opens
-with the old secret key and the password. What it ends is the use of a leaked
-key against the envelope the server holds from then on - and the master password
-stays the other half either way.
+with the old secret key and the password - and so does one copied after it, for
+as long as the server keeps the previous envelope and serves it with the
+account. What a replacement ends is the use of a leaked key against the
+envelope the server holds once `confirm` has dropped the previous one - and the
+master password stays the other half either way.
 
 ## The export archive
 
@@ -448,11 +480,12 @@ WebAssembly is inlined into it deliberately: one artifact to verify in CI, and
 one fewer request at the most sensitive moment of the flow.
 
 The PDF generator and the password strength estimator would each break that
-budget on their own. They serve onboarding, password rotation and recovery key
-replacement only, never unlocking and never the entry pages. The PDF generator
-ships as a second bundle, `vault-onboarding.js`: the onboarding page loads it
-with its other scripts, and the vault page fetches it when the recovery key
-dialog opens.
+budget on their own, and neither serves unlocking or the entry pages. The PDF
+generator serves onboarding and recovery key replacement. It ships as a second
+bundle, `vault-onboarding.js`: the onboarding page loads it with its other
+scripts, and the vault page fetches it when the recovery key dialog opens. The
+estimator serves the dialogs that take a new secret: onboarding, password
+rotation and the export's passphrase.
 The strength estimator is not the vault's alone - the account password form
 shows the same meter - so it lives in the shared `password-strength.js` bundle
 under `common`, which the onboarding page loads next to its own. The integrity

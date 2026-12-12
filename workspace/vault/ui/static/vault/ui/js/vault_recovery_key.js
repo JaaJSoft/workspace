@@ -82,13 +82,13 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
     // Whether a copy of that rotation is out right now, the dialog's or this
     // page's own. Its answer will say, and a second copy would only race it.
     recoveryKeyInFlight: false,
-    // How many times this page was unlocked: what tells a check that the
-    // session it started in is still the one on screen.
-    recoveryKeyUnlocks: 0,
     // The stored envelope the last unlock opened, by its wrapped key: what
-    // tells whether the new key itself has unlocked this page. Kept across a
-    // lock, where an answer long in coming still has to ask.
+    // tells whether the new key itself has unlocked this page, or the old one
+    // again, while an answer was out. Kept across a lock, where an answer long
+    // in coming still has to ask.
     recoveryKeyOpenedBy: null,
+    // What the unlock form's key field held as the rotation left.
+    recoveryKeyGateHeld: null,
 
     // One rotation in doubt at a time. A second replacement started over it
     // would leave two keys that may each be the one in place, and a page
@@ -128,7 +128,10 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
     recoveryKeyNoticeText() {
       if (this.recoveryKeyNotice === 'superseded') return window.vaultRecoveryKeySupersededText();
       if (this.recoveryKeyNotice === 'discarded') {
-        return gettext('Your recovery key was not replaced: nothing changed. The new key you were shown opens nothing - discard it, and any emergency kit saved with it.');
+        // Of the key, and no more: a replacement that left after its owner
+        // asked for it may have confirmed the envelope in place first, which
+        // retires the credentials before it.
+        return gettext('Your recovery key was not replaced. The new key you were shown opens nothing - discard it, and any emergency kit saved with it.');
       }
       if (this.recoveryKeyNotice === 'unsettled') {
         return gettext('This page could not check whether your recovery key was replaced. Keep the new key and its emergency kit with the old ones for now: this page checks again at your next unlock.');
@@ -152,7 +155,7 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
       // In place, and heard by a page the new key has unlocked since the
       // dialog sent it: nothing of that dialog's choices was applied.
       if (outcome === 'found') {
-        this.recoveryKeyFound(rotation, window.vaultSession.rememberedSecret());
+        this.recoveryKeyFound(rotation, window.vaultSession.rememberedSecret(), this.secretText);
         return;
       }
       if (outcome === 'superseded') {
@@ -160,6 +163,7 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
         return;
       }
       this.recoveryKeyInFlight = outcome === 'sending';
+      if (outcome === 'sending') this.recoveryKeyGateHeld = this.secretText;
       this.recoveryKeyUnsettled = outcome === 'absent' ? null : rotation;
       // An open dialog says it itself. The notice is for a page the dialog
       // has left, where the lock that took it could only assume the key was
@@ -177,7 +181,15 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
       this.recoveryKeyInFlight = false;
       this.recoveryKeyDialogOpen = false;
       this.recoveryKeyNotice = 'replaced';
-      this.readRememberedSecret();
+      this.recoveryKeyRereadGate(this.recoveryKeyGateHeld);
+    },
+
+    // The unlock form reads the device again, after a key changed there
+    // outside an unlock. Not over a field that has changed hands since `held`
+    // was read, on a gate that came up meanwhile: an answer long in coming
+    // would wipe the key its owner is typing there.
+    recoveryKeyRereadGate(held) {
+      if (window.vaultSession.isUnlocked() || this.secretText === held) this.readRememberedSecret();
     },
 
     // The rotation is in place and the dialog that knew its key is gone. A
@@ -185,16 +197,16 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
     // would never be proved and the old one never retired. So it is left
     // remembering none - unless the new key itself opened the last session,
     // whose unlock then chose what the device keeps. `offered` is what the
-    // device held when the caller began: a value written since is that of a
-    // later unlock, and stays.
-    recoveryKeyFound(rotation, offered) {
+    // device held when the caller began, and `gateHeld` the unlock form's
+    // field: a value written since is that of a later unlock, and stays.
+    recoveryKeyFound(rotation, offered, gateHeld) {
       this.recoveryKeyShown = false;
       this.recoveryKeyUnsettled = null;
       this.recoveryKeyInFlight = false;
       const openedByNewKey = this.recoveryKeyOpenedBy === rotation.sealed.wrapped_kex_priv;
       if (!openedByNewKey && offered && window.vaultSession.rememberedSecret() === offered) {
         window.vaultSession.forgetDevice();
-        this.readRememberedSecret();
+        this.recoveryKeyRereadGate(gateHeld);
       }
       this.recoveryKeyNotice = 'landed';
     },
@@ -212,7 +224,6 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
     // Once a session is open: the notices have had their say, and the server
     // is in reach again for the one question left open.
     recoveryKeyUnlocked() {
-      this.recoveryKeyUnlocks += 1;
       this.recoveryKeyOpenedBy = window.vaultSession.openedEnvelope();
       this.recoveryKeyNotice = '';
       if (this.recoveryKeyUnsettled) this.recoveryKeySettle();
@@ -239,9 +250,10 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
       }
       this.recoveryKeyInFlight = true;
       // Read before the first await: an unlock made during the check may hand
-      // the device another key, and is not this check's to lock.
-      const unlocks = this.recoveryKeyUnlocks;
+      // the device another key, or open the page through another envelope.
+      const openedBy = this.recoveryKeyOpenedBy;
       const offered = window.vaultSession.rememberedSecret();
+      const gateHeld = this.secretText;
       let outcome;
       // Whether this page sent the rotation itself.
       let resent = false;
@@ -276,11 +288,17 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
         this.recoveryKeyNotice = 'unsettled';
         return;
       }
-      this.recoveryKeyFound(rotation, offered);
+      this.recoveryKeyFound(rotation, offered, gateHeld);
       // The page just put the new key in place under a session the old one
       // opened: it locks, as after any replacement, so that the next unlock
-      // proves the new key. A session opened since is left alone.
-      if (resent && unlocks === this.recoveryKeyUnlocks && window.vaultSession.isUnlocked()) {
+      // proves the new key. The session the check began in, or one the old
+      // key opened since through the envelope this rotation replaced - while
+      // the copy was on its way, that envelope was the current one, and
+      // nothing warned of it. A session opened through any other is left
+      // alone: the new key's own, or a later key's.
+      const opened = this.recoveryKeyOpenedBy;
+      const byTheOldKey = opened === openedBy || opened === rotation.expected;
+      if (resent && byTheOldKey && window.vaultSession.isUnlocked()) {
         window.vaultSession.lock();
       }
     },
@@ -289,13 +307,11 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
 
 window.vaultRecoveryKeyChange = function vaultRecoveryKeyChange() {
   return {
+    // secretText and secretRemembered: the key that opens the account.
+    ...window.vaultOpeningKeyMixin(),
     // 'credentials', then 'kit' once a new key is sealed and waiting.
     step: 'credentials',
     currentPassword: '',
-    secretText: '',
-    // Whether secretText came from this device, decided at mount as on the
-    // unlock form: a remembered key is used without ever being printed.
-    secretRemembered: false,
     // The new key, as crockfordEncode drew it. On screen from the kit step
     // until the dialog goes away, and nowhere else.
     nextSecretText: '',
@@ -334,18 +350,20 @@ window.vaultRecoveryKeyChange = function vaultRecoveryKeyChange() {
       this.pending = null;
     },
 
-    readDevice() {
-      const remembered = window.vaultSession.rememberedSecret();
-      this.secretText = remembered || '';
-      this.secretRemembered = !!remembered;
-    },
-
     groupedSecret() {
       return window.vaultEmergencyKit.grouped(this.nextSecretText);
     },
 
     canPrepare() {
       return !this.busy && this.currentPassword.length > 0 && this.secretText.length > 0;
+    },
+
+    // Whether Cancel, Escape and the close button may take the dialog now.
+    // The first step sends nothing, so it can be left while it prepares: a
+    // key prepared for a dialog that is gone is never shown. The second waits
+    // for the rotation that is out.
+    closable() {
+      return !this.busy || this.step === 'credentials';
     },
 
     // Everything up to the request: open with the current key, seal under a
@@ -382,15 +400,15 @@ window.vaultRecoveryKeyChange = function vaultRecoveryKeyChange() {
             this.error = gettext('Your recovery key could not be read. Dashes and case do not matter - check it against your emergency kit.');
             // A remembered key that does not decode is no use hidden: the
             // field comes back, empty, for the emergency kit.
-            this.secretText = '';
-            this.secretRemembered = false;
+            this.setDeviceKeyAside();
             return;
           }
           if (err && err.name === 'VaultEnvelopeWrongPassword') {
             // The same tag fails for a wrong password and a wrong recovery
-            // key; only a key the user typed here can be the culprit.
+            // key, and a key this device remembers may have been replaced
+            // from elsewhere: neither message picks one of the two.
             this.error = secretRemembered
-              ? gettext('Master password is incorrect.')
+              ? window.vaultRememberedKeyRefusedText()
               : gettext('Master password or recovery key is incorrect.');
             return;
           }
@@ -480,8 +498,10 @@ window.vaultRecoveryKeyChange = function vaultRecoveryKeyChange() {
       const pending = this.pending;
       const remember = this.remember;
       const remembered = this.groupedSecret();
-      // What the device holds as the rotation leaves.
+      // What the device holds as the rotation leaves, and the envelope that
+      // opened the session it leaves from.
       const held = window.vaultSession.rememberedSecret();
+      const openedBy = this.recoveryKeyOpenedBy;
       const gone = () => life !== this.life;
       // An earlier attempt whose outcome is still open.
       const inDoubt = this.outcomeUnknown;
@@ -532,6 +552,14 @@ window.vaultRecoveryKeyChange = function vaultRecoveryKeyChange() {
           // in. That unlock chose what the device remembers and its session
           // has proved the key: the page says what was found, and no more.
           this.tellPage('found', pending);
+          return;
+        }
+        if (this.recoveryKeyOpenedBy !== openedBy && this.recoveryKeyOpenedBy !== pending.expected) {
+          // Or an envelope from after this rotation has: the key was replaced
+          // again from elsewhere while the answer was out, and the page
+          // unlocked with that one. Its session and what its unlock had the
+          // device remember are not this dialog's to undo.
+          this.tellPage('superseded', pending);
           return;
         }
         // The new key is remembered only where the dialog asked for it and

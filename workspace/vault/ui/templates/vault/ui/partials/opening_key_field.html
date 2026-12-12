@@ -1,0 +1,46 @@
+{% load i18n %}
+{% comment %}
+  The recovery key a dialog opens the account with: the state and the methods
+  are opening_key.js's, which the including dialog spreads. The field is
+  mounted only while the key is asked for - a remembered key is never printed,
+  as on the unlock form - and the line that stands for a remembered key lets
+  its owner type another one.
+
+  Params: label (the field's caption) and testid, the prefix of the three
+  data-testid values: <testid>-secret on the field, <testid>-secret-remembered
+  on the line, <testid>-another-key on its button.
+{% endcomment %}
+<template x-if="!secretRemembered">
+  <label class="fieldset w-full">
+    <span class="text-sm">{{ label }}</span>
+    <input
+      type="text"
+      class="input w-full font-mono placeholder:font-sans"
+      placeholder="{% translate "From your emergency kit. Dashes and case are ignored." %}"
+      spellcheck="false"
+      autocomplete="off"
+      data-testid="{{ testid }}-secret"
+      data-opening-key
+      x-model="secretText"
+      :disabled="busy"
+    />
+  </label>
+</template>
+<template x-if="secretRemembered">
+  <div
+    class="flex items-center gap-2 text-sm text-base-content/60"
+    data-testid="{{ testid }}-secret-remembered"
+  >
+    <i data-lucide="key-round" class="w-4 h-4 shrink-0 text-base-content/50"></i>
+    <span class="flex-1">{% translate "Recovery key remembered on this device. It is used without being shown." %}</span>
+    <button
+      type="button"
+      class="btn btn-xs btn-ghost shrink-0"
+      data-testid="{{ testid }}-another-key"
+      :disabled="busy"
+      @click="typeAnotherKey()"
+    >
+      {% translate "Use another key" %}
+    </button>
+  </div>
+</template>

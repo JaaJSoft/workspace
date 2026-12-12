@@ -33,6 +33,9 @@ window.vaultResealDialogMixin = function vaultResealDialogMixin() {
     passwordChangeSucceeded() {
       this.passwordDialogOpen = false;
       this.passwordChangedNotice = true;
+      // The dialog may have dropped a key this device held and did not use:
+      // the gate that follows asks for the key then, instead of offering it.
+      this.readRememberedSecret();
     },
   };
 };
@@ -40,13 +43,9 @@ window.vaultResealDialogMixin = function vaultResealDialogMixin() {
 window.vaultPasswordChange = function vaultPasswordChange() {
   return {
     ...window.vaultPasswordFloorMixin(),
+    // secretText and secretRemembered: the key that opens the account.
+    ...window.vaultOpeningKeyMixin(),
     currentPassword: '',
-    secretText: '',
-    // Whether secretText came from this device, decided once at mount as on
-    // the unlock form: a remembered key is used without ever being printed,
-    // and the gate must not follow secretText, which x-model rewrites on
-    // every keystroke.
-    secretRemembered: false,
     busy: false,
     error: '',
     // Bumped by destroy(): a submit still awaiting when the dialog went away
@@ -62,9 +61,7 @@ window.vaultPasswordChange = function vaultPasswordChange() {
     followsGenerator: false,
 
     init() {
-      const remembered = window.vaultSession.rememberedSecret();
-      this.secretText = remembered || '';
-      this.secretRemembered = !!remembered;
+      this.readDevice();
     },
 
     destroy() {
@@ -134,15 +131,15 @@ window.vaultPasswordChange = function vaultPasswordChange() {
             this.error = gettext('Your recovery key could not be read. Dashes and case do not matter - check it against your emergency kit.');
             // A remembered key that does not decode is no use hidden: the
             // field comes back, empty, for the emergency kit.
-            this.secretText = '';
-            this.secretRemembered = false;
+            this.setDeviceKeyAside();
             return;
           }
           if (err && err.name === 'VaultEnvelopeWrongPassword') {
             // The same tag fails for a wrong password and a wrong recovery
-            // key; only a key the user typed here can be the culprit.
+            // key, and a key this device remembers may have been replaced
+            // from elsewhere: neither message picks one of the two.
             this.error = secretRemembered
-              ? gettext('Current password is incorrect.')
+              ? window.vaultRememberedKeyRefusedText()
               : gettext('Current password or recovery key is incorrect.');
             return;
           }
@@ -169,6 +166,10 @@ window.vaultPasswordChange = function vaultPasswordChange() {
           return;
         }
         if (gone()) return;
+        // The account now opens with the key this dialog was given. A device
+        // that holds another one would hand it to the gate that follows,
+        // where it fails the way a wrong new password does.
+        if (this.deviceHoldsAnotherKey(secretText)) window.vaultSession.forgetDevice();
         this.$dispatch('vault-password-changed');
         window.vaultSession.lock();
       } catch (err) {

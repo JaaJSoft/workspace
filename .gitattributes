@@ -16,6 +16,11 @@ workspace/mail/tests/corpus/*.eml -text
 # Mounted into a Linux container whatever the host it was checked out on.
 workspace/mail/tests/live/*.conf text eol=lf
 
+# Packed as is into the Synology package, whose lifecycle scripts, settings
+# template and compose file DSM runs or sources: the scripts carry no .sh
+# extension, so the rule above does not reach them.
+packaging/synology/** text eol=lf
+
 # iCalendar fixtures are exports kept as their producers wrote them, CRLF line
 # endings and folded lines included.
 workspace/calendar/tests/ics/*.ics -text

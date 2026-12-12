@@ -1066,33 +1066,37 @@ window.photosApp = function photosApp() {
         }
       }
       if (header && !headsPhotos && !(more && more.firstElementChild)) header.remove();
+      this._titleDays();
     },
 
     // A page put on top of the grid opens with its own headers, and so did
     // the page below it: where the two meet, the month goes on under the
-    // header above, and a day cut across them (one past DAY_OVERFLOW) loses
-    // its second title, as a day continued on an appended page does.
+    // header above.
     _mendNewerSeam() {
       const grid = document.getElementById('timeline-grid');
       if (!grid) return;
       let month = null;
+      for (const child of timelineRows(grid)) {
+        if (!child.matches('[data-month]')) continue;
+        if (child.dataset.month === month) child.remove();
+        else month = child.dataset.month;
+      }
+    },
+
+    // A day cut across a page put on top and the one below (past
+    // DAY_OVERFLOW) is titled once, on its first part: the title of a later
+    // part is hidden, keeping its line, and shows again once the parts above
+    // it are gone.
+    _titleDays() {
+      const grid = document.getElementById('timeline-grid');
+      if (!grid) return;
       let previous = null;
       for (const child of timelineRows(grid)) {
-        if (child.matches('[data-month]')) {
-          if (child.dataset.month === month) {
-            child.remove();
-            continue;
-          }
-          month = child.dataset.month;
-        } else if (child.matches('[data-day]') && previous && previous.matches('[data-day]')
-            && previous.dataset.day === child.dataset.day) {
-          const title = child.querySelector('h3');
-          if (title) {
-            const blank = document.createElement('div');
-            blank.className = 'h-7';
-            blank.setAttribute('aria-hidden', 'true');
-            title.replaceWith(blank);
-          }
+        const title = child.matches('[data-day]') && child.querySelector('h3');
+        if (title) {
+          const continues = previous && previous.matches('[data-day]')
+            && previous.dataset.day === child.dataset.day;
+          title.style.visibility = continues ? 'hidden' : '';
         }
         previous = child;
       }

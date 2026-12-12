@@ -380,6 +380,20 @@ class NewerPageTests(TimelineTestCase):
             ],
         )
 
+    def test_the_last_representable_day_reads_up(self):
+        # EXIF takes 9999:12:31: the day after it is past what a date holds.
+        make_photo(self.user, "last-a.jpg", _at(9999, 12, 31, 9))
+        make_photo(self.user, "last-b.jpg", _at(9999, 12, 31, 12))
+        below = make_photo(self.user, "below.jpg", _at(2024, 7, 14, 12))
+
+        page = self._newer(encode_cursor(below), page_size=1)
+
+        self.assertEqual(
+            _shape(page.entries),
+            ["#9999-12", "9999-12-31", "last-b.jpg", "last-a.jpg"],
+        )
+        self.assertIsNone(page.previous_cursor)
+
     def test_same_instant_photos_are_neither_repeated_nor_skipped(self):
         burst = [
             make_photo(self.user, f"burst{i}.jpg", _at(2024, 7, 14, 12))

@@ -218,24 +218,39 @@ test('a failed load leaves the button usable for a retry', async () => {
   assert.equal(s.loading, false);
 });
 
-test('the sentinel above the grid puts the newer page on top without moving what is on screen', async () => {
+// The sentinel above the grid with what _prepend reads: the topmost tile,
+// #timeline-newer raising ajax:merge, and the scroller. `$ajax` runs
+// `arrive` while the answer is on its way, then merges the page, which
+// pushes the topmost tile down by `pushed`.
+function newerSentinel({ pushed = 0, arrive = () => {} } = {}) {
   const anchor = { top: 100, isConnected: true, getBoundingClientRect() { return { top: this.top }; } };
+  const listeners = {};
+  const run = {
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+    removeEventListener: (type) => { delete listeners[type]; },
+  };
   const scrolls = [];
   const root = { scrollBy: (options) => scrolls.push(options.top) };
   const { ctx, observers } = load({
     document: {
-      getElementById: () => null,
+      getElementById: (id) => (id === 'timeline-newer' ? run : null),
       querySelector: (selector) => (selector === '#timeline-grid [data-uuid]' ? anchor : null),
     },
   });
   const calls = [];
   const s = ctx.timelineSentinel('/photos/timeline?newer=c', true);
   s.$el = { closest: (selector) => (selector === '#photos-content' ? root : null) };
-  s.$ajax = (url, opts) => {
+  s.$ajax = async (url, opts) => {
     calls.push([url, opts]);
-    anchor.top = 640;
-    return Promise.resolve();
+    arrive(anchor);
+    if (listeners['ajax:merge']) listeners['ajax:merge']();
+    anchor.top += pushed;
   };
+  return { s, observers, calls, scrolls, listeners };
+}
+
+test('the sentinel above the grid puts the newer page on top without moving what is on screen', async () => {
+  const { s, observers, calls, scrolls, listeners } = newerSentinel({ pushed: 540 });
   s.init();
   assert.equal(observers[0].options.rootMargin, '800px 0px 0px 0px');
 
@@ -244,6 +259,17 @@ test('the sentinel above the grid puts the newer page on top without moving what
 
   assert.equal(calls[0][0], '/photos/timeline?newer=c');
   assert.deepEqual(Array.from(calls[0][1].targets), ['timeline-newer', 'timeline-less']);
+  assert.deepEqual(scrolls, [540]);
+  assert.equal(listeners['ajax:merge'], undefined);
+});
+
+test('a scroll made while the newer page is on its way is not undone', async () => {
+  // The viewer scrolls 200px down before the answer lands: the tile is
+  // measured at the merge, so only the 540px the page pushed are taken up.
+  const { s, scrolls } = newerSentinel({ pushed: 540, arrive: (anchor) => { anchor.top -= 200; } });
+
+  await s.load();
+
   assert.deepEqual(scrolls, [540]);
 });
 
@@ -271,6 +297,23 @@ test('the two sentinels never load at once', async () => {
   assert.deepEqual(calls, ['above', 'below']);
   finish.below();
   await Promise.all(loads);
+});
+
+test('a load waiting its turn is dropped once its sentinel is gone', async () => {
+  const { ctx } = load();
+  const calls = [];
+  let finish;
+  const first = sentinel(ctx, () => { calls.push('first'); return new Promise((r) => { finish = r; }); });
+  const waiting = sentinel(ctx, () => { calls.push('waiting'); return Promise.resolve(); });
+
+  const loads = [first.load(), waiting.load()];
+  await new Promise((r) => setImmediate(r));
+  waiting.destroy();
+  finish();
+  await Promise.all(loads);
+
+  assert.deepEqual(calls, ['first']);
+  assert.equal(waiting.loading, false);
 });
 
 test('leaving the view does not load', () => {
@@ -2668,7 +2711,7 @@ function timeline(rows, { newer = false } = {}) {
     if (kind === 'month' || kind === 'undated') return [node(kind, value || '', parent)];
     const day = kind === 'day' ? node('day', value, parent) : null;
     if (day) {
-      day.title = { replaceWith(blank) { day.title = blank; } };
+      day.title = { style: {} };
       day.querySelector = (selector) => (selector === 'h3' ? day.title : day.children[0] || null);
     }
     const out = day ? [day] : [];
@@ -2692,7 +2735,7 @@ function timeline(rows, { newer = false } = {}) {
       .map((child) => child.dataset.month || 'undated'),
     titled: () => flat()
       .filter((child) => child.dataset.day)
-      .map((child) => `${child.dataset.day}${child.title.className ? ' (untitled)' : ''}`),
+      .map((child) => `${child.dataset.day}${child.title.style.visibility === 'hidden' ? ' (untitled)' : ''}`),
     document: {
       getElementById: (id) => ({
         'timeline-grid': grid,
@@ -2703,7 +2746,6 @@ function timeline(rows, { newer = false } = {}) {
         const t = match && tiles[match[1]];
         return t && !t.removed ? t : null;
       },
-      createElement: () => ({ setAttribute() {} }),
     },
   };
 }
@@ -2797,6 +2839,18 @@ test('a day cut across the seam is titled once, at its top', () => {
 
   assert.deepEqual(page.headers(), ['2024-07']);
   assert.deepEqual(page.titled(), ['2024-07-14', '2024-07-14 (untitled)']);
+});
+
+test('a day cut across the seam gets its title back once its first part is gone', () => {
+  const page = timeline(['month:2024-07', 'day:2024-07-14:a'], { newer: true });
+  const app = load({ document: page.document }).ctx.photosApp();
+  page.prepend('month:2024-07', 'day:2024-07-14:b');
+  app.onMerged({ target: { id: 'timeline-newer' } });
+
+  app._removeTiles(['b']);
+
+  assert.deepEqual(page.headers(), ['2024-07']);
+  assert.deepEqual(page.titled(), ['2024-07-14']);
 });
 
 test('removing every photo of a month put on top takes its header off', () => {

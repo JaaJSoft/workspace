@@ -16,6 +16,7 @@ window.timelineSentinel = function timelineSentinel(url, newer = false) {
   return {
     loading: false,
     _observer: null,
+    _gone: false,
 
     init() {
       if (!('IntersectionObserver' in window)) return;
@@ -36,6 +37,7 @@ window.timelineSentinel = function timelineSentinel(url, newer = false) {
     },
 
     destroy() {
+      this._gone = true;
       if (this._observer) this._observer.disconnect();
     },
 
@@ -46,9 +48,13 @@ window.timelineSentinel = function timelineSentinel(url, newer = false) {
     async load() {
       if (this.loading) return;
       this.loading = true;
-      const run = () => (newer
-        ? this._prepend()
-        : this.$ajax(url, { targets: ['timeline-grid', 'timeline-more'], focus: false }));
+      // A load waiting its turn is dropped once its sentinel is gone: the
+      // listing it was for has been swapped for another.
+      const run = () => {
+        if (this._gone) return undefined;
+        if (newer) return this._prepend();
+        return this.$ajax(url, { targets: ['timeline-grid', 'timeline-more'], focus: false });
+      };
       const done = timelineLoads.then(run);
       timelineLoads = done.catch(() => {});
       try {
@@ -63,12 +69,24 @@ window.timelineSentinel = function timelineSentinel(url, newer = false) {
     // Photos put above the fold push the ones on screen down, unless the
     // browser anchors the scroll itself (it does not at the very top, where
     // a timeline opened on a date starts). The topmost photo is measured
-    // before and after, and the scroll takes up whatever it moved.
+    // right before the merge (ajax:merge, once the answer is in, so a scroll
+    // made while it was on its way stays) and after it, and the scroll takes
+    // up whatever it moved.
     async _prepend() {
       const scroller = this._scrollRoot() || document.scrollingElement;
-      const anchor = document.querySelector('#timeline-grid [data-uuid]');
-      const before = anchor ? anchor.getBoundingClientRect().top : 0;
-      await this.$ajax(url, { targets: ['timeline-newer', 'timeline-less'], focus: false });
+      const run = document.getElementById('timeline-newer');
+      let anchor = null;
+      let before = 0;
+      const measure = () => {
+        anchor = document.querySelector('#timeline-grid [data-uuid]');
+        if (anchor) before = anchor.getBoundingClientRect().top;
+      };
+      if (run) run.addEventListener('ajax:merge', measure, { once: true });
+      try {
+        await this.$ajax(url, { targets: ['timeline-newer', 'timeline-less'], focus: false });
+      } finally {
+        if (run) run.removeEventListener('ajax:merge', measure);
+      }
       if (!anchor || !anchor.isConnected) return;
       const shift = anchor.getBoundingClientRect().top - before;
       if (shift) scroller.scrollBy({ top: shift, behavior: 'instant' });

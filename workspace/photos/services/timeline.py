@@ -280,10 +280,13 @@ def _rest_of_day_up(ordered, field, instant, tz):
     """The rows of *ordered* (oldest first, from a page's newest photo up)
     whose *field* falls on the local day of *instant*, up to the cap."""
     day = timezone.localtime(instant, tz).date()
-    day_end = timezone.make_aware(
-        datetime.combine(day + timedelta(days=1), time.min), tz
-    )
-    return list(ordered.filter(**{f"{field}__lt": day_end})[:DAY_OVERFLOW])
+    # Nothing comes after the last day a date holds (EXIF takes 9999:12:31).
+    if day < date.max:
+        day_end = timezone.make_aware(
+            datetime.combine(day + timedelta(days=1), time.min), tz
+        )
+        ordered = ordered.filter(**{f"{field}__lt": day_end})
+    return list(ordered[:DAY_OVERFLOW])
 
 
 def _has_newer(files_qs, position):

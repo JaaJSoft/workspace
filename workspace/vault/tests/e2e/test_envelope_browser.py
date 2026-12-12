@@ -33,7 +33,7 @@ ENVELOPE_COLUMNS = (
     "previous_wrapped_sig_priv",
 )
 ROTATE_ROUTE = "**/api/v1/vault/account/rotate"
-ENVELOPE_ROUTE = "**/api/v1/vault/account/envelope"
+ENVELOPE_ROUTE = "**/api/v1/vault/account"
 
 
 def _envelope(user):
@@ -646,7 +646,7 @@ class RecoveryKeyBrowserTests(EnvelopeBrowserCase):
         self.assertEqual(self.page.locator(KEY_DISCARDED_NOTICE).count(), 0)
         self.assertEqual(_envelope(self.user), before)
 
-        self.assertEqual(self._replay(held[0]).status, 200)
+        self.assertEqual(self._replay(held[0]).status, 204)
         landed = _envelope(self.user)
         self.assertNotEqual(landed["wrapped_kex_priv"], before["wrapped_kex_priv"])
 
@@ -817,7 +817,7 @@ class RecoveryKeyBrowserTests(EnvelopeBrowserCase):
         self.assertEqual(_envelope(self.user), before)
 
         # The request the page gave up on reaches the server after all.
-        self.assertEqual(self._replay(lost[0]).status, 200)
+        self.assertEqual(self._replay(lost[0]).status, 204)
         self.assertNotEqual(
             _envelope(self.user)["wrapped_kex_priv"], before["wrapped_kex_priv"]
         )

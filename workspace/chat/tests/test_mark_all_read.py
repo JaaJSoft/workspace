@@ -1,6 +1,8 @@
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -11,7 +13,10 @@ from workspace.chat.models import (
     Message,
     ThreadParticipant,
 )
-from workspace.chat.services.reading import mark_all_conversations_read
+from workspace.chat.services.reading import (
+    mark_all_conversations_read,
+    mark_conversation_read,
+)
 from workspace.chat.tests.stream import queue_position, told
 from workspace.notifications.models import Notification
 
@@ -183,3 +188,36 @@ class UnreadFilterTests(MarkAllReadSetup, TestCase):
 
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("has_unread", resp.json())
+
+
+class LockOrderTests(MarkAllReadSetup, TestCase):
+    """A read takes the thread counters before the badges, in the order a
+    reply does (posting._thread_delivery): the other way round, the two
+    deadlock on PostgreSQL."""
+
+    def _first_updates(self, read):
+        with CaptureQueriesContext(connection) as queries:
+            read()
+        tables = [
+            table
+            for query in queries.captured_queries
+            if query["sql"].startswith("UPDATE")
+            for table in ("chat_threadparticipant", "chat_conversationmember")
+            if f'UPDATE "{table}"' in query["sql"]
+        ]
+        return list(dict.fromkeys(tables))
+
+    def test_marking_everything_read(self):
+        self.assertEqual(
+            self._first_updates(lambda: mark_all_conversations_read(self.reader)),
+            ["chat_threadparticipant", "chat_conversationmember"],
+        )
+
+    def test_marking_one_conversation_read(self):
+        membership = ConversationMember.objects.get(
+            conversation=self.busy, user=self.reader
+        )
+        self.assertEqual(
+            self._first_updates(lambda: mark_conversation_read(membership)),
+            ["chat_threadparticipant", "chat_conversationmember"],
+        )

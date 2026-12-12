@@ -205,7 +205,11 @@ window.chatConversationsMixin = function chatConversationsMixin() {
       await this.selectConversationById(next);
     },
 
+    // A count that moves while the request is out is newer than the read:
+    // it is kept, and the server's next recount settles it.
     async markAllConversationsRead() {
+      const asked = new Map(this.conversations.map(c => [c.uuid, c.unread_count || 0]));
+      const askedThreads = { ...this.threadUnreadCounts };
       let resp = null;
       try {
         resp = await fetch('/api/v1/chat/conversations/mark-all-read', {
@@ -222,7 +226,15 @@ window.chatConversationsMixin = function chatConversationsMixin() {
         );
         return;
       }
-      for (const conv of this.conversations) conv.unread_count = 0;
+      for (const conv of this.conversations) {
+        if ((conv.unread_count || 0) === asked.get(conv.uuid)) conv.unread_count = 0;
+      }
+      if (this.threadUnreadCounts) {
+        this.threadUnreadCounts = Object.fromEntries(
+          Object.entries(this.threadUnreadCounts)
+            .map(([root, count]) => [root, count === askedThreads[root] ? 0 : count]),
+        );
+      }
       this.unreadWhileAway = null;
     },
 

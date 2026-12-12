@@ -21,6 +21,15 @@ def mark_conversation_read(membership):
     """Everything in the conversation of *membership* is read by its member."""
     from workspace.notifications.services.notifications import mark_source_read
 
+    # The badge zeroed below counts thread replies too (for participants), so
+    # the per-thread counters must fall with it - otherwise opening an old
+    # thread later subtracts its stale backlog from a badge that no longer
+    # contains it. Unconditional: a stale thread counter can outlive an
+    # already-zero badge. First, in the order a reply takes the same rows
+    # (posting._thread_delivery): the other way round, the two deadlock on
+    # PostgreSQL.
+    mark_conversation_threads_read([membership.user_id], membership.conversation_id)
+
     # Decided by the database, not by *membership*: it was read before this
     # transaction, and a message counted since must be cleared too.
     now = timezone.now()
@@ -32,13 +41,6 @@ def mark_conversation_read(membership):
     if caught_up:
         membership.last_read_at = now
         membership.unread_count = 0
-
-    # The badge this just zeroed counted thread replies too (for
-    # participants), so the per-thread counters must fall with it -
-    # otherwise opening an old thread later subtracts its stale backlog
-    # from a badge that no longer contains it. Unconditional: a stale
-    # thread counter can outlive an already-zero badge.
-    mark_conversation_threads_read([membership.user_id], membership.conversation_id)
 
     # Clear this conversation's unread notification (cache + SSE included).
     conversation = Conversation(pk=membership.conversation_id)
@@ -56,6 +58,9 @@ def mark_all_conversations_read(user):
 
     memberships = ConversationMember.objects.filter(user=user, left_at__isnull=True)
     conversation_ids = list(memberships.values_list("conversation_id", flat=True))
+    # Thread counters before badges, as in mark_conversation_read. Their rows
+    # stay locked until commit, so a reply cannot land between the two.
+    mark_threads_read_in(user.pk, conversation_ids)
     behind = memberships.filter(Q(unread_count__gt=0) | Q(last_read_at__isnull=True))
     caught_up = list(behind.values_list("conversation_id", flat=True))
     if caught_up:
@@ -64,7 +69,6 @@ def mark_all_conversations_read(user):
         behind.filter(conversation_id__in=caught_up).update(
             last_read_at=timezone.now(), unread_count=0
         )
-    mark_threads_read_in(user.pk, conversation_ids)
     mark_sources_read(user, [Conversation(pk=pk) for pk in conversation_ids])
     for pk in caught_up:
         emit(ConversationRead, Conversation(pk=pk), actor=user)

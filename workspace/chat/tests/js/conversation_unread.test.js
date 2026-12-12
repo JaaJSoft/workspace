@@ -138,6 +138,23 @@ test('marking everything read clears every badge once the server took it', async
   assert.equal(app.unreadWhileAway, null);
 });
 
+test('a count that moved while the request was out is kept', async () => {
+  let answer;
+  const { app } = buildApp({ fetch: () => new Promise((resolve) => { answer = resolve; }) });
+  app.conversations = [conversation('a', 2), conversation('b', 0)];
+  app.threadUnreadCounts = { r1: 1, r2: 0 };
+
+  const marking = app.markAllConversationsRead();
+  // Told while the request is out: a message in b, a reply in r2.
+  app.conversations[1].unread_count = 1;
+  app.threadUnreadCounts = { ...app.threadUnreadCounts, r2: 1 };
+  answer({ ok: true });
+  await marking;
+
+  assert.deepStrictEqual(app.conversations.map((c) => c.unread_count), [0, 1]);
+  assert.deepStrictEqual({ ...app.threadUnreadCounts }, { r1: 0, r2: 1 });
+});
+
 test('a refused mark-all leaves the badges and says why', async () => {
   const { app, alerts } = buildApp({ fetch: async () => ({ ok: false }) });
   app.conversations = [conversation('a', 2)];

@@ -35,7 +35,7 @@
         @dragleave="onFolderDragLeave($event)"
         @drop="onFolderDrop($event, folder.uuid)"
       >
-        <div class="absolute top-2 right-2 z-10" @click.stop>
+        <div class="absolute top-2 right-2 z-10 flex" @click.stop>
           <button
             type="button"
             class="btn btn-ghost btn-xs btn-square bg-base-100/80 hover:bg-base-300 backdrop-blur-xs opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
@@ -86,7 +86,7 @@
         @click="openEntryFromRow(entry)"
         @contextmenu.stop="openMenu($event, entry)"
       >
-        <div class="absolute top-2 left-2 z-10" @click.stop>
+        <div class="absolute top-2 left-2 z-10 flex" @click.stop>
           <input
             type="checkbox"
             class="checkbox checkbox-sm bg-base-100/80 backdrop-blur-xs"

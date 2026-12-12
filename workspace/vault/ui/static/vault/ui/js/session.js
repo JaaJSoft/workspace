@@ -91,6 +91,10 @@ window.vaultSession = (function () {
   // Whether the live session was opened by the envelope a password change
   // kept, rather than by the current one. Nothing is written back then.
   let openedByPrevious = false;
+  // The stored envelope that opened the live session, named by its wrapped
+  // key. What tells a page holding a rotation of its own whether the key it
+  // put in place is the one this session was opened with.
+  let openedEnvelope = null;
   // The writes the last unlock sent after it committed. Never awaited by the
   // page, and never rejecting.
   let pendingWrites = Promise.resolve();
@@ -172,6 +176,7 @@ window.vaultSession = (function () {
   return {
     isUnlocked: function () { return unlocked; },
     openedWithPrevious: function () { return openedByPrevious; },
+    openedEnvelope: function () { return openedEnvelope; },
     envelopeWrites: function () { return pendingWrites; },
     accountUuid: function () { return accountUuid; },
     accountKexPublicRaw: function () { return kexPublicRaw; },
@@ -364,6 +369,7 @@ window.vaultSession = (function () {
       unlocked = true;
       expiresAt = Date.now() + idleLockMs;
       openedByPrevious = opened === 'previous';
+      openedEnvelope = openedByPrevious ? envelope.previous_wrapped_kex_priv : envelope.wrapped_kex_priv;
       pendingWrites = writeEnvelopeBack(envelope, opened, resealed);
 
       // Failing to remember - or forget - the device does not mean failing
@@ -386,6 +392,7 @@ window.vaultSession = (function () {
       if (!unlocked) return;
       unlocked = false;
       openedByPrevious = false;
+      openedEnvelope = null;
       generation += 1;
       // Dropped, not merely made unreachable: the point of a lock is to stop
       // holding the keys, and these are keys.

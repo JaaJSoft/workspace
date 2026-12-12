@@ -115,7 +115,10 @@ opens nothing. If the connection drops at the moment of the replacement, the
 page says it could not check what happened. At the next unlock on that page it
 checks again, and finishes the replacement if it had not gone through. Keep both
 keys until it says which one is in place; until then that page starts no other
-replacement.
+replacement. If the account was changed from another tab or device in the
+meantime, the page says that it can no longer tell, and stops waiting: the key
+in use is then the one that unlocks without the banner about a previous password
+or recovery key.
 
 The vault then locks and asks for the new key. Until the new key has been used
 once, the old one still opens the account, with a banner saying so. After that,

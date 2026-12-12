@@ -42,7 +42,12 @@ function harness(overrides = {}) {
   const order = [];
   const windowEvents = [];
   const kits = [];
-  const session = { locks: 0, unlocked: true, remembered: overrides.remembered || null, envelope: overrides.envelope || ENVELOPE };
+  const session = {
+    locks: 0, unlocked: true, remembered: overrides.remembered || null, envelope: overrides.envelope || ENVELOPE,
+    // The stored envelope the session on screen was opened by: the one a
+    // rotation replaces, unless a test says the new key opened it.
+    openedBy: overrides.openedBy === undefined ? 'old-kex' : overrides.openedBy,
+  };
   const fresh = (n) => { const b = Uint8Array.from({ length: 4 }, () => n); buffers.push(b); return b; };
   const ctx = loadScripts(
     [
@@ -96,7 +101,7 @@ function harness(overrides = {}) {
         envelopeWrites: overrides.envelopeWrites || (() => null),
         lock: () => { order.push(['lock']); session.locks += 1; session.unlocked = false; },
         isUnlocked: () => session.unlocked,
-        openedWithPrevious: () => false,
+        openedEnvelope: () => session.openedBy,
       },
       // Already on the page, so the loader resolves without a script tag.
       vaultOnboardingTools: overrides.vaultOnboardingTools === undefined
@@ -301,8 +306,36 @@ test('a kit that cannot be built says to write the key down', async () => {
   typed(h.component);
   await h.component.prepare();
   await h.component.downloadKit();
-  assert.equal(h.component.error, 'The emergency kit could not be produced. Write the key down instead, or try again.');
+  assert.equal(h.component.kitError, 'The emergency kit could not be produced. Write the key down instead, or try again.');
   assert.equal(h.component.step, 'kit', 'the key left the screen with the failure');
+});
+
+test('a kit download leaves what the step says of a rotation in doubt', async () => {
+  // Once a rotation went unanswered the step no longer says that nothing has
+  // changed: the line that says to keep the key is all there is, and a
+  // download, working or not, must not take it away.
+  let build = () => ({ pdf: true });
+  const h = await shown({
+    remembered: OLD_KEY,
+    rotateEnvelope: async () => { throw new TypeError('network error'); },
+    vaultOnboardingTools: { buildEmergencyKitPdf: (kit) => build(kit) },
+  });
+  h.component.acknowledged = true;
+  await h.component.replace();
+  const said = h.component.error;
+  assert.match(said, /could not check whether your recovery key was replaced/);
+  await h.component.downloadKit();
+  assert.equal(h.component.error, said);
+  assert.equal(h.component.kitError, '');
+  build = () => { throw new Error('no pdf'); };
+  await h.component.downloadKit();
+  assert.equal(h.component.error, said);
+  assert.match(h.component.kitError, /could not be produced/);
+  // The next download that works takes the kit's own line away, and only it.
+  build = () => ({ pdf: true });
+  await h.component.downloadKit();
+  assert.equal(h.component.error, said);
+  assert.equal(h.component.kitError, '');
 });
 
 // --- the second step: the rotation, and only once the key is acknowledged
@@ -692,6 +725,104 @@ test('a rotation that lands after a lock took the dialog still reaches the devic
   assert.deepStrictEqual(h.windowEvents.at(-1), ['landed', 'new-kex']);
 });
 
+test('a device told to forget while the answer was out is not handed the new key', async () => {
+  // The lock took the dialog, and the gate's Forget was pressed before the
+  // answer came: that is the later word on what this device keeps.
+  let release;
+  const h = await shown({
+    remembered: OLD_KEY,
+    rotateEnvelope: () => new Promise((resolve) => { release = () => resolve(null); }),
+  });
+  h.component.acknowledged = true;
+  h.component.remember = true;
+  const pending = h.component.replace();
+  await tick();
+  h.component.destroy();
+  h.session.remembered = null;
+  release();
+  await pending;
+  assert.equal(h.session.remembered, null);
+  assert.equal(acts(h).some(([name]) => name === 'remember'), false);
+  // The page is told all the same, and the gate asks for the new key.
+  assert.deepStrictEqual(h.windowEvents.at(-1), ['landed', 'new-kex']);
+});
+
+test('an answer that comes after the old key unlocked again still locks, and the device holds no old key', async () => {
+  // The request was still out when that unlock read the envelope, so the old
+  // key opened the page again. The next gate must ask for the new one.
+  for (const [typedAtTheGate, remember, kept] of [
+    // The device went on holding its key: the dialog's choice stands.
+    [OLD_KEY, true, NEW_KEY_GROUPED],
+    [OLD_KEY, false, null],
+    // An older key typed and remembered at that gate is not the one in place.
+    ['OLDER-KEY', true, null],
+  ]) {
+    let release;
+    const h = await shown({
+      remembered: OLD_KEY,
+      rotateEnvelope: () => new Promise((resolve) => { release = () => resolve(null); }),
+    });
+    // What the page recorded of its last unlock, as the dialog reads it.
+    h.component.recoveryKeyOpenedBy = 'old-kex';
+    h.component.acknowledged = true;
+    h.component.remember = remember;
+    const pending = h.component.replace();
+    await tick();
+    h.component.destroy();
+    h.session.remembered = typedAtTheGate;
+    release();
+    await pending;
+    assert.equal(h.session.remembered, kept, `${typedAtTheGate} ${remember}`);
+    assert.equal(h.session.locks, 1);
+    assert.deepStrictEqual(h.windowEvents.at(-1), ['landed', 'new-kex']);
+  }
+});
+
+test('an answer that comes after the new key unlocked leaves the device and that session to it', async () => {
+  // The rotation is in place and its answer held. The user locks, unlocks
+  // with the new key and declines to have it remembered: the dialog's own
+  // choice, made before that, must not put the key back on the device, nor
+  // lock the session the new key just opened.
+  let release;
+  const h = await shown({
+    remembered: OLD_KEY,
+    rotateEnvelope: () => new Promise((resolve) => { release = () => resolve(null); }),
+  });
+  // What the page recorded of its last unlock, as the dialog reads it.
+  h.component.recoveryKeyOpenedBy = 'old-kex';
+  h.component.acknowledged = true;
+  h.component.remember = true;
+  const pending = h.component.replace();
+  await tick();
+  h.component.destroy();
+  h.session.remembered = null;
+  h.component.recoveryKeyOpenedBy = 'new-kex';
+  release();
+  await pending;
+  assert.equal(h.session.remembered, null, 'a key the last unlock declined to remember was stored');
+  assert.deepStrictEqual(acts(h).map(([name]) => name).filter((name) => ['remember', 'forget', 'lock'].includes(name)), []);
+  assert.deepStrictEqual(h.windowEvents.at(-1), ['found', 'new-kex']);
+});
+
+test('an answer found by reading the envelope after the new key unlocked is handed over the same way', async () => {
+  // The request failed in transit and the envelope read back is the new one.
+  const h = await shown({
+    remembered: OLD_KEY,
+    rotateEnvelope: async () => {
+      h.session.envelope = LANDED;
+      h.component.destroy();
+      h.component.recoveryKeyOpenedBy = 'new-kex';
+      throw new TypeError('network error');
+    },
+  });
+  h.component.recoveryKeyOpenedBy = 'old-kex';
+  h.component.acknowledged = true;
+  await h.component.replace();
+  assert.equal(h.session.remembered, OLD_KEY);
+  assert.equal(h.session.locks, 0);
+  assert.deepStrictEqual(h.windowEvents.at(-1), ['found', 'new-kex']);
+});
+
 test('a rotation that fails after a lock took the dialog touches nothing', async () => {
   let release;
   const h = await shown({
@@ -748,6 +879,9 @@ function wired(overrides) {
     mixin.openRecoveryKeyDialog();
     mixin.recoveryKeyWasShown();
     h.ctx.dispatchEvent = (event) => mixin.recoveryKeyOutcome(event.detail.outcome, event.detail.rotation);
+    // The dialog is mounted inside the page's component, and reads what it
+    // does not hold itself from that scope.
+    Object.setPrototypeOf(h.component, mixin);
     // What a lock does to the two of them.
     const lock = () => { h.component.destroy(); mixin.closeRecoveryKeyDialog(); };
     return { h, mixin, lock };
@@ -801,19 +935,20 @@ test('an unlock while the rotation is still out does not settle it on a stale re
     assert.equal(reads, 0, 'the envelope was compared while the rotation was still out');
     settle();
     await pending;
+    // The old key opened that session: in place, the new one is asked for.
     assert.equal(mixin.recoveryKeyNotice, lands ? 'replaced' : 'discarded');
     assert.equal(mixin.recoveryKeyUnsettled, null);
     assert.equal(mixin.recoveryKeyInFlight, false);
+    assert.equal(h.session.locks, lands ? 1 : 0);
   }
 });
 
 // --- the page around the dialog
 
-function root(h, { openedWithPrevious = false } = {}) {
+function root(h) {
   const mixin = h.ctx.vaultRecoveryKeyDialogMixin();
   const reads = [];
   mixin.readRememberedSecret = () => reads.push('read');
-  h.ctx.vaultSession.openedWithPrevious = () => openedWithPrevious;
   return { mixin, reads };
 }
 
@@ -950,7 +1085,8 @@ async function unlockedAfterAnUnansweredRotation(options) {
 }
 
 test('an unlock finds that the unanswered rotation had landed, and stops the device offering the old key', async () => {
-  const { h, mixin, reads } = await unlockedAfterAnUnansweredRotation({ envelope: LANDED, openedWithPrevious: true });
+  // The old key, through the envelope the rotation left as the previous one.
+  const { h, mixin, reads } = await unlockedAfterAnUnansweredRotation({ envelope: LANDED, openedBy: 'old-kex' });
   assert.equal(mixin.recoveryKeyNotice, 'landed');
   assert.match(mixin.recoveryKeyNoticeText(), /was replaced after all/);
   assert.equal(h.session.remembered, null, 'the device still offers the key that was replaced');
@@ -962,10 +1098,84 @@ test('an unlock finds that the unanswered rotation had landed, and stops the dev
 test('an unlock the new key itself opened leaves the device as that unlock set it', async () => {
   // Typed from the kit and remembered by that unlock: forgetting it here
   // would undo what the user just asked for.
-  const { h, mixin } = await unlockedAfterAnUnansweredRotation({ envelope: LANDED, openedWithPrevious: false });
+  const { h, mixin } = await unlockedAfterAnUnansweredRotation({
+    envelope: LANDED, openedBy: 'new-kex', remembered: NEW_KEY_GROUPED,
+  });
   assert.equal(mixin.recoveryKeyNotice, 'landed');
-  assert.equal(h.session.remembered, OLD_KEY);
-  assert.deepStrictEqual(h.order.filter(([name]) => name === 'forget'), []);
+  assert.equal(h.session.remembered, NEW_KEY_GROUPED);
+  assert.deepStrictEqual(h.order.filter(([name]) => ['forget', 'remember', 'lock'].includes(name)), []);
+});
+
+test('the session that sent the rotation finds it in place and stops the device offering the old key', async () => {
+  // No lock in between: the old key opened this session while its envelope
+  // was the current one, so nothing about that unlock says "previous". It is
+  // the replaced key all the same, and the next gate must not offer it.
+  const h = harness({ remembered: OLD_KEY });
+  const { mixin, reads } = root(h);
+  mixin.recoveryKeyUnlocked();
+  mixin.openRecoveryKeyDialog();
+  mixin.recoveryKeyWasShown();
+  mixin.recoveryKeyOutcome('sending', ROTATION);
+  mixin.recoveryKeyOutcome('unknown', ROTATION);
+  mixin.closeRecoveryKeyDialog();
+  h.session.envelope = LANDED;
+  mixin.openRecoveryKeyDialog();
+  await tick();
+  assert.equal(mixin.recoveryKeyDialogOpen, false);
+  assert.equal(mixin.recoveryKeyNotice, 'landed');
+  assert.equal(h.session.remembered, null, 'the device still offers the key that was replaced');
+  assert.deepStrictEqual(reads, ['read']);
+  assert.deepStrictEqual(h.posts, []);
+  assert.equal(h.session.locks, 0);
+});
+
+test('a rotation heard in place after the new key unlocked leaves the device as that unlock set it', async () => {
+  // The dialog's answer came after a lock and an unlock with the new key: it
+  // applied nothing of its own and left the page to say what was found.
+  for (const [openedBy, remembered, kept] of [
+    ['new-kex', NEW_KEY_GROUPED, NEW_KEY_GROUPED],
+    ['new-kex', null, null],
+  ]) {
+    const h = harness({ remembered: OLD_KEY });
+    const { mixin } = root(h);
+    mixin.recoveryKeyUnlocked();
+    mixin.openRecoveryKeyDialog();
+    mixin.recoveryKeyWasShown();
+    mixin.recoveryKeyOutcome('sending', ROTATION);
+    mixin.closeRecoveryKeyDialog();
+    h.session.openedBy = openedBy;
+    h.session.remembered = remembered;
+    mixin.recoveryKeyUnlocked();
+    await tick();
+    assert.equal(mixin.recoveryKeyNotice, 'unsettled', 'settled while the dialog\'s copy was still out');
+    mixin.recoveryKeyOutcome('found', ROTATION);
+    assert.equal(mixin.recoveryKeyNotice, 'landed', `${openedBy} ${remembered}`);
+    assert.equal(mixin.recoveryKeyUnsettled, null);
+    assert.equal(mixin.recoveryKeyInFlight, false);
+    assert.equal(h.session.remembered, kept, `${openedBy} ${remembered}`);
+    assert.equal(h.session.locks, 0);
+    assert.deepStrictEqual(h.posts, []);
+  }
+});
+
+test('a rotation heard in place once that later session has locked still knows what opened it', async () => {
+  // The session says which envelope opened it only while it lasts. The page
+  // keeps it: a key the new key's own unlock had remembered must stay.
+  const h = harness({ remembered: OLD_KEY });
+  const { mixin } = root(h);
+  mixin.recoveryKeyUnlocked();
+  mixin.openRecoveryKeyDialog();
+  mixin.recoveryKeyOutcome('sending', ROTATION);
+  mixin.closeRecoveryKeyDialog();
+  h.session.openedBy = 'new-kex';
+  h.session.remembered = NEW_KEY_GROUPED;
+  mixin.recoveryKeyUnlocked();
+  await tick();
+  h.session.openedBy = null;
+  h.session.unlocked = false;
+  mixin.recoveryKeyOutcome('found', ROTATION);
+  assert.equal(mixin.recoveryKeyNotice, 'landed');
+  assert.equal(h.session.remembered, NEW_KEY_GROUPED, 'the key the new key\'s unlock stored was dropped');
 });
 
 test('an envelope that has moved on ends the doubt without calling the key void', async () => {
@@ -1001,19 +1211,19 @@ test('an unlock sends again a rotation still waiting on the envelope it names', 
 test('a rotation found in place does not lock the session that found it', async () => {
   // The old key opened through the previous envelope, with its banner: that
   // is the state every replacement leaves until the new key is used.
-  const { h } = await unlockedAfterAnUnansweredRotation({ envelope: LANDED, openedWithPrevious: true });
+  const { h } = await unlockedAfterAnUnansweredRotation({ envelope: LANDED, openedBy: 'old-kex' });
   assert.equal(h.session.locks, 0);
 });
 
 test('a lock during the check does not cost the old key its cleanup', async () => {
-  // The session says how it opened only while it lasts. Read after the wait,
-  // a lock in between would leave the device offering the key that was replaced.
+  // The session says which envelope opened it only while it lasts. Asked
+  // after the wait, a lock in between would leave nothing to compare.
   let answer;
-  const { h, mixin } = unanswered({ openedWithPrevious: true });
+  const { h, mixin } = unanswered();
   h.ctx.vaultApi.fetchEnvelope = () => new Promise((resolve) => { answer = () => resolve(LANDED); });
   mixin.recoveryKeyUnlocked();
   await tick();
-  h.ctx.vaultSession.openedWithPrevious = () => false;
+  h.session.openedBy = null;
   h.session.unlocked = false;
   answer();
   await tick();
@@ -1030,6 +1240,7 @@ test('a key remembered by an unlock made during the check is kept, and that sess
   });
   mixin.recoveryKeyUnlocked();
   await tick();
+  h.session.openedBy = 'new-kex';
   h.session.remembered = NEW_KEY_GROUPED;
   mixin.recoveryKeyUnlocked();
   await tick();

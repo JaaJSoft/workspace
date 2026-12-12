@@ -80,8 +80,15 @@
     {% endcomment %}
     <template x-if="state === 'unlocked'">
       <div class="h-full flex min-h-0 w-full">
+        {% comment %}
+            The notices about the account stay above the empty state: the
+            sidebar still offers the recovery key to an account with no vault.
+        {% endcomment %}
         <template x-if="hasNoVault()">
-          {% include "vault/ui/partials/no_vault.html" %}
+          <div class="flex-1 flex flex-col min-w-0 min-h-0">
+            {% include "vault/ui/partials/account_notices.html" %}
+            {% include "vault/ui/partials/no_vault.html" %}
+          </div>
         </template>
 
         <main class="flex-1 flex flex-col min-w-0 min-h-0" x-show="!hasNoVault()">
@@ -109,35 +116,7 @@
             </inline-alert>
           </template>
 
-          <inline-alert type="warning" icon="key-round" message="{% translate "Unlocked with your previous password or recovery key. The new one takes over the first time you use it." %}" class="mx-5 mt-4" x-show="unlockedWithPrevious" x-cloak></inline-alert>
-
-          {% comment %}
-              Keyed by the notice, not x-if: the dismiss button takes the
-              element out of the DOM, and one notice replacing another has to
-              build it again - x-if would keep the element it believes is
-              still there.
-          {% endcomment %}
-          <template
-            x-for="notice in (recoveryKeyWarns() ? [recoveryKeyNotice] : [])"
-            :key="notice"
-          >
-            <inline-alert type="warning" icon="key-round" dismissible class="mx-5 mt-4">
-            <span
-              x-text="recoveryKeyNoticeText()"
-              data-testid="recovery-notice"
-              :data-notice="notice"
-            ></span>
-            </inline-alert>
-          </template>
-          <template x-if="recoveryKeyNotice === 'landed'">
-            <inline-alert type="success" dismissible class="mx-5 mt-4">
-            <span
-              x-text="recoveryKeyNoticeText()"
-              data-testid="recovery-notice"
-              :data-notice="recoveryKeyNotice"
-            ></span>
-            </inline-alert>
-          </template>
+          {% include "vault/ui/partials/account_notices.html" %}
 
           {% comment %}
               x-if, not x-show: inline-alert reads its attributes once, when

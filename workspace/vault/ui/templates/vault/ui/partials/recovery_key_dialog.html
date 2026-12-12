@@ -150,6 +150,9 @@
               <i data-lucide="download" class="w-4 h-4"></i>
               {% translate "Download the emergency kit (PDF)" %}
             </button>
+            <inline-alert type="error" x-show="kitError" x-cloak>
+            <span x-text="kitError" data-testid="recovery-kit-error"></span>
+            </inline-alert>
 
             <label class="flex items-start gap-3 cursor-pointer">
               <input

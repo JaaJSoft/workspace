@@ -13,7 +13,7 @@ from django.contrib.auth import get_user_model
 from django.test import override_settings
 
 from workspace.common.tests.e2e.base import stub_global_sse
-from workspace.vault.models import AccountIdentity
+from workspace.vault.models import AccountIdentity, Vault
 from workspace.vault.services import suites
 from workspace.vault.tests.factories import sealed_envelope
 
@@ -677,6 +677,92 @@ class RecoveryKeyBrowserTests(EnvelopeBrowserCase):
         # turn, it changes nothing.
         self.assertEqual(self._replay(held[1]).status, 409)
         self.assertEqual(_envelope(self.user), landed)
+
+    def test_the_session_that_sent_a_rotation_finds_it_in_place_and_drops_the_old_key(
+        self,
+    ):
+        """No lock in between. The old key opened this session while its
+        envelope was the current one, so nothing about that unlock says
+        "previous" - and it is the replaced key all the same."""
+        before = _envelope(self.user)
+        self._draw_a_new_key()
+        self._lose_the_connection(rotation_reaches_the_server=True)
+        self._confirm_with_no_answer()
+        self.assertNotEqual(
+            _envelope(self.user)["wrapped_kex_priv"], before["wrapped_kex_priv"]
+        )
+        self.page.click("[data-testid=recovery-cancel]")
+        self.page.wait_for_selector(KEY_UNSETTLED_NOTICE)
+        self.assertEqual(self._remembered(), self.secret)
+
+        self._restore_the_connection()
+        self._ask_for_the_dialog()
+        self.page.wait_for_selector(KEY_LANDED_NOTICE, timeout=30000)
+        self.assertEqual(
+            self.page.locator("[data-testid=recovery-password]").count(), 0
+        )
+        # The next gate asks for the key in place instead of offering the old one.
+        self.assertIsNone(self._remembered())
+        self.assertTrue(self.page.evaluate("() => window.vaultSession.isUnlocked()"))
+
+    def test_an_answer_that_comes_after_another_unlock_leaves_that_session_alone(self):
+        """The rotation is in place and its answer held on the way back. The
+        user locks, unlocks with the new key and has nothing remembered. The
+        dialog that sent it ticked "remember": its answer, when it comes, must
+        not put the key on the device, nor lock the session the new key opened."""
+        before = _envelope(self.user)
+        new_secret = self._draw_a_new_key()
+        self.assertTrue(self.page.is_checked("[data-testid=recovery-remember]"))
+        held = []
+
+        def hold(route):
+            # The server applies the rotation, and its answer waits here.
+            held.append((route, route.fetch()))
+
+        self.page.route(ROTATE_ROUTE, hold)
+        self._confirm()
+        self._wait_for_the_warning_to_go()
+        for _ in range(100):
+            if held:
+                break
+            self.page.wait_for_timeout(100)
+        self.assertEqual(len(held), 1)
+        self.assertNotEqual(
+            _envelope(self.user)["wrapped_kex_priv"], before["wrapped_kex_priv"]
+        )
+
+        self.page.evaluate("() => window.vaultSession.lock()")
+        self.page.wait_for_selector(KEY_UNSETTLED_NOTICE)
+        # The device holds the old key: it is replaced by hand with the new
+        # one, typed from the kit, and the box is left unticked.
+        self.page.locator("details > summary").click()
+        self.page.get_by_role("button", name="Replace", exact=True).click()
+        self.page.fill("input[spellcheck='false']", new_secret)
+        self.page.locator("details input[type=checkbox]").uncheck()
+        self.page.fill("input[autocomplete='current-password']", GOOD_PASSWORD)
+        self.page.click("button:has-text('Unlock')")
+        self._wait_unlocked(self.page)
+        self.assertIsNone(self._remembered())
+
+        route, response = held[0]
+        route.fulfill(response=response)
+        self.page.wait_for_selector(KEY_LANDED_NOTICE, timeout=30000)
+        self.assertIsNone(self._remembered())
+        self.assertTrue(self.page.evaluate("() => window.vaultSession.isUnlocked()"))
+
+    def test_an_account_with_no_vault_is_told_what_became_of_a_key_too(self):
+        """The sidebar offers the recovery key to an account whose last vault
+        was deleted, so the empty state has to carry what the page says of it."""
+        Vault.objects.all().delete()
+        # Not the address of the vault that is gone: that one is out of reach,
+        # which is another state than an account holding none.
+        self.page.goto(f"{self.live_server_url}/vault")
+        self._unlock_on(self.page)
+        self._wait_unlocked(self.page)
+        self.page.wait_for_selector("text=No vault yet")
+        self._draw_a_new_key()
+        self.page.click("[data-testid=recovery-cancel]")
+        self.page.wait_for_selector(KEY_DISCARDED_NOTICE, timeout=5000)
 
     def test_a_second_replacement_waits_until_the_first_is_settled(self):
         """Two keys in doubt at once could not both be answered for: asking

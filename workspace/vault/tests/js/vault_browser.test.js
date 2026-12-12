@@ -3341,7 +3341,9 @@ test('locking closes the password change and its passwords with it', async () =>
 
 test('a change leaves its notice on the unlock form until the next unlock', async () => {
   let previous = true;
-  const { component } = browser({ session: { openedWithPrevious: () => previous } });
+  const { component } = browser({
+    session: { openedWithPrevious: () => previous, openedEnvelope: () => (previous ? 'previous-kex' : 'current-kex') },
+  });
   component.init();
   component.load = async () => {};
   component.startMigration = () => {};

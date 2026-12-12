@@ -869,6 +869,7 @@ test('a wrong password on the current envelope falls back to the previous one', 
   await h.session.unlock({ password: 'pw', secretText: SECRET });
   assert.equal(h.session.isUnlocked(), true);
   assert.equal(h.session.openedWithPrevious(), true);
+  assert.equal(h.session.openedEnvelope(), PREVIOUS.previous_wrapped_kex_priv);
   assert.deepStrictEqual(opened, [ENVELOPE.wrapped_kex_priv, PREVIOUS.previous_wrapped_kex_priv, PREVIOUS.previous_wrapped_sig_priv]);
   await h.session.envelopeWrites();
   assert.deepStrictEqual(h.requests.filter((r) => r[0] === 'POST'), []);
@@ -961,6 +962,7 @@ test('opening the current envelope while a previous one exists confirms it', asy
   const h = harness({ envelope: { ...ENVELOPE, ...PREVIOUS } });
   await h.session.unlock({ password: 'pw', secretText: SECRET });
   assert.equal(h.session.openedWithPrevious(), false);
+  assert.equal(h.session.openedEnvelope(), ENVELOPE.wrapped_kex_priv);
   await h.session.envelopeWrites();
   const posts = h.requests.filter((r) => r[0] === 'POST');
   assert.deepStrictEqual(posts.map((r) => r[1]), ['/api/v1/vault/account/confirm']);
@@ -1079,8 +1081,11 @@ test('locking forgets which envelope opened the session', async () => {
   });
   await h.session.unlock({ password: 'pw', secretText: SECRET });
   assert.equal(h.session.openedWithPrevious(), true);
+  assert.equal(h.session.openedEnvelope(), PREVIOUS.previous_wrapped_kex_priv);
   h.session.lock();
   assert.equal(h.session.openedWithPrevious(), false);
+  // Which envelope opened a session says nothing once that session is over.
+  assert.equal(h.session.openedEnvelope(), null);
 });
 
 // The entry keys the export walks the account with. Deriving one is an HPKE

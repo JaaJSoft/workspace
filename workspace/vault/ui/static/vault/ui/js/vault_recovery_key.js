@@ -85,6 +85,10 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
     // How many times this page was unlocked: what tells a check that the
     // session it started in is still the one on screen.
     recoveryKeyUnlocks: 0,
+    // The stored envelope the last unlock opened, by its wrapped key: what
+    // tells whether the new key itself has unlocked this page. Kept across a
+    // lock, where an answer long in coming still has to ask.
+    recoveryKeyOpenedBy: null,
 
     // One rotation in doubt at a time. A second replacement started over it
     // would leave two keys that may each be the one in place, and a page
@@ -145,6 +149,12 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
         this.recoveryKeyReplaced();
         return;
       }
+      // In place, and heard by a page the new key has unlocked since the
+      // dialog sent it: nothing of that dialog's choices was applied.
+      if (outcome === 'found') {
+        this.recoveryKeyFound(rotation, window.vaultSession.rememberedSecret());
+        return;
+      }
       if (outcome === 'superseded') {
         this.recoveryKeySuperseded();
         return;
@@ -170,6 +180,25 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
       this.readRememberedSecret();
     },
 
+    // The rotation is in place and the dialog that knew its key is gone. A
+    // device that holds the old key must not go on offering it: the new one
+    // would never be proved and the old one never retired. So it is left
+    // remembering none - unless the new key itself opened the last session,
+    // whose unlock then chose what the device keeps. `offered` is what the
+    // device held when the caller began: a value written since is that of a
+    // later unlock, and stays.
+    recoveryKeyFound(rotation, offered) {
+      this.recoveryKeyShown = false;
+      this.recoveryKeyUnsettled = null;
+      this.recoveryKeyInFlight = false;
+      const openedByNewKey = this.recoveryKeyOpenedBy === rotation.sealed.wrapped_kex_priv;
+      if (!openedByNewKey && offered && window.vaultSession.rememberedSecret() === offered) {
+        window.vaultSession.forgetDevice();
+        this.readRememberedSecret();
+      }
+      this.recoveryKeyNotice = 'landed';
+    },
+
     // Nothing is in doubt any more, and nothing is known of the key either.
     // Said under an open dialog too, and the key no longer counts as shown:
     // the close that follows must not call void a key that may be in use.
@@ -184,6 +213,7 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
     // is in reach again for the one question left open.
     recoveryKeyUnlocked() {
       this.recoveryKeyUnlocks += 1;
+      this.recoveryKeyOpenedBy = window.vaultSession.openedEnvelope();
       this.recoveryKeyNotice = '';
       if (this.recoveryKeyUnsettled) this.recoveryKeySettle();
     },
@@ -208,15 +238,12 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
         return;
       }
       this.recoveryKeyInFlight = true;
-      // Read before the first await. A lock during the check resets what the
-      // session says of how it opened, and an unlock made meanwhile may hand
-      // the device another key.
+      // Read before the first await: an unlock made during the check may hand
+      // the device another key, and is not this check's to lock.
       const unlocks = this.recoveryKeyUnlocks;
-      const openedWithOld = window.vaultSession.openedWithPrevious();
       const offered = window.vaultSession.rememberedSecret();
       let outcome;
-      // Whether this page sent the rotation itself. It then landed under a
-      // session the old key had opened, whichever envelope that was.
+      // Whether this page sent the rotation itself.
       let resent = false;
       try {
         // An unlock may be re-wrapping the envelope this rotation names:
@@ -249,18 +276,7 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
         this.recoveryKeyNotice = 'unsettled';
         return;
       }
-      this.recoveryKeyUnsettled = null;
-      // A device that holds the old key must not go on offering it: the new
-      // one would never be proved and the old one never retired. The dialog
-      // that knew the new key is gone, so the device is left remembering
-      // none. Only the value it held when the check began is dropped: an
-      // unlock made since with the new key may have had it remembered.
-      const openedByOldKey = resent || openedWithOld;
-      if (openedByOldKey && offered && window.vaultSession.rememberedSecret() === offered) {
-        window.vaultSession.forgetDevice();
-        this.readRememberedSecret();
-      }
-      this.recoveryKeyNotice = 'landed';
+      this.recoveryKeyFound(rotation, offered);
       // The page just put the new key in place under a session the old one
       // opened: it locks, as after any replacement, so that the next unlock
       // proves the new key. A session opened since is left alone.
@@ -293,6 +309,9 @@ window.vaultRecoveryKeyChange = function vaultRecoveryKeyChange() {
     outcomeUnknown: false,
     busy: false,
     error: '',
+    // Its own line: what `error` says of a rotation in doubt must outlive a
+    // download, whether the kit comes out or not.
+    kitError: '',
     // Bumped by destroy(): a step still awaiting when the dialog went away
     // (a lock tears it down) must not report into a dialog that is gone.
     life: 0,
@@ -407,14 +426,14 @@ window.vaultRecoveryKeyChange = function vaultRecoveryKeyChange() {
       // The bundle may still be loading when the key it was asked for is
       // withdrawn: a kit of that key would read exactly like a valid one.
       const stale = () => life !== this.life || pending !== this.pending;
-      this.error = '';
+      this.kitError = '';
       try {
         await window.vaultEmergencyKit.load(this.$root.dataset.kitBundle);
         if (stale()) return;
         window.vaultEmergencyKit.download(kit);
       } catch (err) {
         if (stale()) return;
-        this.error = gettext('The emergency kit could not be produced. Write the key down instead, or try again.');
+        this.kitError = gettext('The emergency kit could not be produced. Write the key down instead, or try again.');
       }
     },
 
@@ -437,6 +456,7 @@ window.vaultRecoveryKeyChange = function vaultRecoveryKeyChange() {
       this.nextSecretText = '';
       this.acknowledged = false;
       this.outcomeUnknown = false;
+      this.kitError = '';
       this.readDevice();
       this.step = 'credentials';
     },
@@ -460,6 +480,8 @@ window.vaultRecoveryKeyChange = function vaultRecoveryKeyChange() {
       const pending = this.pending;
       const remember = this.remember;
       const remembered = this.groupedSecret();
+      // What the device holds as the rotation leaves.
+      const held = window.vaultSession.rememberedSecret();
       const gone = () => life !== this.life;
       // An earlier attempt whose outcome is still open.
       const inDoubt = this.outcomeUnknown;
@@ -503,8 +525,24 @@ window.vaultRecoveryKeyChange = function vaultRecoveryKeyChange() {
         }
         // Past this point the account opens with the new key, whether or not
         // this dialog is still on screen. So nothing below asks gone().
-        if (remember) window.vaultSession.rememberDevice(remembered);
-        else window.vaultSession.forgetDevice();
+        if (this.recoveryKeyOpenedBy === pending.sealed.wrapped_kex_priv) {
+          // The answer was so long in coming that a lock took this dialog and
+          // the new key itself has unlocked the page since - which the page
+          // records, and this dialog reads through the scope it was mounted
+          // in. That unlock chose what the device remembers and its session
+          // has proved the key: the page says what was found, and no more.
+          this.tellPage('found', pending);
+          return;
+        }
+        // The new key is remembered only where the dialog asked for it and
+        // nothing was decided since: a device told to forget while the answer
+        // was out stays that way. Anything else it holds by now is a key from
+        // before this replacement.
+        if (remember && window.vaultSession.rememberedSecret() === held) {
+          window.vaultSession.rememberDevice(remembered);
+        } else {
+          window.vaultSession.forgetDevice();
+        }
         this.tellPage('landed', pending);
         window.vaultSession.lock();
       } catch (err) {

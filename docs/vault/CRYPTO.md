@@ -353,12 +353,25 @@ in place it sends the rotation again, the one its owner confirmed and
 conditional on that same envelope, and the answer decides. A second copy that
 gets no answer either, or is throttled, leaves the outcome as unknown as it was:
 an unlock does not promise an answer. A rotation found or put in place has the
-device forget the old key it held when the check began, so that the next unlock
-is made with the new one, and a rotation the page itself put in place locks the
-session the old key had opened, as a replacement does. Until it is settled no
-second replacement starts from that page: asking for the dialog runs the same
-check instead, because a page with two keys in doubt could only answer for the
-last.
+device forget the key it held when the check began, so that the next unlock is
+made with the new one. The exception is a last unlock made with the new key
+itself, which the page tells by the envelope that unlock opened and not by the
+previous-credentials flag: the old key opens the current envelope right up to
+the moment the rotation lands. That unlock chose what the device keeps. A
+rotation the page itself put in place locks the session the old key had opened,
+as a replacement does. Until it is settled no second replacement starts from
+that page: asking for the dialog runs the same check instead, because a page
+with two keys in doubt could only answer for the last.
+
+An answer can outlive its dialog. A lock takes the dialog while the request is
+out, and the user may have unlocked again by the time it comes. If the new key
+itself opened that session, the dialog applies none of its own choices: what the
+device remembers is that unlock's, and a session that has proved the key is not
+locked. The page says what was found. In every other case the session locks, as
+after any replacement, and the device ends up holding the new key only where the
+dialog asked for it and nothing was decided since - a device told to forget
+while the answer was out stays that way, and a key it was handed meanwhile is an
+older one, which it drops.
 
 On success the key this device remembers is replaced or dropped, the session
 locks, and the next unlock opens the current envelope with the new key and sends

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-12 14:45+0000\n"
+"POT-Creation-Date: 2026-12-12 15:46+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -271,14 +271,6 @@ msgstr ""
 
 #: ui/templates/vault/ui/index.html
 msgid ""
-"Unlocked with your previous password or recovery key. The new one takes over "
-"the first time you use it."
-msgstr ""
-"Déverrouillé avec votre ancien mot de passe ou votre ancienne clé de "
-"récupération. Leur remplaçant prend le relais dès que vous l’utilisez."
-
-#: ui/templates/vault/ui/index.html
-msgid ""
 "Some items could not be updated to the latest encryption. They still open "
 "normally; the app will try again next time."
 msgstr ""
@@ -468,6 +460,14 @@ msgstr ""
 #: ui/templates/vault/ui/partials/_preferences_content.html
 msgid "Forget the key"
 msgstr "Oublier la clé"
+
+#: ui/templates/vault/ui/partials/account_notices.html
+msgid ""
+"Unlocked with your previous password or recovery key. The new one takes over "
+"the first time you use it."
+msgstr ""
+"Déverrouillé avec votre ancien mot de passe ou votre ancienne clé de "
+"récupération. Leur remplaçant prend le relais dès que vous l’utilisez."
 
 #: ui/templates/vault/ui/partials/browser_content.html
 #: ui/templates/vault/ui/partials/browser_mosaic.html

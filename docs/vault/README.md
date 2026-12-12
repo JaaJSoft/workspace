@@ -120,12 +120,12 @@ download. Nothing changes until the key is confirmed as saved: closing the
 dialog before that leaves the old key in place, and a kit saved in the meantime
 opens nothing. If the connection drops at the moment of the replacement, the
 page says it could not check what happened. At the next unlock on that page it
-checks again, and finishes the replacement if it had not gone through. Keep both
-keys until it says which one is in place; until then that page starts no other
-replacement. If the account was changed from another tab or device in the
-meantime, the page says that it can no longer tell, and stops waiting: the key
-in use is then the one that unlocks without the banner about a previous password
-or recovery key.
+checks again, and sends the replacement once more if it had not gone through.
+That attempt can go unanswered too, so keep both keys until the page says which
+one is in place; until then it starts no other replacement. If the account was
+changed from another tab or device in the meantime, the page says that it can no
+longer tell, and stops waiting: the key in use is then the one that unlocks
+without the banner about a previous password or recovery key.
 
 The vault then locks and asks for the new key. The old one still opens the
 account, with a banner saying so, until an unlock with the new key has told the

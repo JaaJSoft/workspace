@@ -596,18 +596,6 @@ msgid "Sent"
 msgstr "Envoyé"
 
 #: ui/static/files/ui/js/storage.js
-msgid "Move to trash?"
-msgstr "Mettre à la corbeille ?"
-
-#: ui/static/files/ui/js/storage.js
-msgid "\"%(name)s\" will be moved to the trash."
-msgstr "« %(name)s » sera déplacé dans la corbeille."
-
-#: ui/static/files/ui/js/storage.js
-msgid "Failed to move the file to trash"
-msgstr "Impossible de mettre le fichier à la corbeille"
-
-#: ui/static/files/ui/js/storage.js
 msgid "Failed to empty trash"
 msgstr "Impossible de vider la corbeille"
 
@@ -903,3 +891,91 @@ msgid_plural "%(count)s files already as compact as they get"
 msgstr[0] "%(count)s fichier déjà aussi compact que possible"
 msgstr[1] "%(count)s de fichiers déjà aussi compacts que possible"
 msgstr[2] "%(count)s fichiers déjà aussi compacts que possible"
+
+#: ui/static/files/ui/js/storage.js
+msgid "%(count)s file selected (%(size)s)"
+msgid_plural "%(count)s files selected (%(size)s)"
+msgstr[0] "%(count)s fichier sélectionné (%(size)s)"
+msgstr[1] "%(count)s de fichiers sélectionnés (%(size)s)"
+msgstr[2] "%(count)s fichiers sélectionnés (%(size)s)"
+
+#: ui/static/files/ui/js/storage.js
+msgid "Move %(count)s file to the trash?"
+msgid_plural "Move %(count)s files to the trash?"
+msgstr[0] "Mettre %(count)s fichier à la corbeille ?"
+msgstr[1] "Mettre %(count)s de fichiers à la corbeille ?"
+msgstr[2] "Mettre %(count)s fichiers à la corbeille ?"
+
+#: ui/static/files/ui/js/storage.js
+msgid ""
+"%(size)s go to the trash, where you can restore them. The space is freed "
+"once the trash is emptied."
+msgstr ""
+"%(size)s vont à la corbeille, d’où vous pourrez les restaurer. La place est "
+"libérée une fois la corbeille vidée."
+
+#: ui/static/files/ui/js/storage.js
+msgid "Choose where to move %(count)s file."
+msgid_plural "Choose where to move %(count)s files."
+msgstr[0] "Choisissez où déplacer %(count)s fichier."
+msgstr[1] "Choisissez où déplacer %(count)s de fichiers."
+msgstr[2] "Choisissez où déplacer %(count)s fichiers."
+
+#: ui/static/files/ui/js/storage.js
+msgid "The operation failed"
+msgstr "L’opération a échoué"
+
+#: ui/static/files/ui/js/storage.js
+msgid "Moved %(count)s file to the trash. Empty it to free the space."
+msgid_plural "Moved %(count)s files to the trash. Empty it to free the space."
+msgstr[0] ""
+"%(count)s fichier mis à la corbeille. Videz-la pour libérer la place."
+msgstr[1] ""
+"%(count)s de fichiers mis à la corbeille. Videz-la pour libérer la place."
+msgstr[2] ""
+"%(count)s fichiers mis à la corbeille. Videz-la pour libérer la place."
+
+#: ui/static/files/ui/js/storage.js
+msgid "Trash the extra copies?"
+msgstr "Mettre les copies en trop à la corbeille ?"
+
+#: ui/static/files/ui/js/storage.js
+msgid ""
+"%(count)s copy (%(size)s) goes to the trash. Each group keeps its oldest "
+"copy, or the one you picked. The space is freed once the trash is emptied."
+msgid_plural ""
+"%(count)s copies (%(size)s) go to the trash. Each group keeps its oldest "
+"copy, or the one you picked. The space is freed once the trash is emptied."
+msgstr[0] ""
+"%(count)s copie (%(size)s) va à la corbeille. Chaque groupe garde sa copie "
+"la plus ancienne, ou celle que vous avez choisie. La place est libérée une "
+"fois la corbeille vidée."
+msgstr[1] ""
+"%(count)s de copies (%(size)s) vont à la corbeille. Chaque groupe garde sa "
+"copie la plus ancienne, ou celle que vous avez choisie. La place est libérée "
+"une fois la corbeille vidée."
+msgstr[2] ""
+"%(count)s copies (%(size)s) vont à la corbeille. Chaque groupe garde sa "
+"copie la plus ancienne, ou celle que vous avez choisie. La place est libérée "
+"une fois la corbeille vidée."
+
+#: ui/static/files/ui/js/storage.js
+msgid "Trash the other copies?"
+msgstr "Mettre les autres copies à la corbeille ?"
+
+#: ui/static/files/ui/js/storage.js
+msgid ""
+"%(count)s copy (%(size)s) goes to the trash; the one you keep stays where it "
+"is. The space is freed once the trash is emptied."
+msgid_plural ""
+"%(count)s copies (%(size)s) go to the trash; the one you keep stays where it "
+"is. The space is freed once the trash is emptied."
+msgstr[0] ""
+"%(count)s copie (%(size)s) va à la corbeille ; celle que vous gardez reste "
+"en place. La place est libérée une fois la corbeille vidée."
+msgstr[1] ""
+"%(count)s de copies (%(size)s) vont à la corbeille ; celle que vous gardez "
+"reste en place. La place est libérée une fois la corbeille vidée."
+msgstr[2] ""
+"%(count)s copies (%(size)s) vont à la corbeille ; celle que vous gardez "
+"reste en place. La place est libérée une fois la corbeille vidée."

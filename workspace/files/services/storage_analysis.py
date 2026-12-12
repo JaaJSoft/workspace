@@ -8,6 +8,7 @@ with the number of *folders* and result rows, never with the number of files.
 from dataclasses import dataclass
 
 from django.db.models import (
+    Case,
     Count,
     F,
     OuterRef,
@@ -15,6 +16,7 @@ from django.db.models import (
     Subquery,
     Sum,
     Value,
+    When,
     Window,
 )
 from django.db.models.functions import Coalesce, Concat, RowNumber
@@ -23,7 +25,9 @@ from django.utils.translation import gettext, gettext_lazy
 from workspace.common.text import fold_text
 
 from ..models import File, tree_q
-from ..queries import get_permission, reads_full_path, visible_path
+from ..queries import FilePermission, get_permission, reads_full_path, visible_path
+from .conversions import conversion_filters
+from .scanning.policy import exclude_blocked
 
 LARGEST_FILES_LIMIT = 20
 DUPLICATE_GROUPS_LIMIT = 20
@@ -33,6 +37,12 @@ DUPLICATE_COPIES_LIMIT = 10
 QUERY_MAX_LENGTH = 100
 # Slices kept in the category chart; everything past that folds into "Other".
 CATEGORY_SLICES = 6
+
+# What a one-click cleanup acts on (``cleanup_files``): every copy of a
+# duplicate group but the one kept, or every file a conversion makes smaller.
+EXTRA_COPIES = "extra_copies"
+OPTIMIZABLE = "optimizable"
+CLEANUP_TYPES = (EXTRA_COPIES, OPTIMIZABLE)
 
 # Display metadata per ``File.category`` value. The chart colours are daisyUI
 # text tokens so the SVG follows the theme; they diverge from the icon colours
@@ -128,6 +138,13 @@ class StorageScope:
         return self.folder.group if self.folder is not None else None
 
     @property
+    def can_clean(self):
+        """Whether the viewer may change what the scope holds."""
+        return self.folder is None or (
+            self.permission is not None and self.permission >= FilePermission.EDIT
+        )
+
+    @property
     def is_root(self):
         return self.folder is None or (
             self.folder.group_id is not None and self.folder.parent_id is None
@@ -147,6 +164,10 @@ class StorageScope:
         path = self.folder.path
         return q & Q(path__startswith=f"{path}/")
 
+    def files_q(self):
+        """Filter matching every live file strictly below the scope."""
+        return self.tree_q() & Q(node_type=File.NodeType.FILE)
+
     def trash_q(self):
         if self.group is not None:
             return Q(group=self.group, deleted_at__isnull=False)
@@ -154,7 +175,7 @@ class StorageScope:
 
 
 def _files(scope):
-    return File.objects.filter(scope.tree_q(), node_type=File.NodeType.FILE)
+    return File.objects.filter(scope.files_q())
 
 
 def _totals(qs):
@@ -315,16 +336,10 @@ def duplicate_groups(scope, *, query=None, limit=DUPLICATE_GROUPS_LIMIT):
     match = Q()
     for content_hash, size in keys:
         match |= Q(content_hash=content_hash, size=size)
+    # Ranked the way a cleanup picks the copy it keeps, so that one is always
+    # among the copies listed.
     copies = (
-        _files(scope)
-        .filter(match)
-        .annotate(
-            rank=Window(
-                RowNumber(),
-                partition_by=[F("content_hash"), F("size")],
-                order_by=["path"],
-            )
-        )
+        _ranked_copies(scope.files_q(), match)
         .filter(rank__lte=DUPLICATE_COPIES_LIMIT)
         .order_by("path")
         .only(
@@ -332,7 +347,9 @@ def duplicate_groups(scope, *, query=None, limit=DUPLICATE_GROUPS_LIMIT):
         )
     )
     for f in copies:
-        keys[(f.content_hash, f.size)].append(_file_entry(scope, f, query))
+        entry = _file_entry(scope, f, query)
+        entry["is_kept"] = f.rank == 1
+        keys[(f.content_hash, f.size)].append(entry)
     return [
         {
             "content_hash": g["content_hash"],
@@ -344,6 +361,67 @@ def duplicate_groups(scope, *, query=None, limit=DUPLICATE_GROUPS_LIMIT):
         }
         for g in groups
     ]
+
+
+def _ranked_copies(files_q, match=None, keep=()):
+    """The hashed files of *files_q* (narrowed by *match*), each ranked within
+    its group of identical copies: 1 is the copy a cleanup keeps - one of
+    *keep* when the group holds one, else the oldest."""
+    kept_first = [F("created_at").asc(), F("path").asc()]
+    if keep:
+        kept_first.insert(
+            0, Case(When(pk__in=list(keep), then=Value(0)), default=Value(1)).asc()
+        )
+    copies = File.objects.filter(files_q).exclude(content_hash="")
+    if match is not None:
+        copies = copies.filter(match)
+    return copies.annotate(
+        rank=Window(
+            RowNumber(),
+            partition_by=[F("content_hash"), F("size")],
+            order_by=kept_first,
+        )
+    )
+
+
+def cleanup_files(scope, cleanup_type, *, keep=(), content_hash=None):
+    """The files a one-click cleanup of *scope* acts on, in path order.
+
+    ``EXTRA_COPIES``: every copy of a group of identical files but the one
+    kept (``_ranked_copies``), of one group when *content_hash* names it.
+    ``OPTIMIZABLE``: every file a conversion takes, quarantined ones aside.
+    """
+    if cleanup_type == EXTRA_COPIES:
+        match = Q(content_hash=content_hash) if content_hash else None
+        copies = _ranked_copies(scope.files_q(), match, keep)
+        return copies.filter(rank__gt=1).order_by("path")
+    taken = Q()
+    for _conversion, converted in conversion_filters():
+        taken |= converted
+    return exclude_blocked(_files(scope).filter(taken)).order_by("path")
+
+
+def cleanup_summary(scope):
+    """What the one-click cleanups of *scope* would act on, and reclaim."""
+    groups = (
+        _files(scope)
+        .exclude(content_hash="")
+        .values("content_hash", "size")
+        .annotate(copies=Count("pk"))
+        .filter(copies__gt=1)
+    )
+    extra = groups.aggregate(
+        groups=Count("content_hash"),
+        count=Coalesce(Sum(F("copies") - 1), 0),
+        size=Coalesce(Sum(F("size") * (F("copies") - 1)), 0),
+    )
+    optimizable = {"count": 0, "size": 0, "saving": 0}
+    for conversion, converted in conversion_filters():
+        totals = _totals(exclude_blocked(_files(scope).filter(converted)))
+        optimizable["count"] += totals["count"]
+        optimizable["size"] += totals["size"]
+        optimizable["saving"] += int(totals["size"] * conversion.expected_saving)
+    return {EXTRA_COPIES: extra, OPTIMIZABLE: optimizable}
 
 
 def trash_summary(scope):
@@ -376,6 +454,13 @@ def _scope_quota_used(scope):
     return None
 
 
+def storage_scope(user, folder=None):
+    """The scope of *folder*, or of *user*'s personal root; the caller has
+    checked they may open it."""
+    permission = None if folder is None else get_permission(user, folder)
+    return StorageScope(user=user, folder=folder, permission=permission)
+
+
 def analyze_storage(user, folder=None, *, category=None, query=None):
     """Return the storage breakdown of *folder* (or the user's root).
 
@@ -385,8 +470,8 @@ def analyze_storage(user, folder=None, *, category=None, query=None):
     totals, categories and sub-folders always describe the whole subtree.
     """
     query = (query or "").strip()[:QUERY_MAX_LENGTH] or None
-    permission = None if folder is None else get_permission(user, folder)
-    scope = StorageScope(user=user, folder=folder, permission=permission)
+    scope = storage_scope(user, folder)
+    permission = scope.permission
     totals = _totals(_files(scope))
     folder_count = (
         File.objects.filter(scope.tree_q(), node_type=File.NodeType.FOLDER)
@@ -423,6 +508,8 @@ def analyze_storage(user, folder=None, *, category=None, query=None):
         "duplicates": duplicates,
         "duplicates_truncated": len(duplicates) >= DUPLICATE_GROUPS_LIMIT,
         "trash": trash_summary(scope) if scope.is_root else None,
+        "can_clean": scope.can_clean,
+        "cleanup": cleanup_summary(scope),
         "quota": _scope_quota(scope),
         "quota_used": _scope_quota_used(scope),
     }

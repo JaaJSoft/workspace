@@ -6,9 +6,11 @@
  *   const report = await window.fileOperations.run('trash', uuids);
  *   const report = await window.fileOperations.run('move', [{ uuid, on_conflict }], { target });
  *   const report = await window.fileOperations.run('trash', [], { query });
+ *   const report = await window.fileOperations.run('trash', [], { storage });
  *
- * With `query` the items are every node of the listing it names, read by the
- * server, and `onConflict` is the one choice a move or a copy applies to all.
+ * With `query` the items are every node of the listing it names, and with
+ * `storage` every file of a cleanup of the storage analysis, both read by the
+ * server; `onConflict` is then the one choice a move or a copy applies to all.
  *
  * run() resolves with the finished report - counts per outcome and the errors,
  * worded for the reader - once the operation is over. It rejects with a
@@ -114,7 +116,9 @@ window.operationStatusText = function operationStatusText(operation) {
 // next refresh of its listing puts them back.
 window.operationDoneUuids = function operationDoneUuids(report, uuids) {
   const failed = new Set((report.errors || []).map((error) => error.uuid));
-  return report.status === 'completed' ? uuids.filter((uuid) => !failed.has(uuid)) : [];
+  // An item is a uuid, or an object carrying it with its conflict choice.
+  const uuidOf = (item) => (typeof item === 'string' ? item : item.uuid);
+  return report.status === 'completed' ? uuids.filter((item) => !failed.has(uuidOf(item))) : [];
 };
 
 // The most items one operation takes, as the operations panel embeds it:
@@ -186,10 +190,11 @@ window.createFileOperations = function createFileOperations({
       return gettext('Operations finished');
     },
 
-    async run(kind, items = [], { target, query, onConflict } = {}) {
+    async run(kind, items = [], { target, query, storage, onConflict } = {}) {
       const body = { kind };
-      if (query) {
-        body.query = query;
+      if (query || storage) {
+        if (query) body.query = query;
+        else body.storage = storage;
         if (onConflict) body.on_conflict = onConflict;
       } else if (kind !== 'empty_trash') {
         body.items = items.map((item) => (typeof item === 'string' ? { uuid: item } : item));

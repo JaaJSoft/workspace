@@ -17,6 +17,10 @@ Context (built by files.ui.views.storage):
 - query_param: "&q=..." variant for links that already carry a query string
 - quota_percent: analysis.quota_used share of analysis.quota (root scopes only)
 - can_empty_trash: whether the "Empty trash" button applies (personal root)
+- can_free_space: whether the "Free up space" block has a cleanup to offer
+
+Ticking a row and the one-click cleanups are only offered when the viewer may
+change the folder (analysis.can_clean); storage.js runs them.
 {% endcomment %}
 <div
   id="storage-analysis"
@@ -24,7 +28,9 @@ Context (built by files.ui.views.storage):
   data-url="{{ request.get_full_path }}"
   data-name="{{ title }}"
   data-query="{{ analysis.query|default:'' }}"
+  data-folder="{{ folder.uuid|default:'' }}"
 >
+  {{ analysis.cleanup|json_script:"storage-cleanup-data" }}
 
   <!-- Scope header -->
   <div class="flex items-center gap-2 min-w-0">
@@ -96,16 +102,6 @@ Context (built by files.ui.views.storage):
               {{ counter }} files
             {% endblocktranslate %}
           </span>
-          {% if can_empty_trash and analysis.trash.count %}
-            <button
-              type="button"
-              class="btn btn-error btn-outline btn-xs"
-              @click="emptyTrash()"
-              :disabled="busy"
-            >
-              {% translate "Empty trash" %}
-            </button>
-          {% endif %}
         </div>
       </div>
     {% endif %}
@@ -130,6 +126,118 @@ Context (built by files.ui.views.storage):
       </div>
     </div>
   </div>
+
+  {% if can_free_space %}
+    {% with extra=analysis.cleanup.extra_copies optimizable=analysis.cleanup.optimizable %}
+      <section class="rounded-box bg-base-200 p-4">
+        <h5 class="font-semibold mb-1 flex items-center gap-2 text-sm">
+          <i data-lucide="sparkles" class="w-4 h-4 text-accent"></i>
+          {% translate "Free up space" %}
+        </h5>
+        <ul class="divide-y divide-base-300">
+          {% if can_empty_trash and analysis.trash.count %}
+            <li
+              class="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-2 py-2.5"
+            >
+              <span
+                class="w-8 h-8 rounded-field bg-error/10 text-error grid place-items-center shrink-0 self-start sm:self-center"
+              >
+                <i data-lucide="trash-2" class="w-4 h-4"></i>
+              </span>
+              <div class="flex-1 min-w-48">
+                <p class="text-sm font-medium">{% translate "Empty the trash" %}</p>
+                <p class="text-xs text-base-content/60">
+                  {% blocktranslate trimmed count counter=analysis.trash.count %}
+                    {{ counter }} file still takes up space there. Emptying the trash deletes it for good.
+                  {% plural %}
+                    {{ counter }} files still take up space there. Emptying the trash deletes them for good.
+                  {% endblocktranslate %}
+                </p>
+              </div>
+              <div class="flex items-center gap-3 ml-11 sm:ml-0">
+                <span class="tabular-nums font-medium whitespace-nowrap">{{ analysis.trash.size|filesizeformat }}</span>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-error btn-outline w-36"
+                  @click="emptyTrash()"
+                  :disabled="busy"
+                >
+                  {% translate "Empty trash" %}
+                </button>
+              </div>
+            </li>
+          {% endif %}
+          {% if extra.count %}
+            <li
+              class="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-2 py-2.5"
+            >
+              <span
+                class="w-8 h-8 rounded-field bg-warning/15 text-warning grid place-items-center shrink-0 self-start sm:self-center"
+              >
+                <i data-lucide="copy-minus" class="w-4 h-4"></i>
+              </span>
+              <div class="flex-1 min-w-48">
+                <p class="text-sm font-medium">{% translate "Keep one copy of each duplicate" %}</p>
+                <p class="text-xs text-base-content/60">
+                  {% blocktranslate trimmed count counter=extra.count %}
+                    {{ counter }} extra copy goes to the trash. Each group keeps its oldest copy, or the one picked below.
+                  {% plural %}
+                    {{ counter }} extra copies go to the trash. Each group keeps its oldest copy, or the one picked below.
+                  {% endblocktranslate %}
+                </p>
+              </div>
+              <div class="flex items-center gap-3 ml-11 sm:ml-0">
+                <span class="tabular-nums font-medium whitespace-nowrap">{{ extra.size|filesizeformat }}</span>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-outline w-36"
+                  @click="trashExtraCopies()"
+                  :disabled="busy"
+                >
+                  {% translate "Trash the copies" %}
+                </button>
+              </div>
+            </li>
+          {% endif %}
+          {% if optimizable.count %}
+            <li
+              class="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-2 py-2.5"
+            >
+              <span
+                class="w-8 h-8 rounded-field bg-module/15 text-module grid place-items-center shrink-0 self-start sm:self-center"
+              >
+                <i data-lucide="shrink" class="w-4 h-4"></i>
+              </span>
+              <div class="flex-1 min-w-48">
+                <p class="text-sm font-medium">{% translate "Optimize files" %}</p>
+                <p class="text-xs text-base-content/60">
+                  {% blocktranslate trimmed count counter=optimizable.count %}
+                    {{ counter }} file can take a more compact format; the original goes to the trash.
+                  {% plural %}
+                    {{ counter }} files can take a more compact format; the originals go to the trash.
+                  {% endblocktranslate %}
+                </p>
+              </div>
+              <div class="flex items-center gap-3 ml-11 sm:ml-0">
+                <span
+                  class="tabular-nums font-medium whitespace-nowrap"
+                  title="{% translate 'Estimated saving' %}"
+                >≈ {{ optimizable.saving|filesizeformat }}</span>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-outline w-36"
+                  @click="optimizeAll()"
+                  :disabled="busy"
+                >
+                  {% translate "Optimize all" %}
+                </button>
+              </div>
+            </li>
+          {% endif %}
+        </ul>
+      </section>
+    {% endwith %}
+  {% endif %}
 
   {% if not analysis.file_count %}
     <div class="rounded-box bg-base-200 p-8 text-center">
@@ -260,7 +368,17 @@ Context (built by files.ui.views.storage):
     <!-- Largest files -->
     <section class="rounded-box bg-base-200 p-4">
       <h5 class="font-semibold mb-3 flex items-center gap-2 text-sm">
-        <i data-lucide="arrow-down-wide-narrow" class="w-4 h-4 text-accent"></i>
+        {% if analysis.can_clean and analysis.largest_files %}
+          <input
+            type="checkbox"
+            class="checkbox checkbox-xs"
+            :checked="sectionSelected('largest')"
+            @change="toggleSection('largest', $event.target.checked)"
+            aria-label="{% translate 'Select every file of the list' %}"
+          />
+        {% else %}
+          <i data-lucide="arrow-down-wide-narrow" class="w-4 h-4 text-accent"></i>
+        {% endif %}
         {% translate "Largest files" %}
         {% if active_category %}
           <span
@@ -295,7 +413,25 @@ Context (built by files.ui.views.storage):
       </h5>
       <ul class="divide-y divide-base-300">
         {% for f in analysis.largest_files %}
-          <li class="flex items-center gap-3 py-1.5 text-sm">
+          {% blocktranslate trimmed with name=f.name asvar select_label %}
+            Select {{ name }}
+          {% endblocktranslate %}
+          <li
+            class="flex items-center gap-3 py-1.5 text-sm"
+            data-select="largest"
+            data-uuid="{{ f.uuid }}"
+            data-size="{{ f.size|unlocalize }}"
+            x-show="!isGone('{{ f.uuid|escapejs }}')"
+          >
+            {% if analysis.can_clean %}
+              <input
+                type="checkbox"
+                class="checkbox checkbox-xs"
+                :checked="isSelected('{{ f.uuid|escapejs }}')"
+                @change="toggle('{{ f.uuid|escapejs }}', {{ f.size|unlocalize }})"
+                aria-label="{{ select_label }}"
+              />
+            {% endif %}
             <i
               data-lucide="{{ f.type|type_to_icon }}"
               class="w-4 h-4 shrink-0 {{ f.type|type_to_color }}"
@@ -311,15 +447,6 @@ Context (built by files.ui.views.storage):
               <p class="text-xs text-base-content/50 font-mono truncate">/{{ f.path|highlight:analysis.query }}</p>
             </div>
             <span class="tabular-nums whitespace-nowrap">{{ f.size|filesizeformat }}</span>
-            <button
-              type="button"
-              class="btn btn-ghost btn-xs btn-square text-error"
-              title="{% translate 'Move to trash' %}"
-              @click="trashFile('{{ f.uuid|escapejs }}', '{{ f.name|escapejs }}')"
-              :disabled="busy"
-            >
-              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-            </button>
           </li>
         {% empty %}
           <li class="text-sm text-base-content/50 italic py-2">
@@ -348,7 +475,7 @@ Context (built by files.ui.views.storage):
         {% translate "Duplicates" %}
       </h5>
       <p class="text-xs text-base-content/50 mb-3">
-        {% translate "Files with identical content, largest waste first. Keep one copy and trash the others to reclaim the space." %}
+        {% translate "Files with identical content, largest waste first. Pick the copy to keep and trash the others to reclaim the space." %}
         {% if analysis.query %}
           {% blocktranslate trimmed with query=analysis.query %}
             Showing groups with a copy matching “{{ query }}”; every copy of those groups is listed.
@@ -376,10 +503,43 @@ Context (built by files.ui.views.storage):
                   {{ size }} wasted
                 {% endblocktranslate %}
               </span>
+              {% if analysis.can_clean %}
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-xs text-error"
+                  @click="trashGroupCopies('{{ group.content_hash|escapejs }}', {{ group.copies }}, {{ group.wasted|unlocalize }})"
+                  :disabled="busy"
+                >
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                  {% blocktranslate trimmed count counter=group.copies|add:"-1" %}
+                    Trash the other copy
+                  {% plural %}
+                    Trash the {{ counter }} others
+                  {% endblocktranslate %}
+                </button>
+              {% endif %}
             </div>
             <ul class="space-y-1">
               {% for f in group.files %}
-                <li class="flex items-center gap-2 text-sm">
+                {% blocktranslate trimmed with name=f.name asvar select_label %}
+                  Select {{ name }}
+                {% endblocktranslate %}
+                <li
+                  class="flex items-center gap-2 text-sm"
+                  data-select="duplicates"
+                  data-uuid="{{ f.uuid }}"
+                  data-size="{{ f.size|unlocalize }}"
+                  x-show="!isGone('{{ f.uuid|escapejs }}')"
+                >
+                  {% if analysis.can_clean %}
+                    <input
+                      type="checkbox"
+                      class="checkbox checkbox-xs"
+                      :checked="isSelected('{{ f.uuid|escapejs }}')"
+                      @change="toggle('{{ f.uuid|escapejs }}', {{ f.size|unlocalize }})"
+                      aria-label="{{ select_label }}"
+                    />
+                  {% endif %}
                   <i
                     data-lucide="{{ f.type|type_to_icon }}"
                     class="w-3.5 h-3.5 shrink-0 {{ f.type|type_to_color }}"
@@ -391,15 +551,26 @@ Context (built by files.ui.views.storage):
                     class="font-mono text-xs truncate hover:text-module {% if analysis.query and not f.matches %}text-base-content/50{% endif %}"
                     title="{% blocktranslate trimmed with name=f.name %}Open {{ name }}{% endblocktranslate %}"
                   >/{{ f.path|highlight:analysis.query }}</a>
-                  <button
-                    type="button"
-                    class="btn btn-ghost btn-xs btn-square text-error ml-auto"
-                    title="{% translate 'Move to trash' %}"
-                    @click="trashFile('{{ f.uuid|escapejs }}', '{{ f.name|escapejs }}')"
-                    :disabled="busy"
-                  >
-                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-                  </button>
+                  {% if analysis.can_clean %}
+                    <label
+                      class="ml-auto flex items-center gap-1.5 text-xs text-base-content/60 cursor-pointer shrink-0"
+                      title="{% translate 'Keep this copy' %}"
+                    >
+                      <span
+                        {% if not f.is_kept %}class="hidden"{% endif %}
+                        :class="{ hidden: !isKept('{{ group.content_hash|escapejs }}', '{{ f.uuid|escapejs }}', {{ f.is_kept|yesno:'true,false' }}) }"
+                      >{% translate "Kept" context "a copy among duplicates" %}</span>
+                      <input
+                        type="radio"
+                        class="radio radio-xs"
+                        name="keep-{{ group.content_hash }}"
+                        {% if f.is_kept %}checked{% endif %}
+                        :checked="isKept('{{ group.content_hash|escapejs }}', '{{ f.uuid|escapejs }}', {{ f.is_kept|yesno:'true,false' }})"
+                        @change="keepCopy('{{ group.content_hash|escapejs }}', '{{ f.uuid|escapejs }}')"
+                        aria-label="{% translate 'Keep this copy' %}"
+                      />
+                    </label>
+                  {% endif %}
                 </li>
               {% endfor %}
               {% if group.omitted %}

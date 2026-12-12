@@ -132,6 +132,14 @@ by file type and by sub-folder, lists the largest files, and groups duplicates
 by content, ranked by the space they waste. At the top of the tree it also
 shows the quota and what the trash holds.
 
+*Free up space* offers what can be reclaimed in one click: emptying the
+trash, trashing every extra copy of each group of duplicates (the oldest copy
+stays, unless another one was picked), and optimizing every file a conversion
+makes smaller. Those act on the whole folder, not only on the rows listed:
+`POST /api/v1/files/operations` takes them as `storage` in place of `items`.
+Files ticked in the lists go to the trash, move or get optimized together from
+the bar at the bottom of the dialog.
+
 ![Storage](../images/files_3.png)
 
 ## WebDAV

@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 
 from workspace.files.services import operations
 from workspace.files.services.listing import queried_nodes
+from workspace.files.services.storage_analysis import cleanup_files, storage_scope
 
 from ..models import FileOperation
 from ..serializers import FileOperationCreateSerializer, FileOperationSerializer
@@ -47,9 +48,11 @@ class FileOperationListView(APIView):
         description=(
             "Move, copy, trash, restore, purge, extract or optimize the given "
             "items, or empty the caller's trash. This is the only way to do any of "
-            "these. The items are named one by one in 'items', or by "
+            "these. The items are named one by one in 'items', by "
             "'query': a listing, whose every node at the time of the request "
-            "is an item. The request only records the batch: a worker goes "
+            "is an item, or by 'storage': a cleanup of the storage analysis, "
+            "whose every file at that time is an item. The request only "
+            "records the batch: a worker goes "
             "through it one item at a time, and progress reaches the caller "
             "as 'operation' events on the files event stream. An item that "
             "cannot go through - out of reach, locked, name taken - is "
@@ -70,6 +73,17 @@ class FileOperationListView(APIView):
         data = serializer.validated_data
         if "query" in data:
             listed = queried_nodes(request, data["query"], ordered=True)
+            items = operations.items_of(
+                listed.values_list("pk", flat=True), data.get("on_conflict")
+            )
+        elif "storage" in data:
+            cleanup = data["storage"]
+            listed = cleanup_files(
+                storage_scope(request.user, cleanup.get("folder")),
+                cleanup["type"],
+                keep=cleanup.get("keep", ()),
+                content_hash=cleanup.get("content_hash"),
+            )
             items = operations.items_of(
                 listed.values_list("pk", flat=True), data.get("on_conflict")
             )

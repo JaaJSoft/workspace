@@ -71,6 +71,7 @@ from workspace.files.services.operations import (
     MAX_ITEMS,
     TARGETED_KINDS,
     TRANSFER_KINDS,
+    TRASHED_KINDS,
 )
 from workspace.files.services.refusals import Refusal, Refused
 from workspace.files.services.scanning.policy import QuarantinedSource
@@ -83,7 +84,12 @@ from workspace.files.services.shortcuts import (
     create_shortcut,
     resolution_of,
 )
-from workspace.files.services.storage_analysis import CATEGORY_META, QUERY_MAX_LENGTH
+from workspace.files.services.storage_analysis import (
+    CATEGORY_META,
+    CLEANUP_TYPES,
+    EXTRA_COPIES,
+    QUERY_MAX_LENGTH,
+)
 from workspace.files.services.thumbnails.generation import THUMBNAIL_SIZES
 from workspace.files.services.transfers import OnConflict, move_item
 from workspace.files.services.tree import GroupMismatch
@@ -1304,6 +1310,56 @@ class FileOperationItemSerializer(serializers.Serializer):
     )
 
 
+class StorageCleanupSerializer(serializers.Serializer):
+    """The files a one-click cleanup of the storage analysis acts on.
+
+    Validates ``folder`` into the folder itself.
+    """
+
+    folder = serializers.UUIDField(
+        required=False,
+        help_text="The folder analysed; the caller's personal files without it.",
+    )
+    type = serializers.ChoiceField(
+        choices=CLEANUP_TYPES,
+        help_text=(
+            "`extra_copies`: every copy of a group of identical files but one, "
+            "the oldest unless `keep` names another. `optimizable`: every file "
+            "a conversion makes smaller."
+        ),
+    )
+    keep = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        max_length=1000,
+        help_text=(
+            "With `extra_copies`: copies to keep in place of the oldest of their group."
+        ),
+    )
+    content_hash = serializers.CharField(
+        required=False,
+        max_length=128,
+        help_text="With `extra_copies`: only the group of copies of this content.",
+    )
+
+    def validate_folder(self, uuid):
+        folder = listable_folder(self.context["request"].user, uuid)
+        if folder is None:
+            raise unreachable()
+        return folder
+
+    def validate(self, attrs):
+        if attrs["type"] != EXTRA_COPIES:
+            errors = {
+                name: [gettext("Only a cleanup of extra copies takes it.")]
+                for name in ("keep", "content_hash")
+                if name in attrs
+            }
+            if errors:
+                raise serializers.ValidationError(errors)
+        return attrs
+
+
 class FileOperationCreateSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=FileOperation.Kind.choices)
     target = serializers.UUIDField(
@@ -1330,12 +1386,19 @@ class FileOperationCreateSerializer(serializers.Serializer):
             "when the request is served, however many."
         ),
     )
+    storage = StorageCleanupSerializer(
+        required=False,
+        help_text=(
+            "In place of `items`: a cleanup of the storage analysis, to act on "
+            "every file it names when the request is served, however many."
+        ),
+    )
     on_conflict = serializers.ChoiceField(
         choices=TRANSFER_CONFLICT_CHOICES,
         required=False,
         help_text=(
-            "With `query`, the conflict choice of every node it lists; each "
-            "item of `items` carries its own."
+            "With `query` or `storage`, the conflict choice of every node it "
+            "names; each item of `items` carries its own."
         ),
     )
 
@@ -1343,8 +1406,22 @@ class FileOperationCreateSerializer(serializers.Serializer):
         kind = attrs["kind"]
         items = attrs.get("items", [])
         errors = {}
+        if "storage" in attrs:
+            if "query" in attrs or "items" in attrs:
+                raise serializers.ValidationError(
+                    {
+                        "storage": [
+                            gettext(
+                                "Name the items one by one, by a listing or by "
+                                "a cleanup: one of the three."
+                            )
+                        ]
+                    }
+                )
+            return self._validate_named(attrs, "storage")
         if "query" in attrs:
-            return self._validate_query(attrs)
+            named_one_way(self, attrs, rows="items")
+            return self._validate_named(attrs, "query")
         if "on_conflict" in attrs:
             raise serializers.ValidationError(
                 {"on_conflict": [gettext("Each item carries its own conflict choice.")]}
@@ -1378,9 +1455,9 @@ class FileOperationCreateSerializer(serializers.Serializer):
         attrs["items"] = items
         return attrs
 
-    def _validate_query(self, attrs):
+    def _validate_named(self, attrs, named):
+        """*attrs* naming its items all at once, under *named*."""
         kind = attrs["kind"]
-        named_one_way(self, attrs, rows="items")
         errors = {}
         if kind in TARGETED_KINDS:
             if "target" not in attrs:
@@ -1388,8 +1465,12 @@ class FileOperationCreateSerializer(serializers.Serializer):
         elif attrs.get("target") is not None:
             errors["target"] = [gettext("This kind of operation has no destination.")]
         if kind == FileOperation.Kind.EMPTY_TRASH:
-            errors["query"] = [
+            errors[named] = [
                 gettext("Emptying the trash does not take a list of items.")
+            ]
+        elif named == "storage" and kind in TRASHED_KINDS:
+            errors[named] = [
+                gettext("A cleanup names files that are not in the trash.")
             ]
         if kind not in TRANSFER_KINDS and "on_conflict" in attrs:
             errors["on_conflict"] = [
@@ -1919,18 +2000,43 @@ class StorageFileSerializer(serializers.Serializer):
     matches = serializers.BooleanField(help_text="Whether its path holds `q`.")
 
 
+class StorageCopySerializer(StorageFileSerializer):
+    is_kept = serializers.BooleanField(
+        help_text="Whether a cleanup of extra copies keeps this one by default."
+    )
+
+
 class StorageDuplicateGroupSerializer(serializers.Serializer):
     content_hash = serializers.CharField()
     size = serializers.IntegerField()
     copies = serializers.IntegerField()
     wasted = serializers.IntegerField()
-    files = StorageFileSerializer(many=True)
+    files = StorageCopySerializer(many=True)
     omitted = serializers.IntegerField(help_text="Copies left out of `files`.")
 
 
 class StorageTotalsSerializer(serializers.Serializer):
     size = serializers.IntegerField()
     count = serializers.IntegerField()
+
+
+class StorageExtraCopiesSerializer(StorageTotalsSerializer):
+    groups = serializers.IntegerField(help_text="Groups of identical files.")
+
+
+class StorageOptimizableSerializer(StorageTotalsSerializer):
+    saving = serializers.IntegerField(
+        help_text="Bytes a conversion of them would usually save: an estimate."
+    )
+
+
+class StorageCleanupSummarySerializer(serializers.Serializer):
+    extra_copies = StorageExtraCopiesSerializer(
+        help_text="Every copy of a group of identical files but the oldest."
+    )
+    optimizable = StorageOptimizableSerializer(
+        help_text="The files a conversion makes smaller."
+    )
 
 
 class StorageSerializer(serializers.Serializer):
@@ -1949,6 +2055,15 @@ class StorageSerializer(serializers.Serializer):
     duplicates = StorageDuplicateGroupSerializer(many=True)
     duplicates_truncated = serializers.BooleanField()
     trash = StorageTotalsSerializer(allow_null=True)
+    can_clean = serializers.BooleanField(
+        help_text="Whether the caller may change what the folder holds."
+    )
+    cleanup = StorageCleanupSummarySerializer(
+        help_text=(
+            "What the cleanups an operation takes as `storage` would act on, "
+            "over the whole folder."
+        )
+    )
     quota = serializers.IntegerField(allow_null=True)
     quota_used = serializers.IntegerField(allow_null=True)
 

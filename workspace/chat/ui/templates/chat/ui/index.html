@@ -83,7 +83,7 @@
       :class="{ 'lg:w-72!': !collapsed }"
     >
       <!-- Sidebar header -->
-      <div class="border-b border-base-300 py-4 px-3 relative">
+      <div class="border-b border-base-300 py-3 px-3 relative">
         <div
           class="flex items-center {% if workspace_sidebar_collapsed %}justify-center{% else %}justify-between{% endif %}"
           :class="{ 'justify-center': collapsed, 'justify-between': !collapsed }"
@@ -216,6 +216,7 @@
           {% endif %}
           {% translate "New" context "new conversation" as new_conversation_short %}
           {% include "ui/partials/drawer_item.html" with icon="plus" label=new_conversation_short color="module" onclick="showNewConversationDialog()" tooltip=_("New chat") collapsed_initial=workspace_sidebar_collapsed mobile_rail=True %}
+          {% include "ui/partials/drawer_item.html" with icon="check-check" label=_("Mark all as read") color="module" onclick="markAllConversationsRead()" tooltip=_("Mark all as read") collapsed_initial=workspace_sidebar_collapsed mobile_rail=True %}
         </ul>
       </div>
 

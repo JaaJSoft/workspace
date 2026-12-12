@@ -83,3 +83,17 @@ class CatchingUpTests(PlaywrightTestCase):
             ).count(),
             0,
         )
+
+    def test_the_rail_marks_everything_read_on_a_phone(self):
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self._open_chat()
+
+        self.page.get_by_role("button", name="Mark all as read").click()
+
+        expect(self.page).to_have_title("Chat - Workspace")
+        self.assertEqual(
+            ConversationMember.objects.filter(
+                user=self.user, unread_count__gt=0
+            ).count(),
+            0,
+        )

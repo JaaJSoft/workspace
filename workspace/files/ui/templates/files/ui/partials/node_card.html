@@ -23,7 +23,7 @@
   {% include "files/ui/partials/node_attrs.html" %}
 >
   <!-- Checkbox overlay (top-left) -->
-  <div class="absolute top-2 left-2 z-10" data-stop-row-click>
+  <div class="absolute top-2 left-2 z-10 flex" data-stop-row-click>
     <input
       type="checkbox"
       class="checkbox checkbox-sm checkbox-module not-checked:bg-base-100/80 group-hover:backdrop-blur-xs opacity-0 group-hover:opacity-100 group-data-selected:opacity-100 [@media(hover:none)]:opacity-100"
@@ -33,7 +33,7 @@
 
   <!-- Favorite button (top-right) -->
   {% if not is_trash_view %}
-    <div class="absolute top-2 right-2 z-10" data-stop-row-click>
+    <div class="absolute top-2 right-2 z-10 flex" data-stop-row-click>
       <span
         class="btn btn-ghost btn-xs btn-square bg-base-100/80 backdrop-blur-xs pointer-events-none hidden group-data-busy:inline-flex"
       >

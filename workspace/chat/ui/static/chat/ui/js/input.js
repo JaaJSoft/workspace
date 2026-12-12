@@ -177,6 +177,44 @@ window.chatInputMixin = function chatInputMixin() {
         || this.pendingPickedFiles.length > 0;
     },
 
+    // ── Length limit ─────────────────────────────────────────
+    messageMaxLength() {
+      const el = document.getElementById('message-max-length-data');
+      return el ? JSON.parse(el.textContent) : Infinity;
+    },
+
+    // Counted like the server counts, in code points, so an emoji is one
+    // character and not the two UTF-16 units of `.length`. The body is sent
+    // trimmed by String#trim, then trimmed again by Python's str.strip, which
+    // also takes U+001C-U+001F and U+0085 and leaves U+FEFF.
+    messageCharsLeft() {
+      const pythonSpace = '[\\t-\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]';
+      const pythonEnds = new RegExp(`^${pythonSpace}+|${pythonSpace}+$`, 'g');
+      const body = (this.messageBody || '').trim().replace(pythonEnds, '');
+      const surrogatePairs = body.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g);
+      const length = body.length - (surrogatePairs ? surrogatePairs.length : 0);
+      return this.messageMaxLength() - length;
+    },
+
+    messageTooLong() {
+      return this.messageCharsLeft() < 0;
+    },
+
+    // The counter shows over the last tenth of the limit only.
+    messageNearLimit() {
+      const max = this.messageMaxLength();
+      return Number.isFinite(max) && this.messageCharsLeft() <= max / 10;
+    },
+
+    messageLimitLabel() {
+      const left = this.messageCharsLeft();
+      const count = Math.abs(left).toLocaleString(window.getUserLocale());
+      const text = left < 0
+        ? ngettext('%(count)s character too many', '%(count)s characters too many', -left)
+        : ngettext('%(count)s character left', '%(count)s characters left', left);
+      return interpolate(text, { count }, true);
+    },
+
     // ── Autoresize + emoji insert ────────────────────────────
     insertEmoji(emoji) {
       if (this._richInput()) {

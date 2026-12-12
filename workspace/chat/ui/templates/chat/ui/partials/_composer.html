@@ -120,6 +120,16 @@
     </template>
   </div>
 
+  <!-- Characters left, over the last tenth of the limit -->
+  <p
+    x-show="recorderState === 'idle' && messageNearLimit()"
+    x-cloak
+    class="mb-1 px-1 text-xs text-right tabular-nums"
+    :class="messageTooLong() ? 'text-error' : 'text-base-content/60'"
+    aria-live="polite"
+    x-text="messageLimitLabel()"
+  ></p>
+
   <!-- Input container - mobile: compact row; desktop: toolbar + textarea -->
   <!-- Mobile input (< sm) -->
   <div
@@ -163,7 +173,7 @@
       @click="sendOrEdit()"
       title="{% translate 'Send' %}"
       aria-label="{% translate 'Send message' %}"
-      :disabled="!hasComposerContent() || (botTyping && isBotConversation(activeConversation))"
+      :disabled="!hasComposerContent() || messageTooLong() || (botTyping && isBotConversation(activeConversation))"
     >
       <i data-lucide="send" class="w-4.5 h-4.5"></i>
     </button>
@@ -416,7 +426,7 @@
         @click="sendOrEdit()"
         title="{% translate 'Send' %}"
         aria-label="{% translate 'Send message' %}"
-        :disabled="!hasComposerContent() || (botTyping && isBotConversation(activeConversation))"
+        :disabled="!hasComposerContent() || messageTooLong() || (botTyping && isBotConversation(activeConversation))"
       >
         <i data-lucide="send" class="w-3.5 h-3.5"></i>
       </button>

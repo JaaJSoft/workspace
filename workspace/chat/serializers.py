@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db.models import Prefetch
 from django.urls import reverse
@@ -397,7 +398,11 @@ def with_message_relations(messages):
 
 class MessageCreateSerializer(serializers.Serializer):
     body = serializers.CharField(
-        required=False, default="", allow_blank=True, trim_whitespace=True
+        required=False,
+        default="",
+        allow_blank=True,
+        trim_whitespace=True,
+        max_length=settings.CHAT_MESSAGE_MAX_LENGTH,
     )
     reply_to = serializers.UUIDField(
         required=False,
@@ -421,7 +426,7 @@ class MessageCreateSerializer(serializers.Serializer):
 
 
 class MessageEditSerializer(serializers.Serializer):
-    body = serializers.CharField()
+    body = serializers.CharField(max_length=settings.CHAT_MESSAGE_MAX_LENGTH)
 
 
 class ReaderSerializer(serializers.Serializer):

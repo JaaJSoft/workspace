@@ -6,6 +6,10 @@ from pygments.util import ClassNotFound
 
 from workspace.common.services.mentions import mention_badge, substitute_mentions
 
+# guess_lexer runs the analysis of every lexer over the text it is handed: the
+# start of a block names its language as well as the whole of it, at a bounded cost.
+GUESS_LEXER_SAMPLE_CHARS = 2000
+
 
 class _ChatRenderer(mistune.HTMLRenderer):
     """Markdown renderer with Pygments syntax highlighting for code blocks."""
@@ -20,7 +24,7 @@ class _ChatRenderer(mistune.HTMLRenderer):
             if lang:
                 lexer = get_lexer_by_name(lang)
             else:
-                lexer = guess_lexer(code)
+                lexer = guess_lexer(code[:GUESS_LEXER_SAMPLE_CHARS])
         except ClassNotFound:
             lexer = TextLexer()
 

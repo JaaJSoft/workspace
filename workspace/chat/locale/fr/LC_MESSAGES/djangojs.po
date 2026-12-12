@@ -42,6 +42,10 @@ msgstr "Le titre et l’objectif sont requis."
 msgid "Could not save the goal. Please try again."
 msgstr "Impossible d’enregistrer l’objectif. Veuillez réessayer."
 
+#: ui/static/chat/ui/js/messages.js
+msgid "Could not edit the message."
+msgstr "Impossible de modifier le message."
+
 #: ui/static/chat/ui/js/bot.js
 msgid "Stop goal"
 msgstr "Arrêter l’objectif"
@@ -298,6 +302,20 @@ msgid_plural "%(name)s and %(count)s others are typing"
 msgstr[0] "%(name)s et %(count)s autre écrivent"
 msgstr[1] "%(name)s et %(count)s d’autres écrivent"
 msgstr[2] "%(name)s et %(count)s autres écrivent"
+
+#: ui/static/chat/ui/js/input.js
+msgid "%(count)s character too many"
+msgid_plural "%(count)s characters too many"
+msgstr[0] "%(count)s caractère en trop"
+msgstr[1] "%(count)s de caractères en trop"
+msgstr[2] "%(count)s caractères en trop"
+
+#: ui/static/chat/ui/js/input.js
+msgid "%(count)s character left"
+msgid_plural "%(count)s characters left"
+msgstr[0] "%(count)s caractère restant"
+msgstr[1] "%(count)s de caractères restants"
+msgstr[2] "%(count)s caractères restants"
 
 #: ui/static/chat/ui/js/members.js
 msgid "Rename conversation"

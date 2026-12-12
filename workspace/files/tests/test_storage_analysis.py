@@ -1,25 +1,35 @@
 """Storage analysis: service figures, API endpoints, UI partial and the action."""
 
+import uuid
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import TestCase
 from django.utils import timezone
+from django.utils.html import escapejs
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from workspace.files.actions import ActionRegistry
-from workspace.files.models import File, FileShare
+from workspace.files.models import File, FileOperation, FileShare
 from workspace.files.queries import FilePermission
+from workspace.files.services.jpeg_xl import MAX_JXL_SIZE
 from workspace.files.services.storage_analysis import (
     CATEGORY_SLICES,
     DUPLICATE_COPIES_LIMIT,
     DUPLICATE_GROUPS_LIMIT,
+    EXTRA_COPIES,
+    OPTIMIZABLE,
     StorageScope,
     analyze_storage,
     category_breakdown,
+    cleanup_files,
+    cleanup_summary,
     duplicate_groups,
     subfolder_breakdown,
 )
+from workspace.files.tasks import run_file_operation
 
 User = get_user_model()
 
@@ -34,7 +44,18 @@ def _folder(owner, name, parent=None, group=None):
     )
 
 
-def _file(owner, name, parent=None, *, size, category="document", hash="", group=None):
+def _file(
+    owner,
+    name,
+    parent=None,
+    *,
+    size,
+    category="document",
+    hash="",
+    group=None,
+    type="",
+    content="",
+):
     return File.objects.create(
         owner=owner,
         name=name,
@@ -44,6 +65,21 @@ def _file(owner, name, parent=None, *, size, category="document", hash="", group
         category=category,
         content_hash=hash,
         group=group,
+        type=type,
+        content=content,
+    )
+
+
+def _jpeg(owner, name, parent=None, *, size, hash="jpeg"):
+    return _file(
+        owner,
+        name,
+        parent,
+        size=size,
+        category="image",
+        hash=hash,
+        type="jpeg",
+        content=f"blobs/{name}",
     )
 
 
@@ -391,6 +427,33 @@ class StorageUiViewTests(_TreeMixin, TestCase):
         self.assertIn("?category=video", html)
         self.assertIn("c.mov", html)
 
+    def test_root_partial_offers_the_cleanups(self):
+        self.client.force_login(self.alice)
+        html = self.client.get("/files/storage", **ALPINE).content.decode()
+        self.assertIn("Free up space", html)
+        self.assertIn("emptyTrash()", html)
+        self.assertIn("trashExtraCopies()", html)
+        self.assertIn('id="storage-cleanup-data"', html)
+        self.assertIn(f"toggle('{escapejs(str(self.c.uuid))}', 1000)", html)
+        self.assertIn(f"keepCopy('h1', '{escapejs(str(self.b.uuid))}')", html)
+
+    def test_a_viewer_who_cannot_edit_is_offered_no_cleanup(self):
+        FileShare.objects.create(
+            file=self.photos,
+            shared_with=self.bob,
+            shared_by=self.alice,
+            permission="ro",
+        )
+        self.client.force_login(self.bob)
+        html = self.client.get(
+            f"/files/storage/{self.photos.uuid}", **ALPINE
+        ).content.decode()
+        self.assertIn("a.jpg", html)
+        self.assertNotIn("Free up space", html)
+        self.assertNotIn("toggle(", html)
+        self.assertNotIn("trashGroupCopies(", html)
+        self.assertNotIn("keepCopy(", html)
+
     def test_query_highlights_matches_and_travels_with_the_links(self):
         self.client.force_login(self.alice)
         html = self.client.get("/files/storage?q=photos", **ALPINE).content.decode()
@@ -547,3 +610,195 @@ class SharedFolderPathTests(APITestCase):
             f"/api/v1/files/{self.shared.uuid}/storage", {"q": "MedicalPrivate"}
         ).json()
         self.assertEqual(len(probe["largest_files"]), 2)
+
+
+class StorageCleanupTests(_TreeMixin, TestCase):
+    """The files the one-click cleanups act on, and what they would reclaim."""
+
+    def _names(self, files):
+        return [f.name for f in files]
+
+    def test_extra_copies_keep_the_oldest_copy_of_each_group(self):
+        _file(self.alice, "f1", self.docs, size=200, hash="h2")
+        _file(self.alice, "f2", self.docs, size=200, hash="h2")
+        _file(self.alice, "f0", self.docs, size=200, hash="h2")
+
+        extra = cleanup_files(StorageScope(self.alice, None), EXTRA_COPIES)
+
+        # a.jpg and f1 are the oldest of their groups; bob's copy never shows.
+        self.assertEqual(self._names(extra), ["f0", "f2", "b.jpg"])
+
+    def test_keep_names_the_copy_kept_in_place_of_the_oldest(self):
+        extra = cleanup_files(
+            StorageScope(self.alice, None), EXTRA_COPIES, keep=[self.b.pk]
+        )
+
+        self.assertEqual(self._names(extra), ["a.jpg"])
+
+    def test_content_hash_narrows_to_one_group(self):
+        _file(self.alice, "f1", self.docs, size=200, hash="h2")
+        _file(self.alice, "f2", self.docs, size=200, hash="h2")
+
+        extra = cleanup_files(
+            StorageScope(self.alice, None), EXTRA_COPIES, content_hash="h2"
+        )
+
+        self.assertEqual(self._names(extra), ["f2"])
+
+    def test_a_folder_scope_only_cleans_its_subtree(self):
+        _file(self.alice, "f1", self.docs, size=200, hash="h2")
+        _file(self.alice, "f2", self.docs, size=200, hash="h2")
+
+        extra = cleanup_files(StorageScope(self.alice, self.docs), EXTRA_COPIES)
+
+        self.assertEqual(self._names(extra), ["f2"])
+
+    def test_optimizable_files_are_those_a_conversion_takes(self):
+        big = _jpeg(self.alice, "big.jpg", self.photos, size=600)
+        _jpeg(self.alice, "unhashed.jpg", self.photos, size=600, hash="")
+        _jpeg(self.alice, "huge.jpg", self.photos, size=MAX_JXL_SIZE + 1)
+        _file(self.alice, "nocontent.jpg", self.photos, size=600, hash="x", type="jpeg")
+        _file(self.alice, "pic.png", self.photos, size=600, hash="y", type="png")
+
+        optimizable = cleanup_files(StorageScope(self.alice, None), OPTIMIZABLE)
+
+        self.assertEqual(list(optimizable), [big])
+
+    def test_summary_counts_what_each_cleanup_reclaims(self):
+        _file(self.alice, "f1", self.docs, size=200, hash="h2")
+        _file(self.alice, "f2", self.docs, size=200, hash="h2")
+        _file(self.alice, "f3", self.docs, size=200, hash="h2")
+        _jpeg(self.alice, "big.jpg", self.photos, size=600)
+        _jpeg(self.bob, "theirs.jpg", None, size=600)
+
+        summary = cleanup_summary(StorageScope(self.alice, None))
+
+        self.assertEqual(
+            summary[EXTRA_COPIES], {"groups": 2, "count": 3, "size": 300 + 400}
+        )
+        self.assertEqual(summary[OPTIMIZABLE], {"count": 1, "size": 600, "saving": 100})
+
+    def test_summary_of_a_scope_without_duplicates_is_empty(self):
+        summary = cleanup_summary(StorageScope(self.alice, self.docs))
+
+        self.assertEqual(summary[EXTRA_COPIES], {"groups": 0, "count": 0, "size": 0})
+
+    def test_the_kept_copy_is_flagged_and_always_listed(self):
+        oldest = _file(self.alice, "z-oldest", self.docs, size=10, hash="h3")
+        for i in range(DUPLICATE_COPIES_LIMIT + 2):
+            _file(self.alice, f"c{i:02d}", self.docs, size=10, hash="h3")
+
+        (group,) = [
+            g
+            for g in duplicate_groups(StorageScope(self.alice, self.docs))
+            if g["content_hash"] == "h3"
+        ]
+
+        kept = [f["uuid"] for f in group["files"] if f["is_kept"]]
+        self.assertEqual(kept, [str(oldest.uuid)])
+        # Listed in path order, the kept copy last here.
+        self.assertEqual(group["files"][-1]["name"], "z-oldest")
+
+    def test_only_a_viewer_who_may_edit_can_clean(self):
+        FileShare.objects.create(
+            file=self.photos,
+            shared_with=self.bob,
+            shared_by=self.alice,
+            permission="ro",
+        )
+
+        self.assertTrue(analyze_storage(self.alice, None)["can_clean"])
+        self.assertTrue(analyze_storage(self.alice, self.photos)["can_clean"])
+        self.assertFalse(analyze_storage(self.bob, self.photos)["can_clean"])
+
+
+class StorageCleanupOperationTests(_TreeMixin, APITestCase):
+    """POST /api/v1/files/operations with `storage`: the server reads the
+    files of a cleanup when the request is served."""
+
+    URL = "/api/v1/files/operations"
+
+    def setUp(self):
+        super().setUp()
+        queued = patch.object(run_file_operation, "delay")
+        queued.start()
+        self.addCleanup(queued.stop)
+        self.client.force_authenticate(self.alice)
+
+    def post(self, kind="trash", **storage):
+        return self.client.post(
+            self.URL, {"kind": kind, "storage": storage}, format="json"
+        )
+
+    def items(self, response):
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED, response.data)
+        operation = FileOperation.objects.get(pk=response.data["uuid"])
+        return [item["uuid"] for item in operation.items]
+
+    def test_extra_copies_of_the_personal_files(self):
+        _file(self.alice, "f1", self.docs, size=200, hash="h2")
+        f2 = _file(self.alice, "f2", self.docs, size=200, hash="h2")
+
+        response = self.post(kind="trash", type=EXTRA_COPIES)
+
+        # In path order: docs/ before photos/.
+        self.assertEqual(self.items(response), [str(f2.pk), str(self.b.pk)])
+
+    def test_extra_copies_of_one_group_in_a_folder_keeping_another_copy(self):
+        response = self.post(
+            kind="trash",
+            type=EXTRA_COPIES,
+            folder=str(self.photos.pk),
+            keep=[str(self.b.pk)],
+            content_hash="h1",
+        )
+
+        self.assertEqual(self.items(response), [str(self.a.pk)])
+
+    def test_optimizable_files(self):
+        big = _jpeg(self.alice, "big.jpg", self.photos, size=600)
+
+        response = self.post(kind="optimize", type=OPTIMIZABLE)
+
+        self.assertEqual(self.items(response), [str(big.pk)])
+
+    def test_a_folder_out_of_reach_answers_like_one_that_does_not_exist(self):
+        theirs = _folder(self.bob, "secret")
+
+        hidden = self.post(kind="trash", type=EXTRA_COPIES, folder=str(theirs.pk))
+        absent = self.post(kind="trash", type=EXTRA_COPIES, folder=str(uuid.uuid4()))
+
+        self.assertEqual(hidden.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
+
+    def test_keep_and_content_hash_only_go_with_extra_copies(self):
+        response = self.post(
+            kind="optimize", type=OPTIMIZABLE, keep=[str(self.a.pk)], content_hash="h1"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(set(response.data["storage"]), {"keep", "content_hash"})
+
+    def test_a_cleanup_is_one_way_of_naming_the_items(self):
+        response = self.client.post(
+            self.URL,
+            {
+                "kind": "trash",
+                "items": [{"uuid": str(self.a.pk)}],
+                "storage": {"type": EXTRA_COPIES},
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("storage", response.data)
+
+    def test_a_cleanup_cannot_be_restored_or_purged(self):
+        for kind in ("restore", "purge"):
+            with self.subTest(kind=kind):
+                response = self.post(kind=kind, type=EXTRA_COPIES)
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn("storage", response.data)

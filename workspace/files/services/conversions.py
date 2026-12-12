@@ -14,6 +14,7 @@ external tool (ffmpeg) needs nothing more than one working in memory.
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 
 from .jpeg_xl import MAX_JXL_SIZE, NotTranscodable, transcode_jpeg
@@ -34,6 +35,9 @@ class Conversion:
     max_size: int
     # One sentence for the user, saying what becomes of the file.
     description: str
+    # Share of a file's size the conversion usually saves: an estimate shown
+    # before anything runs, never a promise.
+    expected_saving: float
     # Writes the converted form of the file at the first path to the second.
     convert: Callable[[str, str], None]
 
@@ -63,6 +67,7 @@ CONVERSIONS = (
             "A JPEG becomes a JPEG XL about a sixth smaller, without any loss "
             "of quality."
         ),
+        expected_saving=1 / 6,
         convert=_jpeg_to_jpeg_xl,
     ),
 )
@@ -81,3 +86,19 @@ def conversion_for(file_obj):
         if file_obj.type in conversion.labels and file_obj.size <= conversion.max_size:
             return conversion
     return None
+
+
+def conversion_filters():
+    """Each conversion with the filter of the rows ``conversion_for`` hands it.
+
+    The same rule as a query: a row two conversions take goes to the first.
+    """
+    convertible = Q(size__isnull=False) & ~Q(content_hash="") & ~Q(content="")
+    earlier = []
+    for conversion in CONVERSIONS:
+        own = Q(type__in=conversion.labels, size__lte=conversion.max_size)
+        taken = convertible & own
+        for previous in earlier:
+            taken &= ~previous
+        yield conversion, taken
+        earlier.append(own)

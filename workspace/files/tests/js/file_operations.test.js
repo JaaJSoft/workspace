@@ -85,6 +85,26 @@ test('a run on a whole listing posts its query in place of the items', async () 
   ]);
 });
 
+test('a cleanup of the storage analysis is posted in place of the items', async () => {
+  const { store, requests } = makeClient(() => [202, operation({ status: 'completed', counts: { done: 3 } })]);
+  const storage = { type: 'extra_copies', folder: 'f', keep: ['k'] };
+
+  await store.run('trash', [], { storage });
+
+  assert.deepEqual(plain(requests[0]), ['POST', URL, { kind: 'trash', storage }]);
+});
+
+test('the items done leave the failed ones out, named by uuid or with their conflict choice', () => {
+  const { ctx } = makeClient(() => [200, null]);
+  const report = operation({ status: 'completed', errors: [{ uuid: 'b', code: 'locked' }] });
+
+  assert.deepEqual(plain(ctx.operationDoneUuids(report, ['a', 'b'])), ['a']);
+  assert.deepEqual(
+    plain(ctx.operationDoneUuids(report, [{ uuid: 'a', on_conflict: 'rename' }, { uuid: 'b', on_conflict: 'rename' }])),
+    [{ uuid: 'a', on_conflict: 'rename' }],
+  );
+});
+
 test('emptying the trash names no items', async () => {
   const { store, requests } = makeClient(() => [202, operation({ kind: 'empty_trash', status: 'completed' })]);
 

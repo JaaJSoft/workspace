@@ -66,7 +66,7 @@ storage_analysis partial, loaded and re-loaded through alpine-ajax.
       {# The swap replaces #storage-analysis itself, so the dimming binding lives on this container, which survives the swap. #}
       <div
         class="overflow-y-auto p-5 flex-1 transition-opacity"
-        :class="loading && hasContent ? 'opacity-50 pointer-events-none' : ''"
+        :class="loading && hasContent && !quiet ? 'opacity-50 pointer-events-none' : ''"
       >
         <!-- Skeleton for the first load; later swaps keep the previous
              analysis visible, dimmed, until the new one lands. -->
@@ -130,6 +130,45 @@ storage_analysis partial, loaded and re-loaded through alpine-ajax.
           <p class="text-center text-xs text-base-content/50">{% translate "Measuring what takes up space…" %}</p>
         </div>
         <div id="storage-analysis"></div>
+      </div>
+      <div
+        x-show="selectedCount()"
+        x-cloak
+        class="flex flex-wrap items-center gap-2 px-5 py-3 border-t border-base-300 bg-base-100"
+      >
+        <span class="text-sm font-medium tabular-nums" x-text="selectionLabel()"></span>
+        <button type="button" class="btn btn-ghost btn-xs" @click="clearSelection()">{% translate "Clear" %}</button>
+        <div class="flex flex-wrap gap-2 ml-auto">
+          <button
+            type="button"
+            class="btn btn-sm"
+            x-show="offers('optimize')"
+            x-cloak
+            :disabled="busy"
+            @click="optimizeSelection()"
+          >
+            <i data-lucide="shrink" class="w-4 h-4"></i>
+            {% translate "Optimize" %}
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm"
+            :disabled="busy || !offers('cut')"
+            @click="moveSelection()"
+          >
+            <i data-lucide="folder-input" class="w-4 h-4"></i>
+            {% translate "Move to…" %}
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm btn-error"
+            :disabled="busy || !offers('delete')"
+            @click="trashSelection()"
+          >
+            <i data-lucide="trash-2" class="w-4 h-4"></i>
+            {% translate "Move to trash" %}
+          </button>
+        </div>
       </div>
     </div>
     <form method="dialog" class="modal-backdrop">

@@ -872,6 +872,13 @@ def storage(request, uuid=None):
     active_category = next(
         (c for c in analysis["categories"] if c["key"] == category), None
     )
+    can_empty_trash = folder is None
+    cleanup = analysis["cleanup"]
+    can_free_space = analysis["can_clean"] and bool(
+        (can_empty_trash and analysis["trash"]["count"])
+        or cleanup["extra_copies"]["count"]
+        or cleanup["optimizable"]["count"]
+    )
     quota = analysis["quota"]
     quota_used = analysis["quota_used"]
     quota_percent = (
@@ -891,7 +898,8 @@ def storage(request, uuid=None):
             "base_url": base_url,
             "active_category": active_category,
             "quota_percent": quota_percent,
-            "can_empty_trash": folder is None,
+            "can_empty_trash": can_empty_trash,
+            "can_free_space": can_free_space,
             "query_suffix": f"?q={quote(query)}" if query else "",
             "query_param": f"&q={quote(query)}" if query else "",
         },

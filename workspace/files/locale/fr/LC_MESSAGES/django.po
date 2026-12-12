@@ -1867,11 +1867,12 @@ msgstr "Aucun fichier."
 
 #: ui/templates/files/ui/partials/storage_analysis.html
 msgid ""
-"Files with identical content, largest waste first. Keep one copy and trash "
-"the others to reclaim the space."
+"Files with identical content, largest waste first. Pick the copy to keep and "
+"trash the others to reclaim the space."
 msgstr ""
-"Fichiers au contenu identique, les plus gros gaspillages d’abord. Gardez une "
-"copie et mettez les autres à la corbeille pour récupérer l’espace."
+"Fichiers au contenu identique, les plus gros gaspillages d’abord. Choisissez "
+"la copie à garder et mettez les autres à la corbeille pour récupérer "
+"l’espace."
 
 #: ui/templates/files/ui/partials/storage_analysis.html
 #, python-format
@@ -2745,3 +2746,130 @@ msgstr "partage"
 msgctxt "command palette keyword"
 msgid "received"
 msgstr "reçus"
+
+#: serializers.py
+msgid "Only a cleanup of extra copies takes it."
+msgstr "Seul un nettoyage des copies en trop l’accepte."
+
+#: serializers.py
+msgid ""
+"Name the items one by one, by a listing or by a cleanup: one of the three."
+msgstr ""
+"Nommez les éléments un par un, par une liste ou par un nettoyage : l’un des "
+"trois."
+
+#: serializers.py
+msgid "A cleanup names files that are not in the trash."
+msgstr "Un nettoyage désigne des fichiers qui ne sont pas dans la corbeille."
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Free up space"
+msgstr "Libérer de l’espace"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Empty the trash"
+msgstr "Vider la corbeille"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+#, python-format
+msgid ""
+"%(counter)s file still takes up space there. Emptying the trash deletes it "
+"for good."
+msgid_plural ""
+"%(counter)s files still take up space there. Emptying the trash deletes them "
+"for good."
+msgstr[0] ""
+"%(counter)s fichier y occupe encore de la place. Vider la corbeille le "
+"supprime définitivement."
+msgstr[1] ""
+"%(counter)s de fichiers y occupent encore de la place. Vider la corbeille "
+"les supprime définitivement."
+msgstr[2] ""
+"%(counter)s fichiers y occupent encore de la place. Vider la corbeille les "
+"supprime définitivement."
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Keep one copy of each duplicate"
+msgstr "Garder une copie de chaque doublon"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+#, python-format
+msgid ""
+"%(counter)s extra copy goes to the trash. Each group keeps its oldest copy, "
+"or the one picked below."
+msgid_plural ""
+"%(counter)s extra copies go to the trash. Each group keeps its oldest copy, "
+"or the one picked below."
+msgstr[0] ""
+"%(counter)s copie en trop va à la corbeille. Chaque groupe garde sa copie la "
+"plus ancienne, ou celle choisie plus bas."
+msgstr[1] ""
+"%(counter)s de copies en trop vont à la corbeille. Chaque groupe garde sa "
+"copie la plus ancienne, ou celle choisie plus bas."
+msgstr[2] ""
+"%(counter)s copies en trop vont à la corbeille. Chaque groupe garde sa copie "
+"la plus ancienne, ou celle choisie plus bas."
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Trash the copies"
+msgstr "Jeter les copies"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Optimize files"
+msgstr "Optimiser les fichiers"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+#, python-format
+msgid ""
+"%(counter)s file can take a more compact format; the original goes to the "
+"trash."
+msgid_plural ""
+"%(counter)s files can take a more compact format; the originals go to the "
+"trash."
+msgstr[0] ""
+"%(counter)s fichier peut prendre un format plus compact ; l’original va à la "
+"corbeille."
+msgstr[1] ""
+"%(counter)s de fichiers peuvent prendre un format plus compact ; les "
+"originaux vont à la corbeille."
+msgstr[2] ""
+"%(counter)s fichiers peuvent prendre un format plus compact ; les originaux "
+"vont à la corbeille."
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Estimated saving"
+msgstr "Gain estimé"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Optimize all"
+msgstr "Tout optimiser"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Select every file of the list"
+msgstr "Sélectionner tous les fichiers de la liste"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+#, python-format
+msgid "Select %(name)s"
+msgstr "Sélectionner %(name)s"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+#, python-format
+msgid "Trash the other copy"
+msgid_plural "Trash the %(counter)s others"
+msgstr[0] "Jeter l’autre copie"
+msgstr[1] "Jeter les %(counter)s autres"
+msgstr[2] "Jeter les %(counter)s autres"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Keep this copy"
+msgstr "Garder cette copie"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgctxt "a copy among duplicates"
+msgid "Kept"
+msgstr "Gardée"
+
+#: ui/templates/files/ui/partials/storage_dialog.html
+msgid "Move to…"
+msgstr "Déplacer vers…"

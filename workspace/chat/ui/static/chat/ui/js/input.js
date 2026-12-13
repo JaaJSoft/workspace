@@ -215,6 +215,27 @@ window.chatInputMixin = function chatInputMixin() {
       return interpolate(text, { count }, true);
     },
 
+    // Past the limit, a new message can go as a Markdown file instead. Not an
+    // edit: an edited message cannot gain attachments.
+    canSendBodyAsFile() {
+      return this.messageTooLong() && !this.editingMessageUuid;
+    },
+
+    sendBodyAsFile() {
+      if (!this.canSendBodyAsFile()) return;
+      // addFiles drops a file whose name and size are already pending.
+      const taken = new Set(this.pendingFiles.map((f) => f.name));
+      let name = 'message.md';
+      for (let n = 2; taken.has(name); n++) name = `message-${n}.md`;
+      this.addFiles([new File([this.messageBody.trim()], name, { type: 'text/markdown' })]);
+      this.messageBody = '';
+      this.$nextTick(() => {
+        const input = this.getMessageInput();
+        if (input?.tagName === 'TEXTAREA') this.autoResize(input);
+        input?.focus();
+      });
+    },
+
     // ── Autoresize + emoji insert ────────────────────────────
     insertEmoji(emoji) {
       if (this._richInput()) {

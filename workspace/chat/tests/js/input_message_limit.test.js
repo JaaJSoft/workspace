@@ -60,3 +60,61 @@ test('without the embedded limit nothing is ever too long', () => {
   assert.equal(composer.messageTooLong(), false);
   assert.equal(composer.messageNearLimit(), false);
 });
+
+// Past the limit, the body leaves the composer as a Markdown file queued for
+// the next send.
+ctx.File = File;
+
+function makeOverLimitComposer(messageBody, extra = {}) {
+  const input = { tagName: 'TEXTAREA', focused: false, resized: false, focus() { this.focused = true; } };
+  return Object.assign(makeComposer(messageBody, 10), {
+    input,
+    $nextTick: (fn) => fn(),
+    getMessageInput: () => input,
+    autoResize(el) { el.resized = true; },
+  }, extra);
+}
+
+test('a body past the limit can be sent as a Markdown file, not one at it', () => {
+  assert.equal(makeOverLimitComposer('x'.repeat(10)).canSendBodyAsFile(), false);
+  assert.equal(makeOverLimitComposer('x'.repeat(11)).canSendBodyAsFile(), true);
+});
+
+test('sending the body as a file queues message.md and empties the body', async () => {
+  const composer = makeOverLimitComposer('\n# Log\n' + 'x'.repeat(20) + '\n');
+
+  composer.sendBodyAsFile();
+
+  assert.equal(composer.messageBody, '');
+  assert.equal(composer.pendingFiles.length, 1);
+  const [file] = composer.pendingFiles;
+  assert.equal(file.name, 'message.md');
+  assert.equal(file.type, 'text/markdown');
+  assert.equal(await file.text(), '# Log\n' + 'x'.repeat(20));
+  assert.equal(composer.messageTooLong(), false);
+  assert.equal(composer.hasComposerContent(), true);
+  // The input shrinks back and keeps the focus, for a few words of context.
+  assert.equal(composer.input.resized, true);
+  assert.equal(composer.input.focused, true);
+});
+
+test('a second body sent as a file gets a name of its own and both stay queued', () => {
+  // addFiles drops a file whose name and size are already pending: two bodies
+  // of the same length both named message.md lost the second one.
+  const composer = makeOverLimitComposer('a'.repeat(11));
+  composer.sendBodyAsFile();
+  composer.messageBody = 'b'.repeat(11);
+  composer.sendBodyAsFile();
+
+  assert.deepStrictEqual(Array.from(composer.pendingFiles, (f) => f.name), ['message.md', 'message-2.md']);
+});
+
+test('an edit is never turned into a file', () => {
+  const body = 'x'.repeat(11);
+  const composer = makeOverLimitComposer(body, { editingMessageUuid: 'm1' });
+
+  assert.equal(composer.canSendBodyAsFile(), false);
+  composer.sendBodyAsFile();
+  assert.equal(composer.messageBody, body);
+  assert.equal(composer.pendingFiles.length, 0);
+});

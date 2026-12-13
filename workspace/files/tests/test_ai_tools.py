@@ -7,6 +7,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.core.files.base import ContentFile
+from django.db import DatabaseError
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from pydantic import ValidationError
@@ -924,21 +925,22 @@ class UpdateFileTests(FileToolFixtures, TestCase):
 
         self.assertEqual(self.text_of(note), "first line\n")
 
-    def test_a_failure_after_the_write_is_not_reported_as_nothing_written(self):
+    def test_a_write_that_failed_is_reported_as_nothing_written(self):
         note = self.file("plan.md", "old")
         answer, _ = self.ask(note, "new")
 
         with (
             patch(
-                "workspace.files.services.content_writes.update_content",
-                side_effect=RuntimeError("after the bytes were down"),
+                "workspace.files.services.content_writes.clear_failures",
+                side_effect=DatabaseError("the failure ledger is unreachable"),
             ),
             self.assertLogs("workspace.files.ai_tools", level="ERROR"),
             self.assertRaises(ToolError) as raised,
         ):
             self.confirm(answer["confirmation_token"])
 
-        self.assertIn("may or may not", raised.exception.reason)
+        self.assertIn("Nothing was written", raised.exception.reason)
+        self.assertEqual(self.text_of(note), "old")
 
 
 class ReadFileForARewriteTests(FileToolFixtures, TestCase):

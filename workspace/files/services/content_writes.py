@@ -271,13 +271,6 @@ def _content_written(file_obj, acting_user, fields, bulk, note_save, converted_f
     """Bring *file_obj* in line with the row just written, and say so."""
     for field, value in fields.items():
         setattr(file_obj, field, value)
-    # Ordering is load-bearing: after the write (nothing here is atomic, so a
-    # fresh budget must not outlive a failed write) and before record_event,
-    # whose pipeline re-runs the processors and spends that budget on
-    # commit. Unguarded on purpose, unlike the processor runner's ledger
-    # writes: on a request path a failed delete must surface rather than
-    # leave repaired bytes silently parked.
-    clear_failures(file_obj)
     if file_obj.size:
         FILES_UPLOAD_BYTES.inc(file_obj.size)
     record_event(
@@ -307,6 +300,11 @@ def _write_content_row(file_obj, acting_user, expected_hash, fields):
 
     Returns what the row held until then, read under its lock: the blob it
     named among it.
+
+    What the new content makes stale goes in the same transaction, the
+    bucket's usage and the processors' failures (new bytes get a fresh
+    budget), so that an error there takes the write back rather than
+    reporting a write that happened as failed.
 
     The WHERE clause is the guard. The lock predicate is always in it; the
     caller's expectation joins it when there is one, and ``""`` counts as
@@ -340,6 +338,7 @@ def _write_content_row(file_obj, acting_user, expected_hash, fields):
                     before["group_id"],
                     (fields["size"] or 0) - (before["size"] or 0),
                 )
+            clear_failures(file_obj)
             return before
     _refuse_write(file_obj, acting_user, expected_hash)
 
@@ -551,9 +550,6 @@ def replace_content_storage(
             _drop_replaced_blob(before, storage_path)
     for field, value in fields.items():
         setattr(file_obj, field, value)
-    # Same ordering constraint, and the same deliberate lack of a guard, as
-    # update_content.
-    clear_failures(file_obj)
     if size:
         FILES_UPLOAD_BYTES.inc(size)
     record_event(file_obj, acting_user, FileEvent.Action.CONTENT_REPLACED)

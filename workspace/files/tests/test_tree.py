@@ -19,7 +19,7 @@ from workspace.files.services.content_writes import (
     replace_content_storage,
     update_content,
 )
-from workspace.files.services.locking import Relocated
+from workspace.files.services.locking import Relocated, StaleContent
 from workspace.files.services.names import check_name_available
 from workspace.files.services.refusals import Refusal, Refused
 from workspace.files.services.transfers import move_item
@@ -604,8 +604,8 @@ class TestReplaceContentStorage(TestCase):
         self.assertEqual(f.content_hash, moved.content_hash)
 
     def test_refused_for_a_file_trashed_since_it_was_loaded(self):
-        """The trash leaves the tree path as it was and moves the blob all the
-        same: the caller's bytes are staged under a name that is free again."""
+        """The trash leaves the tree path and the hash as they were: the claim
+        refuses the row as it would a deleted one."""
         f = tree.create_file(
             self.user,
             "doc.txt",
@@ -615,7 +615,7 @@ class TestReplaceContentStorage(TestCase):
         trash.soft_delete(f, acting_user=self.user)
         trashed = File.objects.get(pk=f.pk)
 
-        with self.assertRaises(Relocated):
+        with self.assertRaises(StaleContent):
             replace_content_storage(
                 loaded,
                 storage_path=loaded.content.name,

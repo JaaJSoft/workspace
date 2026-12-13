@@ -1,9 +1,9 @@
 """Replacing a file's content.
 
 Every content write is a conditional UPDATE that carries the lock predicate,
-and the caller's expectation when there is one: the statement that verifies
-the conditions is the one that invalidates them, so two writers cannot both
-pass.
+the file's being out of the trash, and the caller's expectation when there is
+one: the statement that verifies the conditions is the one that invalidates
+them, so two writers cannot both pass.
 
 Where the layout mirrors the tree the bytes follow the row, never the other
 way round, because a blob lives at the path its row derives and the storage
@@ -125,16 +125,16 @@ def update_content(
     """Replace a file's content, updating size, MIME type and hash.
 
     The row write is a conditional UPDATE, and that is the whole guarantee:
-    its WHERE clause carries the lock predicate, plus the caller's
-    ``expected_hash`` when there is one, and a statement that matches no
-    row raises instead of writing. Checking either condition beforehand
-    cannot serialise it with the write - two callers holding the same
-    expectation both pass the check, and a lock taken just after it is
-    never seen - whereas here the statement that verifies the conditions is
-    the same one that invalidates them, so the second caller finds nothing
-    to match. ``SELECT ... FOR UPDATE`` would be the obvious alternative
-    and is not available: SQLite backs dev and the whole test suite, and
-    has no row locks.
+    its WHERE clause carries the lock predicate and the file's being out of
+    the trash, plus the caller's ``expected_hash`` when there is one, and a
+    statement that matches no row raises instead of writing. Checking any of
+    them beforehand cannot serialise it with the write - two callers holding
+    the same expectation both pass the check, and a lock taken or a trash
+    committed just after it is never seen - whereas here the statement that
+    verifies the conditions is the same one that invalidates them, so the
+    second caller finds nothing to match. ``SELECT ... FOR UPDATE`` would be
+    the obvious alternative and is not available: SQLite backs dev and the
+    whole test suite, and has no row locks.
 
     Where the layout mirrors the tree the row is written before the bytes,
     which is the opposite of what ``save()`` does and is the point: the blob
@@ -182,14 +182,6 @@ def update_content(
     content_field = File._meta.get_field("content")
 
     def blob_path(row):
-        # In the trash the row is the only record of where the blob went:
-        # a file trashed on its own keeps its trash directory when its
-        # folder is trashed after it, and the file that took its name
-        # rides inside the folder's.
-        if row.deleted_at is not None and row.content:
-            return row.content.name
-        if row.deleted_at is not None:
-            return storage_ops.node_storage_path(row)
         # Where the file's own name puts its blob, whatever the upload
         # was called.
         return content_field.storage.get_available_name(
@@ -218,9 +210,9 @@ def update_content(
     with transaction.atomic():
         _write_content_row(file_obj, acting_user, expected_hash, fields)
         # The path comes from the row as claimed, not from the instance
-        # the caller loaded: a rename, a move or a trip to the trash that
-        # committed since has the blob somewhere else, and the claim left
-        # ``content`` as that move wrote it.
+        # the caller loaded: a rename or a move that committed since has
+        # the blob somewhere else, and the claim left ``content`` as that
+        # move wrote it.
         current = _claimed_row(file_obj)
         storage_path = blob_path(current)
         if current.content.name != storage_path:
@@ -287,8 +279,8 @@ def _content_written(file_obj, acting_user, fields, bulk, note_save, converted_f
 def _claimed_row(file_obj):
     """*file_obj*'s row as it stands, read once the caller has claimed it.
 
-    A rename, a move or a trip to the trash holds the rows it relocates
-    until it commits, so a claim that had to wait for one sees it here.
+    A rename or a move holds the rows it relocates until it commits, so a
+    claim that had to wait for one sees it here.
     The bytes then go where the file is now: the path the caller computed
     from the instance it loaded is one that move is about to empty.
     """
@@ -306,8 +298,9 @@ def _write_content_row(file_obj, acting_user, expected_hash, fields):
     budget), so that an error there takes the write back rather than
     reporting a write that happened as failed.
 
-    The WHERE clause is the guard. The lock predicate is always in it; the
-    caller's expectation joins it when there is one, and ``""`` counts as
+    The WHERE clause is the guard. The lock predicate is always in it, and so
+    is the file's being out of the trash, which leaves the hash as it was;
+    the caller's expectation joins it when there is one, and ``""`` counts as
     an expectation - a row the hash backfill has not reached stores exactly
     that, and a caller that loaded it is entitled to say so.
 
@@ -325,6 +318,7 @@ def _write_content_row(file_obj, acting_user, expected_hash, fields):
             .values("size", "owner_id", "group_id", "node_type", "content")
             .first()
         )
+        claim = claim.filter(deleted_at__isnull=True)
         if expected_hash is not None:
             claim = claim.filter(content_hash=expected_hash)
         # The revision is bumped here rather than listed in *fields*: callers
@@ -352,6 +346,9 @@ def claim_content(file_obj, acting_user, expected_hash):
     moves would be done by then, and a rollback does not undo them on storage.
     The claim is a write, so it holds the row (and SQLite's writer) until the
     transaction ends.
+
+    Unlike the write, it holds a trashed row too: what was moved ahead of a
+    write the trash refused still has to be put back.
     """
     claimed = (
         File.objects.filter(pk=file_obj.pk, content_hash=expected_hash)
@@ -370,8 +367,14 @@ def _refuse_write(file_obj, acting_user, expected_hash):
     # thing that settles it. Only a version that actually moved is
     # staleness; anything else was the lock, whether or not the holder is
     # still there to be named.
-    current = File.objects.select_related("locked_by").filter(pk=file_obj.pk).first()
+    current = (
+        File.objects.select_related("locked_by")
+        .filter(pk=file_obj.pk, deleted_at__isnull=True)
+        .first()
+    )
     if current is None:
+        # Deleted or in the trash: the version the caller meant to replace
+        # is no longer one a write can reach.
         raise locking.StaleContent("")
     holder = locking.conflicting_lock(current, acting_user)
     if holder is not None:
@@ -524,9 +527,9 @@ def replace_content_storage(
     commits.
 
     *storage_path* was derived from *file_obj* as the caller holds it, so
-    a rename, a move or a trip to the trash that committed while the claim
-    waited makes it a path that move is emptying: that refuses with
-    ``Relocated``.
+    a rename or a move that committed while the claim waited makes it a
+    path that move is emptying: that refuses with ``Relocated``. A file
+    trashed meanwhile is refused by the claim, as a deleted one is.
 
     *viewer* is the pin the new bytes carry, empty to derive it from their
     type: a pin chosen for the previous content does not describe them.

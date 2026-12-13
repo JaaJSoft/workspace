@@ -18,6 +18,7 @@ from workspace.files.models import File
 from workspace.files.services import trash, tree
 from workspace.files.services.content_writes import update_content
 from workspace.files.services.hard_delete import hard_delete_tree
+from workspace.files.services.locking import StaleContent
 from workspace.files.services.names import check_name_available
 from workspace.files.tests.layouts import tree_layout_only
 
@@ -69,51 +70,56 @@ class TrashStorageLayoutTests(TrashStorageTestCase):
         self.assertEqual(f.content.name, f"trash/users/bob/{f.uuid}/report.pdf")
         self.assertEqual(self._blobs(), [f"trash/users/bob/{f.uuid}/report.pdf"])
 
-    def test_a_save_that_waited_on_a_trash_lands_in_the_trash(self):
-        """It loaded the file before the trash took it: its bytes go where the
-        blob is now, not back into the live tree under a name that is free."""
+    def _late_save(self, loaded, content):
+        with (
+            self.captureOnCommitCallbacks(execute=True),
+            self.assertRaises(StaleContent),
+        ):
+            update_content(
+                loaded,
+                ContentFile(content, name=loaded.name),
+                acting_user=self.user,
+                expected_hash=loaded.content_hash,
+            )
+
+    def _read(self, node):
+        node.refresh_from_db()
+        with node.content.open("rb") as handle:
+            return handle.read()
+
+    def test_a_save_that_waited_on_a_trash_is_refused(self):
+        """It loaded the file before the trash took it: the trash keeps the
+        hash, and the save is refused all the same, the bytes in the trash and
+        the name the trash freed left as they were."""
         f = self._make_file("report.pdf", content=b"old")
         loaded = File.objects.get(pk=f.pk)
         self._trash(f)
 
-        with self.captureOnCommitCallbacks(execute=True):
-            update_content(
-                loaded, ContentFile(b"new", name="report.pdf"), acting_user=self.user
-            )
+        self._late_save(loaded, b"new")
 
         trashed = f"trash/users/bob/{f.uuid}/report.pdf"
-        f.refresh_from_db()
+        self.assertEqual(self._read(f), b"old")
         self.assertEqual(f.content.name, trashed)
         self.assertEqual(self._blobs(), [trashed])
-        with f.content.open("rb") as handle:
-            self.assertEqual(handle.read(), b"new")
-        # The name the trash freed is still free.
         self._make_file("report.pdf", content=b"another")
 
-    def test_a_save_that_waited_on_its_folders_trash_lands_inside_it(self):
+    def test_a_save_that_waited_on_its_folders_trash_is_refused(self):
         docs = tree.create_folder(self.user, "Docs")
         f = self._make_file("a.txt", parent=docs, content=b"old")
         loaded = File.objects.get(pk=f.pk)
         self._trash(docs)
 
-        with self.captureOnCommitCallbacks(execute=True):
-            update_content(
-                loaded, ContentFile(b"new", name="a.txt"), acting_user=self.user
-            )
+        self._late_save(loaded, b"new")
 
         trashed = f"trash/users/bob/{docs.uuid}/Docs/a.txt"
-        f.refresh_from_db()
-        self.assertEqual(f.content.name, trashed)
         self.assertEqual(self._blobs(), [trashed])
         self._restore(docs)
-        f.refresh_from_db()
-        with f.content.open("rb") as handle:
-            self.assertEqual(handle.read(), b"new")
+        self.assertEqual(self._read(f), b"old")
 
-    def test_a_late_save_finds_a_file_trashed_before_its_folder(self):
+    def test_a_late_save_leaves_both_trashed_namesakes_alone(self):
         """A file trashed on its own keeps its trash directory when its folder
         is trashed after it, and the file that took its name rides inside the
-        folder's: the late save must not land on that one."""
+        folder's."""
         docs = tree.create_folder(self.user, "Docs")
         first = self._make_file("a.txt", parent=docs, content=b"first")
         loaded = File.objects.get(pk=first.pk)
@@ -121,19 +127,12 @@ class TrashStorageLayoutTests(TrashStorageTestCase):
         second = self._make_file("a.txt", parent=docs, content=b"second")
         self._trash(docs)
 
-        with self.captureOnCommitCallbacks(execute=True):
-            update_content(
-                loaded, ContentFile(b"late", name="a.txt"), acting_user=self.user
-            )
+        self._late_save(loaded, b"late")
 
-        first.refresh_from_db()
-        second.refresh_from_db()
+        self.assertEqual(self._read(first), b"first")
         self.assertEqual(first.content.name, f"trash/users/bob/{first.uuid}/a.txt")
+        self.assertEqual(self._read(second), b"second")
         self.assertEqual(second.content.name, f"trash/users/bob/{docs.uuid}/Docs/a.txt")
-        with first.content.open("rb") as handle:
-            self.assertEqual(handle.read(), b"late")
-        with second.content.open("rb") as handle:
-            self.assertEqual(handle.read(), b"second")
 
     def test_the_name_on_disk_is_the_one_the_trash_view_shows(self):
         f = self._make_file("Quarterly Report.pdf")

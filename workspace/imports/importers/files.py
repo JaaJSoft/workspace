@@ -27,7 +27,7 @@ from workspace.files.models import File, canonical_name
 from workspace.files.queries import can_create_in, tree_files_qs
 from workspace.files.services import quota, tree
 from workspace.files.services.content_writes import update_content
-from workspace.files.services.locking import LockConflict
+from workspace.files.services.locking import LockConflict, StaleContent
 from workspace.files.services.names import (
     available_file_name,
     find_name_conflict,
@@ -405,6 +405,22 @@ class FilesImporter(Importer):
                         entry.id,
                         ImportJobItem.Status.FAILED,
                         error=_("Could not store the file: it is open in an editor."),
+                        fingerprint=entry.fingerprint,
+                        remote_path=entry.path,
+                    )
+                    ctx.stat("failed")
+                    continue
+                except StaleContent:
+                    # The user deleted the local file while its new version
+                    # was on its way: the user's doing, not the remote's.
+                    ctx.stats.pop("in_flight", None)
+                    ctx.report_item(
+                        entry.id,
+                        ImportJobItem.Status.FAILED,
+                        error=_(
+                            "Could not store the file: it was deleted while "
+                            "it was being imported."
+                        ),
                         fingerprint=entry.fingerprint,
                         remote_path=entry.path,
                     )

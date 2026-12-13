@@ -26,7 +26,7 @@ class StaleContent(Exception):
 
     Carries the hash that is actually stored, so the caller can tell the user
     what they are up against - and so a client can resynchronise without a
-    second round trip.
+    second round trip. Empty when the file was deleted or trashed since.
     """
 
     def __init__(self, current_hash=""):

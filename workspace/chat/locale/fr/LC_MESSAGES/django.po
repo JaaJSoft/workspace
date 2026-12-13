@@ -320,6 +320,10 @@ msgstr ""
 "Modification - <kbd class=\"kbd kbd-xs\">%(esc_key)s</kbd> pour annuler"
 
 #: ui/templates/chat/ui/partials/_composer.html
+msgid "Send as a Markdown file"
+msgstr "Envoyer en fichier Markdown"
+
+#: ui/templates/chat/ui/partials/_composer.html
 msgid "Message..."
 msgstr "Message..."
 

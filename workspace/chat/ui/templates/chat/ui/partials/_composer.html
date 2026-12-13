@@ -120,15 +120,28 @@
     </template>
   </div>
 
-  <!-- Characters left, over the last tenth of the limit -->
-  <p
+  <!-- Characters left, over the last tenth of the limit; past it, the way out -->
+  <div
     x-show="recorderState === 'idle' && messageNearLimit()"
     x-cloak
-    class="mb-1 px-1 text-xs text-right tabular-nums"
-    :class="messageTooLong() ? 'text-error' : 'text-base-content/60'"
-    aria-live="polite"
-    x-text="messageLimitLabel()"
-  ></p>
+    class="mb-1 px-1 flex flex-wrap items-center justify-end gap-x-2 text-xs"
+  >
+    <p
+      class="tabular-nums"
+      :class="messageTooLong() ? 'text-error' : 'text-base-content/60'"
+      aria-live="polite"
+      x-text="messageLimitLabel()"
+    ></p>
+    <button
+      type="button"
+      x-show="canSendBodyAsFile()"
+      class="btn btn-xs btn-ghost gap-1 -mr-2 text-module"
+      @click="sendBodyAsFile()"
+    >
+      <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
+      {% translate "Send as a Markdown file" %}
+    </button>
+  </div>
 
   <!-- Input container - mobile: compact row; desktop: toolbar + textarea -->
   <!-- Mobile input (< sm) -->

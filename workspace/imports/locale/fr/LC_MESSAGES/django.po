@@ -226,6 +226,12 @@ msgid "Could not store the file: it is open in an editor."
 msgstr "Impossible d’enregistrer le fichier : il est ouvert dans un éditeur."
 
 #: importers/files.py
+msgid "Could not store the file: it was deleted while it was being imported."
+msgstr ""
+"Impossible d’enregistrer le fichier : il a été supprimé pendant son "
+"importation."
+
+#: importers/files.py
 #, python-format
 msgid ""
 "Gave up after %(count)s attempt: the transfer never finished within one time "

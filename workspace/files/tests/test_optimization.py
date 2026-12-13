@@ -16,6 +16,7 @@ from workspace.files.actions import ActionRegistry
 from workspace.files.models import File, FileShare, UserStorageQuota
 from workspace.files.queries import FilePermission
 from workspace.files.services import tree
+from workspace.files.services.content_writes import update_content
 from workspace.files.services.jpeg_xl import NotTranscodable, transcode_jpeg
 from workspace.files.services.locking import StaleContent
 from workspace.files.services.optimization import converted_name, optimize_item
@@ -316,6 +317,30 @@ class OptimizeItemTests(OptimizeFixture):
         node = File.objects.get(pk=self.photo.pk)
         self.assertEqual((node.name, _read(node)), ("beach.jpg", self.original))
         self.assertFalse(self.trashed().exists())
+
+    def test_a_photo_trashed_before_its_bytes_are_written_is_put_back(self):
+        """The write refuses a file in the trash; the rename and the copy made
+        ahead of it are undone all the same, so the trash holds the photo as
+        it was and nothing of the conversion."""
+        real = update_content
+
+        def trashed_then_written(node, *args, **kwargs):
+            soft_delete(File.objects.get(pk=node.pk), acting_user=self.alice)
+            return real(node, *args, **kwargs)
+
+        with (
+            patch(
+                "workspace.files.services.optimization.update_content",
+                side_effect=trashed_then_written,
+            ),
+            self.assertRaises(Refused) as refused,
+        ):
+            optimize_item(self.alice, self.photo)
+
+        self.assertEqual(refused.exception.reason, Refusal.STALE)
+        (node,) = self.trashed()
+        self.assertEqual(node.pk, self.photo.pk)
+        self.assertEqual((node.name, _read(node)), ("beach.jpg", self.original))
 
     def test_a_copy_restored_before_the_take_back_is_left_alone(self):
         def restored_then_refused(*args, **kwargs):

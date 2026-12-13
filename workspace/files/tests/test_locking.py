@@ -18,7 +18,7 @@ from workspace.files.events import LockReleased
 from workspace.files.models import File, FileShare
 from workspace.files.queries import annotate_for_serializer
 from workspace.files.serializers import FileLocked, FileSerializer
-from workspace.files.services import tree
+from workspace.files.services import trash, tree
 from workspace.files.services.content_writes import update_content
 from workspace.files.services.locking import LockConflict
 from workspace.files.sse_provider import SLUG
@@ -976,6 +976,33 @@ class ConcurrentWriteTests(APITestCase):
 
         self.assertTrue(fired, "the competing lock never ran")
         self.assertEqual(resp.status_code, status.HTTP_423_LOCKED)
+        self.assertEqual(self._content(), b"first")
+
+    def _trash_in_another_tab(self):
+        trash.trash_item(self.user, File.objects.get(pk=self.file.pk))
+
+    def test_a_trip_to_the_trash_in_the_window_refuses_the_save(self):
+        """The trash keeps the hash, so the expectation alone would let the
+        save through to a file no longer in its folder. It is refused as a
+        save of a deleted file is: nothing is left of the version it named."""
+        injector, fired = self._during_the_write(self._trash_in_another_tab)
+        with injector:
+            resp = self._save(b"mine", if_match=self.loaded_hash)
+
+        self.assertTrue(fired, "the trash never ran")
+        self.assertEqual(resp.status_code, status.HTTP_412_PRECONDITION_FAILED)
+        self.assertEqual(resp.data["content_hash"], "")
+        self.assertEqual(self._content(), b"first")
+        self.assertIsNotNone(self.file.deleted_at)
+        self.assertEqual(self.file.content_hash, self.loaded_hash)
+
+    def test_a_trip_to_the_trash_refuses_a_save_with_no_precondition(self):
+        injector, fired = self._during_the_write(self._trash_in_another_tab)
+        with injector:
+            resp = self._save(b"last write wins")
+
+        self.assertTrue(fired, "the trash never ran")
+        self.assertEqual(resp.status_code, status.HTTP_412_PRECONDITION_FAILED)
         self.assertEqual(self._content(), b"first")
 
 

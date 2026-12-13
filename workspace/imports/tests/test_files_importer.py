@@ -1,4 +1,5 @@
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -295,6 +296,35 @@ class FilesImporterTests(ImporterTestCase):
         self.assertEqual(job.stats["files"]["failed"], 1)
         # The rest of the import went through rather than dying with it.
         self.assertEqual(job.stats["files"]["files"], 2)
+
+    @override_settings(IMPORTS_MAX_CONSECUTIVE_ERRORS=1)
+    def test_a_file_trashed_while_it_is_replaced_costs_only_that_entry(self):
+        root = tree.create_folder(self.user, "Nextcloud import")
+        mine = tree.create_file(
+            self.user, "readme.txt", root, content=ContentFile(b"mine")
+        )
+        download = FilesImporter._download
+
+        @contextmanager
+        def trashed_while_downloading(importer, source, entry, name):
+            if name == "readme.txt":
+                trash.soft_delete(File.objects.get(pk=mine.pk), acting_user=self.user)
+            with download(importer, source, entry, name) as content:
+                yield content
+
+        job = self._job(on_conflict="replace")
+        with patch.object(FilesImporter, "_download", trashed_while_downloading):
+            self.assertEqual(self._run(job), Outcome.DONE)
+
+        mine.refresh_from_db()
+        self.assertIsNotNone(mine.deleted_at)
+        with mine.content.open("rb") as fh:
+            self.assertEqual(fh.read(), b"mine")
+        self.assertEqual(job.stats["files"]["failed"], 1)
+        self.assertEqual(job.stats["files"]["files"], 2)
+        item = ImportJobItem.objects.get(job=job, remote_id="/readme.txt")
+        self.assertEqual(item.status, ImportJobItem.Status.FAILED)
+        self.assertIn("deleted", item.error)
 
     def test_second_run_only_imports_what_changed(self):
         self._run(self._job(on_conflict="replace"))

@@ -367,16 +367,22 @@ class ObjectStorageContentWriteTests(ObjectStorageTestCase):
         self.assertEqual(self.read(f), b"new")
         self.assertEqual(self.keys(), [f.content.name])
 
-    def test_a_write_to_a_trashed_file(self):
+    def test_a_write_to_a_file_trashed_since_it_was_loaded_leaves_no_blob(self):
         f = self.upload("doc.txt", b"old")
+        loaded = File.objects.get(pk=f.pk)
         trash.soft_delete(f)
-        f.refresh_from_db()
+        before = self.keys()
 
         with self.captureOnCommitCallbacks(execute=True):
-            update_content(f, ContentFile(b"new", name="doc.txt"))
+            with self.assertRaises(StaleContent):
+                update_content(
+                    loaded,
+                    ContentFile(b"new", name="doc.txt"),
+                    expected_hash=loaded.content_hash,
+                )
 
-        self.assertEqual(self.keys(), [self.key_of(f)])
-        self.assertEqual(self.read(f), b"new")
+        self.assertEqual(self.keys(), before)
+        self.assertEqual(self.read(f), b"old")
 
     def test_a_move_onto_a_file_hands_it_the_blob(self):
         target = self.upload("report.txt", b"in place")

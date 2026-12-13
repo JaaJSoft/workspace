@@ -260,7 +260,7 @@ class OptimizeItemTests(OptimizeFixture):
         self.assertEqual(node.pk, self.photo.pk)
         self.assertEqual((node.name, _read(node)), ("beach.jpg", self.original))
 
-    def test_a_failure_once_the_bytes_are_written_keeps_both_versions(self):
+    def test_a_write_that_fails_puts_the_file_back(self):
         with (
             patch(
                 "workspace.files.services.content_writes.clear_failures",
@@ -270,12 +270,37 @@ class OptimizeItemTests(OptimizeFixture):
         ):
             optimize_item(self.alice, self.photo)
 
-        # The row describes the bytes it holds, and the original still waits.
         node = File.objects.get(pk=self.photo.pk)
-        self.assertEqual(node.name, "beach.jxl")
-        self.assertEqual(imagecodecs.jpegxl_decode_jpeg(_read(node)), self.original)
+        self.assertEqual((node.name, _read(node)), ("beach.jpg", self.original))
+        self.assertFalse(self.trashed().exists())
+
+    def test_a_write_landing_once_renamed_keeps_both_versions(self):
+        from workspace.files.services import content_writes
+
+        def someone_writes_first(node, content, **kwargs):
+            content_writes.update_content(
+                File.objects.get(pk=node.pk),
+                ContentFile(b"someone else's photo", name=node.name),
+            )
+            return content_writes.update_content(node, content, **kwargs)
+
+        with (
+            patch(
+                "workspace.files.services.optimization.update_content",
+                side_effect=someone_writes_first,
+            ),
+            self.assertRaises(Refused) as refused,
+        ):
+            optimize_item(self.alice, self.photo)
+
+        self.assertEqual(refused.exception.reason, Refusal.STALE)
+        # The file holds what was written since, and the original still waits.
+        node = File.objects.get(pk=self.photo.pk)
+        self.assertEqual(
+            (node.name, _read(node)), ("beach.jxl", b"someone else's photo")
+        )
         (copy,) = self.trashed()
-        self.assertEqual(_read(copy), self.original)
+        self.assertEqual((copy.name, _read(copy)), ("beach.jpg", self.original))
 
     def test_a_write_refused_once_renamed_puts_the_file_back(self):
         with (

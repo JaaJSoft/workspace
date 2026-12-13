@@ -58,6 +58,24 @@ class RecordEventTests(TestCase):
             self.assertIsNone(event)
             self.assertTrue(File.objects.filter(pk=self.file.pk).exists())
 
+    def test_a_repeated_write_is_announced_without_reading_its_actor_again(self):
+        """Its announcement runs after the write it tells of has committed:
+        a database error there would report a write that happened as failed."""
+
+        def refuse_user_reads(execute, sql, params, many, context):
+            if sql.startswith("SELECT") and User._meta.db_table in sql:
+                raise DatabaseError("database gone")
+            return execute(sql, params, many, context)
+
+        first = record_event(self.file, self.user, FileEvent.Action.CONTENT_REPLACED)
+        with connection.execute_wrapper(refuse_user_reads):
+            repeat = record_event(
+                self.file, self.user, FileEvent.Action.CONTENT_REPLACED
+            )
+
+        self.assertEqual(repeat.pk, first.pk)
+        self.assertEqual(repeat.actor, self.user)
+
     def test_record_event_with_no_metadata_defaults_to_empty_dict(self):
         event = record_event(self.file, self.user, FileEvent.Action.CREATED)
 

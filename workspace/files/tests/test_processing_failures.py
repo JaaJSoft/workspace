@@ -13,7 +13,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
 from PIL import Image
@@ -533,6 +533,60 @@ class ContentReplacementResetsBudgetTests(ProcessingFailureTestCase):
         self.assertEqual(run_catch_up("thumbnails"), 1)
         f.refresh_from_db()
         self.assertTrue(f.has_thumbnail)
+
+
+@patch(
+    "workspace.files.services.content_writes.clear_failures",
+    side_effect=DatabaseError("the failure ledger is unreachable"),
+)
+class LedgerThatCannotBeClearedTests(ProcessingFailureTestCase):
+    """A content write whose ledger cleanup fails is refused whole: a caller
+    told the write failed must find the file as it was."""
+
+    def setUp(self):
+        from workspace.files.services.processing_failures import record_failure
+
+        self.file = self._make_file("notes.txt", b"old", "txt", "text/plain")
+        self.old_hash = self.file.content_hash
+        record_failure(self.file, "thumbnails", ValueError("boom"))
+
+    def assertHoldsTheOldContent(self):
+        from workspace.files.models import File, FileEvent
+
+        stored = File.objects.get(pk=self.file.pk)
+        self.assertEqual((stored.content_hash, stored.size), (self.old_hash, 3))
+        with stored.content.open("rb") as handle:
+            self.assertEqual(handle.read(), b"old")
+        self.assertFalse(
+            FileEvent.objects.filter(
+                file=stored, action=FileEvent.Action.CONTENT_REPLACED
+            ).exists()
+        )
+        self.assertTrue(ProcessingFailure.objects.filter(file=stored).exists())
+
+    def test_update_content_writes_nothing(self, _clear_failures):
+        with self.assertRaises(DatabaseError):
+            update_content(
+                self.file,
+                ContentFile(b"new text", name="notes.txt"),
+                acting_user=self.user,
+            )
+
+        self.assertHoldsTheOldContent()
+
+    def test_replace_content_storage_points_the_row_at_nothing_new(
+        self, _clear_failures
+    ):
+        with self.assertRaises(DatabaseError):
+            replace_content_storage(
+                self.file,
+                storage_path=self.file.content.name,
+                size=8,
+                content_hash="0" * 64,
+                acting_user=self.user,
+            )
+
+        self.assertHoldsTheOldContent()
 
 
 class ContentReplacementViaApiTests(ProcessingFailureAPITestCase):

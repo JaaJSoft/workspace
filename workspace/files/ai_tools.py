@@ -781,12 +781,10 @@ One it cuts short, or shows without its markup (HTML, XML), has no version; to a
         except SoftTimeLimitExceeded:
             raise
         except Exception:
-            # Past the content write the service still has work that can
-            # fail: saying "failed" would deny a rewrite that happened.
+            # The service raises only before its write commits.
             logger.exception("File tool failed while rewriting a file")
             raise ToolError(
-                "Something went wrong while writing. The file may or may not "
-                "hold the new text: read it again before anything else."
+                "Something went wrong while writing. Nothing was written."
             ) from None
         return json.dumps(
             {"uuid": str(node.uuid), "name": node.name, "size": node.size or 0},

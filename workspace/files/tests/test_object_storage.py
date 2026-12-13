@@ -313,6 +313,24 @@ class ObjectStorageContentWriteTests(ObjectStorageTestCase):
         self.assertEqual(self.keys(), before)
         self.assertEqual(self.read(f), b"old")
 
+    def test_a_write_whose_failure_ledger_cannot_be_cleared_leaves_no_blob(self):
+        f = self.upload("doc.txt", b"old")
+        before = self.keys()
+
+        with (
+            mock.patch(
+                "workspace.files.services.content_writes.clear_failures",
+                side_effect=DatabaseError("the failure ledger is unreachable"),
+            ),
+            self.captureOnCommitCallbacks(execute=True),
+            self.assertRaises(DatabaseError),
+        ):
+            update_content(f, ContentFile(b"new", name="doc.txt"))
+
+        self.assertEqual(self.key_of(f), before[0])
+        self.assertEqual(self.keys(), before)
+        self.assertEqual(self.read(f), b"old")
+
     def test_two_writes_on_the_version_they_both_read(self):
         """Both stored their bytes before either claimed the row: the second
         claim finds the version gone, and takes its own blob back."""

@@ -129,7 +129,10 @@ def _repeated_event(file, actor, action, metadata):
         or latest.created_at < timezone.now() - COALESCE_WINDOW
     ):
         return None
+    # Announcing reads both after the write has committed, where a query
+    # that fails would report the write as failed.
     latest.file = file
+    latest.actor = actor
     return latest
 
 

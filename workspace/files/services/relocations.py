@@ -23,6 +23,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+import orjson
 from django.core.exceptions import SuspiciousFileOperation
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
@@ -89,7 +90,7 @@ def entries():
     for blob in default_storage.iter_blobs(JOURNAL_DIR):
         try:
             with default_storage.open(blob.name, "rb") as handle:
-                body = json.loads(handle.read())
+                body = orjson.loads(handle.read())
             found.append(
                 Entry(blob.name, body["source"], body["destination"], blob.modified)
             )

@@ -9,12 +9,13 @@ The binaries are optional. Without them every call raises
 metadata.
 """
 
-import json
 import re
 import shutil
 import subprocess
 import threading
 from contextlib import ExitStack, contextmanager
+
+import orjson
 
 from workspace.common.storage.backend import BlobTooLarge
 
@@ -77,7 +78,7 @@ def probe(path, *, timeout=PROBE_TIMEOUT):
         result = subprocess.run(
             command, capture_output=True, timeout=timeout, check=True
         )
-        report = json.loads(result.stdout or b"{}")
+        report = orjson.loads(result.stdout or b"{}")
     except (subprocess.SubprocessError, OSError, ValueError) as exc:
         raise MediaToolError(str(exc)) from exc
     if not isinstance(report, dict):

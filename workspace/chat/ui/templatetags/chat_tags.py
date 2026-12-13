@@ -1,5 +1,6 @@
 import json
 
+import orjson
 from django import template
 
 from workspace.chat.services.calls import call_duration_label
@@ -162,8 +163,8 @@ def _pretty_result(content):
     if not content:
         return ""
     try:
-        parsed = json.loads(content)
-    except json.JSONDecodeError, TypeError:
+        parsed = orjson.loads(content)
+    except orjson.JSONDecodeError:
         return content
     if isinstance(parsed, dict | list):
         return json.dumps(parsed, indent=2, ensure_ascii=False)
@@ -221,8 +222,8 @@ def _failure_reason(stored, result):
     if not result.startswith('{"error"'):
         return None
     try:
-        parsed = json.loads(result)
-    except json.JSONDecodeError:
+        parsed = orjson.loads(result)
+    except orjson.JSONDecodeError:
         return None
     if not isinstance(parsed, dict) or parsed.keys() != {"error"}:
         return None

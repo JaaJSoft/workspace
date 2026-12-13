@@ -353,6 +353,7 @@ def _json_or_none(content_type: str, content: bytes) -> str | None:
     if "json" not in content_type:
         return None
     try:
+        # Stdlib json: a page off the web may carry a BOM, UTF-16, NaN or a 128-bit integer.
         return json.dumps(
             json.loads(content), ensure_ascii=False, separators=(",", ":")
         )

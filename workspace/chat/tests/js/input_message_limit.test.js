@@ -118,3 +118,28 @@ test('an edit is never turned into a file', () => {
   assert.equal(composer.messageBody, body);
   assert.equal(composer.pendingFiles.length, 0);
 });
+
+test('a body whose file was not queued stays in the composer', () => {
+  // The body is the only copy of the text: it is cleared once the file holds it.
+  const body = 'x'.repeat(11);
+  const composer = makeOverLimitComposer(body, { addFiles() {} });
+
+  composer.sendBodyAsFile();
+
+  assert.equal(composer.messageBody, body);
+});
+
+test('sending the body as a file closes the mention dropdown it ended in', () => {
+  // Left open, the next Enter inserted the mention instead of sending.
+  const composer = makeOverLimitComposer('x'.repeat(11) + ' @rea', {
+    mentionActive: true,
+    mentionQuery: 'rea',
+    mentionResults: [{ username: 'reader' }],
+    mentionHighlight: 0,
+  });
+
+  composer.sendBodyAsFile();
+
+  assert.equal(composer.mentionActive, false);
+  assert.equal(composer.mentionResults.length, 0);
+});

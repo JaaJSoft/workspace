@@ -54,6 +54,15 @@ test('addFiles stages files, previews media, dedupes by name+size', () => {
   assert.equal(comp.hasPendingAttachments(), true);
 });
 
+test('addFiles keeps two files whose name and size only read alike end to end', () => {
+  // The key was name + size with nothing between: "a1" of 23 bytes and "a" of
+  // 123 bytes both read "a123", and the second file was dropped.
+  const { comp } = make();
+  comp.addFiles([{ name: 'a1', size: 23, type: 'text/plain' }]);
+  comp.addFiles([{ name: 'a', size: 123, type: 'text/plain' }]);
+  assert.equal(comp.pendingFiles.length, 2);
+});
+
 test('addFiles fires the attachmentsAdded hook only when something landed', () => {
   const { comp } = make();
   let fired = 0;

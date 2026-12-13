@@ -28,10 +28,11 @@ window.attachmentInputMixin = function attachmentInputMixin(opts = {}) {
     },
 
     addFiles(fileList) {
-      const existing = new Set(this.pendingFiles.map((f) => f.name + f.size));
+      const key = (f) => JSON.stringify([f.name, f.size]);
+      const existing = new Set(this.pendingFiles.map(key));
       let added = false;
       for (const f of fileList) {
-        if (existing.has(f.name + f.size)) continue;
+        if (existing.has(key(f))) continue;
         if (f.type.startsWith('image/') || f.type.startsWith('video/')) {
           f._preview = URL.createObjectURL(f);
         }

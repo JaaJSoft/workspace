@@ -6,6 +6,8 @@ from django.db.models import Q
 from django.urls import reverse
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from workspace.common.serializers import (
@@ -36,6 +38,7 @@ from .models import (
 from .queries import project_users_qs, user_project_ids
 from .services.attachments import MAX_ATTACHMENTS_PER_REQUEST, MAX_UPLOAD_BYTES
 from .services.links import RELATIONS
+from .services.reference_links import link_references, reachable_references
 from .services.references import KEY_RE
 
 User = get_user_model()
@@ -634,10 +637,49 @@ class TaskLinkSerializer(serializers.Serializer):
         return other
 
 
+@extend_schema_field(OpenApiTypes.STR)
+class TaskReferencesHtmlField(serializers.Field):
+    """The HTML of a text a person wrote, the task references its reader can
+    open linked (``WR-42``); one they cannot open reads as plain text.
+
+    *render* turns the row into HTML, given the serializer's context, and
+    *text_of* gives the text it was rendered from. The rows of a list resolve
+    their references in one query.
+    """
+
+    def __init__(self, *, render, text_of, **kwargs):
+        self.render = render
+        self.text_of = text_of
+        super().__init__(source="*", read_only=True, **kwargs)
+
+    def to_representation(self, row):
+        return link_references(self.render(row, self.context), self._reachable(row))
+
+    def _reachable(self, row):
+        reader = getattr(self.context.get("request"), "user", None)
+        rows = getattr(self.parent.parent, "instance", None)
+        if (
+            not isinstance(self.parent.parent, serializers.ListSerializer)
+            or rows is None
+        ):
+            return reachable_references(reader, [self.text_of(row)])
+        listing = self.parent.parent
+        if not hasattr(listing, "_task_references"):
+            listing._task_references = reachable_references(
+                reader, [self.text_of(each) for each in rows]
+            )
+        return listing._task_references
+
+
 class TaskCommentSerializer(ApiModelSerializer):
     task = TaskSummarySerializer(read_only=True)
     author = UserSummarySerializer(read_only=True)
-    body_html = serializers.SerializerMethodField()
+    body_html = TaskReferencesHtmlField(
+        render=lambda comment, context: render_comment_body(
+            comment.body, context.get("mention_map") or {}
+        ),
+        text_of=lambda comment: comment.body,
+    )
 
     class Meta:
         model = TaskComment
@@ -651,9 +693,6 @@ class TaskCommentSerializer(ApiModelSerializer):
             "created_at",
         ]
         read_only_fields = ["edited_at", "created_at"]
-
-    def get_body_html(self, obj) -> str:
-        return render_comment_body(obj.body, self.context.get("mention_map") or {})
 
 
 class TaskAttachmentSerializer(ApiModelSerializer):

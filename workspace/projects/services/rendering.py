@@ -1,5 +1,7 @@
 import mistune
 
+from .reference_links import link_task_references
+
 # escape=True: raw HTML in the description is escaped, so user input can
 # never inject markup into the panel.
 _markdown = mistune.create_markdown(
@@ -8,8 +10,9 @@ _markdown = mistune.create_markdown(
 )
 
 
-def render_task_description(text):
-    """Render a task description (markdown) to safe HTML."""
+def render_task_description(text, reader=None):
+    """Render a task description (markdown) to safe HTML, the task references
+    *reader* can open linked."""
     if not text:
         return ""
-    return _markdown(text)
+    return link_task_references(reader, _markdown(text), text)

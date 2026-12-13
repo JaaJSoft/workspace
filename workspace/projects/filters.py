@@ -19,6 +19,8 @@ from workspace.common.filters import (
 
 from .models import Project, Task, TaskStatus
 from .queries import PRIORITY_RANK
+from .services.reference_links import canonical_reference, named_tasks
+from .services.references import REFERENCE_RE
 from .services.search import fts_tasks, reference_q
 
 
@@ -104,6 +106,20 @@ class TaskFilter(filters.FilterSet):
         return queryset.filter(done) if value else queryset.exclude(done)
 
 
+class ReferenceFilter(MultiValueFilter):
+    """``reference=WR-42,AB-7``: the tasks those references name, the key
+    matched in any case."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, child=forms.RegexField(REFERENCE_RE), **kwargs)
+
+    def condition(self, values):
+        references = {
+            canonical_reference(*REFERENCE_RE.match(value).groups()) for value in values
+        }
+        return Q(pk__in=named_tasks(Task.objects.all(), references).values("pk"))
+
+
 class TaskListFilter(TaskFilter):
     """What the API adds to the filters of a page: its order.
 
@@ -115,6 +131,7 @@ class TaskListFilter(TaskFilter):
 
     sprint = MultiValueFilter(child=forms.UUIDField(), allow_none=True)
     sprint_name = KeyFilter(field_name="sprint__name")
+    reference = ReferenceFilter()
 
     ordering = OrderingFilter(
         fields={

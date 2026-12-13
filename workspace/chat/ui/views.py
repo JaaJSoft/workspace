@@ -34,6 +34,7 @@ from workspace.chat.services.conversations import (
 from workspace.chat.services.deletion import can_delete_message
 from workspace.chat.services.message_lists import find_message, page_messages
 from workspace.chat.services.reactions import quick_reactions_for
+from workspace.chat.services.rendering import with_reader_html
 from workspace.chat.services.system_messages import CALL, system_message_label
 from workspace.chat.services.threads import show_thread_replies_inline
 from workspace.common.dates import time_ago
@@ -344,7 +345,7 @@ def group_messages(messages, current_user, role=None):
     current_date = None
     current_group = None
 
-    for msg in messages:
+    for msg in with_reader_html(list(messages), current_user):
         msg_date = timezone.localdate(msg.created_at)
 
         # Insert date separator when the day changes

@@ -305,12 +305,16 @@ class MessageAnswerView(MessageMixin, APIView):
         except AlreadyAnswered:
             raise Conflict(_("The question was already answered.")) from None
         answer = _serialized(answer_uuid)
+        context = {"request": request}
         if not posted:
-            return Response(MessageSerializer(answer).data)
+            return Response(MessageSerializer(answer, context=context).data)
         bot_replies.trigger_bot_response(
             self.message.conversation_id, answer, request.user
         )
-        return Response(MessageSerializer(answer).data, status=status.HTTP_201_CREATED)
+        return Response(
+            MessageSerializer(answer, context=context).data,
+            status=status.HTTP_201_CREATED,
+        )
 
 
 @extend_schema(tags=["Chat - Messages"])

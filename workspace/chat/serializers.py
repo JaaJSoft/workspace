@@ -8,6 +8,7 @@ from rest_framework import serializers
 
 from workspace.ai.models import AgentGoal, ScheduledMessage
 from workspace.common.serializers import ApiModelSerializer, InstantField, unreachable
+from workspace.projects.serializers import TaskReferencesHtmlField
 from workspace.users.serializers import GroupSummarySerializer, UserSummarySerializer
 
 from .models import (
@@ -335,6 +336,11 @@ class MessageSerializer(ApiModelSerializer):
         help_text="When the message was pinned; null for one that is not."
     )
     pinned_by = serializers.SerializerMethodField()
+    # Stored once for every member; the links depend on who reads.
+    body_html = TaskReferencesHtmlField(
+        render=lambda message, context: message.body_html,
+        text_of=lambda message: message.body,
+    )
 
     class Meta:
         model = Message

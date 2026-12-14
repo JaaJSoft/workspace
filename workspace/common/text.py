@@ -13,7 +13,12 @@ def fold_text(text):
     ``"fi"``), and ``casefold`` goes further than ``lower`` (``"ß"`` gives
     ``"ss"``), so the result can be longer than the input.
     """
-    decomposed = unicodedata.normalize("NFKD", text or "")
+    text = text or ""
+    # SQLite calls this for every row a search scans. On ASCII, NFKD and the
+    # combining filter change nothing and casefold is lower: skip the loop.
+    if text.isascii():
+        return text.lower()
+    decomposed = unicodedata.normalize("NFKD", text)
     return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
 
 

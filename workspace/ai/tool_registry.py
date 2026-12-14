@@ -14,7 +14,6 @@ against it, and tells the model what was wrong with one that does not fit.
 """
 
 import inspect
-import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -22,6 +21,7 @@ from dataclasses import dataclass, field
 from functools import wraps
 from typing import Any
 
+import orjson
 from asgiref.sync import sync_to_async
 from django.db import connections
 from django.utils import translation
@@ -301,8 +301,8 @@ class ToolRegistry:
         """
         if not isinstance(arguments, dict):
             try:
-                arguments = json.loads(arguments or "{}")
-            except json.JSONDecodeError, TypeError:
+                arguments = orjson.loads(arguments or "{}")
+            except orjson.JSONDecodeError:
                 arguments = {}
         detail = self.get_detail(name, arguments) if isinstance(arguments, dict) else ""
         detail = " ".join(detail.split())

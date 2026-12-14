@@ -19,6 +19,7 @@ from datetime import datetime
 from functools import reduce
 from operator import or_
 
+import orjson
 from django.conf import settings
 from django.db.models import (
     BigIntegerField,
@@ -354,7 +355,7 @@ class Listing:
     def _values(self, cursor):
         try:
             padded = cursor + "=" * (-len(cursor) % 4)
-            payload = json.loads(base64.urlsafe_b64decode(padded.encode()))
+            payload = orjson.loads(base64.urlsafe_b64decode(padded.encode()))
         except (ValueError, binascii.Error) as exc:
             raise InvalidListing("cursor") from exc
         if (

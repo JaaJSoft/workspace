@@ -200,6 +200,7 @@ def _login_flow_post(url: str, host: str, data=None) -> tuple[int, dict | None]:
             % {"host": host}
         ) from exc
     try:
+        # Stdlib json: it reads a UTF-8 BOM, which a stray one in a PHP file puts in front.
         payload = json.loads(body)
     except ValueError:
         return 200, None

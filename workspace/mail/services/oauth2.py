@@ -4,10 +4,10 @@ Supports Google, Microsoft, and a single generic (admin-configured) provider.
 Uses authlib for the OAuth2 handshake and token refresh.
 """
 
-import json
 import logging
 import time
 
+import orjson
 import requests
 from authlib.integrations.base_client.errors import OAuthError
 from authlib.integrations.requests_client import OAuth2Session
@@ -199,7 +199,7 @@ def _id_token_claims(provider, tokens):
     if not isinstance(id_token, str) or not id_token:
         return {}
     try:
-        claims = json.loads(jws.extract_compact(id_token.encode()).payload)
+        claims = orjson.loads(jws.extract_compact(id_token.encode()).payload)
     except JoseError, ValueError:
         logger.warning("Unreadable ID token from OAuth2 provider '%s'", scrub(provider))
         return {}

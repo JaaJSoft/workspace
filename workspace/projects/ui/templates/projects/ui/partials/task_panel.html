@@ -364,7 +364,7 @@
         <template x-if="editing !== 'description'">
           <div
             :class="can('edit') && 'cursor-text hover:bg-base-200 rounded-sm p-1 -m-1'"
-            @click="startEdit('description', data.description)"
+            @click="$event.target.closest('a') || startEdit('description', data.description)"
           >
             {% if panel_description_html %}
               <div class="prose prose-sm max-w-none">{{ panel_description_html|safe }}</div>

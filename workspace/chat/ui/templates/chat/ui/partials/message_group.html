@@ -44,7 +44,7 @@
 
         {% if msg.body_html %}
           {# Capped here, not on the bubble: attachments sit in it too #}
-          <div class="msg-body prose prose-sm max-w-144 wrap-break-word">{{ msg.body_html|safe }}</div>
+          <div class="msg-body prose prose-sm max-w-144 wrap-break-word">{{ msg.reader_html|default:msg.body_html|safe }}</div>
         {% endif %}
         {% if is_bot %}
           {# One line under the text: the reasoning summary on the left, what the reply cost on the right. #}

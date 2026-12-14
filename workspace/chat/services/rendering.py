@@ -5,6 +5,10 @@ from pygments.lexers import TextLexer, get_lexer_by_name, guess_lexer
 from pygments.util import ClassNotFound
 
 from workspace.common.services.mentions import mention_badge, substitute_mentions
+from workspace.projects.services.reference_links import (
+    link_references,
+    reachable_references,
+)
 
 # guess_lexer runs the analysis of every lexer over the text it is handed: the
 # start of a block names its language as well as the whole of it, at a bounded cost.
@@ -79,3 +83,16 @@ def render_message_body(body, mention_map=None):
         return html
 
     return _markdown(body)
+
+
+def with_reader_html(messages, reader):
+    """Set ``reader_html`` on each of *messages*: its stored HTML with the task
+    references *reader* can open linked, all resolved in one query.
+
+    ``body_html`` is stored once for every member, so the links, which depend
+    on who reads, are added on the way out and never written back.
+    """
+    reachable = reachable_references(reader, [message.body for message in messages])
+    for message in messages:
+        message.reader_html = link_references(message.body_html, reachable)
+    return messages

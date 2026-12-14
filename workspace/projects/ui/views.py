@@ -419,7 +419,7 @@ def _task_panel_context(user, project, role, task, *, members=None):
         "panel_attachments": TaskAttachmentSerializer(
             task.attachments.select_related("added_by"), many=True
         ).data,
-        "panel_description_html": render_task_description(task.description),
+        "panel_description_html": render_task_description(task.description, user),
         "panel_links": TaskLinkSerializer(links_for_task(user, task), many=True).data,
         "panel_file_links": TaskFileLinkSerializer(
             file_links_for_task(task), many=True

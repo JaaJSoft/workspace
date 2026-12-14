@@ -838,6 +838,15 @@ file-preview[fit="cover"] .file-preview-img {
   outline-offset: 2px;
 }
 
+/* ── Task references (WR-42) linked in what someone wrote ── */
+/* Comments render outside .prose, so the link carries its own look; inside
+   .prose the colour stays the one prose gives links. */
+a.task-reference {
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* ── @mention badges (chat messages, file/task comments) ── */
 /* Trimming the line box to the ink centers the label optically, the way the
    project label chips do. Browsers without text-box fall back to a whole-pixel

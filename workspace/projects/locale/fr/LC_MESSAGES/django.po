@@ -1514,12 +1514,13 @@ msgstr ""
 
 #: ui/templates/projects/ui/partials/help_dialog.html
 #, python-format
-msgid "<strong>References</strong>: Every task gets a reference like <code>%(key)s-42</code>. Mention it in a description or comment to link to that task, or share a URL ending in <code>?task=%(key)s-42</code> to deep-link it."
+msgid "<strong>References</strong>: Every task gets a reference like <code>%(key)s-42</code>. Mention it in a description, a comment, a chat message or a note to link to that task, or share a URL ending in <code>?task=%(key)s-42</code> to deep-link it."
 msgstr ""
 "<strong>Références</strong> : chaque tâche reçoit une référence comme "
-"<code>%(key)s-42</code>. Mentionnez-la dans une description ou un "
-"commentaire pour créer un lien vers cette tâche, ou partagez une URL se "
-"terminant par <code>?task=%(key)s-42</code> pour y renvoyer directement."
+"<code>%(key)s-42</code>. Mentionnez-la dans une description, un "
+"commentaire, un message ou une note pour créer un lien vers cette tâche, ou "
+"partagez une URL se terminant par <code>?task=%(key)s-42</code> pour y "
+"renvoyer directement."
 
 #: ui/templates/projects/ui/partials/help_dialog.html
 msgid "<strong>Filters</strong>: Narrow the board or lists by text, assignee, priority, or label."

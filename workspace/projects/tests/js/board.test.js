@@ -2785,3 +2785,47 @@ test('a refused watch change says why and puts the state back', async () => {
     'Failed to save watch state',
   ]);
 });
+
+function referenceClick(link, extra = {}) {
+  const event = {
+    target: { closest: (selector) => (selector === 'a.task-reference' ? link : null) },
+    button: 0,
+    defaultPrevented: false,
+    prevented: false,
+    preventDefault() {
+      this.prevented = true;
+    },
+    ...extra,
+  };
+  return event;
+}
+
+function referenceBoard(opened) {
+  const board = ctx.projectBoard({ projectUuid: 'p1', apiBase: '/api', taskApi: '/api/tasks' });
+  board.openTask = (uuid) => opened.push(uuid);
+  return board;
+}
+
+test('a task reference of this project opens in the panel', () => {
+  const opened = [];
+  const event = referenceClick({ dataset: { project: 'p1', task: 't1' } });
+  referenceBoard(opened).onTaskReferenceClick(event);
+  assert.deepStrictEqual(opened, ['t1']);
+  assert.equal(event.prevented, true);
+});
+
+test('a task reference of another project follows its link', () => {
+  const opened = [];
+  const event = referenceClick({ dataset: { project: 'p2', task: 't1' } });
+  referenceBoard(opened).onTaskReferenceClick(event);
+  assert.deepStrictEqual(opened, []);
+  assert.equal(event.prevented, false);
+});
+
+test('a modified click on a task reference is left to the browser', () => {
+  const opened = [];
+  const event = referenceClick({ dataset: { project: 'p1', task: 't1' } }, { ctrlKey: true });
+  referenceBoard(opened).onTaskReferenceClick(event);
+  assert.deepStrictEqual(opened, []);
+  assert.equal(event.prevented, false);
+});

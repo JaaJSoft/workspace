@@ -17,11 +17,13 @@ test('the editor entry is an ESM module exporting the crepe surface', () => {
   assert.ok(fs.existsSync(ENTRY), `missing artifact: ${ENTRY}`);
   const src = fs.readFileSync(ENTRY, 'utf8');
   // markdown_viewer.html reads exactly these names off the dynamic import:
-  // the editor, the slash plugin of the "[[" autocomplete, and what the file
-  // embed node (file_embed.js) is built from.
+  // the editor, the slash plugin of the "[[" autocomplete, what the file
+  // embed node (file_embed.js) is built from, and the decorations of the task
+  // reference links (projects/ui/js/task_reference_links.js).
   const exports = src.match(/export\{([^}]*)\}/g)?.join(' ') ?? '';
   for (const name of [
     'Crepe', 'SlashProvider', 'slashFactory', '$nodeSchema', '$prose', '$remark', '$view', 'Plugin',
+    'Decoration', 'DecorationSet',
   ]) {
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     assert.match(exports, new RegExp(`(?<![\\w$])${escaped}(?![\\w$])`), `${name} is not exported`);

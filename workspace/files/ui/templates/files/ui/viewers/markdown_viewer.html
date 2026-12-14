@@ -355,6 +355,10 @@
           const Crepe = mod.Crepe;
           const wikilink = await import('{% static "files/ui/js/wikilink_autocomplete.js" %}');
           const fileEmbed = await import('{% static "files/ui/js/file_embed.js" %}');
+          // A visitor of a public link has no session to resolve task references with.
+          const taskListUrl = '{% if user.is_authenticated %}{% url "project-all-tasks" %}{% endif %}';
+          const taskReferences = taskListUrl ?
+            await import('{% static "projects/ui/js/task_reference_links.js" %}') : null;
 
           _crepe = new Crepe({
             root: container,
@@ -378,6 +382,15 @@
             slashFactory: mod.slashFactory,
             SlashProvider: mod.SlashProvider,
           })(_crepe.editor);
+          if (taskReferences) {
+            taskReferences.createTaskReferenceLinks({
+              $prose: mod.$prose,
+              Plugin: mod.Plugin,
+              Decoration: mod.Decoration,
+              DecorationSet: mod.DecorationSet,
+              resolver: taskReferences.createReferenceResolver(taskListUrl),
+            })(_crepe.editor);
+          }
           await _crepe.create();
 
           if (!self.canEdit || self.lockOwner) {

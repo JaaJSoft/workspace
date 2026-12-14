@@ -564,6 +564,10 @@ function projectBoard(config) {
           this.onProjectEvent(type, e.detail)
         )
       );
+      // A task reference written in a description or a comment opens in the
+      // panel when it names a task of this project; another project's task
+      // follows the link to its own board.
+      this.$el.addEventListener('click', (e) => this.onTaskReferenceClick(e));
       // A change held back while the user was busy, or the tab hidden,
       // lands once they are done.
       document.addEventListener('focusout', () => this._scheduleRemoteChanges());
@@ -603,6 +607,15 @@ function projectBoard(config) {
         // A change announced while this fragment was loading may be newer.
         this._scheduleRemoteChanges();
       });
+    },
+
+    onTaskReferenceClick(event) {
+      const link = event.target.closest && event.target.closest('a.task-reference');
+      if (!link || event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (link.dataset.project !== config.projectUuid) return;
+      event.preventDefault();
+      this.openTask(link.dataset.task);
     },
 
     // The resource in a type (projects.<resource>.<verb>) says what the

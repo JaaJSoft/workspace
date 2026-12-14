@@ -1,22 +1,37 @@
 /**
  * Lucide Icons Utilities
  *
- * Draws the icons present at page load (`initLucideIcons`), then keeps
- * drawing the ones added later (`observeLucideIcons`), each render scoped to
- * the container that changed. Content Alpine inserts into the document needs
- * no call of its own: the observer sees it. `renderLucideIcons(container)` is
- * for the rest - icons the observer cannot see, such as a detached subtree.
- * Never draw the whole document after load: `lucide.createIcons()` with no
- * root redraws every icon of the page, already drawn svgs included.
+ * An icon is an `<i data-lucide="name">` placeholder this file swaps for an
+ * svg, as early as it can:
+ * - The icons of the page, once it is parsed and before Alpine binds it
+ *   (`alpine:init` below), so Alpine binds the svgs and not placeholders it
+ *   would have to release once drawn. `initLucideIcons` draws the rest, and a
+ *   page without Alpine.
+ * - The icons of a `<template>`, once, before Alpine clones it for an x-for
+ *   row or an x-if block (`interceptLucideInit`), so every clone is drawn.
+ * - Whatever is added later by other means, an alpine-ajax swap or a script
+ *   (`observeLucideIcons`), each render scoped to the container that changed.
+ * `renderLucideIcons(container)` is for icons none of these sees, such as a
+ * detached subtree. Never draw the whole document after load:
+ * `lucide.createIcons()` with no root redraws every icon of the page, already
+ * drawn svgs included.
  */
 
+// What is still to draw: a drawn icon is an svg carrying the same attribute.
+const LUCIDE_PLACEHOLDERS = '[data-lucide]:not(svg)';
+// What can be drawn before Alpine binds it: a placeholder no binding renames.
+// Alpine sets a bound name as it starts, before the observer is there to
+// redraw an svg drawn under the old one, so a bound icon waits for its name.
+const LUCIDE_NAMED_PLACEHOLDERS = `${LUCIDE_PLACEHOLDERS}:not([\\:data-lucide]):not([x-bind\\:data-lucide])`;
+
 /**
- * Draw every icon of the document. For the first draw of a page only: past
- * that point it redraws icons that are already drawn.
+ * Draw every placeholder of the document, leaving drawn svgs alone. On a
+ * page with Alpine most were drawn before it started: this draws the icons
+ * named by a binding, and what its components added since.
  */
 function initLucideIcons() {
   if (typeof lucide !== 'undefined' && lucide.icons) {
-    renderLucideIcons(document);
+    renderLucideIconsIn(Array.from(document.querySelectorAll(LUCIDE_PLACEHOLDERS)));
   }
 }
 
@@ -64,8 +79,13 @@ function lucideIconsIn(root) {
  * @returns {SVGElement[]} the drawn svgs carrying Alpine directives
  */
 function drawLucideIcons(root) {
+  return drawLucideIconElements(lucideIconsIn(root));
+}
+
+// The drawing half of drawLucideIcons, over the icons it found.
+function drawLucideIconElements(icons) {
   const bound = [];
-  for (const el of lucideIconsIn(root)) {
+  for (const el of icons) {
     const name = el.getAttribute('data-lucide');
     const template = lucideTemplate(name);
     if (!template) {
@@ -91,6 +111,38 @@ function drawLucideIcons(root) {
     if (directives) bound.push(svg);
   }
   return bound;
+}
+
+/**
+ * Draw the icons of a `<template>`'s content, the templates nested in it
+ * included. Alpine builds every x-for row, x-if block and x-teleport from a
+ * clone of that content: drawn there once, each clone comes out drawn,
+ * instead of a placeholder per row for the observer to swap on the next
+ * frame. The svgs are left unbound: the content is inert, and Alpine binds
+ * each clone as it inserts it. An icon named by a binding (`:data-lucide`)
+ * stays a placeholder, for the observer to draw once Alpine has named it.
+ *
+ * @param {HTMLTemplateElement} template
+ */
+function drawLucideTemplate(template) {
+  const content = template.content;
+  drawLucideIconElements(content.querySelectorAll(LUCIDE_NAMED_PLACEHOLDERS));
+  for (const nested of content.querySelectorAll('template')) drawLucideTemplate(nested);
+}
+
+/**
+ * Run by Alpine on every element of a tree it binds, ahead of the element's
+ * directives (`Alpine.interceptInit`). A template gets its icons drawn before
+ * x-for or x-if clones it. A drawn icon keeps its own directives but Alpine
+ * does not walk into it: its paths carry none, and a listing has three or
+ * four of them per icon.
+ */
+function interceptLucideInit(el, skip) {
+  if (el.tagName === 'TEMPLATE') {
+    drawLucideTemplate(el);
+  } else if (el instanceof SVGElement && el.hasAttribute('data-lucide')) {
+    skip();
+  }
 }
 
 /**
@@ -191,7 +243,7 @@ function observeLucideIcons(root = document.body) {
         // Skip SVG elements - Lucide copies data-lucide onto created <svg>,
         // so without this check we'd re-process them in an infinite loop.
         if (node instanceof SVGElement) continue;
-        if (node.hasAttribute?.('data-lucide') || node.querySelector?.('[data-lucide]:not(svg)')) {
+        if (node.hasAttribute?.('data-lucide') || node.querySelector?.(LUCIDE_PLACEHOLDERS)) {
           stale.add(node);
         }
       }
@@ -221,6 +273,19 @@ function observeLucideIcons(root = document.body) {
     attributeOldValue: true,
   });
   return () => observer.disconnect();
+}
+
+// Every page loads this file ahead of the deferred Alpine bundle, so this
+// listener is in place when Alpine.start() announces itself: the document is
+// parsed, and nothing in it is bound yet or watched by Alpine's observer.
+// Drawn there, an icon is bound once, as the svg it stays. One named by a
+// binding is left to initLucideIcons, which draws it once Alpine has named it.
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('alpine:init', () => {
+    if (typeof lucide === 'undefined' || !lucide.icons) return;
+    Alpine.interceptInit(interceptLucideInit);
+    drawLucideIconElements(document.querySelectorAll(LUCIDE_NAMED_PLACEHOLDERS));
+  });
 }
 
 if (typeof module !== 'undefined' && module.exports) {

@@ -288,3 +288,82 @@ test('returns a disconnect function', () => {
   stop();
   assert.equal(isDisconnected(), true);
 });
+
+// The hook Alpine runs on every element of a tree it binds
+// (Alpine.interceptInit), with the drawing itself recorded.
+function loadForAlpine(extraGlobals = {}) {
+  const drawn = [];
+  const ctx = loadScript('workspace/common/static/ui/js/lucide.js', {
+    lucide: { icons: {}, createElement: () => null },
+    SVGElement: FakeSVGElement,
+    ...extraGlobals,
+  });
+  ctx.drawLucideIconElements = (icons) => {
+    drawn.push(Array.from(icons));
+    return [];
+  };
+  return { ctx, drawn };
+}
+
+// A <template>: its content is a fragment of its own, which the document's
+// queries never reach.
+function makeTemplate(icons = [], nested = [], selectors = []) {
+  return {
+    tagName: 'TEMPLATE',
+    content: {
+      querySelectorAll: (selector) => {
+        selectors.push(selector);
+        return selector === 'template' ? nested : icons;
+      },
+    },
+  };
+}
+
+test('keeps Alpine out of a drawn icon, and only out of it', () => {
+  const { ctx } = loadForAlpine();
+  const skipped = [];
+  const icon = new FakeSVGElement({ 'data-lucide': 'bell', 'x-show': 'open' });
+  const otherSvg = new FakeSVGElement({});
+  const row = { tagName: 'LI' };
+  for (const el of [icon, otherSvg, row]) ctx.interceptLucideInit(el, () => skipped.push(el));
+  assert.deepEqual(skipped, [icon]);
+});
+
+test('draws a template and the templates nested in it before Alpine clones it', () => {
+  const { ctx, drawn } = loadForAlpine();
+  const star = new FakeIconPlaceholder({ 'data-lucide': 'star' });
+  const bell = new FakeIconPlaceholder({ 'data-lucide': 'bell' });
+  const selectors = [];
+  const nested = makeTemplate([bell], [], selectors);
+  let skipped = false;
+  ctx.interceptLucideInit(makeTemplate([star], [nested], selectors), () => { skipped = true; });
+  assert.deepEqual(drawn, [[star], [bell]]);
+  // Placeholders only, and no icon a binding names: a template walked again
+  // keeps the svgs it holds, and Alpine names a bound icon in each clone.
+  const named = '[data-lucide]:not(svg):not([\\:data-lucide]):not([x-bind\\:data-lucide])';
+  assert.deepEqual(selectors, [named, 'template', named, 'template']);
+  // Alpine still walks the template itself, x-for and x-if included.
+  assert.equal(skipped, false);
+});
+
+test('draws the page and hooks into Alpine as it starts, before it binds anything', () => {
+  const listeners = {};
+  const placeholders = [new FakeIconPlaceholder({ 'data-lucide': 'star' })];
+  const queried = [];
+  const interceptors = [];
+  const { ctx, drawn } = loadForAlpine({
+    document: {
+      addEventListener: (type, fn) => { listeners[type] = fn; },
+      querySelectorAll: (selector) => {
+        queried.push(selector);
+        return placeholders;
+      },
+    },
+    Alpine: { interceptInit: (fn) => interceptors.push(fn) },
+  });
+  assert.deepEqual(drawn, []);
+  listeners['alpine:init']();
+  assert.deepEqual(interceptors, [ctx.interceptLucideInit]);
+  assert.deepEqual(queried, ['[data-lucide]:not(svg):not([\\:data-lucide]):not([x-bind\\:data-lucide])']);
+  assert.deepEqual(drawn, [placeholders]);
+});

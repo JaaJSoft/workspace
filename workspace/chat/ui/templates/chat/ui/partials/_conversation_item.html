@@ -32,21 +32,25 @@ refreshes (refreshConversationItems in conversations.js) - keep it stable.
     type="button"
     class="flex items-center w-full rounded-lg transition-colors"
     :class="[
-      collapsed ? 'justify-center w-10 h-10 px-0 mx-auto' : (chatPrefs.compactConversationList ? 'gap-1.5 py-0.5 px-2' : 'gap-3 p-2'),
+      sidebarCollapsed() ? 'justify-center w-10 h-10 px-0 mx-auto' : (chatPrefs.compactConversationList ? 'gap-1.5 py-0.5 px-2' : 'gap-3 p-2'),
       activeConversation?.uuid === '{{ conv.uuid|escapejs }}' ? 'bg-module/15 text-module hover:bg-module/25' : 'text-base-content/70 hover:bg-base-content/5 hover:text-module'
     ]"
     @click="selectConversationById('{{ conv.uuid|escapejs }}')"
-    :title="collapsed ? '{{ conv.display_name|escapejs }}' : ''"
+    :title="sidebarCollapsed() ? '{{ conv.display_name|escapejs }}' : ''"
   >
     <div class="relative shrink-0 flex">
-      <conversation-avatar kind="{{ conv.kind }}" uuid="{{ conv.uuid }}" name="{{ conv.display_name }}" initials="{{ conv.avatar_initial }}" {% if conv.has_avatar %}has-avatar{% endif %} {% if conv.other_user %}user-id="{{ conv.other_user.id }}" username="{{ conv.other_user.username }}" presence{% endif %} size="sm" :size="(!collapsed && chatPrefs.compactConversationList) ? 'xs' : 'sm'" :active="activeConversation?.uuid === '{{ conv.uuid|escapejs }}'"></conversation-avatar>
+      <conversation-avatar kind="{{ conv.kind }}" uuid="{{ conv.uuid }}" name="{{ conv.display_name }}" initials="{{ conv.avatar_initial }}" {% if conv.has_avatar %}has-avatar{% endif %} {% if conv.other_user %}user-id="{{ conv.other_user.id }}" username="{{ conv.other_user.username }}" presence{% endif %} size="sm" :size="(!sidebarCollapsed() && chatPrefs.compactConversationList) ? 'xs' : 'sm'" :active="activeConversation?.uuid === '{{ conv.uuid|escapejs }}'"></conversation-avatar>
       <div
         class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-module rounded-full border-2 border-base-200"
-        x-show="collapsed && (conversations.find(c => c.uuid === '{{ conv.uuid|escapejs }}')?.unread_count > 0)"
+        x-show="sidebarCollapsed() && (conversations.find(c => c.uuid === '{{ conv.uuid|escapejs }}')?.unread_count > 0)"
         x-cloak
       ></div>
     </div>
-    <div class="flex-1 min-w-0 text-left" x-show="!collapsed" x-transition>
+    <div
+      class="flex-1 min-w-0 text-left"
+      x-show="!sidebarCollapsed()"
+      x-transition
+    >
       <div class="flex items-center justify-between gap-1">
         <span class="font-medium text-sm truncate flex items-center gap-1">
           {{ conv.display_name }}

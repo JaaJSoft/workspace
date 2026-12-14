@@ -9,10 +9,6 @@ window.chatUserName = function chatUserName(user) {
 
 window.chatUiHelpersMixin = function chatUiHelpersMixin() {
   return {
-    isMobile() {
-      return window.matchMedia('(max-width: 1023px)').matches;
-    },
-
     isSmallScreen() {
       return window.matchMedia('(max-width: 639px)').matches;
     },

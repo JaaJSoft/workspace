@@ -2,8 +2,8 @@
 
 The aside's width is server-rendered (see test_sidebar_first_paint), but the
 header and the drawer items inside it used to hide their labels with ``x-show``
-alone: on the 64px rail - a phone, or a desktop with the module's collapsed
-preference - the module name, its chevron and every item label painted in full,
+alone: on the 64px rail - a desktop with the module's collapsed preference -
+the module name, its chevron and every item label painted in full,
 overflowing the rail, until deferred Alpine bound them a few frames later.
 
 ``drawer_item.html``, ``module_switcher.html`` and ``preferences_popover.html``
@@ -29,12 +29,8 @@ from workspace.projects.services.projects import create_project
 from workspace.users.services.settings import set_setting
 
 DESKTOP = {"width": 1280, "height": 900}
-MOBILE = {"width": 375, "height": 667}
 
 MODULES = ("files", "notes", "chat", "mail", "calendar", "projects")
-# Drawers that stay open below `lg` as the rail; the others are off-canvas
-# there, so their content is not painted at all until the drawer opens.
-RAIL_ON_MOBILE = ("chat",)
 
 OBSERVER = """
 window.__rail = { overflow: 0, offenders: [], measured: 0, text: '' };
@@ -142,12 +138,6 @@ class SidebarRailFirstPaintTests(PlaywrightTestCase):
             set_setting(self.user, module, "sidebar_collapsed", True)
         self.page.set_viewport_size(DESKTOP)
         for module in MODULES:
-            with self.subTest(module=module):
-                self._assert_within_rail(self._load(module))
-
-    def test_mobile_rail_paints_without_labels_whatever_the_preference(self):
-        self.page.set_viewport_size(MOBILE)
-        for module in RAIL_ON_MOBILE:
             with self.subTest(module=module):
                 self._assert_within_rail(self._load(module))
 

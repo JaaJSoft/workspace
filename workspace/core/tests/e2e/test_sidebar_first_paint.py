@@ -27,8 +27,9 @@ from workspace.users.services.settings import set_setting
 DESKTOP = {"width": 1280, "height": 900}
 
 # Width utility each module's sidebar wears when expanded. The drawer that
-# stays open on mobile (chat) always carries the `w-16` rail and opens on
-# desktop through a `lg:` variant; the others swap the two.
+# stays open on mobile (chat, the whole screen there) always carries the
+# `w-16` rail and opens on desktop through a `lg:` variant; the others swap
+# the two.
 EXPANDED = {
     "files": "w-72",
     "notes": "w-72",

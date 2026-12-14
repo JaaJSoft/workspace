@@ -16,9 +16,14 @@ Params:
                  ui/partials/drawer_item.html - they hide the name and the
                  chevron in the HTML itself so the rail never paints them
                  before Alpine binds
+- mobile_full: the drawer stays on screen below `lg` as the full sidebar
+                 (chat's conversation list), so the collapsed preference only
+                 hides the name and the chevron from `lg` up: the hiding class
+                 is `lg:hidden`, in the HTML and in the binding alike, and
+                 collapse_expr must be false below `lg`
 {% endcomment %}
 {% load i18n %}
-{% with ce=collapse_expr|default:"collapsed" %}
+{% with ce=collapse_expr|default:"collapsed" rail_hidden=mobile_full|yesno:"lg:hidden,hidden" %}
   <div
     id="module-switcher"
     class="dropdown leading-0"
@@ -46,17 +51,17 @@ Params:
       <span
         x-show="!{{ ce }}"
         x-transition
-        class="whitespace-nowrap text-xl font-semibold text-base-content{% if collapsed_initial %} hidden{% elif mobile_rail %} max-lg:hidden{% endif %}"
-        :class="{ hidden: {{ ce }} }"
+        class="whitespace-nowrap text-xl font-semibold text-base-content{% if collapsed_initial %} {{ rail_hidden }}{% elif mobile_rail %} max-lg:hidden{% endif %}"
+        :class="{ '{{ rail_hidden|escapejs }}': {{ ce }} }"
       >{{ module.name }}</span>
       {% comment %}
         The x-show rides a span, never the <i>: Lucide replaces the <i> with
         a fresh <svg> at boot and a binding left on the <i> goes with it.
       {% endcomment %}
       <span
-        class="inline-flex{% if collapsed_initial %} hidden{% elif mobile_rail %} max-lg:hidden{% endif %}"
+        class="inline-flex{% if collapsed_initial %} {{ rail_hidden }}{% elif mobile_rail %} max-lg:hidden{% endif %}"
         x-show="!{{ ce }}"
-        :class="{ hidden: {{ ce }} }"
+        :class="{ '{{ rail_hidden|escapejs }}': {{ ce }} }"
       >
         <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-base-content/60"></i>
       </span>

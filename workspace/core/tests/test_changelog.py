@@ -62,3 +62,46 @@ class ParseChangelogTests(TestCase):
             path_mock.read_text.side_effect = FileNotFoundError
             entries = changelog_module._parse_changelog()
         self.assertEqual(entries, [])
+
+
+class LatestVersionTests(TestCase):
+    def setUp(self):
+        changelog_module.get_latest_version.cache_clear()
+        self.addCleanup(changelog_module.get_latest_version.cache_clear)
+
+    def _latest(self, md):
+        with patch.object(changelog_module, "_CHANGELOG_PATH") as path_mock:
+            path_mock.read_text.return_value = md
+            return changelog_module.get_latest_version()
+
+    def test_reads_the_first_heading(self):
+        latest = self._latest(
+            "# Changelog\n\n## 0.18.0 - Newer\n\nA.\n\n## 0.17.0\n\nB.\n"
+        )
+        self.assertEqual(latest, "0.18.0")
+
+    def test_renders_no_markdown(self):
+        with patch.object(changelog_module.mistune, "create_markdown") as render:
+            self._latest("## 0.18.0\n\n### Highlights\n\nA.\n")
+        render.assert_not_called()
+
+    def test_no_heading_is_none(self):
+        self.assertIsNone(self._latest("# Changelog\n\nNothing yet.\n"))
+
+    def test_missing_file_is_none(self):
+        with patch.object(changelog_module, "_CHANGELOG_PATH") as path_mock:
+            path_mock.read_text.side_effect = FileNotFoundError
+            self.assertIsNone(changelog_module.get_latest_version())
+
+    def test_matches_the_first_parsed_entry_of_the_real_file(self):
+        self.assertEqual(
+            changelog_module.get_latest_version(),
+            changelog_module.get_changelog_entries()[0]["version"],
+        )
+
+    def test_reads_the_file_once_per_process(self):
+        with patch.object(changelog_module, "_CHANGELOG_PATH") as path_mock:
+            path_mock.read_text.return_value = "## 0.18.0\n"
+            changelog_module.get_latest_version()
+            changelog_module.get_latest_version()
+        path_mock.read_text.assert_called_once()

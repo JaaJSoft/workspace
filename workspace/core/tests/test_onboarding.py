@@ -21,12 +21,11 @@ User = get_user_model()
 
 
 def _stub_changelog_with_latest(test, latest="0.20.0"):
-    """Patch get_changelog_entries with a single fake entry so CHANGELOG_UNREAD can be exercised."""
-    entries = [{"version": latest, "title": "Stub", "html": "<p>x</p>"}]
+    """Patch get_latest_version so CHANGELOG_UNREAD can be exercised."""
     patcher = patch.object(
         changelog_module,
-        "get_changelog_entries",
-        return_value=entries,
+        "get_latest_version",
+        return_value=latest,
     )
     patcher.start()
     test.addCleanup(patcher.stop)

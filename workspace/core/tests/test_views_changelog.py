@@ -43,19 +43,19 @@ class ParseVersionTests(TestCase):
 
 
 def _stub_changelog_entries(test):
-    """Patch get_changelog_entries at its definition site for the test lifetime."""
+    """Patch both changelog readers at their definition site for the test lifetime."""
     entries = [
         {"version": "0.20.0", "title": "Latest", "html": "<p>new</p>"},
         {"version": "0.19.0", "title": "Older", "html": "<p>old</p>"},
         {"version": "0.18.0", "title": "Oldest", "html": "<p>oldest</p>"},
     ]
-    patcher = patch.object(
-        changelog_module,
-        "get_changelog_entries",
-        return_value=entries,
-    )
-    patcher.start()
-    test.addCleanup(patcher.stop)
+    for name, value in (
+        ("get_changelog_entries", entries),
+        ("get_latest_version", "0.20.0"),
+    ):
+        patcher = patch.object(changelog_module, name, return_value=value)
+        patcher.start()
+        test.addCleanup(patcher.stop)
 
 
 class ChangelogPartialViewTests(TestCase):
@@ -202,8 +202,8 @@ class ChangelogContextProcessorTests(TestCase):
     def test_empty_changelog_means_no_unread(self):
         with patch.object(
             changelog_module,
-            "get_changelog_entries",
-            return_value=[],
+            "get_latest_version",
+            return_value=None,
         ):
             ctx = workspace_modules(self._request(self.user))
         self.assertFalse(ctx["CHANGELOG_UNREAD"])

@@ -90,7 +90,7 @@ Other `celery beat` options follow the same pattern as the worker's, with the `C
 
 ### Database connections
 
-On PostgreSQL every process keeps a pool of connections ([psycopg_pool](https://www.psycopg.org/psycopg3/docs/advanced/pool.html)), shared by everything running in it: all the requests a gevent web worker serves at once, or a Celery child and the threads it starts. A request borrows a connection at its first query and gives it back when it ends. Pools are never shared between processes: each Gunicorn worker and each Celery child has its own. SQLite has no pool; these variables are ignored there.
+On PostgreSQL every process keeps a pool of connections ([psycopg_pool](https://www.psycopg.org/psycopg3/docs/advanced/pool.html)), shared by everything running in it: all the requests a gevent web worker serves at once, or a Celery child and the threads it starts. A request borrows a connection at its first query and gives it back when it ends. Pools are never shared between processes: each Gunicorn worker and each Celery child has its own. These variables are ignored on SQLite, which has a pool of its own (below).
 
 | Variable               | Default            | Effect |
 |------------------------|--------------------|--------|
@@ -111,6 +111,8 @@ DB_POOL_MAX_SIZE × GUNICORN_WORKERS × web containers
 ```
 
 `DB_POOL_MIN_SIZE` connections stay open in every process, used or not: keep it low on workers with many children. When the total does not fit, raise `max_connections` or put a pooler such as PgBouncer between the app and the database.
+
+On SQLite, a new connection is cheap to open, but its first statement parses the whole schema, a few milliseconds that cost more than the queries of most requests. So every process keeps the connections its requests are done with, up to `SQLITE_POOL_SIZE` of them (`8` by default), and hands them to the next requests already set up. A request that finds none idle opens one, and past the limit a connection is closed when its request ends. Each idle connection holds about 2 MB. `SQLITE_POOL_SIZE=0` closes every connection at the end of its request.
 
 ### Memory allocator
 

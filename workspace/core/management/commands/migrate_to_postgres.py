@@ -14,7 +14,7 @@ from django.db.migrations.executor import MigrationExecutor
 
 logger = logging.getLogger(__name__)
 
-SQLITE_ENGINE = "django.db.backends.sqlite3"
+SQLITE_ENGINES = ("django.db.backends.sqlite3", "workspace.common.db.pooled_sqlite")
 POSTGRES_ENGINE = "django.db.backends.postgresql"
 
 # These apps are auto-populated by Django on migrate; exporting them causes
@@ -55,7 +55,7 @@ class Command(BaseCommand):
         self.stdout.write("Running pre-checks...")
 
         source_engine = connections["default"].settings_dict["ENGINE"]
-        if SQLITE_ENGINE not in source_engine:
+        if source_engine not in SQLITE_ENGINES:
             raise CommandError(
                 f"Current database engine is '{source_engine}', expected SQLite. "
                 "This command only migrates FROM SQLite."

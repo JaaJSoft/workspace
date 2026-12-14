@@ -336,3 +336,23 @@ class ToolTimelineTests(PlaywrightTestCase):
         self._reply(("retired_tool", "{}", "", False))
 
         expect(self.page.locator("chat-tool-call")).to_contain_text("retired_tool")
+
+    def test_a_connecting_row_draws_only_its_own_icon(self):
+        self._reply(("get_weather", '{"location": "Lyon"}', "12 C", False))
+        result = self.page.evaluate(
+            """() => {
+              const bystander = document.querySelector('svg[data-lucide]');
+              const row = document.createElement('chat-tool-call');
+              row.setAttribute('label', 'Checked the weather');
+              document.querySelector('chat-tool-call').after(row);
+              return {
+                drawn: Array.from(row.querySelectorAll('svg[data-lucide]'), (svg) => svg.getAttribute('data-lucide')),
+                placeholders: row.querySelectorAll('i[data-lucide]').length,
+                bystanderKept: document.contains(bystander),
+              };
+            }"""
+        )
+        self.assertEqual(
+            result,
+            {"drawn": ["chevron-down"], "placeholders": 0, "bystanderKept": True},
+        )

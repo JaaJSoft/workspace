@@ -187,7 +187,9 @@ window.chatToolCall = (function chatToolCallHelpers() {
 
       // Belt and braces with the page's icon observer: a row inside an
       // Alpine x-for clone must not depend on the observer having seen it.
-      if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons({ root: this });
+      // Through LucideUtils, which clones one svg per icon name:
+      // lucide.createIcons() goes over its whole icon set on every call.
+      if (typeof lucide !== 'undefined' && window.LucideUtils) window.LucideUtils.draw(this);
     }
 
     _draw() {

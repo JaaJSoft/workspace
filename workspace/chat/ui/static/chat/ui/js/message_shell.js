@@ -99,9 +99,10 @@
       this.render();
       // Belt and braces with observeLucideIcons(): hydrate built icons
       // directly so they don't depend on the observer having seen them.
-      if (typeof lucide !== 'undefined' && lucide.createIcons && this.querySelector('[data-lucide]')) {
-        lucide.createIcons({ root: this });
-      }
+      // Through LucideUtils, which clones one svg per icon name:
+      // lucide.createIcons() goes over its whole icon set on every call, and
+      // a conversation connects a group per message.
+      if (typeof lucide !== 'undefined' && window.LucideUtils) window.LucideUtils.draw(this);
     }
 
     get _own() { return this.hasAttribute('own'); }

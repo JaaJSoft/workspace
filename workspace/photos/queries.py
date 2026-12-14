@@ -30,7 +30,6 @@ Hide preference of the Photos pages) or ``blurred=True`` for it alone.
 """
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group
 from django.db.models import (
     BooleanField,
     Case,
@@ -175,16 +174,36 @@ def with_hidden_flag(user, files):
     )
 
 
+def _live_shared_file_ids(user):
+    """The ids of the files shared with *user* that are out of the trash.
+
+    The trash is tested on the shares, through an expression. Tested on the
+    files' column, SQLite plans the query from the ``deleted_at`` index and
+    walks every live file of the instance to find the few that are shared
+    (as ``files.queries._arm`` says of the share branches).
+    """
+    return (
+        FileShare.objects.reaching(user)
+        .annotate(
+            file_is_live=Case(
+                When(file__deleted_at__isnull=True, then=Value(True)),
+                default=Value(False),
+            )
+        )
+        .filter(file_is_live=True)
+        .values("file_id")
+    )
+
+
 def _scoped_media(user, scope, hidden=False):
     if scope == MINE:
         files = user_files_qs(user)
     elif scope == SHARED:
         # Sharing with someone is file-only, so the share rows are the whole
         # answer: no folder to descend into.
-        files = File.objects.filter(
-            pk__in=FileShare.objects.reaching(user).values("file_id"),
-            deleted_at__isnull=True,
-        ).exclude(owner=user)
+        files = File.objects.filter(pk__in=_live_shared_file_ids(user)).exclude(
+            owner=user
+        )
     elif scope == ALL:
         files = File.objects.filter(
             pk__in=accessible_file_ids(user, include_deleted=False)
@@ -277,13 +296,18 @@ def library_tags(user, scope=MINE, *, blurred=None):
 
 
 def library_groups(user):
-    """The user's groups whose folder holds at least one photo, by name."""
+    """The user's groups whose folder holds at least one photo, by name.
+
+    Asked group by group: listed for all their groups at once, SQLite plans
+    the photos from the ``deleted_at`` index and walks every live file of the
+    instance.
+    """
     group_photos = _visibility(
-        user, _media(user_group_files_qs(user)), hidden=False
+        user,
+        _media(user_group_files_qs(user).filter(group_id=OuterRef("pk"))),
+        hidden=False,
     ).filter(media_item__isnull=False)
-    return Group.objects.filter(pk__in=group_photos.values("group_id")).order_by(
-        Lower("name")
-    )
+    return user.groups.filter(Exists(group_photos)).order_by(Lower("name"))
 
 
 def has_shared_photos(user):
@@ -465,6 +489,19 @@ def _live_media():
     )
 
 
+def _items_among(media):
+    """Album items whose file is one of *media*, as a condition on
+    ``AlbumItem``.
+
+    Asked item by item, the file looked up by its key. As ``file_id__in``,
+    SQLite lists *media* before reading a single item, from the
+    ``deleted_at`` index or a scan of every file: the cost of every photo of
+    every user of the instance, for an album of ten. Narrowing the list to
+    the albums' items does not change that plan.
+    """
+    return Exists(media.filter(pk=OuterRef("file_id")))
+
+
 def vouched_items_q():
     """Album items whose contributor can still share the file in Files: it
     is theirs, or it sits in a group of theirs.
@@ -493,9 +530,7 @@ def visible_album_items(user, albums, *, blurred=None):
     *blurred* narrows to what the blur preference blurs (``with_blur``).
     """
     media = with_blur(user, _visibility(user, _live_media(), hidden=False), blurred)
-    return AlbumItem.objects.filter(
-        album__in=albums, file_id__in=media.values("pk")
-    ).filter(
+    return AlbumItem.objects.filter(_items_among(media), album__in=albums).filter(
         vouched_items_q()
         | Q(file_id__in=accessible_file_ids(user, include_deleted=False))
     )
@@ -546,9 +581,9 @@ def contributable_among(user, uuids):
 def link_items(album):
     """The items of *album* its public links show: the vouched ones alone,
     whoever opens them."""
-    return AlbumItem.objects.filter(
-        album=album, file_id__in=_live_media().values("pk")
-    ).filter(vouched_items_q())
+    return AlbumItem.objects.filter(album=album).filter(
+        _items_among(_live_media()), vouched_items_q()
+    )
 
 
 def link_files(album):

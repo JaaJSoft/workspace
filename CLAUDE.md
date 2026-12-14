@@ -1434,6 +1434,26 @@ The symptom is a component permanently stuck on its initial values while sibling
 - Never put both on the same element. `x-if` already controls presence; a leftover `x-show` is dead weight that hides the intent.
 - `x-if` teardown runs the component's `destroy()`, so anything registered in `init()` must be released there or it accumulates across cycles.
 
+### Lucide icons - drawn through `LucideUtils`, never `lucide.createIcons`
+
+An icon is an `<i data-lucide="name">` placeholder that `common/static/ui/js/lucide.js` swaps for an svg. The page draws what the server rendered once at load, and its observer draws whatever Alpine or alpine-ajax inserts later: a template or a component needs no call of its own. A custom element that builds its own icons in `connectedCallback` draws them itself, with `window.LucideUtils.draw(this)`, which clones one cached svg per icon name.
+
+```js
+// ❌ ~0.25 ms per call, however few icons `this` holds
+lucide.createIcons({ root: this });
+
+// ✅ the same markup, from the per-icon template cache
+if (typeof lucide !== 'undefined' && window.LucideUtils) window.LucideUtils.draw(this);
+```
+
+`lucide.createIcons` goes over Lucide's whole icon set (some two thousand entries) on every call and rebuilds each svg node by node. Called once per element, that fixed cost is the whole bill: a conversation connecting 200 message groups paid 125 ms where the cached draw takes 14, and 200 inline alerts 103 ms where it takes 5. Without a `root` it also redraws every icon of the document, already drawn ones included.
+
+**Rules:**
+- Never call `lucide.createIcons`. `core/tests/test_lucide_create_icons.py` fails on any call outside the standalone offline page, which loads the Lucide bundle without the helper.
+- `LucideUtils.draw(root)` is for a subtree Alpine has not bound yet - what a `connectedCallback` just built. Alpine binds the svgs, directives included, when it reaches them.
+- `renderLucideIcons(root)` is for icons Alpine may already have bound: it releases the placeholders' directives and binds the new svgs itself, hiding the swap from Alpine's observer. It costs a little more than `draw`, nothing like `createIcons`.
+- Never draw the whole document after load (`initLucideIcons()`, `LucideUtils.init()`): it redraws every svg of the page. `IconScopeMixin` (`common/tests/e2e/icons.py`) catches a page that does.
+
 ### Translations - every new user-facing string is marked
 
 The interface is translated one module at a time (docs/guides/translations.md). In a module that has a `locale/` directory, every new or changed user-facing string is marked and its French `msgstr` filled in the same PR; in the others, marking is welcome and never required.

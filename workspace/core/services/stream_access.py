@@ -7,7 +7,6 @@ What vouched for its user is asked again while it runs, read afresh.
 from django.contrib.auth import HASH_SESSION_KEY, SESSION_KEY, get_user_model
 from django.utils.crypto import constant_time_compare
 from knox.auth import TokenAuthentication
-from rest_framework.authentication import BasicAuthentication
 
 from workspace.users.services.api_tokens import token_stands
 
@@ -21,8 +20,7 @@ def access_stands(request):
 
     - a session must still exist and still be this user's, as Django judges
       it on each request: gone on a sign-out, void once the password changes;
-    - an API token must not have been revoked, nor have expired;
-    - a password must still be the one the account has.
+    - an API token must not have been revoked, nor have expired.
 
     A request none of them vouched for stands on its account alone.
 
@@ -36,9 +34,6 @@ def access_stands(request):
     shown = getattr(request, "successful_authenticator", None)
     if isinstance(shown, TokenAuthentication):
         return token_stands(request.auth)
-    if isinstance(shown, BasicAuthentication):
-        # The hash the password was checked against when the stream opened.
-        return constant_time_compare(user.password, request.user.password)
     session = getattr(request, "session", None)
     if session is None or not session.session_key:
         return True

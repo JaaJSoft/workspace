@@ -19,7 +19,7 @@ from workspace.core.event_log import START
 from workspace.core.services.stream_access import access_stands
 from workspace.core.sse_registry import push_user_event
 from workspace.core.views import sse
-from workspace.users.authentication import BasicAuthentication, TokenAuthentication
+from workspace.users.authentication import TokenAuthentication
 from workspace.users.services.api_tokens import create_token, revoke_token
 
 User = get_user_model()
@@ -78,8 +78,10 @@ class WhoMayOpenItTests(StreamApiTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "text/event-stream")
 
-    def test_a_password_opens_the_stream(self):
-        self.assertEqual(self._open(**self.as_password).status_code, 200)
+    def test_a_password_does_not_open_the_stream(self):
+        self.assertEqual(
+            self._open(**self.as_password).status_code, self._open().status_code
+        )
 
     def test_a_session_still_opens_the_stream(self):
         self.client.force_login(self.user)
@@ -201,9 +203,6 @@ class SignalsOfTheMomentTests(StreamApiTestCase):
         self.assertNotIn("chat.typing.started", types)
         self.assertIn("chat.message.deleted", types)
 
-    def test_a_password_is_not(self):
-        self.assertNotIn("chat.typing.started", self._types(**self.as_password))
-
     def test_a_token_cannot_ask_for_them(self):
         self.assertEqual(
             self._types({"type": "chat.typing.started"}, **self.as_token), []
@@ -211,7 +210,7 @@ class SignalsOfTheMomentTests(StreamApiTestCase):
 
 
 class WhatVouchedForItTests(StreamApiTestCase):
-    """A stream opened with a token or a password is asked again of them."""
+    """A stream opened with a token is asked again of it."""
 
     def _request(self, authenticator, **headers):
         request = Request(
@@ -246,20 +245,6 @@ class WhatVouchedForItTests(StreamApiTestCase):
         request = self._request(TokenAuthentication(), **self.as_token)
 
         User.objects.filter(pk=self.user.pk).update(is_active=False)
-
-        self.assertFalse(access_stands(request))
-
-    def test_a_password_left_alone_still_stands(self):
-        self.assertTrue(
-            access_stands(self._request(BasicAuthentication(), **self.as_password))
-        )
-
-    def test_a_password_that_changed_ends_it(self):
-        request = self._request(BasicAuthentication(), **self.as_password)
-
-        elsewhere = User.objects.get(pk=self.user.pk)
-        elsewhere.set_password("second-pass")
-        elsewhere.save()
 
         self.assertFalse(access_stands(request))
 

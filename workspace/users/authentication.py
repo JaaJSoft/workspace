@@ -1,23 +1,22 @@
-"""The API's header credentials, run in the zone and language of their user.
+"""The API's header credential, run in the zone and language of its user.
 
 ``TimezoneMiddleware`` and ``LanguageMiddleware`` only see the session user:
-DRF reads a token or a password later, inside the view. These classes
-activate the user's zone and language the moment they authenticate one; the
-middlewares' ``finally`` deactivates both.
+DRF reads a token later, inside the view. This class activates the user's
+zone and language the moment it authenticates one; the middlewares'
+``finally`` deactivates both.
+
+The account password is not one of the API's credentials: checking it costs a
+full password hash, paid again on every call. Scripts use an API token.
 """
 
 from django.utils import timezone, translation
-from drf_spectacular.authentication import BasicScheme
 from drf_spectacular.contrib.knox_auth_token import KnoxTokenScheme
 from knox.auth import TokenAuthentication as KnoxTokenAuthentication
-from rest_framework.authentication import (
-    BasicAuthentication as DrfBasicAuthentication,
-)
 
 from workspace.users.services.settings import get_user_language, get_user_timezone
 
 
-class _UserLocale:
+class TokenAuthentication(KnoxTokenAuthentication):
     def authenticate(self, request):
         found = super().authenticate(request)
         if found is not None:
@@ -29,18 +28,6 @@ class _UserLocale:
         return found
 
 
-class TokenAuthentication(_UserLocale, KnoxTokenAuthentication):
-    pass
-
-
-class BasicAuthentication(_UserLocale, DrfBasicAuthentication):
-    pass
-
-
-# The schema extensions match their class by path, never a subclass.
+# The schema extension matches its class by path, never a subclass.
 class TokenAuthenticationScheme(KnoxTokenScheme):
     target_class = "workspace.users.authentication.TokenAuthentication"
-
-
-class BasicAuthenticationScheme(BasicScheme):
-    target_class = "workspace.users.authentication.BasicAuthentication"

@@ -19,7 +19,6 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework.authentication.SessionAuthentication",
         "workspace.users.authentication.TokenAuthentication",
-        "workspace.users.authentication.BasicAuthentication",
     ],
     # A view that overrides permission_classes must keep ModuleVisible, or a
     # preview module's endpoint answers users outside its audience;
@@ -323,7 +322,6 @@ SPECTACULAR_SETTINGS = {
     "SERVE_AUTHENTICATION": [
         "rest_framework.authentication.SessionAuthentication",
         "workspace.users.authentication.TokenAuthentication",
-        "workspace.users.authentication.BasicAuthentication",
     ],
 }
 

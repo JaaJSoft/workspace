@@ -202,3 +202,10 @@ test('referencesInDoc recognises an address in any case', () => {
     [],
   );
 });
+
+test('referencesInDoc leaves a reference glued to an address as text', () => {
+  assert.deepStrictEqual(
+    hits(refs.referencesInDoc(doc(block([text('WR-42 and WR-42http://x.test')])))),
+    [['WR-42', 1, 6]],
+  );
+});

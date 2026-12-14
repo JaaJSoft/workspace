@@ -149,8 +149,10 @@ def link_references(html, reachable):
     parts = _TAG_RE.split(html)
     text, segments = _visible_text(parts)
     starts = [start for start, _, _ in segments]
-    # Addresses are blanked out, offsets kept: nothing in one can match.
-    text = _URL_RE.sub(lambda match: "\0" * len(match.group(0)), text)
+    # Addresses are blanked out, offsets kept: nothing in one can match. The
+    # blank is a word character, as the address's first letter was, so a
+    # reference glued to its start stays glued.
+    text = _URL_RE.sub(lambda match: "_" * len(match.group(0)), text)
     links = defaultdict(list)
     for match in REFERENCE_IN_TEXT_RE.finditer(text):
         task = reachable.get(canonical_reference(*match.groups()))

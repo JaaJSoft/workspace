@@ -86,6 +86,11 @@ class LinkReferencesTests(SimpleTestCase):
         for html in ("HTTPS://x.test/?ticket=WR-42", "WWW.x.test/WR-42"):
             self.assertEqual(link_references(html, {"WR-42": _Task()}), html, html)
 
+    def test_a_reference_glued_to_an_address_stays_text(self):
+        html = link_references("WR-42 and WR-42http://x.test", {"WR-42": _Task()})
+        self.assertEqual(html.count("task-reference"), 1)
+        self.assertTrue(html.endswith("</a> and WR-42http://x.test"), html)
+
     def test_inline_markup_does_not_hide_what_follows_a_reference(self):
         for html in ("<strong>WR-42</strong>.txt", "WR-42<strong>x</strong>"):
             self.assertEqual(link_references(html, {"WR-42": _Task()}), html, html)

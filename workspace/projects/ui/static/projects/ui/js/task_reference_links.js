@@ -94,8 +94,10 @@ export function referencesInDoc(doc) {
         excluded.push([offset, offset + child.nodeSize]);
       }
     });
-    // Addresses are blanked out, offsets kept: nothing in one can match.
-    text = text.replace(URL_RE, (address) => '\0'.repeat(address.length));
+    // Addresses are blanked out, offsets kept: nothing in one can match. The
+    // blank is a word character, as the address's first letter was, so a
+    // reference glued to its start stays glued.
+    text = text.replace(URL_RE, (address) => '_'.repeat(address.length));
     for (const hit of referencesInText(text)) {
       if (excluded.some(([from, to]) => hit.from < to && from < hit.to)) continue;
       found.push({ reference: hit.reference, from: pos + 1 + hit.from, to: pos + 1 + hit.to });

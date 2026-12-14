@@ -25,23 +25,22 @@ class SqliteFtsFulltext:
         if not match:
             return qs.none().annotate(search_rank=Value(0.0, output_field=FloatField()))
 
-        # Correlated subquery so the FTS match runs INSIDE the caller's
-        # queryset: its filters (access control included) and the match apply
-        # in the same SQL, with no intermediate result cap that could drop a
-        # caller's rows. sqlite_fts_table and sqlite_rowid_expr are trusted
-        # constants derived from the index declaration, never user input.
-        # -rank flips FTS5's bm25 (lower = better) into "higher = better"; the
-        # subquery yields NULL for non-matching rows, filtered out below.
-        # A NULL key is a row that has never been indexed, and the IS NOT NULL
-        # guard is what keeps it out: from SQLite 3.53 on, an FTS5 "rowid = ?"
-        # constraint whose value is NULL no longer excludes every row, so
-        # without the guard such a row takes the rank of a matching document.
+        # One MATCH for the whole query, materialized, then one lookup per row:
+        # a MATCH per row (by rowid) reopens the index each time, and bm25
+        # re-reads every term's whole doclist on each opening - seconds on a
+        # few thousand rows. Without MATERIALIZED, SQLite inlines the CTE back
+        # into that shape. It stays inside the caller's queryset, so its
+        # filters (access control included) apply in the same SQL, with no cap
+        # dropping a caller's rows. -rank flips bm25 (lower = better); no hit,
+        # or a NULL key (a row never indexed), gives NULL, filtered out below.
+        # Table and key are trusted constants from the index declaration.
+        hits = f'"{sqlite_fts_table}_hits"'
         return qs.annotate(
             search_rank=RawSQL(
-                f'(SELECT -rank FROM "{sqlite_fts_table}" '
-                f"WHERE {sqlite_rowid_expr} IS NOT NULL "
-                f'AND "{sqlite_fts_table}".rowid = {sqlite_rowid_expr} '
-                f'AND "{sqlite_fts_table}" MATCH %s)',
+                f"(WITH {hits} AS MATERIALIZED ("
+                f'SELECT rowid AS hit, -rank AS score FROM "{sqlite_fts_table}" '
+                f'WHERE "{sqlite_fts_table}" MATCH %s) '
+                f"SELECT score FROM {hits} WHERE hit = {sqlite_rowid_expr})",
                 (match,),
                 output_field=FloatField(),
             )

@@ -240,6 +240,46 @@ class SqliteFtsBranchTests(TestCase):
         qs = fts.apply_fulltext(User.objects.all(), "zzzznomatch", index=USER_NAME_FTS)
         self.assertEqual(list(qs), [])
 
+    def test_each_row_gets_the_rank_fts5_gives_its_document(self):
+        for username, first_name in (
+            ("once", "ledger notes"),
+            ("twice", "ledger ledger"),
+            ("diluted", "ledger and a great many other words besides"),
+        ):
+            User.objects.create_user(
+                username=username, email=f"{username}@x.io", first_name=first_name
+            )
+        with connection.cursor() as c:
+            c.execute("INSERT INTO auth_user_fts(auth_user_fts) VALUES('rebuild')")
+            c.execute(
+                "SELECT rowid, -rank FROM auth_user_fts WHERE auth_user_fts MATCH %s",
+                [to_fts5_match("ledger")],
+            )
+            expected = dict(c.fetchall())
+
+        rows = fts.apply_fulltext(
+            User.objects.all(), "ledger", index=USER_NAME_FTS
+        ).order_by("-search_rank")
+
+        self.assertEqual({u.pk: u.search_rank for u in rows}, expected)
+        self.assertEqual(
+            [u.username for u in rows], ["twice", "once", "diluted"], expected
+        )
+
+    def test_the_index_is_read_by_one_match_never_once_per_row(self):
+        # FTS5 writes "=" in its index string for a lookup by rowid: one MATCH
+        # per row of the queryset, each re-reading every term's whole doclist.
+        qs = fts.apply_fulltext(User.objects.all(), "resume", index=USER_NAME_FTS)
+        sql, params = qs.query.sql_with_params()
+        with connection.cursor() as c:
+            c.execute("EXPLAIN QUERY PLAN " + sql, params)
+            plan = [row[-1] for row in c.fetchall()]
+
+        reads = [line for line in plan if line.startswith("SCAN auth_user_fts ")]
+        self.assertTrue(reads, plan)
+        for line in reads:
+            self.assertNotIn("=", line.rpartition(":")[2], plan)
+
 
 class SqliteFtsUnindexedRowTests(TestCase):
     """A row whose FTS key is NULL has never been indexed and matches nothing."""

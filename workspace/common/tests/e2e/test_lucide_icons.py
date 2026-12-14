@@ -414,6 +414,22 @@ class AlpineIconTests(PlaywrightTestCase):
             },
         )
 
+    def test_an_icon_named_by_an_object_binding_is_drawn_under_that_name(self):
+        self.start(
+            "<div x-data=\"{ icon: 'star', rows: [{ id: 1, icon: 'star' }] }\">"
+            '<i data-lucide="bell" class="page" x-bind="{ \'data-lucide\': icon }"></i><ul>'
+            '<template x-for="row in rows" :key="row.id"><li>'
+            '<i data-lucide="bell" class="row" x-bind="{ \'data-lucide\': row.icon }"></i>'
+            "</li></template></ul></div>"
+        )
+        drawn = self.page.evaluate(
+            """async () => {
+              await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+              return Array.from(document.querySelectorAll('svg'), (svg) => svg.getAttribute('class'));
+            }"""
+        )
+        self.assertEqual(drawn, ["lucide lucide-star page", "lucide lucide-star row"])
+
     def test_the_page_icons_are_drawn_before_alpine_binds_them(self):
         self.start(
             '<div x-data="{ open: true, seen: null,'

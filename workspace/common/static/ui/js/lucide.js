@@ -22,7 +22,8 @@ const LUCIDE_PLACEHOLDERS = '[data-lucide]:not(svg)';
 // What can be drawn before Alpine binds it: a placeholder no binding renames.
 // Alpine sets a bound name as it starts, before the observer is there to
 // redraw an svg drawn under the old one, so a bound icon waits for its name.
-const LUCIDE_NAMED_PLACEHOLDERS = `${LUCIDE_PLACEHOLDERS}:not([\\:data-lucide]):not([x-bind\\:data-lucide])`;
+// An object-form `x-bind` may hold the name too: it waits as well.
+const LUCIDE_NAMED_PLACEHOLDERS = `${LUCIDE_PLACEHOLDERS}:not([\\:data-lucide]):not([x-bind\\:data-lucide]):not([x-bind])`;
 
 /**
  * Draw every placeholder of the document, leaving drawn svgs alone. On a

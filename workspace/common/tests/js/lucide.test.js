@@ -340,7 +340,7 @@ test('draws a template and the templates nested in it before Alpine clones it', 
   assert.deepEqual(drawn, [[star], [bell]]);
   // Placeholders only, and no icon a binding names: a template walked again
   // keeps the svgs it holds, and Alpine names a bound icon in each clone.
-  const named = '[data-lucide]:not(svg):not([\\:data-lucide]):not([x-bind\\:data-lucide])';
+  const named = '[data-lucide]:not(svg):not([\\:data-lucide]):not([x-bind\\:data-lucide]):not([x-bind])';
   assert.deepEqual(selectors, [named, 'template', named, 'template']);
   // Alpine still walks the template itself, x-for and x-if included.
   assert.equal(skipped, false);
@@ -364,6 +364,6 @@ test('draws the page and hooks into Alpine as it starts, before it binds anythin
   assert.deepEqual(drawn, []);
   listeners['alpine:init']();
   assert.deepEqual(interceptors, [ctx.interceptLucideInit]);
-  assert.deepEqual(queried, ['[data-lucide]:not(svg):not([\\:data-lucide]):not([x-bind\\:data-lucide])']);
+  assert.deepEqual(queried, ['[data-lucide]:not(svg):not([\\:data-lucide]):not([x-bind\\:data-lucide]):not([x-bind])']);
   assert.deepEqual(drawn, [placeholders]);
 });

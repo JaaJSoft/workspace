@@ -26,6 +26,7 @@ MIDDLEWARE = [
     "workspace.core.module_guard.PreviewModuleMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "workspace.users.middleware.SettingsReadOnceMiddleware",
     "workspace.users.middleware.TimezoneMiddleware",
     "workspace.users.middleware.LanguageMiddleware",
     "workspace.users.middleware.AjaxLoginRedirectMiddleware",

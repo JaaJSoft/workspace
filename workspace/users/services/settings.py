@@ -14,7 +14,10 @@ its module declared (``workspace/users/settings_registry.py``).
 
 from __future__ import annotations
 
+import copy
 from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -34,6 +37,40 @@ _CACHE_TTL = 300  # 5 minutes
 
 def _module_tag(user_id: int, module: str) -> str:
     return f"usetting_mod:{user_id}:{module}"
+
+
+# What the current request already read, by (user id, module). A page reads
+# the same module several times (two middlewares, the context processors, the
+# view), each a round trip to the cache server otherwise. None outside
+# read_once(): a Celery task or a stream left open for minutes always reads
+# the cache, which a write in another process invalidates.
+_reads: ContextVar[dict | None] = ContextVar("user_settings_reads", default=None)
+
+
+@contextmanager
+def read_once():
+    """Read each module of settings at most once until the block ends.
+
+    Writes through this module drop what was read, so a read after a write
+    sees it. A write another process makes meanwhile is not seen before the
+    block ends: keep the block as short as one request. A block opened inside
+    another shares its reads.
+    """
+    if _reads.get() is not None:
+        yield
+        return
+    token = _reads.set({})
+    try:
+        yield
+    finally:
+        _reads.reset(token)
+
+
+def _invalidate(user_id: int, module: str) -> None:
+    invalidate_tags(_module_tag(user_id, module))
+    reads = _reads.get()
+    if reads is not None:
+        reads.pop((user_id, module), None)
 
 
 def _zone_or_utc(tz_name) -> ZoneInfo:
@@ -178,7 +215,7 @@ def set_setting(user, module: str, key: str, value: Any) -> UserSetting:
         key=key,
         defaults={"value": value},
     )
-    invalidate_tags(_module_tag(user.pk, module))
+    _invalidate(user.pk, module)
     return obj
 
 
@@ -189,7 +226,7 @@ def delete_setting(user, module: str, key: str) -> bool:
         module=module,
         key=key,
     ).delete()
-    invalidate_tags(_module_tag(user.pk, module))
+    _invalidate(user.pk, module)
     return deleted > 0
 
 
@@ -212,8 +249,22 @@ def write_settings(user, module: str, values) -> dict[str, Any]:
     finally:
         # Again once the transaction ended: a read between two writes caches
         # a value the commit may publish late, or the rollback take back.
-        invalidate_tags(_module_tag(user.pk, module))
+        _invalidate(user.pk, module)
     return cleaned
+
+
+def get_module_settings(user, module: str) -> dict[str, Any]:
+    """Return all settings for a given module as a ``{key: value}`` dict.
+
+    The dict is the caller's own: changing it changes no later read.
+    """
+    reads = _reads.get()
+    if reads is None:
+        return _cached_module_settings(user, module)
+    key = (user.pk, module)
+    if key not in reads:
+        reads[key] = _cached_module_settings(user, module)
+    return copy.deepcopy(reads[key])
 
 
 @cached(
@@ -221,8 +272,7 @@ def write_settings(user, module: str, values) -> dict[str, Any]:
     ttl=_CACHE_TTL,
     tags=lambda user, module: [_module_tag(user.pk, module)],
 )
-def get_module_settings(user, module: str) -> dict[str, Any]:
-    """Return all settings for a given module as a ``{key: value}`` dict."""
+def _cached_module_settings(user, module: str) -> dict[str, Any]:
     return {
         s.key: s.value for s in UserSetting.objects.filter(user=user, module=module)
     }

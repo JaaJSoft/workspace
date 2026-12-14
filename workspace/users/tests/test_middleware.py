@@ -3,7 +3,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseRedirect, StreamingHttpResponse
 from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone as dj_timezone
 from django.utils import translation
@@ -12,9 +12,11 @@ from workspace.users.middleware import (
     AjaxLoginRedirectMiddleware,
     LanguageMiddleware,
     PresenceMiddleware,
+    SettingsReadOnceMiddleware,
     TimezoneMiddleware,
 )
-from workspace.users.services.settings import set_setting
+from workspace.users.services import settings as settings_service
+from workspace.users.services.settings import get_setting, set_setting
 
 User = get_user_model()
 
@@ -250,3 +252,95 @@ class LanguageMiddlewareTests(TestCase):
         self.assertContains(response, '<html\n  lang="fr"')
         self.assertContains(response, "Langue et région")
         self.assertContains(response, 'src="/i18n/fr?v=')
+
+
+# ── SettingsReadOnceMiddleware ──────────────────────────────────
+
+
+class SettingsReadOnceMiddlewareTests(TestCase):
+    def setUp(self):
+        self.factory = RequestFactory()
+        self.user = User.objects.create_user(username="reader", password="pass")
+        set_setting(self.user, "core", "theme", "light")
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
+    def _counting_reads(self):
+        return patch.object(
+            settings_service,
+            "_cached_module_settings",
+            wraps=settings_service._cached_module_settings,
+        )
+
+    def test_the_view_reads_a_module_once(self):
+        def view(_request):
+            get_setting(self.user, "core", "theme")
+            get_setting(self.user, "core", "timezone")
+            return HttpResponse("ok")
+
+        with self._counting_reads() as reads:
+            SettingsReadOnceMiddleware(view)(self.factory.get("/"))
+        self.assertEqual(reads.call_count, 1)
+
+    def test_a_streaming_body_reads_every_time(self):
+        """A stream stays open for minutes: it must see a setting changed in
+        another process meanwhile."""
+
+        def body():
+            yield get_setting(self.user, "core", "theme")
+            yield get_setting(self.user, "core", "theme")
+
+        def view(_request):
+            get_setting(self.user, "core", "theme")
+            return StreamingHttpResponse(body())
+
+        with self._counting_reads() as reads:
+            response = SettingsReadOnceMiddleware(view)(self.factory.get("/"))
+            b"".join(response.streaming_content)
+        self.assertEqual(reads.call_count, 3)
+
+    def test_runs_above_every_middleware_reading_a_setting(self):
+        from django.conf import settings as dj_settings
+
+        stack = dj_settings.MIDDLEWARE
+        scope = stack.index("workspace.users.middleware.SettingsReadOnceMiddleware")
+        for reader in ("TimezoneMiddleware", "LanguageMiddleware"):
+            self.assertLess(scope, stack.index(f"workspace.users.middleware.{reader}"))
+
+
+class SettingsReadOnceRequestTests(TestCase):
+    """Through the whole stack, as a browser reaches it."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="reader", password="pass")
+        set_setting(self.user, "core", "theme", "light")
+        self.client.force_login(self.user)
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_a_page_reads_each_module_once(self):
+        with patch.object(
+            settings_service,
+            "_cached_module_settings",
+            wraps=settings_service._cached_module_settings,
+        ) as reads:
+            response = self.client.get("/users/settings")
+        self.assertEqual(response.status_code, 200)
+        modules = [call.args[1] for call in reads.call_args_list]
+        self.assertIn("core", modules)
+        self.assertEqual(len(modules), len(set(modules)), modules)
+
+    def test_a_bulk_write_answers_what_it_stored(self):
+        """The timezone and language middlewares read the module before the
+        view writes to it."""
+        response = self.client.patch(
+            "/api/v1/settings/core",
+            {"theme": "dark"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["theme"], "dark")

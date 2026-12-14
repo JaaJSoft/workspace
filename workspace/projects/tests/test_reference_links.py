@@ -32,7 +32,7 @@ class ReferencesInTests(SimpleTestCase):
             references_in(
                 [
                     "covid-19 utf-8",  # lowercase: ordinary words
-                    "/docs/WR-42 #WR-42 @WR-42",  # a path, an anchor, a mention
+                    "/docs/WR-42 WR-42/docs #WR-42 @WR-42",  # paths, an anchor, a mention
                     "WR-42.txt WR-42x WR-42-3 X-1",  # a file, a glued word, a key too short
                 ]
             ),
@@ -75,6 +75,26 @@ class LinkReferencesTests(SimpleTestCase):
         )
         self.assertEqual(html.count("task-reference"), 1)
         self.assertTrue(html.startswith("<p><code>WR-42</code> and <a "))
+
+    def test_an_address_in_plain_text_is_left_alone(self):
+        html = "see https://x.test/?ticket=WR-42 and WR-42"
+        linked = link_references(html, {"WR-42": _Task()})
+        self.assertEqual(linked.count("task-reference"), 1)
+        self.assertTrue(linked.startswith("see https://x.test/?ticket=WR-42 and <a "))
+
+    def test_inline_markup_does_not_hide_what_follows_a_reference(self):
+        for html in ("<strong>WR-42</strong>.txt", "WR-42<strong>x</strong>"):
+            self.assertEqual(link_references(html, {"WR-42": _Task()}), html, html)
+
+    def test_a_reference_in_inline_markup_is_linked(self):
+        html = link_references(
+            "<p><strong>WR-42</strong>, done</p>", {"WR-42": _Task()}
+        )
+        self.assertTrue(html.startswith('<p><strong><a href="'), html)
+
+    def test_a_block_boundary_ends_the_word_before_it(self):
+        html = link_references("<p>WR-42</p><p>x</p>", {"WR-42": _Task()})
+        self.assertIn(">WR-42</a></p>", html)
 
     def test_the_task_title_is_escaped(self):
         html = link_references("WR-42", {"WR-42": _Task(title='"><script>')})

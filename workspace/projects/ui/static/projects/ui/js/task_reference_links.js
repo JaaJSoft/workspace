@@ -11,7 +11,9 @@
 // REFERENCE_IN_TEXT_RE (projects/services/reference_links.py): uppercase keys
 // only, nothing glued before (a path, an anchor, a mention) or after it.
 const REFERENCE_RE =
-  /(?<![\p{L}\p{N}_/#@.-])([A-Z][A-Z0-9]{1,9})-([0-9]{1,9})(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}_])/gu;
+  /(?<![\p{L}\p{N}_/#@.-])([A-Z][A-Z0-9]{1,9})-([0-9]{1,9})(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}_])/gu;
+// An address typed out: a query value in it is no task.
+const URL_RE = /(?:https?:\/\/|www\.)\S+/gu;
 
 // References asked for in one request, so its address stays short.
 const BATCH_SIZE = 100;
@@ -73,16 +75,31 @@ export function createReferenceResolver(listUrl, fetchImpl = (...args) => fetch(
   };
 }
 
-// The references of a document, outside code and existing links:
-// [{ reference, from, to }], positions in the document.
+// The references of a document, outside code, links and addresses:
+// [{ reference, from, to }], positions in the document. Each textblock is
+// read whole, so formatting does not split a word: WR-42 followed by a bold
+// "x" is the word WR-42x, not a reference.
 export function referencesInDoc(doc) {
   const found = [];
   doc.descendants((node, pos) => {
     if (node.type.spec.code) return false;
-    if (!node.isText) return true;
-    if (node.marks.some((mark) => mark.type.spec.code || mark.type.name === 'link')) return false;
-    for (const hit of referencesInText(node.text)) {
-      found.push({ reference: hit.reference, from: pos + hit.from, to: pos + hit.to });
+    if (!node.isTextblock) return true;
+    // One character per position: a text node is as long as its text, any
+    // other inline node is one position, read as a line break.
+    let text = '';
+    const excluded = [];
+    node.forEach((child, offset) => {
+      text += child.isText ? child.text : '\n';
+      if (child.marks.some((mark) => mark.type.spec.code || mark.type.name === 'link')) {
+        excluded.push([offset, offset + child.nodeSize]);
+      }
+    });
+    for (const match of text.matchAll(URL_RE)) {
+      excluded.push([match.index, match.index + match[0].length]);
+    }
+    for (const hit of referencesInText(text)) {
+      if (excluded.some(([from, to]) => hit.from < to && from < hit.to)) continue;
+      found.push({ reference: hit.reference, from: pos + 1 + hit.from, to: pos + 1 + hit.to });
     }
     return false;
   });

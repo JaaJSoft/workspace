@@ -6,7 +6,9 @@ for a reader who can open the task: one they cannot open stays plain text,
 exactly like one naming no task, so the page never tells the two apart.
 """
 
+import bisect
 import re
+from collections import defaultdict
 
 from django.db.models import CharField, Value
 from django.db.models.functions import Cast, Concat
@@ -15,15 +17,23 @@ from django.utils.html import format_html
 from ..queries import visible_tasks
 
 # Uppercase keys only: in running text "covid-19" or "utf-8" is not a task.
-# Not after a slash, a dot, a # or an @ (a path, a file name, an anchor, a
+# Not inside a path, after a dot, a # or an @ (a file name, an anchor, a
 # mention), and not glued to a following word or to a file extension.
 REFERENCE_IN_TEXT_RE = re.compile(
-    r"(?<![\w/#@.-])([A-Z][A-Z0-9]{1,9})-([0-9]{1,9})(?![\w-]|\.\w)"
+    r"(?<![\w/#@.-])([A-Z][A-Z0-9]{1,9})-([0-9]{1,9})(?![\w/-]|\.\w)"
 )
+# A plain-text comment leaves its addresses unlinked; a query value is no task.
+_URL_RE = re.compile(r"(?:https?://|www\.)\S+")
 
 # What a reference inside them would mean is the author's business: code shows
 # the text as written, and a link already goes somewhere.
 _UNLINKED_ELEMENTS = frozenset({"a", "code", "pre"})
+# Markup inside a line: the words on both sides of one of these tags are read
+# together, so **WR-42**.txt stays a file name. Any other tag ends a word.
+_INLINE_ELEMENTS = frozenset(
+    {"a", "abbr", "b", "code", "del", "em", "i", "mark", "s", "small", "span"}
+    | {"strong", "sub", "sup", "u"}
+)
 _TAG_RE = re.compile(r"(<[^>]*>)")
 _TAG_NAME_RE = re.compile(r"^<(/?)([a-zA-Z][a-zA-Z0-9]*)")
 
@@ -100,12 +110,29 @@ def _task_link(token, task):
     )
 
 
-def _link_text(text, reachable):
-    def _sub(match):
-        task = reachable.get(canonical_reference(*match.groups()))
-        return _task_link(match.group(0), task) if task else match.group(0)
+def _visible_text(parts):
+    """The text *parts* (from ``_TAG_RE.split``) show, inline tags read through.
 
-    return REFERENCE_IN_TEXT_RE.sub(_sub, text)
+    Returns the text and, for each text part, ``(start, index, linkable)``:
+    where it starts in the text, its index in *parts*, and whether it sits
+    outside code and links. A tag that is not inline counts as one line break.
+    """
+    pieces, segments = [], []
+    offset = unlinked_depth = 0
+    for index, part in enumerate(parts):
+        if index % 2 == 0:
+            segments.append((offset, index, not unlinked_depth))
+            pieces.append(part)
+            offset += len(part)
+            continue
+        tag = _TAG_NAME_RE.match(part)
+        name = tag.group(2).lower() if tag else ""
+        if name in _UNLINKED_ELEMENTS:
+            unlinked_depth = max(unlinked_depth + (-1 if tag.group(1) else 1), 0)
+        if name not in _INLINE_ELEMENTS:
+            pieces.append("\n")
+            offset += 1
+    return "".join(pieces), segments
 
 
 def link_references(html, reachable):
@@ -113,21 +140,32 @@ def link_references(html, reachable):
 
     *html* is markup our renderers produced: text in it is escaped, so every
     ``<`` opens a tag. A reference contains nothing escaping rewrites, so it
-    reads the same in the escaped text as in the source. Text inside code and
-    inside an existing link is left alone.
+    reads the same in the escaped text as in the source. Text inside code, an
+    existing link or an address is left alone, and a reference is read with
+    the words around it, whatever inline markup separates them.
     """
     if not reachable or not html:
         return html
     parts = _TAG_RE.split(html)
-    unlinked_depth = 0
-    for index, part in enumerate(parts):
-        if index % 2:
-            tag = _TAG_NAME_RE.match(part)
-            if tag and tag.group(2).lower() in _UNLINKED_ELEMENTS:
-                unlinked_depth += -1 if tag.group(1) else 1
-                unlinked_depth = max(unlinked_depth, 0)
-        elif part and not unlinked_depth:
-            parts[index] = _link_text(part, reachable)
+    text, segments = _visible_text(parts)
+    starts = [start for start, _, _ in segments]
+    urls = [match.span() for match in _URL_RE.finditer(text)]
+    links = defaultdict(list)
+    for match in REFERENCE_IN_TEXT_RE.finditer(text):
+        task = reachable.get(canonical_reference(*match.groups()))
+        if task is None or any(a <= match.start() < b for a, b in urls):
+            continue
+        start, index, linkable = segments[
+            bisect.bisect_right(starts, match.start()) - 1
+        ]
+        if linkable and match.end() <= start + len(parts[index]):
+            links[index].append((match.start() - start, match.end() - start, task))
+    for index, found in links.items():
+        part, pieces, cursor = parts[index], [], 0
+        for begin, end, task in found:
+            pieces += [part[cursor:begin], _task_link(part[begin:end], task)]
+            cursor = end
+        parts[index] = "".join(pieces) + part[cursor:]
     return "".join(parts)
 
 

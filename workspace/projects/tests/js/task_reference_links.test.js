@@ -94,28 +94,37 @@ test('a failed request leaves its references to be asked again', async () => {
   assert.equal(resolver.known.get('WR-1').reference, 'WR-1');
 });
 
-// A ProseMirror document as far as the module reads it.
+// A ProseMirror document as far as the module reads it: textblocks at the top
+// level, each holding text nodes and inline leaves (a hard break, an image).
 function text(value, marks = []) {
-  return { isText: true, text: value, type: { spec: {} }, marks };
+  return { isText: true, text: value, nodeSize: value.length, type: { spec: {} }, marks };
+}
+function leaf() {
+  return { isText: false, nodeSize: 1, type: { spec: {} }, marks: [] };
 }
 function block(children, spec = {}) {
-  return { isText: false, type: { spec }, children };
+  const size = children.reduce((total, child) => total + child.nodeSize, 0);
+  return {
+    isText: false,
+    isTextblock: true,
+    nodeSize: size + 2,
+    type: { spec },
+    forEach(callback) {
+      let offset = 0;
+      for (const child of children) {
+        callback(child, offset);
+        offset += child.nodeSize;
+      }
+    },
+  };
 }
 function doc(...blocks) {
   return {
     descendants(callback) {
       let pos = 0;
       for (const node of blocks) {
-        pos += 1;
-        if (callback(node, pos) !== false) {
-          for (const child of node.children) {
-            callback(child, pos);
-            pos += child.text.length;
-          }
-        } else {
-          pos += node.children.reduce((size, child) => size + child.text.length, 0);
-        }
-        pos += 1;
+        callback(node, pos);
+        pos += node.nodeSize;
       }
     },
   };
@@ -156,5 +165,33 @@ test('the editor links only the references the reader can open', async () => {
   assert.deepStrictEqual(
     decorations.map((d) => [d.from, d.to, d.attrs.nodeName, d.attrs.href, d.attrs.class]),
     [[1, 5, 'a', '/projects/p?task=uuid-WR-1', 'task-reference']],
+  );
+});
+
+const boldMark = { type: { name: 'strong', spec: {} } };
+const hits = (found) => found.map((hit) => [hit.reference, hit.from, hit.to]);
+
+test('referencesInDoc reads a word across formatting marks', () => {
+  assert.deepStrictEqual(
+    hits(refs.referencesInDoc(doc(block([text('WR-42'), text('x', [boldMark])])))),
+    [],
+  );
+  assert.deepStrictEqual(
+    hits(refs.referencesInDoc(doc(block([text('WR-42', [boldMark]), text(', done')])))),
+    [['WR-42', 1, 6]],
+  );
+});
+
+test('referencesInDoc ends a word at an inline leaf', () => {
+  assert.deepStrictEqual(
+    hits(refs.referencesInDoc(doc(block([text('WR-42'), leaf(), text('x')])))),
+    [['WR-42', 1, 6]],
+  );
+});
+
+test('referencesInDoc leaves typed-out addresses and paths alone', () => {
+  assert.deepStrictEqual(
+    hits(refs.referencesInDoc(doc(block([text('https://x.test/?t=WR-1 WR-2/docs WR-3')])))),
+    [['WR-3', 34, 38]],
   );
 });

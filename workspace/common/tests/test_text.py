@@ -1,4 +1,5 @@
 import json
+import unicodedata
 from pathlib import Path
 
 from django.test import SimpleTestCase
@@ -31,6 +32,14 @@ class FoldTextTests(SimpleTestCase):
 
     def test_none_is_empty(self):
         self.assertEqual(fold_text(None), "")
+
+    def test_ascii_folds_as_the_full_unicode_path_does(self):
+        every_ascii = "".join(map(chr, range(128)))
+        decomposed = unicodedata.normalize("NFKD", every_ascii)
+        unicode_path = "".join(
+            c for c in decomposed if not unicodedata.combining(c)
+        ).casefold()
+        self.assertEqual(fold_text(every_ascii), unicode_path)
 
 
 class CaselessTests(SimpleTestCase):

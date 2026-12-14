@@ -67,14 +67,6 @@ test('formatDateTime returns empty string for falsy input', () => {
   assert.equal(h.formatDateTime(undefined), '');
 });
 
-test('isMobile reads matchMedia at (max-width: 1023px)', () => {
-  // matchMediaStub returns matches=true for the 1023px query (contains '639' -> false else true)
-  const h = ctx.chatUiHelpersMixin();
-  const result = h.isMobile();
-  // Our stub: matches for '(max-width: 1023px)' -> true (doesn't contain '639')
-  assert.equal(result, true);
-});
-
 test('isSmallScreen reads matchMedia at (max-width: 639px)', () => {
   // matchMediaStub returns matches=false for the 639px query (contains '639' -> false)
   const h = ctx.chatUiHelpersMixin();

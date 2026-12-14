@@ -137,6 +137,19 @@ class ChatSidebarSkeletonTests(PlaywrightTestCase):
         set_setting(self.user, "chat", "sidebar_collapsed", True)
         self._assert_seamless(self._load())
 
-    def test_mobile_rail_gets_an_icon_rail_skeleton_whatever_the_preference(self):
+    def test_mobile_list_gets_full_rows_whatever_the_preference(self):
+        # Below `lg` the list is the whole screen, so a desktop preference
+        # for the rail must not shrink its skeleton to icons.
+        set_setting(self.user, "chat", "sidebar_collapsed", True)
+        self.page.set_viewport_size(MOBILE)
+        seen = self._load()
+        self._assert_seamless(seen)
+        self.assertEqual(
+            {row["width"] for row in seen["final_rows"]}, {MOBILE["width"] - 24}, seen
+        )
+
+    def test_compact_mobile_list_gets_compact_full_rows(self):
+        set_setting(self.user, "chat", "preferences", {"compactConversationList": True})
+        set_setting(self.user, "chat", "sidebar_collapsed", True)
         self.page.set_viewport_size(MOBILE)
         self._assert_seamless(self._load())

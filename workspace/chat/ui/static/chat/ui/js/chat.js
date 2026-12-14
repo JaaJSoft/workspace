@@ -2,12 +2,12 @@ function chatApp(currentUserId) {
   return {
     // ── Identity + persistent UI state ──────────────────────
     currentUserId: currentUserId,
-    // Seeded synchronously so Alpine's first bind matches the width the
-    // server rendered: the rail below `lg`, the stored preference above.
-    // Without the viewport check, a mobile load with an expanded preference
-    // would bind w-72 first and snap to w-16 once init() ran.
-    collapsed: window.matchMedia('(max-width: 1023px)').matches
-      || window.sidebarPreference.initial(),
+    // The stored desktop preference, the one the server sized the aside
+    // with. Below `lg` the sidebar is the full-width conversation list
+    // whatever it says: `narrow` tracks the viewport so the bindings that
+    // ask sidebarCollapsed() follow a resize across `lg`.
+    collapsed: window.sidebarPreference.initial(),
+    narrow: window.matchMedia(window.sidebarPreference.narrowQuery).matches,
 
     // Reactive copy of chat preferences. The global cache is seeded
     // synchronously from the server-embedded json_script, so the first
@@ -97,12 +97,8 @@ function chatApp(currentUserId) {
         groupsEl ? JSON.parse(groupsEl.textContent) : []
       );
 
-      // Auto-collapse when the viewport shrinks into the mobile range.
-      // The initial mobile check happens synchronously above (in the
-      // factory) to avoid a first-paint flicker; this listener only
-      // handles later resize transitions.
-      window.matchMedia('(max-width: 1023px)').addEventListener('change', (e) => {
-        if (e.matches) this.collapsed = true;
+      window.matchMedia(window.sidebarPreference.narrowQuery).addEventListener('change', (e) => {
+        this.narrow = e.matches;
       });
 
       window.addEventListener('nav:restore', (e) => this.onRestore(e));
@@ -175,7 +171,18 @@ function chatApp(currentUserId) {
     },
 
     // ── Sidebar collapse ───────────────────────────────────
+    sidebarCollapsed() {
+      return !this.narrow && this.collapsed;
+    },
+
+    // A conversation takes the whole screen below `lg`, where the list and
+    // the open conversation cannot sit side by side.
+    conversationShown() {
+      return Boolean(this.activeConversation || this.pendingInitialConvUuid);
+    },
+
     toggleCollapse() {
+      if (this.narrow) return;
       this.collapsed = !this.collapsed;
       window.sidebarPreference.save('chat', this.collapsed);
     },

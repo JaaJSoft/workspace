@@ -15,8 +15,9 @@ existing rows in place and needs no placeholder.
 
 The geometry mirrors _conversation_item.html so the swap is a fade rather
 than a reflow: one row per conversation (capped), the pinned header and its
-divider, the 64px icon rail below `lg` and whenever the stored preference
-collapses the sidebar, the denser rows when the compact preference is on.
+divider, the 64px icon rail when the stored preference collapses the sidebar
+on desktop (below `lg` the list is the whole screen whatever it says), the
+denser rows when the compact preference is on.
 
 Expects in context:
   - pinned_conversations, other_conversations (only their lengths are read)
@@ -34,7 +35,7 @@ Expects in context:
     >
       {% if pinned_conversations %}
         <div
-          class="h-5 mb-3 items-center {% if collapsed %}hidden{% else %}hidden lg:flex{% endif %}"
+          class="h-5 mb-3 flex items-center{% if collapsed %} lg:hidden{% endif %}"
         >
           <div class="h-3 w-16 bg-base-300 rounded-sm"></div>
         </div>
@@ -45,7 +46,7 @@ Expects in context:
         </ul>
         {% if other_conversations %}
           <hr
-            class="my-3 border-base-300 {% if collapsed %}opacity-0{% else %}opacity-0 lg:opacity-100{% endif %}"
+            class="my-3 border-base-300{% if collapsed %} lg:opacity-0{% endif %}"
           />
         {% endif %}
       {% endif %}

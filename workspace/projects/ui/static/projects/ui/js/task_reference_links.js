@@ -13,7 +13,7 @@
 const REFERENCE_RE =
   /(?<![\p{L}\p{N}_/#@.-])([A-Z][A-Z0-9]{1,9})-([0-9]{1,9})(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}_])/gu;
 // An address typed out: a query value in it is no task.
-const URL_RE = /(?:https?:\/\/|www\.)\S+/gu;
+const URL_RE = /(?:https?:\/\/|www\.)\S+/giu;
 
 // References asked for in one request, so its address stays short.
 const BATCH_SIZE = 100;

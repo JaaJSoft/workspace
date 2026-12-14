@@ -23,7 +23,7 @@ REFERENCE_IN_TEXT_RE = re.compile(
     r"(?<![\w/#@.-])([A-Z][A-Z0-9]{1,9})-([0-9]{1,9})(?![\w/-]|\.\w)"
 )
 # A plain-text comment leaves its addresses unlinked; a query value is no task.
-_URL_RE = re.compile(r"(?:https?://|www\.)\S+")
+_URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
 
 # What a reference inside them would mean is the author's business: code shows
 # the text as written, and a link already goes somewhere.

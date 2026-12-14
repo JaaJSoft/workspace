@@ -195,3 +195,10 @@ test('referencesInDoc leaves typed-out addresses and paths alone', () => {
     [['WR-3', 34, 38]],
   );
 });
+
+test('referencesInDoc recognises an address in any case', () => {
+  assert.deepStrictEqual(
+    hits(refs.referencesInDoc(doc(block([text('HTTPS://x.test/?t=WR-1 WWW.x.test/WR-2')])))),
+    [],
+  );
+});

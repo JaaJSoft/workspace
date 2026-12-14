@@ -27,8 +27,13 @@ RUN cd scripts/frontend && npm run build:css
 # Stage 2: Python builder
 FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim AS builder
 
+# The runtime never writes bytecode (PYTHONDONTWRITEBYTECODE), so whatever is
+# not compiled at build time is compiled again by every process at every start:
+# uv compiles the dependencies here, the runtime stage compiles the standard
+# library (the base image strips its bytecode to stay small) and the app.
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    UV_COMPILE_BYTECODE=1
 
 WORKDIR /app
 
@@ -93,6 +98,9 @@ RUN echo "apt refresh: ${APT_REFRESH}" \
 # python -m ensurepip can restore pip in a live container if ever needed.
 RUN python -m pip uninstall -y pip
 
+# The standard library's bytecode, see the builder stage.
+RUN python -m compileall -q -j 0 "$(python -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"
+
 # Create a non-root user
 RUN useradd -m appuser
 
@@ -133,6 +141,9 @@ RUN mkdir /app/data
 ARG FACE_MODELS=""
 COPY --from=face-models --chown=appuser:appuser /models /opt/face-models
 ENV PHOTOS_MODEL_DIR=${FACE_MODELS:+/opt/face-models}
+
+# The app's bytecode, see the builder stage.
+RUN python -m compileall -q -j 0 workspace
 
 # Collect static files in the image
 ENV DJANGO_SETTINGS_MODULE=workspace.settings

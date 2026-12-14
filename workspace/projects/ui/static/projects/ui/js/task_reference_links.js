@@ -94,9 +94,8 @@ export function referencesInDoc(doc) {
         excluded.push([offset, offset + child.nodeSize]);
       }
     });
-    for (const match of text.matchAll(URL_RE)) {
-      excluded.push([match.index, match.index + match[0].length]);
-    }
+    // Addresses are blanked out, offsets kept: nothing in one can match.
+    text = text.replace(URL_RE, (address) => '\0'.repeat(address.length));
     for (const hit of referencesInText(text)) {
       if (excluded.some(([from, to]) => hit.from < to && from < hit.to)) continue;
       found.push({ reference: hit.reference, from: pos + 1 + hit.from, to: pos + 1 + hit.to });

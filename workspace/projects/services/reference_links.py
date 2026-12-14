@@ -149,11 +149,12 @@ def link_references(html, reachable):
     parts = _TAG_RE.split(html)
     text, segments = _visible_text(parts)
     starts = [start for start, _, _ in segments]
-    urls = [match.span() for match in _URL_RE.finditer(text)]
+    # Addresses are blanked out, offsets kept: nothing in one can match.
+    text = _URL_RE.sub(lambda match: "\0" * len(match.group(0)), text)
     links = defaultdict(list)
     for match in REFERENCE_IN_TEXT_RE.finditer(text):
         task = reachable.get(canonical_reference(*match.groups()))
-        if task is None or any(a <= match.start() < b for a, b in urls):
+        if task is None:
             continue
         start, index, linkable = segments[
             bisect.bisect_right(starts, match.start()) - 1

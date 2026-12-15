@@ -2,6 +2,7 @@
 
 import math
 from datetime import UTC
+from functools import cached_property
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import connections, models
@@ -197,7 +198,17 @@ class SummaryField(ManyInOneQuery, serializers.PrimaryKeyRelatedField):
         return False
 
     def to_representation(self, value):
-        return self.summary(value, context=self.context).data
+        return self._summary_serializer.to_representation(value)
+
+    @cached_property
+    def _summary_serializer(self):
+        """The summary serializer, built once for every row this field reads.
+
+        Building a serializer copies every field it declares, and a list reads
+        this field once per row, once per related object for a to-many one:
+        built on each read, that copying costs a page more than its rows do.
+        """
+        return self.summary(context=self.context)
 
     def get_choices(self, cutoff=None):
         # The base keys the choices by to_representation(), a dict here.

@@ -121,6 +121,7 @@ from workspace.photos.services.similarity import (
 from workspace.photos.services.timeline import (
     START,
     UNDATED,
+    library_counts,
     manual_page,
     mark_album_tiles,
     mark_tile_actions,
@@ -133,7 +134,6 @@ from workspace.photos.services.timeline import (
     timeline_page,
     with_album_fields,
     with_timeline_fields,
-    year_counts,
 )
 from workspace.users.services.settings import (
     get_setting,
@@ -922,28 +922,28 @@ def index(request):
 
     view_files = _filtered_library(request.user, scope, favorites, tag, who, hidden)
     files = _of_type(view_files, media_type)
-    counts = media_type_counts(view_files)
+    if recent:
+        # Years are capture years: nothing to jump to in upload order.
+        counts, year_rows = media_type_counts(view_files), []
+    else:
+        library = library_counts(view_files, tz)
+        counts, year_rows = library.types(), library.years(media_type)
     scope_params = {} if hidden else _scope_params(scope, defaults)
     type_params = _type_params(media_type, defaults)
     view_filter_params = _view_filter_params(favorites, tag, who, hidden, recent)
     filter_params = view_filter_params | type_params
     view_params = scope_params | filter_params
-    # Years are capture years: nothing to jump to in upload order.
-    years = (
-        []
-        if recent
-        else [
-            {
-                "label": str(year) if year is not None else _("Undated"),
-                "count": count,
-                "url": _url_with(
-                    view_params | {"date": str(year) if year is not None else UNDATED}
-                ),
-                "active": date_param == (str(year) if year is not None else UNDATED),
-            }
-            for year, count in year_counts(files, tz)
-        ]
-    )
+    years = [
+        {
+            "label": str(year) if year is not None else _("Undated"),
+            "count": count,
+            "url": _url_with(
+                view_params | {"date": str(year) if year is not None else UNDATED}
+            ),
+            "active": date_param == (str(year) if year is not None else UNDATED),
+        }
+        for year, count in year_rows
+    ]
 
     if who is not None:
         active_view, icon = "people", "scan-face"

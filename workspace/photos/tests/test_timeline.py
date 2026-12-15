@@ -14,9 +14,11 @@ from workspace.photos.models import MediaItem
 from workspace.photos.queries import library_files
 from workspace.photos.services.timeline import (
     START,
+    YEARS_COMPARED,
     Position,
     encode_cursor,
     encode_recent_cursor,
+    library_counts,
     mark_tile_actions,
     newer_page,
     parse_cursor,
@@ -25,13 +27,14 @@ from workspace.photos.services.timeline import (
     recent_page,
     timeline_page,
     with_timeline_fields,
-    year_counts,
 )
 
-from .images import make_photo
+from .images import make_photo, make_video
 
 User = get_user_model()
 PARIS = ZoneInfo("Europe/Paris")
+TOKYO = ZoneInfo("Asia/Tokyo")
+_TICK = timedelta(microseconds=1)
 LOS_ANGELES = ZoneInfo("America/Los_Angeles")
 AUCKLAND = ZoneInfo("Pacific/Auckland")
 
@@ -670,7 +673,7 @@ class LibrarySortTests(TimelineTestCase):
         )
 
 
-class YearCountsTests(TimelineTestCase):
+class LibraryCountsTests(TimelineTestCase):
     def test_years_newest_first_then_undated(self):
         make_photo(self.user, "a.jpg", _at(2024, 7, 14, 12))
         make_photo(self.user, "b.jpg", _at(2024, 1, 1, 12))
@@ -678,7 +681,7 @@ class YearCountsTests(TimelineTestCase):
         self._undated("d.jpg", _at(2025, 1, 1))
 
         self.assertEqual(
-            year_counts(library_files(self.user), UTC),
+            library_counts(library_files(self.user), UTC).years(),
             [(2024, 2), (2022, 1), (None, 1)],
         )
 
@@ -686,14 +689,16 @@ class YearCountsTests(TimelineTestCase):
         # 23:30 UTC on New Year's Eve is already next year in Paris.
         make_photo(self.user, "a.jpg", _at(2023, 12, 31, 23, 30))
 
-        self.assertEqual(year_counts(library_files(self.user), PARIS), [(2024, 1)])
+        self.assertEqual(
+            library_counts(library_files(self.user), PARIS).years(), [(2024, 1)]
+        )
 
     def test_years_are_local_west_of_utc(self):
         # 05:00 UTC on New Year's Day is still the eve in Los Angeles.
         make_photo(self.user, "a.jpg", _at(2024, 1, 1, 5))
 
         self.assertEqual(
-            year_counts(library_files(self.user), LOS_ANGELES), [(2023, 1)]
+            library_counts(library_files(self.user), LOS_ANGELES).years(), [(2023, 1)]
         )
 
     def test_a_year_starts_at_local_midnight(self):
@@ -706,7 +711,8 @@ class YearCountsTests(TimelineTestCase):
         )
 
         self.assertEqual(
-            year_counts(library_files(self.user), AUCKLAND), [(2024, 2), (2023, 1)]
+            library_counts(library_files(self.user), AUCKLAND).years(),
+            [(2024, 2), (2023, 1)],
         )
 
     def test_years_spread_across_decades(self):
@@ -714,17 +720,69 @@ class YearCountsTests(TimelineTestCase):
             make_photo(self.user, f"{year}.jpg", _at(year, 6, 1))
 
         self.assertEqual(
-            year_counts(library_files(self.user), PARIS),
+            library_counts(library_files(self.user), PARIS).years(),
             [(2024, 1), (2003, 1), (1999, 1)],
         )
 
     def test_a_library_without_dates(self):
         self._undated("a.jpg", _at(2025, 1, 1))
 
-        self.assertEqual(year_counts(library_files(self.user), PARIS), [(None, 1)])
+        self.assertEqual(
+            library_counts(library_files(self.user), PARIS).years(), [(None, 1)]
+        )
 
     def test_an_empty_library(self):
-        self.assertEqual(year_counts(library_files(self.user), PARIS), [])
+        counts = library_counts(library_files(self.user), PARIS)
+
+        self.assertEqual(counts.years(), [])
+        self.assertEqual(counts.types(), {"photos": 0, "videos": 0})
+
+    def test_photos_and_videos_are_counted_apart_and_by_year(self):
+        make_photo(self.user, "a.jpg", _at(2024, 7, 14, 12))
+        make_photo(self.user, "b.jpg", _at(2022, 7, 14, 12))
+        self._undated("c.jpg", _at(2025, 1, 1))
+        make_video(self.user, "clip.webm", _at(2024, 7, 20, 12))
+
+        counts = library_counts(library_files(self.user), UTC)
+
+        self.assertEqual(counts.types(), {"photos": 3, "videos": 1})
+        self.assertEqual(counts.years(), [(2024, 2), (2022, 1), (None, 1)])
+        self.assertEqual(
+            counts.years(MediaItem.MediaType.PHOTO), [(2024, 1), (2022, 1), (None, 1)]
+        )
+        self.assertEqual(counts.years(MediaItem.MediaType.VIDEO), [(2024, 1)])
+
+    def test_dates_far_from_now_are_counted_too(self):
+        make_photo(self.user, "print.jpg", _at(1850, 6, 1, 12))
+        # A camera clock left at its last day: already the next one in Tokyo.
+        make_photo(self.user, "clock.jpg", _at(9999, 12, 31, 23, 30))
+        make_photo(self.user, "a.jpg", _at(2024, 7, 14, 12))
+
+        for zone in (UTC, PARIS, TOKYO, LOS_ANGELES):
+            with self.subTest(zone=zone):
+                self.assertEqual(
+                    library_counts(library_files(self.user), zone).years(),
+                    [(9999, 1), (2024, 1), (1850, 1)],
+                )
+
+    def test_the_years_compared_in_sql_meet_those_dated_in_python(self):
+        # From the start of next year back YEARS_COMPARED years, as of now.
+        newest, oldest = 2027, 2027 - YEARS_COMPARED + 1
+        for name, taken_at in (
+            ("after.jpg", datetime(newest + 1, 1, 1, tzinfo=PARIS)),
+            ("newest.jpg", datetime(newest + 1, 1, 1, tzinfo=PARIS) - _TICK),
+            ("oldest.jpg", datetime(oldest, 1, 1, tzinfo=PARIS)),
+            ("before.jpg", datetime(oldest, 1, 1, tzinfo=PARIS) - _TICK),
+        ):
+            make_photo(self.user, name, taken_at.astimezone(UTC))
+
+        with patch("django.utils.timezone.now", return_value=_at(2026, 6, 1)):
+            counts = library_counts(library_files(self.user), PARIS)
+
+        self.assertEqual(
+            counts.years(),
+            [(newest + 1, 1), (newest, 1), (oldest, 1), (oldest - 1, 1)],
+        )
 
 
 class CursorTests(SimpleTestCase):

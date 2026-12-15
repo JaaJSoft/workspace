@@ -26,6 +26,7 @@ from workspace.photos.queries import (
     _live_media,
     album_files,
     has_shared_photos,
+    library_files,
     library_groups,
     library_tags,
     link_files,
@@ -33,6 +34,7 @@ from workspace.photos.queries import (
 from workspace.photos.services.album_cards import own_album_cards, shared_album_cards
 from workspace.photos.services.album_sharing import share_album
 from workspace.photos.services.albums import create_album
+from workspace.photos.services.timeline import library_counts
 
 from .images import make_photo
 
@@ -102,6 +104,14 @@ class InstanceWalkTests(TestCase):
                 self.assertEqual(
                     instance_walks(lambda s=scope: list(library_tags(self.alice, s))),
                     [],
+                )
+
+    def test_the_counts_of_each_scope(self):
+        for scope in (MINE, SHARED, ALL, self.team):
+            with self.subTest(scope=scope):
+                files = library_files(self.alice, scope)
+                self.assertEqual(
+                    instance_walks(lambda f=files: library_counts(f, UTC)), []
                 )
 
     def test_whether_photos_were_shared(self):

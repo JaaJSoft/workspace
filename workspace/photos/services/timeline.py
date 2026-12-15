@@ -40,7 +40,9 @@ from django.db.models import (
     BooleanField,
     Case,
     Count,
+    DateTimeField,
     Exists,
+    F,
     IntegerField,
     OuterRef,
     Q,
@@ -606,23 +608,27 @@ def library_counts(files_qs, tz):
         default=None,
         output_field=IntegerField(),
     )
+    # A date out of the window keeps its instant, to be dated in Python.
+    outlier_at = Case(
+        When(
+            Q(media_item__taken_at__gte=after) | Q(media_item__taken_at__lt=before),
+            then=F("media_item__taken_at"),
+        ),
+        default=None,
+        output_field=DateTimeField(),
+    )
     rows = (
-        files_qs.annotate(year=year)
+        files_qs.annotate(year=year, outlier_at=outlier_at)
         .order_by()
-        .values("year", "media_item__media_type")
+        .values("year", "outlier_at", "media_item__media_type")
         .annotate(count=Count("pk"))
     )
-    counts = Counter(
-        {(row["year"], row["media_item__media_type"]): row["count"] for row in rows}
-    )
-    if any(year == _OUT_OF_RANGE for year, _ in counts):
-        for key in [key for key in counts if key[0] == _OUT_OF_RANGE]:
-            del counts[key]
-        out_of_range = files_qs.filter(
-            Q(media_item__taken_at__gte=after) | Q(media_item__taken_at__lt=before)
-        ).values_list("media_item__taken_at", "media_item__media_type")
-        for taken_at, media_type in out_of_range:
-            counts[_local_year(taken_at, tz), media_type] += 1
+    counts = Counter()
+    for row in rows:
+        year = row["year"]
+        if year == _OUT_OF_RANGE:
+            year = _local_year(row["outlier_at"], tz)
+        counts[year, row["media_item__media_type"]] += row["count"]
     return LibraryCounts(dict(counts))
 
 

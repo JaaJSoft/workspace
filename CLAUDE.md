@@ -881,15 +881,7 @@ prefs = get_module_settings(user, 'dashboard')
 - Never call `UserSetting.objects.create/update/delete/update_or_create` from application code - use `set_setting`/`delete_setting` instead. Raw ORM bypasses the cache invalidation and causes "F5 reverts my setting" bugs.
 - Within a request, each `(user, module)` is read from the cache once: `SettingsReadOnceMiddleware` wraps the view in `read_once()`, so the middlewares, context processors and view reading the same module cost one round trip to Redis, not one each. A write through the service drops what the request read, so it reads its own writes back; a raw ORM write is not even seen by the rest of the request. Outside a request (a Celery task, a streaming body) every read reaches the cache, so a long-running reader sees changes made elsewhere. Each read hands back a copy: changing the dict a read returned changes no later read.
 - The REST endpoint `PUT/DELETE /api/v1/settings/<module>/<key>` already delegates to these helpers - new UI that toggles a setting should just call it through `window.saveUserSetting(module, key, value)` (`core/static/core/js/user_settings.js`, loaded by `base.html` on every page), which rejects when the server refuses the value so the caller can roll back; the rejection carries the response as `error.response` when there was one. `window.saveUserSettings(module, values)` writes several keys of a module in one request. `window.deleteUserSetting(module, key)` removes one, so its readers get their default back. The public share pages load the helper too (`files/ui/shared_base.html`). Never hand-write the `fetch`. It only writes a setting its module declared - see below.
-- In tests that call `set_setting`/`delete_setting`, **always `cache.clear()` in `tearDown`**. Django's `LocMemCache` is process-global and is NOT reset between `TestCase` runs, so leaked cache entries can cause order-dependent failures.
-
-```python
-from django.core.cache import cache
-
-class MyTests(TestCase):
-    def tearDown(self):
-        cache.clear()
-```
+- A test needs no `cache.clear()` of its own. Django's `LocMemCache` is process-global and a rolled-back transaction leaves it as it was, while user ids repeat from one test to the next, so `TEST_RUNNER` (`workspace/test_runner.py`) empties every in-memory cache before each test: a setting or a kept figure written by an earlier test is never read by the next.
 
 #### Declaring a setting - each module owns its own, in `user_settings.py`
 

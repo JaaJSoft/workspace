@@ -9,8 +9,10 @@ marker that makes it legitimate.
 import os
 import subprocess
 import sys
+import unittest
 
 from django.conf import settings
+from django.core.cache import cache
 from django.test import SimpleTestCase
 
 from workspace.test_runner import GUARDED_LIFECYCLE_MODELS, armed_row_write_guards
@@ -43,3 +45,22 @@ class RowWriteGuardTests(SimpleTestCase):
         self.assertEqual(
             armed_row_write_guards(), {"files.File", *GUARDED_LIFECYCLE_MODELS}
         )
+
+
+class EmptyMemoryTests(SimpleTestCase):
+    """User ids repeat from one test to the next, so what a test leaves in
+    the in-memory cache would be read by the next as its own user's."""
+
+    def test_a_test_starts_on_an_empty_cache(self):
+        cache.set("runner:left-over", "by an earlier test")
+        seen = []
+
+        class Next(SimpleTestCase):
+            def test_reads(self):
+                seen.append(cache.get("runner:left-over"))
+
+        result = unittest.TestResult()
+        Next("test_reads")(result)
+
+        self.assertEqual(result.errors + result.failures, [])
+        self.assertEqual(seen, [None])

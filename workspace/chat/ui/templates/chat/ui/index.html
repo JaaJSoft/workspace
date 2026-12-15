@@ -133,14 +133,16 @@
       </div>
 
       <!-- Search + conversation list -->
-      <div class="flex-1 min-h-0 flex flex-col">
+      <div class="flex-1 min-h-0 overflow-y-auto">
         {% comment %}
-          Like the aside width, the search box's presence is server-rendered
-          so the list below it paints at its final offset before Alpine binds.
+          The search box and the tabs stick to the top of the scrolled list,
+          on a blurred backdrop, so the rows slide under them instead of being
+          cut at their edge. Like the aside width, their presence is
+          server-rendered so the list paints at its final offset before Alpine
+          binds. The negative margin eats the list's top padding under the tabs.
         {% endcomment %}
-        {# The negative margin eats the list's top padding under the tabs; z-10 keeps them clickable over it. #}
         <div
-          class="relative z-10 -mb-2 px-3 pt-3{% if workspace_sidebar_collapsed %} lg:hidden{% endif %}"
+          class="sticky top-0 z-10 -mb-2 px-3 pt-3 pb-2 bg-base-200/80 backdrop-blur-md{% if workspace_sidebar_collapsed %} lg:hidden{% endif %}"
           :class="{ 'lg:hidden': collapsed }"
         >
           <label class="input input-sm w-full flex items-center gap-2">
@@ -209,11 +211,9 @@
           space reserved while Alpine boots, and the skeleton overlays that
           space until then.
         {% endcomment %}
-        <div class="flex-1 min-h-0 relative">
+        <div class="relative">
           {% include "chat/ui/partials/_conversation_list_skeleton.html" %}
-          <div class="h-full overflow-y-auto py-4 px-3" x-cloak="invisible">
-            {% include "chat/ui/partials/conversation_list.html" %}
-          </div>
+          <div class="py-4 px-3" x-cloak="invisible">{% include "chat/ui/partials/conversation_list.html" %}</div>
         </div>
       </div>
 

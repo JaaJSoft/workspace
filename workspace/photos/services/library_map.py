@@ -13,6 +13,7 @@ from datetime import datetime
 
 from django.db.models import F, Q
 
+from workspace.common.datetimes import localtime_or_utc
 from workspace.files.services.image_edits import edit_version
 
 from ..models import MediaItem
@@ -31,7 +32,7 @@ def located(files):
 def month_index(moment, tz):
     """The month *moment* falls in, in *tz*, counted from year 0: what the
     map's period filter steps through, one month at a time."""
-    local = moment.astimezone(tz)
+    local = localtime_or_utc(moment, tz)
     return local.year * 12 + local.month - 1
 
 

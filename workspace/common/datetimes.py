@@ -6,7 +6,7 @@ the wrong hour, so they are anchored in the caller's timezone instead.
 """
 
 import re
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.utils import timezone
@@ -62,6 +62,27 @@ def local_date_range(date_from: date, date_to: date, tz=None):
         datetime.combine(date_to + timedelta(days=1), time.min), tz
     )
     return start, end
+
+
+def localtime_or_utc(value, tz=None):
+    """*value* in *tz* (the active zone by default), or in UTC when its time
+    there is past what a ``datetime`` holds.
+
+    Only an instant on the first or the last day of the calendar can be: a
+    camera clock left at 9999-12-31 23:30 UTC reads the year 10000 in Tokyo,
+    where ``timezone.localtime`` raises OverflowError. Its UTC date is that
+    edge day, ``date.max`` (or ``date.min``), which is where it belongs.
+    """
+    try:
+        return timezone.localtime(value, tz)
+    except OverflowError:
+        return value.astimezone(UTC)
+
+
+def localdate_or_utc(value, tz=None):
+    """The date of :func:`localtime_or_utc`: the day *value* falls on in
+    *tz*, held to the days a ``date`` holds."""
+    return localtime_or_utc(value, tz).date()
 
 
 def earliest_local_date():

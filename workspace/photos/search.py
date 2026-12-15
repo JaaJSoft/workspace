@@ -2,9 +2,10 @@ from urllib.parse import urlencode
 
 from django.db.models.functions import Lower
 from django.urls import reverse
-from django.utils import dateformat, timezone
+from django.utils import dateformat
 from django.utils.translation import gettext as _
 
+from workspace.common.datetimes import localdate_or_utc
 from workspace.common.search import apply_fulltext
 from workspace.common.text import fold_text
 from workspace.core.module_registry import SearchResult, SearchScope, SearchTag
@@ -149,7 +150,7 @@ def _search_media(query, user, limit, *, mine=False):
     results = []
     for f in qs:
         taken_at = f.media_item.taken_at
-        day = timezone.localtime(taken_at, tz).date() if taken_at else None
+        day = localdate_or_utc(taken_at, tz) if taken_at else None
         params = {"date": day.isoformat() if day else UNDATED, "open": f.uuid}
         personal = f.owner_id == user.pk and f.group_id is None
         if not personal:

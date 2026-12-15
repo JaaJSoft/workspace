@@ -10,13 +10,14 @@ from django.db.models import F, Q
 from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.utils import dateformat, timezone
+from django.utils import dateformat
 from django.utils.cache import patch_cache_control, patch_vary_headers
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext, pgettext
 from django.views.decorators.csrf import ensure_csrf_cookie
 
 from workspace.common.booleans import is_truthy
+from workspace.common.datetimes import localdate_or_utc
 from workspace.common.prefetch import prefetchable
 from workspace.common.uuids import parse_uuid_or_none
 from workspace.files.models import File, Tag
@@ -515,8 +516,8 @@ def _date_range_label(first, last, tz):
     """The capture dates an album spans, as "14 Jul - 2 Aug 2024"."""
     if first is None:
         return ""
-    first = timezone.localtime(first, tz).date()
-    last = timezone.localtime(last, tz).date()
+    first = localdate_or_utc(first, tz)
+    last = localdate_or_utc(last, tz)
     # Translators: Django date format of a day in an album's date range, e.g. "14 Jul 2024".
     day_format = pgettext("album date range format", "j M Y")
     if first == last:

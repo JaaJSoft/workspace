@@ -74,6 +74,17 @@ class SearchPhotosTests(TestCase):
 
         self.assertEqual(hit.url, f"/photos?date=2024-07-15&open={f.uuid}")
 
+    def test_a_photo_past_the_last_day_opens_on_it(self):
+        # Already the year 10000 in Tokyo.
+        set_setting(self.user, "core", "timezone", "Asia/Tokyo")
+        f = make_photo(
+            self.user, "clock.jpg", datetime(9999, 12, 31, 23, 30, tzinfo=UTC)
+        )
+
+        [hit] = search_photos("clock", self.user, 10)
+
+        self.assertEqual(hit.url, f"/photos?date=9999-12-31&open={f.uuid}")
+
     def test_undated_hit_opens_the_undated_bucket(self):
         f = make_photo(self.user, "receipt-scan.png", None)
 

@@ -12,8 +12,8 @@ A photo with no capture date stays at the top of the import folder.
 import logging
 
 from django.db import transaction
-from django.utils import timezone
 
+from workspace.common.datetimes import localtime_or_utc
 from workspace.common.logging import scrub
 from workspace.files.models import File
 from workspace.files.services import tree
@@ -66,7 +66,7 @@ def file_by_date(user, file_uuids):
             taken_at = _taken_at(file_obj)
             if taken_at is None:
                 continue
-            day = timezone.localtime(taken_at, tz)
+            day = localtime_or_utc(taken_at, tz)
             _move_to_month(user, file_obj, day.year, day.month)
         except (ValueError, Refused) as exc:
             # A file named like the year or month folder, or a move the

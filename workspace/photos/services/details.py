@@ -9,9 +9,9 @@ from datetime import datetime
 from urllib.parse import urlencode
 
 from django.urls import reverse
-from django.utils import timezone
 from django.utils.translation import gettext as _
 
+from workspace.common.datetimes import localdate_or_utc
 from workspace.files.services.details import current_media_info
 from workspace.files.services.thumbnails.generation import VIDEO_LABELS
 from workspace.users.services.settings import get_user_timezone
@@ -225,7 +225,7 @@ def library_url(user, file_obj, item):
     if item.taken_at is None:
         day = UNDATED
     else:
-        day = timezone.localdate(item.taken_at, get_user_timezone(user)).isoformat()
+        day = localdate_or_utc(item.taken_at, get_user_timezone(user)).isoformat()
     params = {"hidden": "1"} if is_hidden else {"scope": ALL}
     params |= {"type": ALL_TYPES, "date": day, "open": file_obj.uuid}
     return f"{reverse('photos_ui:index')}?{urlencode(params)}"

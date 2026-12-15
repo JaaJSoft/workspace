@@ -45,6 +45,7 @@ UNCONFIGURED = override_settings(
     PHOTOS_MAP_TILE_ATTRIBUTION="",
 )
 PARIS = ZoneInfo("Europe/Paris")
+TOKYO = ZoneInfo("Asia/Tokyo")
 MAP_URL = "/api/v1/photos/media/map"
 
 
@@ -87,6 +88,12 @@ class MonthTests(SimpleTestCase):
 
         self.assertEqual(month_token(month_index(moment, UTC)), "2024-07")
         self.assertEqual(month_token(month_index(moment, PARIS)), "2024-08")
+
+    def test_a_moment_past_the_last_day_is_in_its_month(self):
+        # Already January of the year 10000 in Tokyo.
+        moment = datetime(9999, 12, 31, 23, 30, tzinfo=UTC)
+
+        self.assertEqual(month_token(month_index(moment, TOKYO)), "9999-12")
 
     def test_refuses_anything_else(self):
         for raw in (

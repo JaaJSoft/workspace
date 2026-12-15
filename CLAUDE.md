@@ -1436,7 +1436,7 @@ The symptom is a component permanently stuck on its initial values while sibling
 
 ### Lucide icons - drawn through `LucideUtils`, never `lucide.createIcons`
 
-An icon is an `<i data-lucide="name">` placeholder that `common/static/ui/js/lucide.js` swaps for an svg. The page draws what the server rendered once at load, and its observer draws whatever Alpine or alpine-ajax inserts later: a template or a component needs no call of its own. A custom element that builds its own icons in `connectedCallback` draws them itself, with `window.LucideUtils.draw(this)`, which clones one cached svg per icon name.
+An icon is an `<i data-lucide="name">` placeholder that `common/static/ui/js/lucide.js` swaps for an svg. The icons the server rendered are drawn as Alpine starts, before it binds the page; those of a `<template>` once, before Alpine clones it for an x-for row or an x-if block; and the observer draws whatever an alpine-ajax swap or a script inserts later. A template or a component needs no call of its own. A custom element that builds its own icons in `connectedCallback` draws them itself, with `window.LucideUtils.draw(this)`, which clones one cached svg per icon name.
 
 ```js
 // ❌ ~0.25 ms per call, however few icons `this` holds
@@ -1452,7 +1452,8 @@ if (typeof lucide !== 'undefined' && window.LucideUtils) window.LucideUtils.draw
 - Never call `lucide.createIcons`. `core/tests/test_lucide_create_icons.py` fails on any call outside the standalone offline page, which loads the Lucide bundle without the helper.
 - `LucideUtils.draw(root)` is for a subtree Alpine has not bound yet - what a `connectedCallback` just built. Alpine binds the svgs, directives included, when it reaches them.
 - `renderLucideIcons(root)` is for icons Alpine may already have bound: it releases the placeholders' directives and binds the new svgs itself, hiding the swap from Alpine's observer. It costs a little more than `draw`, nothing like `createIcons`.
-- Never draw the whole document after load (`initLucideIcons()`, `LucideUtils.init()`): it redraws every svg of the page. `IconScopeMixin` (`common/tests/e2e/icons.py`) catches a page that does.
+- An icon whose name is bound (`:data-lucide`, `x-bind:data-lucide`, an object-form `x-bind`) stays a placeholder until Alpine has named it: drawn earlier, the svg would keep the paths of its static name. A new way of binding an attribute joins `LUCIDE_NAMED_PLACEHOLDERS` in `lucide.js`.
+- Never draw the whole document after load (`renderLucideIcons(document)`): it redraws every svg of the page. `IconScopeMixin` (`common/tests/e2e/icons.py`) catches a page that does. `initLucideIcons()` (`LucideUtils.init()`) only draws the placeholders left.
 
 ### Translations - every new user-facing string is marked
 

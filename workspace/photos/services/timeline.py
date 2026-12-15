@@ -31,7 +31,7 @@ tiles in the order the album holds them.
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from itertools import takewhile
 
 from django.db.models import (
@@ -269,10 +269,24 @@ def _uploaded_at(photo):
     return photo.created_at
 
 
+def _on_the_day_of(instant, tz):
+    """A test of whether an instant falls on the local day of *instant*.
+
+    Made against the bounds of that day: an instant past the last day a
+    date holds (EXIF takes 9999:12:31) has no local time to compare.
+    """
+    day = timezone.localtime(instant, tz).date()
+    start = timezone.make_aware(datetime.combine(day, time.min), tz)
+    if day == date.max:
+        return lambda other: start <= other
+    end = timezone.make_aware(datetime.combine(day + timedelta(days=1), time.min), tz)
+    return lambda other: start <= other < end
+
+
 def _to_end_of_day(ordered, field, count, tz):
-    """The keys of the first *count* rows of *ordered*, then of the rows
-    after them whose *field* falls on the same local day as the last one,
-    up to ``DAY_OVERFLOW`` more.
+    """The first *count* rows of *ordered*, then the rows after them whose
+    *field* falls on the same local day as the last one, up to
+    ``DAY_OVERFLOW`` more, as ``(pk, field)`` pairs.
 
     Keys and dates only, read in one pass: the timeline filters on the
     files and orders on their MediaItem, which no index serves together, so
@@ -282,26 +296,32 @@ def _to_end_of_day(ordered, field, count, tz):
     keys = list(ordered.values_list("pk", field)[: count + DAY_OVERFLOW])
     kept = keys[:count]
     if len(kept) == count:
-        day = timezone.localtime(kept[-1][1], tz).date()
-        kept += takewhile(
-            lambda key: timezone.localtime(key[1], tz).date() == day, keys[count:]
-        )
-    return [pk for pk, _ in kept]
+        on_its_day = _on_the_day_of(kept[-1][1], tz)
+        kept += takewhile(lambda key: on_its_day(key[1]), keys[count:])
+    return kept
 
 
-def _rows(keys, tiles):
-    """The files of *keys* in that order, as *tiles* prepares them.
+def _rows(files_qs, keys, tiles, instant_of=_taken_at):
+    """The files of *keys*, ``(pk, instant)`` pairs in page order, as
+    *tiles* prepares them.
 
-    Looked up by key alone: the scope and the filters were applied by the
-    query that read the keys, and applied again here they would have SQLite
-    plan from the owner's files and read the whole library a second time. A
-    file deleted since its key was read is left out.
+    Each file is looked up by its key and checked against *files_qs* on its
+    own: applied to the whole query, the scope would have SQLite plan from
+    the owner's files and read the library a second time. A file that left
+    the scope since its key was read, or whose instant (*instant_of*) moved,
+    is left out: the page ends at the file before it, and the file shows
+    where it now belongs.
     """
     if not keys:
         return []
-    found = tiles(File.objects.filter(pk__in=keys)).order_by()
-    by_key = {row.pk: row for row in found}
-    return [by_key[key] for key in keys if key in by_key]
+    listed = Exists(files_qs.filter(pk=OuterRef("pk")))
+    found = tiles(File.objects.filter(listed, pk__in=[pk for pk, _ in keys]))
+    by_key = {row.pk: row for row in found.order_by()}
+    return [
+        by_key[pk]
+        for pk, instant in keys
+        if pk in by_key and instant_of(by_key[pk]) == instant
+    ]
 
 
 def _has_newer(files_qs, position):
@@ -342,9 +362,9 @@ def timeline_page(files_qs, position, tz, tiles, *, page_size=None):
             _dated(files_qs, position), "media_item__taken_at", page_size, tz
         )
     if len(keys) < page_size:
-        undated = _undated(files_qs, position).values_list("pk", flat=True)
+        undated = _undated(files_qs, position).values_list("pk", "media_item__taken_at")
         keys += list(undated[: page_size - len(keys)])
-    photos = _rows(keys, tiles)
+    photos = _rows(files_qs, keys, tiles)
 
     next_cursor = None
     if photos and _has_more(files_qs, position_after(photos[-1])):
@@ -373,10 +393,10 @@ def newer_page(files_qs, position, tz, tiles, *, page_size=None):
     """
     page_size = page_size or PAGE_SIZE
     undated, dated = _newer(files_qs, position)
-    keys = list(undated.values_list("pk", flat=True)[:page_size])
+    keys = list(undated.values_list("pk", "media_item__taken_at")[:page_size])
     if len(keys) < page_size:
         keys += _to_end_of_day(dated, "media_item__taken_at", page_size - len(keys), tz)
-    photos = _rows(keys, tiles)
+    photos = _rows(files_qs, keys, tiles)
     photos.reverse()
     previous_cursor = None
     if photos and _has_newer(files_qs, position_after(photos[0])):
@@ -398,7 +418,8 @@ def recent_page(files_qs, position, tz, tiles, *, page_size=None):
     """
     page_size = page_size or PAGE_SIZE
     ordered = _newest_first(files_qs, "created_at", position)
-    photos = _rows(_to_end_of_day(ordered, "created_at", page_size, tz), tiles)
+    keys = _to_end_of_day(ordered, "created_at", page_size, tz)
+    photos = _rows(files_qs, keys, tiles, instant_of=_uploaded_at)
     next_cursor = None
     if (
         photos

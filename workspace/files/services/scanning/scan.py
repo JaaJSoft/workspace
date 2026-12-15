@@ -16,6 +16,7 @@ from django.utils import timezone
 from workspace.common.logging import scrub
 
 from ...models import File, FileScan
+from ..tree_versions import trees_changed
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +167,8 @@ def scan_and_record(file_obj, scanner):
         defaults["override_reason"] = ""
 
     FileScan.objects.update_or_create(file=file_obj, defaults=defaults)
+    # A verdict may take the file out of its tree's listings, or put it back.
+    trees_changed(file_obj)
     FILES_MALWARE_SCAN_RESULT.labels(result=verdict.status).inc()
 
     if verdict.status in blocked:

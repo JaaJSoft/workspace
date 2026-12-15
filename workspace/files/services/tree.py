@@ -14,6 +14,7 @@ from django.db import transaction
 from django.db.models import F
 from django.utils.translation import gettext
 
+from workspace.common.cache import invalidate_tags
 from workspace.common.logging import scrub
 
 from ..metrics import FILES_UPLOAD_BYTES
@@ -26,6 +27,7 @@ from .filetype import pin_viewer_for_upload
 from .folder_dates import touch_folders
 from .quota import check_write_allowed, subtree_bytes
 from .scanning.policy import check_copy_allowed
+from .tree_versions import node_tree_tag
 
 logger = logging.getLogger(__name__)
 
@@ -321,6 +323,7 @@ def move(file_obj, new_parent, *, acting_user=None):
 
     new_group = new_parent.group if new_parent else None
     old_group = file_obj.group
+    left_tree = node_tree_tag(file_obj)
 
     # The destination namespace is the new owner's, not the current one's.
     new_owner = new_owner_on_move(file_obj, new_parent, acting_user)
@@ -375,6 +378,9 @@ def move(file_obj, new_parent, *, acting_user=None):
             file_obj, source, storage_ops.node_storage_path(file_obj)
         )
 
+    # The tree it went to changes with the event, the one it left here.
+    if node_tree_tag(file_obj) != left_tree:
+        invalidate_tags(left_tree)
     record_event(
         file_obj,
         acting_user,

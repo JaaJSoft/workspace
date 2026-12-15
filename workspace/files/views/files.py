@@ -26,7 +26,7 @@ from workspace.common.views import BatchView
 
 from ..actions import ActionRegistry
 from ..filters import FileFilter, TrashFilter, listed_nodes
-from ..models import File, FileTag
+from ..models import File
 from ..queries import (
     FilePermission,
     accessible_files_q,
@@ -59,6 +59,7 @@ from ..services.marks import set_favorite, set_pinned, with_marks
 from ..services.refusals import Refusal, Refused
 from ..services.scanning.policy import with_scan
 from ..services.shortcuts import attach_resolutions
+from ..services.tags import tag_files, untag_files
 from ..services.trash import trash_item
 from .context import (
     NodeMixin,
@@ -326,14 +327,12 @@ class FileBatchView(BatchView):
 
     def perform_tag(self, rows, data):
         self._require("manage_tags", rows, _("One or more items cannot be tagged."))
-        FileTag.objects.bulk_create(
-            [FileTag(file=row, tag=data["tag"]) for row in rows], ignore_conflicts=True
-        )
+        tag_files(data["tag"], [row.pk for row in rows])
         return self._answer(rows)
 
     def perform_untag(self, rows, data):
         self._require("manage_tags", rows, _("One or more items cannot be tagged."))
-        FileTag.objects.filter(file__in=rows, tag=data["tag"]).delete()
+        untag_files(data["tag"], [row.pk for row in rows])
         return self._answer(rows)
 
     def perform_edit(self, rows, data):

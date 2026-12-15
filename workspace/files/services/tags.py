@@ -1,11 +1,10 @@
-"""Tag collection operations: usage counts, lookup by name, tagging, merge, purge."""
+"""Tag collection operations: usage counts, lookup by name, merge, purge."""
 
 from django.db import transaction
 from django.db.models import Count, Prefetch
 from django.db.models.functions import Lower
 
 from ..models import FileTag, Tag
-from .tree_versions import marks_changed
 
 _MAX_TAG_NAME = Tag._meta.get_field("name").max_length
 
@@ -61,22 +60,6 @@ def get_or_create_tag(owner, name, icon="") -> Tag | None:
     return tag
 
 
-def tag_files(tag, file_ids):
-    """Put *tag* on the files of *file_ids*. A file already carrying it
-    keeps its row, an automatic one included."""
-    FileTag.objects.bulk_create(
-        [FileTag(tag=tag, file_id=file_id) for file_id in file_ids],
-        ignore_conflicts=True,
-    )
-    marks_changed(tag.owner_id)
-
-
-def untag_files(tag, file_ids):
-    """Take *tag* off the files of *file_ids*."""
-    FileTag.objects.filter(tag=tag, file_id__in=list(file_ids)).delete()
-    marks_changed(tag.owner_id)
-
-
 def merge_tags(source, target):
     """Move every assignment of `source` onto `target`, then delete `source`.
 
@@ -94,7 +77,6 @@ def merge_tags(source, target):
         source_rows.filter(file_id__in=already_tagged).delete()
         source_rows.update(tag=target)
         source.delete()
-        marks_changed(target.owner_id)
     return target
 
 

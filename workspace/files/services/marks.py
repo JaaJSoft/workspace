@@ -9,7 +9,6 @@ from django.db.models import Exists, Max, OuterRef
 
 from ..models import File, FileFavorite, PinnedFolder
 from ..queries import get_permissions_bulk
-from .tree_versions import marks_changed
 
 
 def with_marks(nodes, user):
@@ -38,7 +37,6 @@ def set_favorite(user, uuids, favorite):
         )
     else:
         FileFavorite.objects.filter(owner=user, file__in=nodes).delete()
-    marks_changed(user.pk)
     return [node.pk for node in nodes]
 
 

@@ -73,7 +73,9 @@ class VaultSidebarTests(VaultBrowserCase):
         self.page.set_viewport_size(viewport)
         self._onboard()
         self._unlock()
-        self.page.wait_for_selector(".drawer-side aside", state="attached", timeout=30000)
+        self.page.wait_for_selector(
+            ".drawer-side aside", state="attached", timeout=30000
+        )
         self.page.wait_for_url("**/vault/*", timeout=30000)
         # Long enough for every binding to settle and a transition to end.
         self.page.wait_for_timeout(1000)
@@ -134,7 +136,9 @@ class VaultSidebarTests(VaultBrowserCase):
         self._open_on(PHONE)
 
         content = self.page.locator(".drawer-content").bounding_box()
-        self.assertEqual((round(content["x"]), round(content["width"])), (0, PHONE["width"]))
+        self.assertEqual(
+            (round(content["x"]), round(content["width"])), (0, PHONE["width"])
+        )
         expect(self._aside()).to_be_hidden()
         self.assertLessEqual(self.page.evaluate(ASIDE_BOX)["right"], 0)
 

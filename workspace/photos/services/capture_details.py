@@ -16,7 +16,6 @@ from django.db.models import F, Q
 
 from workspace.common.datetimes import localtime_or_utc
 from workspace.files.queries import FilePermission
-from workspace.files.services.tree_versions import trees_of_changed
 
 from ..models import MediaItem
 
@@ -51,13 +50,11 @@ def shift_taken_at(file_ids, delta):
         rows = rows.filter(taken_at__lt=_LATEST - delta)
     else:
         rows = rows.filter(taken_at__gte=_EARLIEST - delta)
-    moved = rows.update(
+    return rows.update(
         taken_at=F("taken_at") + delta,
         taken_at_from_name=False,
         taken_at_by_user=True,
     )
-    trees_of_changed(file_ids)
-    return moved
 
 
 def set_taken_at(file_ids, day, at, tz):
@@ -75,7 +72,6 @@ def set_taken_at(file_ids, day, at, tz):
     MediaItem.objects.bulk_update(
         rows, ["taken_at", "taken_at_from_name", "taken_at_by_user"]
     )
-    trees_of_changed(file_ids)
     return len(rows)
 
 

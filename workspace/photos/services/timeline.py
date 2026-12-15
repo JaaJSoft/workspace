@@ -31,6 +31,7 @@ tiles in the order the album holds them.
 import re
 import uuid
 from calendar import monthrange
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import takewhile
@@ -40,13 +41,13 @@ from django.db.models import (
     Case,
     Count,
     Exists,
+    IntegerField,
     OuterRef,
     Q,
     Subquery,
     Value,
     When,
 )
-from django.db.models.functions import ExtractYear
 from django.urls import reverse
 from django.utils import timezone
 
@@ -56,7 +57,7 @@ from workspace.files.actions import ActionRegistry
 from workspace.files.models import File, FileFavorite
 from workspace.files.queries import get_permissions_bulk
 from workspace.files.services.image_edits import versioned_thumbnail_url
-from workspace.photos.models import AlbumItem
+from workspace.photos.models import AlbumItem, MediaItem
 from workspace.photos.services.capture_details import can_edit_capture_details
 
 PAGE_SIZE = 60
@@ -542,40 +543,93 @@ def _entries(photos, position, tz, instant_of=_taken_at):
     return entries
 
 
-def _local_year(field, tz):
-    """The year *field* falls in, in *tz*.
+# The capture years compared in SQL, from next year back. A date out of
+# them is rare (a scan of an old print, a camera clock left at 9999) and is
+# dated in Python, one photo at a time.
+YEARS_COMPARED = 100
+_OUT_OF_RANGE = -1
 
-    The photos past the first or the last day of the calendar there count in
-    the year of that edge day, as the timeline files them
-    (``localdate_or_utc``): taking their local year would overflow on
-    SQLite and read the year 10000 on PostgreSQL.
+
+@dataclass(frozen=True)
+class LibraryCounts:
+    """How many photos and videos a view of the library holds, by capture
+    year: ``{(year, media_type): count}``, the year None for undated ones."""
+
+    by_year: dict
+
+    def types(self):
+        """``{"photos": count, "videos": count}``."""
+        return {
+            "photos": self._count(MediaItem.MediaType.PHOTO),
+            "videos": self._count(MediaItem.MediaType.VIDEO),
+        }
+
+    def _count(self, media_type):
+        return sum(
+            count for (_, kind), count in self.by_year.items() if kind == media_type
+        )
+
+    def years(self, media_type=None):
+        """``[(year, count), ...]`` of *media_type*, every type for None, newest
+        first, then ``(None, count)`` if undated."""
+        counts = Counter()
+        for (year, kind), count in self.by_year.items():
+            if media_type is None or kind == media_type:
+                counts[year] += count
+        undated = counts.pop(None, 0)
+        years = sorted(counts.items(), reverse=True)
+        return [*years, (None, undated)] if undated else years
+
+
+def library_counts(files_qs, tz):
+    """Count the photos and videos of *files_qs* by capture year in *tz*, in
+    one pass.
+
+    Each date is compared in SQL with the first instant of each year, the
+    newest first, rather than having its year extracted: on SQLite, a year
+    extracted in a time zone calls into Python for every row.
     """
-    first_day_end = timezone.make_aware(
-        datetime.combine(date.min + timedelta(days=1), time.min), tz
+    newest = timezone.localtime(timezone.now(), tz).year + 1
+    oldest = newest - YEARS_COMPARED + 1
+    after = datetime(newest + 1, 1, 1, tzinfo=tz)
+    before = datetime(oldest, 1, 1, tzinfo=tz)
+    year = Case(
+        When(media_item__taken_at__gte=after, then=Value(_OUT_OF_RANGE)),
+        *(
+            When(
+                media_item__taken_at__gte=datetime(year, 1, 1, tzinfo=tz),
+                then=Value(year),
+            )
+            for year in range(newest, oldest - 1, -1)
+        ),
+        When(media_item__taken_at__isnull=False, then=Value(_OUT_OF_RANGE)),
+        default=None,
+        output_field=IntegerField(),
     )
-    last_day_start = timezone.make_aware(datetime.combine(date.max, time.min), tz)
-    return Case(
-        When(**{f"{field}__lt": first_day_end}, then=Value(date.min.year)),
-        When(**{f"{field}__gte": last_day_start}, then=Value(date.max.year)),
-        default=ExtractYear(field, tzinfo=tz),
-    )
-
-
-def year_counts(files_qs, tz):
-    """``[(year, count), ...]`` newest first, then ``(None, count)`` if undated."""
     rows = (
-        files_qs.filter(media_item__taken_at__isnull=False)
-        .annotate(year=_local_year("media_item__taken_at", tz))
+        files_qs.annotate(year=year)
         .order_by()
-        .values("year")
+        .values("year", "media_item__media_type")
         .annotate(count=Count("pk"))
-        .order_by("-year")
     )
-    counts = [(row["year"], row["count"]) for row in rows]
-    undated = files_qs.filter(media_item__taken_at__isnull=True).count()
-    if undated:
-        counts.append((None, undated))
-    return counts
+    counts = Counter(
+        {(row["year"], row["media_item__media_type"]): row["count"] for row in rows}
+    )
+    if any(year == _OUT_OF_RANGE for year, _ in counts):
+        for key in [key for key in counts if key[0] == _OUT_OF_RANGE]:
+            del counts[key]
+        out_of_range = files_qs.filter(
+            Q(media_item__taken_at__gte=after) | Q(media_item__taken_at__lt=before)
+        ).values_list("media_item__taken_at", "media_item__media_type")
+        for taken_at, media_type in out_of_range:
+            counts[_local_year(taken_at, tz), media_type] += 1
+    return LibraryCounts(dict(counts))
+
+
+def _local_year(instant, tz):
+    """The year of *instant* in *tz*, or in UTC past the first or the last
+    day a date holds (EXIF takes 9999:12:31)."""
+    return localdate_or_utc(instant, tz).year
 
 
 def with_album_fields(files_qs, album):

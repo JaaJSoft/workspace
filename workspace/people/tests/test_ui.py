@@ -161,6 +161,7 @@ class PeopleIndexTests(TestCase):
 
     def test_list_rows_render_without_a_query_per_person(self):
         self._add_rich_persons(2)
+        self._swap_rows()  # fills the per-user caches, which a cold request reads
         with CaptureQueriesContext(connection) as few:
             self._swap_rows()
         self._add_rich_persons(4, prefix="more")

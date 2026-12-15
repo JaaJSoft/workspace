@@ -129,6 +129,7 @@ class EventListTests(CalendarTestMixin, APITestCase):
             return len(captured), len(resp.data)
 
         fill("a")
+        queries()  # fills the per-user caches, which a cold request reads
         few_queries, few_rows = queries()
         for prefix in "bcde":
             fill(prefix)

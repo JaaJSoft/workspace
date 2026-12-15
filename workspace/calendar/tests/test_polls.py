@@ -259,6 +259,8 @@ class PollCRUDTests(PollTestMixin, APITestCase):
             PollVote.objects.create(slot=slot1, user=self.voter, choice="yes")
             PollInvitee.objects.create(poll=poll, user=self.voter)
         self.client.force_authenticate(user=self.owner)
+        # Fills the per-user caches (the presence throttle), which a cold request reads.
+        self.client.get("/api/v1/calendar/polls")
         # The polls, their slots, their invitees, their votes.
         with self.assertNumQueries(4):
             resp = self.client.get("/api/v1/calendar/polls")

@@ -27,7 +27,6 @@ from workspace.core.events import emit
 from ..events import FileDeleted
 from ..models import File
 from ..queries import tree_readers, users_reaching
-from .tree_versions import trees_changed
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +87,6 @@ def _announcing(parents, delete, acting_user):
         # answers: not hide the error it raised, not turn one that went
         # through into a failure.
         try:
-            trees_changed(*leaving.outermost)
             leaving.announce(acting_user)
         except Exception:
             logger.exception("Could not announce a deletion")
@@ -108,15 +106,15 @@ class _Leaving:
     def __init__(self, parents):
         # pk -> parent pk, of every row about to go.
         self.parents = parents
-        self.outermost = list(
+        outermost = list(
             File.objects.filter(
                 pk__in=[pk for pk, parent in parents.items() if parent not in parents]
             ).only("uuid", "owner_id", "group_id")
         )
-        self.reaching = {row.pk: users_reaching(row) for row in self.outermost}
+        self.reaching = {row.pk: users_reaching(row) for row in outermost}
         # Who reaches all that an outermost row holds, where a share on the
         # row reaches the row alone.
-        self.tree = {row.pk: tree_readers(row) for row in self.outermost}
+        self.tree = {row.pk: tree_readers(row) for row in outermost}
         self.shared = _reaching(
             File.objects.filter(pk__in=list(parents), shares__isnull=False)
             .exclude(pk__in=list(self.reaching))

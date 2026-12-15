@@ -22,6 +22,7 @@ from .images import jpeg_bytes, make_photo, upload
 User = get_user_model()
 
 PARIS = ZoneInfo("Europe/Paris")
+TOKYO = ZoneInfo("Asia/Tokyo")
 
 
 def _at(*args):
@@ -117,6 +118,14 @@ class SetDateTests(TestCase):
 
         self.assertEqual(_item(late).taken_at, _at(1998, 7, 12, 21, 30))
         self.assertEqual(_item(early).taken_at, _at(1998, 7, 12, 7, 15))
+
+    def test_a_photo_past_the_last_day_keeps_the_time_it_shows(self):
+        # Already the year 10000 in Tokyo: the photo shows its UTC time.
+        clock = make_photo(self.user, "clock.jpg", _at(9999, 12, 31, 23, 30))
+
+        set_taken_at([clock.pk], date(1998, 7, 12), None, TOKYO)
+
+        self.assertEqual(_item(clock).taken_at, _at(1998, 7, 12, 14, 30))
 
     def test_an_undated_scan_lands_at_noon(self):
         scan = make_photo(self.user, "scan.jpg", None)

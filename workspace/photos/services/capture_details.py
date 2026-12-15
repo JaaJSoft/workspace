@@ -13,8 +13,8 @@ from datetime import UTC, date, datetime, time, timedelta
 
 from django.db import transaction
 from django.db.models import F, Q
-from django.utils import timezone
 
+from workspace.common.datetimes import localtime_or_utc
 from workspace.files.queries import FilePermission
 from workspace.files.services.tree_versions import trees_of_changed
 
@@ -129,7 +129,7 @@ def restore_from_file(file_ids, *, taken_at=False, location=False):
 def _time_of_day(taken_at, tz):
     if taken_at is None:
         return _DAY_ONLY_TIME
-    return timezone.localtime(taken_at, tz).time()
+    return localtime_or_utc(taken_at, tz).time()
 
 
 def _combine(day: date, at: time, tz):

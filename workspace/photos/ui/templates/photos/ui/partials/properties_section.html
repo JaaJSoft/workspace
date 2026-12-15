@@ -1,4 +1,4 @@
-{% load i18n l10n %}
+{% load i18n l10n photos_filters %}
 {% comment %}
 The Photo section of the Files properties panel (registered in
 PhotosConfig.ready(), rendered by files.properties_sections).
@@ -16,7 +16,7 @@ photos.services.location_map.LocationMap or None.
     >
       <i data-lucide="camera" class="w-3.5 h-3.5 shrink-0"></i>
       <span>
-        {% blocktranslate trimmed with date=photo.taken_at|date:taken_format %}
+        {% blocktranslate trimmed with date=photo.taken_at|localtime_or_utc|date:taken_format %}
           Taken {{ date }}
         {% endblocktranslate %}
       </span>

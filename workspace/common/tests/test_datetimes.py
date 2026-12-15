@@ -7,10 +7,14 @@ from django.utils import timezone as dj_timezone
 from workspace.common.datetimes import (
     format_clock,
     local_date_range,
+    localdate_or_utc,
+    localtime_or_utc,
     parse_local_datetime,
 )
 
 PARIS = ZoneInfo("Europe/Paris")
+TOKYO = ZoneInfo("Asia/Tokyo")
+NEW_YORK = ZoneInfo("America/New_York")
 
 
 class ParseLocalDatetimeTests(SimpleTestCase):
@@ -57,6 +61,41 @@ class LocalDateRangeTests(SimpleTestCase):
         with dj_timezone.override(UTC):
             start, _ = local_date_range(date(2026, 7, 5), date(2026, 7, 5), tz=PARIS)
         self.assertEqual(start, datetime(2026, 7, 4, 22, tzinfo=UTC))
+
+
+class LocaltimeOrUtcTests(SimpleTestCase):
+    def test_an_instant_the_calendar_holds_is_converted(self):
+        moment = datetime(2024, 7, 14, 22, 30, tzinfo=UTC)
+
+        self.assertEqual(localtime_or_utc(moment, PARIS).tzinfo, PARIS)
+        self.assertEqual(localdate_or_utc(moment, PARIS), date(2024, 7, 15))
+
+    def test_the_active_zone_by_default(self):
+        moment = datetime(2024, 7, 14, 22, 30, tzinfo=UTC)
+
+        with dj_timezone.override(PARIS):
+            self.assertEqual(localdate_or_utc(moment), date(2024, 7, 15))
+
+    def test_past_the_last_day_it_stays_on_that_day_in_utc(self):
+        # Already 10000-01-01 08:30 in Tokyo, a year no datetime holds.
+        moment = datetime(9999, 12, 31, 23, 30, tzinfo=UTC)
+
+        self.assertEqual(localtime_or_utc(moment, TOKYO), moment)
+        self.assertEqual(localtime_or_utc(moment, TOKYO).tzinfo, UTC)
+        self.assertEqual(localdate_or_utc(moment, TOKYO), date.max)
+
+    def test_before_the_first_day_it_stays_on_that_day_in_utc(self):
+        # Still 0000-12-31 in New York.
+        moment = datetime(1, 1, 1, 2, tzinfo=UTC)
+
+        self.assertEqual(localtime_or_utc(moment, NEW_YORK), moment)
+        self.assertEqual(localdate_or_utc(moment, NEW_YORK), date.min)
+
+    def test_the_last_day_seen_from_west_of_utc_is_still_local(self):
+        moment = datetime(9999, 12, 31, 23, 30, tzinfo=UTC)
+
+        self.assertEqual(localtime_or_utc(moment, NEW_YORK).tzinfo, NEW_YORK)
+        self.assertEqual(localdate_or_utc(moment, NEW_YORK), date.max)
 
 
 class FormatClockTests(SimpleTestCase):

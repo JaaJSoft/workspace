@@ -9,6 +9,7 @@ from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from workspace.common.datetimes import localdate_or_utc
 from workspace.common.serializers import (
     ApiModelSerializer,
     InstantField,
@@ -907,7 +908,7 @@ class FaceSerializer(ApiModelSerializer):
         # `taken_at` comes from `views.faces._faces`.
         if face.person is None or face.taken_at is None:
             return None
-        day = timezone.localdate(face.taken_at, timezone=self._caller_timezone)
+        day = localdate_or_utc(face.taken_at, self._caller_timezone)
         return age_in_months(face.person.birthday, day)
 
     @cached_property

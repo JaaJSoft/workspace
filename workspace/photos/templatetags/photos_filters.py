@@ -1,9 +1,12 @@
+from datetime import datetime
 from urllib.parse import urlencode
 
 from django import template
 from django.db.models import F
+from django.templatetags.tz import do_timezone
 from django.urls import reverse
 
+from workspace.common import datetimes
 from workspace.files.services.image_edits import edited_size
 from workspace.files.services.thumbnails.generation import (
     THUMBNAIL_MAX_SIZE,
@@ -25,6 +28,18 @@ def _shown_size(file_obj):
     if item is None or not item.width or not item.height:
         return None
     return edited_size(item.width, item.height, getattr(file_obj, "image_edit", None))
+
+
+@register.filter
+def localtime_or_utc(value):
+    """*value* in the active zone, or in UTC past the calendar
+    (``common.datetimes.localtime_or_utc``), for ``|date`` to format as it
+    is: converting it to the active zone again would raise OverflowError."""
+    if not isinstance(value, datetime):
+        return value
+    shown = datetimes.localtime_or_utc(value)
+    # Converting to its own zone changes nothing, and marks it converted.
+    return do_timezone(shown, shown.tzinfo)
 
 
 @register.filter

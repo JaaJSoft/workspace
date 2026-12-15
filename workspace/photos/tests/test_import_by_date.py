@@ -69,6 +69,17 @@ class FileByDateTests(ImportByDateTestCase):
 
         self.assertEqual(self._path(photo), "Pictures/2024/08/night.jpg")
 
+    def test_a_photo_past_the_last_day_is_filed_in_its_month(self):
+        # Already the year 10000 in Tokyo, which no folder name could hold.
+        set_setting(self.user, "core", "timezone", "Asia/Tokyo")
+        photo = make_photo(
+            self.user, "clock.jpg", _at(9999, 12, 31, 23, 30), parent=self.folder
+        )
+
+        self.assertEqual(file_by_date(self.user, [photo.uuid]), 1)
+
+        self.assertEqual(self._path(photo), "Pictures/9999/12/clock.jpg")
+
     def test_reuses_the_year_and_month_folders(self):
         first = make_photo(self.user, "a.jpg", _at(2024, 7, 14), parent=self.folder)
         second = make_photo(self.user, "b.jpg", _at(2024, 7, 20), parent=self.folder)

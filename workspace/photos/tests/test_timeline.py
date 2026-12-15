@@ -32,6 +32,8 @@ from .images import make_photo
 
 User = get_user_model()
 PARIS = ZoneInfo("Europe/Paris")
+TOKYO = ZoneInfo("Asia/Tokyo")
+NEW_YORK = ZoneInfo("America/New_York")
 
 
 def _at(*args):
@@ -130,6 +132,75 @@ class TimelineOrderTests(TimelineTestCase):
         self.assertEqual(
             _shape(self._page(tz=UTC).entries), ["#2024-07", "2024-07-14", "late.jpg"]
         )
+
+
+class CalendarEdgeTests(TimelineTestCase):
+    """An instant on the first or the last day of the calendar can fall past
+    it in the viewer's zone, where no date holds it: EXIF takes 9999:12:31,
+    and 23:30 UTC that day is already the year 10000 in Tokyo. Such a photo
+    is filed on that edge day."""
+
+    def test_a_photo_past_the_last_day_is_filed_on_it(self):
+        make_photo(self.user, "clock.jpg", _at(9999, 12, 31, 23, 30))
+        make_photo(self.user, "older.jpg", _at(2024, 7, 14, 12))
+
+        self.assertEqual(
+            _shape(self._page(tz=TOKYO).entries),
+            [
+                "#9999-12",
+                "9999-12-31",
+                "clock.jpg",
+                "#2024-07",
+                "2024-07-14",
+                "older.jpg",
+            ],
+        )
+
+    def test_a_page_cut_past_the_last_day_runs_on_to_its_end(self):
+        make_photo(self.user, "clock.jpg", _at(9999, 12, 31, 23, 30))
+        # 18:00 on 9999-12-31 in Tokyo: the same day, read as such.
+        make_photo(self.user, "evening.jpg", _at(9999, 12, 31, 9))
+
+        page = self._page(tz=TOKYO, page_size=1)
+
+        self.assertEqual(
+            _shape(page.entries),
+            ["#9999-12", "9999-12-31", "clock.jpg", "evening.jpg"],
+        )
+        self.assertIsNone(page.next_cursor)
+
+    def test_the_page_after_it_opens_below_its_day(self):
+        make_photo(self.user, "clock.jpg", _at(9999, 12, 31, 23, 30))
+        make_photo(self.user, "older.jpg", _at(2024, 7, 14, 12))
+
+        first = self._page(tz=TOKYO, page_size=1)
+        second = self._page(parse_cursor(first.next_cursor), tz=TOKYO, page_size=1)
+
+        self.assertEqual(
+            _shape(second.entries), ["#2024-07", "2024-07-14", "older.jpg"]
+        )
+
+    def test_a_photo_before_the_first_day_is_filed_on_it(self):
+        # Still 0000-12-31 in New York, the day before the first one.
+        make_photo(self.user, "first-a.jpg", _at(1, 1, 1, 2))
+        make_photo(self.user, "first-b.jpg", _at(1, 1, 1, 3))
+
+        page = self._page(tz=NEW_YORK, page_size=1)
+
+        self.assertEqual(
+            _shape(page.entries),
+            ["#0001-01", "0001-01-01", "first-b.jpg", "first-a.jpg"],
+        )
+
+    def test_the_last_day_reads_up_past_its_end(self):
+        make_photo(self.user, "clock.jpg", _at(9999, 12, 31, 23, 30))
+        below = make_photo(self.user, "below.jpg", _at(2024, 7, 14, 12))
+
+        page = newer_page(
+            self._files(), parse_cursor(encode_cursor(below)), TOKYO, self._tiles
+        )
+
+        self.assertEqual(_shape(page.entries), ["#9999-12", "9999-12-31", "clock.jpg"])
 
 
 class TimelinePaginationTests(TimelineTestCase):
@@ -291,6 +362,19 @@ class DatePositionTests(TimelineTestCase):
 
     def test_undated_opens_the_undated_bucket(self):
         self.assertEqual(self._names("undated"), ["undated.jpg"])
+
+    def test_a_period_running_to_the_end_of_the_calendar_opens_at_the_top(self):
+        make_photo(self.user, "clock.jpg", _at(9999, 12, 31, 23, 30))
+
+        for raw in ("9999", "9999-12", "9999-12-31"):
+            with self.subTest(raw=raw):
+                position = parse_date_position(raw, TOKYO)
+
+                self.assertEqual(position, START)
+                self.assertEqual(
+                    _shape(self._page(position, tz=TOKYO).entries)[:3],
+                    ["#9999-12", "9999-12-31", "clock.jpg"],
+                )
 
     def test_a_date_opens_with_its_headers(self):
         page = self._page(parse_date_position("2024-07-02", UTC))
@@ -686,6 +770,20 @@ class YearCountsTests(TimelineTestCase):
 
         self.assertEqual(year_counts(library_files(self.user), PARIS), [(2024, 1)])
 
+    def test_a_photo_past_the_last_day_counts_in_its_year(self):
+        # Already the year 10000 in Tokyo.
+        make_photo(self.user, "clock.jpg", _at(9999, 12, 31, 23, 30))
+        make_photo(self.user, "eve.jpg", _at(9999, 12, 30, 20))
+
+        self.assertEqual(year_counts(library_files(self.user), TOKYO), [(9999, 2)])
+
+    def test_a_photo_before_the_first_day_counts_in_its_year(self):
+        # Still the year 0 in New York.
+        make_photo(self.user, "first.jpg", _at(1, 1, 1, 2))
+        make_photo(self.user, "second.jpg", _at(1, 1, 2, 12))
+
+        self.assertEqual(year_counts(library_files(self.user), NEW_YORK), [(1, 2)])
+
 
 class CursorTests(SimpleTestCase):
     def test_round_trip(self):
@@ -753,6 +851,21 @@ class ParseDatePositionTests(SimpleTestCase):
     def test_undated(self):
         self.assertEqual(parse_date_position("undated", UTC), Position(undated=True))
 
+    def test_a_period_ending_with_the_calendar_has_no_bound(self):
+        for raw in ("9999", "9999-12", "9999-12-31"):
+            with self.subTest(raw=raw):
+                self.assertEqual(parse_date_position(raw, TOKYO), START)
+
+    def test_the_periods_before_the_last_day_keep_theirs(self):
+        self.assertEqual(
+            parse_date_position("9999-11", TOKYO).before,
+            datetime(9999, 12, 1, tzinfo=TOKYO),
+        )
+        self.assertEqual(
+            parse_date_position("9999-12-30", TOKYO).before,
+            datetime(9999, 12, 31, tzinfo=TOKYO),
+        )
+
     def test_malformed(self):
         for raw in (
             "",
@@ -760,7 +873,6 @@ class ParseDatePositionTests(SimpleTestCase):
             "2024-13",
             "2023-02-29",
             "24-07-14",
-            "9999-12-31",
             "0000",
         ):
             with self.subTest(raw=raw):

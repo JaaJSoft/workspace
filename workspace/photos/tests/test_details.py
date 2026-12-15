@@ -202,6 +202,13 @@ class PhotoPropertiesSectionTests(TestCase):
 
         self.assertIn("July 15, 2024, 1:32 a.m.", self._panel(f))
 
+    def test_a_capture_date_past_the_viewers_last_day(self):
+        # Already the year 10000 in Tokyo: the date is told in UTC.
+        set_setting(self.user, "core", "timezone", "Asia/Tokyo")
+        f = make_photo(self.user, "a.jpg", datetime(9999, 12, 31, 23, 30, tzinfo=UTC))
+
+        self.assertIn("Dec. 31, 9999, 11:30 p.m.", self._panel(f))
+
     def test_hidden_without_a_row(self):
         f = upload(self.user, "a.jpg")
         MediaItem.objects.filter(file=f).delete()
@@ -276,6 +283,12 @@ class ShowInPhotosLinkTests(TestCase):
         f = make_photo(self.user, "a.jpg", datetime(2024, 7, 14, 16, 32, tzinfo=UTC))
 
         self.assertEqual(self._link(f)[1]["date"], "2024-07-15")
+
+    def test_a_photo_past_the_viewers_last_day_opens_on_it(self):
+        set_setting(self.user, "core", "timezone", "Asia/Tokyo")
+        f = make_photo(self.user, "a.jpg", datetime(9999, 12, 31, 23, 30, tzinfo=UTC))
+
+        self.assertEqual(self._link(f)[1]["date"], "9999-12-31")
 
     def test_an_undated_photo_opens_the_undated_bucket(self):
         f = make_photo(self.user, "a.jpg", None, iso=100)

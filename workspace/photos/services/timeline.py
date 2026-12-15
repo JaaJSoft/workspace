@@ -30,6 +30,7 @@ tiles in the order the album holds them.
 
 import re
 import uuid
+from calendar import monthrange
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import takewhile
@@ -49,6 +50,7 @@ from django.db.models.functions import ExtractYear
 from django.urls import reverse
 from django.utils import timezone
 
+from workspace.common.datetimes import localdate_or_utc
 from workspace.common.uuids import UUID_PATTERN
 from workspace.files.actions import ActionRegistry
 from workspace.files.models import File, FileFavorite
@@ -167,18 +169,19 @@ def parse_date_position(raw, tz):
         raise ValueError("malformed date")
     year = int(match["year"])
     month = int(match["month"] or 1)
-    try:
-        start = date(year, month, int(match["day"] or 1))
-        if match["day"]:
-            end = start + timedelta(days=1)
-        elif match["month"]:
-            end = date(year + month // 12, month % 12 + 1, 1)
-        else:
-            end = date(year + 1, 1, 1)
-        before = timezone.make_aware(datetime.combine(end, datetime.min.time()), tz)
-    except OverflowError as exc:
-        raise ValueError("date out of range") from exc
-    return Position(before=before)
+    start = date(year, month, int(match["day"] or 1))
+    if match["day"]:
+        last = start
+    elif match["month"]:
+        last = date(year, month, monthrange(year, month)[1])
+    else:
+        last = date(year, 12, 31)
+    # A period running to the end of the calendar has nothing newer: it
+    # opens at the top, where the photos past its last day are filed too.
+    if last == date.max:
+        return START
+    end = last + timedelta(days=1)
+    return Position(before=timezone.make_aware(datetime.combine(end, time.min), tz))
 
 
 def with_timeline_fields(files_qs, user):
@@ -272,14 +275,18 @@ def _uploaded_at(photo):
 def _on_the_day_of(instant, tz):
     """A test of whether an instant falls on the local day of *instant*.
 
-    Made against the bounds of that day: an instant past the last day a
-    date holds (EXIF takes 9999:12:31) has no local time to compare.
+    Made against the bounds of that day: an instant past the first or the
+    last day a date holds (EXIF takes 9999:12:31) has no local time to
+    compare, and belongs to that edge day (``localdate_or_utc``), which
+    therefore has no bound on that side.
     """
-    day = timezone.localtime(instant, tz).date()
+    day = localdate_or_utc(instant, tz)
     start = timezone.make_aware(datetime.combine(day, time.min), tz)
     if day == date.max:
         return lambda other: start <= other
     end = timezone.make_aware(datetime.combine(day + timedelta(days=1), time.min), tz)
+    if day == date.min:
+        return lambda other: other < end
     return lambda other: start <= other < end
 
 
@@ -503,7 +510,7 @@ def _entries(photos, position, tz, instant_of=_taken_at):
     """
     previous_day = None
     if position.continues_page and not position.undated:
-        previous_day = timezone.localtime(position.before, tz).date()
+        previous_day = localdate_or_utc(position.before, tz)
     undated_open = position.undated and position.continues_page
 
     entries = []
@@ -516,7 +523,7 @@ def _entries(photos, position, tz, instant_of=_taken_at):
                 undated_open = True
             entries.append({"kind": "photo", "file": photo})
             continue
-        day = timezone.localtime(taken_at, tz).date()
+        day = localdate_or_utc(taken_at, tz)
         if group is None or day != group["date"]:
             if previous_day is None or (day.year, day.month) != (
                 previous_day.year,
@@ -535,11 +542,30 @@ def _entries(photos, position, tz, instant_of=_taken_at):
     return entries
 
 
+def _local_year(field, tz):
+    """The year *field* falls in, in *tz*.
+
+    The photos past the first or the last day of the calendar there count in
+    the year of that edge day, as the timeline files them
+    (``localdate_or_utc``): taking their local year would overflow on
+    SQLite and read the year 10000 on PostgreSQL.
+    """
+    first_day_end = timezone.make_aware(
+        datetime.combine(date.min + timedelta(days=1), time.min), tz
+    )
+    last_day_start = timezone.make_aware(datetime.combine(date.max, time.min), tz)
+    return Case(
+        When(**{f"{field}__lt": first_day_end}, then=Value(date.min.year)),
+        When(**{f"{field}__gte": last_day_start}, then=Value(date.max.year)),
+        default=ExtractYear(field, tzinfo=tz),
+    )
+
+
 def year_counts(files_qs, tz):
     """``[(year, count), ...]`` newest first, then ``(None, count)`` if undated."""
     rows = (
         files_qs.filter(media_item__taken_at__isnull=False)
-        .annotate(year=ExtractYear("media_item__taken_at", tzinfo=tz))
+        .annotate(year=_local_year("media_item__taken_at", tz))
         .order_by()
         .values("year")
         .annotate(count=Count("pk"))

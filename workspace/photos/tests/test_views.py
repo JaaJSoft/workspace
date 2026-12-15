@@ -598,6 +598,76 @@ class PaginationTests(PhotosViewTestCase):
         self.assertEqual(self.client.get("/photos/timeline?cursor=x").status_code, 302)
 
 
+class LastDayOfTheCalendarTests(PhotosViewTestCase):
+    """A camera clock left at its last day: 23:30 UTC on 9999-12-31 is
+    already the year 10000 in Tokyo, which no date holds. The photo is
+    filed on the last day there is."""
+
+    def setUp(self):
+        super().setUp()
+        set_setting(self.user, "core", "timezone", "Asia/Tokyo")
+        self.clock = make_photo(self.user, "clock.jpg", _at(9999, 12, 31, 23, 30))
+        self.older = make_photo(self.user, "older.jpg", _at(2024, 7, 14, 12))
+
+    def test_the_timeline_files_it_on_the_last_day(self):
+        response = self.client.get("/photos")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            self._tiles(response), [str(self.clock.uuid), str(self.older.uuid)]
+        )
+        self.assertContains(response, 'data-day="9999-12-31"')
+        self.assertContains(response, 'data-taken-at="9999-12-31T23:30:00+00:00"')
+        self.assertEqual(
+            [(year["label"], year["url"]) for year in response.context["years"]],
+            [("9999", "/photos?date=9999"), ("2024", "/photos?date=2024")],
+        )
+
+    def test_the_next_page_goes_on_below_it(self):
+        with patch("workspace.photos.services.timeline.PAGE_SIZE", 1):
+            first = self.client.get("/photos")
+            second = self.client.get(_next_url(first))
+
+        self.assertEqual(self._tiles(first), [str(self.clock.uuid)])
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(self._tiles(second), [str(self.older.uuid)])
+        self.assertContains(second, 'data-month="2024-07"')
+
+    def test_its_year_month_and_day_open_on_it(self):
+        for value in ("9999", "9999-12", "9999-12-31"):
+            with self.subTest(date=value):
+                response = self.client.get("/photos", {"date": value})
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    self._tiles(response), [str(self.clock.uuid), str(self.older.uuid)]
+                )
+                self.assertIsNone(_previous_url(response))
+
+    def test_a_date_below_it_leads_up_to_it(self):
+        previous_url = _previous_url(self.client.get("/photos?date=2024"))
+
+        newer = self.client.get(previous_url)
+
+        self.assertEqual(newer.status_code, 200)
+        self.assertEqual(self._tiles(newer), [str(self.clock.uuid)])
+        self.assertContains(newer, 'data-day="9999-12-31"')
+
+    def test_recently_added_shows_it(self):
+        response = self.client.get("/photos?recent=1")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(str(self.clock.uuid), self._tiles(response))
+
+    def test_an_album_spans_up_to_the_last_day(self):
+        album = create_album(self.user, "Clocks", files=[self.clock, self.older])
+
+        response = self.client.get(f"/photos/albums/{album.uuid}")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "14 Jul 2024 - 31 Dec 9999")
+
+
 class RecentlyAddedTests(PhotosViewTestCase):
     def setUp(self):
         super().setUp()

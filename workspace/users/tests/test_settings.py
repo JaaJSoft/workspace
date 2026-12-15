@@ -8,6 +8,7 @@ from rest_framework import serializers
 
 from workspace.common.tests.parameter_limit import sqlite_parameter_limit
 from workspace.users.models import UserSetting
+from workspace.users.services import settings as settings_service
 from workspace.users.services.settings import (
     delete_setting,
     get_module_settings,
@@ -17,6 +18,7 @@ from workspace.users.services.settings import (
     get_user_time_formats,
     get_user_timezone,
     in_recipient_languages,
+    read_once,
     set_setting,
     write_settings,
 )
@@ -734,3 +736,100 @@ class ProfileSettingsTests(SettingsApiTestCase):
         custom = {"from": "#112233", "via": "#445566", "to": "#778899"}
         self.put("banner_palette", {**custom, "angle": 90})
         self.assertEqual(self.stored()["banner_palette"], custom)
+
+
+class ReadOnceTests(TestCase):
+    """What a request reads of the settings, in one read_once() block."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="reader", password="pass")
+        self.other = User.objects.create_user(username="other", password="pass")
+        set_setting(self.user, "core", "theme", "light")
+        set_setting(self.other, "core", "theme", "dark")
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
+    def _counting_reads(self):
+        return patch.object(
+            settings_service,
+            "_cached_module_settings",
+            wraps=settings_service._cached_module_settings,
+        )
+
+    def test_a_module_is_read_once_in_the_block(self):
+        with self._counting_reads() as reads, read_once():
+            get_setting(self.user, "core", "theme")
+            get_setting(self.user, "core", "timezone")
+            get_module_settings(self.user, "core")
+        self.assertEqual(reads.call_count, 1)
+
+    def test_every_read_reaches_the_cache_outside_a_block(self):
+        with self._counting_reads() as reads:
+            get_setting(self.user, "core", "theme")
+            get_setting(self.user, "core", "theme")
+        self.assertEqual(reads.call_count, 2)
+
+    def test_reads_reach_the_cache_again_once_the_block_ended(self):
+        with self._counting_reads() as reads:
+            with read_once():
+                get_setting(self.user, "core", "theme")
+            get_setting(self.user, "core", "theme")
+        self.assertEqual(reads.call_count, 2)
+
+    def test_each_user_and_module_is_read_apart(self):
+        with read_once():
+            self.assertEqual(get_setting(self.user, "core", "theme"), "light")
+            self.assertEqual(get_setting(self.other, "core", "theme"), "dark")
+            self.assertIsNone(get_setting(self.user, "mail", "theme"))
+
+    def test_a_write_in_the_block_is_read_back(self):
+        with read_once():
+            get_module_settings(self.user, "core")
+            set_setting(self.user, "core", "theme", "dark")
+            self.assertEqual(get_setting(self.user, "core", "theme"), "dark")
+            delete_setting(self.user, "core", "theme")
+            self.assertIsNone(get_setting(self.user, "core", "theme"))
+            write_settings(self.user, "core", {"theme": "cupcake"})
+            self.assertEqual(get_setting(self.user, "core", "theme"), "cupcake")
+
+    def test_a_write_in_a_nested_block_is_read_back_after_it(self):
+        with read_once():
+            get_module_settings(self.user, "core")
+            with read_once():
+                set_setting(self.user, "core", "theme", "dark")
+            self.assertEqual(get_setting(self.user, "core", "theme"), "dark")
+
+    def test_a_write_that_fails_midway_is_not_read_back(self):
+        """The second write reads the first one back before the rollback
+        takes it away."""
+        store = set_setting
+        written = []
+
+        def fail_on_the_second(user, module, key, value):
+            written.append(key)
+            if len(written) == 2:
+                get_module_settings(user, module)
+                raise RuntimeError("storage failed")
+            return store(user, module, key, value)
+
+        with read_once():
+            with (
+                patch.object(
+                    settings_service, "set_setting", side_effect=fail_on_the_second
+                ),
+                self.assertRaises(RuntimeError),
+            ):
+                write_settings(self.user, "profile", {"bio": "hello", "role": "dev"})
+            self.assertEqual(get_module_settings(self.user, "profile"), {})
+
+    def test_changing_what_a_read_returned_changes_no_later_read(self):
+        set_setting(self.user, "dashboard", "hidden", ["mail"])
+        with read_once():
+            first = get_module_settings(self.user, "dashboard")
+            first["hidden"].append("chat")
+            first["theme"] = "dark"
+            self.assertEqual(
+                get_module_settings(self.user, "dashboard"), {"hidden": ["mail"]}
+            )

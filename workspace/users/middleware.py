@@ -4,7 +4,27 @@ from django.utils import timezone, translation
 
 from workspace.common.prefetch import is_speculative
 from workspace.users.services import presence as presence_service
-from workspace.users.services.settings import get_user_language, get_user_timezone
+from workspace.users.services.settings import (
+    get_user_language,
+    get_user_timezone,
+    read_once,
+)
+
+
+class SettingsReadOnceMiddleware:
+    """Read each module of user settings once per request.
+
+    Above every reader of a setting: the timezone and language middlewares,
+    the context processors, the view. A streaming body runs after this
+    returns, so a stream open for minutes reads changes as they happen.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        with read_once():
+            return self.get_response(request)
 
 
 class AjaxLoginRedirectMiddleware:

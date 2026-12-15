@@ -16,10 +16,11 @@ from workspace.photos.queries import (
     library_files,
     library_groups,
     library_tags,
+    media_type_counts,
     unanalyzed_count,
 )
 
-from .images import make_photo, upload
+from .images import make_photo, make_video, upload
 
 User = get_user_model()
 
@@ -65,6 +66,36 @@ class LibraryTagsTests(TestCase):
         self.assertEqual(
             [(t.name, t.photo_count) for t in library_tags(self.user)],
             [("Summer", 2)],
+        )
+
+
+class MediaTypeCountsTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="alice", password="p")
+
+    def test_photos_and_videos_are_counted_apart(self):
+        make_photo(self.user, "a.jpg", _at(2024, 7, 14))
+        make_photo(self.user, "undated.jpg", None)
+        make_video(self.user, "clip.webm", _at(2024, 7, 20))
+
+        self.assertEqual(
+            media_type_counts(library_files(self.user)), {"photos": 2, "videos": 1}
+        )
+
+    def test_only_the_files_it_is_handed_count(self):
+        make_photo(self.user, "a.jpg", _at(2024, 7, 14))
+        clip = make_video(self.user, "clip.webm", _at(2024, 7, 20))
+
+        self.assertEqual(
+            media_type_counts(library_files(self.user).exclude(pk=clip.pk)),
+            {"photos": 1, "videos": 0},
+        )
+
+    def test_an_empty_library_counts_none_of_either(self):
+        upload(self.user, "unanalyzed.jpg")
+
+        self.assertEqual(
+            media_type_counts(library_files(self.user)), {"photos": 0, "videos": 0}
         )
 
 

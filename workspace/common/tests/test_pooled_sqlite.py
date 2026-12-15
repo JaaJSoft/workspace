@@ -19,6 +19,15 @@ from workspace.common.folding import SQLITE_FUNCTION
 from workspace.common.vectors.sqlite import sqlite_vec_loadable
 
 
+def is_open(raw):
+    """Whether a sqlite3 connection still answers: a closed one refuses."""
+    try:
+        raw.execute("SELECT 1")
+    except sqlite3.ProgrammingError:
+        return False
+    return True
+
+
 class PooledSqliteTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -198,16 +207,11 @@ class PooledSqliteTests(unittest.TestCase):
             code = 1
             try:
                 held.close()
-                code = 0
-                for raw in (idle_raw, held_raw):
-                    try:
-                        raw.execute("SELECT 1")
-                        code += 1
-                    except sqlite3.ProgrammingError:
-                        pass
+                code = sum(is_open(raw) for raw in (idle_raw, held_raw))
             finally:
                 os._exit(code)
         _, status = os.waitpid(pid, 0)
 
-        # 0: both closed in the child, the idle one before the fork.
+        # 0: no connection still open in the child, the idle one closed
+        # before the fork.
         self.assertEqual(os.waitstatus_to_exitcode(status), 0)

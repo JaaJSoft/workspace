@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from django.utils import timezone
 
-from ..tree_versions import trees_changed
 from .policy import blocked_statuses
 
 # What mark_safe did. Three outcomes rather than a boolean, because the two
@@ -66,7 +65,6 @@ def mark_safe(scan, *, user, reason=""):
     scan.overridden_by = user
     scan.override_reason = reason
     scan.save(update_fields=["overridden_at", "overridden_by", "override_reason"])
-    trees_changed(scan.file)
 
     restore_after_unblock(scan.file)
     return LIFTED

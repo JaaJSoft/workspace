@@ -22,7 +22,6 @@ from workspace.files.models import (
 from workspace.files.services import trash, tree
 from workspace.files.services.hard_delete import hard_delete_tree
 from workspace.files.services.sharing import share_file
-from workspace.files.services.tree_versions import trees_changed
 from workspace.photos.models import Album, MediaItem
 from workspace.photos.services.albums import create_album
 from workspace.photos.services.hidden import hide_files
@@ -130,31 +129,21 @@ class IndexTests(PhotosViewTestCase):
         self.assertContains(response, 'data-node-type="file"')
         self.assertContains(response, 'data-display-name="beach.jpg"')
 
-    def _query_counts(self):
-        """The queries of the first load after a write to the library, and of
-        the load after it, which reads the library's figures back."""
-        with CaptureQueriesContext(connection) as counting:
-            self.client.get("/photos")
-        with CaptureQueriesContext(connection) as kept:
-            self.client.get("/photos")
-        return len(counting), len(kept)
-
     def test_query_count_does_not_grow_with_the_page(self):
         tag = Tag.objects.create(owner=self.user, name="Summer")
-        first = make_photo(self.user, "first.jpg", _at(2024, 7, 14, 12))
-        FileTag.objects.create(file=first, tag=tag)
-        FileFavorite.objects.create(owner=self.user, file=first)
+        make_photo(self.user, "first.jpg", _at(2024, 7, 14, 12))
         self.client.get("/photos")  # warms the per-user settings cache
-        trees_changed(first)
 
-        small = self._query_counts()
+        with CaptureQueriesContext(connection) as small:
+            self.client.get("/photos")
         for day in range(1, 13):
             f = make_photo(self.user, f"p{day}.jpg", _at(2024, 6, day, 12))
             FileTag.objects.create(file=f, tag=tag)
             FileFavorite.objects.create(owner=self.user, file=f)
-        large = self._query_counts()
+        with CaptureQueriesContext(connection) as large:
+            self.client.get("/photos")
 
-        self.assertEqual(large, small)
+        self.assertEqual(len(large), len(small))
 
     @override_settings(FILES_MALWARE_SCAN_ENABLED=True)
     def test_quarantined_photo_is_hidden(self):
@@ -321,6 +310,22 @@ class FilterTests(PhotosViewTestCase):
         self.assertContains(response, 'href="/photos?date=2019"')
         self.assertContains(response, 'href="/photos?date=undated"')
 
+    def test_sidebar_years_are_the_users(self):
+        # Still New Year's Eve in Los Angeles, already New Year's Day in Tokyo.
+        make_photo(self.user, "eve.jpg", _at(2024, 1, 1, 5))
+
+        for zone, years in (
+            ("America/Los_Angeles", [("2024", 2), ("2023", 1)]),
+            ("Asia/Tokyo", [("2024", 3)]),
+        ):
+            with self.subTest(zone=zone):
+                set_setting(self.user, "core", "timezone", zone)
+                response = self.client.get("/photos")
+                self.assertEqual(
+                    [(y["label"], y["count"]) for y in response.context["years"]],
+                    years,
+                )
+
 
 class VideoTests(PhotosViewTestCase):
     def setUp(self):
@@ -434,6 +439,27 @@ class MediaTypeTabsTests(PhotosViewTestCase):
                 "/photos?scope=all&favorites=1&type=photo",
                 "/photos?scope=all&favorites=1&type=video",
             ],
+        )
+
+    def test_the_years_and_the_count_follow_the_type(self):
+        make_video(self.user, "old.webm", _at(2021, 5, 1, 12))
+        make_photo(self.user, "scan.png", None)
+
+        def figures(url):
+            response = self.client.get(url)
+            years = [(y["label"], y["count"]) for y in response.context["years"]]
+            return years, response.context["count_label"]
+
+        self.assertEqual(
+            figures("/photos"),
+            ([("2024", 2), ("2021", 1), ("Undated", 1)], "2 photos, 2 videos"),
+        )
+        self.assertEqual(
+            figures("/photos?type=video"), ([("2024", 1), ("2021", 1)], "2 videos")
+        )
+        self.assertEqual(
+            figures("/photos?type=photo"),
+            ([("2024", 1), ("Undated", 1)], "2 photos"),
         )
 
     def test_the_type_drops_the_date(self):

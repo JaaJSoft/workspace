@@ -18,15 +18,13 @@ from rest_framework.views import APIView
 from workspace.common.views import LinkView
 
 from ..actions import ActionRegistry
-from ..models import Tag
+from ..models import FileTag, Tag
 from ..serializers import TagMergeSerializer, TagSerializer
 from ..services.tags import (
     TagMergeError,
     merge_tags,
     purge_unused_tags,
-    tag_files,
     tags_with_usage,
-    untag_files,
 )
 from .context import NodeMixin
 
@@ -139,7 +137,7 @@ class FileTagView(NodeMixin, LinkView):
         return Tag.objects.filter(owner=self.request.user)
 
     def perform_link(self, tag, data):
-        tag_files(tag, [self.node.pk])
+        FileTag.objects.get_or_create(file=self.node, tag=tag)
 
     def perform_unlink(self, tag):
-        untag_files(tag, [self.node.pk])
+        FileTag.objects.filter(file=self.node, tag=tag).delete()

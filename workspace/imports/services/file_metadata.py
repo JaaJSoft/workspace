@@ -5,8 +5,7 @@ and must not end up with a second favorite or a second tag on the same file.
 """
 
 from workspace.files.models import FileFavorite, FileTag
-from workspace.files.services.tags import get_or_create_tag, tag_files
-from workspace.files.services.tree_versions import marks_changed
+from workspace.files.services.tags import get_or_create_tag
 
 
 def mark_favorites(owner, file_uuids) -> int:
@@ -17,7 +16,6 @@ def mark_favorites(owner, file_uuids) -> int:
         [FileFavorite(owner=owner, file_id=uuid) for uuid in missing],
         ignore_conflicts=True,
     )
-    marks_changed(owner.pk)
     return len(missing)
 
 
@@ -29,7 +27,10 @@ def apply_tag(owner, name, file_uuids) -> int:
     if tag is None:
         return 0
     missing = uuids - _existing(FileTag.objects.filter(tag=tag), uuids)
-    tag_files(tag, missing)
+    FileTag.objects.bulk_create(
+        [FileTag(tag=tag, file_id=uuid) for uuid in missing],
+        ignore_conflicts=True,
+    )
     return len(missing)
 
 

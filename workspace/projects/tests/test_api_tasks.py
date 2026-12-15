@@ -866,6 +866,7 @@ class TaskShapeTests(TaskApiMixin, APITestCase):
                 self.client.get(self.tasks_url)
             return len(context.captured_queries)
 
+        queries()  # fills the per-user caches, which a cold request reads
         few = queries()
         for i in range(5):
             create_task(

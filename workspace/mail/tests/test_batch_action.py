@@ -340,6 +340,8 @@ class BatchLabelTests(TwoMessageBatchMixin, TestCase):
             )
             for uid in range(10, 30)
         ]
+        # Fills the per-user caches, which a cold request reads.
+        _batch(self.client, "remove_label", self.messages, data)
         queries = {}
         for size, messages in (("few", self.messages), ("many", many)):
             for action in ("add_label", "remove_label"):

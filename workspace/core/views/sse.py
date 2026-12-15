@@ -183,7 +183,7 @@ class StreamView(APIView):
             "in. Open it again with the last `id` received: what was queued "
             "meanwhile is sent, for up to 5 minutes and 500 events.\n\n"
             "A page is also sent the signals of the moment (someone typing, a "
-            "call being set up); a token or a password is not."
+            "call being set up); a token is not."
         ),
         parameters=[StreamQuerySerializer],
         responses={(200, "text/event-stream"): OpenApiTypes.STR},

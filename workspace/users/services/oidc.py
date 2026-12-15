@@ -143,7 +143,7 @@ class WorkspaceOIDCBackend(OIDCAuthenticationBackend):
 
         Linking also disables the local password: from here on the IdP is the
         only interactive way in, and a pre-existing password left usable would
-        keep working on /login, HTTP Basic and WebDAV while being impossible
+        keep working on /login and WebDAV while being impossible
         to change (the password-change UI/API are locked for linked accounts).
         External clients use API tokens instead.
         """

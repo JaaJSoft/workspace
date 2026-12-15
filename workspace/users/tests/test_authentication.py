@@ -40,8 +40,8 @@ urlpatterns = [
 @override_settings(ROOT_URLCONF=__name__)
 class ApiCredentialsRunInTheUserLocaleTests(TestCase):
     """The session middlewares cannot see a user that DRF authenticates from
-    a header, so a script calling with a token or a password must still get
-    its owner's zone and language, as the same call from the browser does."""
+    a header, so a script calling with a token must still get its owner's
+    zone and language, as the same call from the browser does."""
 
     EXPECTED = {"zone": "Asia/Tokyo", "language": "fr"}
 
@@ -72,12 +72,6 @@ class ApiCredentialsRunInTheUserLocaleTests(TestCase):
     def test_a_token_runs_in_the_user_locale(self):
         self.assertEqual(self.locale(**self.token()), self.EXPECTED)
 
-    def test_a_password_runs_in_the_user_locale(self):
-        credentials = base64.b64encode(b"tokyo:pass").decode()
-        self.assertEqual(
-            self.locale(HTTP_AUTHORIZATION=f"Basic {credentials}"), self.EXPECTED
-        )
-
     def test_an_error_reads_in_the_user_language(self):
         resp = self.client.get("/api/v1/missing", **self.token())
         self.assertEqual(resp.status_code, 404)
@@ -87,3 +81,24 @@ class ApiCredentialsRunInTheUserLocaleTests(TestCase):
         self.locale(**self.token())
         self.assertEqual(timezone.get_current_timezone_name(), "UTC")
         self.assertEqual(translation.get_language(), settings.LANGUAGE_CODE)
+
+
+@override_settings(ROOT_URLCONF=__name__)
+class ApiRefusesAPasswordTests(TestCase):
+    """The API takes a session or a token, never the account password: a
+    password check costs a full PBKDF2 derivation, paid again on every call.
+    """
+
+    def test_a_password_is_answered_like_no_credentials(self):
+        User.objects.create_user(username="script", password="pass")
+        credentials = base64.b64encode(b"script:pass").decode()
+
+        with_password = self.client.get(
+            "/api/v1/active-locale", HTTP_AUTHORIZATION=f"Basic {credentials}"
+        )
+        anonymous = self.client.get("/api/v1/active-locale")
+
+        self.assertEqual(
+            (with_password.status_code, with_password.content),
+            (anonymous.status_code, anonymous.content),
+        )

@@ -1,6 +1,6 @@
 """Catch a page that redraws every Lucide icon of the document.
 
-A bare ``lucide.createIcons()`` - or ``initLucideIcons()``, or
+A bare ``lucide.createIcons()`` - or ``renderLucideIcons(document)``, or
 ``createIcons({ nodes })``, which Lucide ignores - replaces every
 ``[data-lucide]`` element of the document, already drawn svgs included, so
 the cost of an update grows with the whole page instead of with what changed.

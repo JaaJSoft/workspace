@@ -168,6 +168,7 @@ Same applies to: sorting in Python (`sorted(qs, key=...)` instead of `.order_by(
 | Nested `Subquery` without `OuterRef` | Likely a bug | Verify the correlation |
 | `.all()` on a related manager outside a prefetched context | Silent N+1 | Add `prefetch_related` at queryset origin |
 | `for obj in Model.objects.all()` (large table) | Memory | Use `.iterator(chunk_size=2000)` |
+| `deleted_at__isnull=True` on a `File` query reached through `pk__in`, `file_id__in` or a join (`file__deleted_at__isnull`) | SQLite plans from the `deleted_at` index and reads every live file of the instance | Drive from the user's rows with a correlated `Exists`, test the trash per UNION arm or via `_live_shares`; check with `files/tests/plans.py::instance_walks` (see *The trash column* in CLAUDE.md) |
 
 ## Output Format
 

@@ -96,6 +96,32 @@ class _GroupSerializer(serializers.ModelSerializer):
         fields = ["name", "permissions"]
 
 
+class _TypeSummaryReadingTheContext(_TypeSummary):
+    app = serializers.SerializerMethodField()
+
+    def get_app(self, content_type):
+        return self.context.get("app")
+
+
+class _PermissionWithContextSerializer(serializers.ModelSerializer):
+    content_type = SummaryField(_TypeSummaryReadingTheContext, read_only=True)
+
+    class Meta:
+        model = Permission
+        fields = ["codename", "content_type"]
+
+
+def _counting(summary, built):
+    """*summary*, appending to *built* each time a serializer of it is built."""
+
+    class Counted(summary):
+        def __init__(self, *args, **kwargs):
+            built.append(self)
+            super().__init__(*args, **kwargs)
+
+    return Counted
+
+
 class SummaryFieldTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -153,6 +179,68 @@ class SummaryFieldTests(TestCase):
             group, data={"permissions": [outside.pk]}, partial=True
         )
         self.assertFalse(refused.is_valid())
+
+    def test_each_row_of_a_list_reads_its_own_small_object(self):
+        permissions = list(
+            Permission.objects.filter(
+                content_type__in=[self.group_type, self.foreign_type]
+            ).order_by("codename")
+        )
+        data = _PermissionSerializer(permissions, many=True).data
+        self.assertEqual(
+            [row["content_type"] for row in data],
+            [
+                {
+                    "id": permission.content_type_id,
+                    "model": permission.content_type.model,
+                }
+                for permission in permissions
+            ],
+        )
+        self.assertEqual(
+            {row["content_type"]["model"] for row in data}, {"group", "contenttype"}
+        )
+
+    def test_the_small_object_is_read_with_the_serializers_context(self):
+        permissions = Permission.objects.filter(content_type=self.group_type)
+        data = _PermissionWithContextSerializer(
+            permissions, many=True, context={"app": "auth"}
+        ).data
+        self.assertEqual({row["content_type"]["app"] for row in data}, {"auth"})
+
+    def test_a_list_builds_each_summary_serializer_once(self):
+        """Building a serializer copies every field it declares: built for each
+        row, the summary costs a list more than reading its rows."""
+        built = []
+
+        class Permissions(serializers.ModelSerializer):
+            content_type = SummaryField(_counting(_TypeSummary, built), read_only=True)
+
+            class Meta:
+                model = Permission
+                fields = ["codename", "content_type"]
+
+        class Groups(serializers.ModelSerializer):
+            permissions = SummaryField(
+                _counting(_PermissionSummary, built), read_only=True, many=True
+            )
+
+            class Meta:
+                model = Group
+                fields = ["name", "permissions"]
+
+        rows = Permissions(Permission.objects.order_by("pk")[:6], many=True).data
+        self.assertEqual((len(rows), len(built)), (6, 1))
+
+        built.clear()
+        for name in ("editors", "readers", "owners"):
+            Group.objects.create(name=name).permissions.set(
+                Permission.objects.filter(content_type=self.group_type)
+            )
+        rows = Groups(Group.objects.order_by("name"), many=True).data
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(len(rows[0]["permissions"]), 4)
+        self.assertEqual(len(built), 1)
 
     def test_a_writable_relation_must_say_what_may_be_named(self):
         with self.assertRaises(AssertionError):

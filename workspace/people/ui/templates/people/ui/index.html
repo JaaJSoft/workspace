@@ -247,7 +247,159 @@
         {% endfor %}
       </select>
     </div>
+    {# Below lg the sidebar is off-canvas: the address books and lists it filters by sit here instead. #}
+    <div
+      class="lg:hidden flex gap-2 overflow-x-auto px-3 py-2 border-b border-base-300 [scrollbar-width:none]"
+      role="group"
+      aria-label="{% translate "Contacts to show" %}"
+    >
+      {% translate "All" context "address books" as all_chip %}
+      <button
+        type="button"
+        class="shrink-0 inline-flex items-center h-8 rounded-full border text-sm whitespace-nowrap transition-colors px-3 {% if not scope and not list_uuid %}bg-module/15 text-module border-module/40{% else %}border-base-300 text-base-content/70{% endif %}"
+        :class="{ 'bg-module/15 text-module border-module/40': scope === '' && !listUuid, 'border-base-300 text-base-content/70': scope !== '' || listUuid }"
+        @click="setScope('')"
+      >
+        {{ all_chip }}
+      </button>
+      <button
+        type="button"
+        class="shrink-0 inline-flex items-center h-8 rounded-full border text-sm whitespace-nowrap transition-colors px-3 {% if scope == 'mine' %}bg-module/15 text-module border-module/40{% else %}border-base-300 text-base-content/70{% endif %}"
+        :class="{ 'bg-module/15 text-module border-module/40': scope === 'mine', 'border-base-300 text-base-content/70': scope !== 'mine' }"
+        @click="setScope('mine')"
+      >
+        {% translate "My contacts" %}
+      </button>
+      <template x-for="group in visibleGroups()" :key="group.id">
+        <button
+          type="button"
+          class="shrink-0 inline-flex items-center h-8 rounded-full border text-sm whitespace-nowrap transition-colors px-3 gap-1.5"
+          :class="scope === 'group:' + group.id ? 'bg-module/15 text-module border-module/40' : 'border-base-300 text-base-content/70'"
+          @click="setScope('group:' + group.id)"
+        >
+          <i data-lucide="users-round" class="w-3.5 h-3.5"></i>
+          <span x-text="group.name"></span>
+        </button>
+      </template>
+      {% translate "Actions for %(name)s" as chip_actions_label %}
+      <template x-for="list in lists" :key="list.uuid">
+        <span
+          class="shrink-0 inline-flex items-center h-8 rounded-full border text-sm whitespace-nowrap transition-colors"
+          :class="listUuid === list.uuid ? 'bg-module/15 text-module border-module/40' : 'border-base-300 text-base-content/70'"
+        >
+          <button
+            type="button"
+            class="h-full flex items-center"
+            :class="listUuid === list.uuid ? 'pl-3' : 'px-3'"
+            @click="setList(list.uuid)"
+            x-text="list.name"
+          ></button>
+          {# The selected list's actions (rename, delete...) ride on its chip, where the sidebar has its row menu. #}
+          <button
+            type="button"
+            class="h-full flex items-center pl-1 pr-2"
+            x-show="listUuid === list.uuid"
+            :aria-label="interpolate('{{ chip_actions_label|escapejs }}', { name: list.name }, true)"
+            @click.stop="openCtxMenu($event, 'list', list)"
+          >
+            <i data-lucide="more-horizontal" class="w-4 h-4"></i>
+          </button>
+        </span>
+      </template>
+    </div>
     {% include "people/ui/partials/person_list.html" %}
+    {# The module's actions, in thumb reach where the sidebar holding them is off-canvas. #}
+    <nav
+      class="lg:hidden border-t border-base-300 bg-base-200 pb-[env(safe-area-inset-bottom)]"
+      aria-label="{% translate "People actions" %}"
+    >
+      <div
+        class="grid grid-flow-col auto-cols-fr h-16 [&>button]:flex [&>button]:flex-col [&>button]:items-center [&>button]:justify-center [&>button]:gap-1 [&>button]:text-xs [&>button]:text-base-content/70 [&>button]:transition-colors [&>button:active]:bg-base-300/60"
+      >
+        <button type="button" @click="openImport()">
+          <span class="flex items-center h-8">
+            <i data-lucide="upload" class="w-5 h-5"></i>
+          </span>
+          <span>{% translate "Import" %}</span>
+        </button>
+        {% translate "New" context "new contact" as new_contact_short %}
+        <button
+          type="button"
+          aria-label="{% translate "New contact" %}"
+          @click="newPerson()"
+        >
+          <span
+            class="flex items-center justify-center w-14 h-8 rounded-full bg-module text-module-content"
+          >
+            <i data-lucide="user-plus" class="w-5 h-5"></i>
+          </span>
+          <span class="font-medium text-module">{{ new_contact_short }}</span>
+        </button>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          @click="$refs.moreSheet.showModal()"
+        >
+          <span class="flex items-center h-8">
+            <i data-lucide="more-horizontal" class="w-5 h-5"></i>
+          </span>
+          <span>{% translate "More" %}</span>
+        </button>
+      </div>
+    </nav>
+    <dialog
+      x-ref="moreSheet"
+      id="people-more-sheet"
+      class="modal modal-bottom lg:hidden"
+      aria-labelledby="people-more-sheet-title"
+      x-init="attachSheetDrag($el)"
+    >
+      <div
+        class="modal-box touch-none select-none px-3 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]"
+      >
+        <div class="mx-auto mb-3 h-1 w-10 rounded-full bg-base-content/20"></div>
+        <h3
+          id="people-more-sheet-title"
+          class="px-3 pb-2 text-sm font-semibold text-base-content/60"
+        >
+          {% translate "More actions" %}
+        </h3>
+        <div
+          class="flex flex-col [&>button]:flex [&>button]:items-center [&>button]:gap-4 [&>button]:p-3 [&>button]:rounded-box [&>button]:text-left [&>button]:transition-colors [&>button:active]:bg-base-200"
+        >
+          <button type="button" @click="$refs.moreSheet.close(); openExport()">
+            <span
+              class="flex items-center justify-center w-11 h-11 shrink-0 rounded-full bg-module/15 text-module"
+            >
+              <i data-lucide="download" class="w-5 h-5"></i>
+            </span>
+            <span class="font-medium">{% translate "Export" %}</span>
+          </button>
+          <button type="button" @click="$refs.moreSheet.close(); newList()">
+            <span
+              class="flex items-center justify-center w-11 h-11 shrink-0 rounded-full bg-module/15 text-module"
+            >
+              <i data-lucide="list-plus" class="w-5 h-5"></i>
+            </span>
+            <span class="font-medium">{% translate "New list" %}</span>
+          </button>
+          <button
+            type="button"
+            @click="$refs.moreSheet.close(); document.getElementById('people-help-dialog').showModal()"
+          >
+            <span
+              class="flex items-center justify-center w-11 h-11 shrink-0 rounded-full bg-module/15 text-module"
+            >
+              <i data-lucide="circle-help" class="w-5 h-5"></i>
+            </span>
+            <span class="font-medium">{% translate "Help" %}</span>
+          </button>
+        </div>
+      </div>
+      <form method="dialog" class="modal-backdrop">
+        <button type="submit">{% translate "close" %}</button>
+      </form>
+    </dialog>
   </section>
   {% comment %}
     The empty state is a sibling of the swap target, not its content: closing
@@ -281,5 +433,6 @@
 {% block extra_scripts %}
   {# The panel is a fragment and cannot load scripts of its own: Cropper comes from the shell. #}
   <script src="{% static 'users/ui/js/vendor/cropper/cropper.js' %}"></script>
+  <script src="{% static 'ui/js/sheet_drag.js' %}"></script>
   <script src="{% static 'people/ui/js/people.js' %}"></script>
 {% endblock %}

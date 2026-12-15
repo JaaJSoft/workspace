@@ -75,8 +75,9 @@ def close_idle_connections():
             pool.close_idle()
 
 
-# So that a child inherits no idle connection open.
-os.register_at_fork(before=close_idle_connections)
+# So that a child inherits no idle connection open. Windows has no fork.
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(before=close_idle_connections)
 
 
 class DatabaseWrapper(base.DatabaseWrapper):

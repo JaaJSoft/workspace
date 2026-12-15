@@ -6,6 +6,8 @@ Each test opens its own SQLite file, whatever database the suite runs on.
 
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -189,6 +191,19 @@ class PooledSqliteTests(unittest.TestCase):
             child.ensure_connection()
 
         self.assertFalse(child.reused_from_pool)
+
+    def test_the_backend_imports_where_there_is_no_fork(self):
+        # As on Windows: neither fork() nor its hooks exist.
+        script = (
+            "import os; del os.fork, os.register_at_fork; "
+            "import workspace.common.db.pooled_sqlite.base"
+        )
+        root = Path(pooled.__file__).resolve().parents[4]
+        result = subprocess.run(
+            [sys.executable, "-c", script], cwd=root, capture_output=True, text=True
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(hasattr(os, "fork"), "fork() only")
     def test_a_child_inherits_no_connection_open_and_pools_none_it_inherits(self):

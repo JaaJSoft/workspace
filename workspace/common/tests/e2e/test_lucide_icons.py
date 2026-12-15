@@ -302,3 +302,162 @@ class ObserverScopeTests(PlaywrightTestCase):
             ),
             "lucide lucide-chevron-right",
         )
+
+
+class AlpineIconTests(PlaywrightTestCase):
+    """Icons Alpine binds and clones, against the vendored Alpine bundle.
+
+    The helper loads ahead of Alpine, as every page loads it, and the page's
+    own first draw and observer start once Alpine has, as lucide_boot.js
+    starts them on DOMContentLoaded.
+    """
+
+    ROW = (
+        '<li><i data-lucide="star" class="w-4" x-show="open"></i>'
+        '<template x-if="open"><span><i data-lucide="bell" :class="{ on: open }"></i></span></template>'
+        '<span x-text="row"></span></li>'
+    )
+
+    def start(self, body, observe=True):
+        self.page.set_content(f"<!doctype html><html><body>{body}</body></html>")
+        self.page.add_script_tag(path=str(STATIC / "vendor" / "lucide" / "lucide.js"))
+        self.page.add_script_tag(path=str(STATIC / "lucide.js"))
+        self.page.add_script_tag(path=str(STATIC / "vendor" / "alpine" / "alpine.js"))
+        if observe:
+            self.page.evaluate("() => { initLucideIcons(); observeLucideIcons(); }")
+
+    def listing(self, observe=True):
+        self.start(
+            '<div x-data="{ open: true, rows: [] }">'
+            f'<ul><template x-for="row in rows" :key="row">{self.ROW}</template></ul></div>',
+            observe=observe,
+        )
+
+    def test_an_x_for_row_is_drawn_and_bound(self):
+        self.listing()
+        state = self.page.evaluate(
+            """async () => {
+              const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+              const scope = Alpine.$data(document.querySelector('[x-data]'));
+              const read = () => Array.from(document.querySelectorAll('li'), (li) => ({
+                star: li.querySelector('svg[data-lucide="star"]')?.style.display ?? null,
+                bell: li.querySelector('svg[data-lucide="bell"]')?.getAttribute('class') ?? null,
+                placeholders: li.querySelectorAll('[data-lucide]:not(svg)').length,
+              }));
+              scope.rows = ['a', 'b'];
+              await frames();
+              const open = read();
+              scope.open = false;
+              await frames();
+              return { open, closed: read() };
+            }"""
+        )
+        drawn = {"star": "", "bell": "lucide lucide-bell on", "placeholders": 0}
+        self.assertEqual(state["open"], [drawn, drawn])
+        closed = {"star": "none", "bell": None, "placeholders": 0}
+        self.assertEqual(state["closed"], [closed, closed])
+
+    def test_an_x_for_row_comes_out_drawn_without_the_observer(self):
+        # Drawn in the template, before Alpine clones it: nothing is left for
+        # the observer to swap on the next frame.
+        self.listing(observe=False)
+        rows = self.page.evaluate(
+            """async () => {
+              Alpine.$data(document.querySelector('[x-data]')).rows = ['a', 'b'];
+              await Alpine.nextTick();
+              return Array.from(document.querySelectorAll('li'), (li) => ({
+                drawn: Array.from(li.querySelectorAll('svg[data-lucide]'), (svg) => svg.getAttribute('data-lucide')),
+                placeholders: li.querySelectorAll('[data-lucide]:not(svg)').length,
+              }));
+            }"""
+        )
+        row = {"drawn": ["star", "bell"], "placeholders": 0}
+        self.assertEqual(rows, [row, row])
+
+    def test_an_icon_named_by_a_binding_follows_it(self):
+        # Alpine names these as it starts, before the observer is there: an
+        # svg drawn under the name the markup gives would keep its paths.
+        self.start(
+            "<div x-data=\"{ icon: 'star', rows: [{ id: 1, icon: 'star' }] }\">"
+            '<i data-lucide="bell" class="page" :data-lucide="icon"></i><ul>'
+            '<template x-for="row in rows" :key="row.id"><li>'
+            '<i data-lucide="bell" class="named" :data-lucide="row.icon"></i>'
+            '<i class="bound" :data-lucide="row.icon"></i>'
+            "</li></template></ul></div>"
+        )
+        state = self.page.evaluate(
+            """async () => {
+              const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+              const read = () => Array.from(document.querySelectorAll('svg'), (svg) => svg.getAttribute('class'));
+              await frames();
+              const first = read();
+              const scope = Alpine.$data(document.querySelector('[x-data]'));
+              scope.icon = 'inbox';
+              scope.rows[0].icon = 'inbox';
+              await frames();
+              return { first, then: read() };
+            }"""
+        )
+        self.assertEqual(
+            state,
+            {
+                "first": [
+                    "lucide lucide-star page",
+                    "lucide lucide-star named",
+                    "lucide lucide-star bound",
+                ],
+                "then": [
+                    "lucide lucide-inbox page",
+                    "lucide lucide-inbox named",
+                    "lucide lucide-inbox bound",
+                ],
+            },
+        )
+
+    def test_an_icon_named_by_an_object_binding_is_drawn_under_that_name(self):
+        self.start(
+            "<div x-data=\"{ icon: 'star', rows: [{ id: 1, icon: 'star' }] }\">"
+            '<i data-lucide="bell" class="page" x-bind="{ \'data-lucide\': icon }"></i><ul>'
+            '<template x-for="row in rows" :key="row.id"><li>'
+            '<i data-lucide="bell" class="row" x-bind="{ \'data-lucide\': row.icon }"></i>'
+            "</li></template></ul></div>"
+        )
+        drawn = self.page.evaluate(
+            """async () => {
+              await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+              return Array.from(document.querySelectorAll('svg'), (svg) => svg.getAttribute('class'));
+            }"""
+        )
+        self.assertEqual(drawn, ["lucide lucide-star page", "lucide lucide-star row"])
+
+    def test_the_page_icons_are_drawn_before_alpine_binds_them(self):
+        self.start(
+            '<div x-data="{ open: true, seen: null,'
+            " init() { this.seen = this.$el.querySelector('[data-lucide]').tagName.toLowerCase() } }\">"
+            '<i data-lucide="star" x-show="open"></i></div>',
+            observe=False,
+        )
+        state = self.page.evaluate(
+            """async () => {
+              const scope = Alpine.$data(document.querySelector('[x-data]'));
+              const svg = document.querySelector('svg[data-lucide="star"]');
+              scope.open = false;
+              // x-show hides on a nextTick of its own.
+              await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+              return { seen: scope.seen, hidden: svg?.style.display === 'none' };
+            }"""
+        )
+        self.assertEqual(state, {"seen": "svg", "hidden": True})
+
+    def test_drawing_the_page_again_leaves_its_drawn_icons_alone(self):
+        self.start(
+            '<div x-data="{}"><i data-lucide="star"></i></div><i data-lucide="bell"></i>'
+        )
+        kept = self.page.evaluate(
+            """() => {
+              const before = Array.from(document.querySelectorAll('svg[data-lucide]'));
+              initLucideIcons();
+              return before.length === 2 && before.every((svg) => svg.isConnected);
+            }"""
+        )
+        self.assertTrue(kept)

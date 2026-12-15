@@ -21,7 +21,7 @@ CONVERSATION_COUNT = 30
 
 GEOMETRY = """() => {
   const box = el => Math.round(el.getBoundingClientRect().height);
-  const listWrapper = document.querySelector('#conversation-list').parentElement;
+  const listWrapper = document.querySelector('#conversation-list').closest('.overflow-y-auto');
   const aside = document.querySelector('.drawer-side aside');
   return {
     viewport: window.innerHeight,

@@ -307,7 +307,7 @@
           {% endwith %}
         </ul>
       </div>
-      {# Below lg the header's create buttons live here, in thumb reach, with Help and Preferences around them. #}
+      {# Below lg the header's create buttons live here, in thumb reach, between Help and Preferences. #}
       <nav
         class="lg:hidden border-t border-base-300 bg-base-200 pb-[env(safe-area-inset-bottom)]"
         aria-label="{% translate 'Chat actions' %}"
@@ -324,22 +324,55 @@
             </span>
             <span>{% translate "Help" %}</span>
           </button>
-          <button type="button" @click="showNewConversationDialog()">
-            <span
-              class="flex items-center justify-center w-14 h-8 rounded-full bg-module text-module-content"
-            >
-              <i data-lucide="plus" class="w-5 h-5"></i>
-            </span>
-            <span class="font-medium text-module">{{ new_conversation_short }}</span>
-          </button>
           {% if ai_enabled %}
-            <button type="button" @click="botFilter = ''; showBotPicker = true">
-              <span
-                class="flex items-center justify-center w-14 h-8 rounded-full bg-secondary/15 text-secondary"
+            {# One create button for both kinds of conversation, through a menu. #}
+            <div class="dropdown dropdown-top dropdown-center flex">
+              <button
+                type="button"
+                tabindex="0"
+                class="w-full flex flex-col items-center justify-center gap-1 text-xs transition-colors active:bg-base-300/60"
+                aria-haspopup="menu"
               >
-                <i data-lucide="sparkles" class="w-5 h-5"></i>
+                <span
+                  class="flex items-center justify-center w-14 h-8 rounded-full bg-module text-module-content"
+                >
+                  <i data-lucide="plus" class="w-5 h-5"></i>
+                </span>
+                <span class="font-medium text-module">{{ new_conversation_short }}</span>
+              </button>
+              <ul
+                tabindex="0"
+                role="menu"
+                class="dropdown-content menu gap-1 bg-base-100 border border-base-300 rounded-box shadow-lg w-56 mb-2 z-50"
+              >
+                <li>
+                  <a
+                    role="menuitem"
+                    @click="document.activeElement.blur(); showNewConversationDialog()"
+                  >
+                    <i data-lucide="message-square-plus" class="w-4 h-4 text-module"></i>
+                    {% translate "New conversation" %}
+                  </a>
+                </li>
+                <li>
+                  <a
+                    role="menuitem"
+                    @click="document.activeElement.blur(); botFilter = ''; showBotPicker = true"
+                  >
+                    <i data-lucide="sparkles" class="w-4 h-4 text-secondary"></i>
+                    {% translate "New AI Chat" %}
+                  </a>
+                </li>
+              </ul>
+            </div>
+          {% else %}
+            <button type="button" @click="showNewConversationDialog()">
+              <span
+                class="flex items-center justify-center w-14 h-8 rounded-full bg-module text-module-content"
+              >
+                <i data-lucide="plus" class="w-5 h-5"></i>
               </span>
-              <span class="font-medium text-secondary">{% translate "AI" %}</span>
+              <span class="font-medium text-module">{{ new_conversation_short }}</span>
             </button>
           {% endif %}
           <button

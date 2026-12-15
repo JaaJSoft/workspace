@@ -5,9 +5,8 @@ from django.utils.functional import SimpleLazyObject
 
 from workspace.core.changelog import get_latest_version
 from workspace.core.module_registry import SearchScope
-from workspace.core.serializers import CommandSerializer
 from workspace.core.services.module_visibility import current_module, visible_modules
-from workspace.core.services.search import list_commands
+from workspace.core.services.palette import command_palette
 from workspace.core.setting_keys import (
     CHANGELOG_LAST_SEEN_VERSION,
     MODULE,
@@ -81,7 +80,7 @@ def workspace_modules(request):
     # the palette builds it. A lazy object would not get through json_script,
     # whose encoder needs a real list.
     def palette_commands():
-        return CommandSerializer(list_commands(request.user), many=True).data
+        return command_palette(request.user)
 
     return {
         "workspace_blur_from": blur_from(blur_preference),

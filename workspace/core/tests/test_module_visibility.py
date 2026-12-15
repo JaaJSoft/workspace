@@ -310,24 +310,22 @@ class ContextProcessorVisibilityTests(TestCase):
             )
         )
 
-    @patch("workspace.core.context_processors.CommandSerializer")
-    @patch("workspace.core.services.search.registry")
+    @patch("workspace.core.context_processors.command_palette")
     @patch("workspace.core.services.module_visibility.registry")
     def test_the_palette_is_built_only_by_a_template_that_draws_it(
-        self, svc_registry, search_registry, serializer
+        self, svc_registry, palette
     ):
         svc_registry.get_active.return_value = [_module("files")]
-        search_registry.get_active_commands.return_value = []
-        serializer.return_value.data = [{"name": "Files"}]
+        palette.return_value = [{"name": "Files"}]
 
         ctx = self._ctx(self.normal)
         Template("{{ workspace_current_module }}").render(Context(ctx))
-        serializer.assert_not_called()
+        palette.assert_not_called()
 
         html = Template(
             '{{ workspace_commands|json_script:"workspace-commands" }}'
         ).render(Context(ctx))
-        serializer.assert_called_once()
+        palette.assert_called_once_with(self.normal)
         self.assertIn('[{"name": "Files"}]', html)
 
 

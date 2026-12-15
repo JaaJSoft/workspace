@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
@@ -381,3 +383,74 @@ class CachedTests(TestCase):
     def test_invalidate_unknown_tag_is_safe(self):
         # No entries with this tag - should not error
         invalidate_tags("never-used")
+
+
+class _Interrupted:
+    """The cache, running *meanwhile* once, right after the first call it
+    serves: another writer slipping in the middle of a bump."""
+
+    def __init__(self, meanwhile):
+        self._meanwhile = meanwhile
+
+    def __getattr__(self, name):
+        method = getattr(cache, name)
+
+        def call(*args, **kwargs):
+            result = method(*args, **kwargs)
+            meanwhile, self._meanwhile = self._meanwhile, None
+            if meanwhile is not None:
+                meanwhile()
+            return result
+
+        return call
+
+
+class TagVersionRaceTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.calls = []
+
+        @cached(key="k", ttl=60, tags=["t"])
+        def count():
+            self.calls.append(1)
+            return len(self.calls)
+
+        self.count = count
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_a_bump_overlapping_others_never_takes_the_version_back(self):
+        invalidate_tags("t")
+
+        def meanwhile():
+            # Two writes and a read land while the first bump is under way.
+            invalidate_tags("t")
+            invalidate_tags("t")
+            self.count()
+
+        with patch("workspace.common.cache.cache", _Interrupted(meanwhile)):
+            invalidate_tags("t")
+        invalidate_tags("t")  # a later write
+        self.count()
+
+        self.assertEqual(len(self.calls), 2)
+
+    def test_a_read_made_before_the_write_commits_is_not_served_after_it(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            invalidate_tags("t")
+            # Another request, reading the rows as they were before the commit.
+            self.count()
+        self.count()
+
+        self.assertEqual(len(self.calls), 2)
+
+    def test_a_write_rolled_back_costs_one_recount(self):
+        self.count()
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            invalidate_tags("t")
+        self.count()
+        self.count()
+
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(len(callbacks), 1)

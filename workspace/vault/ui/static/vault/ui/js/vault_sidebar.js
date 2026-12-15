@@ -36,8 +36,12 @@ window.vaultSidebar = function vaultSidebar() {
       narrow.addEventListener('change', this._onNarrowChange);
     },
 
+    // A lock takes the sidebar away, the idle timer's as much as the button.
+    // The drawer's checkbox lives outside it and outlives it: left checked,
+    // the next unlock on a phone would open the drawer over the listing.
     destroy() {
       narrow.removeEventListener('change', this._onNarrowChange);
+      this.closeDrawer();
     },
 
     // Choosing a view, a tag or a vault on a phone lands on the listing

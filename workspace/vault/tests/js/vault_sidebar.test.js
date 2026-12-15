@@ -92,6 +92,15 @@ test('the resize listener goes with the sidebar', () => {
   assert.equal(listeners.size, 0);
 });
 
+test('a lock closes the drawer it takes the sidebar out of', () => {
+  // The idle timer locks without anyone touching the sidebar. The drawer's
+  // checkbox outlives it, and left checked it would open the drawer over the
+  // listing on the next unlock.
+  const { instance, toggle } = sidebar({ narrow: true });
+  instance.destroy();
+  assert.equal(toggle.checked, false);
+});
+
 test('choosing something closes the drawer', () => {
   const { instance, toggle } = sidebar({ narrow: true });
   instance.closeDrawer();

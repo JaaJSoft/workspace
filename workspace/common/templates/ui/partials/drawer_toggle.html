@@ -5,12 +5,15 @@ needs to reveal the drawer. Params:
 - class: extra classes, e.g. "lg:hidden" to hide it on desktop where the drawer
          is pinned open (`lg:drawer-open`)
 - label: accessible label (default "Open menu")
+The focus lands on the drawer's hidden checkbox, not on this label: daisyUI
+draws the focus ring on a `label.drawer-button` inside `.drawer-content`, so
+without that class a keyboard user cannot see where they are.
 {% endcomment %}
 {% load i18n %}
 {% translate "Open menu" as default_label %}
 <label
   for="{{ drawer_id }}"
-  class="btn btn-ghost btn-sm btn-square cursor-pointer {{ class }}"
+  class="drawer-button btn btn-ghost btn-sm btn-square cursor-pointer {{ class }}"
   aria-label="{{ label|default:default_label }}"
 >
   <i data-lucide="menu" class="w-5 h-5"></i>

@@ -184,6 +184,10 @@ msgctxt "new conversation"
 msgid "New"
 msgstr "Nouvelle"
 
+#: ui/templates/chat/ui/index.html
+msgid "Chat actions"
+msgstr "Actions du chat"
+
 #: ui/templates/chat/ui/index.html ui/templates/chat/ui/partials/_composer.html
 #: ui/templates/chat/ui/partials/conversation_list.html
 msgid "New chat"

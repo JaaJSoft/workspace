@@ -103,11 +103,11 @@
           <div
             x-show="!sidebarCollapsed()"
             x-transition
-            class="flex items-center gap-0.5{% if workspace_sidebar_collapsed %} lg:hidden{% endif %}"
+            class="flex items-center gap-0.5 max-lg:hidden{% if workspace_sidebar_collapsed %} lg:hidden{% endif %}"
             :class="{ 'lg:hidden': collapsed }"
           >
-            {# Below lg, Preferences is the item at the bottom of the list, which opens it as a dialog. #}
-            <div class="max-lg:hidden">
+            {# Below lg these actions are the bar at the bottom of the list, where Preferences opens as a dialog. #}
+            <div>
               {% include "ui/partials/preferences_popover.html" with component="chatPreferences()" content="chat/ui/partials/_preferences_content.html" accent="text-module" button_class="hover:text-module" close_on_event="chat-run-diagnostic" %}
             </div>
             {% if ai_enabled %}
@@ -307,14 +307,52 @@
           {% endwith %}
         </ul>
       </div>
-      <div class="border-t border-base-300 py-2 px-3 lg:hidden">
-        <ul
-          class="menu menu-horizontal p-0 w-full flex-nowrap gap-1 [&>li]:flex-1"
+      {# Below lg the header's create buttons live here, in thumb reach, with Help and Preferences around them. #}
+      <nav
+        class="lg:hidden border-t border-base-300 bg-base-200 pb-[env(safe-area-inset-bottom)]"
+        aria-label="{% translate 'Chat actions' %}"
+      >
+        <div
+          class="grid grid-flow-col auto-cols-fr h-16 [&>button]:flex [&>button]:flex-col [&>button]:items-center [&>button]:justify-center [&>button]:gap-1 [&>button]:text-xs [&>button]:text-base-content/70 [&>button]:transition-colors [&>button:active]:bg-base-300/60"
         >
-          {% include "ui/partials/drawer_item.html" with icon="circle-help" label=_("Help") color="module" onclick="document.getElementById('chat-help-dialog').showModal()" collapse_expr="false" %}
-          {% include "ui/partials/drawer_item.html" with icon="sliders-horizontal" label=_("Preferences") color="module" onclick="document.getElementById('chat-prefs-dialog').showModal()" collapse_expr="false" %}
-        </ul>
-      </div>
+          <button
+            type="button"
+            @click="document.getElementById('chat-help-dialog').showModal()"
+          >
+            <span class="flex items-center h-8">
+              <i data-lucide="circle-help" class="w-5 h-5"></i>
+            </span>
+            <span>{% translate "Help" %}</span>
+          </button>
+          <button type="button" @click="showNewConversationDialog()">
+            <span
+              class="flex items-center justify-center w-14 h-8 rounded-full bg-module text-module-content"
+            >
+              <i data-lucide="plus" class="w-5 h-5"></i>
+            </span>
+            <span class="font-medium text-module">{{ new_conversation_short }}</span>
+          </button>
+          {% if ai_enabled %}
+            <button type="button" @click="botFilter = ''; showBotPicker = true">
+              <span
+                class="flex items-center justify-center w-14 h-8 rounded-full bg-secondary/15 text-secondary"
+              >
+                <i data-lucide="sparkles" class="w-5 h-5"></i>
+              </span>
+              <span class="font-medium text-secondary">{% translate "AI" %}</span>
+            </button>
+          {% endif %}
+          <button
+            type="button"
+            @click="document.getElementById('chat-prefs-dialog').showModal()"
+          >
+            <span class="flex items-center h-8">
+              <i data-lucide="sliders-horizontal" class="w-5 h-5"></i>
+            </span>
+            <span>{% translate "Preferences" %}</span>
+          </button>
+        </div>
+      </nav>
     </aside>
   </div>
 

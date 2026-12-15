@@ -37,6 +37,7 @@ from workspace.files.models import File
 from workspace.files.sensitivity import MAX_LEVEL, blur_from
 from workspace.files.services.raster_formats import RASTER_LABELS
 from workspace.files.services.scanning.policy import exclude_blocked, is_blocked
+from workspace.files.services.tree_versions import trees_changed, trees_of_changed
 
 from ..models import MediaItem
 from .analysis import library_candidates, media_type_for
@@ -195,6 +196,8 @@ def check_photo(file_obj):
         ),
     )
     if written:
+        # What the Hide preference leaves out of the library may change.
+        trees_changed(file_obj)
         if score is None:
             _RESULTS.labels(result="undecodable").inc()
         else:
@@ -244,9 +247,11 @@ def _video_score(file_obj, backend):
 def mark_sensitive(file_uuids, sensitive):
     """Mark the photos and videos *file_uuids* sensitive or not, by hand;
     returns how many were marked. Files outside the library are skipped."""
-    return MediaItem.objects.filter(file_id__in=file_uuids).update(
+    marked = MediaItem.objects.filter(file_id__in=file_uuids).update(
         sensitive_by_user=sensitive, sensitive_level=MAX_LEVEL if sensitive else 0
     )
+    trees_of_changed(file_uuids)
+    return marked
 
 
 def sensitive_level_expression():

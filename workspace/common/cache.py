@@ -39,6 +39,7 @@ from functools import wraps
 from urllib.parse import urlencode
 
 from django.core.cache import cache
+from django.db import transaction
 from rest_framework.response import Response
 
 
@@ -113,9 +114,16 @@ def invalidate(view_name, user=None):
 # This avoids the "delete every key matching a pattern" dance (needing Redis
 # SCAN or a tag→keys map with race conditions) and works uniformly on LocMem
 # and Redis.
+#
+# A version only ever goes up. Read and written back by two writers at once,
+# it could go down: an entry stored under the higher version would then be
+# served again after the next write, which only brings the counter back to it.
 
 _CACHED_MISS = object()
 _TAG_VERSION_PREFIX = "cache:v:"
+# The version of a tag nobody bumped yet. It is never written: the first bump
+# writes the one after it.
+_FIRST_VERSION = 1
 
 
 def _resolve(spec, args, kwargs):
@@ -123,13 +131,27 @@ def _resolve(spec, args, kwargs):
     return spec(*args, **kwargs) if callable(spec) else spec
 
 
-def _tag_version(tag):
-    vkey = f"{_TAG_VERSION_PREFIX}{tag}"
-    v = cache.get(vkey)
-    if v is None:
-        cache.set(vkey, 1, None)
-        return 1
-    return v
+def _version_key(tag):
+    return f"{_TAG_VERSION_PREFIX}{tag}"
+
+
+def _tag_versions(tags):
+    """The current version of each of *tags*, in order, in one round trip."""
+    keys = [_version_key(tag) for tag in tags]
+    found = cache.get_many(keys)
+    return [found.get(key, _FIRST_VERSION) for key in keys]
+
+
+def _bump(tags):
+    for tag in tags:
+        key = _version_key(tag)
+        try:
+            cache.incr(key)
+        except ValueError:
+            # Never bumped. add(), not set(): a bump that got here first
+            # keeps its count, and this one goes on top of it.
+            if not cache.add(key, _FIRST_VERSION + 1, None):
+                cache.incr(key)
 
 
 def invalidate_tags(*tags):
@@ -138,11 +160,23 @@ def invalidate_tags(*tags):
     Every cache entry whose key embeds the old version is now unreachable;
     it will be evicted by TTL. Call this in any write path that changes the
     data a cached reader relies on.
+
+    Inside a transaction the tags are bumped twice: now, so a read later in
+    the same transaction finds its own write, and again once it commits. A
+    read made meanwhile by another request saw the rows as they were before
+    the commit and stored them under the version the first bump created;
+    without the second, that entry would be served until the next write.
+
+    A rollback drops the second bump. What the transaction read back of its
+    own writes after the first stays cached under it, so a caller doing that
+    in a transaction that may roll back bumps again once it ends, whichever
+    way (``users/services/settings.py``).
     """
-    for tag in tags:
-        vkey = f"{_TAG_VERSION_PREFIX}{tag}"
-        current = cache.get(vkey) or 1
-        cache.set(vkey, current + 1, None)
+    _bump(tags)
+    if transaction.get_connection().in_atomic_block:
+        # Robust: a cache that fails now must not turn a write that committed
+        # into an error.
+        transaction.on_commit(lambda: _bump(tags), robust=True)
 
 
 def cached(*, key, ttl, tags=None):
@@ -172,7 +206,7 @@ def cached(*, key, ttl, tags=None):
             base_key = _resolve(key, args, kwargs)
             tag_list = _resolve(tags, args, kwargs) or []
             if tag_list:
-                versions = "|".join(str(_tag_version(t)) for t in tag_list)
+                versions = "|".join(str(v) for v in _tag_versions(tag_list))
                 full_key = f"{base_key}|v:{versions}"
             else:
                 full_key = base_key

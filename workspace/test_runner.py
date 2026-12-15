@@ -20,10 +20,11 @@ under the production audience (``staff``) a preview module refuses every
 request they make, so its own tests would test nothing but the refusal. The
 tests of the audience itself override the setting back.
 
-Each test starts on empty event logs. Without Redis a process keeps them in
-memory (``workspace.core.event_log``), where they outlive a test as the
-in-memory cache does, and user ids repeat from one test to the next: a test
-reading what a user was told would find what the previous one queued.
+Each test starts on empty event logs and an empty cache. Without Redis a
+process keeps both in memory (``workspace.core.event_log``, ``LocMemCache``),
+where they outlive a test, and user ids repeat from one test to the next: a
+test reading what a user was told would find what the previous one queued,
+and one reading a figure cached for a user would find the previous one's.
 
 The vault's test algorithms (``VAULT_TEST_SUITES``) are enabled suite-wide
 too, so the dispatch they exist to prove is exercised by every test. Unlike the
@@ -125,8 +126,10 @@ def forbid_model_requests():
     models.ALLOW_MODEL_REQUESTS = False
 
 
-def start_tests_on_empty_event_logs():
-    """Empty the in-memory event logs before each test of this process, once.
+def start_tests_on_empty_memory():
+    """Empty the in-memory event logs and caches before each test of this
+    process, once. A log or a cache on Redis is left alone: the run does not
+    own that server.
 
     Called by the parent and again by every ``--parallel`` worker, like the
     row-write guard.
@@ -134,18 +137,24 @@ def start_tests_on_empty_event_logs():
     from django.test import SimpleTestCase
 
     run = SimpleTestCase._setup_and_call
-    if getattr(run, "empties_event_logs", False):
+    if getattr(run, "empties_memory", False):
         return
 
     def _setup_and_call(self, result, debug=False):
+        from django.core.cache import caches
+        from django.core.cache.backends.locmem import LocMemCache
+
         from workspace.core.event_log import MemoryEventLog, get_event_log
 
         log = get_event_log()
         if isinstance(log, MemoryEventLog):
             log.clear()
+        for cache in caches.all():
+            if isinstance(cache, LocMemCache):
+                cache.clear()
         return run(self, result, debug)
 
-    _setup_and_call.empties_event_logs = True
+    _setup_and_call.empties_memory = True
     SimpleTestCase._setup_and_call = _setup_and_call
 
 
@@ -153,7 +162,7 @@ def _init_worker_with_media_root(counter, *args, **kwargs):
     _init_worker(counter, *args, **kwargs)
     arm_row_write_guards()
     forbid_model_requests()
-    start_tests_on_empty_event_logs()
+    start_tests_on_empty_memory()
     # Under spawn and forkserver ``_init_worker`` has just re-imported the
     # settings from the environment, so the override has to follow it.
     worker_root = make_worker_media_root(os.environ["MEDIA_ROOT"])
@@ -179,7 +188,7 @@ class MediaRootTestRunner(DiscoverRunner):
         super().setup_test_environment(**kwargs)
         arm_row_write_guards()
         forbid_model_requests()
-        start_tests_on_empty_event_logs()
+        start_tests_on_empty_memory()
 
         self._media_root = tempfile.mkdtemp(prefix="workspace-test-media-")
         # Derived from MEDIA_ROOT when the settings load, so it does not

@@ -30,6 +30,7 @@ from ..queries import (
     accessible_file_ids,
     users_reaching,
 )
+from .tree_versions import trees_changed
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +103,12 @@ def record_event(
         return None
     if actor is not None and not actor.is_authenticated:
         actor = None
+    if action in _ANNOUNCED:
+        # Whether or not its history gets written: the tree changed.
+        try:
+            trees_changed(file)
+        except Exception:
+            logger.exception("Failed to mark the tree of file %s changed", file.pk)
     try:
         event = _repeated_event(file, actor, action, metadata)
         if event is None:

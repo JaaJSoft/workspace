@@ -42,6 +42,7 @@ from workspace.common.logging import scrub
 from workspace.common.vectors.encoding import from_bytes, normalize, to_bytes
 from workspace.files.models import File, FileTag
 from workspace.files.services.tags import get_or_create_tag
+from workspace.files.services.tree_versions import marks_changed
 from workspace.users.services.settings import get_user_language
 
 from ..indexes import PHOTO_EMBEDDINGS
@@ -180,6 +181,7 @@ def tag_file(row):
             ],
             ignore_conflicts=True,
         )
+        marks_changed(file_obj.owner_id)
     # By primary key and owner: new vectors written meanwhile are new rows,
     # and a file given to someone else had its stamps reset; either is tagged
     # again.

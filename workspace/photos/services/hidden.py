@@ -5,6 +5,7 @@ out of what ``queries.library_files`` returns to that user.
 """
 
 from ..models import HiddenFile
+from .library_figures import hidden_changed
 
 
 def hide_files(user, files):
@@ -15,6 +16,7 @@ def hide_files(user, files):
         [HiddenFile(owner=user, file=file_obj) for file_obj in files],
         ignore_conflicts=True,
     )
+    hidden_changed(user)
     return len(files) - already
 
 
@@ -27,4 +29,5 @@ def unhide_files(user, file_uuids):
 
     reachable = [node.pk for node in hideable_among(user, file_uuids)]
     deleted, _ = HiddenFile.objects.filter(owner=user, file_id__in=reachable).delete()
+    hidden_changed(user)
     return deleted

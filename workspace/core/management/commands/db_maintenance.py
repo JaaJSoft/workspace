@@ -28,7 +28,10 @@ class Command(BaseCommand):
             return
 
         result = run_maintenance()
-        self.stdout.write(f"  PRAGMA optimize: {result['optimize_ms']} ms")
+        self.stdout.write(
+            f"  PRAGMA optimize: statistics of {len(result['analyzed_tables'])} "
+            f"tables refreshed ({result['optimize_ms']} ms)"
+        )
         if result["auto_vacuum"] != "incremental":
             self.stdout.write(
                 self.style.WARNING(

@@ -17,6 +17,11 @@ or thread, takes it with its schema parsed and its statements prepared.
 ``OPTIONS["pool_size"]`` is how many idle connections a pool keeps, each
 holding its parsed schema (about 2 MB). A connection closed while the pool is
 full is closed for good, and 0 turns pooling off.
+
+The planner's statistics (``sqlite_stat1``) are read along with the schema,
+and an ANALYZE run elsewhere rewrites them without changing the schema
+version: a pooled connection plans with what it read when it opened until the
+schema changes. Whatever refreshes them changes the schema afterwards.
 """
 
 import os

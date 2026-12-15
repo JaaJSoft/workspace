@@ -40,9 +40,11 @@ def db_maintenance(self, integrity_check=False):
     result["total_ms"] = round((time.monotonic() - t0) * 1000, 1)
     checkpoint = result["wal_checkpoint"]
     logger.info(
-        "SQLite maintenance finished in %s ms (freed %s pages in %s steps, "
-        "%s free pages left, size %s -> %s bytes, WAL %s/%s pages copied)",
+        "SQLite maintenance finished in %s ms (statistics of %s tables "
+        "refreshed, freed %s pages in %s steps, %s free pages left, "
+        "size %s -> %s bytes, WAL %s/%s pages copied)",
         result["total_ms"],
+        len(result["analyzed_tables"]),
         result["pages_freed"],
         result["steps"],
         result["freelist_count"],

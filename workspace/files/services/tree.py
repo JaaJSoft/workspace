@@ -17,7 +17,7 @@ from django.utils.translation import gettext
 from workspace.common.logging import scrub
 
 from ..metrics import FILES_UPLOAD_BYTES
-from ..models import File, FileEvent, canonical_name
+from ..models import File, FileEvent, canonical_name, tree_q
 from ..queries import can_create_in
 from . import bucket_usage, detection, names, storage_ops
 from .content_hash import hash_storage_file, upload_hash
@@ -353,22 +353,33 @@ def move(file_obj, new_parent, *, acting_user=None):
         usage,
         names.name_claim(new_owner or file_obj.owner, new_parent, file_obj.name),
     ):
+        old_tree = tree_q(file_obj.owner_id, file_obj.group_id)
+        # The node's parent, owner and group change in one statement: at the
+        # root with its group still set, its row would be a second root
+        # folder for that group.
         file_obj.parent = new_parent
-        file_obj.save(update_fields=["parent"])
+        moved_fields = ["parent"]
+        handed_over = {}
         if new_owner:
-            # Before the group change: the subtree is found through the
-            # group, and its rows belong to every member who added one.
+            file_obj.owner = new_owner
+            moved_fields.append("owner")
             # The old owner's events become foreign to the new one: an
             # overestimate of last_foreign_event_at is safe, a stale one
             # hides them.
-            File.objects.filter(file_obj._descendant_filter()).update(
+            handed_over.update(
                 owner=new_owner, last_foreign_event_at=F("last_event_at")
             )
-            file_obj.owner = new_owner
-        # The group change is the statement that enters a group folder's
-        # namespace, so it belongs inside the claim too.
-        if (old_group and old_group != new_group) or (not old_group and new_group):
-            propagate_group(file_obj, new_group)
+        if changes_bucket:
+            file_obj.group = new_group
+            moved_fields.append("group")
+            handed_over["group"] = new_group
+        file_obj.save(update_fields=moved_fields)
+        if handed_over:
+            # The subtree is still in the tree the node left, and holds the
+            # rows of every member who added one: all of them follow it.
+            File.objects.filter(file_obj._descendant_filter(namespace=old_tree)).update(
+                **handed_over
+            )
     touch_folders(old_parent_id, new_parent_id)
     if source:
         storage_ops.move_node_storage(
@@ -400,12 +411,6 @@ def _stored_parent_id(file_obj):
         .values_list("parent_id", flat=True)
         .get()
     )
-
-
-def propagate_group(file_obj, group):
-    """Set group on file_obj and all its descendants."""
-    File.objects.filter(file_obj._descendant_filter()).update(group=group)
-    file_obj.group = group
 
 
 @transaction.atomic

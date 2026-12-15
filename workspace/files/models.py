@@ -680,15 +680,19 @@ class File(models.Model):
             return False
         return self.lock_expires_at and self.lock_expires_at > timezone.now()
 
-    def _descendant_filter(self, *, include_self=True):
-        """This node's subtree, within its own tree only."""
+    def _descendant_filter(self, *, include_self=True, namespace=None):
+        """This node's subtree, within its own tree only.
+
+        *namespace* is the tree to look in when the node's own row has left
+        it already (``tree_q`` of the owner and group it had).
+        """
         own = models.Q(pk=self.pk)
         path = self.path
         if self.node_type != self.NodeType.FOLDER or not path:
             return own if include_self else models.Q(pk__in=())
-        below = tree_q(self.owner_id, self.group_id) & models.Q(
-            path__startswith=f"{path}/"
-        )
+        if namespace is None:
+            namespace = tree_q(self.owner_id, self.group_id)
+        below = namespace & models.Q(path__startswith=f"{path}/")
         return own | below if include_self else below
 
 

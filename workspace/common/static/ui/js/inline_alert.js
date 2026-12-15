@@ -148,9 +148,9 @@ window.INLINE_ALERT_TYPES = {
       // Belt and braces with the observeLucideIcons() MutationObserver:
       // render icons directly so alerts inside Alpine template clones
       // (x-if / x-for) don't depend on the observer having seen them.
-      if (typeof lucide !== 'undefined' && lucide.createIcons) {
-        lucide.createIcons({ root: this });
-      }
+      // Through LucideUtils, which clones one svg per icon name:
+      // lucide.createIcons() goes over its whole icon set on every call.
+      if (typeof lucide !== 'undefined' && window.LucideUtils) window.LucideUtils.draw(this);
     }
 
     _body(bodyNodes) {

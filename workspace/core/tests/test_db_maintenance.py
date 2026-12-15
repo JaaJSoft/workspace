@@ -307,7 +307,7 @@ class StatisticsTests(TestCase):
             else:
                 cursor.execute(statements[-1])
 
-    def test_a_table_that_grew_tenfold_is_analyzed_again(self):
+    def test_a_table_that_grew_is_analyzed_again(self):
         self.write(
             "CREATE TABLE t (a INTEGER);",
             "CREATE INDEX t_a ON t (a);",
@@ -315,11 +315,16 @@ class StatisticsTests(TestCase):
             rows=[(i,) for i in range(100)],
         )
         first = _pass_on_a_new_connection(self.path)
-        self.write("INSERT INTO t VALUES (%s);", rows=[(i,) for i in range(100, 1100)])
+        # A hundredfold, well past the tenfold SQLite waits for: it compares
+        # with a row count estimated from the pages of the table, which varies
+        # from one SQLite build to another, and 11 times falls short on some.
+        self.write(
+            "INSERT INTO t VALUES (%s);", rows=[(i,) for i in range(100, 10_100)]
+        )
 
         second = _pass_on_a_new_connection(self.path)
 
-        self.assertEqual(_stat(self.path, "t_a"), "1100 1")
+        self.assertEqual(_stat(self.path, "t_a"), "10100 1")
         self.assertEqual(first["analyzed_tables"], ["t"])
         self.assertEqual(second["analyzed_tables"], ["t"])
 
@@ -359,9 +364,10 @@ class StatisticsTests(TestCase):
             self.assertIn("USING INDEX t_a", _index_used(db, 1))
             raw = db.connection
 
-            # Now c tells the rows apart, and a no longer does.
+            # Now c tells the rows apart, and a no longer does, in a table a
+            # hundred times larger: well past what the pass waits for.
             self.write(
-                "INSERT INTO t VALUES (0, %s);", rows=[(i,) for i in range(1, 2001)]
+                "INSERT INTO t VALUES (0, %s);", rows=[(i,) for i in range(1, 10_001)]
             )
             _pass_on_a_new_connection(self.path)
             db.close()  # back to the pool, for the next request

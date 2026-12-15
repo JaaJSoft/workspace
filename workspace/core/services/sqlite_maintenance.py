@@ -41,9 +41,9 @@ INCREMENTAL_PAUSE_SECONDS = 0.15
 INCREMENTAL_BUDGET_SECONDS = 60.0
 
 # PRAGMA optimize analyzes (0x02) a table with an index never analyzed, or
-# whose row count grew or shrank tenfold since its last analysis, under a
-# temporary analysis_limit (0x10) that bounds the rows read per index: from
-# SQLite 3.46, older versions analyze in full.
+# whose row count, as estimated from its pages, grew or shrank about tenfold
+# since its last analysis. A temporary analysis_limit (0x10) bounds the rows
+# read per index from SQLite 3.46: older versions analyze in full.
 # 0x10000 has it look at every table: without it a table is analyzed again only
 # once the queries of this very connection used it, which the nightly pass has
 # not, so each table kept the statistics of the first night it held rows.

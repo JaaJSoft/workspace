@@ -6,6 +6,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from workspace.files.models import FileScan, FileShare, FileTag, Tag
+from workspace.files.sensitivity import MAX_LEVEL
 from workspace.files.services import trash, tree
 from workspace.files.services.sharing import share_file
 from workspace.photos.queries import (
@@ -67,6 +68,82 @@ class LibraryTagsTests(TestCase):
             [(t.name, t.photo_count) for t in library_tags(self.user)],
             [("Summer", 2)],
         )
+
+    def _tagged(self, owner, name, tag, **fields):
+        photo = make_photo(owner, name, _at(2024, 7, 14), **fields)
+        FileTag.objects.create(file=photo, tag=tag)
+        return photo
+
+    def test_tags_come_by_name_whatever_their_case(self):
+        for name in ("zoo", "Autumn", "beach"):
+            self._tagged(
+                self.user,
+                f"{name}.jpg",
+                Tag.objects.create(owner=self.user, name=name),
+            )
+
+        self.assertEqual(
+            [t.name for t in library_tags(self.user)], ["Autumn", "beach", "zoo"]
+        )
+
+    def test_another_users_tag_is_not_listed(self):
+        bob = User.objects.create_user(username="bob", password="p")
+        self._tagged(self.user, "a.jpg", Tag.objects.create(owner=bob, name="Bob's"))
+
+        self.assertEqual(list(library_tags(self.user)), [])
+
+    def test_a_trashed_photo_is_not_counted(self):
+        summer = Tag.objects.create(owner=self.user, name="Summer")
+        self._tagged(self.user, "a.jpg", summer)
+        trash.soft_delete(
+            self._tagged(self.user, "b.jpg", summer), acting_user=self.user
+        )
+
+        self.assertEqual(
+            [(t.name, t.photo_count) for t in library_tags(self.user)],
+            [("Summer", 1)],
+        )
+
+    def test_each_scope_counts_its_own_photos(self):
+        team = Group.objects.create(name="Team")
+        self.user.groups.add(team)
+        carol = User.objects.create_user(username="carol", password="p")
+        summer = Tag.objects.create(owner=self.user, name="Summer")
+        self._tagged(self.user, "mine.jpg", summer)
+        folder = tree.create_folder(owner=self.user, name="Team", group=team)
+        for name in ("one.jpg", "two.jpg"):
+            photo = make_photo(self.user, name, _at(2024, 7, 14), parent=folder)
+            FileTag.objects.create(file=photo, tag=summer)
+        shared = self._tagged(carol, "shared.jpg", summer)
+        share_file(
+            shared,
+            target_user=self.user,
+            permission=FileShare.Permission.READ_ONLY,
+            acting_user=carol,
+        )
+
+        def counts(scope):
+            return [(t.name, t.photo_count) for t in library_tags(self.user, scope)]
+
+        self.assertEqual(counts(MINE), [("Summer", 1)])
+        self.assertEqual(counts(team), [("Summer", 2)])
+        self.assertEqual(counts(SHARED), [("Summer", 1)])
+        self.assertEqual(counts(ALL), [("Summer", 4)])
+
+    def test_what_the_blur_preference_blurs_is_counted_apart(self):
+        summer = Tag.objects.create(owner=self.user, name="Summer")
+        self._tagged(self.user, "a.jpg", summer)
+        self._tagged(self.user, "b.jpg", summer, sensitive_level=MAX_LEVEL)
+
+        def counts(blurred):
+            return [
+                (t.name, t.photo_count)
+                for t in library_tags(self.user, blurred=blurred)
+            ]
+
+        self.assertEqual(counts(None), [("Summer", 2)])
+        self.assertEqual(counts(False), [("Summer", 1)])
+        self.assertEqual(counts(True), [("Summer", 1)])
 
 
 class MediaTypeCountsTests(TestCase):

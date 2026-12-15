@@ -40,6 +40,7 @@ from django.db.models import (
     Min,
     OuterRef,
     Q,
+    Subquery,
     Value,
     When,
     Window,
@@ -47,7 +48,7 @@ from django.db.models import (
 from django.db.models.functions import Lower, RowNumber, StrIndex
 from django.db.models.lookups import Exact
 
-from workspace.files.models import File, Tag
+from workspace.files.models import File, FileTag, Tag
 from workspace.files.queries import (
     accessible_file_ids,
     get_permissions_bulk,
@@ -260,17 +261,31 @@ def unanalyzed_count(user, scope=MINE):
 
 
 def library_tags(user, scope=MINE, *, blurred=None):
-    """The user's tags carried by at least one photo in *scope*, with ``photo_count``."""
-    return (
-        Tag.objects.filter(
-            owner=user,
-            file_tags__file__in=library_files(user, scope, blurred=blurred).values(
-                "pk"
-            ),
-        )
-        .annotate(photo_count=Count("file_tags"))
+    """The user's tags carried by at least one photo in *scope*, by name, each
+    with its ``photo_count``, as a list.
+
+    Counted tag by tag, each tagged file looked up in the library by its key:
+    joining the tags to the library read every photo of the scope, however
+    few carry a tag. A tag no photo carries is dropped here: dropped in SQL,
+    every tag would be counted twice.
+    """
+    in_library = library_files(user, scope, blurred=blurred).filter(
+        pk=OuterRef("file_id")
+    )
+    photo_count = (
+        FileTag.objects.filter(tag=OuterRef("pk"))
+        .filter(Exists(in_library))
+        .order_by()
+        .values("tag")
+        .annotate(count=Count("pk"))
+        .values("count")
+    )
+    tags = (
+        Tag.objects.filter(owner=user)
+        .annotate(photo_count=Subquery(photo_count))
         .order_by(Lower("name"))
     )
+    return [tag for tag in tags if tag.photo_count]
 
 
 def library_groups(user):

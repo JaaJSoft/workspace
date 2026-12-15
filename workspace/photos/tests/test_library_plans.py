@@ -14,16 +14,20 @@ from django.contrib.auth.models import Group
 from django.db import connection
 from django.test import TestCase
 
-from workspace.files.models import FileShare
+from workspace.files.models import FileShare, FileTag, Tag
 from workspace.files.services import tree
 from workspace.files.services.sharing import share_file
 from workspace.files.tests.plans import instance_walks
 from workspace.photos.models import AlbumShare
 from workspace.photos.queries import (
+    ALL,
+    MINE,
+    SHARED,
     _live_media,
     album_files,
     has_shared_photos,
     library_groups,
+    library_tags,
     link_files,
 )
 from workspace.photos.services.album_cards import own_album_cards, shared_album_cards
@@ -66,7 +70,14 @@ class InstanceWalkTests(TestCase):
             user=self.alice,
         )
         folder = tree.create_folder(self.bob, "Team", group=team)
-        make_photo(self.bob, "team.jpg", TAKEN, parent=folder)
+        self.team = team
+        summer = Tag.objects.create(owner=self.alice, name="Summer")
+        for photo in (
+            first,
+            bobs,
+            make_photo(self.bob, "team.jpg", TAKEN, parent=folder),
+        ):
+            FileTag.objects.create(file=photo, tag=summer)
 
     def test_listing_every_live_photo_walks_the_instance(self):
         # The control: what the queries below must not do, seen by the same check.
@@ -84,6 +95,14 @@ class InstanceWalkTests(TestCase):
 
     def test_the_groups_holding_photos(self):
         self.assertEqual(instance_walks(lambda: list(library_groups(self.alice))), [])
+
+    def test_the_tags_of_each_scope(self):
+        for scope in (MINE, SHARED, ALL, self.team):
+            with self.subTest(scope=scope):
+                self.assertEqual(
+                    instance_walks(lambda s=scope: list(library_tags(self.alice, s))),
+                    [],
+                )
 
     def test_whether_photos_were_shared(self):
         self.assertEqual(instance_walks(lambda: has_shared_photos(self.alice)), [])

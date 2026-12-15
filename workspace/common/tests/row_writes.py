@@ -17,7 +17,8 @@ state, not racing anybody, and holding it to the rule would cost churn and buy
 nothing.
 """
 
-import traceback
+import sys
+from functools import cache
 from pathlib import Path
 
 from django.db.models.signals import pre_save
@@ -36,6 +37,24 @@ def written_by_test_code(relative_path):
     return "tests" in Path(relative_path).parts
 
 
+@cache
+def _project_relative(filename):
+    """*filename* relative to the project in POSIX form, ``None`` outside the app.
+
+    Cached: a save walks dozens of frames and the same few hundred files
+    recur in every stack, so each is resolved once per run.
+    """
+    try:
+        relative = Path(filename).resolve().relative_to(_PROJECT_ROOT)
+    except ValueError:
+        return None  # the standard library, site-packages, a test harness
+    # POSIX form on every OS: *forwarded_by* is written with slashes.
+    relative = relative.as_posix()
+    if not relative.startswith("workspace/") or relative == _SELF:
+        return None
+    return relative
+
+
 def _calling_source(forwarded_by):
     """Where the save came from: ``(path, line)``, or ``None`` outside the app.
 
@@ -44,19 +63,20 @@ def _calling_source(forwarded_by):
     ``<project-relative path>:<function>`` rather than by file, so a model's
     own ``save()`` override is stepped over while a bare save *elsewhere* in
     the same module still gets the blame it deserves.
+
+    Walked by hand, innermost first, stopping at the answer: the guard runs on
+    every bare save of the suite, and ``traceback.extract_stack()`` stats and
+    reads the source of every frame up to the test runner each time.
     """
-    for frame in reversed(traceback.extract_stack()):
-        try:
-            relative = Path(frame.filename).resolve().relative_to(_PROJECT_ROOT)
-        except ValueError:
-            continue  # the standard library, site-packages, a test harness
-        # POSIX form on every OS: *forwarded_by* is written with slashes.
-        relative = relative.as_posix()
-        if not relative.startswith("workspace/") or relative == _SELF:
-            continue
-        if f"{relative}:{frame.name}" in forwarded_by:
-            continue
-        return relative, frame.lineno
+    frame = sys._getframe(1)
+    while frame is not None:
+        relative = _project_relative(frame.f_code.co_filename)
+        if (
+            relative is not None
+            and f"{relative}:{frame.f_code.co_name}" not in forwarded_by
+        ):
+            return relative, frame.f_lineno
+        frame = frame.f_back
     return None
 
 

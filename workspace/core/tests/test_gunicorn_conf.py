@@ -1,10 +1,13 @@
-"""Hooks in gunicorn.conf.py that keep Prometheus metrics coherent across workers."""
+"""Hooks in gunicorn.conf.py."""
 
+import gc
+import json
 import os
 import runpy
 import subprocess
 import sys
 import tempfile
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -17,6 +20,8 @@ ENV = "PROMETHEUS_MULTIPROC_DIR"
 
 
 class GunicornConfTests(SimpleTestCase):
+    """The metrics of every worker stay coherent with one another."""
+
     def setUp(self):
         self.conf = runpy.run_path(str(CONF_PATH))
         self.server = SimpleNamespace()
@@ -89,3 +94,61 @@ class GunicornConfTests(SimpleTestCase):
             check=True,
         )
         self.assertEqual(out.stdout.strip(), "False")
+
+
+class _Node:
+    """An object the cycle collector tracks, which a weak reference can watch."""
+
+
+VIEW_OF_A_FRESH_WORKER = """
+import gc, json, runpy, sys
+import django
+django.setup()
+from workspace.wsgi import application
+conf = runpy.run_path(sys.argv[1])
+modules_before = set(sys.modules)
+conf["post_worker_init"](None)
+from django.urls import resolve
+view = resolve("/api/v1/users/me").func
+tracked = any(obj is view for obj in gc.get_objects())
+print(json.dumps({"tracked": tracked, "imported_urlconf": "workspace.urls" not in modules_before}))
+"""
+
+
+class WorkerFreezeTests(SimpleTestCase):
+    """A worker takes what it loaded out of the cycle collector's reach."""
+
+    def setUp(self):
+        self.conf = runpy.run_path(str(CONF_PATH))
+        self.addCleanup(gc.unfreeze)
+
+    def test_what_the_worker_loaded_is_frozen(self):
+        frozen_before = gc.get_freeze_count()
+        self.conf["post_worker_init"](SimpleNamespace())
+        self.assertGreater(gc.get_freeze_count(), frozen_before)
+
+    def test_garbage_is_collected_rather_than_frozen(self):
+        node = _Node()
+        node.cycle = node
+        collected = weakref.ref(node)
+        del node
+
+        self.conf["post_worker_init"](SimpleNamespace())
+
+        self.assertIsNone(collected())
+
+    def test_the_views_are_imported_before_the_freeze(self):
+        # Django imports the URLconf on the first request: frozen at boot
+        # without it, every view would stay with the collector.
+        env = {**os.environ, "DJANGO_SETTINGS_MODULE": "workspace.settings"}
+        result = subprocess.run(
+            [sys.executable, "-c", VIEW_OF_A_FRESH_WORKER, str(CONF_PATH)],
+            cwd=settings.BASE_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
+        )
+        seen = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual(seen, {"tracked": False, "imported_urlconf": True})

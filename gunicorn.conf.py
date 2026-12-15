@@ -37,6 +37,28 @@ def on_starting(server):
         os.environ[MULTIPROC_ENV] = _created_dir
 
 
+def post_worker_init(worker):
+    """Take what the worker loaded out of the cycle collector's reach.
+
+    A full collection examines every object the collector tracks, and a
+    worker that loaded the app tracks some half a million of them: each full
+    collection holds every request of the worker for a fifth of a second.
+    Nearly all of them live as long as the worker, so they are frozen, never
+    examined again. The URLconf is imported first, so that every view and
+    serializer is among them: Django would import it on the first request,
+    after the freeze. Collecting first keeps garbage out of the frozen set,
+    where nothing could ever free it.
+    """
+    import gc
+    from importlib import import_module
+
+    from django.conf import settings
+
+    import_module(settings.ROOT_URLCONF)
+    gc.collect()
+    gc.freeze()
+
+
 def child_exit(server, worker):
     # A dead worker's counters stay in the totals; only its live gauges go.
     from prometheus_client import multiprocess

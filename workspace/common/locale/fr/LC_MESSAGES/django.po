@@ -780,6 +780,10 @@ msgid "Messages"
 msgstr "Messages"
 
 #: vocabulary.py
+msgid "More"
+msgstr "Plus"
+
+#: vocabulary.py
 msgid "More actions"
 msgstr "Plus d’actions"
 

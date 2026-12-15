@@ -111,6 +111,10 @@ msgid "People actions"
 msgstr "Actions des contacts"
 
 #: ui/templates/people/ui/index.html
+msgid "Contacts to show"
+msgstr "Contacts à afficher"
+
+#: ui/templates/people/ui/index.html
 #: ui/templates/people/ui/partials/dialogs.html
 msgid "Export contacts"
 msgstr "Exporter des contacts"

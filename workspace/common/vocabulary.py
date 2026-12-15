@@ -139,6 +139,7 @@ VOCABULARY = [
     gettext_noop("Markdown supported"),
     gettext_noop("Merge"),
     gettext_noop("Messages"),
+    gettext_noop("More"),
     gettext_noop("More actions"),
     gettext_noop("Mosaic view"),
     gettext_noop("My contacts"),

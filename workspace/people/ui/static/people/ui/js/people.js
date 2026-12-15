@@ -102,6 +102,10 @@ window.peopleApp = function peopleApp(config) {
       const params = new URLSearchParams(window.location.search);
       if (params.get('action') === 'new-person') this.newPerson();
       if (params.get('action') === 'import') this.openImport();
+      // The More sheet is phone-only: hidden but still modal on a wide screen, it would block the page.
+      window.matchMedia(window.sidebarPreference.narrowQuery).addEventListener('change', (e) => {
+        if (!e.matches) this.$refs.moreSheet?.close();
+      });
     },
 
     // The order rides along so the fragment never waits on the setting being
@@ -138,21 +142,13 @@ window.peopleApp = function peopleApp(config) {
     setScope(scope) {
       this.scope = scope;
       this.listUuid = '';
-      this.closeDrawer();
       this.refreshList();
     },
 
     setList(uuid) {
       this.listUuid = uuid;
       this.scope = '';
-      this.closeDrawer();
       this.refreshList();
-    },
-
-    // On a phone the drawer covers the list it just filtered; above lg it is pinned open whatever the toggle says.
-    closeDrawer() {
-      const toggle = document.getElementById('people-drawer');
-      if (toggle) toggle.checked = false;
     },
 
     // Saves go one after the other, so the last choice is the one stored.

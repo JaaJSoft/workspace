@@ -222,6 +222,7 @@ The most common variables are listed below. For the full, annotated list - inclu
 | `CSRF_TRUSTED_ORIGINS` | Comma-separated trusted CSRF origins              | *(none)*                     |
 | `DATABASE_URL`         | Database connection string                        | `sqlite:///db.sqlite3`       |
 | `DB_POOL_MAX_SIZE`     | PostgreSQL connections per process ([sizing](docs/deployments/README.md#database-connections)) | `4` |
+| `SQLITE_POOL_SIZE`     | Idle SQLite connections each process keeps for its next requests ([details](docs/deployments/README.md#database-connections)) | `8` |
 | `MEDIA_ROOT`           | Where user files are stored                       | the project directory        |
 | `STORAGE_BACKEND`      | `local` or `s3` ([object storage](docs/deployments/README.md#object-storage-s3-compatible)) | `local` |
 | `REDIS_URL`            | Redis URL for cache, sessions and background tasks. Required with `DEBUG` off | *(none, in-memory fallback)* |

@@ -12,6 +12,8 @@ from pathlib import Path
 from django.conf import settings
 from django.db.utils import ConnectionHandler
 
+from workspace.common.db.pooled_sqlite.base import close_idle_connections
+
 
 @contextmanager
 def file_connection(path=None, *, timeout=None):
@@ -34,3 +36,6 @@ def file_connection(path=None, *, timeout=None):
             yield db
         finally:
             db.close()
+            # Closing hands the connection to the backend's pool, which
+            # would keep the file open once the directory is gone.
+            close_idle_connections()

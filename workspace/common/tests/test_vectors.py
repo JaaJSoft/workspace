@@ -1001,7 +1001,7 @@ class WriteDuringRebuildTests(TransactionTestCase):
 
 class LoaderTests(SimpleTestCase):
     def test_a_failed_load_is_soft_and_logged_once(self):
-        conn = mock.Mock(vendor="sqlite")
+        conn = mock.Mock(vendor="sqlite", reused_from_pool=False)
         with (
             mock.patch.object(sqlite_backend, "_load_failure_logged", False),
             mock.patch.object(
@@ -1015,6 +1015,14 @@ class LoaderTests(SimpleTestCase):
             sqlite_backend.load_sqlite_vec(sender=None, connection=conn)
         self.assertEqual(len(logs.records), 1)
         self.assertIn("nope", logs.output[0])
+
+    def test_a_connection_back_from_the_pool_is_not_loaded_again(self):
+        with mock.patch.object(sqlite_backend, "load_into") as load:
+            sqlite_backend.load_sqlite_vec(
+                sender=None,
+                connection=mock.Mock(vendor="sqlite", reused_from_pool=True),
+            )
+        load.assert_not_called()
 
     def test_other_vendors_are_left_alone(self):
         with mock.patch.object(sqlite_backend, "load_into") as load:

@@ -1,4 +1,4 @@
-"""PostgreSQL connection pool settings, as they are evaluated from the environment."""
+"""Database connection pool settings, as they are evaluated from the environment."""
 
 import importlib
 import os
@@ -100,3 +100,32 @@ class PoolOptionsTests(SimpleTestCase):
         with patch.dict(os.environ, {"DATABASE_URL": "sqlite:///db.sqlite3"}):
             settings = importlib.reload(db_settings)
         self.assertNotIn("pool", settings.DATABASES["default"].get("OPTIONS", {}))
+
+
+class SqlitePoolTests(SimpleTestCase):
+    def setUp(self):
+        self.addCleanup(importlib.reload, db_settings)
+
+    def load(self, **env):
+        environ = {
+            key: value for key, value in os.environ.items() if key != "SQLITE_POOL_SIZE"
+        }
+        environ.update(DATABASE_URL="sqlite:///db.sqlite3", **env)
+        with patch.dict(os.environ, environ, clear=True):
+            settings = importlib.reload(db_settings)
+        return settings.DATABASES["default"]
+
+    def test_sqlite_runs_on_the_pooled_backend(self):
+        database = self.load()
+
+        self.assertEqual(database["ENGINE"], "workspace.common.db.pooled_sqlite")
+        self.assertEqual(database["OPTIONS"]["pool_size"], 8)
+
+    def test_the_pool_size_is_read_from_the_environment(self):
+        self.assertEqual(self.load(SQLITE_POOL_SIZE="3")["OPTIONS"]["pool_size"], 3)
+        self.assertEqual(self.load(SQLITE_POOL_SIZE="0")["OPTIONS"]["pool_size"], 0)
+
+    def test_an_invalid_pool_size_fails_when_the_settings_load(self):
+        for value in ("-1", "eight"):
+            with self.subTest(value), self.assertRaises(ImproperlyConfigured):
+                self.load(SQLITE_POOL_SIZE=value)

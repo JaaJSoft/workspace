@@ -37,7 +37,7 @@ def load_sqlite_vec(sender, connection, **kwargs):
     the common.W002 check says why.
     """
     global _load_failure_logged
-    if connection.vendor != "sqlite":
+    if connection.vendor != "sqlite" or getattr(connection, "reused_from_pool", False):
         return
     try:
         load_into(connection.connection)

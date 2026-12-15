@@ -76,8 +76,11 @@ if DATABASES["default"]["ENGINE"] == "django.db.backends.postgresql":
         "pool": _pool_options(),
     }
 
-# SQLite-specific optimizations (WAL mode, PRAGMAs)
-if DATABASES["default"]["ENGINE"] == "django.db.backends.sqlite3":
+_sqlite = DATABASES["default"]["ENGINE"] == "django.db.backends.sqlite3"
+
+# SQLite-specific optimizations (WAL mode, PRAGMAs, connection reuse)
+if _sqlite:
+    DATABASES["default"]["ENGINE"] = "workspace.common.db.pooled_sqlite"
     try:
         Path(DATABASES["default"]["NAME"]).parent.mkdir(parents=True, exist_ok=True)
     except Exception:
@@ -90,10 +93,18 @@ if DATABASES["default"]["ENGINE"] == "django.db.backends.sqlite3":
     # connection opens its own, which nothing can reuse once that greenlet
     # ends. Kept open, it lingers in a reference cycle until a full garbage
     # collection, holding its parsed schema and page cache - a grid of
-    # thumbnails leaves hundreds behind. Opening a SQLite file costs well
-    # under a ms.
+    # thumbnails leaves hundreds behind.
     DATABASES["default"]["CONN_MAX_AGE"] = 0
     DATABASES["default"].setdefault("OPTIONS", {})
+    # What closing gives up is the parsed schema: a new connection's first
+    # statement parses every table, index and trigger, milliseconds where a
+    # request's queries take a fraction of one. The pooled backend hands the
+    # sqlite3 connection beneath Django's wrapper to the next request of the
+    # process instead, keeping at most this many idle (about 2 MB each).
+    _pool_size = env_non_negative_int("SQLITE_POOL_SIZE")
+    DATABASES["default"]["OPTIONS"]["pool_size"] = (
+        8 if _pool_size is None else _pool_size
+    )
     DATABASES["default"]["OPTIONS"]["timeout"] = 60.0
     # Force BEGIN IMMEDIATE for every transaction. Django's default
     # (BEGIN DEFERRED) starts each transaction as a reader and tries to
@@ -141,10 +152,6 @@ if DATABASES["default"]["ENGINE"] == "django.db.backends.sqlite3":
 
 # E2E runs drive the app through a real server process, which needs a test
 # database on disk rather than the default in-memory one.
-if (
-    TESTING
-    and DATABASES["default"]["ENGINE"] == "django.db.backends.sqlite3"
-    and env_bool("E2E")
-):
+if TESTING and _sqlite and env_bool("E2E"):
     DATABASES["default"].setdefault("TEST", {})
     DATABASES["default"]["TEST"]["NAME"] = str(BASE_DIR / "test_db.sqlite3")

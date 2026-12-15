@@ -90,7 +90,7 @@ def _sqlite_fold(value):
 
 def register_sqlite_fold(sender, connection, **kwargs):
     """connection_created receiver: every new SQLite connection gets ``fold_text``."""
-    if connection.vendor != "sqlite":
+    if connection.vendor != "sqlite" or getattr(connection, "reused_from_pool", False):
         return
     connection.connection.create_function(
         SQLITE_FUNCTION, 1, _sqlite_fold, deterministic=True

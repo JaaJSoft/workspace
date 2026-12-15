@@ -48,6 +48,16 @@ class PreCheckTests(TestCase):
             call_command("migrate_to_postgres", "sqlite:///other.db")
         self.assertIn("only migrates TO PostgreSQL", str(ctx.exception))
 
+    def test_accepts_the_pooled_sqlite_source(self):
+        with patch.dict(
+            connections["default"].settings_dict,
+            {"ENGINE": "workspace.common.db.pooled_sqlite"},
+        ):
+            with self.assertRaises(CommandError) as ctx:
+                call_command("migrate_to_postgres", "sqlite:///other.db")
+        # Past the source check, refused for its target.
+        self.assertIn("only migrates TO PostgreSQL", str(ctx.exception))
+
     def test_rejects_unreachable_target(self):
         from django.db import connections as real_conns
 

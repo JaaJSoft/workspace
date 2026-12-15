@@ -523,7 +523,15 @@ class File(models.Model):
     def __str__(self):
         return f"{self.get_node_type_display()}: {self.name}"
 
-    def save(self, *args, **kwargs):
+    def save(self, *args, descendants=None, **kwargs):
+        """Save the row, carrying a folder's subtree along when its path moves.
+
+        *descendants* holds columns the subtree takes in the statement that
+        rewrites its paths: a move into another tree hands the subtree over
+        with them. Only that statement can still tell the subtree apart, by
+        its old path in the tree it leaves; once the paths moved, that tree
+        can hold other rows under the new path.
+        """
         if "/" in self.name:
             raise ValueError("File and folder names must not contain '/'.")
         # '.'/'..' would resolve to a parent directory in every storage path
@@ -540,6 +548,7 @@ class File(models.Model):
         if (
             update_fields is not None
             and self.path
+            and not descendants
             # The blob key of a content write is built from the path.
             and not {"name", "parent", "parent_id", "content"} & update_fields
         ):
@@ -569,19 +578,18 @@ class File(models.Model):
                 update_fields |= {"name_key", "sort_name"}
             kwargs["update_fields"] = update_fields
 
-        if old_data:
+        if old_data and self.node_type == self.NodeType.FOLDER:
             old_path = old_data.get("path")
             if not old_path:
                 old_path = self._build_path_for(old_data["name"], old_data["parent_id"])
-            if old_path and old_path != new_path:
+            if old_path and (old_path != new_path or descendants):
                 with transaction.atomic():
                     super().save(*args, **kwargs)
-                    # The descendants still carry the namespace this node
-                    # had before the save; a move switches it afterwards.
-                    self._update_descendant_paths(
+                    self._update_descendants(
                         old_path,
                         new_path,
                         tree_q(old_data["owner_id"], old_data["group_id"]),
+                        **(descendants or {}),
                     )
                 return
 
@@ -604,12 +612,16 @@ class File(models.Model):
                 )
 
     @classmethod
-    def _update_descendant_paths(cls, old_path, new_path, namespace):
-        prefix = f"{old_path}/"
-        start_pos = len(old_path) + 2
-        cls.objects.filter(namespace, path__startswith=prefix).update(
-            path=Concat(Value(f"{new_path}/"), Substr("path", start_pos))
-        )
+    def _update_descendants(cls, old_path, new_path, namespace, **columns):
+        """Move the rows below *old_path* in *namespace* under *new_path*.
+
+        *columns* are set on them in the same statement.
+        """
+        if new_path != old_path:
+            columns["path"] = Concat(
+                Value(f"{new_path}/"), Substr("path", len(old_path) + 2)
+            )
+        cls.objects.filter(namespace, path__startswith=f"{old_path}/").update(**columns)
 
     @classmethod
     def _build_path_for(cls, name, parent_id):
@@ -680,19 +692,15 @@ class File(models.Model):
             return False
         return self.lock_expires_at and self.lock_expires_at > timezone.now()
 
-    def _descendant_filter(self, *, include_self=True, namespace=None):
-        """This node's subtree, within its own tree only.
-
-        *namespace* is the tree to look in when the node's own row has left
-        it already (``tree_q`` of the owner and group it had).
-        """
+    def _descendant_filter(self, *, include_self=True):
+        """This node's subtree, within its own tree only."""
         own = models.Q(pk=self.pk)
         path = self.path
         if self.node_type != self.NodeType.FOLDER or not path:
             return own if include_self else models.Q(pk__in=())
-        if namespace is None:
-            namespace = tree_q(self.owner_id, self.group_id)
-        below = namespace & models.Q(path__startswith=f"{path}/")
+        below = tree_q(self.owner_id, self.group_id) & models.Q(
+            path__startswith=f"{path}/"
+        )
         return own | below if include_self else below
 
 

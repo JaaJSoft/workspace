@@ -17,7 +17,7 @@ from django.utils.translation import gettext
 from workspace.common.logging import scrub
 
 from ..metrics import FILES_UPLOAD_BYTES
-from ..models import File, FileEvent, canonical_name, tree_q
+from ..models import File, FileEvent, canonical_name
 from ..queries import can_create_in
 from . import bucket_usage, detection, names, storage_ops
 from .content_hash import hash_storage_file, upload_hash
@@ -353,7 +353,14 @@ def move(file_obj, new_parent, *, acting_user=None):
         usage,
         names.name_claim(new_owner or file_obj.owner, new_parent, file_obj.name),
     ):
-        old_tree = tree_q(file_obj.owner_id, file_obj.group_id)
+        if new_owner:
+            # The old owner's events become foreign to the new one: an
+            # overestimate of last_foreign_event_at is safe, a stale one
+            # hides them. Before anything moves, while the subtree's path
+            # still names it alone.
+            File.objects.filter(file_obj._descendant_filter()).update(
+                last_foreign_event_at=F("last_event_at")
+            )
         # The node's parent, owner and group change in one statement: at the
         # root with its group still set, its row would be a second root
         # folder for that group.
@@ -363,23 +370,14 @@ def move(file_obj, new_parent, *, acting_user=None):
         if new_owner:
             file_obj.owner = new_owner
             moved_fields.append("owner")
-            # The old owner's events become foreign to the new one: an
-            # overestimate of last_foreign_event_at is safe, a stale one
-            # hides them.
-            handed_over.update(
-                owner=new_owner, last_foreign_event_at=F("last_event_at")
-            )
+            handed_over["owner"] = new_owner
         if changes_bucket:
             file_obj.group = new_group
             moved_fields.append("group")
             handed_over["group"] = new_group
-        file_obj.save(update_fields=moved_fields)
-        if handed_over:
-            # The subtree is still in the tree the node left, and holds the
-            # rows of every member who added one: all of them follow it.
-            File.objects.filter(file_obj._descendant_filter(namespace=old_tree)).update(
-                **handed_over
-            )
+        # The subtree holds the rows of every member who added one: all of
+        # them follow the node, in the statement that rewrites their paths.
+        file_obj.save(update_fields=moved_fields, descendants=handed_over)
     touch_folders(old_parent_id, new_parent_id)
     if source:
         storage_ops.move_node_storage(

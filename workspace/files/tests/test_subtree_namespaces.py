@@ -14,7 +14,8 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from workspace.files.services import trash, tree
+from workspace.common.tests.media import IsolatedMediaRootMixin
+from workspace.files.services import bucket_usage, trash, tree
 from workspace.files.services.quota import subtree_bytes
 
 User = get_user_model()
@@ -102,6 +103,109 @@ class GroupTreeSharingAPathTests(TestCase):
         self.assertIsNone(bobs_file.group_id)
         self.assertEqual(bobs_file.owner_id, self.alice.id)
         self.assertEqual(bobs_file.path, "Inbox/Docs/b.txt")
+
+
+class MovingOntoAPathTheOldTreeHoldsTests(IsolatedMediaRootMixin, TestCase):
+    """A move into another tree, to a path the tree it leaves already holds.
+
+    Only the moved subtree changes trees, not the rows already under that path.
+    Each test gets its own media root: the folders land on the same storage
+    paths from one test to the next, and a rollback leaves the blobs behind.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.alice = User.objects.create_user(username="alice", password="pass")
+        self.bob = User.objects.create_user(username="bob", password="pass")
+        self.group = Group.objects.create(name="Team")
+        self.alice.groups.add(self.group)
+        self.bob.groups.add(self.group)
+        self.group_root = tree.create_folder(self.alice, "Team", group=self.group)
+
+    def _assert_in_tree(self, node, *, owner, group, path):
+        node.refresh_from_db()
+        self.assertEqual(
+            (node.owner_id, node.group_id, node.path),
+            (owner.id, group.id if group else None, path),
+        )
+
+    def test_a_personal_folder_moved_into_a_group_leaves_the_users_same_path_alone(
+        self,
+    ):
+        personal_docs = tree.create_folder(
+            self.alice, "Docs", parent=tree.create_folder(self.alice, "Team")
+        )
+        mine = _file(self.alice, "x.txt", personal_docs)
+        docs = tree.create_folder(
+            self.alice, "Docs", parent=tree.create_folder(self.alice, "Other")
+        )
+        moved = _file(self.alice, "y.txt", docs)
+
+        tree.move(docs, self.group_root, acting_user=self.alice)
+
+        self._assert_in_tree(mine, owner=self.alice, group=None, path="Team/Docs/x.txt")
+        self._assert_in_tree(
+            moved, owner=self.alice, group=self.group, path="Team/Docs/y.txt"
+        )
+
+    def test_a_group_folder_moved_out_leaves_the_groups_same_path_alone(self):
+        group_docs = tree.create_folder(self.alice, "Docs", parent=self.group_root)
+        theirs = _file(self.alice, "z.txt", group_docs)
+        docs = tree.create_folder(
+            self.alice,
+            "Docs",
+            parent=tree.create_folder(self.alice, "Drafts", parent=self.group_root),
+        )
+        moved = _file(self.alice, "w.txt", docs)
+        bobs_team = tree.create_folder(self.bob, "Team")
+
+        tree.move(docs, bobs_team, acting_user=self.bob)
+
+        self._assert_in_tree(
+            theirs, owner=self.alice, group=self.group, path="Team/Docs/z.txt"
+        )
+        self._assert_in_tree(moved, owner=self.bob, group=None, path="Team/Docs/w.txt")
+
+    def test_a_group_folder_named_like_its_root_moved_to_ones_root_takes_only_itself(
+        self,
+    ):
+        group_docs = tree.create_folder(self.alice, "Docs", parent=self.group_root)
+        theirs = _file(self.alice, "z.txt", group_docs)
+        namesake = tree.create_folder(self.alice, "Team", parent=group_docs)
+        moved = _file(self.alice, "w.txt", namesake)
+
+        tree.move(namesake, None, acting_user=self.bob)
+
+        self._assert_in_tree(
+            group_docs, owner=self.alice, group=self.group, path="Team/Docs"
+        )
+        self._assert_in_tree(
+            theirs, owner=self.alice, group=self.group, path="Team/Docs/z.txt"
+        )
+        self._assert_in_tree(moved, owner=self.bob, group=None, path="Team/w.txt")
+
+    def test_each_bucket_is_charged_for_the_moved_subtree_alone(self):
+        personal_docs = tree.create_folder(
+            self.alice, "Docs", parent=tree.create_folder(self.alice, "Team")
+        )
+        _file(self.alice, "x.txt", personal_docs, b"1234")
+        docs = tree.create_folder(
+            self.alice, "Docs", parent=tree.create_folder(self.alice, "Other")
+        )
+        _file(self.alice, "y.txt", docs, b"12")
+        # Seeds both counters, so the move has rows to charge.
+        bucket_usage.used_bytes(owner=self.alice, group=None)
+        bucket_usage.used_bytes(owner=None, group=self.group)
+
+        tree.move(docs, self.group_root, acting_user=self.alice)
+
+        self.assertEqual(
+            (
+                bucket_usage.used_bytes(owner=self.alice, group=None),
+                bucket_usage.used_bytes(owner=None, group=self.group),
+            ),
+            (4, 2),
+        )
 
 
 class SubtreeReadsTests(APITestCase):

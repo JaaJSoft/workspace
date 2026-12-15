@@ -14,7 +14,8 @@
   class="bg-base-100 border-b border-base-300 px-4 py-3 lg:px-6 lg:py-4 flex-none"
 >
   <div class="flex items-center gap-2 mb-1">
-    <div class="join">
+    {% include "ui/partials/drawer_toggle.html" with drawer_id="vault-drawer" class="lg:hidden -ml-1 shrink-0" %}
+    <div class="join shrink-0">
       <button
         type="button"
         class="btn btn-ghost btn-sm btn-square join-item"

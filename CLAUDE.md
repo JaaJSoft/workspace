@@ -1035,6 +1035,29 @@ MailMessage.objects.filter(folder=folder, imap_uid__in=uids).update(is_read=True
 
 **`bulk_update` is rewritten once, never pass a `batch_size` for the limit or for speed.** `workspace/common/bulk_update.py` wraps `QuerySet.bulk_update`, and every caller keeps writing `bulk_update`. Plain values go out as one `UPDATE ... FROM (VALUES ...)` through `django-fast-update`: a single pass over the rows, where Django writes a `CASE` holding one `WHEN` per object and per field, whose cost is the square of the batch. 12000 rows on three fields take 0.2 s instead of 3.5 s on SQLite, 0.6 s instead of 4.2 s on PostgreSQL. What that form cannot express stays with Django's own - a value that is an expression (`F()`), an object listed twice, a model spread over several tables, a queryset that is filtered or sliced - and there the wrapper sizes the batches: 500 objects per statement unless the caller names a `batch_size`, and never more than the statement really binds. Django sizes them wrong twice: as wide as the database allows, which on PostgreSQL is every object in one statement (four minutes for those 12000 rows), and as if an object bound one parameter per field plus two where it binds two per field plus one, which overran SQLite's limit from 6553 objects on three fields. `common/tests/test_bulk_update.py` holds a test that fails the day Django counts its parameters right.
 
+### The trash column - a query on `File` starts from the user's rows, never from `deleted_at`
+
+Nearly every row of `files_file` is out of the trash, so `deleted_at IS NULL` narrows nothing, but SQLite does not know that. Without statistics on the table (`sqlite_stat1`, written by `ANALYZE` - the maintenance pass runs a plain `PRAGMA optimize`, which only analyzes the tables its own connection used), the planner takes the condition for the most selective one and starts the query from the single-column `deleted_at` index. With statistics it may scan the table instead. Either way the query reads every live file of the instance, every user's, to keep the few it was about. Its cost follows the size of the instance, not the user's data, so a dev database and the whole test suite never show it. The photos sidebar shipped it on every page: 2 s on an instance of 365k files, 0.18 s once fixed. `accessible_file_ids`, `_live_among`, `photos.queries._opened` and the files graph had each been rewritten for it before.
+
+The trap is a query that reads `File`, directly or through a subquery, and tests `deleted_at` next to conditions SQLite cannot rate as narrower: a `pk__in` list or subquery, a join from another table (`file__deleted_at__isnull=True`), a `file_id__in=` a queryset of files. A filter that pairs `deleted_at` with the user on a composite index (`owner`/`deleted_at`, `group`/`deleted_at`) is safe: that is what those indexes are for.
+
+```python
+# ❌ plans from the deleted_at index: every live file, to find the few named
+File.objects.filter(pk__in=shares.values("file_id"), deleted_at__isnull=True)
+AlbumItem.objects.filter(file_id__in=live_media, album__in=albums)
+
+# ✅ driven from the user's rows, each file looked up by its key
+AlbumItem.objects.filter(Exists(live_media.filter(pk=OuterRef("file_id"))), album__in=albums)
+File.objects.filter(pk__in=_live_shares(shares).values("file_id"))
+```
+
+**Rules:**
+
+- Start from what is the user's - their shares, albums, groups, tree - and reach the files by key: a correlated `Exists(files.filter(pk=OuterRef("file_id")))`, or one question per row with `OuterRef("pk")` (`photos.queries.library_groups` asks group by group). Narrowing the list first (`pk__in=` an album's items) does not change the plan.
+- Test the trash where it cannot drive the plan: inside each arm of a UNION, next to the owner or the group (`accessible_file_ids(user, include_deleted=False)`, never `deleted_at__isnull=True` on the outer query); through an expression on rows read from another table (`files.queries._live_shares`); in Python on rows a request named by key (`_live_among`, `photos.queries._opened`).
+- Reach for the access helpers first (`shared_files_qs`, `accessible_file_ids`, `user_files_qs`, `user_group_files_qs`): they already avoid it.
+- A query that reads files is tested on its plan, not on a query count or a timing. `instance_walks(run)` from `workspace/files/tests/plans.py` runs the call, explains every `SELECT` it made and returns the steps that scan `files_file` or read it from the `deleted_at` index: assert it returns nothing. Keep a control test next to it that runs the old shape and sees the walk, so the assertion is known to bite (`photos/tests/test_library_plans.py`, `files/tests/test_request_cost.py::SharedFilesPlanTests`). The test database has no statistics, which is the case that breaks.
+
 ### Prefetch - a page view opts in with `@prefetchable`, never by default
 
 `base.html` renders Speculation Rules (`{% speculation_rules %}`): hovering a link to a prefetchable page downloads it ahead of the click. The view therefore runs for someone who may never open the page, so only views marked `@prefetchable` (`workspace/common/prefetch.py`) take part. The decorator is the only list: the rules name the paths of the marked routes without a parameter (walked from the resolver, reversed with `reverse()`), and `PrefetchGateMiddleware` refuses a speculative request (`Sec-Purpose: prefetch`) for any other view with a 403, before it runs. Never mirror the list on links or in a template.

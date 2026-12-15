@@ -129,10 +129,7 @@ def accessible_file_ids(user, *, include_deleted=True):
 def _arm(branch, include_deleted):
     """The ids of one access branch.
 
-    A share branch is read from the shares, and tests the trash through an
-    expression. Tested on the column itself, SQLite plans the branch from the
-    ``deleted_at`` index whichever table the query names first, and walks
-    every live file of the instance to find the few that are shared.
+    A share branch is read from the shares (``_live_shares``).
     """
     shared = {
         key.removeprefix("shares__"): value
@@ -148,13 +145,24 @@ def _arm(branch, include_deleted):
         )
     shares = FileShare.objects.filter(**shared)
     if not include_deleted:
-        shares = shares.annotate(
-            file_is_live=Case(
-                When(file__deleted_at__isnull=True, then=Value(True)),
-                default=Value(False),
-            )
-        ).filter(file_is_live=True)
+        shares = _live_shares(shares)
     return shares.order_by().values_list("file_id", flat=True)
+
+
+def _live_shares(shares):
+    """*shares* whose file is out of the trash.
+
+    The trash is tested through an expression. Tested on the column itself,
+    SQLite plans the query from the ``deleted_at`` index whichever table it
+    names first, and walks every live file of the instance to find the few
+    that are shared.
+    """
+    return shares.annotate(
+        file_is_live=Case(
+            When(file__deleted_at__isnull=True, then=Value(True)),
+            default=Value(False),
+        )
+    ).filter(file_is_live=True)
 
 
 def tree_readers(file_obj):
@@ -330,12 +338,12 @@ def shared_files_qs(user):
     """The live files shared with *user*: what "Shared with me" lists.
 
     Shared with them directly, with a group they are in or with a project
-    they can open. Files only: a folder is never shared with someone.
+    they can open. Files only: a folder is never shared with someone. Read
+    from the shares, which say whether their file is live (``_live_shares``).
     """
     return File.objects.filter(
-        pk__in=FileShare.objects.reaching(user).values_list("file_id", flat=True),
+        pk__in=_live_shares(FileShare.objects.reaching(user)).values("file_id"),
         node_type=File.NodeType.FILE,
-        deleted_at__isnull=True,
     )
 
 

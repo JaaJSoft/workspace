@@ -271,6 +271,7 @@ class HiddenFilterCostTests(TestCase):
         MediaItem.objects.bulk_create(
             MediaItem(
                 file=photo,
+                owner_id=photo.owner_id,
                 media_type=MediaItem.MediaType.PHOTO,
                 analyzed_at=timezone.now(),
             )

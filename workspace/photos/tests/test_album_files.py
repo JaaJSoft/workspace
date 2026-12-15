@@ -260,7 +260,10 @@ class AlbumArchiveTests(AlbumFilesTestCase):
         )
         MediaItem.objects.bulk_create(
             MediaItem(
-                file=f, media_type=MediaItem.MediaType.PHOTO, analyzed_at=timezone.now()
+                file=f,
+                owner_id=f.owner_id,
+                media_type=MediaItem.MediaType.PHOTO,
+                analyzed_at=timezone.now(),
             )
             for f in many
         )

@@ -92,6 +92,20 @@ class MediaItem(models.Model):
     # Null for rows written before versions were recorded.
     analysis_version = models.PositiveSmallIntegerField(null=True, blank=True)
     analyzed_at = models.DateTimeField()
+    # File.owner and File.group, copied for the two indexes below and kept in
+    # step by services/handlers.py. Never read for access.
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+"
+    )
+    # No index of its own: media_item_group_idx starts with it.
+    group = models.ForeignKey(
+        "auth.Group",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_index=False,
+    )
 
     class Meta:
         indexes = [
@@ -99,10 +113,29 @@ class MediaItem(models.Model):
             models.Index(
                 fields=["latitude", "longitude"], name="media_item_location_idx"
             ),
+            # A library in capture order: a timeline page is read from one of
+            # these and stops at its last photo, nothing sorted.
+            models.Index(
+                fields=["owner", "taken_at", "file"],
+                condition=models.Q(group__isnull=True),
+                name="media_item_personal_idx",
+            ),
+            models.Index(
+                fields=["group", "taken_at", "file"],
+                condition=models.Q(group__isnull=False),
+                name="media_item_group_idx",
+            ),
         ]
 
     def __str__(self):
         return f"MediaItem: {self.file_id}"
+
+    def save(self, *args, **kwargs):
+        # A row written without its tree takes its file's.
+        if self._state.adding and self.owner_id is None:
+            self.owner_id = self.file.owner_id
+            self.group_id = self.file.group_id
+        super().save(*args, **kwargs)
 
 
 class HiddenFile(models.Model):

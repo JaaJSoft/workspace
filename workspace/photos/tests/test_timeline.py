@@ -5,13 +5,15 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.db import connection
 from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 
 from workspace.files.models import File, FileShare
+from workspace.files.services import tree
 from workspace.photos.models import MediaItem
-from workspace.photos.queries import library_files
+from workspace.photos.queries import MINE, in_capture_order, library_files
 from workspace.photos.services.timeline import (
     START,
     YEARS_COMPARED,
@@ -30,6 +32,7 @@ from workspace.photos.services.timeline import (
 )
 
 from .images import make_photo, make_video
+from .plans import plans
 
 User = get_user_model()
 PARIS = ZoneInfo("Europe/Paris")
@@ -703,25 +706,19 @@ class ChangedBetweenReadsTests(TimelineTestCase):
 def _sorts(run):
     """How many of the queries *run* makes have SQLite sort what they read
     into a temporary b-tree for their ORDER BY."""
-    with CaptureQueriesContext(connection) as captured:
-        run()
-    sorts = 0
-    for query in captured.captured_queries:
-        if not query["sql"].startswith("SELECT"):
-            continue
-        with connection.cursor() as cursor:
-            cursor.execute("EXPLAIN QUERY PLAN " + query["sql"])
-            plan = [row[-1] for row in cursor.fetchall()]
-        sorts += any("TEMP B-TREE" in step and "ORDER BY" in step for step in plan)
-    return sorts
+    return sum(
+        any("TEMP B-TREE" in step and "ORDER BY" in step for step in plan)
+        for _sql, plan in plans(run)
+    )
 
 
 @skipUnless(connection.vendor == "sqlite", "SQLite query plans")
 class LibrarySortTests(TimelineTestCase):
     """A page sorts its scope once, rest of its last day included.
 
-    The scope is filtered on the files and ordered on their dates: no index
-    serves both, so each sort reads every photo of the library.
+    A scope not read from an index (``CaptureOrderTests``) is filtered on
+    the files and ordered on their dates: nothing serves both, so each sort
+    reads every photo in scope.
     """
 
     def setUp(self):
@@ -754,6 +751,79 @@ class LibrarySortTests(TimelineTestCase):
         self._sorted_once(
             lambda: recent_page(self._files(), START, UTC, self._tiles, page_size=2)
         )
+
+
+@skipUnless(connection.vendor == "sqlite", "SQLite query plans")
+class CaptureOrderTests(TimelineTestCase):
+    """A whole library is read in capture order from the index of its
+    MediaItem rows (``in_capture_order``): a page sorts nothing, where the
+    same pages of ``LibrarySortTests`` sort their scope."""
+
+    JUL14 = ["jul14-15.jpg", "jul14-12.jpg", "jul14-9.jpg"]
+
+    def setUp(self):
+        super().setUp()
+        for hour in (9, 12, 15):
+            make_photo(self.user, f"jul14-{hour}.jpg", _at(2024, 7, 14, hour))
+        self.jul13 = make_photo(self.user, "jul13.jpg", _at(2024, 7, 13, 12))
+        make_photo(self.user, "jul12.jpg", _at(2024, 7, 12, 12))
+
+    def _files(self):
+        return in_capture_order(self.user, MINE, library_files(self.user))
+
+    def _unsorted(self, paginate, names):
+        pages = []
+        self.assertEqual(_sorts(lambda: pages.append(paginate())), 0)
+        self.assertEqual([photo.name for photo in pages[0].photos], names)
+
+    def test_the_timeline(self):
+        self._unsorted(lambda: self._page(page_size=2), self.JUL14)
+
+    def test_the_page_after_a_cursor(self):
+        position = parse_cursor(self._page(page_size=2).next_cursor)
+
+        self._unsorted(
+            lambda: self._page(position, page_size=2), ["jul13.jpg", "jul12.jpg"]
+        )
+
+    def test_the_pages_above_a_date(self):
+        position = parse_cursor(encode_cursor(self.jul13))
+
+        self._unsorted(
+            lambda: newer_page(self._files(), position, UTC, self._tiles, page_size=2),
+            self.JUL14,
+        )
+
+    def test_a_group_s_library(self):
+        family = Group.objects.create(name="Family")
+        self.user.groups.add(family)
+        root = tree.create_folder(owner=self.user, name="Family", group=family)
+        for day in (1, 2, 3):
+            make_photo(self.user, f"aug{day}.jpg", _at(2024, 8, day, 12), parent=root)
+        files = in_capture_order(self.user, family, library_files(self.user, family))
+
+        self._unsorted(
+            lambda: timeline_page(files, START, UTC, self._tiles, page_size=2),
+            ["aug3.jpg", "aug2.jpg"],
+        )
+
+    def test_a_cursor_bounds_what_the_index_reads(self):
+        # Unbounded, the index is read from the newest photo down to the
+        # cursor: every page costs the photos above it.
+        position = parse_cursor(self._page(page_size=2).next_cursor)
+
+        reads = [
+            step
+            for _sql, plan in plans(lambda: self._page(position, page_size=2))
+            for step in plan
+            # taken_at=? is how SQLite writes IS NULL: the Undated bucket,
+            # which no cursor on a date reaches into.
+            if "media_item_personal_idx" in step and "taken_at=?" not in step
+        ]
+
+        self.assertTrue(reads)
+        for step in reads:
+            self.assertIn("taken_at<?", step)
 
 
 class LibraryCountsTests(TimelineTestCase):

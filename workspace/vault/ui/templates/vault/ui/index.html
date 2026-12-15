@@ -29,11 +29,11 @@
   page, the browser is a fixed shell with its own scrolling pane.
 {% endcomment %}
 {% comment %}
-  drawer-open, not lg:drawer-open. Below lg the latter turns the drawer into
-  an overlay that slides over the page and needs a hamburger to summon it;
-  files keeps it open at every width and narrows it to the icon rail instead.
+  Below lg the sidebar is off-canvas, as in every module whose sidebar is
+  navigation: the listing takes the whole width, and the hamburger in its
+  header (or on the no-vault screen) slides the full sidebar over it.
 {% endcomment %}
-{% block drawer_class %}drawer-open{% endblock %}
+{% block drawer_class %}lg:drawer-open{% endblock %}
 {% block drawer_id %}vault-drawer{% endblock %}
 {% block main_class %}p-0 flex flex-col h-full overflow-hidden{% endblock %}
 

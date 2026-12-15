@@ -29,7 +29,9 @@ DESKTOP = {"width": 1280, "height": 900}
 # Width utility each module's sidebar wears when expanded. The drawer that
 # stays open on mobile (chat, the whole screen there) always carries the
 # `w-16` rail and opens on desktop through a `lg:` variant; the others swap
-# the two.
+# the two. The vault's sidebar only exists once a vault is unlocked in the
+# page, which a plain load never is: its cases are in
+# vault/tests/e2e/test_sidebar_browser.py.
 EXPANDED = {
     "files": "w-72",
     "notes": "w-72",

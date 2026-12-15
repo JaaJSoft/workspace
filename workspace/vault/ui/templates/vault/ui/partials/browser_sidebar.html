@@ -7,7 +7,9 @@
 {% translate "Collapse sidebar" as collapse_sidebar_label %}
 {% comment %}
   The vault's own sidebar, in the drawer the listing and every other module
-  use: a switcher, the views that cut across the tree, and the tags.
+  use: a switcher, the views that cut across the tree, and the tags. Below lg
+  it is off-canvas, opened by the header's hamburger as the full sidebar;
+  the collapsed preference only narrows it to the rail on a desktop.
 
   Folders are deliberately absent. They are rows in the table, like files, so
   their menu is the table's menu; a tree widget here would be a second place
@@ -20,161 +22,179 @@
     class="drawer-overlay"
   ></label>
 
-  <aside
-    class="bg-base-200 h-full border-r border-base-300 flex flex-col w-16{% if not workspace_sidebar_collapsed %} lg:w-72{% endif %}"
-    :class="{ 'lg:w-72': !collapsed }"
-  >
-    <div class="border-b border-base-300 py-3 px-3 relative">
-      <div
-        class="flex items-center"
-        :class="collapsed ? 'justify-center' : 'justify-between'"
-      >
-        <h2
-          class="text-xl font-semibold flex items-center"
-          :class="collapsed ? 'justify-center' : 'gap-2 pl-2'"
+  {% with collapse_expr="sidebarCollapsed()" collapsed_initial=workspace_sidebar_collapsed mobile_rail=False %}
+    <aside
+      class="bg-base-200 h-full border-r border-base-300 flex flex-col max-lg:pt-14 {% if collapsed_initial %}w-16{% else %}w-72{% endif %}"
+      :class="{ 'w-16': sidebarCollapsed(), 'w-72': !sidebarCollapsed() }"
+    >
+      <div class="border-b border-base-300 py-3 px-3 relative">
+        <div
+          class="flex items-center {% if collapsed_initial %}justify-center{% else %}justify-between{% endif %}"
+          :class="{ 'justify-center': sidebarCollapsed(), 'justify-between': !sidebarCollapsed() }"
         >
-          {% comment %}
+          <h2
+            class="text-xl font-semibold flex items-center {% if collapsed_initial %}justify-center{% else %}gap-2 pl-2{% endif %}"
+            :class="{ 'justify-center': sidebarCollapsed(), 'gap-2 pl-2': !sidebarCollapsed() }"
+          >
+            {% comment %}
             The title rides a span, not the <i>: Lucide replaces the <i> with
             a fresh <svg> at boot, and a binding left on the <i> goes with it.
-          {% endcomment %}
-          <span
-            class="inline-flex"
-            :title="collapsed ? '{{ vault_label|escapejs }}' : ''"
-          >
-            <i data-lucide="key-round" class="w-6 h-6 text-module"></i>
-          </span>
-          <span x-show="!collapsed" x-transition>{% translate "Vault" %}</span>
-        </h2>
-        {% include "ui/partials/preferences_popover.html" with content="vault/ui/partials/_preferences_content.html" accent="text-module" button_class="mr-1 hover:text-module" show_expr="!collapsed" panel_id="browser-preferences-panel" %}
+            {% endcomment %}
+            <span
+              class="inline-flex"
+              :title="sidebarCollapsed() ? '{{ vault_label|escapejs }}' : ''"
+            >
+              <i data-lucide="key-round" class="w-6 h-6 text-module"></i>
+            </span>
+            <span
+              class="{% if collapsed_initial %}hidden{% endif %}"
+              :class="{ hidden: sidebarCollapsed() }"
+              x-show="!sidebarCollapsed()"
+              x-transition
+            >{% translate "Vault" %}</span>
+          </h2>
+          {% include "ui/partials/preferences_popover.html" with content="vault/ui/partials/_preferences_content.html" accent="text-module" button_class="mr-1 hover:text-module" show_expr="!sidebarCollapsed()" panel_id="browser-preferences-panel" %}
+        </div>
       </div>
-    </div>
 
-    <div
-      class="flex-1 overflow-y-auto py-2"
-      :class="collapsed ? 'px-2' : 'px-3'"
-    >
-      {% include "vault/ui/partials/vault_switcher.html" %}
+      <div
+        class="flex-1 overflow-y-auto py-2 {% if collapsed_initial %}px-2{% else %}px-3{% endif %}"
+        :class="{ 'px-2': sidebarCollapsed(), 'px-3': !sidebarCollapsed() }"
+      >
+        {% include "vault/ui/partials/vault_switcher.html" %}
 
-      {% comment %}
+        {% comment %}
         Collapsed, the switcher is the vault's own icon, and clicking it opens
         the sidebar back up - its panel has nowhere to go in a 4rem rail.
-      {% endcomment %}
-      <div class="pb-2 flex justify-center" x-show="collapsed">
-        <button
-          type="button"
-          class="btn btn-ghost btn-sm btn-square"
-          :title="vaultName()"
-          @click="toggleCollapse()"
-          aria-label="{% translate "Expand the sidebar" %}"
+        {% endcomment %}
+        <div
+          class="pb-2 flex justify-center{% if not collapsed_initial %} hidden{% endif %}"
+          :class="{ hidden: !sidebarCollapsed() }"
+          x-show="sidebarCollapsed()"
         >
-          <i
-            :data-lucide="openVault ? (openVault.icon || 'lock') : 'lock'"
-            class="w-5 h-5 text-module"
-          ></i>
-        </button>
-      </div>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm btn-square"
+            :title="vaultName()"
+            @click="toggleCollapse()"
+            aria-label="{% translate "Expand the sidebar" %}"
+          >
+            <i
+              :data-lucide="openVault ? (openVault.icon || 'lock') : 'lock'"
+              class="w-5 h-5 text-module"
+            ></i>
+          </button>
+        </div>
 
-      <div
-        class="pr-2 py-1 text-xs font-semibold text-base-content/40 uppercase tracking-wider"
-        x-show="!collapsed"
-      >
-        <span class="flex items-center gap-2">
-          <i data-lucide="zap" class="w-3 h-3"></i>
-          {% translate "Quick access" %}
-        </span>
-      </div>
-      <ul class="space-y-1">
-        {% include "ui/partials/drawer_item.html" with icon="list" label=_("All entries") color="module" active_binding="view === 'all' && !tagFilter" onclick="setView('all')" tooltip=_("All entries") %}
-        {% include "ui/partials/drawer_item.html" with icon="star" label=_("Favorites") color="warning" active_binding="view === 'favorites'" onclick="setView('favorites')" tooltip=_("Favorites") %}
-        {% include "ui/partials/drawer_item.html" with icon="trash-2" label=_("Trash") color="module" active_binding="view === 'trash'" onclick="setView('trash')" badge_binding="trashCount()" tooltip=_("Trash") %}
-        {% with sharing_soon_js=sharing_soon|escapejs %}
-          {% with sharing_soon_expr="'"|add:sharing_soon_js|add:"'" %}
-            {% include "ui/partials/drawer_item.html" with icon="users" label=_("Shared with me") color="secondary" disabled=True badge=_("Soon") title_binding=sharing_soon_expr %}
+        <div
+          class="pr-2 py-1 text-xs font-semibold text-base-content/40 uppercase tracking-wider{% if collapsed_initial %} hidden{% endif %}"
+          :class="{ hidden: sidebarCollapsed() }"
+          x-show="!sidebarCollapsed()"
+        >
+          <span class="flex items-center gap-2">
+            <i data-lucide="zap" class="w-3 h-3"></i>
+            {% translate "Quick access" %}
+          </span>
+        </div>
+        <ul class="space-y-1">
+          {% include "ui/partials/drawer_item.html" with icon="list" label=_("All entries") color="module" active_binding="view === 'all' && !tagFilter" onclick="setView('all'); closeDrawer()" tooltip=_("All entries") %}
+          {% include "ui/partials/drawer_item.html" with icon="star" label=_("Favorites") color="warning" active_binding="view === 'favorites'" onclick="setView('favorites'); closeDrawer()" tooltip=_("Favorites") %}
+          {% include "ui/partials/drawer_item.html" with icon="trash-2" label=_("Trash") color="module" active_binding="view === 'trash'" onclick="setView('trash'); closeDrawer()" badge_binding="trashCount()" tooltip=_("Trash") %}
+          {% with sharing_soon_js=sharing_soon|escapejs %}
+            {% with sharing_soon_expr="'"|add:sharing_soon_js|add:"'" %}
+              {% include "ui/partials/drawer_item.html" with icon="users" label=_("Shared with me") color="secondary" disabled=True badge=_("Soon") title_binding=sharing_soon_expr %}
+            {% endwith %}
           {% endwith %}
-        {% endwith %}
-      </ul>
+        </ul>
 
-      {% comment %}
+        {% comment %}
         Shown even with no tag: this row is the only way to make one, so
         hiding it on an empty list would leave the section unreachable.
-      {% endcomment %}
-      <div
-        class="pr-2 pt-5 pb-1 text-xs font-semibold text-base-content/40 uppercase tracking-wider flex items-center gap-2"
-        x-show="!collapsed"
-      >
-        <i data-lucide="tags" class="w-3 h-3"></i>
-        {% translate "Tags" %}
-        <button
-          type="button"
-          class="btn btn-ghost btn-xs btn-square ml-auto"
-          :disabled="busy"
-          @click="newTag()"
-          title="{% translate "New tag" %}"
-          aria-label="{% translate "New tag" %}"
+        {% endcomment %}
+        <div
+          class="pr-2 pt-5 pb-1 text-xs font-semibold text-base-content/40 uppercase tracking-wider flex items-center gap-2{% if collapsed_initial %} hidden{% endif %}"
+          :class="{ hidden: sidebarCollapsed() }"
+          x-show="!sidebarCollapsed()"
         >
-          <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-        </button>
-      </div>
-      {% comment %}
+          <i data-lucide="tags" class="w-3 h-3"></i>
+          {% translate "Tags" %}
+          <button
+            type="button"
+            class="btn btn-ghost btn-xs btn-square ml-auto"
+            :disabled="busy"
+            @click="newTag()"
+            title="{% translate "New tag" %}"
+            aria-label="{% translate "New tag" %}"
+          >
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+        {% comment %}
         The rows of files/ui/partials/tag_sidebar_section.html, on the rhythm
         of the drawer items above: the tag's colour on its icon, and on the
         whole row once it is the filter. The palette is 6-digit hex, so '1a'
         is a 10% alpha; a tag with no colour falls back to the module tint.
-      {% endcomment %}
-      <ul class="space-y-0.5" x-show="!collapsed">
-        <template x-for="tag in tags" :key="tag.uuid">
-          <li class="flex items-center gap-1 group">
-            <button
-              type="button"
-              class="flex-1 flex items-center gap-3 p-2 rounded-lg text-left text-base min-w-0 transition-colors"
-              :class="tagFilter === tag.uuid ? (tag.color ? '' : 'bg-module/15 text-module') : 'text-base-content/70 hover:bg-base-300/50'"
-              :style="tagFilter === tag.uuid && tag.color ? { backgroundColor: tag.color + '1a', color: tag.color } : {}"
-              :aria-pressed="tagFilter === tag.uuid ? 'true' : 'false'"
-              @click="setTagFilter(tag.uuid)"
-            >
-              <span class="inline-flex shrink-0" :style="{ color: tag.color || '' }">
-                <i data-lucide="tag" class="w-5 h-5"></i>
-              </span>
-              <span class="truncate flex-1" x-text="tag.name"></span>
-              <span class="opacity-50 text-sm" x-text="tagCount(tag.uuid)"></span>
-            </button>
-            <button
-              type="button"
-              class="btn btn-ghost btn-xs btn-square opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
-              :disabled="busy"
-              @click="deleteTag(tag)"
-              :aria-label="interpolate('{{ delete_tag_named|escapejs }}', { name: tag.name }, true)"
-            >
-              <i data-lucide="x" class="w-3.5 h-3.5"></i>
-            </button>
-          </li>
-        </template>
-      </ul>
-    </div>
+        {% endcomment %}
+        <ul
+          class="space-y-0.5{% if collapsed_initial %} hidden{% endif %}"
+          :class="{ hidden: sidebarCollapsed() }"
+          x-show="!sidebarCollapsed()"
+        >
+          <template x-for="tag in tags" :key="tag.uuid">
+            <li class="flex items-center gap-1 group">
+              <button
+                type="button"
+                class="flex-1 flex items-center gap-3 p-2 rounded-lg text-left text-base min-w-0 transition-colors"
+                :class="tagFilter === tag.uuid ? (tag.color ? '' : 'bg-module/15 text-module') : 'text-base-content/70 hover:bg-base-300/50'"
+                :style="tagFilter === tag.uuid && tag.color ? { backgroundColor: tag.color + '1a', color: tag.color } : {}"
+                :aria-pressed="tagFilter === tag.uuid ? 'true' : 'false'"
+                @click="setTagFilter(tag.uuid); closeDrawer()"
+              >
+                <span class="inline-flex shrink-0" :style="{ color: tag.color || '' }">
+                  <i data-lucide="tag" class="w-5 h-5"></i>
+                </span>
+                <span class="truncate flex-1" x-text="tag.name"></span>
+                <span class="opacity-50 text-sm" x-text="tagCount(tag.uuid)"></span>
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost btn-xs btn-square opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+                :disabled="busy"
+                @click="deleteTag(tag)"
+                :aria-label="interpolate('{{ delete_tag_named|escapejs }}', { name: tag.name }, true)"
+              >
+                <i data-lucide="x" class="w-3.5 h-3.5"></i>
+              </button>
+            </li>
+          </template>
+        </ul>
+      </div>
 
-    {% comment %}
+      {% comment %}
       Lock carries the countdown in drawer_item's badge slot, as it does on
       the listing: the number belongs beside the action it announces, not in
       a header where it competes with the trail.
-    {% endcomment %}
-    <div class="px-3 pb-2">
-      <ul class="menu p-0 space-y-1 w-full">
-        {% include "ui/partials/drawer_item.html" with icon="dices" label=_("Generator") color="module" onclick="openGeneratorDialog()" tooltip=_("Password generator") %}
-        {% include "ui/partials/drawer_item.html" with icon="download" label=_("Export") color="module" onclick="openExportDialog()" tooltip=_("Export this account") %}
-        {% include "ui/partials/drawer_item.html" with icon="key-round" label=change_password_label color="module" onclick="openPasswordDialog()" tooltip=_("Change your master password") %}
-        {% include "ui/partials/drawer_item.html" with icon="lock" label=_("Lock") color="module" onclick="lockNow()" badge_binding="countdown()" tooltip=_("Lock") %}
-        {% include "ui/partials/drawer_item.html" with icon="circle-help" label=_("Help") color="module" onclick="document.getElementById('vault-help-dialog')?.showModal()" tooltip=_("Help") %}
-      </ul>
-    </div>
+      {% endcomment %}
+      <div class="px-3 pb-2">
+        <ul class="menu p-0 space-y-1 w-full">
+          {% include "ui/partials/drawer_item.html" with icon="dices" label=_("Generator") color="module" onclick="openGeneratorDialog()" tooltip=_("Password generator") %}
+          {% include "ui/partials/drawer_item.html" with icon="download" label=_("Export") color="module" onclick="openExportDialog()" tooltip=_("Export this account") %}
+          {% include "ui/partials/drawer_item.html" with icon="key-round" label=change_password_label color="module" onclick="openPasswordDialog()" tooltip=_("Change your master password") %}
+          {% include "ui/partials/drawer_item.html" with icon="lock" label=_("Lock") color="module" onclick="lockNow()" badge_binding="countdown()" tooltip=_("Lock") %}
+          {% include "ui/partials/drawer_item.html" with icon="circle-help" label=_("Help") color="module" onclick="document.getElementById('vault-help-dialog')?.showModal()" tooltip=_("Help") %}
+        </ul>
+      </div>
 
-    <div class="border-t border-base-300 py-4 px-3">
-      <ul class="menu p-0 hidden lg:block w-full">
-        {% with expand_js=expand_sidebar_label|escapejs collapse_js=collapse_sidebar_label|escapejs %}
-          {% with toggle_label_expr="collapsed ? '"|add:expand_js|add:"' : '"|add:collapse_js|add:"'" %}
-            {% include "ui/partials/drawer_item.html" with icon_expr="collapsed" icon_true="panel-left-open" icon_false="panel-left-close" label=_("Collapse") color="module" onclick="toggleCollapse()" title_binding=toggle_label_expr aria_label_binding=toggle_label_expr %}
+      {# The collapse toggle alone: below lg the drawer has no rail to collapse to. #}
+      <div class="border-t border-base-300 py-4 px-3 hidden lg:block">
+        <ul class="menu p-0 w-full">
+          {% with expand_js=expand_sidebar_label|escapejs collapse_js=collapse_sidebar_label|escapejs %}
+            {% with toggle_label_expr="collapsed ? '"|add:expand_js|add:"' : '"|add:collapse_js|add:"'" %}
+              {% include "ui/partials/drawer_item.html" with icon_expr="collapsed" icon_true="panel-left-open" icon_false="panel-left-close" label=_("Collapse") color="module" onclick="toggleCollapse()" title_binding=toggle_label_expr aria_label_binding=toggle_label_expr icon_initial=collapsed_initial %}
+            {% endwith %}
           {% endwith %}
-        {% endwith %}
-      </ul>
-    </div>
-  </aside>
+        </ul>
+      </div>
+    </aside>
+  {% endwith %}
 </div>

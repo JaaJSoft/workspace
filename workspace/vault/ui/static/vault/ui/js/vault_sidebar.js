@@ -11,37 +11,45 @@
 // preferences - is inherited from the page's component, which is this one's
 // ancestor.
 window.vaultSidebar = function vaultSidebar() {
-  const NARROW = '(max-width: 1023px)';
-
-  const preferred = window.sidebarPreference.initial();
+  const narrow = window.matchMedia(window.sidebarPreference.narrowQuery);
 
   return {
-    // What the user chose, kept apart from what is on screen: a narrow
-    // window forces the rail without that becoming the preference, and
-    // widening again has to know what to go back to.
-    preferred: preferred,
-    // The drawer stays open at every width, so below `lg` the sidebar is the
-    // icon rail and nothing else; above it, the preference the server sized
-    // the <aside> with.
-    collapsed: window.matchMedia(NARROW).matches || preferred,
+    // Below `lg` the drawer is off-canvas, and opened it is the full
+    // sidebar whatever the desktop preference says.
+    ...window.sidebarPreference.drawerMixin('vault'),
 
-    isNarrow() {
-      return window.matchMedia(NARROW).matches;
+    // The mixin asks the media query on every read, which Alpine cannot
+    // track: a window resized across `lg` would keep the shape it had. A
+    // reactive copy of the answer makes the bindings follow the resize.
+    narrow: narrow.matches,
+
+    isMobile() {
+      return this.narrow;
     },
 
+    // The sidebar is built again on every unlock (an x-if), so the listener
+    // goes with it.
     init() {
-      window.matchMedia(NARROW).addEventListener('change', (event) => {
-        this.collapsed = event.matches || this.preferred;
-      });
+      this._onNarrowChange = (event) => {
+        this.narrow = event.matches;
+      };
+      narrow.addEventListener('change', this._onNarrowChange);
     },
 
-    toggleCollapse() {
-      // Narrow, the rail is the only shape that fits, so the control does
-      // nothing rather than producing a sidebar wider than the content.
-      if (this.isNarrow()) return;
-      this.collapsed = !this.collapsed;
-      this.preferred = this.collapsed;
-      window.sidebarPreference.save('vault', this.collapsed);
+    // A lock takes the sidebar away, the idle timer's as much as the button.
+    // The drawer's checkbox lives outside it and outlives it: left checked,
+    // the next unlock on a phone would open the drawer over the listing.
+    destroy() {
+      narrow.removeEventListener('change', this._onNarrowChange);
+      this.closeDrawer();
+    },
+
+    // Choosing a view, a tag or a vault on a phone lands on the listing
+    // rather than leaving the drawer over it. Harmless on a desktop, where
+    // the drawer is open whatever its toggle says.
+    closeDrawer() {
+      const toggle = document.getElementById('vault-drawer');
+      if (toggle) toggle.checked = false;
     },
   };
 };

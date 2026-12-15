@@ -60,7 +60,7 @@ def _parse_changelog():
     # re.split with a capturing group yields [preamble, heading1, body1, ...],
     # so dropping the preamble leaves clean (heading, body) pairs. batched
     # tolerates a missing trailing body without any bounds arithmetic.
-    _preamble, *sections = _VERSION_HEADING.split(raw)
+    sections = _VERSION_HEADING.split(raw)[1:]
     md = mistune.create_markdown()
     for heading, *rest in batched(sections, 2, strict=False):
         version, title = _split_version_and_title(heading)

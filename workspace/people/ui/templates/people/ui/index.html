@@ -248,6 +248,44 @@
       </select>
     </div>
     {% include "people/ui/partials/person_list.html" %}
+    {# Below lg the sidebar is off-canvas: this bar opens it and keeps the main actions in thumb reach. #}
+    <nav
+      class="lg:hidden border-t border-base-300 bg-base-200 pb-[env(safe-area-inset-bottom)]"
+      aria-label="{% translate "People actions" %}"
+    >
+      <div
+        class="grid grid-flow-col auto-cols-fr h-16 [&>button]:flex [&>button]:flex-col [&>button]:items-center [&>button]:justify-center [&>button]:gap-1 [&>button]:text-xs [&>button]:text-base-content/70 [&>button]:transition-colors [&>button:active]:bg-base-300/60"
+      >
+        <button
+          type="button"
+          @click="document.getElementById('people-drawer').checked = true"
+        >
+          <span class="flex items-center h-8">
+            <i data-lucide="list" class="w-5 h-5"></i>
+          </span>
+          <span>{% translate "Lists" %}</span>
+        </button>
+        {% translate "New" context "new contact" as new_contact_short %}
+        <button
+          type="button"
+          aria-label="{% translate "New contact" %}"
+          @click="newPerson()"
+        >
+          <span
+            class="flex items-center justify-center w-14 h-8 rounded-full bg-module text-module-content"
+          >
+            <i data-lucide="user-plus" class="w-5 h-5"></i>
+          </span>
+          <span class="font-medium text-module">{{ new_contact_short }}</span>
+        </button>
+        <button type="button" @click="openImport()">
+          <span class="flex items-center h-8">
+            <i data-lucide="upload" class="w-5 h-5"></i>
+          </span>
+          <span>{% translate "Import" %}</span>
+        </button>
+      </div>
+    </nav>
   </section>
   {% comment %}
     The empty state is a sibling of the swap target, not its content: closing

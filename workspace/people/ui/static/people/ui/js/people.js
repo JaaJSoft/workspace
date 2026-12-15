@@ -138,13 +138,21 @@ window.peopleApp = function peopleApp(config) {
     setScope(scope) {
       this.scope = scope;
       this.listUuid = '';
+      this.closeDrawer();
       this.refreshList();
     },
 
     setList(uuid) {
       this.listUuid = uuid;
       this.scope = '';
+      this.closeDrawer();
       this.refreshList();
+    },
+
+    // On a phone the drawer covers the list it just filtered; above lg it is pinned open whatever the toggle says.
+    closeDrawer() {
+      const toggle = document.getElementById('people-drawer');
+      if (toggle) toggle.checked = false;
     },
 
     // Saves go one after the other, so the last choice is the one stored.

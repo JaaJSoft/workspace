@@ -1,15 +1,19 @@
-"""Parse CHANGELOG.md into structured version entries with cached HTML."""
+"""Parse CHANGELOG.md into structured version entries with rendered HTML.
+
+The file ships with the deployed code and only changes with a restart, so both
+readers below are memoized for the life of the process.
+"""
 
 import re
+from functools import cache
 from itertools import batched
 from pathlib import Path
 
 import mistune
 from django.conf import settings
 
-from workspace.common.cache import cached
-
 _CHANGELOG_PATH = Path(settings.BASE_DIR) / "CHANGELOG.md"
+_VERSION_HEADING = re.compile(r"^## +(.+)$", re.MULTILINE)
 _TITLE_SEPARATORS = (" \u2014 ", " \u2013 ", " - ", ": ")
 
 
@@ -42,18 +46,21 @@ def _split_version_and_title(heading):
     return heading.strip(), ""
 
 
+def _read_changelog():
+    try:
+        return _CHANGELOG_PATH.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+
+
 def _parse_changelog():
     """Parse CHANGELOG.md into a list of ``{version, title, html}`` dicts."""
-    try:
-        raw = _CHANGELOG_PATH.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return []
-
+    raw = _read_changelog()
     entries = []
     # re.split with a capturing group yields [preamble, heading1, body1, ...],
     # so dropping the preamble leaves clean (heading, body) pairs. batched
     # tolerates a missing trailing body without any bounds arithmetic.
-    _preamble, *sections = re.split(r"^## +(.+)$", raw, flags=re.MULTILINE)
+    sections = _VERSION_HEADING.split(raw)[1:]
     md = mistune.create_markdown()
     for heading, *rest in batched(sections, 2, strict=False):
         version, title = _split_version_and_title(heading)
@@ -64,22 +71,18 @@ def _parse_changelog():
     return entries
 
 
-@cached(key=lambda: f"changelog:{settings.APP_VERSION}", ttl=None)
+@cache
 def get_changelog_entries():
-    """Return parsed changelog entries, cached for the lifetime of the deploy.
-
-    The key embeds ``APP_VERSION`` so a redeploy bumps the effective key
-    without any explicit invalidation step.
-    """
+    """Return the parsed changelog entries, rendered once per process."""
     return _parse_changelog()
 
 
+@cache
 def get_latest_version():
     """Return the topmost (newest) version listed in CHANGELOG.md, or None.
 
-    Releases are written newest-first by convention, so the first entry is
-    the latest. Acts as the source of truth for "is there something new to
-    read" comparisons, decoupled from the runtime ``APP_VERSION`` env var.
+    Releases are written newest-first, so the first heading is the latest. Read
+    on every page render, so it never renders the Markdown the entries need.
     """
-    entries = get_changelog_entries()
-    return entries[0]["version"] if entries else None
+    heading = _VERSION_HEADING.search(_read_changelog())
+    return _split_version_and_title(heading.group(1))[0] if heading else None

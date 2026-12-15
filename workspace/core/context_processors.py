@@ -3,7 +3,7 @@ from dataclasses import asdict
 from django.conf import settings
 from django.utils.functional import SimpleLazyObject
 
-from workspace.core.changelog import get_latest_version
+from workspace.core import changelog
 from workspace.core.module_registry import SearchScope
 from workspace.core.services.module_visibility import current_module, visible_modules
 from workspace.core.services.palette import command_palette
@@ -52,7 +52,7 @@ def workspace_modules(request):
             core_settings.get(REVEAL_SENSITIVE_IN_VIEWER) is True
         )
         if not onboarding_pending:
-            latest = get_latest_version()
+            latest = changelog.get_latest_version()
             if latest:
                 last_seen = core_settings.get(CHANGELOG_LAST_SEEN_VERSION)
                 changelog_unread = last_seen != latest

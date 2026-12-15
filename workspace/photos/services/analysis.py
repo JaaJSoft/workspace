@@ -14,6 +14,7 @@ from workspace.files.services.detection import get_label_info
 from workspace.files.services.raster_formats import RASTER_LABELS
 from workspace.files.services.scanning.policy import exclude_blocked, is_blocked
 from workspace.files.services.thumbnails.generation import VIDEO_LABELS
+from workspace.files.services.tree_versions import trees_changed
 from workspace.files.ui.viewers import AudioViewer
 from workspace.users.services.settings import get_user_timezone
 
@@ -202,6 +203,8 @@ def analyze_media(file_obj):
         item, _ = MediaItem.objects.update_or_create(
             file_id=file_obj.pk, defaults=defaults
         )
+        # In the library now, or dated, typed anew.
+        trees_changed(file_obj)
     return item
 
 
@@ -216,9 +219,11 @@ def redate_from_name(file_obj):
     taken_at = date_from_filename(
         file_obj.name, default_tz=get_user_timezone(file_obj.owner)
     )
-    MediaItem.objects.filter(
+    redated = MediaItem.objects.filter(
         Q(taken_at__isnull=True) | Q(taken_at_from_name=True), file_id=file_obj.pk
     ).update(taken_at=taken_at, taken_at_from_name=taken_at is not None)
+    if redated:
+        trees_changed(file_obj)
 
 
 def refresh_media_item(file_obj):
@@ -271,4 +276,5 @@ def _read_video(file_obj, default_tz):
 
 def forget_media(file_obj):
     """Drop the row of a file that stopped being a photo or a video."""
-    MediaItem.objects.filter(file_id=file_obj.pk).delete()
+    if MediaItem.objects.filter(file_id=file_obj.pk).delete()[0]:
+        trees_changed(file_obj)

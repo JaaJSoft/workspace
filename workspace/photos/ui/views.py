@@ -51,7 +51,6 @@ from workspace.photos.queries import (
     hidden_entries,
     library_files,
     library_groups,
-    library_tags,
     link_files,
     media_type_counts,
     reachable_album,
@@ -87,6 +86,13 @@ from workspace.photos.services.face_review import (
     unnamed_queue,
 )
 from workspace.photos.services.import_folder import import_folder, import_folder_data
+from workspace.photos.services.library_figures import (
+    capture_years,
+    library_view,
+    of_media_type,
+    sidebar_tags,
+    type_counts,
+)
 from workspace.photos.services.library_map import (
     in_area,
     in_period,
@@ -294,11 +300,7 @@ def _filtered_library(user, scope, favorites, tag, who=None, hidden=False):
 
     *hidden* swaps the library for what the user hid from it.
     """
-    files = library_files(user, scope, hidden=hidden, blurred=shown_blurred(user))
-    if favorites:
-        files = files.filter(favorites__owner=user)
-    if tag is not None:
-        files = files.filter(file_tags__tag=tag)
+    files = library_view(user, scope, favorites=favorites, tag=tag, hidden=hidden)
     if who is not None:
         shown = Q(
             pk__in=Face.objects.filter(cluster__in=[c.pk for c in who.clusters]).values(
@@ -311,12 +313,6 @@ def _filtered_library(user, scope, favorites, tag, who=None, hidden=False):
             shown |= Q(pk__in=confirmed_appearance_files(user, who.person))
         files = files.filter(shown)
     return files
-
-
-def _of_type(files, media_type):
-    if media_type is None:
-        return files
-    return files.filter(media_item__media_type=media_type)
 
 
 def _view_filter_params(favorites, tag, who=None, hidden=False, recent=False):
@@ -862,9 +858,7 @@ def _ranked(request, query, similar):
                 "url": _url_with(scope_params | {"tag": str(t.uuid)}),
                 "active": False,
             }
-            for t in library_tags(
-                request.user, scope, blurred=shown_blurred(request.user)
-            )
+            for t in sidebar_tags(request.user, scope)
         ],
         "timeline_url": _url_with(scope_params),
         "recent_url": _url_with(scope_params | {"recent": "1"}),
@@ -914,29 +908,39 @@ def index(request):
             return HttpResponseBadRequest("Invalid date.")
 
     view_files = _filtered_library(request.user, scope, favorites, tag, who, hidden)
-    files = _of_type(view_files, media_type)
-    counts = media_type_counts(view_files)
+    files = of_media_type(view_files, media_type)
+    # The library's own figures are kept between loads; a person's photos
+    # and the hidden ones are counted each time.
+    library = who is None and not hidden
+    if library:
+        counts = type_counts(request.user, scope, favorites=favorites, tag=tag)
+    else:
+        counts = media_type_counts(view_files)
     scope_params = {} if hidden else _scope_params(scope, defaults)
     type_params = _type_params(media_type, defaults)
     view_filter_params = _view_filter_params(favorites, tag, who, hidden, recent)
     filter_params = view_filter_params | type_params
     view_params = scope_params | filter_params
     # Years are capture years: nothing to jump to in upload order.
-    years = (
-        []
-        if recent
-        else [
-            {
-                "label": str(year) if year is not None else _("Undated"),
-                "count": count,
-                "url": _url_with(
-                    view_params | {"date": str(year) if year is not None else UNDATED}
-                ),
-                "active": date_param == (str(year) if year is not None else UNDATED),
-            }
-            for year, count in year_counts(files, tz)
-        ]
-    )
+    if recent:
+        year_rows = []
+    elif library:
+        year_rows = capture_years(
+            request.user, scope, tz, favorites=favorites, tag=tag, media_type=media_type
+        )
+    else:
+        year_rows = year_counts(files, tz)
+    years = [
+        {
+            "label": str(year) if year is not None else _("Undated"),
+            "count": count,
+            "url": _url_with(
+                view_params | {"date": str(year) if year is not None else UNDATED}
+            ),
+            "active": date_param == (str(year) if year is not None else UNDATED),
+        }
+        for year, count in year_rows
+    ]
 
     if who is not None:
         active_view, icon = "people", "scan-face"
@@ -998,9 +1002,7 @@ def index(request):
                 "url": _url_with(scope_params | {"tag": str(t.uuid)} | type_params),
                 "active": tag is not None and t.pk == tag.pk,
             }
-            for t in library_tags(
-                request.user, scope, blurred=shown_blurred(request.user)
-            )
+            for t in sidebar_tags(request.user, scope)
         ],
         "timeline_url": _url_with(scope_params | type_params),
         "recent_url": _url_with(scope_params | {"recent": "1"} | type_params),
@@ -1047,7 +1049,7 @@ def timeline(request):
         position = parse(request.GET.get("newer" if newer else "cursor", ""))
     except ValueError:
         return HttpResponseBadRequest("Invalid cursor.")
-    files = _of_type(
+    files = of_media_type(
         _filtered_library(request.user, scope, favorites, tag, who, hidden),
         media_type,
     )
@@ -1193,9 +1195,7 @@ def library_map(request):
                 "url": _url_with(scope_params | {"tag": str(t.uuid)} | type_params),
                 "active": False,
             }
-            for t in library_tags(
-                request.user, scope, blurred=shown_blurred(request.user)
-            )
+            for t in sidebar_tags(request.user, scope)
         ],
         "timeline_url": _url_with(scope_params | type_params),
         "recent_url": _url_with(scope_params | {"recent": "1"} | type_params),
@@ -1232,7 +1232,7 @@ def library_map_photos(request):
         return HttpResponseBadRequest("Invalid area, period or cursor.")
     tz = get_user_timezone(request.user)
     files = in_area(
-        _of_type(
+        of_media_type(
             library_files(request.user, scope, blurred=shown_blurred(request.user)),
             media_type,
         ),
@@ -1308,9 +1308,7 @@ def album(request, uuid):
         },
         "tags": [
             {"tag": t, "url": _url_with({"tag": str(t.uuid)}), "active": False}
-            for t in library_tags(
-                request.user, MINE, blurred=shown_blurred(request.user)
-            )
+            for t in sidebar_tags(request.user, MINE)
         ],
         "timeline_url": library_url,
         "recent_url": _url_with({"recent": "1"}),
@@ -1626,7 +1624,7 @@ def _people_shell_context(user):
         "title": _("People"),
         "tags": [
             {"tag": t, "url": _url_with({"tag": str(t.uuid)}), "active": False}
-            for t in library_tags(user, MINE, blurred=shown_blurred(user))
+            for t in sidebar_tags(user, MINE)
         ],
         "timeline_url": _url_with({}),
         "recent_url": _url_with({"recent": "1"}),

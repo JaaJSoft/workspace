@@ -22,6 +22,7 @@ from workspace.files.models import (
 from workspace.files.services import trash, tree
 from workspace.files.services.hard_delete import hard_delete_tree
 from workspace.files.services.sharing import share_file
+from workspace.files.services.tree_versions import trees_changed
 from workspace.photos.models import Album, MediaItem
 from workspace.photos.services.albums import create_album
 from workspace.photos.services.hidden import hide_files
@@ -129,21 +130,31 @@ class IndexTests(PhotosViewTestCase):
         self.assertContains(response, 'data-node-type="file"')
         self.assertContains(response, 'data-display-name="beach.jpg"')
 
+    def _query_counts(self):
+        """The queries of the first load after a write to the library, and of
+        the load after it, which reads the library's figures back."""
+        with CaptureQueriesContext(connection) as counting:
+            self.client.get("/photos")
+        with CaptureQueriesContext(connection) as kept:
+            self.client.get("/photos")
+        return len(counting), len(kept)
+
     def test_query_count_does_not_grow_with_the_page(self):
         tag = Tag.objects.create(owner=self.user, name="Summer")
-        make_photo(self.user, "first.jpg", _at(2024, 7, 14, 12))
+        first = make_photo(self.user, "first.jpg", _at(2024, 7, 14, 12))
+        FileTag.objects.create(file=first, tag=tag)
+        FileFavorite.objects.create(owner=self.user, file=first)
         self.client.get("/photos")  # warms the per-user settings cache
+        trees_changed(first)
 
-        with CaptureQueriesContext(connection) as small:
-            self.client.get("/photos")
+        small = self._query_counts()
         for day in range(1, 13):
             f = make_photo(self.user, f"p{day}.jpg", _at(2024, 6, day, 12))
             FileTag.objects.create(file=f, tag=tag)
             FileFavorite.objects.create(owner=self.user, file=f)
-        with CaptureQueriesContext(connection) as large:
-            self.client.get("/photos")
+        large = self._query_counts()
 
-        self.assertEqual(len(large), len(small))
+        self.assertEqual(large, small)
 
     @override_settings(FILES_MALWARE_SCAN_ENABLED=True)
     def test_quarantined_photo_is_hidden(self):

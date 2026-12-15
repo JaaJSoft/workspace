@@ -188,6 +188,14 @@ msgstr "Nouvelle"
 msgid "Chat actions"
 msgstr "Actions du chat"
 
+#: ui/templates/chat/ui/index.html
+msgid "With people or a group"
+msgstr "Avec des personnes ou un groupe"
+
+#: ui/templates/chat/ui/index.html
+msgid "With an AI assistant"
+msgstr "Avec un assistant IA"
+
 #: ui/templates/chat/ui/index.html ui/templates/chat/ui/partials/_composer.html
 #: ui/templates/chat/ui/partials/conversation_list.html
 msgid "New chat"
@@ -732,6 +740,7 @@ msgstr ""
 "Sélectionnez une conversation dans la barre latérale ou démarrez-en une "
 "nouvelle pour commencer à échanger."
 
+#: ui/templates/chat/ui/index.html
 #: ui/templates/chat/ui/partials/empty_state.html
 msgid "Start a conversation"
 msgstr "Démarrer une conversation"

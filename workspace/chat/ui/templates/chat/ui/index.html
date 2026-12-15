@@ -325,46 +325,19 @@
             <span>{% translate "Help" %}</span>
           </button>
           {% if ai_enabled %}
-            {# One create button for both kinds of conversation, through a menu. #}
-            <div class="dropdown dropdown-top dropdown-center flex">
-              <button
-                type="button"
-                tabindex="0"
-                class="w-full flex flex-col items-center justify-center gap-1 text-xs transition-colors active:bg-base-300/60"
-                aria-haspopup="menu"
+            {# One create button for both kinds of conversation: it opens #chat-new-sheet. #}
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              @click="document.getElementById('chat-new-sheet').showModal()"
+            >
+              <span
+                class="flex items-center justify-center w-14 h-8 rounded-full bg-module text-module-content"
               >
-                <span
-                  class="flex items-center justify-center w-14 h-8 rounded-full bg-module text-module-content"
-                >
-                  <i data-lucide="plus" class="w-5 h-5"></i>
-                </span>
-                <span class="font-medium text-module">{{ new_conversation_short }}</span>
-              </button>
-              <ul
-                tabindex="0"
-                role="menu"
-                class="dropdown-content menu gap-1 bg-base-100 border border-base-300 rounded-box shadow-lg w-56 mb-2 z-50"
-              >
-                <li>
-                  <a
-                    role="menuitem"
-                    @click="document.activeElement.blur(); showNewConversationDialog()"
-                  >
-                    <i data-lucide="message-square-plus" class="w-4 h-4 text-module"></i>
-                    {% translate "New conversation" %}
-                  </a>
-                </li>
-                <li>
-                  <a
-                    role="menuitem"
-                    @click="document.activeElement.blur(); botFilter = ''; showBotPicker = true"
-                  >
-                    <i data-lucide="sparkles" class="w-4 h-4 text-secondary"></i>
-                    {% translate "New AI Chat" %}
-                  </a>
-                </li>
-              </ul>
-            </div>
+                <i data-lucide="plus" class="w-5 h-5"></i>
+              </span>
+              <span class="font-medium text-module">{{ new_conversation_short }}</span>
+            </button>
           {% else %}
             <button type="button" @click="showNewConversationDialog()">
               <span
@@ -386,6 +359,60 @@
           </button>
         </div>
       </nav>
+      {% if ai_enabled %}
+        <dialog
+          id="chat-new-sheet"
+          class="modal modal-bottom lg:hidden"
+          aria-labelledby="chat-new-sheet-title"
+        >
+          <div
+            class="modal-box px-3 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]"
+          >
+            <div class="mx-auto mb-3 h-1 w-10 rounded-full bg-base-content/20"></div>
+            <h3
+              id="chat-new-sheet-title"
+              class="px-3 pb-2 text-sm font-semibold text-base-content/60"
+            >
+              {% translate "Start a conversation" %}
+            </h3>
+            <div
+              class="flex flex-col [&>button]:flex [&>button]:items-center [&>button]:gap-4 [&>button]:p-3 [&>button]:rounded-box [&>button]:text-left [&>button]:transition-colors [&>button:active]:bg-base-200"
+            >
+              <button
+                type="button"
+                @click="$el.closest('dialog').close(); showNewConversationDialog()"
+              >
+                <span
+                  class="flex items-center justify-center w-11 h-11 shrink-0 rounded-full bg-module/15 text-module"
+                >
+                  <i data-lucide="message-square-plus" class="w-5 h-5"></i>
+                </span>
+                <span class="flex flex-col min-w-0">
+                  <span class="font-medium">{% translate "New conversation" %}</span>
+                  <span class="text-sm text-base-content/60">{% translate "With people or a group" %}</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                @click="$el.closest('dialog').close(); botFilter = ''; showBotPicker = true"
+              >
+                <span
+                  class="flex items-center justify-center w-11 h-11 shrink-0 rounded-full bg-secondary/15 text-secondary"
+                >
+                  <i data-lucide="sparkles" class="w-5 h-5"></i>
+                </span>
+                <span class="flex flex-col min-w-0">
+                  <span class="font-medium">{% translate "New AI Chat" %}</span>
+                  <span class="text-sm text-base-content/60">{% translate "With an AI assistant" %}</span>
+                </span>
+              </button>
+            </div>
+          </div>
+          <form method="dialog" class="modal-backdrop">
+            <button>{% translate "Close" %}</button>
+          </form>
+        </dialog>
+      {% endif %}
     </aside>
   </div>
 

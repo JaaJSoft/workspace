@@ -47,11 +47,12 @@ from django.db.models import (
 from django.db.models.functions import Lower, RowNumber, StrIndex
 from django.db.models.lookups import Exact
 
-from workspace.files.models import File, FileShare, Tag
+from workspace.files.models import File, Tag
 from workspace.files.queries import (
     accessible_file_ids,
     get_permissions_bulk,
     reads_full_path,
+    shared_files_qs,
     user_files_qs,
     user_group_files_qs,
 )
@@ -174,36 +175,13 @@ def with_hidden_flag(user, files):
     )
 
 
-def _live_shared_file_ids(user):
-    """The ids of the files shared with *user* that are out of the trash.
-
-    The trash is tested on the shares, through an expression. Tested on the
-    files' column, SQLite plans the query from the ``deleted_at`` index and
-    walks every live file of the instance to find the few that are shared
-    (as ``files.queries._arm`` says of the share branches).
-    """
-    return (
-        FileShare.objects.reaching(user)
-        .annotate(
-            file_is_live=Case(
-                When(file__deleted_at__isnull=True, then=Value(True)),
-                default=Value(False),
-            )
-        )
-        .filter(file_is_live=True)
-        .values("file_id")
-    )
-
-
 def _scoped_media(user, scope, hidden=False):
     if scope == MINE:
         files = user_files_qs(user)
     elif scope == SHARED:
         # Sharing with someone is file-only, so the share rows are the whole
         # answer: no folder to descend into.
-        files = File.objects.filter(pk__in=_live_shared_file_ids(user)).exclude(
-            owner=user
-        )
+        files = shared_files_qs(user).exclude(owner=user)
     elif scope == ALL:
         files = File.objects.filter(
             pk__in=accessible_file_ids(user, include_deleted=False)

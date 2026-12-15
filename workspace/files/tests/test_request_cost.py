@@ -17,9 +17,18 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APITestCase
 
-from workspace.files.models import FileShare
-from workspace.files.queries import accessible_file_ids, reachable_among, tree_folders
+from workspace.files.models import File, FileShare
+from workspace.files.queries import (
+    accessible_file_ids,
+    reachable_among,
+    shared_files_qs,
+    tree_folders,
+)
 from workspace.files.services import tree
+from workspace.files.services.sharing import share_file
+from workspace.files.webdav.namespace import shared_file, shared_listing
+
+from .plans import instance_walks
 
 User = get_user_model()
 QUERIES = "workspace.files.queries"
@@ -245,3 +254,59 @@ class NamedRowsPlanTests(TestCase):
                     self.assertTrue(plans)
                     for plan in plans:
                         self.assertNotIn("deleted_at", plan)
+
+
+@skipUnless(connection.vendor == "sqlite", "SQLite query plans")
+class SharedFilesPlanTests(APITestCase):
+    """What was shared with a user is read from the shares that reach them,
+    each file by its key: never from the trash index, which holds every live
+    file of every user."""
+
+    def setUp(self):
+        self.alice = User.objects.create_user(username="alice", password="pw")
+        bob = User.objects.create_user(username="bob", password="pw")
+        team = Group.objects.create(name="Team")
+        self.alice.groups.add(team)
+        for name, target in (
+            ("direct.txt", {"target_user": self.alice}),
+            ("team.txt", {"target_group": team}),
+        ):
+            shared = tree.create_file(
+                bob, name, content=ContentFile(b"x", name=name), mime_type="text/plain"
+            )
+            share_file(
+                shared,
+                permission=FileShare.Permission.READ_ONLY,
+                acting_user=bob,
+                **target,
+            )
+        self.client.force_authenticate(self.alice)
+
+    def test_testing_the_trash_on_the_files_walks_the_instance(self):
+        # The control: what the queries below must not do, seen by the same check.
+        reaching = FileShare.objects.reaching(self.alice).values("file_id")
+        self.assertTrue(
+            instance_walks(
+                lambda: list(
+                    File.objects.filter(pk__in=reaching, deleted_at__isnull=True)
+                )
+            )
+        )
+
+    def test_the_files_shared_with_the_user(self):
+        self.assertEqual(instance_walks(lambda: len(shared_files_qs(self.alice))), [])
+
+    def test_the_shared_scope_of_the_list(self):
+        def listed():
+            response = self.client.get("/api/v1/files", {"scope": "shared"})
+            self.assertEqual(
+                {node["name"] for node in response.json()}, {"direct.txt", "team.txt"}
+            )
+
+        self.assertEqual(instance_walks(listed), [])
+
+    def test_the_shared_folder_of_webdav(self):
+        self.assertEqual(instance_walks(lambda: shared_listing(self.alice)), [])
+        self.assertEqual(
+            instance_walks(lambda: shared_file(self.alice, "direct.txt")), []
+        )

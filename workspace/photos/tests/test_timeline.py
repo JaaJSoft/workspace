@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, timedelta
+from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -9,6 +10,7 @@ from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 
 from workspace.files.models import File, FileShare
+from workspace.photos.models import MediaItem
 from workspace.photos.queries import library_files
 from workspace.photos.services.timeline import (
     START,
@@ -60,10 +62,15 @@ class TimelineTestCase(TestCase):
         self.user = User.objects.create_user(username="alice", password="p")
 
     def _files(self):
-        return with_timeline_fields(library_files(self.user), self.user)
+        return library_files(self.user)
+
+    def _tiles(self, files):
+        return with_timeline_fields(files, self.user)
 
     def _page(self, position=START, tz=UTC, page_size=None):
-        return timeline_page(self._files(), position, tz, page_size=page_size)
+        return timeline_page(
+            self._files(), position, tz, self._tiles, page_size=page_size
+        )
 
     def _undated(self, name, created_at):
         f = make_photo(self.user, name, None)
@@ -297,7 +304,9 @@ class NewerPageTests(TimelineTestCase):
     """Scrolling up a timeline opened on a date: the pages above it."""
 
     def _newer(self, cursor, page_size=None, tz=UTC):
-        return newer_page(self._files(), parse_cursor(cursor), tz, page_size=page_size)
+        return newer_page(
+            self._files(), parse_cursor(cursor), tz, self._tiles, page_size=page_size
+        )
 
     def _walk_up(self, raw, page_size=None):
         """The shapes of the pages above the date *raw*, nearest first."""
@@ -394,6 +403,17 @@ class NewerPageTests(TimelineTestCase):
         )
         self.assertIsNone(page.previous_cursor)
 
+    def test_a_date_past_the_last_day_does_not_stop_the_day_below_it(self):
+        # 23:00 UTC on 9999-12-31 is past the last day a date holds in Paris:
+        # the page below it reads up to it without turning it into a day.
+        make_photo(self.user, "beyond.jpg", _at(9999, 12, 31, 23))
+        make_photo(self.user, "jul14.jpg", _at(2024, 7, 14, 12))
+        below = make_photo(self.user, "below.jpg", _at(2024, 7, 13, 12))
+
+        page = self._newer(encode_cursor(below), page_size=1, tz=PARIS)
+
+        self.assertEqual([f.name for f in page.photos], ["jul14.jpg"])
+
     def test_same_instant_photos_are_neither_repeated_nor_skipped(self):
         burst = [
             make_photo(self.user, f"burst{i}.jpg", _at(2024, 7, 14, 12))
@@ -436,7 +456,9 @@ class RecentPageTests(TimelineTestCase):
         return f
 
     def _recent(self, position=START, tz=UTC, page_size=None):
-        return recent_page(self._files(), position, tz, page_size=page_size)
+        return recent_page(
+            self._files(), position, tz, self._tiles, page_size=page_size
+        )
 
     def _walk(self, page_size):
         pages = []
@@ -539,6 +561,111 @@ class RecentPageTests(TimelineTestCase):
 
         self.assertEqual(page.entries, [])
         self.assertIsNone(page.next_cursor)
+
+
+class ChangedBetweenReadsTests(TimelineTestCase):
+    """A page reads its keys, then its rows by key: a photo can change in
+    between. That page leaves it out and ends at the photo before it."""
+
+    def setUp(self):
+        super().setUp()
+        for day in (14, 13, 12):
+            make_photo(self.user, f"jul{day}.jpg", _at(2024, 7, day, 12))
+        self.jul13 = File.objects.get(name="jul13.jpg")
+
+    def _page_while(self, change):
+        def tiles(files):
+            change()
+            return self._tiles(files)
+
+        return timeline_page(self._files(), START, UTC, tiles, page_size=2)
+
+    def _names(self, page):
+        return [f.name for f in page.photos]
+
+    def test_a_photo_that_lost_its_date_shows_in_the_undated_bucket(self):
+        # A rename to a name without a date takes back the date it gave.
+        page = self._page_while(
+            lambda: MediaItem.objects.filter(file=self.jul13).update(taken_at=None)
+        )
+        rest = self._page(parse_cursor(page.next_cursor), page_size=2)
+
+        self.assertEqual(self._names(page), ["jul14.jpg"])
+        self.assertEqual(self._names(rest), ["jul12.jpg", "jul13.jpg"])
+
+    def test_a_photo_that_stopped_being_one_is_left_out(self):
+        page = self._page_while(
+            lambda: MediaItem.objects.filter(file=self.jul13).delete()
+        )
+        rest = self._page(parse_cursor(page.next_cursor), page_size=2)
+
+        self.assertEqual(self._names(page), ["jul14.jpg"])
+        self.assertEqual(self._names(rest), ["jul12.jpg"])
+
+    def test_a_photo_out_of_the_scope_is_left_out(self):
+        page = self._page_while(
+            lambda: File.objects.filter(pk=self.jul13.pk).update(
+                deleted_at=_at(2026, 12, 1)
+            )
+        )
+
+        self.assertEqual(self._names(page), ["jul14.jpg"])
+
+
+def _sorts(run):
+    """How many of the queries *run* makes have SQLite sort what they read
+    into a temporary b-tree for their ORDER BY."""
+    with CaptureQueriesContext(connection) as captured:
+        run()
+    sorts = 0
+    for query in captured.captured_queries:
+        if not query["sql"].startswith("SELECT"):
+            continue
+        with connection.cursor() as cursor:
+            cursor.execute("EXPLAIN QUERY PLAN " + query["sql"])
+            plan = [row[-1] for row in cursor.fetchall()]
+        sorts += any("TEMP B-TREE" in step and "ORDER BY" in step for step in plan)
+    return sorts
+
+
+@skipUnless(connection.vendor == "sqlite", "SQLite query plans")
+class LibrarySortTests(TimelineTestCase):
+    """A page sorts its scope once, rest of its last day included.
+
+    The scope is filtered on the files and ordered on their dates: no index
+    serves both, so each sort reads every photo of the library.
+    """
+
+    def setUp(self):
+        super().setUp()
+        for hour in (9, 12, 15):
+            self._uploaded_when_taken(f"jul14-{hour}.jpg", _at(2024, 7, 14, hour))
+        self.jul13 = self._uploaded_when_taken("jul13.jpg", _at(2024, 7, 13, 12))
+
+    def _uploaded_when_taken(self, name, taken_at):
+        f = make_photo(self.user, name, taken_at)
+        File.objects.filter(pk=f.pk).update(created_at=taken_at)
+        return f
+
+    def _sorted_once(self, paginate):
+        pages = []
+        self.assertEqual(_sorts(lambda: pages.append(paginate())), 1)
+        # Two photos asked for, the third of their day read on.
+        self.assertEqual(len(pages[0].photos), 3)
+
+    def test_the_timeline(self):
+        self._sorted_once(lambda: self._page(page_size=2))
+
+    def test_the_pages_above_a_date(self):
+        position = parse_cursor(encode_cursor(self.jul13))
+        self._sorted_once(
+            lambda: newer_page(self._files(), position, UTC, self._tiles, page_size=2)
+        )
+
+    def test_recently_added(self):
+        self._sorted_once(
+            lambda: recent_page(self._files(), START, UTC, self._tiles, page_size=2)
+        )
 
 
 class YearCountsTests(TimelineTestCase):

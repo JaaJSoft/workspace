@@ -364,9 +364,10 @@
           id="chat-new-sheet"
           class="modal modal-bottom lg:hidden"
           aria-labelledby="chat-new-sheet-title"
+          x-init="attachSheetDrag($el)"
         >
           <div
-            class="modal-box px-3 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]"
+            class="modal-box touch-none select-none px-3 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]"
           >
             <div class="mx-auto mb-3 h-1 w-10 rounded-full bg-base-content/20"></div>
             <h3
@@ -424,5 +425,6 @@
 
 {% block extra_scripts %}
   {% include "chat/ui/partials/_page_scripts.html" %}
+  <script src="{% static 'ui/js/sheet_drag.js' %}"></script>
   <script src="{% static 'chat/ui/js/chat.js' %}"></script>
 {% endblock %}

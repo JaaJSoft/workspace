@@ -1,0 +1,79 @@
+// Drag-down-to-close for a bottom sheet (a `<dialog class="modal modal-bottom">`).
+// Classic script: exposes window.attachSheetDrag.
+//
+// The whole `.modal-box` is the grip, so it must not scroll: give it
+// `touch-none`, or the browser takes a vertical swipe for a pan and cancels it.
+
+window.attachSheetDrag = function attachSheetDrag(dialog) {
+  const sheet = dialog.querySelector('.modal-box');
+  // Below this a press is still a tap, so the row under the finger gets its click.
+  const SLOP_PX = 8;
+  const CLOSE_FRACTION = 0.3;
+  const FLICK_PX_PER_MS = 0.5;
+  const SETTLE_MS = 200;
+
+  let drag = null;
+  let swallowClick = false;
+
+  function setOffset(px, transition) {
+    sheet.style.transition = transition;
+    sheet.style.transform = px === null ? '' : `translateY(${px}px)`;
+  }
+
+  function onPointerDown(e) {
+    swallowClick = false;
+    if (e.button !== 0 || !e.isPrimary) return;
+    drag = { id: e.pointerId, startY: e.clientY, lastY: e.clientY, lastT: e.timeStamp, speed: 0, moving: false };
+  }
+
+  function onPointerMove(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    const offset = e.clientY - drag.startY;
+    if (!drag.moving) {
+      if (offset < SLOP_PX) return;
+      drag.moving = true;
+      sheet.setPointerCapture(e.pointerId);
+    }
+    const elapsed = e.timeStamp - drag.lastT;
+    if (elapsed > 0) drag.speed = (e.clientY - drag.lastY) / elapsed;
+    drag.lastY = e.clientY;
+    drag.lastT = e.timeStamp;
+    setOffset(Math.max(0, offset), 'none');
+  }
+
+  function onPointerUp(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    const { moving, speed, startY } = drag;
+    drag = null;
+    if (!moving) return;
+    swallowClick = e.type === 'pointerup';
+    const offset = Math.max(0, e.clientY - startY);
+    if (e.type === 'pointerup' && (offset > sheet.offsetHeight * CLOSE_FRACTION || speed > FLICK_PX_PER_MS)) {
+      setOffset(sheet.offsetHeight, `transform ${SETTLE_MS}ms ease-in`);
+      setTimeout(() => dialog.close(), SETTLE_MS);
+    } else {
+      setOffset(0, `transform ${SETTLE_MS}ms ease-out`);
+    }
+  }
+
+  // A drag that ends over a row must not also choose it.
+  function onClickCapture(e) {
+    if (!swallowClick) return;
+    swallowClick = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  function onClose() {
+    drag = null;
+    swallowClick = false;
+    setOffset(null, '');
+  }
+
+  sheet.addEventListener('pointerdown', onPointerDown);
+  sheet.addEventListener('pointermove', onPointerMove);
+  sheet.addEventListener('pointerup', onPointerUp);
+  sheet.addEventListener('pointercancel', onPointerUp);
+  sheet.addEventListener('click', onClickCapture, true);
+  dialog.addEventListener('close', onClose);
+};

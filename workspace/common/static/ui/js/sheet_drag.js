@@ -10,10 +10,13 @@ window.attachSheetDrag = function attachSheetDrag(dialog) {
   const SLOP_PX = 8;
   const CLOSE_FRACTION = 0.3;
   const FLICK_PX_PER_MS = 0.5;
+  // A finger held still this long before lifting is no longer flicking.
+  const FLICK_STALE_MS = 100;
   const SETTLE_MS = 200;
 
   let drag = null;
   let swallowClick = false;
+  let closeTimer = null;
 
   function setOffset(px, transition) {
     sheet.style.transition = transition;
@@ -43,14 +46,15 @@ window.attachSheetDrag = function attachSheetDrag(dialog) {
 
   function onPointerUp(e) {
     if (!drag || e.pointerId !== drag.id) return;
-    const { moving, speed, startY } = drag;
+    const { moving, startY, lastT } = drag;
+    const speed = e.timeStamp - lastT < FLICK_STALE_MS ? drag.speed : 0;
     drag = null;
     if (!moving) return;
     swallowClick = e.type === 'pointerup';
     const offset = Math.max(0, e.clientY - startY);
     if (e.type === 'pointerup' && (offset > sheet.offsetHeight * CLOSE_FRACTION || speed > FLICK_PX_PER_MS)) {
       setOffset(sheet.offsetHeight, `transform ${SETTLE_MS}ms ease-in`);
-      setTimeout(() => dialog.close(), SETTLE_MS);
+      closeTimer = setTimeout(() => dialog.close(), SETTLE_MS);
     } else {
       setOffset(0, `transform ${SETTLE_MS}ms ease-out`);
     }
@@ -65,6 +69,8 @@ window.attachSheetDrag = function attachSheetDrag(dialog) {
   }
 
   function onClose() {
+    clearTimeout(closeTimer);
+    closeTimer = null;
     drag = null;
     swallowClick = false;
     setOffset(null, '');

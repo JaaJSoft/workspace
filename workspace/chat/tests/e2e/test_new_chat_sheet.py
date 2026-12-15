@@ -17,6 +17,7 @@ from playwright.sync_api import expect
 from workspace.common.tests.e2e.base import PlaywrightTestCase
 
 MOBILE_VIEWPORT = {"width": 375, "height": 667}
+DESKTOP_VIEWPORT = {"width": 1280, "height": 900}
 
 
 @override_settings(AI_API_KEY="e2e-dummy")
@@ -40,8 +41,9 @@ class NewChatSheetTests(PlaywrightTestCase):
         cache.clear()
         super().tearDown()
 
-    def _drag_down(self, distance, *, start=None, steps=12, frame_ms=16):
-        """Press, move down `distance` px in `steps` moves `frame_ms` apart, release."""
+    def _drag_down(self, distance, *, start=None, steps=12, frame_ms=16, hold_ms=0):
+        """Press, move down `distance` px in `steps` moves `frame_ms` apart,
+        hold still `hold_ms`, release."""
         box = self.box.bounding_box()
         x, y = start or (box["x"] + box["width"] / 2, box["y"] + 10)
         self.page.mouse.move(x, y)
@@ -50,6 +52,8 @@ class NewChatSheetTests(PlaywrightTestCase):
             self.page.mouse.move(x, y + distance * step / steps)
             if frame_ms:
                 self.page.wait_for_timeout(frame_ms)
+        if hold_ms:
+            self.page.wait_for_timeout(hold_ms)
         self.page.mouse.up()
 
     def _box_offset(self):
@@ -92,6 +96,33 @@ class NewChatSheetTests(PlaywrightTestCase):
         self.sheet.get_by_role("button", name="New conversation").click()
 
         expect(self.sheet).not_to_have_attribute("open", "")
+        expect(
+            self.page.get_by_role("heading", name="New conversation")
+        ).to_be_visible()
+
+    def test_a_flick_followed_by_a_pause_springs_back(self):
+        self._drag_down(30, steps=3, frame_ms=0, hold_ms=400)
+        self.page.wait_for_timeout(400)
+
+        expect(self.sheet).to_have_attribute("open", "")
+        self.assertEqual(self._box_offset(), 0)
+
+    def test_a_drag_dismissal_never_closes_the_next_opening(self):
+        self._drag_down(self.box.bounding_box()["height"] * 0.6)
+        # Closed and opened again before the drag's closing slide is over.
+        self.page.evaluate(
+            "() => { const d = document.getElementById('chat-new-sheet');"
+            " d.close(); d.showModal(); }"
+        )
+        self.page.wait_for_timeout(500)
+
+        expect(self.sheet).to_have_attribute("open", "")
+
+    def test_widening_past_the_phone_layout_closes_the_sheet(self):
+        self.page.set_viewport_size(DESKTOP_VIEWPORT)
+
+        expect(self.sheet).not_to_have_attribute("open", "")
+        self.page.get_by_role("button", name="New conversation (Alt+N)").click()
         expect(
             self.page.get_by_role("heading", name="New conversation")
         ).to_be_visible()

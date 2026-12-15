@@ -31,7 +31,8 @@ tiles in the order the album holds them.
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
+from itertools import takewhile
 
 from django.db.models import (
     BooleanField,
@@ -50,7 +51,7 @@ from django.utils import timezone
 
 from workspace.common.uuids import UUID_PATTERN
 from workspace.files.actions import ActionRegistry
-from workspace.files.models import FileFavorite
+from workspace.files.models import File, FileFavorite
 from workspace.files.queries import get_permissions_bulk
 from workspace.files.services.image_edits import versioned_thumbnail_url
 from workspace.photos.models import AlbumItem
@@ -268,25 +269,39 @@ def _uploaded_at(photo):
     return photo.created_at
 
 
-def _rest_of_day(ordered, field, instant, tz):
-    """The rows of *ordered* (the rest of the order after a page's last
-    photo) whose *field* falls on the local day of *instant*, up to the cap."""
-    day = timezone.localtime(instant, tz).date()
-    day_start = timezone.make_aware(datetime.combine(day, time.min), tz)
-    return list(ordered.filter(**{f"{field}__gte": day_start})[:DAY_OVERFLOW])
+def _to_end_of_day(ordered, field, count, tz):
+    """The keys of the first *count* rows of *ordered*, then of the rows
+    after them whose *field* falls on the same local day as the last one,
+    up to ``DAY_OVERFLOW`` more.
 
-
-def _rest_of_day_up(ordered, field, instant, tz):
-    """The rows of *ordered* (oldest first, from a page's newest photo up)
-    whose *field* falls on the local day of *instant*, up to the cap."""
-    day = timezone.localtime(instant, tz).date()
-    # Nothing comes after the last day a date holds (EXIF takes 9999:12:31).
-    if day < date.max:
-        day_end = timezone.make_aware(
-            datetime.combine(day + timedelta(days=1), time.min), tz
+    Keys and dates only, read in one pass: the timeline filters on the
+    files and orders on their MediaItem, which no index serves together, so
+    each read in that order sorts the whole scope. The rows themselves are
+    read for the keys kept (``_rows``).
+    """
+    keys = list(ordered.values_list("pk", field)[: count + DAY_OVERFLOW])
+    kept = keys[:count]
+    if len(kept) == count:
+        day = timezone.localtime(kept[-1][1], tz).date()
+        kept += takewhile(
+            lambda key: timezone.localtime(key[1], tz).date() == day, keys[count:]
         )
-        ordered = ordered.filter(**{f"{field}__lt": day_end})
-    return list(ordered[:DAY_OVERFLOW])
+    return [pk for pk, _ in kept]
+
+
+def _rows(keys, tiles):
+    """The files of *keys* in that order, as *tiles* prepares them.
+
+    Looked up by key alone: the scope and the filters were applied by the
+    query that read the keys, and applied again here they would have SQLite
+    plan from the owner's files and read the whole library a second time. A
+    file deleted since its key was read is left out.
+    """
+    if not keys:
+        return []
+    found = tiles(File.objects.filter(pk__in=keys)).order_by()
+    by_key = {row.pk: row for row in found}
+    return [by_key[key] for key in keys if key in by_key]
 
 
 def _has_newer(files_qs, position):
@@ -312,26 +327,24 @@ class TimelinePage:
     previous_cursor: str | None = None
 
 
-def timeline_page(files_qs, position, tz, *, page_size=None):
+def timeline_page(files_qs, position, tz, tiles, *, page_size=None):
     """The page of *files_qs* starting at *position*, grouped in *tz*.
 
     *files_qs* is a library queryset (see ``queries.library_files``) already
-    narrowed by the active filters and prepared by ``with_timeline_fields``.
+    narrowed by the active filters. *tiles* prepares a queryset of files for
+    display (``with_timeline_fields``): the photos the page keeps are read
+    through it.
     """
     page_size = page_size or PAGE_SIZE
-    photos = []
+    keys = []
     if not position.undated:
-        photos = list(_dated(files_qs, position)[:page_size])
-        if len(photos) == page_size:
-            last = photos[-1]
-            photos += _rest_of_day(
-                _dated(files_qs, position_after(last)),
-                "media_item__taken_at",
-                _taken_at(last),
-                tz,
-            )
-    if len(photos) < page_size:
-        photos += list(_undated(files_qs, position)[: page_size - len(photos)])
+        keys = _to_end_of_day(
+            _dated(files_qs, position), "media_item__taken_at", page_size, tz
+        )
+    if len(keys) < page_size:
+        undated = _undated(files_qs, position).values_list("pk", flat=True)
+        keys += list(undated[: page_size - len(keys)])
+    photos = _rows(keys, tiles)
 
     next_cursor = None
     if photos and _has_more(files_qs, position_after(photos[-1])):
@@ -349,27 +362,21 @@ def timeline_page(files_qs, position, tz, *, page_size=None):
     )
 
 
-def newer_page(files_qs, position, tz, *, page_size=None):
+def newer_page(files_qs, position, tz, tiles, *, page_size=None):
     """The page of *files_qs* right above *position*, newest first.
 
     *position* is the first photo of the page below (``parse_cursor``). The
     page is read up from it and, like ``timeline_page``, runs on to the end
     of the day it stops in. Its headers are its own: the page below opened
     with them too, and the grid shows one of each where the two meet.
+    *files_qs* and *tiles* are those of ``timeline_page``.
     """
     page_size = page_size or PAGE_SIZE
     undated, dated = _newer(files_qs, position)
-    photos = list(undated[:page_size])
-    if len(photos) < page_size:
-        photos += list(dated[: page_size - len(photos)])
-        if len(photos) == page_size and _taken_at(photos[-1]) is not None:
-            last = photos[-1]
-            photos += _rest_of_day_up(
-                _newer(files_qs, position_after(last))[1],
-                "media_item__taken_at",
-                _taken_at(last),
-                tz,
-            )
+    keys = list(undated.values_list("pk", flat=True)[:page_size])
+    if len(keys) < page_size:
+        keys += _to_end_of_day(dated, "media_item__taken_at", page_size - len(keys), tz)
+    photos = _rows(keys, tiles)
     photos.reverse()
     previous_cursor = None
     if photos and _has_newer(files_qs, position_after(photos[0])):
@@ -382,23 +389,16 @@ def newer_page(files_qs, position, tz, *, page_size=None):
     )
 
 
-def recent_page(files_qs, position, tz, *, page_size=None):
+def recent_page(files_qs, position, tz, tiles, *, page_size=None):
     """The page of *files_qs* by upload date, newest first, starting at
     *position*, grouped by the day each file was uploaded in *tz*.
 
-    *files_qs* is prepared as for ``timeline_page``; a position comes from
-    ``parse_recent_cursor``.
+    *files_qs* and *tiles* are those of ``timeline_page``; a position comes
+    from ``parse_recent_cursor``.
     """
     page_size = page_size or PAGE_SIZE
-    photos = list(_newest_first(files_qs, "created_at", position)[:page_size])
-    if len(photos) == page_size:
-        last = photos[-1]
-        photos += _rest_of_day(
-            _newest_first(files_qs, "created_at", _added_after(last)),
-            "created_at",
-            _uploaded_at(last),
-            tz,
-        )
+    ordered = _newest_first(files_qs, "created_at", position)
+    photos = _rows(_to_end_of_day(ordered, "created_at", page_size, tz), tiles)
     next_cursor = None
     if (
         photos

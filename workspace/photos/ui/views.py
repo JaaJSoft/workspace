@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from functools import partial
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -429,7 +430,8 @@ def _timeline_page_context(
         paginate = recent_page
     else:
         paginate = newer_page if newer else timeline_page
-    page = paginate(with_timeline_fields(files, request.user), position, tz)
+    tiles = partial(with_timeline_fields, user=request.user)
+    page = paginate(files, position, tz, tiles)
     if who is not None and who.person is not None:
         _mark_ages(page.entries, who.person.birthday)
     return _page_context(request, page, reverse("photos_ui:timeline"), view_params)
@@ -454,18 +456,22 @@ def _recent(request, who, hidden):
     return who is None and not hidden and is_truthy(request.GET.get("recent"))
 
 
-def _album_page(album, files, cursor, tz):
+def _album_page(album, files, tiles, cursor, tz):
     """The first page of *album*'s *files* when *cursor* is None, else the
-    one after it, in the album's sort mode.
+    one after it, in the album's sort mode. *tiles* prepares the files for
+    display, as for ``timeline_page``; the album's own fields are added here.
 
     ValueError on a cursor that is not one of the album's sort mode.
     """
-    files = with_album_fields(files, album)
+
+    def album_tiles(rows):
+        return with_album_fields(tiles(rows), album)
+
     if album.sort_mode == Album.SortMode.MANUAL:
         after = parse_manual_cursor(cursor) if cursor is not None else None
-        return manual_page(files, after)
+        return manual_page(album_tiles(files), after)
     position = parse_cursor(cursor) if cursor is not None else START
-    return timeline_page(files, position, tz)
+    return timeline_page(files, position, tz, album_tiles)
 
 
 def _album_page_context(request, album, role, files, cursor, tz):
@@ -474,7 +480,8 @@ def _album_page_context(request, album, role, files, cursor, tz):
 
     ValueError on a cursor that is not one of the album's sort mode.
     """
-    page = _album_page(album, with_timeline_fields(files, request.user), cursor, tz)
+    tiles = partial(with_timeline_fields, user=request.user)
+    page = _album_page(album, files, tiles, cursor, tz)
     mark_album_tiles(page.photos, request.user, album, role)
     page_url = reverse("photos_ui:album_timeline", args=[album.uuid])
     return _paging(page, page_url) | {
@@ -1243,7 +1250,8 @@ def library_map_photos(request):
     view_params = _map_query(scope, media_type, period) | {
         "bbox": f"{area.west},{area.south},{area.east},{area.north}"
     }
-    page = timeline_page(with_timeline_fields(files, request.user), position, tz)
+    tiles = partial(with_timeline_fields, user=request.user)
+    page = timeline_page(files, position, tz, tiles)
     context = _page_context(request, page, reverse("photos_ui:map_photos"), view_params)
     if raw_cursor:
         return render(request, "photos/ui/partials/timeline_page.html", context)
@@ -1413,14 +1421,19 @@ def _album_tz(album):
     return get_user_timezone(album.owner)
 
 
+def _link_tiles(files):
+    """What a tile of a linked album shows: the visitor has no favorites,
+    and no folder of the owner's to browse."""
+    return files.select_related("media_item", "media_info")
+
+
 def _shared_page_context(link, cursor):
     """The page of the linked album after *cursor* (the first for None).
 
     ValueError on a malformed cursor.
     """
     album = link.album
-    files = link_files(album).select_related("media_item", "media_info")
-    page = _album_page(album, files, cursor, _album_tz(album))
+    page = _album_page(album, link_files(album), _link_tiles, cursor, _album_tz(album))
     _shared_tiles(link, page.photos)
     page_url = reverse("photos_ui:shared_album_timeline", args=[link.token])
     return _paging(page, page_url, {}) | {

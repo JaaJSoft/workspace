@@ -4,7 +4,8 @@ SQLite takes one writer at a time, so what matters here is how long each step
 holds the write lock. Writers wait for it up to the busy timeout (60 s, see
 ``settings/db.py``) and then fail with "database is locked".
 
-- The scheduled pass (``run_maintenance``) returns free pages to the
+- The scheduled pass (``run_maintenance``) refreshes the query planner's
+  statistics with ``PRAGMA optimize``, then returns free pages to the
   filesystem with ``PRAGMA incremental_vacuum``, in steps of a thousand
   pages, each one its own short write transaction.
 - ``switch_to_incremental`` rewrites a database into incremental auto_vacuum,
@@ -38,6 +39,17 @@ INCREMENTAL_STEP_PAGES = 1000
 INCREMENTAL_PAUSE_SECONDS = 0.15
 # A daily run stops after this long and leaves the rest for the next one.
 INCREMENTAL_BUDGET_SECONDS = 60.0
+
+# PRAGMA optimize analyzes (0x02) a table with an index never analyzed, or
+# whose row count grew or shrank tenfold since its last analysis, under a
+# temporary analysis_limit (0x10) that bounds the rows read per index: from
+# SQLite 3.46, older versions analyze in full.
+# 0x10000 has it look at every table: without it a table is analyzed again only
+# once the queries of this very connection used it, which the nightly pass has
+# not, so each table kept the statistics of the first night it held rows.
+OPTIMIZE_MASK = 0x10012
+# Created and dropped in one transaction, only to change the schema.
+STATISTICS_RELOAD_VIEW = "_statistics_reload"
 
 # Room left on top of the estimate: the database keeps growing while a copy
 # is written, and a disk filled to the last byte breaks more than the copy.
@@ -85,12 +97,53 @@ def database_stats(db=None):
     }
 
 
+def _statistics(cursor):
+    """The rows of ``sqlite_stat1``: one per index, and per table without one."""
+    cursor.execute("SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1';")
+    if cursor.fetchone() is None:
+        return set()
+    cursor.execute("SELECT tbl, idx, stat FROM sqlite_stat1;")
+    return set(cursor.fetchall())
+
+
+def _change_schema(cursor):
+    """Make every open connection read the schema again at its next statement.
+
+    A connection reads ``sqlite_stat1`` along with the schema, and an ANALYZE
+    rewrites it without changing the schema version, so a connection opened
+    before keeps planning with what it read then. The pooled backend keeps its
+    connections for as long as the process lives, in every web and Celery
+    process. A schema change is what every one of them checks for: each reads
+    the schema again, statistics included, and prepares its statements again.
+    """
+    cursor.execute("BEGIN IMMEDIATE;")
+    try:
+        cursor.execute(f"CREATE VIEW {STATISTICS_RELOAD_VIEW} AS SELECT 1;")
+        cursor.execute(f"DROP VIEW {STATISTICS_RELOAD_VIEW};")
+    except Exception:
+        cursor.execute("ROLLBACK;")
+        raise
+    cursor.execute("COMMIT;")
+
+
 def optimize(db=None):
+    """Refresh the planner's statistics of the tables whose size changed.
+
+    ``analyzed_tables`` names the tables whose statistics changed. When any
+    did, every connection open on the database is made to read them again.
+    """
     db = db or default_connection
     start = time.monotonic()
     with db.cursor() as cursor:
-        cursor.execute("PRAGMA optimize;")
-    return {"optimize_ms": _elapsed_ms(start)}
+        before = _statistics(cursor)
+        cursor.execute(f"PRAGMA optimize = {OPTIMIZE_MASK:#x};")
+        changed = before ^ _statistics(cursor)
+        if changed:
+            _change_schema(cursor)
+    return {
+        "optimize_ms": _elapsed_ms(start),
+        "analyzed_tables": sorted({table for table, _, _ in changed}),
+    }
 
 
 def wal_checkpoint(db=None, mode="PASSIVE"):
@@ -329,9 +382,9 @@ def snapshot(destination, db=None):
 def run_maintenance(db=None, *, with_integrity_check=False):
     """The scheduled pass: no step holds the write lock for long.
 
-    ``PRAGMA optimize``, the bounded incremental vacuum, a WAL checkpoint that
-    hands the freed pages back to the filesystem, then optionally an integrity
-    check.
+    ``PRAGMA optimize`` and the reload of the statistics it changed, the
+    bounded incremental vacuum, a WAL checkpoint that hands the freed pages
+    back to the filesystem, then optionally an integrity check.
     """
     db = db or default_connection
     if not is_sqlite(db):

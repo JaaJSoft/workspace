@@ -4,7 +4,8 @@ They pin how long each operation can hold the write lock: the scheduled pass
 only ever frees a bounded number of pages per statement, the full VACUUM that
 switches an existing database runs after migrate, never on a schedule, and
 refuses to start without the disk it needs, and a snapshot is written while
-another connection holds the write lock.
+another connection holds the write lock. The pass also keeps the planner's
+statistics up to date, on every connection open on the database.
 """
 
 import os
@@ -68,7 +69,11 @@ def _pragma(db, name):
 
 
 def _fill_and_free(db, rows=400):
-    """Write rows then delete most of them, leaving free pages in the file."""
+    """Write rows then delete most of them, leaving free pages in the file.
+
+    Analyzed, as the pass finds a database on any night but the first, which
+    creates sqlite_stat1 on a page of the freelist.
+    """
     with db.cursor() as cursor:
         cursor.execute("CREATE TABLE blob (data BLOB);")
         cursor.execute(
@@ -77,17 +82,56 @@ def _fill_and_free(db, rows=400):
             [rows],
         )
         cursor.execute("DELETE FROM blob WHERE rowid > 10;")
+        cursor.execute("ANALYZE;")
         cursor.execute("PRAGMA wal_checkpoint(TRUNCATE);")
 
 
 def _legacy_database(path):
-    """A database created before auto_vacuum was set, with free pages."""
+    """A database created before auto_vacuum was set, with free pages.
+
+    Analyzed, like the one ``_fill_and_free`` leaves.
+    """
     raw = sqlite3.connect(path, isolation_level=None)
     raw.execute("PRAGMA journal_mode=WAL;")
     raw.execute("CREATE TABLE blob (data BLOB);")
     raw.executemany("INSERT INTO blob VALUES (randomblob(8000));", [()] * 400)
     raw.execute("DELETE FROM blob WHERE rowid > 10;")
+    raw.execute("ANALYZE;")
     raw.close()
+
+
+def _pass_on_a_new_connection(path):
+    """The scheduled pass, on a connection that has queried nothing yet."""
+    with file_connection(path) as db:
+        return run_maintenance(db)
+
+
+def _stat(path, index):
+    raw = sqlite3.connect(path)
+    try:
+        row = raw.execute(
+            "SELECT stat FROM sqlite_stat1 WHERE idx = ?;", (index,)
+        ).fetchone()
+        return row and row[0]
+    finally:
+        raw.close()
+
+
+def _index_used(db, value):
+    """The index a request on ``db`` reads ``t`` through, for a = c = ``value``.
+
+    A request starts with a statement that reads the database, which is when a
+    connection finds the schema changed and reads it again. An EXPLAIN reads
+    nothing, and the sqlite3 module would hand back one already prepared from
+    the same text, with its plan of then: hence a value of its own each time.
+    """
+    with db.cursor() as cursor:
+        cursor.execute("SELECT count(*) FROM t;")
+        cursor.execute(
+            f"EXPLAIN QUERY PLAN SELECT * FROM t WHERE a = {int(value)} "
+            f"AND c = {int(value)};"
+        )
+        return cursor.fetchone()[3]
 
 
 @contextmanager
@@ -244,6 +288,87 @@ class IncrementalVacuumTests(TestCase):
         self.assertEqual(result["freelist_count"], free)
         self.assertFalse(_ran(statements, r"incremental_vacuum"))
         self.assertFalse(_full_vacuums(statements))
+
+
+@skipUnless(_IS_SQLITE, "maintenance only runs on SQLite")
+class StatisticsTests(TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "db.sqlite3"
+
+    def write(self, *statements, rows=()):
+        """Run ``statements``, the last one once per row of ``rows`` if any."""
+        with file_connection(self.path) as db, db.cursor() as cursor:
+            for sql in statements[:-1]:
+                cursor.execute(sql)
+            if rows:
+                cursor.executemany(statements[-1], rows)
+            else:
+                cursor.execute(statements[-1])
+
+    def test_a_table_that_grew_tenfold_is_analyzed_again(self):
+        self.write(
+            "CREATE TABLE t (a INTEGER);",
+            "CREATE INDEX t_a ON t (a);",
+            "INSERT INTO t VALUES (%s);",
+            rows=[(i,) for i in range(100)],
+        )
+        first = _pass_on_a_new_connection(self.path)
+        self.write("INSERT INTO t VALUES (%s);", rows=[(i,) for i in range(100, 1100)])
+
+        second = _pass_on_a_new_connection(self.path)
+
+        self.assertEqual(_stat(self.path, "t_a"), "1100 1")
+        self.assertEqual(first["analyzed_tables"], ["t"])
+        self.assertEqual(second["analyzed_tables"], ["t"])
+
+    def test_a_pass_that_changes_no_statistics_leaves_the_schema_alone(self):
+        # A schema change has every open connection parse the schema again.
+        self.write(
+            "CREATE TABLE t (a INTEGER);",
+            "CREATE INDEX t_a ON t (a);",
+            "INSERT INTO t VALUES (%s);",
+            rows=[(i,) for i in range(100)],
+        )
+        _pass_on_a_new_connection(self.path)
+        self.write("INSERT INTO t VALUES (%s);", rows=[(i,) for i in range(100)])
+        with file_connection(self.path) as db:
+            version = _pragma(db, "schema_version")
+
+            result = run_maintenance(db)
+
+            self.assertEqual(result["analyzed_tables"], [])
+            self.assertEqual(_pragma(db, "schema_version"), version)
+        self.assertEqual(_stat(self.path, "t_a"), "100 1")
+
+    def test_a_pooled_connection_plans_with_the_refreshed_statistics(self):
+        # Two indexes, and the statistics say which one tells rows apart.
+        self.write(
+            "CREATE TABLE t (a INTEGER, c INTEGER);",
+            "CREATE INDEX t_a ON t (a);",
+            "CREATE INDEX t_c ON t (c);",
+            "INSERT INTO t VALUES (%s, 0);",
+            rows=[(i,) for i in range(100)],
+        )
+        _pass_on_a_new_connection(self.path)
+        with file_connection(self.path) as db:
+            # A request of a worker up since before the pass. Its connection
+            # stays out of the pool until the pass is over, or the pass would
+            # take it from there.
+            self.assertIn("USING INDEX t_a", _index_used(db, 1))
+            raw = db.connection
+
+            # Now c tells the rows apart, and a no longer does.
+            self.write(
+                "INSERT INTO t VALUES (0, %s);", rows=[(i,) for i in range(1, 2001)]
+            )
+            _pass_on_a_new_connection(self.path)
+            db.close()  # back to the pool, for the next request
+
+            with file_connection(self.path) as next_request:
+                self.assertIs(next_request.connection, raw)
+                self.assertIn("USING INDEX t_c", _index_used(next_request, 2))
 
 
 @skipUnless(_IS_SQLITE, "maintenance only runs on SQLite")

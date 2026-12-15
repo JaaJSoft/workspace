@@ -310,6 +310,22 @@ class FilterTests(PhotosViewTestCase):
         self.assertContains(response, 'href="/photos?date=2019"')
         self.assertContains(response, 'href="/photos?date=undated"')
 
+    def test_sidebar_years_are_the_users(self):
+        # Still New Year's Eve in Los Angeles, already New Year's Day in Tokyo.
+        make_photo(self.user, "eve.jpg", _at(2024, 1, 1, 5))
+
+        for zone, years in (
+            ("America/Los_Angeles", [("2024", 2), ("2023", 1)]),
+            ("Asia/Tokyo", [("2024", 3)]),
+        ):
+            with self.subTest(zone=zone):
+                set_setting(self.user, "core", "timezone", zone)
+                response = self.client.get("/photos")
+                self.assertEqual(
+                    [(y["label"], y["count"]) for y in response.context["years"]],
+                    years,
+                )
+
 
 class VideoTests(PhotosViewTestCase):
     def setUp(self):
@@ -423,6 +439,27 @@ class MediaTypeTabsTests(PhotosViewTestCase):
                 "/photos?scope=all&favorites=1&type=photo",
                 "/photos?scope=all&favorites=1&type=video",
             ],
+        )
+
+    def test_the_years_and_the_count_follow_the_type(self):
+        make_video(self.user, "old.webm", _at(2021, 5, 1, 12))
+        make_photo(self.user, "scan.png", None)
+
+        def figures(url):
+            response = self.client.get(url)
+            years = [(y["label"], y["count"]) for y in response.context["years"]]
+            return years, response.context["count_label"]
+
+        self.assertEqual(
+            figures("/photos"),
+            ([("2024", 2), ("2021", 1), ("Undated", 1)], "2 photos, 2 videos"),
+        )
+        self.assertEqual(
+            figures("/photos?type=video"), ([("2024", 1), ("2021", 1)], "2 videos")
+        )
+        self.assertEqual(
+            figures("/photos?type=photo"),
+            ([("2024", 1), ("Undated", 1)], "2 photos"),
         )
 
     def test_the_type_drops_the_date(self):

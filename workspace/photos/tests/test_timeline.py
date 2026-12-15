@@ -32,6 +32,8 @@ from .images import make_photo
 
 User = get_user_model()
 PARIS = ZoneInfo("Europe/Paris")
+LOS_ANGELES = ZoneInfo("America/Los_Angeles")
+AUCKLAND = ZoneInfo("Pacific/Auckland")
 
 
 def _at(*args):
@@ -685,6 +687,44 @@ class YearCountsTests(TimelineTestCase):
         make_photo(self.user, "a.jpg", _at(2023, 12, 31, 23, 30))
 
         self.assertEqual(year_counts(library_files(self.user), PARIS), [(2024, 1)])
+
+    def test_years_are_local_west_of_utc(self):
+        # 05:00 UTC on New Year's Day is still the eve in Los Angeles.
+        make_photo(self.user, "a.jpg", _at(2024, 1, 1, 5))
+
+        self.assertEqual(
+            year_counts(library_files(self.user), LOS_ANGELES), [(2023, 1)]
+        )
+
+    def test_a_year_starts_at_local_midnight(self):
+        # New Year's Day falls in the southern summer: Auckland is UTC+13.
+        midnight = datetime(2024, 1, 1, tzinfo=AUCKLAND)
+        make_photo(self.user, "first.jpg", midnight)
+        make_photo(self.user, "last.jpg", midnight - timedelta(microseconds=1))
+        make_photo(
+            self.user, "late.jpg", datetime(2024, 12, 31, 23, 59, tzinfo=AUCKLAND)
+        )
+
+        self.assertEqual(
+            year_counts(library_files(self.user), AUCKLAND), [(2024, 2), (2023, 1)]
+        )
+
+    def test_years_spread_across_decades(self):
+        for year in (1999, 2003, 2024):
+            make_photo(self.user, f"{year}.jpg", _at(year, 6, 1))
+
+        self.assertEqual(
+            year_counts(library_files(self.user), PARIS),
+            [(2024, 1), (2003, 1), (1999, 1)],
+        )
+
+    def test_a_library_without_dates(self):
+        self._undated("a.jpg", _at(2025, 1, 1))
+
+        self.assertEqual(year_counts(library_files(self.user), PARIS), [(None, 1)])
+
+    def test_an_empty_library(self):
+        self.assertEqual(year_counts(library_files(self.user), PARIS), [])
 
 
 class CursorTests(SimpleTestCase):

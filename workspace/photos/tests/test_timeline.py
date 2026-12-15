@@ -848,6 +848,23 @@ class LibraryCountsTests(TimelineTestCase):
                     [(9999, 1), (2024, 1), (1850, 1)],
                 )
 
+    def test_dates_far_from_now_are_read_with_the_others(self):
+        # In the same query: a date moved meanwhile is counted once, in one year.
+        for name in ("a.jpg", "b.jpg"):
+            make_photo(self.user, name, _at(1850, 6, 1, 12))
+        make_video(self.user, "clip.webm", _at(1850, 6, 1, 12))
+        make_photo(self.user, "c.jpg", _at(2024, 7, 14, 12))
+        files = library_files(self.user)
+
+        with self.assertNumQueries(1):
+            counts = library_counts(files, PARIS)
+
+        self.assertEqual(counts.types(), {"photos": 3, "videos": 1})
+        self.assertEqual(
+            counts.years(MediaItem.MediaType.PHOTO), [(2024, 1), (1850, 2)]
+        )
+        self.assertEqual(counts.years(MediaItem.MediaType.VIDEO), [(1850, 1)])
+
     def test_the_years_compared_in_sql_meet_those_dated_in_python(self):
         # From the start of next year back YEARS_COMPARED years, as of now.
         newest, oldest = 2027, 2027 - YEARS_COMPARED + 1

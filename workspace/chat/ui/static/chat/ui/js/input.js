@@ -351,38 +351,21 @@ window.chatInputMixin = function chatInputMixin() {
       this.emojiPickerTargetMsg = msgUuid || null;
       emojiRequester = requester;
 
-      // Position relative to the trigger button
-      const btn = event.currentTarget;
-      const rect = btn.getBoundingClientRect();
-      const pickerWidth = 320;
+      // Above the composer's button, below a message's toolbar - the other
+      // side when only that one has the room. With room on neither, the panel
+      // keeps itself on screen from the side asked for.
+      const rect = event.currentTarget.getBoundingClientRect();
       const pickerHeight = 340;
-
-      let x = rect.left;
-      let y;
-
-      if (mode === 'input') {
-        // Open above the button
-        y = rect.top - pickerHeight - 8;
-      } else {
-        // Open below the hover toolbar
-        y = rect.bottom + 8;
-      }
-
-      // Keep within the viewport, clear of a phone's system bars
       const view = window.safeViewport();
-      if (x + pickerWidth > view.right) {
-        x = view.right - pickerWidth - 8;
-      }
-      if (x < view.left + 8) x = view.left + 8;
-      if (y < view.top + 8) {
-        y = rect.bottom + 8;
-      }
-      if (y + pickerHeight > view.bottom) {
-        y = rect.top - pickerHeight - 8;
-      }
+      const above = rect.top - pickerHeight - 8;
+      const below = rect.bottom + 8;
+      const fitsAbove = above >= view.top + 8;
+      const fitsBelow = below + pickerHeight <= view.bottom - 8;
+      const wantsAbove = mode === 'input';
+      const opensAbove = wantsAbove ? fitsAbove || !fitsBelow : !fitsBelow && fitsAbove;
 
-      this.emojiPickerX = x;
-      this.emojiPickerY = y;
+      this.emojiPickerX = rect.left;
+      this.emojiPickerY = opensAbove ? above : below;
       this.emojiPickerVisible = true;
       this.$nextTick(() => this.focusEmojiSearch());
     },

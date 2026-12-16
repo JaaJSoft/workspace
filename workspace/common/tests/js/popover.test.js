@@ -47,6 +47,14 @@ test('the room below stops at a phone\'s gesture bar', () => {
   assert.equal(barred._computePopoverPosition(trigger(rect)).placement, 'top');
 });
 
+test('with little room on both sides the popover opens where there is more', () => {
+  // A phone held sideways: 269px below the trigger, under the 280 a card
+  // asks for, and 80px above it, where the card would leave the screen.
+  const ctx = load({ width: 844, height: 390, insets: { bottom: 21 } });
+  assert.equal(ctx._computePopoverPosition(trigger({ left: 400, width: 40, top: 80, bottom: 100 })).placement, 'bottom');
+  assert.equal(ctx._computePopoverPosition(trigger({ left: 400, width: 40, top: 300, bottom: 320 })).placement, 'top');
+});
+
 test('the popover is kept clear of the sides a phone held sideways gives up', () => {
   const ctx = load({ width: 844, height: 390, insets: { left: 47, right: 47 } });
   assert.equal(ctx._computePopoverPosition(trigger({ left: 0, width: 10, top: 0, bottom: 10 })).left, 183);

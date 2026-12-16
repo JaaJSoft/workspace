@@ -490,12 +490,14 @@ html:has(> body.overflow-hidden.h-dvh) {
 }
 
 /* A panel a script opens at a point: a context menu at the cursor, a menu
- under its button (ui/partials/context_menu_panel.html). The point comes in
- --panel-x and --panel-y, and the panel moves back by whatever part of it
- would leave the screen or reach under a system bar. A percentage of
- `translate` is the panel's own size, so nothing has to measure it and no
- script places it against window.innerHeight, which counts what the gesture
- bar covers. The second declaration is for the height a phone really shows. */
+ under its button (ui/partials/context_menu_panel.html), the emoji picker
+ next to its trigger. The point comes in --panel-x and --panel-y, and the
+ panel moves back by whatever part of it would leave the screen or reach
+ under a system bar. A percentage of `translate` is the panel's own size, so
+ nothing has to measure it and no script places it against
+ window.innerHeight, which counts what the gesture bar covers. Taller than
+ the room there is, it scrolls. Each second declaration is for the height a
+ phone really shows. */
 @layer components {
   .floating-panel {
     --panel-margin: 0.5rem;
@@ -508,6 +510,14 @@ html:has(> body.overflow-hidden.h-dvh) {
     );
     left: var(--panel-x, 0px);
     top: var(--panel-y, 0px);
+    max-height: calc(
+      100vh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 2 * var(--panel-margin)
+    );
+    max-height: calc(
+      100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 2 * var(--panel-margin)
+    );
+    overflow-y: auto;
+    overscroll-behavior: contain;
     translate: var(--panel-shift-x)
       max(
         calc(env(safe-area-inset-top, 0px) + var(--panel-margin) - var(--panel-y, 0px)),

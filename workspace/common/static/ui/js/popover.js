@@ -16,7 +16,10 @@ window._computePopoverPosition = function _computePopoverPosition(trigger, minSp
   let centerX = rect.left + rect.width / 2;
   const view = window.safeViewport();
   const spaceBelow = view.bottom - rect.bottom;
-  const placement = spaceBelow < minSpace ? 'top' : 'bottom';
+  const spaceAbove = rect.top - view.top;
+  // Above only where there is more room: a short screen has too little on
+  // both sides, and the card would leave it by the top.
+  const placement = spaceBelow < minSpace && spaceAbove > spaceBelow ? 'top' : 'bottom';
   const top = placement === 'top' ? rect.top - 8 : rect.bottom + 8;
 
   // Clamp horizontally so the popover (w-64 = 256px) stays in viewport

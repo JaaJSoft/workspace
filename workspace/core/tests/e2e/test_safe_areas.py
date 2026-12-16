@@ -44,6 +44,23 @@ OPEN_MESSAGE_MENU = """([x, y]) => {
   );
 }"""
 
+# A panel with more rows than any screen holds, opened at the pointer.
+OPEN_TALL_PANEL = """([x, y]) => {
+  const panel = document.createElement('div');
+  panel.id = 'safe-area-panel';
+  panel.className = 'floating-panel fixed w-56';
+  panel.style.setProperty('--panel-x', x + 'px');
+  panel.style.setProperty('--panel-y', y + 'px');
+  panel.innerHTML = '<div style="height: 3000px"></div>';
+  document.body.appendChild(panel);
+}"""
+
+# The way a thread panel borrows the page's one picker: a trigger is whatever
+# says where it is.
+OPEN_EMOJI_PICKER = """(rect) => window.dispatchEvent(new CustomEvent('chat:open-emoji-picker', {
+  detail: { mode: 'reaction', anchor: { getBoundingClientRect: () => rect }, msgUuid: null, requester: null },
+}))"""
+
 FOCUSED_BOX = """() => {
   const box = document.activeElement.getBoundingClientRect();
   return { top: Math.round(box.top), bottom: Math.round(box.bottom) };
@@ -205,6 +222,39 @@ class SafeAreaTests(PlaywrightTestCase):
                 self.assertLessEqual(edges["right"], width - SIDE_BAR, edges)
                 self.page.keyboard.press("Escape")
                 self.page.wait_for_selector("#message-context-menu", state="hidden")
+
+    def test_a_panel_taller_than_the_screen_scrolls_between_the_bars(self):
+        # Pinned by its top alone it would run off the bottom, its last rows
+        # out of reach.
+        self._open("/chat", "#navbar-brand")
+        self.page.evaluate(OPEN_TALL_PANEL, [200, 400])
+        self.assertClear(self._box("#safe-area-panel"))
+        self.assertTrue(
+            self.page.evaluate(
+                """() => {
+                  const panel = document.getElementById('safe-area-panel');
+                  return panel.scrollHeight > panel.clientHeight;
+                }"""
+            )
+        )
+
+    def test_the_emoji_picker_stays_between_the_bars(self):
+        # It picks a side of its trigger from a script, then is a panel like
+        # the others. This trigger leaves it room on neither side, and no room
+        # to its right.
+        self._open(f"/chat/{self.conversation.uuid}", f"#msg-{self.message.uuid}")
+        self.page.evaluate(OPEN_EMOJI_PICKER, {"left": 300, "top": 200, "bottom": 700})
+        self.page.wait_for_selector("emoji-picker", state="visible")
+        edges = self.page.evaluate(
+            """() => {
+              const box = document.querySelector('emoji-picker').parentElement.getBoundingClientRect();
+              return {
+                top: Math.round(box.top), bottom: Math.round(box.bottom), right: Math.round(box.right),
+              };
+            }"""
+        )
+        self.assertClear(edges)
+        self.assertLessEqual(edges["right"], TOUCH_CONTEXT["viewport"]["width"], edges)
 
     def test_a_script_is_told_the_room_the_bars_leave(self):
         # What a hover card and the emoji picker pick their side from. The

@@ -7,6 +7,8 @@
   {% include "chat/ui/partials/_page_head.html" %}
 {% endblock %}
 
+{% block body_class %}bg-base-100 h-dvh overflow-hidden flex flex-col{% endblock %}
+
 {% block body %}
   {% translate "Spotlight %(name)s" as spotlight_label %}
   {% translate "Unmute" as unmute_label %}
@@ -16,7 +18,7 @@
   {% translate "Stop sharing" as stop_sharing_label %}
   {% translate "Share screen" as share_screen_label %}
   <div
-    class="h-screen flex flex-col"
+    class="flex-1 min-h-0 flex flex-col"
     x-data="chatRoomApp({{ current_user_id }}, '{{ conversation_uuid|escapejs }}')"
     @ajax:missing="_onAjaxMissing($event)"
     @sse:chat-message-created.dot.window="handleSSEMessage($event.detail)"

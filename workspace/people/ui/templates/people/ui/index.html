@@ -12,7 +12,9 @@
 
 {% block drawer_class %}lg:drawer-open{% endblock %}
 {% block drawer_id %}people-drawer{% endblock %}
-{% block main_class %}p-0 flex h-full overflow-hidden{% endblock %}
+{# Clipped sideways only: the bottom bar's surface reaches below the pane, into the body's safe-area padding. #}
+{% block drawer_content_class %}h-full overflow-x-clip{% endblock %}
+{% block main_class %}p-0 flex h-full overflow-x-clip{% endblock %}
 
 {% block extra_head %}
   <link

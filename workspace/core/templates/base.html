@@ -14,7 +14,16 @@
 >
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    {% comment %}
+      viewport-fit=cover: the page spans the whole screen, and
+      env(safe-area-inset-*) reports what the system bars cover of it. The
+      shell keeps clear of those bands itself (Safe areas, in
+      scripts/frontend/input.css), and so must any page that sets this.
+    {% endcomment %}
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
     <title>{% block title %}Workspace{% endblock %}</title>
     {% comment %}
       Hovering a link to a page whose view is marked @prefetchable prefetches it
@@ -117,7 +126,7 @@
       <script src="{% static 'core/js/timezone_suggest.js' %}"></script>
       <div
         id="tz-suggest-banner"
-        class="hidden fixed bottom-4 right-4 z-50 max-w-md bg-base-100 rounded-lg shadow-lg"
+        class="hidden fixed bottom-4 right-4 m-safe z-50 max-w-md bg-base-100 rounded-lg shadow-lg"
       ></div>
     {% endif %}
 

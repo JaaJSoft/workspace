@@ -61,6 +61,22 @@ OPEN_EMOJI_PICKER = """(rect) => window.dispatchEvent(new CustomEvent('chat:open
   detail: { mode: 'reaction', anchor: { getBoundingClientRect: () => rect }, msgUuid: null, requester: null },
 }))"""
 
+# A hover card as the engine leaves it once shown: hung from a point over or
+# under its trigger, then filled with more than that side has room for.
+OPEN_HOVER_CARD = """([placement, top]) => {
+  document.getElementById('safe-area-card')?.remove();
+  const card = document.createElement('div');
+  card.id = 'safe-area-card';
+  card.className = 'hover-card fixed w-64';
+  card.dataset.placement = placement;
+  card.style.left = '200px';
+  card.style.top = top + 'px';
+  card.style.setProperty('--card-top', top + 'px');
+  card.style.transform = 'translateX(-50%)' + (placement === 'top' ? ' translateY(-100%)' : '');
+  card.innerHTML = '<div style="height: 400px"></div>';
+  document.body.appendChild(card);
+}"""
+
 FOCUSED_BOX = """() => {
   const box = document.activeElement.getBoundingClientRect();
   return { top: Math.round(box.top), bottom: Math.round(box.bottom) };
@@ -255,6 +271,15 @@ class SafeAreaTests(PlaywrightTestCase):
         )
         self.assertClear(edges)
         self.assertLessEqual(edges["right"], TOUCH_CONTEXT["viewport"]["width"], edges)
+
+    def test_a_hover_card_taller_than_its_side_stays_between_the_bars(self):
+        # Its side is picked before its content is in: a contact with many
+        # rows outgrows it.
+        self._open("/chat", "#navbar-brand")
+        for placement, top in {"top": 262, "bottom": 700}.items():
+            with self.subTest(placement=placement):
+                self.page.evaluate(OPEN_HOVER_CARD, [placement, top])
+                self.assertClear(self._box("#safe-area-card"))
 
     def test_a_script_is_told_the_room_the_bars_leave(self):
         # What a hover card and the emoji picker pick their side from. The

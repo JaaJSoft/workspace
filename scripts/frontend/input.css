@@ -537,6 +537,33 @@ html:has(> body.overflow-hidden.h-dvh) {
   }
 }
 
+/* A hover card hangs over or under its trigger from a point picked before its
+ content is in (ui/js/card_popover.js): --card-top, and the side in
+ data-placement. Grown taller than the room on that side, it moves back over
+ its trigger rather than leave the screen. Its `transform` does the hanging
+ and the slide, `translate` adds to it. */
+@layer components {
+  .hover-card {
+    --card-margin: 0.5rem;
+  }
+  .hover-card[data-placement="top"] {
+    translate: 0
+      max(0px, calc(env(safe-area-inset-top, 0px) + var(--card-margin) - var(--card-top, 0px) + 100%));
+  }
+  .hover-card[data-placement="bottom"] {
+    translate: 0
+      min(
+        0px,
+        calc(100vh - env(safe-area-inset-bottom, 0px) - var(--card-margin) - var(--card-top, 0px) - 100%)
+      );
+    translate: 0
+      min(
+        0px,
+        calc(100dvh - env(safe-area-inset-bottom, 0px) - var(--card-margin) - var(--card-top, 0px) - 100%)
+      );
+  }
+}
+
 /* A script cannot read env(): the insets are copied where one can, for the
  panels a script still has to place itself (ui/js/safe_viewport.js). */
 :root {

@@ -30,7 +30,8 @@ function fakeClock() {
 
 function fakeElement(tag) {
   const node = {
-    tagName: tag, style: {}, className: '', dataset: {}, children: [], listeners: {}, parentNode: null,
+    tagName: tag, className: '', dataset: {}, children: [], listeners: {}, parentNode: null,
+    style: { setProperty(name, value) { this[name] = value; } },
     appendChild(child) { this.children.push(child); child.parentNode = this; return child; },
     removeChild(child) { this.children = this.children.filter((c) => c !== child); child.parentNode = null; },
     addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
@@ -84,6 +85,20 @@ test('the card opens after the hover delay, filled from its URL', async () => {
   assert.ok(isOpen(popoverOf()));
   assert.equal(popoverOf().html, '<p>/cards/1</p>');
   assert.deepEqual([...fetched], ['/cards/1']);
+});
+
+test('the card says where it hangs from, for the stylesheet to keep it on screen', () => {
+  const { card, clock, popoverOf } = setup();
+
+  // The anchor ends at 140 on an 800px screen: the card hangs under it.
+  card.show(fakeElement('div'), '/cards/1');
+  clock.tick(500);
+
+  const popover = popoverOf();
+  assert.ok(popover.className.split(' ').includes('hover-card'));
+  assert.equal(popover.dataset.placement, 'bottom');
+  assert.equal(popover.style.top, '148px');
+  assert.equal(popover.style['--card-top'], '148px');
 });
 
 test('leaving before the delay opens nothing', () => {

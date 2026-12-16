@@ -12,7 +12,7 @@ from rest_framework.test import APITestCase
 from workspace.files.models import File
 from workspace.files.queries import can_access, user_files_qs, user_group_files_qs
 from workspace.files.services import trash, tree
-from workspace.files.services.names import check_name_available
+from workspace.files.services.names import NameTaken, check_name_available
 from workspace.files.services.storage_ops import node_storage_path
 from workspace.files.tests.layouts import tree_layout_only
 from workspace.files.tests.operations import outcome_of, run_operation
@@ -330,47 +330,22 @@ class GroupMoveTests(TestCase):
             group=self.group,
         )
 
-    def test_propagate_group_sets_group_on_descendants(self):
-        folder = File.objects.create(
-            owner=self.alice,
-            name="Folder",
-            node_type=File.NodeType.FOLDER,
-            parent=self.group_root,
-        )
-        child = File.objects.create(
-            owner=self.alice,
-            name="file.txt",
-            node_type=File.NodeType.FILE,
+    def test_move_personal_folder_to_group_sets_group_on_descendants(self):
+        folder = tree.create_folder(self.alice, "Folder")
+        child = tree.create_file(
+            self.alice,
+            "file.txt",
             parent=folder,
-            mime_type="text/plain",
+            content=ContentFile(b"hello", name="file.txt"),
         )
-        tree.propagate_group(folder, self.group)
+
+        tree.move(folder, self.group_root, acting_user=self.alice)
+
         folder.refresh_from_db()
         child.refresh_from_db()
         self.assertEqual(folder.group_id, self.group.id)
         self.assertEqual(child.group_id, self.group.id)
-
-    def test_propagate_group_clears_group(self):
-        folder = File.objects.create(
-            owner=self.alice,
-            name="Folder",
-            node_type=File.NodeType.FOLDER,
-            parent=self.group_root,
-            group=self.group,
-        )
-        child = File.objects.create(
-            owner=self.alice,
-            name="file.txt",
-            node_type=File.NodeType.FILE,
-            parent=folder,
-            group=self.group,
-            mime_type="text/plain",
-        )
-        tree.propagate_group(folder, None)
-        folder.refresh_from_db()
-        child.refresh_from_db()
-        self.assertIsNone(folder.group_id)
-        self.assertIsNone(child.group_id)
+        self.assertEqual(child.path, "Marketing/Folder/file.txt")
 
     def test_move_personal_to_group_sets_group(self):
         f = tree.create_file(
@@ -394,6 +369,103 @@ class GroupMoveTests(TestCase):
         f.refresh_from_db()
         self.assertIsNone(f.group_id)
         self.assertEqual(f.owner_id, self.bob.id)
+
+    def test_move_group_file_to_personal_root_hands_it_to_the_mover(self):
+        f = tree.create_file(
+            self.alice,
+            "doc.txt",
+            parent=self.group_root,
+            content=ContentFile(b"hello", name="doc.txt"),
+        )
+
+        tree.move(f, None, acting_user=self.bob)
+
+        f.refresh_from_db()
+        self.assertIsNone(f.parent_id)
+        self.assertIsNone(f.group_id)
+        self.assertEqual(f.owner_id, self.bob.id)
+        self.assertEqual(f.path, "doc.txt")
+        with f.content.open("rb") as stored:
+            self.assertEqual(stored.read(), b"hello")
+        self.assertTrue(File.objects.filter(pk=self.group_root.pk).exists())
+
+    def test_move_group_folder_to_personal_root_takes_every_members_file(self):
+        folder = tree.create_folder(self.alice, "Specs", parent=self.group_root)
+        alices = tree.create_file(
+            self.alice,
+            "a.txt",
+            parent=folder,
+            content=ContentFile(b"alice", name="a.txt"),
+        )
+        sub = tree.create_folder(self.bob, "Drafts", parent=folder)
+        bobs = tree.create_file(
+            self.bob,
+            "b.txt",
+            parent=sub,
+            content=ContentFile(b"bob", name="b.txt"),
+        )
+
+        tree.move(folder, None, acting_user=self.bob)
+
+        for node, path in (
+            (folder, "Specs"),
+            (alices, "Specs/a.txt"),
+            (sub, "Specs/Drafts"),
+            (bobs, "Specs/Drafts/b.txt"),
+        ):
+            node.refresh_from_db()
+            self.assertIsNone(node.group_id, path)
+            self.assertEqual(node.owner_id, self.bob.id, path)
+            self.assertEqual(node.path, path)
+        self.assertIsNone(folder.parent_id)
+        with alices.content.open("rb") as stored:
+            self.assertEqual(stored.read(), b"alice")
+        with bobs.content.open("rb") as stored:
+            self.assertEqual(stored.read(), b"bob")
+
+    def test_move_group_folder_named_like_its_root_to_personal_root_leaves_siblings(
+        self,
+    ):
+        folder = tree.create_folder(self.alice, "Marketing", parent=self.group_root)
+        inside = tree.create_file(
+            self.alice,
+            "a.txt",
+            parent=folder,
+            content=ContentFile(b"inside", name="a.txt"),
+        )
+        sibling = tree.create_file(
+            self.alice,
+            "other.txt",
+            parent=self.group_root,
+            content=ContentFile(b"sibling", name="other.txt"),
+        )
+
+        tree.move(folder, None, acting_user=self.bob)
+
+        sibling.refresh_from_db()
+        self.assertEqual(sibling.group_id, self.group.id)
+        self.assertEqual(sibling.owner_id, self.alice.id)
+        self.assertEqual(sibling.path, "Marketing/other.txt")
+        inside.refresh_from_db()
+        self.assertIsNone(inside.group_id)
+        self.assertEqual(inside.owner_id, self.bob.id)
+        self.assertEqual(inside.path, "Marketing/a.txt")
+
+    def test_move_group_file_to_a_taken_root_name_is_refused(self):
+        f = tree.create_file(
+            self.alice,
+            "doc.txt",
+            parent=self.group_root,
+            content=ContentFile(b"group", name="doc.txt"),
+        )
+        tree.create_file(self.bob, "doc.txt", content=ContentFile(b"mine"))
+
+        with self.assertRaises(NameTaken):
+            tree.move(f, None, acting_user=self.bob)
+
+        f.refresh_from_db()
+        self.assertEqual(f.parent_id, self.group_root.pk)
+        self.assertEqual(f.group_id, self.group.id)
 
 
 class GroupValidationTests(TestCase):
@@ -627,6 +699,23 @@ class GroupFolderViewSetTests(APITestCase):
         self.client.force_authenticate(user=self.bob)
         resp = run_operation(self.client, "trash", [child])
         self.assertEqual(outcome_of(resp), ({"done": 1}, []))
+
+    def test_bob_can_move_group_file_to_his_root(self):
+        child = tree.create_file(
+            self.alice,
+            "a.txt",
+            parent=self.group_root,
+            content=ContentFile(b"hello", name="a.txt"),
+        )
+        self.client.force_authenticate(user=self.bob)
+
+        resp = run_operation(self.client, "move", [child], target=None)
+
+        self.assertEqual(outcome_of(resp), ({"done": 1}, []))
+        child.refresh_from_db()
+        self.assertIsNone(child.parent_id)
+        self.assertIsNone(child.group_id)
+        self.assertEqual(child.owner_id, self.bob.id)
 
     def test_bob_can_rename_group_file(self):
         child = File.objects.create(

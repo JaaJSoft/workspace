@@ -154,6 +154,46 @@ class MovedTests(MediaTreeTestCase):
         self.assertNotIn(photo, pending_media_qs())
 
 
+class DeletedAccountTests(MediaTreeTestCase):
+    """The copy is no reason to delete a row. An account deleted while a row
+    still names it, its file being someone else's by then, leaves the row
+    with its file and what was corrected by hand on it."""
+
+    def setUp(self):
+        super().setUp()
+        friends = Group.objects.create(name="Friends")
+        self.alice.groups.add(friends)
+        self.bob.groups.add(friends)
+        friends_root = tree.create_folder(owner=self.bob, name="Friends", group=friends)
+        self.photo = make_photo(
+            self.alice, "theirs.jpg", TAKEN, parent=friends_root, taken_at_by_user=True
+        )
+        # Bob takes it out of the group: his file now, its row still Alice's.
+        inbox = tree.create_folder(owner=self.bob, name="Inbox")
+        tree.move(self.photo, inbox, acting_user=self.bob)
+
+    def test_the_row_outlives_the_account_it_still_named(self):
+        self.alice.delete()
+
+        item = MediaItem.objects.get(file=self.photo)
+        self.assertEqual(item.taken_at, TAKEN)
+        self.assertTrue(item.taken_at_by_user)
+
+    def test_it_is_left_without_an_owner_and_pending(self):
+        self.alice.delete()
+
+        self.assertIsNone(MediaItem.objects.get(file=self.photo).owner_id)
+        self.assertIn(self.photo, pending_media_qs())
+
+    def test_following_its_file_gives_it_the_file_s_owner(self):
+        self.alice.delete()
+
+        self.assertEqual(follow_tree(File.objects.filter(pk=self.photo.pk)), 1)
+
+        self.assertEqual(self._tree(self.photo), (self.bob.pk, None))
+        self.assertNotIn(self.photo, pending_media_qs())
+
+
 class LostMoveTests(MediaTreeTestCase):
     """A move whose event never reached the subscriber: the hourly catch-up
     reads the file again, and its row takes the tree."""
@@ -182,6 +222,16 @@ class LostMoveTests(MediaTreeTestCase):
         File.objects.filter(pk=photo.pk).update(group=friends)
 
         self.assertIn(photo, pending_media_qs())
+
+    def test_a_row_without_an_owner_is_pending(self):
+        # Its group is its file's, no group at all: the missing owner alone
+        # puts it out of step.
+        photo = make_photo(self.alice, "mine.jpg", TAKEN)
+        MediaItem.objects.filter(file=photo).update(owner=None)
+
+        self.assertIn(photo, pending_media_qs())
+        self.assertEqual(follow_tree(File.objects.filter(pk=photo.pk)), 1)
+        self.assertEqual(self._tree(photo), (self.alice.pk, None))
 
     def test_a_row_in_step_is_not_pending(self):
         # Two personal trees compare two null groups: equal, though SQL's

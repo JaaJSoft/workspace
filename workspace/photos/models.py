@@ -93,9 +93,14 @@ class MediaItem(models.Model):
     analysis_version = models.PositiveSmallIntegerField(null=True, blank=True)
     analyzed_at = models.DateTimeField()
     # File.owner and File.group, copied for the two indexes below and kept in
-    # step by services/handlers.py. Never read for access.
+    # step by services/handlers.py. Never read for access. SET_NULL: a row
+    # goes with its file, never with an account a late copy still names.
     owner = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+"
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
     )
     # No index of its own: media_item_group_idx starts with it.
     group = models.ForeignKey(

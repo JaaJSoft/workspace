@@ -108,9 +108,11 @@ def _differ(left, right):
 
 def _off_tree(item, file):
     """A MediaItem row whose tree is not its file's, each read through its
-    lookup prefix."""
+    lookup prefix. A row left without an owner, the account it named being
+    gone, is one."""
     return (
         _differ(f"{item}owner_id", f"{file}owner_id")
+        | Q(**{f"{item}owner__isnull": True})
         | _differ(f"{item}group_id", f"{file}group_id")
         | Q(**{f"{item}group__isnull": True, f"{file}group__isnull": False})
         | Q(**{f"{item}group__isnull": False, f"{file}group__isnull": True})

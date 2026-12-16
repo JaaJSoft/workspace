@@ -1,0 +1,27 @@
+{% comment %}
+Bottom Bar
+==========
+The action bar a module puts under its list below `lg`, in thumb reach, the
+way phone apps do: equal cells with an icon over a short label. Above `lg` it
+is not there; the module's sidebar holds the same actions.
+
+Params:
+- label: accessible name of the bar (e.g. "Chat actions")
+- items: the cells, rendered `bottom_bar_item.html` includes captured with
+         {% capture as items %}...{% endcapture %} (`ui_tags`)
+
+Usage:
+  {% capture as bar_items %}
+    {% include "ui/partials/bottom_bar_item.html" with icon="circle-help" label=_("Help") onclick="..." %}
+    {% include "ui/partials/bottom_bar_item.html" with icon="plus" label=_("New") onclick="..." primary=True %}
+  {% endcapture %}
+  {% include "ui/partials/bottom_bar.html" with label=_("Chat actions") items=bar_items %}
+
+The bar leaves room for a phone's gesture area when the app is installed.
+{% endcomment %}
+<nav
+  class="lg:hidden border-t border-base-300 bg-base-200 pb-[env(safe-area-inset-bottom)]"
+  aria-label="{{ label }}"
+>
+  <div class="grid grid-flow-col auto-cols-fr h-16">{{ items }}</div>
+</nav>

@@ -99,8 +99,6 @@ function chatApp(currentUserId) {
 
       window.matchMedia(window.sidebarPreference.narrowQuery).addEventListener('change', (e) => {
         this.narrow = e.matches;
-        // The new chat sheet is phone-only: hidden but still modal on a wide screen, it would block the page.
-        if (!e.matches) document.getElementById('chat-new-sheet')?.close();
       });
 
       window.addEventListener('nav:restore', (e) => this.onRestore(e));

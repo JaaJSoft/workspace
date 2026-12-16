@@ -1,6 +1,7 @@
 import json
 import re
 from datetime import UTC, datetime
+from unittest import skipUnless
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -28,6 +29,7 @@ from workspace.photos.services.hidden import hide_files
 from workspace.users.services.settings import set_setting
 
 from .images import make_photo, make_video, upload
+from .plans import plans
 
 User = get_user_model()
 
@@ -622,6 +624,61 @@ class PaginationTests(PhotosViewTestCase):
         self.client.logout()
 
         self.assertEqual(self.client.get("/photos/timeline?cursor=x").status_code, 302)
+
+
+@skipUnless(connection.vendor == "sqlite", "SQLite query plans")
+@patch("workspace.photos.services.timeline.PAGE_SIZE", 2)
+class CaptureOrderTests(PhotosViewTestCase):
+    """The pages of a whole library are read in capture order from an index.
+    A view keeping a few photos of it is not offered that index: it is read
+    from what narrows it."""
+
+    def setUp(self):
+        super().setUp()
+        self.photos = [
+            make_photo(self.user, f"p{day}.jpg", _at(2024, 7, day, 12))
+            for day in (14, 13, 12)
+        ]
+
+    def _ordered_reads(self, url):
+        """Each query a request for *url* makes that reads dated photos in
+        capture order, as ``(sql, plan)``. The Undated bucket is read by
+        upload date, and sorted: it holds the undated photos alone."""
+        responses = []
+        explained = plans(lambda: responses.append(self.client.get(url)))
+        self.assertEqual(responses[0].status_code, 200)
+        return [
+            (sql, plan)
+            for sql, plan in explained
+            if '"photos_mediaitem"."taken_at" AS' in sql
+            and '"photos_mediaitem"."taken_at" IS NOT NULL' in sql
+            and "ORDER BY" in sql
+        ]
+
+    def test_a_whole_library_is_paged_without_a_sort(self):
+        for url in ("/photos", _next_url(self.client.get("/photos"))):
+            with self.subTest(url=url):
+                reads = self._ordered_reads(url)
+
+                self.assertTrue(reads)
+                for _sql, plan in reads:
+                    self.assertTrue(
+                        any("media_item_personal_idx" in step for step in plan), plan
+                    )
+                    self.assertFalse(any("TEMP B-TREE" in step for step in plan), plan)
+
+    def test_a_narrowed_view_is_not_read_from_the_index(self):
+        for f in self.photos:
+            FileFavorite.objects.create(owner=self.user, file=f)
+        first = self.client.get("/photos?favorites=1")
+
+        for url in ("/photos?favorites=1", _next_url(first), "/photos?hidden=1"):
+            with self.subTest(url=url):
+                reads = self._ordered_reads(url)
+
+                self.assertTrue(reads)
+                for sql, _plan in reads:
+                    self.assertNotIn('"photos_mediaitem"."owner_id"', sql)
 
 
 class LastDayOfTheCalendarTests(PhotosViewTestCase):

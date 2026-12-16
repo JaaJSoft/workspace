@@ -51,6 +51,7 @@ from workspace.photos.queries import (
     get_album_role,
     has_shared_photos,
     hidden_entries,
+    in_capture_order,
     library_files,
     library_groups,
     library_tags,
@@ -319,6 +320,16 @@ def _of_type(files, media_type):
     if media_type is None:
         return files
     return files.filter(media_item__media_type=media_type)
+
+
+def _paged(user, scope, files, favorites, tag, who, hidden, recent):
+    """*files*, the view's, as a page of the timeline is cut from them:
+    read in capture order from an index when the view is a whole library.
+    A view that keeps a few photos of it, or sorts by upload date, is left
+    as it is."""
+    if recent or favorites or tag is not None or who is not None or hidden:
+        return files
+    return in_capture_order(user, scope, files)
 
 
 def _view_filter_params(favorites, tag, who=None, hidden=False, recent=False):
@@ -1021,7 +1032,13 @@ def index(request):
         **_search_context(),
         **_display_context(request.user),
         **_timeline_page_context(
-            request, files, position, tz, view_params, recent, who
+            request,
+            _paged(request.user, scope, files, favorites, tag, who, hidden, recent),
+            position,
+            tz,
+            view_params,
+            recent,
+            who,
         ),
     }
     return _render_page(request, "photos/ui/index.html", context)
@@ -1061,7 +1078,7 @@ def timeline(request):
     )
     context = _timeline_page_context(
         request,
-        files,
+        _paged(request.user, scope, files, favorites, tag, who, hidden, recent),
         position,
         get_user_timezone(request.user),
         ({} if hidden else _scope_params(scope, defaults))

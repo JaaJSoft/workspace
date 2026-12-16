@@ -17,6 +17,7 @@ from workspace.files.models import File
 from workspace.files.services.processors import register_processor
 
 from .analysis import (
+    follow_tree,
     forget_media,
     is_media_candidate,
     pending_media_qs,
@@ -71,8 +72,8 @@ def _file_of(event):
 
 @on_event(FileMoved.type)
 def follow_moved_photo(event):
-    """A photo moved into a group folder, or given to another owner, leaves
-    its owner's face library.
+    """A photo moved into a group folder, or given to another owner, takes
+    its new tree on its MediaItem row and leaves its owner's face library.
 
     A folder's move is one event for the whole subtree, so the photos under
     it are looked up here. Those that become readable are left to the hourly
@@ -81,6 +82,7 @@ def follow_moved_photo(event):
     moved = _file_of(event)
     if moved is None:
         return
+    follow_tree(File.objects.filter(moved._descendant_filter()))
     if moved.node_type == File.NodeType.FOLDER:
         for photo in File.objects.filter(
             moved._descendant_filter(),

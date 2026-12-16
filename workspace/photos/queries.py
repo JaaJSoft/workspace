@@ -212,6 +212,27 @@ def library_files(user, scope=MINE, *, hidden=False, blurred=None):
     )
 
 
+def in_capture_order(user, scope, files):
+    """*files*, the library of *scope* or most of it, for a read in capture
+    order: a page of the timeline.
+
+    One's own library and a group's are named on their MediaItem rows too,
+    which carry their file's tree: the tree and the capture dates are then
+    in one index, and a page is read from it in order, the library unsorted.
+    The files still decide what is in scope, so a row a move has not reached
+    yet is in neither library. The other scopes have no index of their own.
+
+    Not for a library narrowed to a few photos (favorites, a tag, a person):
+    those are found from what narrows them, and SQLite, offered this index,
+    walks it past every other photo.
+    """
+    if scope == MINE:
+        return files.filter(media_item__owner=user, media_item__group__isnull=True)
+    if scope in (SHARED, ALL):
+        return files
+    return files.filter(media_item__group=scope)
+
+
 def _named_media(uuids):
     """The analyzed photos and videos among *uuids*, trashed ones included."""
     return _media(File.objects.filter(pk__in=uuids)).filter(media_item__isnull=False)

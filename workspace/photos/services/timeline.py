@@ -207,18 +207,33 @@ def with_timeline_fields(files_qs, user):
     )
 
 
+def _tie_break(field):
+    """What orders two files of the same *field*: their uuid, read on the
+    MediaItem row next to a capture date, so that one index holds the whole
+    order."""
+    return "media_item__file_id" if field.startswith("media_item__") else "uuid"
+
+
 def _after(field, position):
+    """The rows after *position* in newest-first order.
+
+    A cursor names its instant as a bound of its own, ahead of what breaks
+    the tie: an index reads a range from a bound, never from an alternative,
+    and would otherwise be read from the newest photo down to the cursor.
+    """
     if position.before is None:
         return Q()
     if position.after_uuid is None:
         return Q(**{f"{field}__lt": position.before})
-    return Q(**{f"{field}__lt": position.before}) | Q(
-        **{field: position.before, "uuid__lt": position.after_uuid}
+    return Q(**{f"{field}__lte": position.before}) & (
+        Q(**{f"{field}__lt": position.before}) | Q(uuid__lt=position.after_uuid)
     )
 
 
 def _newest_first(files_qs, field, position):
-    return files_qs.filter(_after(field, position)).order_by(f"-{field}", "-uuid")
+    return files_qs.filter(_after(field, position)).order_by(
+        f"-{field}", f"-{_tie_break(field)}"
+    )
 
 
 def _ahead(field, position):
@@ -226,13 +241,13 @@ def _ahead(field, position):
     leaves out."""
     if position.after_uuid is None:
         return Q(**{f"{field}__gte": position.before})
-    return Q(**{f"{field}__gt": position.before}) | Q(
-        **{field: position.before, "uuid__gt": position.after_uuid}
+    return Q(**{f"{field}__gte": position.before}) & (
+        Q(**{f"{field}__gt": position.before}) | Q(uuid__gt=position.after_uuid)
     )
 
 
 def _oldest_first(files_qs, field, position):
-    return files_qs.filter(_ahead(field, position)).order_by(field, "uuid")
+    return files_qs.filter(_ahead(field, position)).order_by(field, _tie_break(field))
 
 
 def _newer(files_qs, position):
@@ -249,7 +264,7 @@ def _newer(files_qs, position):
         undated = undated.none()
     else:
         undated = _oldest_first(undated, "created_at", position)
-    return undated, dated.order_by("media_item__taken_at", "uuid")
+    return undated, dated.order_by("media_item__taken_at", "media_item__file_id")
 
 
 def _dated(files_qs, position):
@@ -298,10 +313,12 @@ def _to_end_of_day(ordered, field, count, tz):
     *field* falls on the same local day as the last one, up to
     ``DAY_OVERFLOW`` more, as ``(pk, field)`` pairs.
 
-    Keys and dates only, read in one pass: the timeline filters on the
-    files and orders on their MediaItem, which no index serves together, so
-    each read in that order sorts the whole scope. The rows themselves are
-    read for the keys kept (``_rows``).
+    Keys and dates only, read in one pass. A whole library, one's own or a
+    group's, is read from the index of its MediaItem rows and stops there
+    (``queries.in_capture_order``). Any other scope is filtered on the files
+    and ordered on their MediaItem, which no index serves together: each
+    read in that order sorts the whole scope. The rows themselves are read
+    for the keys kept (``_rows``).
     """
     keys = list(ordered.values_list("pk", field)[: count + DAY_OVERFLOW])
     kept = keys[:count]

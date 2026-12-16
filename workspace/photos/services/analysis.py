@@ -4,7 +4,7 @@ import dataclasses
 import logging
 
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import F, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from workspace.common.logging import scrub
@@ -100,9 +100,39 @@ def is_media_candidate(file_obj):
     return media_type_for(file_obj) is not None and not is_blocked(file_obj)
 
 
+def _differ(left, right):
+    """Two columns hold two different values. Never true of a null: negating
+    an equality would be, for two nulls as well."""
+    return Q(**{f"{left}__lt": F(right)}) | Q(**{f"{left}__gt": F(right)})
+
+
+def _off_tree(item, file):
+    """A MediaItem row whose tree is not its file's, each read through its
+    lookup prefix. A row left without an owner, the account it named being
+    gone, is one."""
+    return (
+        _differ(f"{item}owner_id", f"{file}owner_id")
+        | Q(**{f"{item}owner__isnull": True})
+        | _differ(f"{item}group_id", f"{file}group_id")
+        | Q(**{f"{item}group__isnull": True, f"{file}group__isnull": False})
+        | Q(**{f"{item}group__isnull": False, f"{file}group__isnull": True})
+    )
+
+
+def follow_tree(files):
+    """Copy onto the MediaItem rows of *files*, a File queryset, the tree
+    each file is in now. Rows already in step are not written."""
+    file = File.objects.filter(pk=OuterRef("file_id"))
+    return MediaItem.objects.filter(_off_tree("", "file__"), file__in=files).update(
+        owner_id=Subquery(file.values("owner_id")[:1]),
+        group_id=Subquery(file.values("group_id")[:1]),
+    )
+
+
 def pending_media_qs(*, reanalyze=False):
     """Live photos and videos whose MediaItem row is missing, describes
-    older bytes, or was written by an older version of the reader.
+    older bytes, was written by an older version of the reader, or is in
+    another tree than its file (a move whose event was lost).
 
     A file whose own hash is empty (registered before hashes existed) only
     counts when it has no row at all: comparing an empty hash would mark it
@@ -114,8 +144,10 @@ def pending_media_qs(*, reanalyze=False):
     qs = exclude_blocked(library_candidates(File.objects.alive().with_blob()))
     if reanalyze:
         return qs
-    pending = Q(media_item__isnull=True) | (
-        ~Q(content_hash="") & ~Q(media_item__content_hash=F("content_hash"))
+    pending = (
+        Q(media_item__isnull=True)
+        | (~Q(content_hash="") & ~Q(media_item__content_hash=F("content_hash")))
+        | _off_tree("media_item__", "")
     )
     for media_type, version in ANALYSIS_VERSIONS.items():
         # A null version is a row written before rows recorded one.
@@ -161,12 +193,12 @@ def analyze_media(file_obj):
         current = (
             File.objects.select_for_update()
             .filter(pk=file_obj.pk)
-            .values_list("content_hash", "name")
+            .values_list("content_hash", "name", "owner_id", "group_id")
             .first()
         )
         if current is None or current[0] != read_hash:
             return None
-        current_name = current[1]
+        _, current_name, owner_id, group_id = current
 
         taken_at = metadata.taken_at
         if taken_at is None:
@@ -184,6 +216,9 @@ def analyze_media(file_obj):
             "content_hash": read_hash,
             "analysis_version": ANALYSIS_VERSIONS[media_type],
             "analyzed_at": timezone.now(),
+            # Read with the lock held, as the name: a move waits for this row.
+            "owner_id": owner_id,
+            "group_id": group_id,
         }
         # Locked with the file row: a correction landing now waits, and one
         # that landed before is kept.

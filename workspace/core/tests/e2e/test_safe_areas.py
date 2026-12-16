@@ -20,6 +20,8 @@ from workspace.common.tests.e2e.base import TOUCH_CONTEXT, PlaywrightTestCase
 
 STATUS_BAR = 44
 GESTURE_BAR = 30
+# A phone held sideways has its notch and its gesture bar on the sides.
+SIDE_BAR = 40
 
 BOX = """(selector) => {
   const box = document.querySelector(selector).getBoundingClientRect();
@@ -64,11 +66,12 @@ class SafeAreaTests(PlaywrightTestCase):
             body_html=render_message_body("hello"),
         )
         self.login_as(self.user)
-        self.context.new_cdp_session(self.page).send(
-            "Emulation.setSafeAreaInsetsOverride",
-            {"insets": {"top": STATUS_BAR, "bottom": GESTURE_BAR}},
-        )
+        self.devtools = self.context.new_cdp_session(self.page)
+        self._set_insets(top=STATUS_BAR, bottom=GESTURE_BAR)
         self.floor = TOUCH_CONTEXT["viewport"]["height"] - GESTURE_BAR
+
+    def _set_insets(self, **insets):
+        self.devtools.send("Emulation.setSafeAreaInsetsOverride", {"insets": insets})
 
     def _open(self, path, ready):
         self.page.goto(f"{self.live_server_url}{path}")
@@ -101,6 +104,22 @@ class SafeAreaTests(PlaywrightTestCase):
         )
         self.assertTrue(bottoms)
         self.assertLessEqual(max(bottoms), self.floor, bottoms)
+
+    def test_a_sidebar_that_is_the_page_stays_between_the_side_bars(self):
+        # Below lg the Chat list takes the whole width, which is the screen's
+        # less what the body gave up on each side.
+        self._set_insets(left=SIDE_BAR, right=SIDE_BAR)
+        self._open("/chat", ".drawer-side nav button")
+        edges = self.page.evaluate(
+            """() => {
+              const box = document.querySelector('.drawer-side > aside').getBoundingClientRect();
+              return { left: Math.round(box.left), right: Math.round(box.right) };
+            }"""
+        )
+        self.assertGreaterEqual(edges["left"], SIDE_BAR, edges)
+        self.assertLessEqual(
+            edges["right"], TOUCH_CONTEXT["viewport"]["width"] - SIDE_BAR, edges
+        )
 
     def test_the_composer_stays_above_the_gesture_bar(self):
         self._open(f"/chat/{self.conversation.uuid}", f"#msg-{self.message.uuid}")

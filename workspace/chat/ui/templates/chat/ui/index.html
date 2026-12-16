@@ -81,16 +81,17 @@
     <!-- Sidebar -->
     {% comment %}
       The width is server-rendered so the first paint, before Alpine binds,
-      already matches the final state: the whole screen below lg, where the
-      stored preference does not apply, then the `w-16` rail that `lg:w-72!`
-      opens unless the preference says collapsed. The binding only diverges
+      already matches the final state: the whole screen below lg, less the
+      side safe areas the body keeps clear of, where the stored preference
+      does not apply, then the `w-16` rail that `lg:w-72!` opens unless the
+      preference says collapsed. The binding only diverges
       from that on a later toggle. Every element below that changes with the
       preference keeps its collapsed state out of the phone layout, before
       Alpine and after a resize alike: either an `lg:` class bound to
       `collapsed`, or a binding on sidebarCollapsed(), false below lg.
     {% endcomment %}
     <aside
-      class="bg-base-200 h-full lg:border-r border-base-300 flex flex-col w-16 max-lg:w-screen{% if not workspace_sidebar_collapsed %} lg:w-72!{% endif %}"
+      class="bg-base-200 h-full lg:border-r border-base-300 flex flex-col w-16 max-lg:w-[calc(100vw-env(safe-area-inset-left)-env(safe-area-inset-right))]{% if not workspace_sidebar_collapsed %} lg:w-72!{% endif %}"
       :class="{ 'lg:w-72!': !collapsed }"
     >
       <!-- Sidebar header -->

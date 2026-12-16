@@ -28,6 +28,22 @@ BOX = """(selector) => {
   return { top: Math.round(box.top), bottom: Math.round(box.bottom) };
 }"""
 
+EDGES = """(selector) => {
+  const box = document.querySelector(selector).getBoundingClientRect();
+  return {
+    top: Math.round(box.top), bottom: Math.round(box.bottom),
+    left: Math.round(box.left), right: Math.round(box.right),
+  };
+}"""
+
+# A right-click at a point of the screen, on the message that is there or not:
+# the menu opens where the pointer says, whatever is under it.
+OPEN_MESSAGE_MENU = """([x, y]) => {
+  document.querySelector('[data-message-uuid]').dispatchEvent(
+    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }),
+  );
+}"""
+
 FOCUSED_BOX = """() => {
   const box = document.activeElement.getBoundingClientRect();
   return { top: Math.round(box.top), bottom: Math.round(box.bottom) };
@@ -167,6 +183,43 @@ class SafeAreaTests(PlaywrightTestCase):
                     position,
                 )
                 self.assertClear(self._box("#app-alerts-container"))
+
+    def test_a_context_menu_opened_in_a_corner_stays_between_the_bars(self):
+        # The panel places itself: its script hands it the pointer and no more.
+        self._set_insets(
+            top=STATUS_BAR, bottom=GESTURE_BAR, left=SIDE_BAR, right=SIDE_BAR
+        )
+        width = TOUCH_CONTEXT["viewport"]["width"]
+        height = TOUCH_CONTEXT["viewport"]["height"]
+        self._open(f"/chat/{self.conversation.uuid}", f"#msg-{self.message.uuid}")
+        for corner, point in {
+            "top left": [0, 0],
+            "bottom right": [width, height],
+        }.items():
+            with self.subTest(corner=corner):
+                self.page.evaluate(OPEN_MESSAGE_MENU, point)
+                self.page.wait_for_selector("#message-context-menu", state="visible")
+                edges = self.page.evaluate(EDGES, "#message-context-menu")
+                self.assertClear(edges)
+                self.assertGreaterEqual(edges["left"], SIDE_BAR, edges)
+                self.assertLessEqual(edges["right"], width - SIDE_BAR, edges)
+                self.page.keyboard.press("Escape")
+                self.page.wait_for_selector("#message-context-menu", state="hidden")
+
+    def test_a_script_is_told_the_room_the_bars_leave(self):
+        # What a hover card and the emoji picker pick their side from. The
+        # insets reach the script through the stylesheet, which a unit test
+        # of the script stubs.
+        self._open("/chat", "#navbar-brand")
+        self.assertEqual(
+            self.page.evaluate("safeViewport()"),
+            {
+                "top": STATUS_BAR,
+                "left": 0,
+                "right": TOUCH_CONTEXT["viewport"]["width"],
+                "bottom": self.floor,
+            },
+        )
 
     def test_a_dialog_is_laid_out_between_the_bars(self):
         boxes = {

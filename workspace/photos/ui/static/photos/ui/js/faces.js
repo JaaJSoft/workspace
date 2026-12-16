@@ -12,7 +12,6 @@ const PEOPLE_API = '/api/v1/people';
 // The most rows a list of the API gives at once.
 const FACES_PAGE_SIZE = 1000;
 const CLUSTER_MENU_WIDTH = 224;
-const CLUSTER_MENU_HEIGHT = 260;
 const FACES_POLL_MS = 10000;
 
 function facesJson(id) {
@@ -342,8 +341,6 @@ window.photosFacesMixin = function photosFacesMixin() {
         x = rect.right - CLUSTER_MENU_WIDTH;
         y = rect.bottom + 4;
       }
-      x = Math.max(4, Math.min(x, window.innerWidth - CLUSTER_MENU_WIDTH - 4));
-      y = Math.max(4, Math.min(y, window.innerHeight - CLUSTER_MENU_HEIGHT - 4));
       const cover = card.querySelector('img');
       const data = card.dataset;
       this.clusterMenu = {
@@ -989,9 +986,6 @@ window.facesProgress = function facesProgress(analyzed, total) {
 // the toast offers back.
 
 const FACE_ACTIONS_BATCH = 500;
-// The face menu's panel (w-56) and its tallest list of rows.
-const FACE_MENU_WIDTH = 224;
-const FACE_MENU_HEIGHT = 300;
 const FACE_MENU_ID = 'photos-face-menu';
 
 // "2 faces confirmed": one whole sentence per action, so a translation can
@@ -1218,8 +1212,8 @@ window.faceSelectionMixin = function faceSelectionMixin() {
       }
       this.faceMenu = {
         open: true,
-        x: Math.max(4, Math.min(event.clientX, window.innerWidth - FACE_MENU_WIDTH - 4)),
-        y: Math.max(4, Math.min(event.clientY, window.innerHeight - FACE_MENU_HEIGHT - 4)),
+        x: event.clientX,
+        y: event.clientY,
         face,
       };
       const tile = event.target && event.target.closest ? event.target.closest('[data-face-uuid]') : null;

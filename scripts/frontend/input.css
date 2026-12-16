@@ -489,6 +489,53 @@ html:has(> body.overflow-hidden.h-dvh) {
   }
 }
 
+/* A panel a script opens at a point: a context menu at the cursor, a menu
+ under its button (ui/partials/context_menu_panel.html). The point comes in
+ --panel-x and --panel-y, and the panel moves back by whatever part of it
+ would leave the screen or reach under a system bar. A percentage of
+ `translate` is the panel's own size, so nothing has to measure it and no
+ script places it against window.innerHeight, which counts what the gesture
+ bar covers. The second declaration is for the height a phone really shows. */
+@layer components {
+  .floating-panel {
+    --panel-margin: 0.5rem;
+    --panel-shift-x: max(
+      calc(env(safe-area-inset-left, 0px) + var(--panel-margin) - var(--panel-x, 0px)),
+      min(
+        0px,
+        calc(100vw - env(safe-area-inset-right, 0px) - var(--panel-margin) - var(--panel-x, 0px) - 100%)
+      )
+    );
+    left: var(--panel-x, 0px);
+    top: var(--panel-y, 0px);
+    translate: var(--panel-shift-x)
+      max(
+        calc(env(safe-area-inset-top, 0px) + var(--panel-margin) - var(--panel-y, 0px)),
+        min(
+          0px,
+          calc(100vh - env(safe-area-inset-bottom, 0px) - var(--panel-margin) - var(--panel-y, 0px) - 100%)
+        )
+      );
+    translate: var(--panel-shift-x)
+      max(
+        calc(env(safe-area-inset-top, 0px) + var(--panel-margin) - var(--panel-y, 0px)),
+        min(
+          0px,
+          calc(100dvh - env(safe-area-inset-bottom, 0px) - var(--panel-margin) - var(--panel-y, 0px) - 100%)
+        )
+      );
+  }
+}
+
+/* A script cannot read env(): the insets are copied where one can, for the
+ panels a script still has to place itself (ui/js/safe_viewport.js). */
+:root {
+  --safe-area-top: env(safe-area-inset-top, 0px);
+  --safe-area-right: env(safe-area-inset-right, 0px);
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-area-left: env(safe-area-inset-left, 0px);
+}
+
 /* Breadcrumb separators */
 .bc-sep>li+li::before {
   content: "";

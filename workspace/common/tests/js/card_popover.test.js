@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadScripts } = require('./loader');
+const { SAFE_VIEWPORT, viewportGlobals } = require('./viewport');
 
 // A clock the test advances by hand, and just enough DOM for the engine to
 // build, fill, place and hide its popover.
@@ -51,10 +52,9 @@ function setup() {
   const body = fakeElement('body');
   const fetched = [];
   const ctx = loadScripts(
-    ['workspace/common/static/ui/js/popover.js', 'workspace/common/static/ui/js/card_popover.js'],
+    [SAFE_VIEWPORT, 'workspace/common/static/ui/js/popover.js', 'workspace/common/static/ui/js/card_popover.js'],
     {
-      innerWidth: 1280,
-      innerHeight: 800,
+      ...viewportGlobals({ width: 1280, height: 800 }),
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
       document: { body, createElement: fakeElement },

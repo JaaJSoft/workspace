@@ -368,15 +368,16 @@ window.chatInputMixin = function chatInputMixin() {
         y = rect.bottom + 8;
       }
 
-      // Keep within viewport
-      if (x + pickerWidth > window.innerWidth) {
-        x = window.innerWidth - pickerWidth - 8;
+      // Keep within the viewport, clear of a phone's system bars
+      const view = window.safeViewport();
+      if (x + pickerWidth > view.right) {
+        x = view.right - pickerWidth - 8;
       }
-      if (x < 8) x = 8;
-      if (y < 8) {
+      if (x < view.left + 8) x = view.left + 8;
+      if (y < view.top + 8) {
         y = rect.bottom + 8;
       }
-      if (y + pickerHeight > window.innerHeight) {
+      if (y + pickerHeight > view.bottom) {
         y = rect.top - pickerHeight - 8;
       }
 

@@ -218,15 +218,11 @@ window.peopleApp = function peopleApp(config) {
     // for a menu that was closed or reopened elsewhere in the meantime.
     openCtxMenu(event, type, data) {
       event.preventDefault();
-      const menuW = 224;
-      const menuH = 240;
-      let x = event.clientX;
-      let y = event.clientY;
-      if (x + menuW > window.innerWidth) x = window.innerWidth - menuW;
-      if (y + menuH > window.innerHeight) y = window.innerHeight - menuH;
       this._menuGeneration += 1;
       const generation = this._menuGeneration;
-      this.ctxMenu = { open: true, x, y, type, data, actions: type === 'person' ? null : [] };
+      this.ctxMenu = {
+        open: true, x: event.clientX, y: event.clientY, type, data, actions: type === 'person' ? null : [],
+      };
       if (type !== 'person') return;
       fetch('/api/v1/people/available-actions', {
         method: 'POST',

@@ -1570,11 +1570,9 @@ test('on a person\'s board, a confirmed face stays and shows as confirmed', () =
   assert.equal(component.total, 2);
 });
 
-// A board of the faces `uuids`, on a 1000x800 window.
+// A board of the faces `uuids`.
 function menuBoard(uuids) {
   const ctx = loadScripts([...API_ERRORS, FACES_JS], {
-    innerWidth: 1000,
-    innerHeight: 800,
     document: {
       getElementById: (id) => (id === 'board-data'
         ? { textContent: JSON.stringify({ total: uuids.length, faces: uuids.map((uuid) => ({ uuid })) }) }
@@ -1597,9 +1595,9 @@ test('a right-click on a face outside the selection picks it alone', () => {
   assert.deepEqual(Array.from(component.selectedFaces), ['c']);
   assert.equal(component.faceMenu.open, true);
   assert.equal(component.faceMenuFace().uuid, 'c');
-  // Kept inside the window.
-  assert.equal(component.faceMenu.x, 1000 - 224 - 4);
-  assert.equal(component.faceMenu.y, 800 - 300 - 4);
+  // The cursor as it is: the panel keeps itself inside the window.
+  assert.equal(component.faceMenu.x, 990);
+  assert.equal(component.faceMenu.y, 790);
 });
 
 test('a right-click on a face of a multiple selection speaks for all of it', () => {
@@ -1643,7 +1641,7 @@ function focusBoard(inMenu) {
       return null;
     },
   };
-  const ctx = loadScripts([...API_ERRORS, FACES_JS], { innerWidth: 1000, innerHeight: 800, document });
+  const ctx = loadScripts([...API_ERRORS, FACES_JS], { document });
   const component = ctx.faceBoard('board-data');
   component.$watch = () => {};
   component.$nextTick = (fn) => fn();

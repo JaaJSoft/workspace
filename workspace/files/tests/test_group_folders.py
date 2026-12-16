@@ -423,6 +423,34 @@ class GroupMoveTests(TestCase):
         with bobs.content.open("rb") as stored:
             self.assertEqual(stored.read(), b"bob")
 
+    def test_move_group_folder_named_like_its_root_to_personal_root_leaves_siblings(
+        self,
+    ):
+        folder = tree.create_folder(self.alice, "Marketing", parent=self.group_root)
+        inside = tree.create_file(
+            self.alice,
+            "a.txt",
+            parent=folder,
+            content=ContentFile(b"inside", name="a.txt"),
+        )
+        sibling = tree.create_file(
+            self.alice,
+            "other.txt",
+            parent=self.group_root,
+            content=ContentFile(b"sibling", name="other.txt"),
+        )
+
+        tree.move(folder, None, acting_user=self.bob)
+
+        sibling.refresh_from_db()
+        self.assertEqual(sibling.group_id, self.group.id)
+        self.assertEqual(sibling.owner_id, self.alice.id)
+        self.assertEqual(sibling.path, "Marketing/other.txt")
+        inside.refresh_from_db()
+        self.assertIsNone(inside.group_id)
+        self.assertEqual(inside.owner_id, self.bob.id)
+        self.assertEqual(inside.path, "Marketing/a.txt")
+
     def test_move_group_file_to_a_taken_root_name_is_refused(self):
         f = tree.create_file(
             self.alice,

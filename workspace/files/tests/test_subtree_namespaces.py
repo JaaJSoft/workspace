@@ -92,6 +92,23 @@ class GroupTreeSharingAPathTests(TestCase):
         self.assertEqual(self.personal_file.owner_id, self.alice.id)
         self.assertEqual(self.personal_file.path, "Team/Docs/x.txt")
 
+    def test_moving_a_folder_into_the_group_leaves_a_personal_same_path_alone(self):
+        personal_team = self.personal_file.parent.parent
+        same_path = tree.create_folder(self.alice, "Specs", parent=personal_team)
+        mine = _file(self.alice, "mine.txt", same_path)
+        other = tree.create_folder(self.alice, "Other")
+        moved = tree.create_folder(self.alice, "Specs", parent=other)
+        moved_file = _file(self.alice, "moved.txt", moved)
+
+        tree.move(moved, self.group_root, acting_user=self.alice)
+
+        mine.refresh_from_db()
+        self.assertIsNone(mine.group_id)
+        self.assertEqual(mine.path, "Team/Specs/mine.txt")
+        moved_file.refresh_from_db()
+        self.assertEqual(moved_file.group_id, self.group.id)
+        self.assertEqual(moved_file.path, "Team/Specs/moved.txt")
+
     def test_moving_a_group_folder_out_hands_every_members_file_over(self):
         bobs_file = _file(self.bob, "b.txt", self.group_docs)
         target = tree.create_folder(self.alice, "Inbox")

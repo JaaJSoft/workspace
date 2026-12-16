@@ -1,0 +1,29 @@
+{% comment %}
+Bottom Sheet Row
+================
+One choice of `bottom_sheet.html`: an icon in a tinted circle, a label and an
+optional line under it. A tap closes the sheet, then runs `onclick`, so the
+dialog it opens never stacks over the sheet.
+
+Params:
+- icon: Lucide icon name
+- label: what the row does
+- description: optional line under the label
+- onclick: Alpine expression run after the sheet closes (a template literal, never user data)
+- tone: "secondary" for the secondary colour (AI), the module's colour otherwise
+{% endcomment %}
+<button
+  type="button"
+  class="flex items-center gap-4 p-3 rounded-box text-left transition-colors active:bg-base-200"
+  @click="$el.closest('dialog').close(); {{ onclick }}"
+>
+  <span
+    class="flex items-center justify-center w-11 h-11 shrink-0 rounded-full {% if tone == 'secondary' %}bg-secondary/15 text-secondary{% else %}bg-module/15 text-module{% endif %}"
+  >
+    <i data-lucide="{{ icon }}" class="w-5 h-5"></i>
+  </span>
+  <span class="flex flex-col min-w-0">
+    <span class="font-medium">{{ label }}</span>
+    {% if description %}<span class="text-sm text-base-content/60">{{ description }}</span>{% endif %}
+  </span>
+</button>

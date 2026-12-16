@@ -1,11 +1,15 @@
-// Drag-down-to-close for a bottom sheet (a `<dialog class="modal modal-bottom">`).
-// Classic script: exposes window.attachSheetDrag.
+// Behaviour of a bottom sheet (`ui/partials/bottom_sheet.html`): drag it down
+// to close, and close it once the page widens past `lg`.
+// Classic script: exposes window.attachBottomSheet.
 //
 // The whole `.modal-box` is the grip, so it must not scroll: give it
 // `touch-none`, or the browser takes a vertical swipe for a pan and cancels it.
 
-window.attachSheetDrag = function attachSheetDrag(dialog) {
+window.attachBottomSheet = function attachBottomSheet(dialog) {
   const sheet = dialog.querySelector('.modal-box');
+  // Tailwind's `lg`, where the partial's `lg:hidden` hides the sheet: hidden
+  // but still modal, an open one would block the whole page.
+  const WIDE_QUERY = '(min-width: 64rem)';
   // Below this a press is still a tap, so the row under the finger gets its click.
   const SLOP_PX = 8;
   const CLOSE_FRACTION = 0.3;
@@ -82,4 +86,7 @@ window.attachSheetDrag = function attachSheetDrag(dialog) {
   sheet.addEventListener('pointercancel', onPointerUp);
   sheet.addEventListener('click', onClickCapture, true);
   dialog.addEventListener('close', onClose);
+  window.matchMedia(WIDE_QUERY).addEventListener('change', (e) => {
+    if (e.matches) dialog.close();
+  });
 };

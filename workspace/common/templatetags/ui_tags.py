@@ -83,6 +83,43 @@ def do_help_items(parser, token):
     return HelpItemsNode(nodelist, var_name)
 
 
+class CaptureNode(template.Node):
+    """
+    Render a block and keep the HTML in the context under ``var_name``.
+
+    For a partial that wraps markup of the caller's (a bar's buttons, a
+    sheet's rows): ``{% include %}`` takes values, not blocks::
+
+        {% capture as rows %}
+          {% include "ui/partials/bottom_sheet_row.html" with ... %}
+        {% endcapture %}
+        {% include "ui/partials/bottom_sheet.html" with id="..." rows=rows %}
+
+    The block is escaped like any template as it renders, so the result is
+    safe as it stands.
+    """
+
+    def __init__(self, nodelist, var_name):
+        self.nodelist = nodelist
+        self.var_name = var_name
+
+    def render(self, context):
+        context[self.var_name] = mark_safe(self.nodelist.render(context))
+        return ""
+
+
+@register.tag("capture")
+def do_capture(parser, token):
+    bits = token.split_contents()
+    if len(bits) != 3 or bits[1] != "as":
+        raise template.TemplateSyntaxError(
+            "'capture' tag requires: {% capture as variable_name %}"
+        )
+    nodelist = parser.parse(("endcapture",))
+    parser.delete_first_token()
+    return CaptureNode(nodelist, bits[2])
+
+
 _JSON_SCRIPT_ESCAPES = {ord("<"): "\\u003C", ord(">"): "\\u003E", ord("&"): "\\u0026"}
 
 

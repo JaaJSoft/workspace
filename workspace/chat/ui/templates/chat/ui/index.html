@@ -1,5 +1,5 @@
 {% extends "base_with_navbar.html" %}
-{% load i18n static %}
+{% load i18n static ui_tags %}
 
 {% block title %}{% translate "Chat" %} - Workspace{% endblock %}
 
@@ -308,114 +308,26 @@
         </ul>
       </div>
       {# Below lg the header's create buttons live here, in thumb reach, between Help and Preferences. #}
-      <nav
-        class="lg:hidden border-t border-base-300 bg-base-200 pb-[env(safe-area-inset-bottom)]"
-        aria-label="{% translate 'Chat actions' %}"
-      >
-        <div
-          class="grid grid-flow-col auto-cols-fr h-16 [&>button]:flex [&>button]:flex-col [&>button]:items-center [&>button]:justify-center [&>button]:gap-1 [&>button]:text-xs [&>button]:text-base-content/70 [&>button]:transition-colors [&>button:active]:bg-base-300/60"
-        >
-          <button
-            type="button"
-            @click="document.getElementById('chat-help-dialog').showModal()"
-          >
-            <span class="flex items-center h-8">
-              <i data-lucide="circle-help" class="w-5 h-5"></i>
-            </span>
-            <span>{% translate "Help" %}</span>
-          </button>
-          {% if ai_enabled %}
-            {# One create button for both kinds of conversation: it opens #chat-new-sheet. #}
-            <button
-              type="button"
-              aria-haspopup="dialog"
-              @click="document.getElementById('chat-new-sheet').showModal()"
-            >
-              <span
-                class="flex items-center justify-center w-14 h-8 rounded-full bg-module text-module-content"
-              >
-                <i data-lucide="plus" class="w-5 h-5"></i>
-              </span>
-              <span class="font-medium text-module">{{ new_conversation_short }}</span>
-            </button>
-          {% else %}
-            <button type="button" @click="showNewConversationDialog()">
-              <span
-                class="flex items-center justify-center w-14 h-8 rounded-full bg-module text-module-content"
-              >
-                <i data-lucide="plus" class="w-5 h-5"></i>
-              </span>
-              <span class="font-medium text-module">{{ new_conversation_short }}</span>
-            </button>
-          {% endif %}
-          <button
-            type="button"
-            @click="document.getElementById('chat-prefs-dialog').showModal()"
-          >
-            <span class="flex items-center h-8">
-              <i data-lucide="sliders-horizontal" class="w-5 h-5"></i>
-            </span>
-            <span>{% translate "Preferences" %}</span>
-          </button>
-        </div>
-      </nav>
+      {% capture as chat_bar_items %}
+      {% include "ui/partials/bottom_bar_item.html" with icon="circle-help" label=_("Help") onclick="document.getElementById('chat-help-dialog').showModal()" %}
       {% if ai_enabled %}
-        <dialog
-          id="chat-new-sheet"
-          class="modal modal-bottom lg:hidden"
-          aria-labelledby="chat-new-sheet-title"
-          x-init="attachSheetDrag($el)"
-        >
-          <div
-            class="modal-box touch-none select-none px-3 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]"
-          >
-            <div class="mx-auto mb-3 h-1 w-10 rounded-full bg-base-content/20"></div>
-            <h3
-              id="chat-new-sheet-title"
-              class="px-3 pb-2 text-sm font-semibold text-base-content/60"
-            >
-              {% translate "Start a conversation" %}
-            </h3>
-            <div
-              class="flex flex-col [&>button]:flex [&>button]:items-center [&>button]:gap-4 [&>button]:p-3 [&>button]:rounded-box [&>button]:text-left [&>button]:transition-colors [&>button:active]:bg-base-200"
-            >
-              <button
-                type="button"
-                @click="$el.closest('dialog').close(); showNewConversationDialog()"
-              >
-                <span
-                  class="flex items-center justify-center w-11 h-11 shrink-0 rounded-full bg-module/15 text-module"
-                >
-                  <i data-lucide="message-square-plus" class="w-5 h-5"></i>
-                </span>
-                <span class="flex flex-col min-w-0">
-                  <span class="font-medium">{% translate "New conversation" %}</span>
-                  <span class="text-sm text-base-content/60">{% translate "With people or a group" %}</span>
-                </span>
-              </button>
-              <button
-                type="button"
-                @click="$el.closest('dialog').close(); botFilter = ''; showBotPicker = true"
-              >
-                <span
-                  class="flex items-center justify-center w-11 h-11 shrink-0 rounded-full bg-secondary/15 text-secondary"
-                >
-                  <i data-lucide="sparkles" class="w-5 h-5"></i>
-                </span>
-                <span class="flex flex-col min-w-0">
-                  <span class="font-medium">{% translate "New AI Chat" %}</span>
-                  <span class="text-sm text-base-content/60">{% translate "With an AI assistant" %}</span>
-                </span>
-              </button>
-            </div>
-          </div>
-          <form method="dialog" class="modal-backdrop">
-            <button type="submit">{% translate "close" %}</button>
-          </form>
-        </dialog>
+        {# One create button for both kinds of conversation: it opens #chat-new-sheet. #}
+        {% include "ui/partials/bottom_bar_item.html" with icon="plus" label=new_conversation_short onclick="document.getElementById('chat-new-sheet').showModal()" primary=True haspopup="dialog" %}
+      {% else %}
+        {% include "ui/partials/bottom_bar_item.html" with icon="plus" label=new_conversation_short onclick="showNewConversationDialog()" primary=True %}
       {% endif %}
-    </aside>
-  </div>
+      {% include "ui/partials/bottom_bar_item.html" with icon="sliders-horizontal" label=_("Preferences") onclick="document.getElementById('chat-prefs-dialog').showModal()" %}
+{% endcapture %}
+{% include "ui/partials/bottom_bar.html" with label=_("Chat actions") items=chat_bar_items %}
+{% if ai_enabled %}
+  {% capture as chat_sheet_rows %}
+  {% include "ui/partials/bottom_sheet_row.html" with icon="message-square-plus" label=_("New conversation") description=_("With people or a group") onclick="showNewConversationDialog()" %}
+  {% include "ui/partials/bottom_sheet_row.html" with icon="sparkles" label=_("New AI Chat") description=_("With an AI assistant") onclick="botFilter = ''; showBotPicker = true" tone="secondary" %}
+{% endcapture %}
+{% include "ui/partials/bottom_sheet.html" with id="chat-new-sheet" title=_("Start a conversation") rows=chat_sheet_rows %}
+{% endif %}
+</aside>
+</div>
 
 {% endblock %}
 
@@ -425,6 +337,6 @@
 
 {% block extra_scripts %}
   {% include "chat/ui/partials/_page_scripts.html" %}
-  <script src="{% static 'ui/js/sheet_drag.js' %}"></script>
+  <script src="{% static 'ui/js/bottom_sheet.js' %}"></script>
   <script src="{% static 'chat/ui/js/chat.js' %}"></script>
 {% endblock %}

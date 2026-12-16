@@ -35,7 +35,7 @@ function load(fetchImpl, extra = {}) {
   ], {
     document: { getElementById: () => null },
     sidebarPreference: sidebarPreferenceStub(),
-    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    matchMedia: () => ({ matches: false }),
     navHistory: navStub(),
     URLSearchParams,
     FormData,

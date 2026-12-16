@@ -196,3 +196,30 @@ class HelpDialogTemplateTests(TestCase):
     def test_empty_items_renders_valid_dialog(self):
         html = self._render_dialog("my-dialog", "primary", [])
         self.assertIn('<dialog id="my-dialog"', html)
+
+
+class CaptureTagTests(TestCase):
+    def test_the_block_renders_into_the_variable_and_nothing_in_place(self):
+        out = _render(
+            "{% capture as rows %}<li>{{ name }}</li>{% endcapture %}[{{ rows }}]",
+            {"name": "Ann"},
+        )
+        self.assertEqual(out, "[<li>Ann</li>]")
+
+    def test_values_inside_the_block_are_escaped_once(self):
+        out = _render(
+            "{% capture as rows %}<b>{{ name }}</b>{% endcapture %}{{ rows }}",
+            {"name": "<script>"},
+        )
+        self.assertEqual(out, "<b>&lt;script&gt;</b>")
+
+    def test_the_variable_is_safe_html(self):
+        ctx = Context({})
+        Template(
+            "{% load ui_tags %}{% capture as rows %}<i></i>{% endcapture %}"
+        ).render(ctx)
+        self.assertIsInstance(ctx["rows"], SafeString)
+
+    def test_a_tag_without_a_name_is_refused(self):
+        with self.assertRaises(TemplateSyntaxError):
+            _render("{% capture %}x{% endcapture %}")

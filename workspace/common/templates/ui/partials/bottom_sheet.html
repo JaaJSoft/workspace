@@ -1,0 +1,45 @@
+{% comment %}
+Bottom Sheet
+============
+A panel that slides up from the bottom of a phone's screen with a short list
+of choices, the way phone apps offer them: a grip, a title, full-width rows.
+It closes on a tap outside, Escape, the system back gesture or a drag down
+(`ui/js/bottom_sheet.js`, which the page loads), and when the page widens
+past `lg`, where it is not shown.
+
+Params:
+- id: the dialog's id; open it with `document.getElementById(id).showModal()`
+- title: the heading over the rows
+- rows: the rows, rendered `bottom_sheet_row.html` includes captured with
+        {% capture as rows %}...{% endcapture %} (`ui_tags`)
+
+Usage:
+  {% capture as sheet_rows %}
+    {% include "ui/partials/bottom_sheet_row.html" with icon="download" label=_("Export") onclick="openExport()" %}
+  {% endcapture %}
+  {% include "ui/partials/bottom_sheet.html" with id="people-more-sheet" title=_("More actions") rows=sheet_rows %}
+{% endcomment %}
+{% load i18n %}
+<dialog
+  id="{{ id }}"
+  class="modal modal-bottom lg:hidden"
+  aria-labelledby="{{ id }}-title"
+  x-init="attachBottomSheet($el)"
+>
+  {# The whole box is the grip: touch-none, or the browser takes a swipe down for a scroll. #}
+  <div
+    class="modal-box touch-none select-none px-3 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]"
+  >
+    <div class="mx-auto mb-3 h-1 w-10 rounded-full bg-base-content/20"></div>
+    <h3
+      id="{{ id }}-title"
+      class="px-3 pb-2 text-sm font-semibold text-base-content/60"
+    >
+      {{ title }}
+    </h3>
+    <div class="flex flex-col">{{ rows }}</div>
+  </div>
+  <form method="dialog" class="modal-backdrop">
+    <button type="submit">{% translate "close" %}</button>
+  </form>
+</dialog>

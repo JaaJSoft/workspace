@@ -1,0 +1,36 @@
+{% comment %}
+Bottom Bar Item
+===============
+One cell of `bottom_bar.html`: an icon over a short label.
+
+Params:
+- icon: Lucide icon name
+- label: the short label under the icon
+- onclick: Alpine expression run on click (a template literal, never user data)
+- primary: the bar's main action, drawn in a module-coloured pill
+- aria_label: accessible name when the short label says too little ("New" for "New contact")
+- haspopup: `aria-haspopup` value when the cell opens something ("dialog")
+
+Every icon sits in a 32px slot, the pill's height, so the labels line up.
+{% endcomment %}
+<button
+  type="button"
+  class="flex flex-col items-center justify-center gap-1 text-xs text-base-content/70 transition-colors active:bg-base-300/60"
+  {% if aria_label %}aria-label="{{ aria_label }}"{% endif %}
+  {% if haspopup %}aria-haspopup="{{ haspopup }}"{% endif %}
+  @click="{{ onclick }}"
+>
+  {% if primary %}
+    <span
+      class="flex items-center justify-center w-14 h-8 rounded-full bg-module text-module-content"
+    >
+      <i data-lucide="{{ icon }}" class="w-5 h-5"></i>
+    </span>
+    <span class="font-medium text-module">{{ label }}</span>
+  {% else %}
+    <span class="flex items-center h-8">
+      <i data-lucide="{{ icon }}" class="w-5 h-5"></i>
+    </span>
+    <span>{{ label }}</span>
+  {% endif %}
+</button>

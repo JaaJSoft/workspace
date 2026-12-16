@@ -438,6 +438,57 @@ html:has(> body.overflow-hidden.h-dvh) {
   overflow: hidden;
 }
 
+/* Safe areas. A page asks for `viewport-fit=cover` (base.html), so it spans
+ the whole screen and a phone draws its own bars over the edges: the status
+ bar, the home indicator, the gesture bar. env(safe-area-inset-*) says how
+ far in they reach, and is 0 everywhere else. The body steps inside by that
+ much, so nothing in the flow of a page has to know. What is fixed to the
+ viewport is outside the body's padding and steps aside itself: `m-safe` on
+ a floating element, the rules below for a dialog and an off-canvas drawer. */
+@layer base {
+  body {
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+}
+
+@utility m-safe {
+  margin: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
+@layer utilities {
+  /* A dialog is laid out inside the safe area, its backdrop over all of the
+   screen. daisyUI caps a box at 100vh, the screen and not the room left. A
+   percentage would not cap it: the box sizes the grid row it is measured
+   against. */
+  :where(.modal) {
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+  :where(.modal-box) {
+    max-height: calc(100vh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  }
+  /* A bottom sheet reaches the edge of the screen: it pads its own content. */
+  :where(.modal-bottom) {
+    padding-bottom: 0;
+  }
+
+  /* Below lg a module's sidebar is off-canvas, fixed to the viewport. Its top
+   is under the navbar, which the sidebar clears with a padding of its own. */
+  .drawer:not(.drawer-open) > .drawer-side {
+    @variant max-lg {
+      padding-top: env(safe-area-inset-top, 0px);
+    }
+  }
+  .drawer:not(.drawer-open) > .drawer-side > :not(.drawer-overlay) {
+    @variant max-lg {
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+      padding-left: env(safe-area-inset-left, 0px);
+    }
+  }
+}
+
 /* Breadcrumb separators */
 .bc-sep>li+li::before {
   content: "";

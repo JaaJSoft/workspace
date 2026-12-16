@@ -1,0 +1,165 @@
+"""Nothing a person reads or taps sits under the bars a phone draws.
+
+A page asks for `viewport-fit=cover`, so it spans the whole screen, and
+`env(safe-area-inset-*)` says how far in the status bar and the gesture bar
+reach. The shell keeps clear of those bands in a handful of rules (Safe areas,
+scripts/frontend/input.css), and each has a way to go wrong that no desktop
+shows, where every inset is 0. So the insets are set here, through the
+DevTools protocol, and the assertions are on computed geometry.
+
+Chat and Files are the vehicles, not the subject: the shell is shared.
+
+Skipped unless E2E=1 is set.
+"""
+
+from __future__ import annotations
+
+from workspace.chat.models import Conversation, ConversationMember, Message
+from workspace.chat.services.rendering import render_message_body
+from workspace.common.tests.e2e.base import TOUCH_CONTEXT, PlaywrightTestCase
+
+STATUS_BAR = 44
+GESTURE_BAR = 30
+
+BOX = """(selector) => {
+  const box = document.querySelector(selector).getBoundingClientRect();
+  return { top: Math.round(box.top), bottom: Math.round(box.bottom) };
+}"""
+
+FOCUSED_BOX = """() => {
+  const box = document.activeElement.getBoundingClientRect();
+  return { top: Math.round(box.top), bottom: Math.round(box.bottom) };
+}"""
+
+# Opened by hand so the case holds whatever dialogs the pages have: the box
+# is as tall as the dialog lets it be.
+OPEN_DIALOG = """(boxHtml) => {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'modal';
+  dialog.id = 'safe-area-dialog';
+  dialog.innerHTML = boxHtml;
+  document.body.appendChild(dialog);
+  dialog.showModal();
+}"""
+
+
+class SafeAreaTests(PlaywrightTestCase):
+    CONTEXT_OPTIONS = TOUCH_CONTEXT
+
+    def setUp(self):
+        super().setUp()
+        self.user = self.create_user(username="alice")
+        peer = self.create_user(username="bob")
+        self.conversation = Conversation.objects.create(
+            kind=Conversation.Kind.DM, created_by=self.user
+        )
+        ConversationMember.objects.create(
+            conversation=self.conversation, user=self.user
+        )
+        ConversationMember.objects.create(conversation=self.conversation, user=peer)
+        self.message = Message.objects.create(
+            conversation=self.conversation,
+            author=peer,
+            body="hello",
+            body_html=render_message_body("hello"),
+        )
+        self.login_as(self.user)
+        self.context.new_cdp_session(self.page).send(
+            "Emulation.setSafeAreaInsetsOverride",
+            {"insets": {"top": STATUS_BAR, "bottom": GESTURE_BAR}},
+        )
+        self.floor = TOUCH_CONTEXT["viewport"]["height"] - GESTURE_BAR
+
+    def _open(self, path, ready):
+        self.page.goto(f"{self.live_server_url}{path}")
+        self.page.wait_for_selector(ready, state="attached")
+
+    def _box(self, selector):
+        return self.page.evaluate(BOX, selector)
+
+    def assertClear(self, box):
+        self.assertGreaterEqual(box["top"], STATUS_BAR, box)
+        self.assertLessEqual(box["bottom"], self.floor, box)
+
+    def test_a_page_asks_for_the_insets(self):
+        # A phone reports them only to a page that does, where the protocol
+        # reports them to any: without this every case below holds here and
+        # none does on a phone.
+        self._open("/chat", ".drawer-side nav button")
+        viewport = self.page.evaluate(
+            "document.querySelector('meta[name=viewport]').content"
+        )
+        self.assertIn("viewport-fit=cover", viewport)
+
+    def test_the_bottom_bar_of_a_list_stays_above_the_gesture_bar(self):
+        self._open("/chat", ".drawer-side nav button")
+        bottoms = self.page.evaluate(
+            """() => Array.from(
+              document.querySelectorAll('.drawer-side nav button'),
+              (button) => Math.round(button.getBoundingClientRect().bottom),
+            )"""
+        )
+        self.assertTrue(bottoms)
+        self.assertLessEqual(max(bottoms), self.floor, bottoms)
+
+    def test_the_composer_stays_above_the_gesture_bar(self):
+        self._open(f"/chat/{self.conversation.uuid}", f"#msg-{self.message.uuid}")
+        # Opening a conversation ends by focusing its composer.
+        self.page.wait_for_function(
+            "document.activeElement && document.activeElement.tagName === 'TEXTAREA'"
+        )
+        self.assertClear(self.page.evaluate(FOCUSED_BOX))
+
+    def test_the_navbar_runs_under_the_status_bar_and_its_content_below(self):
+        self._open("/chat", "#navbar-brand")
+        self.assertEqual(self._box(".navbar")["top"], 0)
+        self.assertGreaterEqual(self._box("#navbar-brand")["top"], STATUS_BAR)
+
+    def test_the_navbar_of_a_page_that_scrolls_stays_below_the_status_bar(self):
+        # The body's padding leaves with the content here, where the body of
+        # a module page does not scroll.
+        self._open("/users/settings", "#navbar-brand")
+        self.page.evaluate("window.scrollTo(0, 400)")
+        self.page.wait_for_function("window.scrollY > 0")
+        self.assertEqual(self._box(".navbar")["top"], 0)
+        self.assertGreaterEqual(self._box("#navbar-brand")["top"], STATUS_BAR)
+
+    def test_an_off_canvas_sidebar_keeps_clear_of_both_bars(self):
+        self._open("/files", ".drawer-side aside")
+        self.page.evaluate("document.getElementById('files-drawer').checked = true")
+        self.page.wait_for_function(
+            "document.querySelector('.drawer-side aside').getBoundingClientRect().left >= 0"
+        )
+        # Its top is under the navbar, taller by the status bar.
+        self.assertGreaterEqual(
+            self._box(".drawer-side aside > :first-child")["top"],
+            self._box(".navbar")["bottom"],
+        )
+        self.assertLessEqual(
+            self._box(".drawer-side aside > :last-child")["bottom"], self.floor
+        )
+
+    def test_a_toast_keeps_clear_of_both_bars(self):
+        self._open("/chat", "#app-alerts-container")
+        for position in ("bottom-right", "top-right"):
+            with self.subTest(position=position):
+                self.page.evaluate(
+                    "(position) => AppAlert.show({ message: 'Saved', position, duration: 0 })",
+                    position,
+                )
+                self.assertClear(self._box("#app-alerts-container"))
+
+    def test_a_dialog_is_laid_out_between_the_bars(self):
+        boxes = {
+            "as tall as the dialog": '<div class="modal-box w-full h-full max-w-none"></div>',
+            "taller than the screen": (
+                '<div class="modal-box"><div style="height: 3000px"></div></div>'
+            ),
+        }
+        for name, box_html in boxes.items():
+            with self.subTest(box=name):
+                self._open("/chat", "#navbar-brand")
+                self.page.evaluate(OPEN_DIALOG, box_html)
+                # The box opens through a scale transition, which the measure includes.
+                self.page.wait_for_timeout(500)
+                self.assertClear(self._box("#safe-area-dialog .modal-box"))

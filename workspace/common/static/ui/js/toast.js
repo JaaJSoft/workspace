@@ -99,7 +99,7 @@
 
   function updateContainerPosition(position) {
     const corner = POSITION_CLASSES[position] || POSITION_CLASSES['bottom-right'];
-    container.className = 'fixed flex flex-col gap-2 max-w-md ' + corner;
+    container.className = 'fixed m-safe flex flex-col gap-2 max-w-md ' + corner;
 
     // Keep z-index in style to ensure it's always applied
     container.style.zIndex = '99999';

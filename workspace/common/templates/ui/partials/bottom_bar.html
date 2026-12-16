@@ -17,10 +17,13 @@ Usage:
   {% endcapture %}
   {% include "ui/partials/bottom_bar.html" with label=_("Chat actions") items=bar_items %}
 
-The bar leaves room for a phone's gesture area when the app is installed.
+The bar's surface runs on under a phone's gesture bar: it reaches down into
+the body's safe-area padding (Safe areas, scripts/frontend/input.css). It
+only shows there where no box between the bar and the body clips what leaves
+it; clipped, the band keeps the page's own background.
 {% endcomment %}
 <nav
-  class="lg:hidden border-t border-base-300 bg-base-200 pb-[env(safe-area-inset-bottom)]"
+  class="lg:hidden border-t border-base-300 bg-base-200 -mb-[env(safe-area-inset-bottom)] pb-[env(safe-area-inset-bottom)]"
   aria-label="{{ label }}"
 >
   <div class="grid grid-flow-col auto-cols-fr h-16">{{ items }}</div>

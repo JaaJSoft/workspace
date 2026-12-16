@@ -3,12 +3,12 @@
 
 {% block title %}{% translate "Login" %} · Workspace{% endblock %}
 
-{% block body_class %}bg-linear-to-br from-base-200 to-base-300 min-h-screen{% endblock %}
+{% block body_class %}bg-linear-to-br from-base-200 to-base-300 min-h-screen flex flex-col{% endblock %}
 
 {% block body %}
   {% translate "Signing in..." as signing_in_label %}
   {% translate "Sign In" as sign_in_label %}
-  <div class="min-h-screen flex items-center justify-center p-4">
+  <div class="flex-1 flex items-center justify-center p-4">
     <div
       class="card w-full max-w-md bg-base-100 shadow-2xl border border-base-300"
     >

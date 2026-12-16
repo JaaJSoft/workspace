@@ -1,8 +1,16 @@
 {% load i18n presence_tags %}
 {% translate "Invisible" context "presence status" as invisible_label %}
 {% translate "No email" as no_email_label %}
+{% comment %}
+  The bar climbs back over the body's top safe-area padding and pads itself by
+  as much: its surface runs under the status bar, on a page that scrolls too,
+  where the body's padding leaves with the content. A body that does not
+  scroll is the bar's sticky container, and a sticky box stays inside its
+  container's padding: there the offset is negative, or the bar could not
+  climb.
+{% endcomment %}
 <div
-  class="navbar bg-base-100/80 border-b border-base-300 backdrop-blur-lg sticky top-0 z-50 min-h-13 py-1"
+  class="navbar bg-base-100/80 border-b border-base-300 backdrop-blur-lg sticky top-0 [body.overflow-hidden>&]:-top-[env(safe-area-inset-top)] z-50 min-h-[calc(3.25rem+env(safe-area-inset-top))] py-1 -mt-[env(safe-area-inset-top)] pt-[calc(0.25rem+env(safe-area-inset-top))]"
 >
   <div
     class="flex items-center {% if navbar_full_width %}container mx-auto max-w-none{% else %}container mx-auto{% endif %}"
@@ -70,7 +78,7 @@
         x-transition:leave-end="opacity-0"
       >
         <div
-          class="w-full bg-base-100 shadow-2xl flex flex-col max-h-[85dvh]"
+          class="w-full bg-base-100 shadow-2xl flex flex-col max-h-[85dvh] pt-[env(safe-area-inset-top)]"
           x-data="commandPaletteDropdown()"
           x-init="$watch('mobileSearchOpen', value => { if (value) { $nextTick(() => $refs.input?.focus()); open = true; } else { close(); } })"
           @click.stop

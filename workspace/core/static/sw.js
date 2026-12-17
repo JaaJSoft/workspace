@@ -99,11 +99,29 @@ self.addEventListener('fetch', function (event) {
    Caching strategies
    ────────────────────────────────────────── */
 
+// Bumped by every sign out. A page whose navigation began before the last one
+// is the signed-out user's, however late its response arrives.
+let signOuts = 0;
+// The writes of pages under way: a sign out waits for them before it forgets.
+const pagesBeingKept = new Set();
+
+function keepPage(request, response, signOutsThen) {
+  const write = caches.open(CACHE_NAME).then(function (cache) {
+    if (signOuts !== signOutsThen) return undefined;
+    return cache.put(request, response);
+  }).catch(function () {}).finally(function () { pagesBeingKept.delete(write); });
+  pagesBeingKept.add(write);
+  return write;
+}
+
 // The pages networkFirstWithOffline() kept are the signed-in user's: they go
 // with the session, so the next person on this browser never reads them
 // offline. The offline page and the static files are nobody's and stay.
 function forgetPages() {
-  return caches.open(CACHE_NAME).then(function (cache) {
+  signOuts += 1;
+  return Promise.all(Array.from(pagesBeingKept)).then(function () {
+    return caches.open(CACHE_NAME);
+  }).then(function (cache) {
     return cache.keys().then(function (requests) {
       return Promise.all(requests.filter(function (cached) {
         const path = new URL(cached.url).pathname;
@@ -129,14 +147,14 @@ function cacheFirst(request) {
 }
 
 function networkFirstWithOffline(request) {
+  const signOutsThen = signOuts;
   return fetch(request)
     .then(function (response) {
       // `private, no-cache` (the app default) allows a browser-side copy
       // that is revalidated; only `no-store` forbids keeping one at all.
       const cacheControl = response.headers.get('Cache-Control') || '';
       if (response.ok && !/\bno-store\b/i.test(cacheControl)) {
-        const clone = response.clone();
-        caches.open(CACHE_NAME).then(function (cache) { cache.put(request, clone); });
+        keepPage(request, response.clone(), signOutsThen);
       }
       return response;
     })

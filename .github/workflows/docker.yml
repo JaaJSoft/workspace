@@ -128,6 +128,19 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=
 
+      # What the app calls itself and names what browsers cache of it after
+      # (settings/env.py): the release on a tag, the release and the commit on
+      # any other build, so two builds of main never share a version.
+      - name: Compute the app version
+        id: app_version
+        run: |
+          release=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "version=$release" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=$release+${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build image
         uses: docker/build-push-action@v7
         with:
@@ -139,6 +152,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             APT_REFRESH=${{ steps.apt_refresh.outputs.date }}
+            APP_VERSION=${{ steps.app_version.outputs.version }}
           # Scoped per architecture: the two legs share nothing but the
           # Dockerfile, and an unscoped GHA cache has them overwrite each
           # other's export on every run.
@@ -398,6 +412,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             APT_REFRESH=${{ steps.apt_refresh.outputs.date }}
+            APP_VERSION=${{ steps.app_version.outputs.version }}
           # A provenance attestation is pushed as an extra manifest alongside the
           # image, and `imagetools create` folds it into the list as an entry with
           # no platform. Disabled so the manifest list holds exactly two images.

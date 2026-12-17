@@ -149,6 +149,13 @@ RUN python -m compileall -q -j 0 workspace
 ENV DJANGO_SETTINGS_MODULE=workspace.settings
 RUN SECRET_KEY=build-secret python manage.py collectstatic --noinput
 
+# What the app calls itself and names what browsers cache of it after
+# (settings/env.py). CI passes the release on a tag, the release and the
+# commit on any other build; left empty, the app reads the release from
+# pyproject.toml. Last, so a new value rebuilds no layer above.
+ARG APP_VERSION=""
+ENV APP_VERSION=${APP_VERSION}
+
 EXPOSE 8000
 
 # The web server, a Celery worker or the scheduler, picked by PROCESS_TYPE.

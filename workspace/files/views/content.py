@@ -8,7 +8,6 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.http import FileResponse, HttpResponse, StreamingHttpResponse
 from django.utils import translation
-from django.utils.cache import parse_etags
 from django.utils.translation import gettext as _
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -53,8 +52,10 @@ from ..services.downloads import (
 )
 from ..services.image_edits import downloads_edited
 from ..services.locking import precondition_hash
+from ..services.revalidation import PRIVATE, file_etag, not_modified
 from ..services.scanning.policy import exclude_blocked
 from ..services.thumbnails.generation import thumbnail_variant_path
+from ..services.thumbnails.versions import thumbnail_etag
 from .context import (
     NodeMixin,
     answered_node,
@@ -62,32 +63,6 @@ from .context import (
     queried_live_nodes,
     refuse_quarantined,
 )
-
-PRIVATE = "private, no-cache"
-
-
-def file_etag(file_obj):
-    """The quoted ``ETag`` of *file_obj*'s current version."""
-    return f'"{file_obj.version_tag()}"'
-
-
-def not_modified(request, file_obj, *, cache_control=PRIVATE):
-    """A 304 when the client already holds this version, else None.
-
-    The comparison is weak (RFC 9110 section 13.1.2): the compression
-    middleware hands a compressed body out under ``W/`` and this tag, and the
-    browser sends it back as it got it. ``*`` is left to the middleware, which
-    only answers it for a response that exists: a row can stand before its
-    bytes do (a WebDAV upload in progress).
-    """
-    etag = file_etag(file_obj)
-    held = parse_etags(request.META.get("HTTP_IF_NONE_MATCH", ""))
-    if etag not in {tag.removeprefix("W/") for tag in held}:
-        return None
-    response = HttpResponse(status=304)
-    response["ETag"] = etag
-    response["Cache-Control"] = cache_control
-    return response
 
 
 def _require_file(node):
@@ -141,7 +116,7 @@ class FileContentView(NodeMixin, APIView):
         # A Range asks for a slice, not for a cache revalidation.
         range_header = request.META.get("HTTP_RANGE")
         if not range_header:
-            unchanged = not_modified(request, file_obj)
+            unchanged = not_modified(request, file_etag(file_obj))
             if unchanged:
                 # A browser replaces the headers of its cached copy with those
                 # of the 304, so a copy cached under other headers picks these up.
@@ -284,13 +259,14 @@ class FileThumbnailView(NodeMixin, APIView):
         # `private` so a shared proxy cannot hand one user's thumbnail to
         # another; the file's version changes whenever it is drawn again.
         cache_control = "private, max-age=86400, stale-while-revalidate=604800"
-        unchanged = not_modified(request, file_obj, cache_control=cache_control)
+        etag = thumbnail_etag(file_obj)
+        unchanged = not_modified(request, etag, cache_control=cache_control)
         if unchanged:
             return unchanged
         response = FileResponse(
             default_storage.open(path, "rb"), content_type="image/webp"
         )
-        response["ETag"] = file_etag(file_obj)
+        response["ETag"] = etag
         response["Cache-Control"] = cache_control
         return response
 
@@ -326,7 +302,7 @@ class FileDownloadView(NodeMixin, APIView):
             response = edited_download_response(node)
             if response is not None:
                 return response
-        unchanged = not_modified(request, node)
+        unchanged = not_modified(request, file_etag(node))
         if unchanged:
             return unchanged
         if not node.content:

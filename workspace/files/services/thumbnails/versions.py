@@ -20,3 +20,8 @@ def versioned_thumbnail_url(url, file_obj):
         return url
     separator = "&" if "?" in url else "?"
     return f"{url}{separator}v={version}"
+
+
+def thumbnail_etag(file_obj):
+    """The quoted ``ETag`` of the drawing *file_obj*'s thumbnail shows now."""
+    return f'"{file_obj.uuid}-t{file_obj.thumbnail_revision}"'

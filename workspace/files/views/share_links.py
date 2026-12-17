@@ -36,8 +36,10 @@ from workspace.files.services.public_links import (
     schedule_upload_notification,
     store_upload,
 )
+from workspace.files.services.revalidation import PRIVATE, file_etag, not_modified
 from workspace.files.services.scanning.policy import blocked_reason
 from workspace.files.services.thumbnails.generation import thumbnail_variant_path
+from workspace.files.services.thumbnails.versions import thumbnail_etag
 from workspace.files.ui.viewers import ViewerRegistry
 
 
@@ -342,6 +344,12 @@ class _SharedFileBytesView(_LinkReadView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        etag = file_etag(f)
+        if "HTTP_RANGE" not in request.META:
+            unchanged = not_modified(request, etag)
+            if unchanged:
+                return unchanged
+
         redirect = signed_redirect(request, f, attachment=self.attachment)
         if redirect is not None:
             return redirect
@@ -358,6 +366,8 @@ class _SharedFileBytesView(_LinkReadView):
             file_handle=fh,
             file_size=f.size or 0,
             content_type=f.mime_type or "application/octet-stream",
+            cache_control=PRIVATE,
+            etag=etag,
             **{disposition: f.name},
         )
 
@@ -394,6 +404,15 @@ class SharedFileThumbnailView(_LinkReadView):
         if err:
             return err
 
+        # `public` here, unlike the authenticated endpoint: the link token is
+        # the only credential, and it is in the URL a cache keys on. A link
+        # behind a password turns it private on the way out (_LinkReadView).
+        cache_control = "public, max-age=3600"
+        etag = thumbnail_etag(node)
+        unchanged = not_modified(request, etag, cache_control=cache_control)
+        if unchanged:
+            return unchanged
+
         thumb_path = thumbnail_variant_path(node.uuid, query.validated_data["size"])
         if thumb_path is None:
             return _not_found()
@@ -401,10 +420,8 @@ class SharedFileThumbnailView(_LinkReadView):
         response = FileResponse(
             default_storage.open(thumb_path, "rb"), content_type="image/webp"
         )
-        # `public` here, unlike the authenticated endpoint: the link token is
-        # the only credential, and it is in the URL a cache keys on. A link
-        # behind a password turns it private on the way out (_LinkReadView).
-        response["Cache-Control"] = "public, max-age=3600"
+        response["ETag"] = etag
+        response["Cache-Control"] = cache_control
         return response
 
 

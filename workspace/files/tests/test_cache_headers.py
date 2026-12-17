@@ -9,11 +9,12 @@ from django.http import FileResponse
 from django.test import TestCase
 from rest_framework.test import APITestCase
 
-from workspace.files.models import File
+from workspace.files.models import File, FileShareLink
 from workspace.files.services.content_writes import update_content
 from workspace.files.services.thumbnails.generation import get_thumbnail_path
 from workspace.files.templatetags.file_filters import thumbnail_url
 from workspace.files.views import content as content_views
+from workspace.files.views import share_links as share_link_views
 
 User = get_user_model()
 
@@ -104,6 +105,12 @@ class ContentRevalidationTests(APITestCase):
         opened.assert_called_once()
 
 
+def _consume(response):
+    if response.streaming:
+        b"".join(response.streaming_content)
+    return response
+
+
 class ThumbnailVersionTests(APITestCase):
     """A thumbnail is cached for a day under its URL: a new drawing needs a new one."""
 
@@ -135,3 +142,67 @@ class ThumbnailVersionTests(APITestCase):
         update_content(self.file, ContentFile(b"other bytes", name="photo.jpg"))
 
         self.assertNotEqual(thumbnail_url(self._redrawn()), before)
+
+    def test_the_tag_of_a_thumbnail_follows_its_drawing(self):
+        url = f"/api/v1/files/{self.file.uuid}/thumbnail"
+        first = _consume(self.client.get(url))
+        # An edit redraws the thumbnail and leaves the bytes, and their date, alone.
+        File.objects.filter(pk=self.file.pk).update(thumbnail_revision=3)
+
+        again = _consume(self.client.get(url, HTTP_IF_NONE_MATCH=first["ETag"]))
+
+        self.assertEqual(again.status_code, 200)
+
+
+class SharedLinkRevalidationTests(APITestCase):
+    """Bytes read through a public link carry a validator, like the app's own."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="sharer", password="x")
+        self.file = File.objects.create(
+            owner=self.user,
+            name="notes.txt",
+            node_type=File.NodeType.FILE,
+            mime_type="text/plain",
+            size=5,
+            has_thumbnail=True,
+            content=ContentFile(b"hello", name="notes.txt"),
+        )
+        self.link = FileShareLink.objects.create(file=self.file, created_by=self.user)
+        self.thumb = get_thumbnail_path(self.file.uuid)
+        default_storage.save(self.thumb, ContentFile(b"webp"))
+        self.addCleanup(default_storage.delete, self.thumb)
+
+    def _url(self, endpoint):
+        return f"/api/v1/files/shared/{self.link.token}/{endpoint}"
+
+    def test_content_the_visitor_holds_is_not_sent_again(self):
+        first = _consume(self.client.get(self._url("content")))
+        self.assertTrue(first.has_header("ETag"))
+
+        with mock.patch.object(
+            share_link_views,
+            "serve_with_ranges",
+            wraps=share_link_views.serve_with_ranges,
+        ) as served:
+            again = self.client.get(
+                self._url("content"), HTTP_IF_NONE_MATCH=first["ETag"]
+            )
+
+        self.assertEqual(again.status_code, 304)
+        served.assert_not_called()
+
+    def test_a_thumbnail_the_visitor_holds_is_not_sent_again(self):
+        first = _consume(self.client.get(self._url("thumbnail")))
+        self.assertEqual(first["Cache-Control"], "public, max-age=3600")
+
+        with mock.patch.object(
+            share_link_views, "FileResponse", wraps=FileResponse
+        ) as opened:
+            again = self.client.get(
+                self._url("thumbnail"), HTTP_IF_NONE_MATCH=first["ETag"]
+            )
+
+        self.assertEqual(again.status_code, 304)
+        self.assertEqual(again["Cache-Control"], "public, max-age=3600")
+        opened.assert_not_called()

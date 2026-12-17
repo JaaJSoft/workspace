@@ -267,6 +267,33 @@ class ServingTests(RenditionTestCase):
         self.assertIn("located.webp", response["Content-Disposition"])
         self.assertEqual(len(Image.open(io.BytesIO(data)).getexif()), 0)
 
+    def test_a_rendition_the_browser_holds_is_neither_made_nor_sent_again(self):
+        link = create_link(self.album, acting_user=self.owner)
+        url = (
+            f"/api/v1/photos/albums/shared/{link.token}/items/{self.photo.uuid}/content"
+        )
+        first, _ = self.content(url)
+
+        with patch("workspace.photos.views.album_files.rendition") as made:
+            again = self.client.get(url, HTTP_IF_NONE_MATCH=first["ETag"])
+
+        self.assertEqual(again.status_code, 304)
+        made.assert_not_called()
+
+    def test_the_rendition_and_the_original_never_share_a_tag(self):
+        """One URL serves either, by the link's settings: a browser holding
+        one must not be told it holds the other."""
+        url = f"/api/v1/photos/albums/shared/{{}}/items/{self.photo.uuid}/content"
+        rendition_link = create_link(self.album, acting_user=self.owner)
+        original_link = create_link(
+            self.album, acting_user=self.owner, allow_download=True
+        )
+
+        shown, _ = self.content(url.format(rendition_link.token))
+        original, _ = self.content(url.format(original_link.token))
+
+        self.assertNotEqual(shown["ETag"], original["ETag"])
+
     def test_a_link_with_downloads_serves_the_original(self):
         link = create_link(self.album, acting_user=self.owner, allow_download=True)
 

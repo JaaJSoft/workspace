@@ -13,7 +13,7 @@ from rest_framework.test import APITestCase
 
 from workspace.common.tests.s3 import S3StoragesMixin
 from workspace.files.models import File, FileScan, FileShareLink
-from workspace.files.views.content import file_etag
+from workspace.files.services.revalidation import file_etag
 
 User = get_user_model()
 

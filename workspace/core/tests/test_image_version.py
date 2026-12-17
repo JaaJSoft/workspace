@@ -80,4 +80,6 @@ class ImageVersionTests(unittest.TestCase):
                     },
                     check=True,
                 )
-                self.assertEqual(output.read_text().strip(), f"version={expected}")
+                self.assertEqual(
+                    output.read_text(encoding="utf-8").strip(), f"version={expected}"
+                )

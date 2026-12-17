@@ -49,6 +49,27 @@ class JavaScriptCatalogTests(TestCase):
         self.assertIn("max-age=86400", response["Cache-Control"])
         self.assertIn("public", response["Cache-Control"])
 
+    @override_settings(DEBUG=False, APP_VERSION="1.2.3")
+    def test_the_catalog_of_this_release_is_kept_for_good(self):
+        """The shell links it under the release, and the next release is
+        another URL: nothing to revalidate until then."""
+        response = self.client.get("/i18n/fr", {"v": "1.2.3"})
+        self.assertIn("immutable", response["Cache-Control"])
+        self.assertIn("max-age=31536000", response["Cache-Control"])
+
+    @override_settings(DEBUG=False, APP_VERSION="1.2.3")
+    def test_the_catalog_under_another_release_is_kept_a_day(self):
+        """A page left open across an upgrade asks under the release it had,
+        and gets today's catalog: not a reason to keep it for good."""
+        response = self.client.get("/i18n/fr", {"v": "1.2.2"})
+        self.assertNotIn("immutable", response["Cache-Control"])
+        self.assertIn("max-age=86400", response["Cache-Control"])
+
+    @override_settings(DEBUG=False, APP_VERSION="dev")
+    def test_dev_names_no_release(self):
+        response = self.client.get("/i18n/fr", {"v": "dev"})
+        self.assertNotIn("immutable", response["Cache-Control"])
+
     @override_settings(DEBUG=True)
     def test_revalidated_in_debug(self):
         response = self.client.get("/i18n/fr")

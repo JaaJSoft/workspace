@@ -9,6 +9,19 @@ from django.views.i18n import JavaScriptCatalog
 
 from workspace.core.services.translations import shared_locale_dir
 
+DAY_IN_SECONDS = 24 * 60 * 60
+YEAR_IN_SECONDS = 365 * DAY_IN_SECONDS
+
+
+def _names_this_release(request):
+    """Whether *request* asks for the catalog of the release this server runs.
+
+    ``dev`` names no release: every checkout and every build left without a
+    version shares it.
+    """
+    version = settings.APP_VERSION
+    return version != "dev" and request.GET.get("v") == version
+
 
 class WorkspaceJavaScriptCatalog(JavaScriptCatalog):
     """The djangojs catalog of one language, as the gettext() globals scripts call.
@@ -39,8 +52,13 @@ class WorkspaceJavaScriptCatalog(JavaScriptCatalog):
         response["Content-Language"] = language
         if settings.DEBUG:
             patch_cache_control(response, no_cache=True)
+        elif _names_this_release(request):
+            # The release names the catalog: the next one is another URL.
+            patch_cache_control(
+                response, public=True, max_age=YEAR_IN_SECONDS, immutable=True
+            )
         else:
-            patch_cache_control(response, public=True, max_age=86400)
+            patch_cache_control(response, public=True, max_age=DAY_IN_SECONDS)
         return response
 
     def get_catalog(self):

@@ -31,7 +31,6 @@ function browser(options = {}) {
   const ctx = loadScripts(
     [
       'workspace/vault/ui/static/vault/ui/js/vault_format.js',
-      'workspace/vault/ui/static/vault/ui/js/vault_menu.js',
       'workspace/vault/ui/static/vault/ui/js/vault_tiles.js',
       'workspace/vault/ui/static/vault/ui/js/vault_prefs.js',
       'workspace/vault/ui/static/vault/ui/js/vault_view_prefs.js',

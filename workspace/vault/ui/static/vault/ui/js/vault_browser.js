@@ -728,7 +728,6 @@ window.vaultBrowser = (function () {
           x: (event && event.clientX) || 0,
           y: (event && event.clientY) || 0,
         };
-        window.vaultMenu.fit(this, 'entry-context-menu', 'menu');
         let answer;
         try {
           answer = await window.vaultApi.fetchEntryActions([entry.uuid]);
@@ -755,7 +754,6 @@ window.vaultBrowser = (function () {
           x: (event && event.clientX) || 0,
           y: (event && event.clientY) || 0,
         };
-        window.vaultMenu.fit(this, 'folder-context-menu', 'folderMenu');
       },
 
       closeFolderMenu: function () {
@@ -770,7 +768,6 @@ window.vaultBrowser = (function () {
           x: (event && event.clientX) || 0,
           y: (event && event.clientY) || 0,
         };
-        window.vaultMenu.fit(this, 'entry-listing-menu', 'backgroundMenu');
       },
 
       closeBackgroundMenu: function () {

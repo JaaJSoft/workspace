@@ -830,7 +830,7 @@ window.chatConversationsMixin = function chatConversationsMixin() {
     openConvContextMenu(event, uuid, kind, isPinned = false) {
       event.preventDefault();
       // The id sits on a wrapper that stays in the flow (pane width, no
-      // height): the fixed panel inside it is what has to fit the viewport.
+      // height): the fixed panel inside it is the one with the menu's width.
       const menu = document.getElementById('conv-context-menu')?.firstElementChild;
       if (!menu) return;
       // A button opens the menu below itself: a keyboard click carries no
@@ -850,15 +850,11 @@ window.chatConversationsMixin = function chatConversationsMixin() {
       this.ctxMenu.isGroupLinked = Boolean(conv?.groups?.length);
       this.ctxMenu.open = true;
 
+      // Under a button the menu ends at the button's right edge, which takes
+      // its width: measured once it is shown.
       this.$nextTick(() => {
-        const rect = menu.getBoundingClientRect();
-        let x = anchor ? anchor.right - rect.width : event.clientX;
-        let y = anchor ? anchor.bottom + 4 : event.clientY;
-        if (x < 10) x = 10;
-        if (x + rect.width > window.innerWidth) x = window.innerWidth - rect.width - 10;
-        if (y + rect.height > window.innerHeight) y = window.innerHeight - rect.height - 10;
-        this.ctxMenu.x = x;
-        this.ctxMenu.y = y;
+        this.ctxMenu.x = anchor ? anchor.right - menu.getBoundingClientRect().width : event.clientX;
+        this.ctxMenu.y = anchor ? anchor.bottom + 4 : event.clientY;
       });
     },
 

@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadScripts } = require('./loader');
+const { SAFE_VIEWPORT, viewportGlobals } = require('./viewport');
 
 // A clock the test advances by hand, and just enough DOM for the engine to
 // build, fill, place and hide its popover.
@@ -29,7 +30,8 @@ function fakeClock() {
 
 function fakeElement(tag) {
   const node = {
-    tagName: tag, style: {}, className: '', dataset: {}, children: [], listeners: {}, parentNode: null,
+    tagName: tag, className: '', dataset: {}, children: [], listeners: {}, parentNode: null,
+    style: { setProperty(name, value) { this[name] = value; } },
     appendChild(child) { this.children.push(child); child.parentNode = this; return child; },
     removeChild(child) { this.children = this.children.filter((c) => c !== child); child.parentNode = null; },
     addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
@@ -51,10 +53,9 @@ function setup() {
   const body = fakeElement('body');
   const fetched = [];
   const ctx = loadScripts(
-    ['workspace/common/static/ui/js/popover.js', 'workspace/common/static/ui/js/card_popover.js'],
+    [SAFE_VIEWPORT, 'workspace/common/static/ui/js/popover.js', 'workspace/common/static/ui/js/card_popover.js'],
     {
-      innerWidth: 1280,
-      innerHeight: 800,
+      ...viewportGlobals({ width: 1280, height: 800 }),
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
       document: { body, createElement: fakeElement },
@@ -84,6 +85,20 @@ test('the card opens after the hover delay, filled from its URL', async () => {
   assert.ok(isOpen(popoverOf()));
   assert.equal(popoverOf().html, '<p>/cards/1</p>');
   assert.deepEqual([...fetched], ['/cards/1']);
+});
+
+test('the card says where it hangs from, for the stylesheet to keep it on screen', () => {
+  const { card, clock, popoverOf } = setup();
+
+  // The anchor ends at 140 on an 800px screen: the card hangs under it.
+  card.show(fakeElement('div'), '/cards/1');
+  clock.tick(500);
+
+  const popover = popoverOf();
+  assert.ok(popover.className.split(' ').includes('hover-card'));
+  assert.equal(popover.dataset.placement, 'bottom');
+  assert.equal(popover.style.top, '148px');
+  assert.equal(popover.style['--card-top'], '148px');
 });
 
 test('leaving before the delay opens nothing', () => {

@@ -64,11 +64,9 @@ const ALBUM_MENU_ACTIONS = [
   'rename', 'edit_description', 'change_sort', 'share', 'download', 'leave', 'delete',
 ];
 
-// Room the context menu needs, to keep it inside the viewport: its height
-// with every row a photo of one's own can show (file actions, albums,
-// similar photos, faces).
+// The context menu's panel (w-56): a menu opened from a button ends at the
+// button's right edge.
 const PHOTOS_MENU_WIDTH = 224;
-const PHOTOS_MENU_HEIGHT = 540;
 
 // The rule a menu row carries when it opens a group.
 const PHOTOS_MENU_RULE = 'mt-0.5 pt-0.5 border-t border-base-300';
@@ -709,8 +707,6 @@ window.photosApp = function photosApp() {
         x = rect.right - PHOTOS_MENU_WIDTH;
         y = rect.bottom + 4;
       }
-      x = Math.max(4, Math.min(x, window.innerWidth - PHOTOS_MENU_WIDTH - 4));
-      y = Math.max(4, Math.min(y, window.innerHeight - PHOTOS_MENU_HEIGHT - 4));
 
       // A tile of a multiple selection speaks for the whole selection. A
       // single selected tile keeps its own menu: it has more to offer.
@@ -1805,9 +1801,8 @@ window.photosApp = function photosApp() {
       const album = photosCurrentAlbum();
       if (!album) return;
       const rect = anchor.getBoundingClientRect();
-      const x = Math.max(4, Math.min(rect.left, window.innerWidth - PHOTOS_MENU_WIDTH - 4));
       const generation = ++this._ctxGeneration;
-      this.albumMenu = { open: true, x, y: rect.bottom + 4, actions: null };
+      this.albumMenu = { open: true, x: rect.left, y: rect.bottom + 4, actions: null };
       this._albumActionsFor(album.uuid).then((actions) => {
         if (generation !== this._ctxGeneration) return;
         this.albumMenu.actions = actions.filter((a) => ALBUM_MENU_ACTIONS.includes(a.id));

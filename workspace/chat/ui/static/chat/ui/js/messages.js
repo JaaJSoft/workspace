@@ -1019,17 +1019,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
         y: event.clientY,
         open: true,
       });
-
-      this.$nextTick(() => {
-        const menu = document.getElementById(this._messageMenuId());
-        if (!menu) return;
-        const rect = menu.getBoundingClientRect();
-        this.msgMenu.x = Math.max(8, Math.min(event.clientX, window.innerWidth - rect.width - 8));
-        this.msgMenu.y = Math.max(8, Math.min(event.clientY, window.innerHeight - rect.height - 8));
-      });
     },
-
-    _messageMenuId() { return 'message-context-menu'; },
 
     // The address that opens the conversation on this message, for anyone
     // who can read it. A thread reply needs nothing more: the server knows

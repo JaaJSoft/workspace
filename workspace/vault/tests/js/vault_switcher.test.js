@@ -32,7 +32,6 @@ function switcher(overrides = {}) {
   const bodies = [];
   const ctx = loadScripts(
     [
-      'workspace/vault/ui/static/vault/ui/js/vault_menu.js',
       'workspace/vault/ui/static/vault/ui/js/vault_switcher.js',
     ],
     {

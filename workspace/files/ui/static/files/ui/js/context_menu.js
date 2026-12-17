@@ -38,18 +38,8 @@ window.contextMenu = function contextMenu() {
       this.nodeData = nodeData;
       this.isBackgroundMenu = false;
 
-      // If already open, just update position and return
-      if (this.isOpen) {
-        this.updatePosition(event);
-        return;
-      }
-
+      this.position = { x: event.clientX, y: event.clientY };
       this.isOpen = true;
-
-      // Calculate position to avoid overflow
-      this.$nextTick(() => {
-        this.updatePosition(event);
-      });
     },
 
     openBackground(event) {
@@ -58,38 +48,8 @@ window.contextMenu = function contextMenu() {
       this.nodeData = null;
       this.isBackgroundMenu = true;
 
-      if (this.isOpen) {
-        this.updatePosition(event);
-        return;
-      }
-
+      this.position = { x: event.clientX, y: event.clientY };
       this.isOpen = true;
-
-      this.$nextTick(() => {
-        this.updatePosition(event);
-      });
-    },
-
-    updatePosition(event) {
-      const menu = this.$el;
-      const menuRect = menu.getBoundingClientRect();
-      const viewportWidth = window.innerWidth;
-      const viewportHeight = window.innerHeight;
-
-      let x = event.clientX;
-      let y = event.clientY;
-
-      // Adjust if menu would overflow right edge
-      if (x + menuRect.width > viewportWidth) {
-        x = viewportWidth - menuRect.width - 10;
-      }
-
-      // Adjust if menu would overflow bottom edge
-      if (y + menuRect.height > viewportHeight) {
-        y = viewportHeight - menuRect.height - 10;
-      }
-
-      this.position = { x, y };
     },
 
     menuActions() {

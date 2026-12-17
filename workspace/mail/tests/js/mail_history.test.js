@@ -57,7 +57,6 @@ function makeApp(search = '') {
       URLSearchParams,
       location,
       navHistory,
-      innerWidth: 390,
       document: { getElementById: () => null, addEventListener() {} },
       addEventListener(type, fn) { listeners[type] = fn; },
       sidebarPreference: sidebarPreferenceStub({ narrow: true }),

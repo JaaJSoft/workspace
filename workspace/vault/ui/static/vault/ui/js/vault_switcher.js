@@ -165,7 +165,6 @@ window.vaultSwitcherMixin = function vaultSwitcherMixin() {
         x: (event && event.clientX) || 0,
         y: (event && event.clientY) || 0,
       };
-      window.vaultMenu.fit(this, 'vault-switcher-menu', 'vaultMenu');
     },
 
     closeVaultMenu: function () {

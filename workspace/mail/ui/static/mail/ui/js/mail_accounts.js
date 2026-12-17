@@ -322,22 +322,12 @@ window.mailAccountsMixin = function mailAccountsMixin() {
     openAccountContextMenu(event, account) {
       event.preventDefault();
       event.stopPropagation();
-      const menu = document.getElementById('account-context-menu');
-      if (!menu) return;
+      if (!document.getElementById('account-context-menu')) return;
 
       this.accountCtx.account = account;
+      this.accountCtx.x = event.clientX;
+      this.accountCtx.y = event.clientY;
       this.accountCtx.open = true;
-
-      this.$nextTick(() => {
-        const rect = menu.getBoundingClientRect();
-        let x = event.clientX;
-        let y = event.clientY;
-        if (x + rect.width > window.innerWidth) x = window.innerWidth - rect.width - 10;
-        if (y + rect.height > window.innerHeight) y = window.innerHeight - rect.height - 10;
-        this.accountCtx.x = x;
-        this.accountCtx.y = y;
-
-      });
     },
 
     accountCtxAction(action) {

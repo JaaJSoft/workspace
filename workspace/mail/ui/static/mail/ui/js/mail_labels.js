@@ -110,22 +110,12 @@ window.mailLabelsMixin = function mailLabelsMixin() {
 
     openLabelContextMenu(event, label) {
       event.preventDefault();
-      const menu = document.getElementById('label-context-menu');
-      if (!menu) return;
+      if (!document.getElementById('label-context-menu')) return;
 
       this.labelCtx.label = label;
+      this.labelCtx.x = event.clientX;
+      this.labelCtx.y = event.clientY;
       this.labelCtx.open = true;
-
-      this.$nextTick(() => {
-        const rect = menu.getBoundingClientRect();
-        let x = event.clientX;
-        let y = event.clientY;
-        if (x + rect.width > window.innerWidth) x = window.innerWidth - rect.width - 10;
-        if (y + rect.height > window.innerHeight) y = window.innerHeight - rect.height - 10;
-        this.labelCtx.x = x;
-        this.labelCtx.y = y;
-
-      });
     },
 
     labelCtxAction(action) {

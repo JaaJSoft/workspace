@@ -968,13 +968,7 @@ window.notesApp = function notesApp(config) {
 
         openCtxMenu(e, type, data) {
             e.preventDefault();
-            let x = e.clientX;
-            let y = e.clientY;
-            // Prevent overflow
-            const menuW = 220, menuH = 200;
-            if (x + menuW > window.innerWidth) x = window.innerWidth - menuW;
-            if (y + menuH > window.innerHeight) y = window.innerHeight - menuH;
-            this.ctxMenu = { open: true, x: x, y: y, type: type, data: data, actions: null };
+            this.ctxMenu = { open: true, x: e.clientX, y: e.clientY, type: type, data: data, actions: null };
 
             // Fetch dynamic actions for folder and note types
             if (type === 'folder' || type === 'group_folder') {

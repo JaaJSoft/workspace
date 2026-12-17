@@ -7,17 +7,18 @@
 const assert = require('node:assert');
 const { test } = require('node:test');
 const { loadScripts } = require('../../../common/tests/js/loader');
+const { SAFE_VIEWPORT, viewportGlobals } = require('../../../common/tests/js/viewport');
 
 function makePane() {
   const listeners = {};
   const ctx = loadScripts([
+    SAFE_VIEWPORT,
     'workspace/common/static/ui/js/attachment_input.js',
     'workspace/chat/ui/static/chat/ui/js/input.js',
   ], {
+    ...viewportGlobals({ width: 1280, height: 900 }),
     addEventListener: (type, handler) => { listeners[type] = handler; },
     document: { activeElement: null, body: {} },
-    innerWidth: 1280,
-    innerHeight: 900,
   });
   const pickerListeners = {};
   const pane = {

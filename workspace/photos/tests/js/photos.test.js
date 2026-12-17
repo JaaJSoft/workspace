@@ -44,8 +44,6 @@ function load({ mobile = false, collapsed = false, observers = [], ...extra } = 
         toggleFileTag: async () => {},
         loadTags() { this.tagsLoaded = (this.tagsLoaded || 0) + 1; },
       }),
-      innerWidth: 1280,
-      innerHeight: 900,
       location: new URL('http://testserver/photos'),
       URL,
       URLSearchParams,
@@ -492,7 +490,7 @@ test('the selection menu follows the same groups, then Clear', () => {
   ]);
 });
 
-test('the "..." button anchors the menu under itself, inside the viewport', () => {
+test('the "..." button anchors the menu under itself, ending at its right edge', () => {
   const { fileActions } = fetchActionsReturning({});
   const app = load({ fileActions }).ctx.photosApp();
   const button = { getBoundingClientRect: () => ({ right: 1270, bottom: 880 }) };
@@ -501,7 +499,7 @@ test('the "..." button anchors the menu under itself, inside the viewport', () =
   app.openCtxMenu({ clientX: 0, clientY: 0 }, tile(), button);
 
   assert.equal(app.ctxMenu.x, 1270 - 224);
-  assert.equal(app.ctxMenu.y, 900 - 540 - 4);
+  assert.equal(app.ctxMenu.y, 880 + 4);
 });
 
 test('properties opens the Files panel and loads the tags once', () => {

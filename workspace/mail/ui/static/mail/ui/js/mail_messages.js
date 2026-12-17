@@ -530,22 +530,12 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     // ----- Message context menu -----
     openMessageContextMenu(event, msg) {
       event.preventDefault();
-      const menu = document.getElementById('message-context-menu');
-      if (!menu) return;
+      if (!document.getElementById('message-context-menu')) return;
 
       this.msgCtx.msg = msg;
+      this.msgCtx.x = event.clientX;
+      this.msgCtx.y = event.clientY;
       this.msgCtx.open = true;
-
-      this.$nextTick(() => {
-        const rect = menu.getBoundingClientRect();
-        let x = event.clientX;
-        let y = event.clientY;
-        if (x + rect.width > window.innerWidth) x = window.innerWidth - rect.width - 10;
-        if (y + rect.height > window.innerHeight) y = window.innerHeight - rect.height - 10;
-        this.msgCtx.x = x;
-        this.msgCtx.y = y;
-
-      });
     },
 
     async msgCtxAction(action) {

@@ -1,16 +1,18 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { loadScripts } = require('../../../common/tests/js/loader');
+const { SAFE_VIEWPORT, viewportGlobals } = require('../../../common/tests/js/viewport');
 
 // closeEmojiPicker reads document.activeElement, and openEmojiPicker measures
 // the viewport, so the context needs both before the mixin runs.
 const documentStub = { body: { tag: 'body' }, activeElement: null };
 const ctx = loadScripts(
   [
+    SAFE_VIEWPORT,
     'workspace/common/static/ui/js/attachment_input.js',
     'workspace/chat/ui/static/chat/ui/js/input.js',
   ],
-  { document: documentStub, innerWidth: 1280, innerHeight: 900 },
+  { ...viewportGlobals({ width: 1280, height: 900 }), document: documentStub },
 );
 
 function makeInput() {

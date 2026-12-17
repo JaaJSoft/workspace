@@ -1232,29 +1232,9 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       this.ctxMenu.isExternal = this.externalCalendars.some(c => c.uuid === rawEvent.calendar?.uuid);
       this.ctxMenu.inviteStatus = inviteStatus;
 
-      // Set initial position at cursor before opening so the menu doesn't
-      // flash at (0, 0). Overflow adjustment follows in $nextTick once the
-      // menu is rendered and we can measure its size.
       this.ctxMenu.x = nativeEvent.clientX;
       this.ctxMenu.y = nativeEvent.clientY;
       this.ctxMenu.open = true;
-
-      this.$nextTick(() => {
-        const menuEl = this.$el.querySelector('[x-show="ctxMenu.open"]');
-        if (!menuEl) return;
-        const menuRect = menuEl.getBoundingClientRect();
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-
-        let x = this.ctxMenu.x;
-        let y = this.ctxMenu.y;
-
-        if (x + menuRect.width > vw) x = vw - menuRect.width - 10;
-        if (y + menuRect.height > vh) y = vh - menuRect.height - 10;
-
-        this.ctxMenu.x = x;
-        this.ctxMenu.y = y;
-      });
     },
 
     ctxMenuAction(action) {

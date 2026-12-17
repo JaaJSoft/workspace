@@ -245,22 +245,12 @@ window.mailFoldersMixin = function mailFoldersMixin() {
     // ----- Folder context menu -----
     openFolderContextMenu(event, folder) {
       event.preventDefault();
-      const menu = document.getElementById('folder-context-menu');
-      if (!menu) return;
+      if (!document.getElementById('folder-context-menu')) return;
 
       this.folderCtx.folder = folder;
+      this.folderCtx.x = event.clientX;
+      this.folderCtx.y = event.clientY;
       this.folderCtx.open = true;
-
-      this.$nextTick(() => {
-        const rect = menu.getBoundingClientRect();
-        let x = event.clientX;
-        let y = event.clientY;
-        if (x + rect.width > window.innerWidth) x = window.innerWidth - rect.width - 10;
-        if (y + rect.height > window.innerHeight) y = window.innerHeight - rect.height - 10;
-        this.folderCtx.x = x;
-        this.folderCtx.y = y;
-
-      });
     },
 
     async folderCtxAction(action) {

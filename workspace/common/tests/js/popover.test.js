@@ -2,12 +2,13 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { loadScript } = require('./loader');
+const { loadScript, loadScripts } = require('./loader');
+const { SAFE_VIEWPORT, viewportGlobals } = require('./viewport');
 
 const POPOVER = 'workspace/common/static/ui/js/popover.js';
 
-function load(viewport = { innerWidth: 1280, innerHeight: 800 }) {
-  return loadScript(POPOVER, viewport);
+function load(viewport = { width: 1280, height: 800 }) {
+  return loadScripts([SAFE_VIEWPORT, POPOVER], viewportGlobals(viewport));
 }
 
 const trigger = (rect) => ({ getBoundingClientRect: () => rect });
@@ -36,6 +37,28 @@ test('the popover is kept inside the viewport horizontally', () => {
   const ctx = load();
   assert.equal(ctx._computePopoverPosition(trigger({ left: 0, width: 10, top: 0, bottom: 10 })).left, 136);
   assert.equal(ctx._computePopoverPosition(trigger({ left: 1270, width: 10, top: 0, bottom: 10 })).left, 1144);
+});
+
+test('the room below stops at a phone\'s gesture bar', () => {
+  const rect = { left: 200, width: 40, top: 560, bottom: 600 };
+  // 300px to the edge of the screen, 266px to the bar.
+  assert.equal(load({ width: 412, height: 900 })._computePopoverPosition(trigger(rect)).placement, 'bottom');
+  const barred = load({ width: 412, height: 900, insets: { bottom: 34 } });
+  assert.equal(barred._computePopoverPosition(trigger(rect)).placement, 'top');
+});
+
+test('with little room on both sides the popover opens where there is more', () => {
+  // A phone held sideways: 269px below the trigger, under the 280 a card
+  // asks for, and 80px above it, where the card would leave the screen.
+  const ctx = load({ width: 844, height: 390, insets: { bottom: 21 } });
+  assert.equal(ctx._computePopoverPosition(trigger({ left: 400, width: 40, top: 80, bottom: 100 })).placement, 'bottom');
+  assert.equal(ctx._computePopoverPosition(trigger({ left: 400, width: 40, top: 300, bottom: 320 })).placement, 'top');
+});
+
+test('the popover is kept clear of the sides a phone held sideways gives up', () => {
+  const ctx = load({ width: 844, height: 390, insets: { left: 47, right: 47 } });
+  assert.equal(ctx._computePopoverPosition(trigger({ left: 0, width: 10, top: 0, bottom: 10 })).left, 183);
+  assert.equal(ctx._computePopoverPosition(trigger({ left: 834, width: 10, top: 0, bottom: 10 })).left, 661);
 });
 
 test('the transform slides the popover in from its anchor side', () => {

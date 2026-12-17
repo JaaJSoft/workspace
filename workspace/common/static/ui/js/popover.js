@@ -14,14 +14,18 @@ window._computePopoverPosition = function _computePopoverPosition(trigger, minSp
   if (minSpace === undefined) minSpace = 280;
   const rect = trigger.getBoundingClientRect();
   let centerX = rect.left + rect.width / 2;
-  const spaceBelow = window.innerHeight - rect.bottom;
-  const placement = spaceBelow < minSpace ? 'top' : 'bottom';
+  const view = window.safeViewport();
+  const spaceBelow = view.bottom - rect.bottom;
+  const spaceAbove = rect.top - view.top;
+  // Above only where there is more room: a short screen has too little on
+  // both sides, and the card would leave it by the top.
+  const placement = spaceBelow < minSpace && spaceAbove > spaceBelow ? 'top' : 'bottom';
   const top = placement === 'top' ? rect.top - 8 : rect.bottom + 8;
 
   // Clamp horizontally so the popover (w-64 = 256px) stays in viewport
   const halfWidth = 128;
   const margin = 8;
-  centerX = Math.max(halfWidth + margin, Math.min(centerX, window.innerWidth - halfWidth - margin));
+  centerX = Math.max(view.left + halfWidth + margin, Math.min(centerX, view.right - halfWidth - margin));
 
   return { top: top, left: centerX, placement: placement };
 };

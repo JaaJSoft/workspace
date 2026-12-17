@@ -78,7 +78,7 @@ window.createHoverCard = function createHoverCard(options) {
   function ensurePopover(state, anchor) {
     if (state.popover) return state.popover;
     const popover = document.createElement('div');
-    popover.className = 'fixed z-9999 bg-base-100 rounded-xl shadow-lg ring-1 ring-base-300' +
+    popover.className = 'hover-card fixed z-9999 bg-base-100 rounded-xl shadow-lg ring-1 ring-base-300' +
       (opts.className ? ' ' + opts.className : '');
     popover.style.transition = _HOVER_CARD_TRANSITION;
     popover.style.opacity = '0';
@@ -134,6 +134,11 @@ window.createHoverCard = function createHoverCard(options) {
       const pos = window._computePopoverPosition(anchor, opts.minSpace);
       popover.style.left = pos.left + 'px';
       popover.style.top = pos.top + 'px';
+      // The side is picked before the card has its content, so before its
+      // height is known: the stylesheet keeps it on screen from here
+      // (.hover-card), whatever it grows to.
+      popover.style.setProperty('--card-top', pos.top + 'px');
+      popover.dataset.placement = pos.placement;
       state.placement = pos.placement;
 
       // Slide+fade in: set the initial state without a transition, then animate.

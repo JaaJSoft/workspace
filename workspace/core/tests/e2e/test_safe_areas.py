@@ -28,6 +28,55 @@ BOX = """(selector) => {
   return { top: Math.round(box.top), bottom: Math.round(box.bottom) };
 }"""
 
+EDGES = """(selector) => {
+  const box = document.querySelector(selector).getBoundingClientRect();
+  return {
+    top: Math.round(box.top), bottom: Math.round(box.bottom),
+    left: Math.round(box.left), right: Math.round(box.right),
+  };
+}"""
+
+# A right-click at a point of the screen, on the message that is there or not:
+# the menu opens where the pointer says, whatever is under it.
+OPEN_MESSAGE_MENU = """([x, y]) => {
+  document.querySelector('[data-message-uuid]').dispatchEvent(
+    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }),
+  );
+}"""
+
+# A panel with more rows than any screen holds, opened at the pointer.
+OPEN_TALL_PANEL = """([x, y]) => {
+  const panel = document.createElement('div');
+  panel.id = 'safe-area-panel';
+  panel.className = 'floating-panel fixed w-56';
+  panel.style.setProperty('--panel-x', x + 'px');
+  panel.style.setProperty('--panel-y', y + 'px');
+  panel.innerHTML = '<div style="height: 3000px"></div>';
+  document.body.appendChild(panel);
+}"""
+
+# The way a thread panel borrows the page's one picker: a trigger is whatever
+# says where it is.
+OPEN_EMOJI_PICKER = """(rect) => window.dispatchEvent(new CustomEvent('chat:open-emoji-picker', {
+  detail: { mode: 'reaction', anchor: { getBoundingClientRect: () => rect }, msgUuid: null, requester: null },
+}))"""
+
+# A hover card as the engine leaves it once shown: hung from a point over or
+# under its trigger, then filled with more than that side has room for.
+OPEN_HOVER_CARD = """([placement, top]) => {
+  document.getElementById('safe-area-card')?.remove();
+  const card = document.createElement('div');
+  card.id = 'safe-area-card';
+  card.className = 'hover-card fixed w-64';
+  card.dataset.placement = placement;
+  card.style.left = '200px';
+  card.style.top = top + 'px';
+  card.style.setProperty('--card-top', top + 'px');
+  card.style.transform = 'translateX(-50%)' + (placement === 'top' ? ' translateY(-100%)' : '');
+  card.innerHTML = '<div style="height: 400px"></div>';
+  document.body.appendChild(card);
+}"""
+
 FOCUSED_BOX = """() => {
   const box = document.activeElement.getBoundingClientRect();
   return { top: Math.round(box.top), bottom: Math.round(box.bottom) };
@@ -167,6 +216,85 @@ class SafeAreaTests(PlaywrightTestCase):
                     position,
                 )
                 self.assertClear(self._box("#app-alerts-container"))
+
+    def test_a_context_menu_opened_in_a_corner_stays_between_the_bars(self):
+        # The panel places itself: its script hands it the pointer and no more.
+        self._set_insets(
+            top=STATUS_BAR, bottom=GESTURE_BAR, left=SIDE_BAR, right=SIDE_BAR
+        )
+        width = TOUCH_CONTEXT["viewport"]["width"]
+        height = TOUCH_CONTEXT["viewport"]["height"]
+        self._open(f"/chat/{self.conversation.uuid}", f"#msg-{self.message.uuid}")
+        for corner, point in {
+            "top left": [0, 0],
+            "bottom right": [width, height],
+        }.items():
+            with self.subTest(corner=corner):
+                self.page.evaluate(OPEN_MESSAGE_MENU, point)
+                self.page.wait_for_selector("#message-context-menu", state="visible")
+                edges = self.page.evaluate(EDGES, "#message-context-menu")
+                self.assertClear(edges)
+                self.assertGreaterEqual(edges["left"], SIDE_BAR, edges)
+                self.assertLessEqual(edges["right"], width - SIDE_BAR, edges)
+                self.page.keyboard.press("Escape")
+                self.page.wait_for_selector("#message-context-menu", state="hidden")
+
+    def test_a_panel_taller_than_the_screen_scrolls_between_the_bars(self):
+        # Pinned by its top alone it would run off the bottom, its last rows
+        # out of reach.
+        self._open("/chat", "#navbar-brand")
+        self.page.evaluate(OPEN_TALL_PANEL, [200, 400])
+        self.assertClear(self._box("#safe-area-panel"))
+        self.assertTrue(
+            self.page.evaluate(
+                """() => {
+                  const panel = document.getElementById('safe-area-panel');
+                  return panel.scrollHeight > panel.clientHeight;
+                }"""
+            )
+        )
+
+    def test_the_emoji_picker_stays_between_the_bars(self):
+        # It picks a side of its trigger from a script, then is a panel like
+        # the others. This trigger leaves it room on neither side, and no room
+        # to its right.
+        self._open(f"/chat/{self.conversation.uuid}", f"#msg-{self.message.uuid}")
+        self.page.evaluate(OPEN_EMOJI_PICKER, {"left": 300, "top": 200, "bottom": 700})
+        self.page.wait_for_selector("emoji-picker", state="visible")
+        edges = self.page.evaluate(
+            """() => {
+              const box = document.querySelector('emoji-picker').parentElement.getBoundingClientRect();
+              return {
+                top: Math.round(box.top), bottom: Math.round(box.bottom), right: Math.round(box.right),
+              };
+            }"""
+        )
+        self.assertClear(edges)
+        self.assertLessEqual(edges["right"], TOUCH_CONTEXT["viewport"]["width"], edges)
+
+    def test_a_hover_card_taller_than_its_side_stays_between_the_bars(self):
+        # Its side is picked before its content is in: a contact with many
+        # rows outgrows it.
+        self._open("/chat", "#navbar-brand")
+        for placement, top in {"top": 262, "bottom": 700}.items():
+            with self.subTest(placement=placement):
+                self.page.evaluate(OPEN_HOVER_CARD, [placement, top])
+                self.assertClear(self._box("#safe-area-card"))
+
+    def test_a_script_is_told_the_room_the_bars_leave(self):
+        # What a hover card and the emoji picker pick their side from. The
+        # insets reach the script through the stylesheet, which a unit test
+        # of the script stubs.
+        self._open("/chat", "#navbar-brand")
+        self.assertEqual(
+            self.page.evaluate("safeViewport()"),
+            {
+                "top": STATUS_BAR,
+                "left": 0,
+                "right": TOUCH_CONTEXT["viewport"]["width"],
+                "bottom": self.floor,
+            },
+        )
 
     def test_a_dialog_is_laid_out_between_the_bars(self):
         boxes = {

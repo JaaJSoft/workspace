@@ -83,6 +83,8 @@ def read_thread(root, user):
     halves of the same number, so a crash between them would leave the badge
     counting replies the thread no longer has.
     """
+    from workspace.notifications.services.notifications import mark_source_read
+
     cleared = mark_thread_read(root, user)
     if cleared:
         # Greatest, not a plain subtraction: the conversation badge is
@@ -91,4 +93,11 @@ def read_thread(root, user):
         ConversationMember.objects.filter(
             conversation_id=root.conversation_id, user=user
         ).update(unread_count=Greatest(F("unread_count") - cleared, Value(0)))
+    # The conversation's notification stands for what is unread in it: once
+    # this thread was all there was, it is read too, or the push deferred
+    # while its reader was active would still ring their phone.
+    if not ConversationMember.objects.filter(
+        conversation_id=root.conversation_id, user=user, unread_count__gt=0
+    ).exists():
+        mark_source_read(user, Conversation(pk=root.conversation_id))
     return cleared

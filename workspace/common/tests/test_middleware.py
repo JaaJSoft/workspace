@@ -4,6 +4,7 @@ from django.test import RequestFactory, SimpleTestCase, TestCase, override_setti
 from django.urls import path
 
 from workspace.common.middleware import HtmlCacheControlMiddleware
+from workspace.common.pagination import HAS_MORE_HEADER, TOTAL_COUNT_HEADER
 
 factory = RequestFactory()
 
@@ -29,13 +30,41 @@ class HtmlCacheControlMiddlewareTests(SimpleTestCase):
     def test_non_html_response_untouched(self):
         response = _run(JsonResponse({"ok": True}))
         self.assertFalse(response.has_header("Cache-Control"))
+        self.assertFalse(response.has_header("Vary"))
+
+    def test_html_response_varies_on_alpine_request(self):
+        """A page and the fragment alpine-ajax swaps into it share a URL: back
+        and forward would otherwise show the stored fragment as the page."""
+        response = _run(HttpResponse("<html></html>"))
+        self.assertIn("X-Alpine-Request", response["Vary"])
+
+    def test_html_response_with_its_own_policy_still_varies(self):
+        original = HttpResponse("<div id='fragment'></div>")
+        original["Cache-Control"] = "private, no-store"
+        response = _run(original)
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+        self.assertIn("X-Alpine-Request", response["Vary"])
 
 
 def _html_page(request):
     return HttpResponse("<html><body>stable body</body></html>")
 
 
-urlpatterns = [path("test-html-page", _html_page)]
+# The total the list page below reports, changed by a test between two reads.
+_page_total = {"count": 4}
+
+
+def _list_page(request):
+    response = JsonResponse([{"name": "first row"}], safe=False)
+    response[HAS_MORE_HEADER] = "true"
+    response[TOTAL_COUNT_HEADER] = str(_page_total["count"])
+    return response
+
+
+urlpatterns = [
+    path("test-html-page", _html_page),
+    path("test-list-page", _list_page),
+]
 
 
 @override_settings(ROOT_URLCONF="workspace.common.tests.test_middleware")
@@ -52,6 +81,23 @@ class FullStackCacheControlTests(TestCase):
         response = self.client.get("/test-html-page", HTTP_IF_NONE_MATCH=etag)
         self.assertEqual(response.status_code, 304)
         self.assertEqual(response["Cache-Control"], "private, no-cache")
+
+    def test_unchanged_list_page_returns_304(self):
+        etag = self.client.get("/test-list-page")["ETag"]
+        response = self.client.get("/test-list-page", HTTP_IF_NONE_MATCH=etag)
+        self.assertEqual(response.status_code, 304)
+
+    def test_list_page_whose_total_changed_is_sent_again(self):
+        """A 304 carries no X-Total-Count: matching it would leave the client
+        on the total it stored, the rows of the page being the same."""
+        self.addCleanup(_page_total.update, count=4)
+        etag = self.client.get("/test-list-page")["ETag"]
+        _page_total["count"] = 5
+
+        response = self.client.get("/test-list-page", HTTP_IF_NONE_MATCH=etag)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response[TOTAL_COUNT_HEADER], "5")
 
 
 class RealPagesCacheControlTests(TestCase):

@@ -1,10 +1,49 @@
 """Project-wide HTTP middleware."""
 
+from hashlib import md5
+
+from django.middleware.http import (
+    ConditionalGetMiddleware as DjangoConditionalGetMiddleware,
+)
+from django.utils.cache import patch_vary_headers
+from django.utils.http import quote_etag
+
+from .pagination import HAS_MORE_HEADER, TOTAL_COUNT_HEADER
 from .prefetch import is_prefetchable, refused_speculation, speculative_purpose
+
+# What a list page says outside its body. A 304 carries none of them, so the
+# client keeps the values it stored with the body.
+PAGE_HEADERS = (HAS_MORE_HEADER, TOTAL_COUNT_HEADER)
+
+
+class ConditionalGetMiddleware(DjangoConditionalGetMiddleware):
+    """Django's conditional GET, with an ETag that covers a list page's headers.
+
+    Django hashes the body alone, so a page whose rows stayed while its total
+    or its next page changed would match, and the client would go on reading
+    the total it stored. A response without those headers gets Django's ETag.
+    """
+
+    def process_response(self, request, response):
+        if (
+            request.method == "GET"
+            and not response.has_header("ETag")
+            and not response.streaming
+            and response.content
+            and self.needs_etag(response)
+            and any(response.has_header(name) for name in PAGE_HEADERS)
+        ):
+            digest = md5(response.content, usedforsecurity=False)
+            for name in PAGE_HEADERS:
+                if response.has_header(name):
+                    digest.update(f"\n{name}: {response[name]}".encode())
+            response.headers["ETag"] = quote_etag(digest.hexdigest())
+        return super().process_response(request, response)
 
 
 class HtmlCacheControlMiddleware:
-    """Set ``Cache-Control: private, no-cache`` on HTML responses.
+    """Set ``Cache-Control: private, no-cache`` and ``Vary: X-Alpine-Request``
+    on HTML responses.
 
     Without an explicit policy, freshness is left to per-browser heuristics
     (RFC 9111 section 4.2.2). ``no-cache`` means "store, but revalidate
@@ -12,8 +51,13 @@ class HtmlCacheControlMiddleware:
     Never use ``no-store`` here: it disables the bfcache and makes
     ConditionalGetMiddleware skip the ETag entirely.
 
+    A page and the fragment alpine-ajax swaps into it often share a URL. Back
+    and forward reuse the stored response without revalidating it, ``no-cache``
+    or not, unless its ``Vary`` headers no longer match: without the ``Vary``,
+    going back to a page whose last fetch was a swap shows the bare fragment.
+
     Responses that already declare a policy (thumbnails, SSE, the API's
-    CacheControlMixin) are returned unchanged, as are non-HTML responses.
+    CacheControlMixin) keep it, and non-HTML responses are returned unchanged.
     """
 
     def __init__(self, get_response):
@@ -21,9 +65,10 @@ class HtmlCacheControlMiddleware:
 
     def __call__(self, request):
         response = self.get_response(request)
-        if response.get("Cache-Control"):
+        if not response.get("Content-Type", "").startswith("text/html"):
             return response
-        if response.get("Content-Type", "").startswith("text/html"):
+        patch_vary_headers(response, ["X-Alpine-Request"])
+        if not response.get("Cache-Control"):
             response["Cache-Control"] = "private, no-cache"
         return response
 

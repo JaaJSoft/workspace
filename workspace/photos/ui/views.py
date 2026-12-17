@@ -11,7 +11,7 @@ from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import dateformat
-from django.utils.cache import patch_cache_control, patch_vary_headers
+from django.utils.cache import patch_cache_control
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext, pgettext
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -713,7 +713,6 @@ def _render_page(request, template, context):
         context["scope_choices"] = _scope_choices(request.user)
         context["map_server"] = tile_server()
     response = render(request, template, context)
-    patch_vary_headers(response, ["X-Alpine-Request"])
     if swap:
         patch_cache_control(response, private=True, no_store=True)
     return response
@@ -1554,12 +1553,10 @@ def shared_album(request, token):
         response = render(
             request, "photos/ui/shared_album.html#shared-album-content", context
         )
-        patch_vary_headers(response, ["X-Alpine-Request"])
         patch_cache_control(response, private=True, no_store=True)
         return response
     record_view(link)
     response = render(request, "photos/ui/shared_album.html", context)
-    patch_vary_headers(response, ["X-Alpine-Request"])
     if link.has_password:
         # What the page shows depends on the visitor's access cookie.
         patch_cache_control(response, private=True, no_store=True)

@@ -11,7 +11,7 @@ MIDDLEWARE = [
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     # HTTP conditional GET support (ETags & Last-Modified headers for browser caching)
-    "django.middleware.http.ConditionalGetMiddleware",
+    "workspace.common.middleware.ConditionalGetMiddleware",
     # Below ConditionalGetMiddleware so the header is set before the ETag/304
     # is computed (the 304 copies Cache-Control from the full response)
     "workspace.common.middleware.HtmlCacheControlMiddleware",

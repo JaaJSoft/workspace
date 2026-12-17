@@ -63,11 +63,15 @@ class _ImageEditView(NodeMixin, APIView):
         # The redraw may already be done: it runs in-process where Celery is
         # eager, and a worker can be quick. Otherwise the client waits for
         # the files.processing.settled event.
-        drawn, revision = (
+        row = (
             File.objects.filter(pk=file_obj.pk)
             .values_list("has_thumbnail", "thumbnail_revision")
             .first()
         )
+        if row is None:
+            # Deleted for good since the edit was saved.
+            raise NotFound()
+        drawn, revision = row
         return Response(
             ImageEditResultSerializer(
                 {

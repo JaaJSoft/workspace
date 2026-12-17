@@ -258,6 +258,21 @@ class ImageEditApiTests(ImageEditTestMixin, APITestCase):
         self.assertEqual(_stored_size(get_thumbnail_path(self.file.uuid)), (512, 512))
         self.assertEqual(self._blob_digest(self.file), digest)
 
+    def test_a_file_deleted_once_its_edit_is_saved_is_not_found(self):
+        """Deleted for good by someone else between the save and the read of
+        the redraw: the answer is a 404, not a crash."""
+
+        def saved_then_deleted(file_obj, edit, *, acting_user):
+            File.objects.filter(pk=file_obj.pk).delete()
+
+        with patch(
+            "workspace.files.views.image_edits.save_image_edit",
+            side_effect=saved_then_deleted,
+        ):
+            resp = self._put({"rotation": 90})
+
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
     def test_delete_reverts_to_the_original(self):
         self._put_and_redraw({"rotation": 270})
 

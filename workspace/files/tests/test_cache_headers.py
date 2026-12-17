@@ -99,6 +99,18 @@ class ContentRevalidationTests(APITestCase):
         )
         self.assertEqual(response.status_code, 404)
 
+    def test_a_304_carries_the_tag_as_the_client_holds_it(self):
+        """A compressible file went out compressed, under W/ and its tag: the
+        304 that stands for that 200 repeats it as it was sent."""
+        for held in (f"W/{self.etag}", self.etag):
+            with self.subTest(held=held):
+                response = self.client.get(
+                    f"/api/v1/files/{self.file.uuid}/content", HTTP_IF_NONE_MATCH=held
+                )
+
+                self.assertEqual(response.status_code, 304)
+                self.assertEqual(response["ETag"], held)
+
     def test_a_304_names_no_type(self):
         """A cache lays the headers of a 304 over the response it stored: a
         type there would relabel the bytes it holds."""

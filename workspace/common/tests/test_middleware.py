@@ -87,12 +87,25 @@ class CompressedRevalidationTests(TestCase):
 
     def _tag(self, coding):
         response = self.client.get("/test-long-page", HTTP_ACCEPT_ENCODING=coding)
-        self.assertEqual(response.get("Content-Encoding"), coding)
+        if coding != "identity":
+            self.assertEqual(response.get("Content-Encoding"), coding)
         return response["ETag"]
 
     def test_every_coding_carries_the_tag_of_the_page(self):
-        tags = {self._tag(coding).removeprefix("W/") for coding in ("gzip", "br")}
+        tags = {self._tag(coding) for coding in ("gzip", "br", "identity")}
         self.assertEqual(len(tags), 1)
+
+    def test_a_304_carries_the_tag_its_200_would(self):
+        """RFC 9110 section 15.4.5: the compression weakens the tag of a 200
+        it compresses, and never sees the 304 that stands for it."""
+        tag = self._tag("gzip")
+
+        response = self.client.get(
+            "/test-long-page", HTTP_ACCEPT_ENCODING="gzip", HTTP_IF_NONE_MATCH=tag
+        )
+
+        self.assertEqual(response.status_code, 304)
+        self.assertEqual(response["ETag"], tag)
 
     def test_a_tag_taken_in_one_coding_revalidates_in_another(self):
         """A browser that changes what it accepts still gets its 304."""

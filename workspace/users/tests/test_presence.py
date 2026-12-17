@@ -88,41 +88,35 @@ class TouchTests(PresenceTestMixin, TestCase):
         raw = cache.get(f"presence:{self.user.pk}")
         self.assertIsNotNone(raw)
 
-    def test_the_public_sighting_holds_for_its_step(self):
-        """Every answer showing it keeps its ETag between two requests close
-        together, and answers a 304."""
+    def test_the_status_follows_the_last_request(self):
+        """Seen at 0 and 29 seconds: still online at 120, the two minutes
+        running from the last request."""
         start = timezone.now()
-        with patch("django.utils.timezone.now", return_value=start):
-            presence_service.touch(self.user.pk)
-        later = start + presence_service.SIGHTING_STEP - timedelta(seconds=1)
-        with patch("django.utils.timezone.now", return_value=later):
-            presence_service.touch(self.user.pk)
+        for offset in (0, 29):
+            at = start + timedelta(seconds=offset)
+            with patch("django.utils.timezone.now", return_value=at):
+                presence_service.touch(self.user.pk)
 
-        self.assertEqual(presence_service.get_last_seen(self.user.pk), start)
-        # What the user really does is still tracked request by request.
-        self.assertEqual(
-            cache.get(f"presence:activity:{self.user.pk}"), later.isoformat()
-        )
+        at = start + timedelta(seconds=120)
+        with patch("django.utils.timezone.now", return_value=at):
+            self.assertEqual(presence_service.get_status(self.user.pk), "online")
 
-    def test_the_public_sighting_moves_once_its_step_is_over(self):
-        start = timezone.now()
-        with patch("django.utils.timezone.now", return_value=start):
-            presence_service.touch(self.user.pk)
-        later = start + presence_service.SIGHTING_STEP
-        with patch("django.utils.timezone.now", return_value=later):
-            presence_service.touch(self.user.pk)
-
-        self.assertEqual(presence_service.get_last_seen(self.user.pk), later)
-
-    def test_a_profile_read_again_without_news_revalidates(self):
+    def test_a_profile_read_again_within_its_half_minute_revalidates(self):
+        """The sighting it shows moves by half minutes: read again within one,
+        with nothing else new, a profile answers a 304."""
         self.client.force_login(self.user)
+        start = timezone.now().replace(second=1, microsecond=0)
+
+        def read(offset, **headers):
+            at = start + timedelta(seconds=offset)
+            with patch("django.utils.timezone.now", return_value=at):
+                return self.client.get("/api/v1/users/me", **headers)
+
         # The first read signs the user in as seen: the next ones show it.
-        self.client.get("/api/v1/users/me")
-        etag = self.client.get("/api/v1/users/me")["ETag"]
+        read(0)
+        etag = read(5)["ETag"]
 
-        response = self.client.get("/api/v1/users/me", HTTP_IF_NONE_MATCH=etag)
-
-        self.assertEqual(response.status_code, 304)
+        self.assertEqual(read(10, HTTP_IF_NONE_MATCH=etag).status_code, 304)
 
     def test_touch_skips_public_cache_for_invisible(self):
         UserPresence.objects.create(user=self.user, last_seen=timezone.now())

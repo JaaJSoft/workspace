@@ -1,8 +1,11 @@
+from unittest import mock
+
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.http import HttpResponse, JsonResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import path
+from django_http_compression import middleware as compression
 
 from workspace.common.middleware import CacheControlMiddleware
 from workspace.common.pagination import HAS_MORE_HEADER, TOTAL_COUNT_HEADER
@@ -67,10 +70,52 @@ def _list_page(request):
     return response
 
 
+def _long_page(request):
+    return HttpResponse("<html><body>" + "a page long enough to compress " * 40)
+
+
 urlpatterns = [
     path("test-html-page", _html_page),
     path("test-list-page", _list_page),
+    path("test-long-page", _long_page),
 ]
+
+
+@override_settings(ROOT_URLCONF="workspace.common.tests.test_middleware")
+class CompressedRevalidationTests(TestCase):
+    """The ETag names the page, not the coding it travelled in."""
+
+    def _tag(self, coding):
+        response = self.client.get("/test-long-page", HTTP_ACCEPT_ENCODING=coding)
+        self.assertEqual(response.get("Content-Encoding"), coding)
+        return response["ETag"]
+
+    def test_every_coding_carries_the_tag_of_the_page(self):
+        tags = {self._tag(coding).removeprefix("W/") for coding in ("gzip", "br")}
+        self.assertEqual(len(tags), 1)
+
+    def test_a_tag_taken_in_one_coding_revalidates_in_another(self):
+        """A browser that changes what it accepts still gets its 304."""
+        tag = self._tag("gzip")
+
+        response = self.client.get(
+            "/test-long-page", HTTP_ACCEPT_ENCODING="br", HTTP_IF_NONE_MATCH=tag
+        )
+
+        self.assertEqual(response.status_code, 304)
+
+    def test_a_304_is_never_compressed_first(self):
+        tag = self._tag("gzip")
+
+        with mock.patch.object(
+            compression, "gzip_compress", wraps=compression.gzip_compress
+        ) as compressed:
+            response = self.client.get(
+                "/test-long-page", HTTP_ACCEPT_ENCODING="gzip", HTTP_IF_NONE_MATCH=tag
+            )
+
+        self.assertEqual(response.status_code, 304)
+        compressed.assert_not_called()
 
 
 @override_settings(ROOT_URLCONF="workspace.common.tests.test_middleware")

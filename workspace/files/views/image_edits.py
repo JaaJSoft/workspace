@@ -31,8 +31,9 @@ from ..serializers import (
     ImageRotateSerializer,
     locked_payload,
 )
-from ..services.image_edits import edit_version, rotate_edit, save_image_edit
+from ..services.image_edits import rotate_edit, save_image_edit
 from ..services.locking import LockConflict, StaleContent
+from ..services.thumbnails.versions import thumbnail_version
 from .context import NodeMixin, refuse_quarantined
 
 logger = logging.getLogger(__name__)
@@ -62,16 +63,16 @@ class _ImageEditView(NodeMixin, APIView):
         # The redraw may already be done: it runs in-process where Celery is
         # eager, and a worker can be quick. Otherwise the client waits for
         # the files.processing.settled event.
-        drawn = (
+        drawn, revision = (
             File.objects.filter(pk=file_obj.pk)
-            .values_list("has_thumbnail", flat=True)
+            .values_list("has_thumbnail", "thumbnail_revision")
             .first()
         )
         return Response(
             ImageEditResultSerializer(
                 {
                     "image_edit": file_obj.image_edit,
-                    "version": edit_version(edit),
+                    "version": thumbnail_version(revision),
                     "thumbnail_ready": bool(drawn),
                 }
             ).data

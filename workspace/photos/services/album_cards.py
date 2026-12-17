@@ -7,7 +7,7 @@ from django.db.models.functions import Lower
 from django.urls import reverse
 
 from workspace.files.models import File
-from workspace.files.services.image_edits import versioned_thumbnail_url
+from workspace.files.services.thumbnails.versions import versioned_thumbnail_url
 
 from ..queries import album_roles, album_summaries, own_albums, shared_albums
 
@@ -56,7 +56,13 @@ def album_cards(user, albums, *, blurred=None):
     cover_ids = {s["cover_id"] for s in summaries.values() if s["cover_id"]}
     covers = (
         File.objects.select_related("media_item")
-        .only("uuid", "has_thumbnail", "image_edit", "media_item__sensitive_level")
+        .only(
+            "uuid",
+            "has_thumbnail",
+            "thumbnail_revision",
+            "image_edit",
+            "media_item__sensitive_level",
+        )
         .in_bulk(cover_ids)
     )
     return [

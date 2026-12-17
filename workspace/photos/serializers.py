@@ -19,7 +19,7 @@ from workspace.common.serializers import (
 from workspace.files.models import File
 from workspace.files.sensitivity import blur_preference, is_blurred
 from workspace.files.serializers import FolderSummarySerializer
-from workspace.files.services.image_edits import versioned_thumbnail_url
+from workspace.files.services.thumbnails.versions import versioned_thumbnail_url
 from workspace.people.models import Person
 from workspace.people.queries import user_persons
 from workspace.people.services.ages import age_in_months
@@ -358,8 +358,8 @@ class MediaMapSerializer(serializers.Serializer):
             "One list per located photo or video, newest first, undated last: "
             "its uuid, its latitude, its longitude, its month (year * 12 + "
             "month - 1 in the caller's timezone, null when undated), 1 for a "
-            "video, its sensitivity level, and its thumbnail's edit version "
-            "(null without a thumbnail, empty when unedited)."
+            "video, its sensitivity level, and the version its thumbnail's URL "
+            "carries (null without a thumbnail, empty for one never drawn again)."
         ),
     )
 

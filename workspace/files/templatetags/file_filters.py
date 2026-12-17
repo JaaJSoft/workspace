@@ -10,12 +10,12 @@ from workspace.files.sensitivity import (
     blur_settings,
     sensitivity_available,
 )
-from workspace.files.services.image_edits import versioned_thumbnail_url
 from workspace.files.services.operations import MAX_ITEMS
 from workspace.files.services.thumbnails.generation import (
     THUMBNAIL_MAX_SIZE,
     THUMBNAIL_SIZES,
 )
+from workspace.files.services.thumbnails.versions import versioned_thumbnail_url
 
 register = template.Library()
 

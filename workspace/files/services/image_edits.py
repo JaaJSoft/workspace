@@ -14,8 +14,6 @@ The browser applies the same geometry for the viewer
 (``files/ui/js/image_edit.js``); the two must agree.
 """
 
-import hashlib
-
 from .raster_formats import RASTER_LABELS
 
 ROTATIONS = (0, 90, 180, 270)
@@ -146,32 +144,6 @@ def apply_edit(img, edit):
         bottom = max(top + 1, round((crop["y"] + crop["height"]) * height))
         img = img.crop((left, top, min(right, width), min(bottom, height)))
     return img
-
-
-def edit_version(edit):
-    """A short token naming *edit*, empty for an unedited image.
-
-    Thumbnails are cached for a day under their URL, so the URL of an edited
-    image's thumbnail carries this: a new edit is a new URL.
-    """
-    if not edit:
-        return ""
-    # Built from the numbers, not the JSON: 1 and 1.0 are the same crop.
-    crop = edit.get("crop") or _FULL
-    payload = ",".join(
-        f"{round(float(value), _PRECISION):g}"
-        for value in (edit.get("rotation", 0), *(crop[key] for key in _RECT_KEYS))
-    )
-    return hashlib.sha256(payload.encode()).hexdigest()[:12]
-
-
-def versioned_thumbnail_url(url, file_obj):
-    """*url*, a thumbnail of *file_obj*, made unique to the edit it shows."""
-    version = edit_version(getattr(file_obj, "image_edit", None))
-    if not url or not version:
-        return url
-    separator = "&" if "?" in url else "?"
-    return f"{url}{separator}v={version}"
 
 
 def save_image_edit(file_obj, edit, *, acting_user):

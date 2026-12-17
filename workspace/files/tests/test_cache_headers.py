@@ -4,11 +4,15 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.http import FileResponse
 from django.test import TestCase
 from rest_framework.test import APITestCase
 
 from workspace.files.models import File
+from workspace.files.services.content_writes import update_content
+from workspace.files.services.thumbnails.generation import get_thumbnail_path
+from workspace.files.templatetags.file_filters import thumbnail_url
 from workspace.files.views import content as content_views
 
 User = get_user_model()
@@ -98,3 +102,36 @@ class ContentRevalidationTests(APITestCase):
         response, opened = self._revalidate("content", 'W/"another-version"')
         self.assertEqual(response.status_code, 200)
         opened.assert_called_once()
+
+
+class ThumbnailVersionTests(APITestCase):
+    """A thumbnail is cached for a day under its URL: a new drawing needs a new one."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="thumbs", password="x")
+        self.client.force_authenticate(user=self.user)
+        self.file = File.objects.create(
+            owner=self.user,
+            name="photo.jpg",
+            node_type=File.NodeType.FILE,
+            mime_type="image/jpeg",
+            has_thumbnail=True,
+            content=ContentFile(b"first bytes", name="photo.jpg"),
+        )
+        self.thumb = get_thumbnail_path(self.file.uuid)
+        default_storage.save(self.thumb, ContentFile(b"webp"))
+        self.addCleanup(default_storage.delete, self.thumb)
+
+    def _redrawn(self):
+        """The row once the thumbnail of what it holds now is drawn."""
+        File.objects.filter(pk=self.file.pk).update(has_thumbnail=True)
+        return File.objects.get(pk=self.file.pk)
+
+    def test_new_bytes_give_the_thumbnail_a_new_url(self):
+        """The grid's URL only followed the edit: a replaced photo kept its
+        previous thumbnail for a day."""
+        before = thumbnail_url(self.file)
+
+        update_content(self.file, ContentFile(b"other bytes", name="photo.jpg"))
+
+        self.assertNotEqual(thumbnail_url(self._redrawn()), before)

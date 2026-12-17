@@ -23,16 +23,18 @@ from workspace.files.services import tree
 from workspace.files.services.content_writes import update_content
 from workspace.files.services.image_edits import (
     apply_edit,
-    edit_version,
     edited_size,
     normalize_edit,
     rotate_edit,
-    versioned_thumbnail_url,
 )
 from workspace.files.services.storage_ops import copy_node
 from workspace.files.services.thumbnails.generation import (
     generate_thumbnail,
     get_thumbnail_path,
+)
+from workspace.files.services.thumbnails.versions import (
+    thumbnail_version,
+    versioned_thumbnail_url,
 )
 from workspace.files.tasks import redraw_edited_thumbnail
 from workspace.files.templatetags.file_filters import thumbnail_url
@@ -244,8 +246,12 @@ class ImageEditApiTests(ImageEditTestMixin, APITestCase):
             "crop": {"x": 0, "y": 0, "width": 1, "height": 0.5},
         }
         self.assertEqual(resp.data["image_edit"], expected)
-        self.assertEqual(resp.data["version"], edit_version(expected))
         self.file.refresh_from_db()
+        # The token the tile's thumbnail URL takes once the edit is drawn.
+        self.assertTrue(resp.data["version"])
+        self.assertEqual(
+            resp.data["version"], thumbnail_version(self.file.thumbnail_revision)
+        )
         self.assertEqual(self.file.image_edit, expected)
         self.assertTrue(self.file.has_thumbnail)
         # Turned to 1000 x 2000, then the top half kept: a square.
@@ -260,8 +266,12 @@ class ImageEditApiTests(ImageEditTestMixin, APITestCase):
 
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertIsNone(resp.data["image_edit"])
-        self.assertEqual(resp.data["version"], "")
         self.file.refresh_from_db()
+        # The original drawn again is a drawing of its own, under a new URL.
+        self.assertEqual(
+            resp.data["version"], thumbnail_version(self.file.thumbnail_revision)
+        )
+        self.assertTrue(resp.data["version"])
         self.assertIsNone(self.file.image_edit)
         self.assertEqual(_stored_size(get_thumbnail_path(self.file.uuid)), (512, 256))
 
@@ -423,20 +433,20 @@ class EditImageActionTests(ImageEditTestMixin, TestCase):
 
 
 class VersionedThumbnailUrlTests(SimpleTestCase):
-    def test_an_edited_image_has_a_url_of_its_own(self):
-        f = File(has_thumbnail=True, image_edit={"rotation": 90})
+    def test_a_thumbnail_drawn_again_has_a_url_of_its_own(self):
+        f = File(has_thumbnail=True, thumbnail_revision=2)
 
         url = thumbnail_url(f)
 
-        self.assertTrue(url.endswith(f"/thumbnail?v={edit_version(f.image_edit)}"))
+        self.assertTrue(url.endswith("/thumbnail?v=2"))
 
-    def test_an_unedited_image_keeps_the_plain_url(self):
+    def test_a_thumbnail_never_drawn_again_keeps_the_plain_url(self):
         f = File(has_thumbnail=True)
 
         self.assertTrue(thumbnail_url(f).endswith("/thumbnail"))
 
     def test_the_version_joins_an_existing_query(self):
-        f = File(image_edit={"rotation": 90})
+        f = File(thumbnail_revision=1)
 
         self.assertIn(
             "?access_token=x&v=", versioned_thumbnail_url("/t?access_token=x", f)

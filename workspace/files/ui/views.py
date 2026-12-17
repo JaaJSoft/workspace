@@ -38,7 +38,6 @@ from workspace.files.sensitivity import (
 )
 from workspace.files.services import listing as listing_service
 from workspace.files.services.filetype import get_color, get_icon, get_viewer_by_slug
-from workspace.files.services.image_edits import versioned_thumbnail_url
 from workspace.files.services.listing import (
     PAGE_SIZE,
     InvalidListing,
@@ -64,6 +63,7 @@ from workspace.files.services.storage_analysis import (
     analyze_storage,
 )
 from workspace.files.services.tags import viewer_file_tags
+from workspace.files.services.thumbnails.versions import versioned_thumbnail_url
 from workspace.files.user_settings import VIEW_MODES
 from workspace.files.views.share_links import _record_access
 from workspace.files.webdav import namespace as webdav_namespace

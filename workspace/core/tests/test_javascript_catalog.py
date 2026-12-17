@@ -85,7 +85,17 @@ class JavaScriptCatalogTests(TestCase):
             compiled.write_bytes(b"another translation")
 
             self.assertNotEqual(catalog_fingerprint([compiled], "6.0"), before)
-            self.assertNotEqual(catalog_fingerprint([compiled], "6.1"), before)
+
+    def test_another_django_is_another_fingerprint(self):
+        """Django ships translations of its own, merged into the catalog."""
+        with tempfile.TemporaryDirectory() as tmp:
+            compiled = Path(tmp) / "django.mo"
+            compiled.write_bytes(b"one translation")
+
+            self.assertNotEqual(
+                catalog_fingerprint([compiled], "6.1"),
+                catalog_fingerprint([compiled], "6.0"),
+            )
 
     @override_settings(DEBUG=True)
     def test_revalidated_in_debug(self):

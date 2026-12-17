@@ -31,17 +31,22 @@ def project_revision(project_uuid):
 
 
 def settle_revision(project_uuid, revision):
-    """The revision a page read with *revision* shows, kept for the next pages.
+    """The revision a page read with *revision* shows, with a counter kept
+    for the pages after it.
 
-    A project with no counter gets *revision*, read from the clock, as its
-    counter: every page rendered until the next change then shows the same
-    revision, so the same bytes, whose ETag answers a 304. Called only for a
-    project the caller reaches, so a uuid out of reach leaves no key behind.
-    The lower of the two is shown: a page claiming an older revision only
-    replays a change, where a newer one would skip a change it may not show.
+    A project with no counter gets one, read from the clock now: every page
+    rendered after this one and before the next change then shows the same
+    revision, so the same bytes, whose ETag answers a 304. Never *revision*
+    itself: the counter it was read from may have been lost since, after
+    another page showed a newer one, and put back below that page it would
+    number the next change at or under what the page shows. Called only for
+    a project the caller reaches, so a uuid out of reach leaves no key
+    behind. The lower of the two is shown: a page claiming an older revision
+    only replays a change, where a newer one would skip a change it may not
+    show.
     """
     key = _REVISION_KEY.format(project_uuid=project_uuid)
-    cache.add(key, revision, timeout=None)
+    cache.add(key, _revision_floor(), timeout=None)
     return min(cache.get(key) or revision, revision)
 
 

@@ -4,18 +4,18 @@ from django.http import HttpResponse, JsonResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import path
 
-from workspace.common.middleware import HtmlCacheControlMiddleware
+from workspace.common.middleware import CacheControlMiddleware
 from workspace.common.pagination import HAS_MORE_HEADER, TOTAL_COUNT_HEADER
 
 factory = RequestFactory()
 
 
 def _run(response):
-    middleware = HtmlCacheControlMiddleware(lambda request: response)
+    middleware = CacheControlMiddleware(lambda request: response)
     return middleware(factory.get("/"))
 
 
-class HtmlCacheControlMiddlewareTests(SimpleTestCase):
+class CacheControlMiddlewareTests(SimpleTestCase):
     def test_html_response_gets_private_no_cache(self):
         response = _run(HttpResponse("<html></html>"))
         self.assertEqual(response["Cache-Control"], "private, no-cache")
@@ -28,9 +28,14 @@ class HtmlCacheControlMiddlewareTests(SimpleTestCase):
             response["Cache-Control"], "private, max-age=604800, immutable"
         )
 
-    def test_non_html_response_untouched(self):
+    def test_a_response_of_any_type_gets_private_no_cache(self):
+        """One user's JSON list or download is no more a shared cache's to
+        keep than their page."""
         response = _run(JsonResponse({"ok": True}))
-        self.assertFalse(response.has_header("Cache-Control"))
+        self.assertEqual(response["Cache-Control"], "private, no-cache")
+
+    def test_a_response_other_than_a_page_does_not_vary_on_the_swap(self):
+        response = _run(JsonResponse({"ok": True}))
         self.assertFalse(response.has_header("Vary"))
 
     def test_html_response_varies_on_alpine_request(self):

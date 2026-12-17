@@ -99,6 +99,16 @@ class ContentRevalidationTests(APITestCase):
         )
         self.assertEqual(response.status_code, 404)
 
+    def test_a_304_names_no_type(self):
+        """A cache lays the headers of a 304 over the response it stored: a
+        type there would relabel the bytes it holds."""
+        response = self.client.get(
+            f"/api/v1/files/{self.file.uuid}/content", HTTP_IF_NONE_MATCH=self.etag
+        )
+
+        self.assertEqual(response.status_code, 304)
+        self.assertFalse(response.has_header("Content-Type"))
+
     def test_another_version_is_sent_again(self):
         response, opened = self._revalidate("content", 'W/"another-version"')
         self.assertEqual(response.status_code, 200)

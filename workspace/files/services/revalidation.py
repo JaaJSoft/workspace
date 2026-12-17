@@ -1,6 +1,6 @@
 """Answering a browser that already holds what it asks for again."""
 
-from django.http import HttpResponse
+from django.http import HttpResponseNotModified
 from django.utils.cache import parse_etags
 
 # A file's bytes may change under the same URL: a browser keeps them and asks
@@ -27,7 +27,8 @@ def not_modified(request, etag, *, cache_control=PRIVATE):
     held = parse_etags(request.META.get("HTTP_IF_NONE_MATCH", ""))
     if etag not in {tag.removeprefix("W/") for tag in held}:
         return None
-    response = HttpResponse(status=304)
+    # No Content-Type: a cache lays the 304's headers over the stored response.
+    response = HttpResponseNotModified()
     response["ETag"] = etag
     response["Cache-Control"] = cache_control
     return response

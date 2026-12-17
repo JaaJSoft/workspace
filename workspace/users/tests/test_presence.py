@@ -88,6 +88,42 @@ class TouchTests(PresenceTestMixin, TestCase):
         raw = cache.get(f"presence:{self.user.pk}")
         self.assertIsNotNone(raw)
 
+    def test_the_public_sighting_holds_for_its_step(self):
+        """Every answer showing it keeps its ETag between two requests close
+        together, and answers a 304."""
+        start = timezone.now()
+        with patch("django.utils.timezone.now", return_value=start):
+            presence_service.touch(self.user.pk)
+        later = start + presence_service.SIGHTING_STEP - timedelta(seconds=1)
+        with patch("django.utils.timezone.now", return_value=later):
+            presence_service.touch(self.user.pk)
+
+        self.assertEqual(presence_service.get_last_seen(self.user.pk), start)
+        # What the user really does is still tracked request by request.
+        self.assertEqual(
+            cache.get(f"presence:activity:{self.user.pk}"), later.isoformat()
+        )
+
+    def test_the_public_sighting_moves_once_its_step_is_over(self):
+        start = timezone.now()
+        with patch("django.utils.timezone.now", return_value=start):
+            presence_service.touch(self.user.pk)
+        later = start + presence_service.SIGHTING_STEP
+        with patch("django.utils.timezone.now", return_value=later):
+            presence_service.touch(self.user.pk)
+
+        self.assertEqual(presence_service.get_last_seen(self.user.pk), later)
+
+    def test_a_profile_read_again_without_news_revalidates(self):
+        self.client.force_login(self.user)
+        # The first read signs the user in as seen: the next ones show it.
+        self.client.get("/api/v1/users/me")
+        etag = self.client.get("/api/v1/users/me")["ETag"]
+
+        response = self.client.get("/api/v1/users/me", HTTP_IF_NONE_MATCH=etag)
+
+        self.assertEqual(response.status_code, 304)
+
     def test_touch_skips_public_cache_for_invisible(self):
         UserPresence.objects.create(user=self.user, last_seen=timezone.now())
         presence_service.set_manual_status(self.user, "invisible")

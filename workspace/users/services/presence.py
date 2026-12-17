@@ -26,6 +26,11 @@ ONLINE_THRESHOLD = timedelta(minutes=2)
 AWAY_THRESHOLD = timedelta(minutes=10)
 CACHE_TTL = 600  # seconds
 DB_SYNC_TTL = 30  # seconds
+# How often the public sighting moves while someone keeps making requests.
+# Every answer showing it (a profile, a presence list) stays the same between
+# two requests closer than that, so its ETag still answers a 304; well under
+# ONLINE_THRESHOLD, so no status turns on it.
+SIGHTING_STEP = timedelta(seconds=30)
 
 
 def _cache_key(user_id: int) -> str:
@@ -90,7 +95,9 @@ def touch(user_id: int) -> None:
     # Public last_seen: frozen while the user forces away/invisible
     if get_manual_status(user_id) in ("invisible", "away"):
         return
-    cache.set(_cache_key(user_id), iso, CACHE_TTL)
+    sighting = _parse_sighting(cache.get(_cache_key(user_id)))
+    if sighting is None or now - sighting >= SIGHTING_STEP:
+        cache.set(_cache_key(user_id), iso, CACHE_TTL)
 
     # Throttled DB sync - at most once per DB_SYNC_TTL seconds. Written by a
     # task, never by the request: on SQLite the write waits for the database

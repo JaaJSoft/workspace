@@ -11,6 +11,8 @@ const OFFLINE_URL = '/offline';
 
 // The manifest's share_target posts here; see receiveIncoming().
 const INCOMING_ACTION = '/incoming';
+// Signing out posts here; see forgetPages().
+const LOGOUT_ACTION = '/logout';
 
 importScripts('/static/files/ui/js/incoming_files.js?v=' + encodeURIComponent(CACHE_VERSION));
 
@@ -62,6 +64,12 @@ self.addEventListener('fetch', function (event) {
     return;
   }
 
+  if (request.method === 'POST' && url.origin === self.location.origin
+      && url.pathname === LOGOUT_ACTION) {
+    event.respondWith(forgetPages().then(function () { return fetch(request); }));
+    return;
+  }
+
   // Only handle GET requests
   if (request.method !== 'GET') return;
 
@@ -90,6 +98,20 @@ self.addEventListener('fetch', function (event) {
 /* ──────────────────────────────────────────
    Caching strategies
    ────────────────────────────────────────── */
+
+// The pages networkFirstWithOffline() kept are the signed-in user's: they go
+// with the session, so the next person on this browser never reads them
+// offline. The offline page and the static files are nobody's and stay.
+function forgetPages() {
+  return caches.open(CACHE_NAME).then(function (cache) {
+    return cache.keys().then(function (requests) {
+      return Promise.all(requests.filter(function (cached) {
+        const path = new URL(cached.url).pathname;
+        return path !== OFFLINE_URL && !path.startsWith('/static/');
+      }).map(function (cached) { return cache.delete(cached); }));
+    });
+  }).catch(function () {});
+}
 
 function cacheFirst(request) {
   return caches.match(request).then(function (cached) {

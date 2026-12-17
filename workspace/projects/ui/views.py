@@ -68,7 +68,7 @@ from workspace.projects.services.notification_levels import module_level
 from workspace.projects.services.projects import get_or_create_personal_project
 from workspace.projects.services.references import REFERENCE_RE
 from workspace.projects.services.rendering import render_task_description
-from workspace.projects.services.revisions import project_revision
+from workspace.projects.services.revisions import project_revision, settle_revision
 from workspace.projects.services.timeline import build_timeline, coerce_scale
 from workspace.projects.sse_provider import SLUG
 from workspace.projects.tasks import reminder_hour
@@ -157,10 +157,10 @@ def _get_project_or_404(user, project_uuid):
     project = get_object_or_404(
         Project.objects.select_related("created_by"), uuid=project_uuid
     )
-    project.page_revision = revision
     role = get_project_role(user, project)
     if role is None:
         raise Http404
+    project.page_revision = settle_revision(project.uuid, revision)
     return project, role
 
 

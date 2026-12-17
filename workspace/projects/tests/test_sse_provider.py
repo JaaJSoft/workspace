@@ -1,4 +1,5 @@
 import re
+import uuid
 from pathlib import Path
 from unittest import mock
 
@@ -18,6 +19,7 @@ from workspace.projects.ai_tools import (
     ProjectsToolProvider,
 )
 from workspace.projects.models import ProjectMember, Task
+from workspace.projects.services import revisions
 from workspace.projects.services.bulk import delete_tasks
 from workspace.projects.services.links import create_link, delete_link
 from workspace.projects.services.members import add_member, change_member_role
@@ -585,6 +587,20 @@ class PageRevisionTests(_LiveUpdatesBase, TestCase):
         )
 
         self.assertEqual(response.status_code, 304)
+
+    def test_a_project_out_of_reach_leaves_no_counter(self):
+        """A uuid the caller does not reach must not leave a key in the
+        cache for good."""
+        elsewhere = create_project(self.outsider, name="Elsewhere")
+        self.client.force_login(self.member)
+        for project_uuid in (elsewhere.uuid, uuid.uuid4()):
+            with self.subTest(project=project_uuid):
+                response = self.client.get(f"/projects/{project_uuid}/board")
+
+                self.assertEqual(response.status_code, 404)
+                self.assertIsNone(
+                    cache.get(revisions._REVISION_KEY.format(project_uuid=project_uuid))
+                )
 
     def test_a_lost_counter_restarts_above_every_revision_shown(self):
         """An evicted key must not leave pages believing they are up to date."""

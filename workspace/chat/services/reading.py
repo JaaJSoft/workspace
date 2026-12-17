@@ -86,6 +86,15 @@ def read_thread(root, user):
     from workspace.notifications.services.notifications import mark_source_read
 
     cleared = mark_thread_read(root, user)
+    # Locked before its badge is read, after the participant row as a reply
+    # takes them: a message posted meanwhile waits for this read to commit,
+    # so the notification it brings is not read along with the thread.
+    membership = (
+        ConversationMember.objects.select_for_update()
+        .filter(conversation_id=root.conversation_id, user=user)
+        .first()
+    )
+    unread = membership.unread_count if membership else 0
     if cleared:
         # Greatest, not a plain subtraction: the conversation badge is
         # denormalised and must never be pushed below zero by a thread whose
@@ -93,11 +102,10 @@ def read_thread(root, user):
         ConversationMember.objects.filter(
             conversation_id=root.conversation_id, user=user
         ).update(unread_count=Greatest(F("unread_count") - cleared, Value(0)))
+        unread = max(0, unread - cleared)
     # The conversation's notification stands for what is unread in it: once
     # this thread was all there was, it is read too, or the push deferred
     # while its reader was active would still ring their phone.
-    if not ConversationMember.objects.filter(
-        conversation_id=root.conversation_id, user=user, unread_count__gt=0
-    ).exists():
+    if not unread:
         mark_source_read(user, Conversation(pk=root.conversation_id))
     return cleared

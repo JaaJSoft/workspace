@@ -35,7 +35,9 @@ from workspace.chat.services.deletion import clear_conversation, soft_delete_mes
 from workspace.chat.services.pins import pin_message
 from workspace.chat.services.posting import post_message
 from workspace.chat.services.reactions import set_reaction
+from workspace.chat.services.reading import read_thread
 from workspace.common.tests.races import in_thread
+from workspace.notifications.models import Notification
 
 User = get_user_model()
 
@@ -365,3 +367,47 @@ class PostDuringClearTests(TransactionTestCase):
         thread.join(10)
 
         self.assertFalse(Message.objects.filter(conversation=conv).exists())
+
+
+@ON_POSTGRES
+@mock.patch("workspace.core.events.push_event")
+class ThreadReadDuringPostTests(TransactionTestCase):
+    """Reading a thread reads the conversation's notification when nothing
+    else in it is unread: a message posted between that check and the
+    notification's read must keep its notification unread."""
+
+    def test_a_message_posted_while_a_thread_is_read_keeps_its_notification(self, _sse):
+        author = User.objects.create_user(username="author", password="pw")
+        reader = User.objects.create_user(username="reader", password="pw")
+        conv = Conversation.objects.create(
+            kind=Conversation.Kind.GROUP, created_by=author
+        )
+        for user in (author, reader):
+            ConversationMember.objects.create(conversation=conv, user=user)
+        root = Message.objects.create(conversation=conv, author=reader, body="root")
+        post_done = threading.Event()
+
+        def is_badge_check(sql):
+            return sql.startswith("SELECT") and '"chat_conversationmember"' in sql
+
+        wrapper = pause_after(is_badge_check, post_done)
+
+        def read():
+            with connection.execute_wrapper(wrapper), transaction.atomic():
+                read_thread(root, reader)
+
+        thread = in_thread(read)
+        self.assertTrue(wrapper.paused.wait(5))
+        post_message(conv, author, "while you read")
+        post_done.set()
+        thread.join(10)
+
+        self.assertEqual(
+            ConversationMember.objects.get(conversation=conv, user=reader).unread_count,
+            1,
+        )
+        self.assertTrue(
+            Notification.objects.filter(
+                recipient=reader, conversation=conv, read_at__isnull=True
+            ).exists()
+        )

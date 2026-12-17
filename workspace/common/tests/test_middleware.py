@@ -108,6 +108,17 @@ class RealPagesCacheControlTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Cache-Control"], "private, no-cache")
 
+    def test_authenticated_page_revalidates_to_304(self):
+        """A page rendered twice must be the same twice, or its ETag never
+        matches: a CSRF token in it is masked afresh on every render."""
+        user = get_user_model().objects.create_user("alice", password="pw")
+        self.client.force_login(user)
+        etag = self.client.get("/")["ETag"]
+
+        response = self.client.get("/", HTTP_IF_NONE_MATCH=etag)
+
+        self.assertEqual(response.status_code, 304)
+
     def test_login_page_keeps_its_never_cache_policy(self):
         response = self.client.get("/login")
         self.assertEqual(response.status_code, 200)

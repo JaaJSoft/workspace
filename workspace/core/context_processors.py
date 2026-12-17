@@ -7,6 +7,7 @@ from workspace.core import changelog
 from workspace.core.module_registry import SearchScope
 from workspace.core.services.module_visibility import current_module, visible_modules
 from workspace.core.services.palette import command_palette
+from workspace.core.services.translations import catalog_version
 from workspace.core.setting_keys import (
     CHANGELOG_LAST_SEEN_VERSION,
     MODULE,
@@ -94,6 +95,7 @@ def workspace_modules(request):
         "workspace_switcher_modules": switcher_modules,
         "workspace_commands": palette_commands,
         "APP_VERSION": settings.APP_VERSION,
+        "CATALOG_VERSION": catalog_version(),
         "CHANGELOG_UNREAD": changelog_unread,
         "ONBOARDING_PENDING": onboarding_pending,
     }

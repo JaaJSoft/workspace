@@ -52,7 +52,7 @@
     <script src="{% static 'ui/js/lucide.js' %}"></script>
     {# Ahead of every script that calls gettext(), at load time or later. #}
     <script
-      src="{% url 'javascript-catalog' LANGUAGE_CODE %}?v={{ APP_VERSION|urlencode }}"
+      src="{% url 'javascript-catalog' LANGUAGE_CODE %}?v={{ CATALOG_VERSION }}"
     ></script>
     <script src="{% static 'ui/js/csrf.js' %}"></script>
     {# Ahead of every script that writes a setting, timezone_suggest.js writing one as it loads. #}

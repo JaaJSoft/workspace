@@ -31,7 +31,7 @@
     />
     {# Ahead of every script that calls gettext(), at load time or later. #}
     <script
-      src="{% url 'javascript-catalog' LANGUAGE_CODE %}?v={{ APP_VERSION|urlencode }}"
+      src="{% url 'javascript-catalog' LANGUAGE_CODE %}?v={{ CATALOG_VERSION }}"
     ></script>
     <script defer src="{% static 'ui/js/vendor/alpine/alpine.js' %}"></script>
     <script src="{% static 'ui/js/vendor/lucide/lucide.js' %}"></script>

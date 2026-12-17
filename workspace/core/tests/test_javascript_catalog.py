@@ -1,7 +1,11 @@
+import tempfile
+from pathlib import Path
+
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 
+from workspace.core.services.translations import catalog_fingerprint, catalog_version
 from workspace.users.services.settings import set_setting
 
 User = get_user_model()
@@ -49,26 +53,39 @@ class JavaScriptCatalogTests(TestCase):
         self.assertIn("max-age=86400", response["Cache-Control"])
         self.assertIn("public", response["Cache-Control"])
 
-    @override_settings(DEBUG=False, APP_VERSION="1.2.3")
-    def test_the_catalog_of_this_release_is_kept_for_good(self):
-        """The shell links it under the release, and the next release is
-        another URL: nothing to revalidate until then."""
-        response = self.client.get("/i18n/fr", {"v": "1.2.3"})
+    @override_settings(DEBUG=False)
+    def test_the_catalog_the_shell_links_is_kept_for_good(self):
+        """Named by what it serves: another translation is another URL,
+        nothing to revalidate until then."""
+        response = self.client.get("/i18n/fr", {"v": catalog_version()})
         self.assertIn("immutable", response["Cache-Control"])
         self.assertIn("max-age=31536000", response["Cache-Control"])
 
-    @override_settings(DEBUG=False, APP_VERSION="1.2.3")
-    def test_the_catalog_under_another_release_is_kept_a_day(self):
-        """A page left open across an upgrade asks under the release it had,
+    @override_settings(DEBUG=False)
+    def test_the_catalog_under_another_token_is_kept_a_day(self):
+        """A page left open across an upgrade asks under the token it had,
         and gets today's catalog: not a reason to keep it for good."""
-        response = self.client.get("/i18n/fr", {"v": "1.2.2"})
+        response = self.client.get("/i18n/fr", {"v": "0.47.0"})
         self.assertNotIn("immutable", response["Cache-Control"])
         self.assertIn("max-age=86400", response["Cache-Control"])
 
-    @override_settings(DEBUG=False, APP_VERSION="dev")
-    def test_dev_names_no_release(self):
-        response = self.client.get("/i18n/fr", {"v": "dev"})
-        self.assertNotIn("immutable", response["Cache-Control"])
+    def test_the_shell_links_the_catalog_under_its_fingerprint(self):
+        """Not under the app's version: a build of main, or a release rebuilt
+        with other translations, keeps the same one."""
+        user = User.objects.create_user("reader", password="pw")
+        self.client.force_login(user)
+        response = self.client.get("/")
+        self.assertContains(response, f"/i18n/en?v={catalog_version()}")
+
+    def test_another_translation_is_another_fingerprint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compiled = Path(tmp) / "django.mo"
+            compiled.write_bytes(b"one translation")
+            before = catalog_fingerprint([compiled], "6.0")
+            compiled.write_bytes(b"another translation")
+
+            self.assertNotEqual(catalog_fingerprint([compiled], "6.0"), before)
+            self.assertNotEqual(catalog_fingerprint([compiled], "6.1"), before)
 
     @override_settings(DEBUG=True)
     def test_revalidated_in_debug(self):

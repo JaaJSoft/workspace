@@ -7,20 +7,13 @@ from django.utils import translation
 from django.utils.cache import patch_cache_control
 from django.views.i18n import JavaScriptCatalog
 
-from workspace.core.services.translations import shared_locale_dir
+from workspace.core.services.translations import (
+    catalog_version,
+    shared_locale_dir,
+)
 
 DAY_IN_SECONDS = 24 * 60 * 60
 YEAR_IN_SECONDS = 365 * DAY_IN_SECONDS
-
-
-def _names_this_release(request):
-    """Whether *request* asks for the catalog of the release this server runs.
-
-    ``dev`` names no release: every checkout and every build left without a
-    version shares it.
-    """
-    version = settings.APP_VERSION
-    return version != "dev" and request.GET.get("v") == version
 
 
 class WorkspaceJavaScriptCatalog(JavaScriptCatalog):
@@ -28,8 +21,8 @@ class WorkspaceJavaScriptCatalog(JavaScriptCatalog):
 
     The language comes from the URL, not from the request, so a response is a
     function of its URL and a browser may cache it: the shell links the
-    catalog of the language it activated, with the app version as a cache
-    buster for deploys.
+    catalog of the language it activated, under the fingerprint of what it
+    serves (``catalog_version``), and keeps it for good under that URL.
 
     Only the workspace apps' catalogs are read. Django's own djangojs catalogs
     (the admin's) translate msgids such as "Today" in their own words, and
@@ -52,8 +45,8 @@ class WorkspaceJavaScriptCatalog(JavaScriptCatalog):
         response["Content-Language"] = language
         if settings.DEBUG:
             patch_cache_control(response, no_cache=True)
-        elif _names_this_release(request):
-            # The release names the catalog: the next one is another URL.
+        elif request.GET.get("v") == catalog_version():
+            # Named by what it serves: another translation is another URL.
             patch_cache_control(
                 response, public=True, max_age=YEAR_IN_SECONDS, immutable=True
             )

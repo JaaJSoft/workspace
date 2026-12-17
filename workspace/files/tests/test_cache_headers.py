@@ -1,9 +1,15 @@
 """What a browser may keep of the file browser and of a file's bytes."""
 
+from unittest import mock
+
 from django.contrib.auth import get_user_model
+from django.core.files.base import ContentFile
+from django.http import FileResponse
 from django.test import TestCase
+from rest_framework.test import APITestCase
 
 from workspace.files.models import File
+from workspace.files.views import content as content_views
 
 User = get_user_model()
 
@@ -32,3 +38,49 @@ class BrowserFragmentVaryTests(TestCase):
         self.assertNotContains(fragment, "<html")
         for response in (page, fragment):
             self.assertIn("X-Alpine-Request", response["Vary"])
+
+
+class ContentRevalidationTests(APITestCase):
+    """A version the browser holds is answered 304 before the blob is opened."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="revalidate", password="x")
+        self.client.force_authenticate(user=self.user)
+        self.file = File.objects.create(
+            owner=self.user,
+            name="notes.txt",
+            node_type=File.NodeType.FILE,
+            mime_type="text/plain",
+            size=5,
+            content=ContentFile(b"hello", name="notes.txt"),
+        )
+        self.etag = f'"{self.file.version_tag()}"'
+
+    def _revalidate(self, endpoint, held):
+        with mock.patch.object(
+            content_views, "FileResponse", wraps=FileResponse
+        ) as opened:
+            response = self.client.get(
+                f"/api/v1/files/{self.file.uuid}/{endpoint}",
+                HTTP_IF_NONE_MATCH=held,
+            )
+        return response, opened
+
+    def test_the_weak_form_of_the_tag_is_not_modified(self):
+        """A compressible body goes out compressed, under W/ and the tag,
+        and the browser sends it back that way."""
+        for endpoint in ("content", "download"):
+            with self.subTest(endpoint=endpoint):
+                response, opened = self._revalidate(endpoint, f"W/{self.etag}")
+                self.assertEqual(response.status_code, 304)
+                opened.assert_not_called()
+
+    def test_the_tag_among_others_is_not_modified(self):
+        response, opened = self._revalidate("content", f'"stale", {self.etag}')
+        self.assertEqual(response.status_code, 304)
+        opened.assert_not_called()
+
+    def test_another_version_is_sent_again(self):
+        response, opened = self._revalidate("content", 'W/"another-version"')
+        self.assertEqual(response.status_code, 200)
+        opened.assert_called_once()

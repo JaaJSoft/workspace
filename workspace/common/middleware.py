@@ -2,6 +2,7 @@
 
 from hashlib import md5
 
+from django.middleware.csrf import get_token
 from django.middleware.http import (
     ConditionalGetMiddleware as DjangoConditionalGetMiddleware,
 )
@@ -70,6 +71,28 @@ class HtmlCacheControlMiddleware:
         patch_vary_headers(response, ["X-Alpine-Request"])
         if not response.get("Cache-Control"):
             response["Cache-Control"] = "private, no-cache"
+        return response
+
+
+class CsrfCookieMiddleware:
+    """Set the CSRF cookie on every HTML page a signed-in user gets.
+
+    No page of the shell renders the token: Django masks it afresh on each
+    render, so a page carrying it is never the same twice and never
+    revalidates to a 304. Its scripts read the token from the cookie instead
+    (``getCSRFToken``), so every page sets the cookie, however the session
+    was signed in. Below CsrfViewMiddleware, which writes the cookie on the
+    way out once ``get_token`` asked for it.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        is_page = response.get("Content-Type", "").startswith("text/html")
+        if is_page and request.user.is_authenticated:
+            get_token(request)
         return response
 
 

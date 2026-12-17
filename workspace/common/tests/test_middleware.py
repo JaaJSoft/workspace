@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.http import HttpResponse, JsonResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
@@ -118,6 +119,21 @@ class RealPagesCacheControlTests(TestCase):
         response = self.client.get("/", HTTP_IF_NONE_MATCH=etag)
 
         self.assertEqual(response.status_code, 304)
+
+    def test_a_page_sets_the_csrf_cookie_its_scripts_read(self):
+        """No page renders the token: its scripts read it from the cookie, so
+        a session signed in without the login form (SSO, a test) must get
+        the cookie from the first page it opens."""
+        user = get_user_model().objects.create_user("alice", password="pw")
+        self.client.force_login(user)
+        self.assertNotIn(settings.CSRF_COOKIE_NAME, self.client.cookies)
+
+        response = self.client.get("/")
+
+        self.assertIn(settings.CSRF_COOKIE_NAME, response.cookies)
+        self.assertNotRegex(
+            response.content.decode(), r'name="csrfmiddlewaretoken" value="[^"]+"'
+        )
 
     def test_login_page_keeps_its_never_cache_policy(self):
         response = self.client.get("/login")

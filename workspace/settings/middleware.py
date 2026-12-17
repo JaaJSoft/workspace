@@ -26,6 +26,8 @@ MIDDLEWARE = [
     "workspace.core.module_guard.PreviewModuleMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    # Inside CsrfViewMiddleware, which sets the cookie this asks for.
+    "workspace.common.middleware.CsrfCookieMiddleware",
     "workspace.users.middleware.SettingsReadOnceMiddleware",
     "workspace.users.middleware.TimezoneMiddleware",
     "workspace.users.middleware.LanguageMiddleware",

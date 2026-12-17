@@ -7,6 +7,7 @@ any settings submodule touches before reading ``os.getenv``.
 
 import math
 import os
+import tomllib
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
@@ -47,6 +48,27 @@ def env_secret_key(debug):
             'python -c "import secrets; print(secrets.token_urlsafe(50))"'
         )
     return key
+
+
+def env_app_version(debug, pyproject):
+    """APP_VERSION from the environment, else the release *pyproject* names.
+
+    The version is what makes browsers drop what they kept from the previous
+    one: it is in the URL of the translation catalog and of the service
+    worker, which names its caches after it. A deployment that sets nothing
+    still moves to a new version with each release.
+
+    With DEBUG on it stays ``dev``: under that version the service worker
+    keeps no static file, so a script edited in a checkout is served as soon
+    as it is saved.
+    """
+    version = os.getenv("APP_VERSION")
+    if version:
+        return version
+    if debug:
+        return "dev"
+    with open(pyproject, "rb") as manifest:
+        return tomllib.load(manifest)["project"]["version"]
 
 
 def env_bool(name, default=False):

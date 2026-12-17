@@ -570,6 +570,22 @@ class PageRevisionTests(_LiveUpdatesBase, TestCase):
         )
         self.assertGreaterEqual(shown, revision)
 
+    def test_a_page_rendered_twice_without_a_change_shows_one_revision(self):
+        path = f"/projects/{self.project.uuid}/board"
+        self.assertEqual(self._rendered_revision(path), self._rendered_revision(path))
+
+    def test_a_board_read_again_without_a_change_revalidates(self):
+        """Its ETag hashes the page, revision included."""
+        self.client.force_login(self.member)
+        path = f"/projects/{self.project.uuid}/board"
+        etag = self.client.get(path, headers={"X-Alpine-Request": "true"})["ETag"]
+
+        response = self.client.get(
+            path, headers={"X-Alpine-Request": "true", "If-None-Match": etag}
+        )
+
+        self.assertEqual(response.status_code, 304)
+
     def test_a_lost_counter_restarts_above_every_revision_shown(self):
         """An evicted key must not leave pages believing they are up to date."""
         shown = next_revision(self.project.uuid)

@@ -23,10 +23,17 @@ def project_revision(project_uuid):
     A view reads it before anything else it loads, so the page it renders
     shows at least every change up to that revision: an event announcing one
     at or below it is already on screen.
+
+    A project with no counter yet gets one at the clock, and keeps it: every
+    page rendered until the next change shows the same revision, so the same
+    bytes, whose ETag answers a 304.
     """
-    return cache.get(_REVISION_KEY.format(project_uuid=project_uuid)) or (
-        _revision_floor()
-    )
+    key = _REVISION_KEY.format(project_uuid=project_uuid)
+    revision = cache.get(key)
+    if revision is None:
+        cache.add(key, _revision_floor(), timeout=None)
+        revision = cache.get(key)
+    return revision or _revision_floor()
 
 
 def next_revision(project_uuid):

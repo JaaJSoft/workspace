@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.contrib.auth import SESSION_KEY
 from django.http import HttpResponse
 from django.utils import timezone, translation
 
@@ -112,14 +113,33 @@ class LanguageMiddleware:
         return response
 
 
+# What a page asks for itself (a fetch, ``empty``) and what someone opens
+# (``document``). The rest the browser loads on its own: the images of a
+# message that arrived in a tab nobody looks at, the service worker and the
+# manifest of the installed app. A client that sends no Sec-Fetch-Dest (an
+# older browser) is counted.
+_PRESENCE_DESTINATIONS = {"", "document", "empty"}
+
+
+def _from_browser_session(request):
+    """Whether the request is the browser session of its user, not a client
+    holding a credential of its own: a script's API token, the password a
+    calendar or contacts app syncs with."""
+    session = getattr(request, "session", None)
+    return session is not None and session.get(SESSION_KEY) == str(request.user.pk)
+
+
 class PresenceMiddleware:
-    """Update user presence on every authenticated request.
+    """Update user presence on every request a person makes in the browser.
 
     Skipped for SSE streams and for requests the page flags as sent while
     nobody was in front of it (``page_attention.js``): a tab left open keeps
     refreshing on its own, and counting that as activity would hold back web
-    push on the user's other devices. Skipped for a prefetch too: the browser
-    may send one for a page nobody opens.
+    push on the user's other devices. The page can only flag what it fetches,
+    so what the browser loads by itself is skipped by its Sec-Fetch-Dest.
+    Skipped for a prefetch too: the browser may send one for a page nobody
+    opens. And for API tokens and DAV clients, which sync while their owner
+    is away.
     """
 
     def __init__(self, get_response):
@@ -132,7 +152,9 @@ class PresenceMiddleware:
             and request.user.is_authenticated
             and not getattr(request, "_is_sse_stream", False)
             and not request.headers.get("X-Page-Unattended")
+            and request.headers.get("Sec-Fetch-Dest", "") in _PRESENCE_DESTINATIONS
             and not is_speculative(request)
+            and _from_browser_session(request)
         ):
             presence_service.touch(request.user.id)
         return response

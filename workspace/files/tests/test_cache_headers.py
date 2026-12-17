@@ -80,6 +80,20 @@ class ContentRevalidationTests(APITestCase):
         self.assertEqual(response.status_code, 304)
         opened.assert_not_called()
 
+    def test_any_version_is_not_answered_for_a_file_without_bytes(self):
+        """A row can stand before its bytes do (a WebDAV upload in progress):
+        ``*`` asks whether a representation exists, and there is none."""
+        empty = File.objects.create(
+            owner=self.user,
+            name="uploading.txt",
+            node_type=File.NodeType.FILE,
+            mime_type="text/plain",
+        )
+        response = self.client.get(
+            f"/api/v1/files/{empty.uuid}/download", HTTP_IF_NONE_MATCH="*"
+        )
+        self.assertEqual(response.status_code, 404)
+
     def test_another_version_is_sent_again(self):
         response, opened = self._revalidate("content", 'W/"another-version"')
         self.assertEqual(response.status_code, 200)

@@ -76,11 +76,13 @@ def not_modified(request, file_obj, *, cache_control=PRIVATE):
 
     The comparison is weak (RFC 9110 section 13.1.2): the compression
     middleware hands a compressed body out under ``W/`` and this tag, and the
-    browser sends it back as it got it.
+    browser sends it back as it got it. ``*`` is left to the middleware, which
+    only answers it for a response that exists: a row can stand before its
+    bytes do (a WebDAV upload in progress).
     """
     etag = file_etag(file_obj)
     held = parse_etags(request.META.get("HTTP_IF_NONE_MATCH", ""))
-    if "*" not in held and etag not in {tag.removeprefix("W/") for tag in held}:
+    if etag not in {tag.removeprefix("W/") for tag in held}:
         return None
     response = HttpResponse(status=304)
     response["ETag"] = etag

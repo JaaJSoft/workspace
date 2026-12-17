@@ -9,6 +9,10 @@ MIDDLEWARE = [
     # until a view declares its own policy with csp.decorators.csp.
     "csp.middleware.CSPMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
+    # Outside the conditional GET: the ETag hashes the page whatever coding it
+    # travels in, and a 304 is never compressed first. WhiteNoise, further
+    # out, serves the static files it compressed when they were collected.
+    "django_http_compression.middleware.HttpCompressionMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     # HTTP conditional GET support (ETags & Last-Modified headers for browser caching)
     "workspace.common.middleware.ConditionalGetMiddleware",
@@ -35,15 +39,17 @@ MIDDLEWARE = [
     "workspace.users.middleware.PresenceMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    "django_http_compression.middleware.HttpCompressionMiddleware",
     "django_prometheus.middleware.PrometheusAfterMiddleware",
 ]
 
-# Add Debug Toolbar middleware only in DEBUG mode and not during tests
+# Add Debug Toolbar middleware only in DEBUG mode and not during tests. Inside
+# the compression, as it requires, and inside the conditional GET: the toolbar
+# it injects is part of the ETag, so a page never comes back as a 304 with the
+# toolbar of another request.
 if DEBUG and not TESTING:
-    compression_idx = MIDDLEWARE.index(
-        "django_http_compression.middleware.HttpCompressionMiddleware"
+    conditional_get_idx = MIDDLEWARE.index(
+        "workspace.common.middleware.ConditionalGetMiddleware"
     )
     MIDDLEWARE.insert(
-        compression_idx + 1, "debug_toolbar.middleware.DebugToolbarMiddleware"
+        conditional_get_idx + 1, "debug_toolbar.middleware.DebugToolbarMiddleware"
     )

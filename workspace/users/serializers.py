@@ -59,7 +59,13 @@ class UserSerializer(UserSummarySerializer):
     @extend_schema_field(InstantField(allow_null=True))
     def get_last_seen_at(self, user):
         seen = user.last_seen
-        return InstantField().to_representation(seen) if seen else None
+        if not seen:
+            return None
+        # Shown to the half minute: an answer showing it stays the same between
+        # two requests closer than that, so its ETag answers a 304. The status
+        # is worked out from the exact sighting.
+        shown = seen.replace(second=seen.second - seen.second % 30, microsecond=0)
+        return InstantField().to_representation(shown)
 
 
 class ProfileSerializer(UserSerializer):

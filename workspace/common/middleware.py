@@ -18,11 +18,14 @@ PAGE_HEADERS = (HAS_MORE_HEADER, TOTAL_COUNT_HEADER)
 
 
 class ConditionalGetMiddleware(DjangoConditionalGetMiddleware):
-    """Django's conditional GET, with an ETag that covers a list page's headers.
+    """Django's conditional GET, with a weak ETag that covers a list page's headers.
 
-    Django hashes the body alone, so a page whose rows stayed while its total
-    or its next page changed would match, and the client would go on reading
-    the total it stored. A response without those headers gets Django's ETag.
+    The tag is weak from the start: the compression middleware, further out,
+    weakens the tag of a 200 it compresses and leaves a 304 alone, and a 304
+    must carry the tag its 200 would (RFC 9110 section 15.4.5). Django hashes
+    the body alone, so a page whose rows stayed while its total or its next
+    page changed would match, and the client would go on reading the total
+    it stored: the tag covers those headers too.
     """
 
     def process_response(self, request, response):
@@ -32,13 +35,12 @@ class ConditionalGetMiddleware(DjangoConditionalGetMiddleware):
             and not response.streaming
             and response.content
             and self.needs_etag(response)
-            and any(response.has_header(name) for name in PAGE_HEADERS)
         ):
             digest = md5(response.content, usedforsecurity=False)
             for name in PAGE_HEADERS:
                 if response.has_header(name):
                     digest.update(f"\n{name}: {response[name]}".encode())
-            response.headers["ETag"] = quote_etag(digest.hexdigest())
+            response.headers["ETag"] = "W/" + quote_etag(digest.hexdigest())
         return super().process_response(request, response)
 
 

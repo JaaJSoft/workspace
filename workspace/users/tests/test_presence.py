@@ -88,6 +88,36 @@ class TouchTests(PresenceTestMixin, TestCase):
         raw = cache.get(f"presence:{self.user.pk}")
         self.assertIsNotNone(raw)
 
+    def test_the_status_follows_the_last_request(self):
+        """Seen at 0 and 29 seconds: still online at 120, the two minutes
+        running from the last request."""
+        start = timezone.now()
+        for offset in (0, 29):
+            at = start + timedelta(seconds=offset)
+            with patch("django.utils.timezone.now", return_value=at):
+                presence_service.touch(self.user.pk)
+
+        at = start + timedelta(seconds=120)
+        with patch("django.utils.timezone.now", return_value=at):
+            self.assertEqual(presence_service.get_status(self.user.pk), "online")
+
+    def test_a_profile_read_again_within_its_half_minute_revalidates(self):
+        """The sighting it shows moves by half minutes: read again within one,
+        with nothing else new, a profile answers a 304."""
+        self.client.force_login(self.user)
+        start = timezone.now().replace(second=1, microsecond=0)
+
+        def read(offset, **headers):
+            at = start + timedelta(seconds=offset)
+            with patch("django.utils.timezone.now", return_value=at):
+                return self.client.get("/api/v1/users/me", **headers)
+
+        # The first read signs the user in as seen: the next ones show it.
+        read(0)
+        etag = read(5)["ETag"]
+
+        self.assertEqual(read(10, HTTP_IF_NONE_MATCH=etag).status_code, 304)
+
     def test_touch_skips_public_cache_for_invisible(self):
         UserPresence.objects.create(user=self.user, last_seen=timezone.now())
         presence_service.set_manual_status(self.user, "invisible")

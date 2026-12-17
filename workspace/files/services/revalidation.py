@@ -25,10 +25,13 @@ def not_modified(request, etag, *, cache_control=PRIVATE):
     a row can stand before its bytes do (a WebDAV upload in progress).
     """
     held = parse_etags(request.META.get("HTTP_IF_NONE_MATCH", ""))
-    if etag not in {tag.removeprefix("W/") for tag in held}:
+    matched = next((tag for tag in held if tag.removeprefix("W/") == etag), None)
+    if matched is None:
         return None
     # No Content-Type: a cache lays the 304's headers over the stored response.
     response = HttpResponseNotModified()
-    response["ETag"] = etag
+    # The tag in the form the client holds: what its 200 carried, weakened if
+    # the compression middleware sent it compressed, which the 304 must repeat.
+    response["ETag"] = matched
     response["Cache-Control"] = cache_control
     return response

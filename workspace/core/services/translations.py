@@ -1,7 +1,10 @@
 """Where the interface strings every module shares are translated."""
 
+import functools
+import hashlib
 from pathlib import Path
 
+import django
 from django.apps import apps
 
 # The module whose catalogs hold the strings every module shares ("Cancel",
@@ -31,3 +34,31 @@ def shared_catalogs(module_dir, domain):
         for name in domains
         for catalog in locale_dir.glob(f"*/LC_MESSAGES/{name}.po")
     )
+
+
+@functools.cache
+def catalog_version():
+    """The token the shell links the JavaScript catalog under.
+
+    The catalog is kept for good under its URL, so the token changes with
+    anything it serves: every compiled catalog of the workspace modules, and
+    Django, which writes the script around them. A version the app calls
+    itself would not do: a build of main, or a release rebuilt with other
+    translations, keeps the same one. Read once per process: the files only
+    change with a deployment.
+    """
+    compiled = sorted(
+        catalog
+        for app in apps.get_app_configs()
+        if app.name.startswith("workspace.")
+        for catalog in (Path(app.path) / "locale").glob("*/LC_MESSAGES/*.mo")
+    )
+    return catalog_fingerprint(compiled, django.get_version())
+
+
+def catalog_fingerprint(compiled, django_version):
+    """A short digest of the *compiled* catalog files and of *django_version*."""
+    digest = hashlib.sha256(django_version.encode())
+    for path in compiled:
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:12]

@@ -199,7 +199,8 @@ class StreamView(APIView):
             _event_stream(request, wanted),
             content_type="text/event-stream",
         )
-        response["Cache-Control"] = "no-cache, no-transform"
+        # One user's events: never a shared cache's to keep.
+        response["Cache-Control"] = "private, no-cache, no-transform"
         response["X-Accel-Buffering"] = "no"
         response.streaming = True
         response["Content-Encoding"] = "identity"

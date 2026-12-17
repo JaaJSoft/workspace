@@ -14,7 +14,7 @@ from datetime import datetime
 from django.db.models import F, Q
 
 from workspace.common.datetimes import localtime_or_utc
-from workspace.files.services.image_edits import edit_version
+from workspace.files.services.thumbnails.versions import thumbnail_version
 
 from ..models import MediaItem
 
@@ -43,7 +43,7 @@ def map_points(files, tz):
     a small download: ``[uuid, latitude, longitude, month, is_video,
     sensitive_level, thumbnail]``. ``month`` is :func:`month_index`, None
     for an undated photo; ``thumbnail`` is None while the file has none,
-    else the edit version its URL carries ("" for an unedited image).
+    else the version its URL carries ("" for one never drawn again).
     """
     rows = (
         located(files)
@@ -56,7 +56,7 @@ def map_points(files, tz):
             "media_item__media_type",
             "media_item__sensitive_level",
             "has_thumbnail",
-            "image_edit",
+            "thumbnail_revision",
         )
     )
     return [
@@ -67,7 +67,7 @@ def map_points(files, tz):
             month_index(taken_at, tz) if taken_at is not None else None,
             int(media_type == MediaItem.MediaType.VIDEO),
             sensitive_level,
-            edit_version(image_edit) if has_thumbnail else None,
+            thumbnail_version(revision) if has_thumbnail else None,
         ]
         for (
             uuid,
@@ -77,7 +77,7 @@ def map_points(files, tz):
             media_type,
             sensitive_level,
             has_thumbnail,
-            image_edit,
+            revision,
         ) in rows
     ]
 

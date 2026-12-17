@@ -4,12 +4,17 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.http import FileResponse
 from django.test import TestCase
 from rest_framework.test import APITestCase
 
-from workspace.files.models import File
+from workspace.files.models import File, FileShareLink
+from workspace.files.services.content_writes import update_content
+from workspace.files.services.thumbnails.generation import get_thumbnail_path
+from workspace.files.templatetags.file_filters import thumbnail_url
 from workspace.files.views import content as content_views
+from workspace.files.views import share_links as share_link_views
 
 User = get_user_model()
 
@@ -94,7 +99,120 @@ class ContentRevalidationTests(APITestCase):
         )
         self.assertEqual(response.status_code, 404)
 
+    def test_a_304_names_no_type(self):
+        """A cache lays the headers of a 304 over the response it stored: a
+        type there would relabel the bytes it holds."""
+        response = self.client.get(
+            f"/api/v1/files/{self.file.uuid}/content", HTTP_IF_NONE_MATCH=self.etag
+        )
+
+        self.assertEqual(response.status_code, 304)
+        self.assertFalse(response.has_header("Content-Type"))
+
     def test_another_version_is_sent_again(self):
         response, opened = self._revalidate("content", 'W/"another-version"')
         self.assertEqual(response.status_code, 200)
         opened.assert_called_once()
+
+
+def _consume(response):
+    if response.streaming:
+        b"".join(response.streaming_content)
+    return response
+
+
+class ThumbnailVersionTests(APITestCase):
+    """A thumbnail is cached for a day under its URL: a new drawing needs a new one."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="thumbs", password="x")
+        self.client.force_authenticate(user=self.user)
+        self.file = File.objects.create(
+            owner=self.user,
+            name="photo.jpg",
+            node_type=File.NodeType.FILE,
+            mime_type="image/jpeg",
+            has_thumbnail=True,
+            content=ContentFile(b"first bytes", name="photo.jpg"),
+        )
+        self.thumb = get_thumbnail_path(self.file.uuid)
+        default_storage.save(self.thumb, ContentFile(b"webp"))
+        self.addCleanup(default_storage.delete, self.thumb)
+
+    def _redrawn(self):
+        """The row once the thumbnail of what it holds now is drawn."""
+        File.objects.filter(pk=self.file.pk).update(has_thumbnail=True)
+        return File.objects.get(pk=self.file.pk)
+
+    def test_new_bytes_give_the_thumbnail_a_new_url(self):
+        """The grid's URL only followed the edit: a replaced photo kept its
+        previous thumbnail for a day."""
+        before = thumbnail_url(self.file)
+
+        update_content(self.file, ContentFile(b"other bytes", name="photo.jpg"))
+
+        self.assertNotEqual(thumbnail_url(self._redrawn()), before)
+
+    def test_the_tag_of_a_thumbnail_follows_its_drawing(self):
+        url = f"/api/v1/files/{self.file.uuid}/thumbnail"
+        first = _consume(self.client.get(url))
+        # An edit redraws the thumbnail and leaves the bytes, and their date, alone.
+        File.objects.filter(pk=self.file.pk).update(thumbnail_revision=3)
+
+        again = _consume(self.client.get(url, HTTP_IF_NONE_MATCH=first["ETag"]))
+
+        self.assertEqual(again.status_code, 200)
+
+
+class SharedLinkRevalidationTests(APITestCase):
+    """Bytes read through a public link carry a validator, like the app's own."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="sharer", password="x")
+        self.file = File.objects.create(
+            owner=self.user,
+            name="notes.txt",
+            node_type=File.NodeType.FILE,
+            mime_type="text/plain",
+            size=5,
+            has_thumbnail=True,
+            content=ContentFile(b"hello", name="notes.txt"),
+        )
+        self.link = FileShareLink.objects.create(file=self.file, created_by=self.user)
+        self.thumb = get_thumbnail_path(self.file.uuid)
+        default_storage.save(self.thumb, ContentFile(b"webp"))
+        self.addCleanup(default_storage.delete, self.thumb)
+
+    def _url(self, endpoint):
+        return f"/api/v1/files/shared/{self.link.token}/{endpoint}"
+
+    def test_content_the_visitor_holds_is_not_sent_again(self):
+        first = _consume(self.client.get(self._url("content")))
+        self.assertTrue(first.has_header("ETag"))
+
+        with mock.patch.object(
+            share_link_views,
+            "serve_with_ranges",
+            wraps=share_link_views.serve_with_ranges,
+        ) as served:
+            again = self.client.get(
+                self._url("content"), HTTP_IF_NONE_MATCH=first["ETag"]
+            )
+
+        self.assertEqual(again.status_code, 304)
+        served.assert_not_called()
+
+    def test_a_thumbnail_the_visitor_holds_is_not_sent_again(self):
+        first = _consume(self.client.get(self._url("thumbnail")))
+        self.assertEqual(first["Cache-Control"], "public, max-age=3600")
+
+        with mock.patch.object(
+            share_link_views, "FileResponse", wraps=FileResponse
+        ) as opened:
+            again = self.client.get(
+                self._url("thumbnail"), HTTP_IF_NONE_MATCH=first["ETag"]
+            )
+
+        self.assertEqual(again.status_code, 304)
+        self.assertEqual(again["Cache-Control"], "public, max-age=3600")
+        opened.assert_not_called()

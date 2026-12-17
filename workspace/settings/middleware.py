@@ -14,7 +14,7 @@ MIDDLEWARE = [
     "workspace.common.middleware.ConditionalGetMiddleware",
     # Below ConditionalGetMiddleware so the header is set before the ETag/304
     # is computed (the 304 copies Cache-Control from the full response)
-    "workspace.common.middleware.HtmlCacheControlMiddleware",
+    "workspace.common.middleware.CacheControlMiddleware",
     "django.middleware.common.CommonMiddleware",
     # Ahead of every other view hook: a refused prefetch must not reach the
     # view, nor anything that runs on its behalf.

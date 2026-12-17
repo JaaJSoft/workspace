@@ -27,7 +27,7 @@ from workspace.files.sensitivity import (
     sensitive_level,
 )
 from workspace.files.services.filetype import get_viewer_by_slug
-from workspace.files.services.image_edits import versioned_thumbnail_url
+from workspace.files.services.thumbnails.versions import versioned_thumbnail_url
 from workspace.files.ui.viewers import (
     ViewerRegistry,
     render_viewer_panel,

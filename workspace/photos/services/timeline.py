@@ -58,7 +58,7 @@ from workspace.common.uuids import UUID_PATTERN
 from workspace.files.actions import ActionRegistry
 from workspace.files.models import File, FileFavorite
 from workspace.files.queries import get_permissions_bulk
-from workspace.files.services.image_edits import versioned_thumbnail_url
+from workspace.files.services.thumbnails.versions import versioned_thumbnail_url
 from workspace.photos.models import AlbumItem, MediaItem
 from workspace.photos.services.capture_details import can_edit_capture_details
 

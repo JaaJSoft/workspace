@@ -4,7 +4,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
-from django.contrib.auth.views import LoginView
+from django.contrib.auth.views import LoginView, LogoutView
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -45,6 +45,22 @@ MONTH_ABBREVIATIONS = (
     pgettext_lazy("abbreviated month", "Nov"),
     pgettext_lazy("abbreviated month", "Dec"),
 )
+
+
+class WorkspaceLogoutView(LogoutView):
+    """Sign out, and have the browser drop what it kept of the session.
+
+    Its HTTP cache holds the pages, lists and files of the user leaving,
+    stored ``private`` for them alone, and its back-forward cache their last
+    pages: on a shared computer the next person would page back into them.
+    ``Clear-Site-Data: "cache"`` drops both, on a secure origin. The pages
+    the service worker kept go with the sign out too (``sw.js``).
+    """
+
+    def post(self, request, *args, **kwargs):
+        response = super().post(request, *args, **kwargs)
+        response["Clear-Site-Data"] = '"cache"'
+        return response
 
 
 class WorkspaceLoginView(LoginView):

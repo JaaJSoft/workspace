@@ -42,14 +42,16 @@ class ConditionalGetMiddleware(DjangoConditionalGetMiddleware):
         return super().process_response(request, response)
 
 
-class HtmlCacheControlMiddleware:
-    """Set ``Cache-Control: private, no-cache`` and ``Vary: X-Alpine-Request``
-    on HTML responses.
+class CacheControlMiddleware:
+    """Set ``Cache-Control: private, no-cache`` on every response that names no
+    policy, and ``Vary: X-Alpine-Request`` on HTML ones.
 
     Without an explicit policy, freshness is left to per-browser heuristics
-    (RFC 9111 section 4.2.2). ``no-cache`` means "store, but revalidate
-    before reuse", so repeat navigations hit the ETag path and cost a 304.
-    Never use ``no-store`` here: it disables the bfcache and makes
+    (RFC 9111 section 4.2.2), and nothing keeps a shared cache from storing
+    one user's answer: a page, a JSON list, a download. ``private`` keeps it
+    to that user's browser; ``no-cache`` means "store, but revalidate before
+    reuse", so a repeat request hits the ETag path and costs a 304. Never
+    use ``no-store`` here: it disables the bfcache and makes
     ConditionalGetMiddleware skip the ETag entirely.
 
     A page and the fragment alpine-ajax swaps into it often share a URL. Back
@@ -58,7 +60,8 @@ class HtmlCacheControlMiddleware:
     going back to a page whose last fetch was a swap shows the bare fragment.
 
     Responses that already declare a policy (thumbnails, SSE, the API's
-    CacheControlMixin) keep it, and non-HTML responses are returned unchanged.
+    CacheControlMixin) keep it. Static files never get here: WhiteNoise
+    answers them further out.
     """
 
     def __init__(self, get_response):
@@ -66,9 +69,8 @@ class HtmlCacheControlMiddleware:
 
     def __call__(self, request):
         response = self.get_response(request)
-        if not response.get("Content-Type", "").startswith("text/html"):
-            return response
-        patch_vary_headers(response, ["X-Alpine-Request"])
+        if response.get("Content-Type", "").startswith("text/html"):
+            patch_vary_headers(response, ["X-Alpine-Request"])
         if not response.get("Cache-Control"):
             response["Cache-Control"] = "private, no-cache"
         return response

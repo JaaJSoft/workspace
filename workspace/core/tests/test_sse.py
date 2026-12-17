@@ -567,6 +567,13 @@ class StreamOfASignedInPageTests(TestCase):
             chunks = [chunk.decode() for chunk in response.streaming_content]
         return [event["type"] for event in _payloads(chunks)]
 
+    def test_a_stream_is_kept_by_no_shared_cache(self):
+        """One user's events, at a URL everyone shares."""
+        with patch.object(sse, "_event_stream", return_value=iter(())):
+            response = self.client.get("/api/v1/stream")
+
+        self.assertEqual(response["Cache-Control"], "private, no-cache, no-transform")
+
     def test_a_page_still_signed_in_is_sent_what_happens(self):
         self.assertEqual(
             self._stream(lambda: None), ["x.thing.happened", "x.thing.happened"]

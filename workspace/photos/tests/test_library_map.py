@@ -172,15 +172,16 @@ class LibraryMapQueryTests(TestCase):
     def test_point_names_the_thumbnail_version(self):
         File.objects.filter(pk=self.paris.pk).update(has_thumbnail=False)
         File.objects.filter(pk=self.fiji.pk).update(has_thumbnail=True, image_edit=None)
+        # Bumped by every write that changes the drawing: new bytes, an edit.
         File.objects.filter(pk=self.samoa.pk).update(
-            has_thumbnail=True, image_edit={"rotation": 90}
+            has_thumbnail=True, thumbnail_revision=2
         )
 
         thumbnails = {p[0]: p[6] for p in map_points(library_files(self.user), UTC)}
 
         self.assertIsNone(thumbnails[str(self.paris.uuid)])
         self.assertEqual(thumbnails[str(self.fiji.uuid)], "")
-        self.assertTrue(thumbnails[str(self.samoa.uuid)])
+        self.assertEqual(thumbnails[str(self.samoa.uuid)], "2")
 
     def test_in_area(self):
         area = parse_area("2,48,3,49")

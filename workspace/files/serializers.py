@@ -1826,7 +1826,7 @@ class ImageEditResultSerializer(serializers.Serializer):
         allow_null=True, help_text="The edit now shown; null back on the original."
     )
     version = serializers.CharField(
-        help_text="The token the thumbnail URL carries for this edit."
+        help_text="The token the thumbnail URL carries once drawn with this edit."
     )
     thumbnail_ready = serializers.BooleanField(
         help_text=(

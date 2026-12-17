@@ -97,8 +97,9 @@ class EditedTileTests(TestCase):
             width=3000,
             height=2000,
         )
+        # As save_image_edit leaves it once the edit is drawn.
         File.objects.filter(pk=self.photo.pk).update(
-            has_thumbnail=True, image_edit={"rotation": 90}
+            has_thumbnail=True, image_edit={"rotation": 90}, thumbnail_revision=1
         )
 
     def tearDown(self):
@@ -111,7 +112,7 @@ class EditedTileTests(TestCase):
         tile = html[html.rindex("<div", 0, start) : html.index("</button>", start)]
         self.assertIn("--tile-aspect: 0.6667", tile)
         self.assertIn('data-width="3000"', tile)
-        self.assertRegex(tile, r"/thumbnail\?v=[0-9a-f]{12}&amp;size=128 ")
+        self.assertIn("/thumbnail?v=1&amp;size=128 ", tile)
 
     def test_srcset_reads_the_turned_size(self):
         turned = SimpleNamespace(

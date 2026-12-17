@@ -26,7 +26,9 @@ from workspace.files.serializers import (
 )
 from workspace.files.services.downloads import edited_download_response, zip_stream
 from workspace.files.services.image_edits import downloads_edited
+from workspace.files.services.revalidation import PRIVATE, file_etag, not_modified
 from workspace.files.services.thumbnails.generation import thumbnail_variant_path
+from workspace.files.services.thumbnails.versions import thumbnail_etag
 
 from ..queries import album_files
 from ..services.album_renditions import (
@@ -39,6 +41,16 @@ from .context import AlbumContextMixin
 _BYTES = {200: OpenApiResponse(description="The bytes.")}
 
 
+def _not_modified_unless_ranged(request, etag):
+    """A 304 when the client holds *etag* and asks for the whole of it, else None.
+
+    A Range asks for a slice, not for a revalidation.
+    """
+    if "HTTP_RANGE" in request.META:
+        return None
+    return not_modified(request, etag)
+
+
 def thumbnail_response(request, file_obj, *, cache_control):
     """*file_obj*'s WebP thumbnail at the ``?size=`` asked for, a 400 for a
     size there is none of, or a 404 when it has none."""
@@ -46,8 +58,13 @@ def thumbnail_response(request, file_obj, *, cache_control):
     query.is_valid(raise_exception=True)
     if not file_obj.has_thumbnail:
         raise Http404
+    etag = thumbnail_etag(file_obj)
+    unchanged = not_modified(request, etag, cache_control=cache_control)
+    if unchanged:
+        return unchanged
     path = thumbnail_variant_path(file_obj.uuid, query.validated_data["size"])
     response = FileResponse(default_storage.open(path, "rb"), content_type="image/webp")
+    response["ETag"] = etag
     response["Cache-Control"] = cache_control
     return response
 
@@ -63,6 +80,10 @@ def content_response(request, file_obj, *, attachment=False):
         response = edited_download_response(file_obj)
         if response is not None:
             return response
+    etag = file_etag(file_obj)
+    unchanged = _not_modified_unless_ranged(request, etag)
+    if unchanged:
+        return unchanged
     try:
         handle = file_obj.content.open("rb")
     except OSError:
@@ -73,7 +94,8 @@ def content_response(request, file_obj, *, attachment=False):
         file_handle=handle,
         file_size=file_obj.size or 0,
         content_type=file_obj.mime_type or "application/octet-stream",
-        cache_control="private, no-cache",
+        cache_control=PRIVATE,
+        etag=etag,
         **name,
     )
 
@@ -82,6 +104,12 @@ def rendition_response(request, file_obj):
     """What someone who may not download gets inline: the rendition of
     *file_obj* (``services.album_renditions``), never the original; a 404
     when none can be made, a 503 while another request is making it."""
+    # Served at the URL of the original to whoever may not download it: a tag
+    # of its own, so a browser holding one never revalidates it as the other.
+    etag = file_etag(file_obj, variant="rendition")
+    unchanged = _not_modified_unless_ranged(request, etag)
+    if unchanged:
+        return unchanged
     try:
         path, content_type = rendition(file_obj)
     except RenditionUnavailable:
@@ -99,7 +127,8 @@ def rendition_response(request, file_obj):
         file_handle=default_storage.open(path, "rb"),
         file_size=default_storage.size(path),
         content_type=content_type,
-        cache_control="private, no-cache",
+        cache_control=PRIVATE,
+        etag=etag,
         inline_filename=f"{stem}.{extension}",
     )
 

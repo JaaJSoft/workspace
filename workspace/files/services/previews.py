@@ -15,6 +15,7 @@ from ..models import File
 from ..queries import get_permissions_bulk
 from ..sensitivity import with_sensitivity
 from .scanning.policy import is_blocked, with_scan
+from .thumbnails.versions import versioned_thumbnail_url
 
 OK = "ok"
 # In the trash, previewed only by who may still restore it: its name, nothing else.
@@ -40,9 +41,8 @@ def content_url(file_obj):
 def thumbnail_url(file_obj):
     if not file_obj.has_thumbnail:
         return None
-    return (
-        f"/api/v1/files/{file_obj.uuid}/thumbnail"
-        f"?size={THUMBNAIL_SIZE}&v={file_version(file_obj)}"
+    return versioned_thumbnail_url(
+        f"/api/v1/files/{file_obj.uuid}/thumbnail?size={THUMBNAIL_SIZE}", file_obj
     )
 
 

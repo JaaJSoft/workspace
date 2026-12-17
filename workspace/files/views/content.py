@@ -8,6 +8,7 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.http import FileResponse, HttpResponse, StreamingHttpResponse
 from django.utils import translation
+from django.utils.cache import parse_etags
 from django.utils.translation import gettext as _
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -71,10 +72,17 @@ def file_etag(file_obj):
 
 
 def not_modified(request, file_obj, *, cache_control=PRIVATE):
-    """A 304 when the client already holds this version, else None."""
+    """A 304 when the client already holds this version, else None.
+
+    The comparison is weak (RFC 9110 section 13.1.2): the compression
+    middleware hands a compressed body out under ``W/`` and this tag, and the
+    browser sends it back as it got it. ``*`` is left to the middleware, which
+    only answers it for a response that exists: a row can stand before its
+    bytes do (a WebDAV upload in progress).
+    """
     etag = file_etag(file_obj)
-    held = request.META.get("HTTP_IF_NONE_MATCH")
-    if not held or held.strip('"') != etag.strip('"'):
+    held = parse_etags(request.META.get("HTTP_IF_NONE_MATCH", ""))
+    if etag not in {tag.removeprefix("W/") for tag in held}:
         return None
     response = HttpResponse(status=304)
     response["ETag"] = etag

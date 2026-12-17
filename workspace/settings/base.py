@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from .env import env_bool, env_list, env_secret_key
+from .env import env_app_version, env_bool, env_list, env_secret_key
 
 # Fix MIME types for JavaScript modules on Windows
 mimetypes.add_type("application/javascript", ".js", True)
@@ -41,8 +41,9 @@ WSGI_APPLICATION = "workspace.wsgi.application"
 # run, so uploads never land in the checkout.
 TEST_RUNNER = "workspace.test_runner.MediaRootTestRunner"
 
-# Application version (from env, defaults to 'dev')
-APP_VERSION = os.getenv("APP_VERSION") or "dev"
+# Application version: APP_VERSION, else the release in pyproject.toml ("dev"
+# with DEBUG on).
+APP_VERSION = env_app_version(DEBUG, BASE_DIR / "pyproject.toml")
 
 # Audience that may reach modules flagged preview=True. Outside it a preview
 # module is hidden from the home page, nav, command palette and search, and its

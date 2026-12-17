@@ -1,12 +1,20 @@
 import os
+import subprocess
+import sys
 import tempfile
+import tomllib
 from pathlib import Path
 from unittest.mock import patch
 
+from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase
 
-from workspace.settings.env import available_cpus, env_non_negative_int
+from workspace.settings.env import (
+    available_cpus,
+    env_app_version,
+    env_non_negative_int,
+)
 
 PROBE = "WORKSPACE_TEST_PROBE_COUNT"
 
@@ -51,6 +59,54 @@ class EnvNonNegativeIntTests(SimpleTestCase):
         with patch.dict(os.environ, {PROBE: "yes"}):
             with self.assertRaisesMessage(ImproperlyConfigured, PROBE):
                 env_non_negative_int(PROBE)
+
+
+PYPROJECT = Path(settings.BASE_DIR) / "pyproject.toml"
+
+
+def _release():
+    with open(PYPROJECT, "rb") as manifest:
+        return tomllib.load(manifest)["project"]["version"]
+
+
+class EnvAppVersionTests(SimpleTestCase):
+    def test_the_environment_names_the_version(self):
+        with patch.dict(os.environ, {"APP_VERSION": "1.2.3-rc1"}):
+            self.assertEqual(env_app_version(False, PYPROJECT), "1.2.3-rc1")
+            self.assertEqual(env_app_version(True, PYPROJECT), "1.2.3-rc1")
+
+    def test_a_deployment_that_names_none_runs_the_release(self):
+        with patch.dict(os.environ, {"APP_VERSION": ""}):
+            self.assertEqual(env_app_version(False, PYPROJECT), _release())
+
+    def test_a_checkout_in_debug_runs_dev(self):
+        """Under ``dev`` the service worker keeps no static file."""
+        with patch.dict(os.environ, {"APP_VERSION": ""}):
+            self.assertEqual(env_app_version(True, PYPROJECT), "dev")
+
+    def test_an_image_without_the_variable_reads_the_release(self):
+        """The image sets DEBUG off and no APP_VERSION. Under ``dev`` every
+        upgrade kept the translation catalog browsers cached for a day and
+        the service worker's caches for good."""
+        env = {
+            **os.environ,
+            "DEBUG": "0",
+            "APP_VERSION": "",
+            "SECRET_KEY": "a-key-of-this-test-only-" + "x" * 32,
+        }
+        loaded = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "from workspace.settings import base; print(base.APP_VERSION)",
+            ],
+            cwd=settings.BASE_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(loaded.stdout.strip(), _release())
 
 
 @patch("os.process_cpu_count", return_value=20)

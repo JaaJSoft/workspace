@@ -394,14 +394,23 @@
 </div>
 
 <!-- Hidden logout form -->
+{% comment %}
+  The CSRF token is copied from the cookie once the page runs, never rendered
+  here: Django masks it afresh on every render, so a page carrying it would
+  never be the same twice and its ETag would never answer a 304. Filled at
+  start rather than on submit, so a script calling form.submit(), which fires
+  no submit event, still sends it.
+{% endcomment %}
 {% if user.is_authenticated %}
   <form
     id="logout-form"
     method="post"
     action="{% url 'logout' %}"
     class="hidden"
+    x-data
+    x-init="$el.elements.csrfmiddlewaretoken.value = getCSRFToken()"
   >
-    {% csrf_token %}
+    <input type="hidden" name="csrfmiddlewaretoken" value="" />
   </form>
 {% endif %}
 

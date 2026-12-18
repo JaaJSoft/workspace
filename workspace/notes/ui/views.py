@@ -57,18 +57,10 @@ def _sidebar_context(user):
     }
 
 
-@transaction.atomic
-def _ensure_default_folders(user):
-    """Find or create the Notes/Journal folder structure, return updated prefs.
+def _default_folders(user, prefs):
+    """The Notes and Journal folders *prefs* or their names point to, None for a missing one."""
+    folders = user_files_qs(user).filter(node_type=File.NodeType.FOLDER)
 
-    Runs once per user - subsequent calls are no-ops when both UUIDs are valid.
-    """
-    prefs = get_setting(user, "notes", "preferences", default={}) or {}
-    user_files = user_files_qs(user)
-    folders = user_files.filter(node_type=File.NodeType.FOLDER)
-    changed = False
-
-    # ── Notes folder ──
     # ``prefs`` may predate the API checking it: a malformed
     # ``defaultFolderUuid`` would otherwise crash the notes UI with
     # ValidationError -> 500 from UUIDField.to_python.
@@ -76,47 +68,61 @@ def _ensure_default_folders(user):
     default_folder_uuid = parse_uuid_or_none(prefs.get("defaultFolderUuid"))
     if default_folder_uuid is not None:
         notes_folder = folders.filter(uuid=default_folder_uuid).first()
-
     if not notes_folder:
         notes_folder = folders.filter(name="Notes", parent__isnull=True).first()
 
-    if not notes_folder:
-        notes_folder = tree.create_folder(
-            user,
-            "Notes",
-            icon="notebook-pen",
-            color="primary",
-            acting_user=user,
-        )
-        changed = True
-
-    # ── Journal folder ──
     journal_folder = None
     journal_folder_uuid = parse_uuid_or_none(prefs.get("journalFolderUuid"))
     if journal_folder_uuid is not None:
         journal_folder = folders.filter(uuid=journal_folder_uuid).first()
+    if not journal_folder and notes_folder:
+        journal_folder = folders.filter(name="Journal", parent=notes_folder).first()
 
-    if not journal_folder:
-        journal_folder = folders.filter(
-            name="Journal",
-            parent=notes_folder,
-        ).first()
+    return notes_folder, journal_folder
 
-    if not journal_folder:
-        journal_folder = tree.create_folder(
-            user,
-            "Journal",
-            parent=notes_folder,
-            icon="book-open",
-            color="success",
-            acting_user=user,
-        )
+
+def _create_default_folders(user, prefs):
+    """Create whichever of the Notes and Journal folders is missing; return both."""
+    with transaction.atomic():
+        # Looked up again in the transaction: on SQLite it only begins once
+        # any other writer has committed, so a first visit running alongside
+        # this one (a prefetch and its click) has created them by then.
+        notes_folder, journal_folder = _default_folders(user, prefs)
+        if not notes_folder:
+            notes_folder = tree.create_folder(
+                user,
+                "Notes",
+                icon="notebook-pen",
+                color="primary",
+                acting_user=user,
+            )
+        if not journal_folder:
+            journal_folder = tree.create_folder(
+                user,
+                "Journal",
+                parent=notes_folder,
+                icon="book-open",
+                color="success",
+                acting_user=user,
+            )
+    return notes_folder, journal_folder
+
+
+def _ensure_default_folders(user):
+    """Find or create the Notes/Journal folder structure, return updated prefs.
+
+    Once both folders exist it only reads: a page visit that opened a
+    transaction would hold SQLite's write lock while it waits on the cache.
+    """
+    prefs = get_setting(user, "notes", "preferences", default={}) or {}
+    notes_folder, journal_folder = _default_folders(user, prefs)
+    changed = False
+    if not notes_folder or not journal_folder:
+        notes_folder, journal_folder = _create_default_folders(user, prefs)
         changed = True
 
-    # ── Persist UUIDs ──
     default_uuid = str(notes_folder.uuid)
     journal_uuid = str(journal_folder.uuid)
-
     if (
         prefs.get("defaultFolderUuid") != default_uuid
         or prefs.get("journalFolderUuid") != journal_uuid

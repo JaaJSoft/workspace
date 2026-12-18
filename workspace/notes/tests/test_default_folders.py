@@ -3,13 +3,49 @@
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.base import ContentFile
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 
+from workspace.files.models import File
 from workspace.files.services import tree
 from workspace.notes.ui.views import _ensure_default_folders
 from workspace.users.services.settings import get_setting
 
 User = get_user_model()
+
+
+class ReturningVisitTests(TestCase):
+    """Once the folders exist, opening Notes writes nothing.
+
+    On SQLite every transaction takes the write lock at BEGIN, and a request
+    holding it while it waits on the cache stops every other writer of the
+    instance - in a gevent worker, every request of the worker.
+    """
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="returning", password="p")
+        self.client.force_login(self.user)
+        self.client.get("/notes")
+
+    def test_a_returning_visit_opens_no_transaction(self):
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get("/notes")
+
+        self.assertEqual(response.status_code, 200)
+        statements = [query["sql"] for query in queries.captured_queries]
+        self.assertTrue(statements)
+        self.assertEqual(
+            [sql for sql in statements if not sql.lstrip().startswith("SELECT")], []
+        )
+
+    def test_the_first_visit_still_creates_the_folders(self):
+        prefs = get_setting(self.user, "notes", "preferences")
+        notes = File.objects.get(uuid=prefs["defaultFolderUuid"])
+        journal = File.objects.get(uuid=prefs["journalFolderUuid"])
+
+        self.assertEqual((notes.name, notes.parent_id), ("Notes", None))
+        self.assertEqual((journal.name, journal.parent_id), ("Journal", notes.uuid))
 
 
 class EnsureDefaultFoldersTests(TestCase):

@@ -140,3 +140,81 @@ test('a message past the end of a stretch of the past is marked read on a watche
   await app.handleSSEMessage(incoming);
   assert.deepStrictEqual(calls.markAsRead, ['conv-1']);
 });
+
+// A reply landing in the open thread panel: reading the thread clears the
+// conversation's notification once nothing else in it is unread.
+function buildThreadApp({ attended = true } = {}) {
+  const page = { attended };
+  const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/sse.js', {
+    clearTimeout: () => {},
+    document: { getElementById: () => null },
+    pageAttention: { isAttended: () => page.attended },
+    chatThreadRouteTargets: (detail, state) => ({
+      mainFlow: false,
+      bumpRoot: detail.thread_root,
+      panel: state.openThreadRoot === detail.thread_root,
+    }),
+    dispatchEvent: () => {},
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+  });
+  const calls = { markThreadRead: [], markAsRead: [] };
+  const app = ctx.chatSseMixin();
+  Object.assign(app, {
+    conversations: [{ uuid: 'conv-1', unread_count: 0 }],
+    activeConversation: { uuid: 'conv-1' },
+    openThreadRoot: 'root-1',
+    chatPrefs: {},
+    isBotMessage: () => false,
+    _bumpRenderedReplyCount: () => {},
+    _listConversation: async () => {},
+    markThreadRead: (root) => { calls.markThreadRead.push(root); },
+    bumpThreadUnread: () => {},
+    markAsRead: async (id) => { calls.markAsRead.push(id); return true; },
+    refreshConversationItems: () => {},
+  });
+  return { app, calls, page };
+}
+
+const threadReply = { uuid: 'm-2', conversation: 'conv-1', thread_root: 'root-1' };
+
+test('a reply in the open thread is marked read while the page is watched', async () => {
+  const { app, calls } = buildThreadApp();
+
+  await app.handleSSEMessage(threadReply);
+
+  assert.deepStrictEqual(calls.markThreadRead, ['root-1']);
+});
+
+test('an unattended page leaves the reply in the open thread unread', async () => {
+  const { app, calls } = buildThreadApp({ attended: false });
+
+  await app.handleSSEMessage(threadReply);
+
+  assert.deepStrictEqual(calls.markThreadRead, []);
+});
+
+test('coming back to the page marks the waiting thread read', async () => {
+  const { app, calls, page } = buildThreadApp({ attended: false });
+  await app.handleSSEMessage(threadReply);
+
+  await app.catchUpUnreadOnReturn();
+  assert.deepStrictEqual(calls.markThreadRead, [], 'still away: nothing to catch up yet');
+
+  page.attended = true;
+  await app.catchUpUnreadOnReturn();
+  await app.catchUpUnreadOnReturn();
+
+  assert.deepStrictEqual(calls.markThreadRead, ['root-1'], 'once');
+  assert.deepStrictEqual(calls.markAsRead, [], 'the main flow had nothing waiting');
+});
+
+test('coming back after closing the thread does not mark it read', async () => {
+  const { app, calls, page } = buildThreadApp({ attended: false });
+  await app.handleSSEMessage(threadReply);
+  app.openThreadRoot = null;
+
+  page.attended = true;
+  await app.catchUpUnreadOnReturn();
+
+  assert.deepStrictEqual(calls.markThreadRead, []);
+});

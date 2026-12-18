@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-from django.contrib.auth import get_user_model
+from django.contrib.auth import SESSION_KEY, get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
 from django.http import HttpResponse, HttpResponseRedirect, StreamingHttpResponse
@@ -83,39 +83,65 @@ class PresenceMiddlewareTests(TestCase):
     def _get_middleware(self):
         return PresenceMiddleware(lambda request: HttpResponse("OK"))
 
+    def _request(self, **headers):
+        """A request of *self.user*'s browser session."""
+        request = self.factory.get("/page", **headers)
+        request.user = self.user
+        request.session = {SESSION_KEY: str(self.user.pk)}
+        return request
+
     @patch("workspace.users.middleware.presence_service")
     def test_touches_authenticated_user(self, mock_ps):
-        middleware = self._get_middleware()
-        request = self.factory.get("/page")
-        request.user = self.user
-        middleware(request)
+        self._get_middleware()(self._request())
         mock_ps.touch.assert_called_once_with(self.user.id)
+
+    @patch("workspace.users.middleware.presence_service")
+    def test_touches_for_a_fetch_and_a_navigation(self, mock_ps):
+        for destination in ("empty", "document"):
+            with self.subTest(destination=destination):
+                mock_ps.reset_mock()
+                self._get_middleware()(self._request(HTTP_SEC_FETCH_DEST=destination))
+                mock_ps.touch.assert_called_once_with(self.user.id)
 
     @patch("workspace.users.middleware.presence_service")
     def test_skips_anonymous_user(self, mock_ps):
         middleware = self._get_middleware()
         request = self.factory.get("/page")
         request.user = AnonymousUser()
+        request.session = {}
         middleware(request)
         mock_ps.touch.assert_not_called()
 
     @patch("workspace.users.middleware.presence_service")
     def test_skips_sse_stream(self, mock_ps):
-        middleware = self._get_middleware()
-        request = self.factory.get("/page")
-        request.user = self.user
+        request = self._request()
         request._is_sse_stream = True
-        middleware(request)
+        self._get_middleware()(request)
         mock_ps.touch.assert_not_called()
 
     @patch("workspace.users.middleware.presence_service")
     def test_skips_request_sent_from_unattended_page(self, mock_ps):
         # A tab left open refreshes on its own; that is not the user being
         # active, and counting it would hold back push on their other devices.
-        middleware = self._get_middleware()
-        request = self.factory.get("/page", HTTP_X_PAGE_UNATTENDED="1")
+        self._get_middleware()(self._request(HTTP_X_PAGE_UNATTENDED="1"))
+        mock_ps.touch.assert_not_called()
+
+    @patch("workspace.users.middleware.presence_service")
+    def test_skips_what_the_browser_loads_by_itself(self, mock_ps):
+        # The page cannot flag an image it renders: a message arriving in a
+        # tab nobody looks at would bring its reader back online.
+        for destination in ("image", "video", "manifest", "serviceworker", "iframe"):
+            with self.subTest(destination=destination):
+                self._get_middleware()(self._request(HTTP_SEC_FETCH_DEST=destination))
+                mock_ps.touch.assert_not_called()
+
+    @patch("workspace.users.middleware.presence_service")
+    def test_skips_a_user_authenticated_by_a_credential_of_their_own(self, mock_ps):
+        # An API token or a DAV password: a script or a sync, not the person.
+        request = self.factory.get("/page")
         request.user = self.user
-        middleware(request)
+        request.session = {}
+        self._get_middleware()(request)
         mock_ps.touch.assert_not_called()
 
     @patch("workspace.users.middleware.presence_service")

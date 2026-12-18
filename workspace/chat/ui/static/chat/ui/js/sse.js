@@ -40,6 +40,8 @@ window.chatSseMixin = function chatSseMixin() {
     // Conversation that received messages while it was open but nobody was
     // looking at the page. Marked read by catchUpUnreadOnReturn.
     unreadWhileAway: null,
+    // The same for a thread open in the panel.
+    threadUnreadWhileAway: null,
     _sseRefreshTimer: null,
     _sseRefreshPins: false,
     _sseRefreshConv: null,
@@ -59,8 +61,12 @@ window.chatSseMixin = function chatSseMixin() {
     },
 
     async catchUpUnreadOnReturn() {
+      if (!this._pageIsWatched()) return;
+      const rootUuid = this.threadUnreadWhileAway;
+      this.threadUnreadWhileAway = null;
+      if (rootUuid && this.openThreadRoot === rootUuid) this.markThreadRead(rootUuid);
       const convId = this.unreadWhileAway;
-      if (!convId || !this._pageIsWatched()) return;
+      if (!convId) return;
       // Claimed before the await so a second trigger does not post twice.
       this.unreadWhileAway = null;
       if (this.activeConversation?.uuid !== convId) return;
@@ -102,11 +108,14 @@ window.chatSseMixin = function chatSseMixin() {
       if (route.bumpRoot) {
         this._bumpRenderedReplyCount(route.bumpRoot);
         if (route.panel) {
-          // The user is looking at this thread, so the reply must not survive
-          // as unread: the server already counted it on both the participant
-          // row and the conversation badge, and only the read endpoint moves
-          // those back. Fire-and-forget, same as openThread's call.
-          this.markThreadRead(route.bumpRoot);
+          // The thread is on screen, so the reply must not survive as unread
+          // once someone looks: the server already counted it on both the
+          // participant row and the conversation badge, and only the read
+          // endpoint moves those back. Fire-and-forget, same as openThread's
+          // call. Not before then: the read clears the notification, and its
+          // push with it.
+          if (this._pageIsWatched()) this.markThreadRead(route.bumpRoot);
+          else this.threadUnreadWhileAway = route.bumpRoot;
           window.dispatchEvent(
             new CustomEvent('thread-reply-received', {
               detail: { root: route.bumpRoot, uuid: detail.uuid },

@@ -15,6 +15,7 @@ from workspace.chat.models import (
     ThreadParticipant,
 )
 from workspace.chat.services.rendering import render_message_body
+from workspace.notifications.services.notifications import notify_stream
 
 User = get_user_model()
 
@@ -180,6 +181,40 @@ class ThreadReadViewTests(TestCase):
         self.assertEqual(second.status_code, 204)
         self.membership.refresh_from_db()
         self.assertEqual(self.membership.unread_count, 2)
+
+    def _notify_alice(self):
+        (notification,) = notify_stream(
+            recipient_ids=[self.alice.pk],
+            source=self.conversation,
+            origin="chat",
+            title="bob",
+            body="a reply",
+        )
+        return notification
+
+    def test_reading_the_last_unread_thread_reads_the_conversation_notification(self):
+        # Someone reading a reply in the open thread panel has seen it: left
+        # unread, the notification would still ring their phone a minute
+        # later, once the push deferred while they were active is retried.
+        ConversationMember.objects.filter(pk=self.membership.pk).update(unread_count=3)
+        notification = self._notify_alice()
+        self.client.force_login(self.alice)
+
+        self.client.post(self.url)
+
+        notification.refresh_from_db()
+        self.assertIsNotNone(notification.read_at)
+
+    def test_a_notification_still_standing_for_other_messages_stays_unread(self):
+        notification = self._notify_alice()
+        self.client.force_login(self.alice)
+
+        self.client.post(self.url)
+
+        self.membership.refresh_from_db()
+        self.assertEqual(self.membership.unread_count, 2)
+        notification.refresh_from_db()
+        self.assertIsNone(notification.read_at)
 
     def test_the_conversation_badge_never_goes_negative(self):
         ConversationMember.objects.filter(pk=self.membership.pk).update(unread_count=1)

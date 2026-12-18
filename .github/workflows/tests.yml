@@ -170,6 +170,7 @@ jobs:
               - 'workspace/chat/services/pins.py'
               - 'workspace/chat/services/posting.py'
               - 'workspace/chat/services/reactions.py'
+              - 'workspace/chat/services/reading.py'
               - 'workspace/chat/views/goals.py'
               - 'workspace/chat/tests/test_write_races.py'
               - 'workspace/ai/tools.py'
@@ -826,7 +827,7 @@ jobs:
       # - chat test_write_races: two connections race a chat write between its
       #   read and its write (two first messages to one person, two goals past
       #   the cap, a post during a clear, a reaction or a pin during a delete,
-      #   a pin during a clear).
+      #   a pin during a clear, a post during a thread read).
       # - mail rule create race: two rules created at once take their own
       #   positions.
       # - vault test_write_races: two connections write what one vault holds (an

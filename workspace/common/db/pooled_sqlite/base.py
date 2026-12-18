@@ -22,6 +22,10 @@ The planner's statistics (``sqlite_stat1``) are read along with the schema,
 and an ANALYZE run elsewhere rewrites them without changing the schema
 version: a pooled connection plans with what it read when it opened until the
 schema changes. Whatever refreshes them changes the schema afterwards.
+
+Under gevent, the greenlets of a process also take turns at the write lock
+(``write_turns``): a connection never waits for it inside SQLite while
+another greenlet of its process holds it.
 """
 
 import os
@@ -30,6 +34,8 @@ import weakref
 from collections import deque
 
 from django.db.backends.sqlite3 import base
+
+from .write_turns import TurnTakingCursor, write_turn
 
 _pools = {}
 
@@ -92,6 +98,7 @@ class DatabaseWrapper(base.DatabaseWrapper):
 
     pool_size = 0
     _pool = None
+    _write_turn = None
 
     def get_connection_params(self):
         params = super().get_connection_params()
@@ -100,6 +107,12 @@ class DatabaseWrapper(base.DatabaseWrapper):
 
     def get_new_connection(self, conn_params):
         self._cursors = weakref.WeakSet()
+        if self._write_turn is None:
+            self._write_turn = write_turn(conn_params)
+            if self._write_turn is not None:
+                # A connection dropped without being closed hands its turn on
+                # once collected, as SQLite releases its lock then.
+                weakref.finalize(self, self._write_turn.release)
         self._pool = None
         if self.pool_size and not self.is_in_memory_db():
             key = repr((sorted(conn_params.items()), self.init_commands))
@@ -118,14 +131,35 @@ class DatabaseWrapper(base.DatabaseWrapper):
         return raw
 
     def create_cursor(self, name=None):
-        cursor = super().create_cursor(name)
+        cursor = self.connection.cursor(factory=TurnTakingCursor)
+        cursor.turn = self._write_turn
         self._cursors.add(cursor)
         return cursor
 
+    def _commit(self):
+        try:
+            return super()._commit()
+        finally:
+            self._settle_write_turn()
+
+    def _rollback(self):
+        try:
+            return super()._rollback()
+        finally:
+            self._settle_write_turn()
+
+    def _settle_write_turn(self):
+        if self._write_turn is not None and self.connection is not None:
+            self._write_turn.settle(self.connection)
+
     def _close(self):
-        if self.connection is not None and self._hand_back(self.connection):
-            return
-        super()._close()
+        try:
+            if self.connection is not None and self._hand_back(self.connection):
+                return
+            super()._close()
+        finally:
+            if self._write_turn is not None:
+                self._write_turn.release()
 
     def _hand_back(self, raw):
         """Give the connection to the pool, if it can serve another request as is."""

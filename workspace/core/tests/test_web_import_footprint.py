@@ -1,9 +1,10 @@
-"""A web worker boots without the libraries only background tasks use.
+"""A web server boots without the libraries only background tasks use.
 
-gunicorn does not preload the app, so every worker imports it on its own and
-pays for each of these once per worker. They come in through innocent-looking
-paths (an app's ready(), an admin module, a service importing a task module to
-call .delay()), so the only reliable check is to boot one and look.
+What the app imports at boot, the gunicorn master loads before it forks the
+workers, and the web container holds it for as long as it runs. These come in
+through innocent-looking paths (an app's ready(), an admin module, a service
+importing a task module to call .delay()), so the only reliable check is to
+boot one and look.
 """
 
 import json

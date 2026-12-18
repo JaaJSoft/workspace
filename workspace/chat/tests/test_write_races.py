@@ -29,13 +29,14 @@ from workspace.chat.models import (
     MessageAttachment,
     PinnedMessage,
     Reaction,
+    ThreadParticipant,
 )
 from workspace.chat.services.conversations import get_or_create_dm
 from workspace.chat.services.deletion import clear_conversation, soft_delete_message
 from workspace.chat.services.pins import pin_message
 from workspace.chat.services.posting import post_message
 from workspace.chat.services.reactions import set_reaction
-from workspace.chat.services.reading import read_thread
+from workspace.chat.services.reading import mark_conversation_read, read_thread
 from workspace.common.tests.races import in_thread
 from workspace.notifications.models import Notification
 
@@ -411,3 +412,115 @@ class ThreadReadDuringPostTests(TransactionTestCase):
                 recipient=reader, conversation=conv, read_at__isnull=True
             ).exists()
         )
+
+    def test_a_message_posted_while_a_thread_with_replies_is_read_keeps_its_notification(
+        self, _sse
+    ):
+        """The same, when the reader has replies to clear: the read takes its
+        transaction at once, and the badge it reads under its lock makes the
+        post wait."""
+        author = User.objects.create_user(username="author", password="pw")
+        reader = User.objects.create_user(username="reader", password="pw")
+        conv = Conversation.objects.create(
+            kind=Conversation.Kind.GROUP, created_by=author
+        )
+        ConversationMember.objects.create(conversation=conv, user=author)
+        ConversationMember.objects.create(
+            conversation=conv, user=reader, unread_count=1
+        )
+        root = Message.objects.create(conversation=conv, author=reader, body="root")
+        ThreadParticipant.objects.create(root_message=root, user=reader, unread_count=1)
+        post_done = threading.Event()
+
+        def is_locked_badge_read(sql):
+            return (
+                sql.startswith("SELECT")
+                and '"chat_conversationmember"' in sql
+                and "FOR UPDATE" in sql
+            )
+
+        wrapper = pause_after(is_locked_badge_read, post_done)
+
+        def read():
+            with connection.execute_wrapper(wrapper), transaction.atomic():
+                read_thread(root, reader)
+
+        thread = in_thread(read)
+        self.assertTrue(wrapper.paused.wait(5))
+        post_message(conv, author, "while you read")
+        post_done.set()
+        thread.join(10)
+
+        self.assertEqual(
+            ThreadParticipant.objects.get(root_message=root, user=reader).unread_count,
+            0,
+        )
+        self.assertEqual(
+            ConversationMember.objects.get(conversation=conv, user=reader).unread_count,
+            1,
+        )
+        self.assertTrue(
+            Notification.objects.filter(
+                recipient=reader, conversation=conv, read_at__isnull=True
+            ).exists()
+        )
+
+
+@ON_POSTGRES
+@mock.patch("workspace.core.events.push_event")
+class ConversationReadDuringPostTests(TransactionTestCase):
+    """Marking a conversation read asks what is left before it opens its
+    transaction. A message posted while it asks is read whole or left unread
+    whole: its badge and its notification never disagree."""
+
+    def setUp(self):
+        self.author = User.objects.create_user(username="author", password="pw")
+        self.reader = User.objects.create_user(username="reader", password="pw")
+        self.conv = Conversation.objects.create(
+            kind=Conversation.Kind.GROUP, created_by=self.author
+        )
+        ConversationMember.objects.create(conversation=self.conv, user=self.author)
+        self.membership = ConversationMember.objects.create(
+            conversation=self.conv, user=self.reader
+        )
+        with mock.patch("workspace.core.events.push_event"):
+            post_message(self.conv, self.author, "seen")
+            mark_conversation_read(self.membership)
+
+    def _read_while_posting(self, pause_on_table):
+        post_done = threading.Event()
+
+        def is_question(sql):
+            return sql.startswith("SELECT") and f'"{pause_on_table}"' in sql
+
+        wrapper = pause_after(is_question, post_done)
+
+        def read():
+            with connection.execute_wrapper(wrapper):
+                mark_conversation_read(self.membership)
+
+        thread = in_thread(read)
+        self.assertTrue(wrapper.paused.wait(5))
+        post_message(self.conv, self.author, "while you read")
+        post_done.set()
+        thread.join(10)
+
+    def _badge(self):
+        return ConversationMember.objects.get(pk=self.membership.pk).unread_count
+
+    def _notification_unread(self):
+        return Notification.objects.filter(
+            recipient=self.reader, conversation=self.conv, read_at__isnull=True
+        ).exists()
+
+    def test_a_message_posted_between_two_questions_is_read_whole(self, _sse):
+        self._read_while_posting("chat_conversationmember")
+
+        self.assertEqual(self._badge(), 0)
+        self.assertFalse(self._notification_unread())
+
+    def test_a_message_posted_after_the_last_question_is_left_unread_whole(self, _sse):
+        self._read_while_posting("notifications_notification")
+
+        self.assertEqual(self._badge(), 1)
+        self.assertTrue(self._notification_unread())

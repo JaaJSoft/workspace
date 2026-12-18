@@ -136,6 +136,48 @@ class MarkAllConversationsReadTests(MarkAllReadSetup, TestCase):
 
         self.assertEqual(told(self.author.pk, before), [])
 
+    def test_nothing_left_unread_opens_no_transaction(self):
+        """On SQLite a transaction takes the write lock as it begins: a read
+        with nothing to write would hold every other writer back for nothing.
+        Inside a TestCase, it shows as a SAVEPOINT."""
+        self._mark()
+
+        with CaptureQueriesContext(connection) as queries:
+            self.assertEqual(self._mark(), 0)
+
+        self.assertEqual(
+            [
+                q["sql"]
+                for q in queries.captured_queries
+                if not q["sql"].startswith("SELECT")
+            ],
+            [],
+        )
+
+    def test_a_thread_counter_behind_zero_badges_is_still_cleared(self):
+        root = Message.objects.create(
+            conversation=self.quiet, author=self.author, body="root"
+        )
+        self._mark()
+        ThreadParticipant.objects.create(
+            root_message=root, user=self.reader, unread_count=2
+        )
+
+        self._mark()
+
+        self.assertEqual(
+            ThreadParticipant.objects.get(root_message=root).unread_count, 0
+        )
+
+    def test_a_notification_behind_zero_badges_is_still_read(self):
+        self._mark()
+        mine = self._notification(self.quiet)
+
+        self._mark()
+
+        mine.refresh_from_db()
+        self.assertIsNotNone(mine.read_at)
+
 
 class MarkAllReadEndpointTests(MarkAllReadSetup, TestCase):
     def setUp(self):

@@ -227,7 +227,7 @@ The most common variables are listed below. For the full, annotated list - inclu
 | `STORAGE_BACKEND`      | `local` or `s3` ([object storage](docs/deployments/README.md#object-storage-s3-compatible)) | `local` |
 | `REDIS_URL`            | Redis URL for cache, sessions and background tasks. Required with `DEBUG` off | *(none, in-memory fallback)* |
 | `PROCESS_TYPE`         | What the image runs: `web`, `worker` or `beat`    | `web`                        |
-| `GUNICORN_WORKERS`     | Gunicorn worker count (Docker)                    | `2`                          |
+| `GUNICORN_WORKERS`     | Gunicorn worker count (Docker)                    | `4`                          |
 | `CELERY_WORKER_CONCURRENCY` | Celery worker processes                      | *(one per CPU the container may use)* |
 | `CELERY_WORKER_MAX_MEMORY_PER_CHILD` | KiB before a Celery process is replaced, `0` to disable | `524288` |
 | `TRASH_RETENTION_DAYS` | Days before trashed items are permanently deleted | `30`                         |

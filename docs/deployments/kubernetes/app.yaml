@@ -80,12 +80,12 @@ spec:
           resources:
             requests:
               cpu: 200m
-              memory: 512Mi
+              memory: 1024Mi
             limits:
-              # Each Gunicorn worker (GUNICORN_WORKERS, 2 by default) holds
+              # Each Gunicorn worker (GUNICORN_WORKERS, 4 by default) holds
               # its own copy of the app: about 250 MB at rest, 300 to 400 MB
               # under load.
-              memory: 1024Mi
+              memory: 2048Mi
           startupProbe:
             httpGet:
               path: /health/startup

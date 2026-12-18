@@ -4,7 +4,9 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.core.files.base import ContentFile
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 
 from workspace.files.models import File
 from workspace.files.services import trash, tree
@@ -53,6 +55,19 @@ class ImportFolderServiceTests(ImportFolderTestCase):
         self.assertEqual(self._root_pictures_folders().count(), 1)
         self.assertEqual(
             get_setting(self.user, "photos", "import_folder"), str(first.pk)
+        )
+
+    def test_ensuring_an_existing_folder_opens_no_transaction(self):
+        # As every import does but the first. On SQLite a transaction takes
+        # the write lock at BEGIN, held while the settings come from the cache.
+        ensure_import_folder(self.user)
+
+        with CaptureQueriesContext(connection) as queries:
+            ensure_import_folder(self.user)
+
+        statements = [query["sql"] for query in queries.captured_queries]
+        self.assertEqual(
+            [sql for sql in statements if not sql.lstrip().startswith("SELECT")], []
         )
 
     def test_an_existing_pictures_folder_is_reused(self):

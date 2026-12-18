@@ -1,0 +1,181 @@
+"""Greenlets of a gevent process taking turns at SQLite's write lock.
+
+Each case runs in a process of its own, patched by gevent the way gunicorn's
+gevent worker patches itself, on a SQLite file set up like the default
+database: every transaction takes the write lock at BEGIN.
+"""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from workspace.common.db.pooled_sqlite import base as pooled
+
+ROOT = Path(pooled.__file__).resolve().parents[4]
+
+# A greenlet takes the write lock and then waits, the way a request waits on
+# the cache server; meanwhile another greenlet of the process writes. Once its
+# transaction is over the first one waits again, the rest of its request,
+# before closing its connection. A third greenlet ticks the way gunicorn's
+# worker heartbeat does.
+WORKER = r"""
+import json
+import sys
+import time
+
+from gevent import monkey
+
+monkey.patch_all()
+
+import django
+import gevent
+from django.conf import settings
+
+scenario, path = sys.argv[1], sys.argv[2]
+settings.configure(
+    DATABASES={
+        "default": {
+            "ENGINE": "workspace.common.db.pooled_sqlite",
+            "NAME": path,
+            "OPTIONS": {
+                # As workspace/settings/db.py sets them, with a busy timeout
+                # short enough for a stuck process to fail the case quickly.
+                "timeout": 3,
+                "transaction_mode": "IMMEDIATE",
+                "init_command": "PRAGMA journal_mode=WAL",
+                "pool_size": 2,
+            },
+        }
+    },
+    INSTALLED_APPS=[],
+)
+django.setup()
+
+from django.db import connection, transaction
+
+
+def write(name):
+    with connection.cursor() as cursor:
+        cursor.execute("INSERT INTO t VALUES (%s)", [name])
+
+
+with connection.cursor() as cursor:
+    cursor.execute("CREATE TABLE t (writer TEXT)")
+connection.close()
+
+errors = []
+events = []
+gaps = []
+done = False
+
+
+class Abandoned(Exception):
+    pass
+
+
+def holder():
+    try:
+        with transaction.atomic():
+            write("holder")
+            gevent.sleep(0.3)
+            if scenario == "rollback":
+                raise Abandoned
+            if scenario == "closed":
+                connection.close()
+    except Abandoned:
+        pass
+    except Exception as exc:
+        errors.append(f"holder: {exc}")
+    gevent.sleep(0.3)
+    events.append("holder done")
+    connection.close()
+
+
+def other():
+    try:
+        if scenario == "autocommit":
+            write("other")
+        else:
+            with transaction.atomic():
+                write("other")
+        events.append("other wrote")
+    except Exception as exc:
+        errors.append(f"other: {exc}")
+    finally:
+        connection.close()
+
+
+def heartbeat():
+    last = time.monotonic()
+    while not done:
+        gevent.sleep(0.05)
+        now = time.monotonic()
+        gaps.append(now - last)
+        last = now
+
+
+beat = gevent.spawn(heartbeat)
+first = gevent.spawn(holder)
+gevent.sleep(0.05)
+second = gevent.spawn(other)
+gevent.joinall([first, second])
+done = True
+beat.join()
+
+with connection.cursor() as cursor:
+    rows = [row[0] for row in cursor.execute("SELECT writer FROM t ORDER BY rowid")]
+print(
+    json.dumps(
+        {"errors": errors, "events": events, "rows": rows, "longest_gap": max(gaps)}
+    )
+)
+"""
+
+
+class WriteTurnTests(unittest.TestCase):
+    def run_worker(self, scenario):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(
+                [sys.executable, "-c", WORKER, scenario, str(Path(tmp) / "db.sqlite3")],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout.strip().splitlines()[-1])
+
+    def assertWorkerKeptRunning(self, outcome):
+        self.assertEqual(outcome["errors"], [])
+        # The heartbeat ticks every 50 ms; a process stuck in SQLite's busy
+        # wait stops it for the whole busy timeout.
+        self.assertLess(outcome["longest_gap"], 1)
+        # The turn passed on when the transaction ended, not with the request.
+        self.assertEqual(outcome["events"], ["other wrote", "holder done"])
+
+    def test_a_writer_waits_for_the_transaction_of_another_greenlet(self):
+        outcome = self.run_worker("atomic")
+
+        self.assertWorkerKeptRunning(outcome)
+        self.assertEqual(outcome["rows"], ["holder", "other"])
+
+    def test_a_write_outside_a_transaction_waits_its_turn_too(self):
+        outcome = self.run_worker("autocommit")
+
+        self.assertWorkerKeptRunning(outcome)
+        self.assertEqual(outcome["rows"], ["holder", "other"])
+
+    def test_the_turn_passes_on_when_the_transaction_rolls_back(self):
+        outcome = self.run_worker("rollback")
+
+        self.assertWorkerKeptRunning(outcome)
+        self.assertEqual(outcome["rows"], ["other"])
+
+    def test_the_turn_passes_on_when_the_connection_closes_in_a_transaction(self):
+        outcome = self.run_worker("closed")
+
+        self.assertWorkerKeptRunning(outcome)
+        self.assertEqual(outcome["rows"], ["other"])

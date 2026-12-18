@@ -401,6 +401,24 @@ def mark_sources_read(user, sources):
     )
 
 
+def has_unread_from(user, sources):
+    """Whether *user* (or their pk) has an unread notification for one of
+    *sources*: whether ``mark_sources_read`` would mark anything.
+
+    Reads only, for a caller that opens its transaction once it knows there is
+    something to write. Sources must share a model.
+    """
+    sources = list(sources)
+    if not sources:
+        return False
+    field = source_field(sources[0])
+    return Notification.objects.filter(
+        recipient=user,
+        read_at__isnull=True,
+        **{f"{field}__in": [s.pk for s in sources]},
+    ).exists()
+
+
 def settle_sources(sources, *, max_priority=None):
     """Mark every recipient's unread notifications for *sources* as read.
 

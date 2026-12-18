@@ -1,4 +1,19 @@
-"""Marking what a person has read."""
+"""Marking what a person has read.
+
+Each read asks first, outside any transaction, whether it has anything to
+write, and opens its transaction only then. On SQLite a transaction takes the
+write lock as it begins, so a page that marks a conversation read on every
+message it shows would otherwise queue every writer of the instance behind
+it, again and again, to write nothing.
+
+Asking first loses nothing. A read that finds nothing left writes nothing, so
+it cannot break what the writers it races keep consistent; and a message
+committed after it looked is one it did not see, as if posted just after the
+read - the order a post already gets when it waits on the read's transaction.
+The page showing that message marks it read in turn. A read that finds
+anything left runs the whole transaction as before, deciding again under its
+locks.
+"""
 
 from django.db import transaction
 from django.db.models import F, Q, Value
@@ -13,12 +28,33 @@ from .threads import (
     mark_conversation_threads_read,
     mark_thread_read,
     mark_threads_read_in,
+    unsettled_participations,
 )
+
+# A membership a read catches up: something in it is unread, or it was never
+# opened.
+_BEHIND = Q(unread_count__gt=0) | Q(last_read_at__isnull=True)
+
+
+def mark_conversation_read(membership):
+    """Everything in the conversation of *membership* is read by its member."""
+    from workspace.notifications.services.notifications import has_unread_from
+
+    conversation_id = membership.conversation_id
+    # The threads are asked whatever the badge says, for the reason _catch_up
+    # resets them unconditionally.
+    if (
+        ConversationMember.objects.filter(pk=membership.pk).filter(_BEHIND).exists()
+        or unsettled_participations(membership.user_id)
+        .filter(root_message__conversation_id=conversation_id)
+        .exists()
+        or has_unread_from(membership.user_id, [Conversation(pk=conversation_id)])
+    ):
+        _catch_up(membership)
 
 
 @transaction.atomic
-def mark_conversation_read(membership):
-    """Everything in the conversation of *membership* is read by its member."""
+def _catch_up(membership):
     from workspace.notifications.services.notifications import mark_source_read
 
     # The badge zeroed below counts thread replies too (for participants), so
@@ -35,7 +71,7 @@ def mark_conversation_read(membership):
     now = timezone.now()
     caught_up = (
         ConversationMember.objects.filter(pk=membership.pk)
-        .filter(Q(unread_count__gt=0) | Q(last_read_at__isnull=True))
+        .filter(_BEHIND)
         .update(last_read_at=now, unread_count=0)
     )
     if caught_up:
@@ -50,18 +86,38 @@ def mark_conversation_read(membership):
         emit(ConversationRead, conversation, actor=membership.user)
 
 
-@transaction.atomic
 def mark_all_conversations_read(user):
     """``mark_conversation_read`` for every conversation *user* is in.
     Returns how many it caught up."""
+    from workspace.notifications.services.notifications import has_unread_from
+
+    memberships = _memberships(user)
+    conversation_ids = list(memberships.values_list("conversation_id", flat=True))
+    if (
+        memberships.filter(_BEHIND).exists()
+        or unsettled_participations(user.pk)
+        .filter(root_message__conversation_id__in=conversation_ids)
+        .exists()
+        or has_unread_from(user, [Conversation(pk=pk) for pk in conversation_ids])
+    ):
+        return _catch_up_everywhere(user)
+    return 0
+
+
+def _memberships(user):
+    return ConversationMember.objects.filter(user=user, left_at__isnull=True)
+
+
+@transaction.atomic
+def _catch_up_everywhere(user):
     from workspace.notifications.services.notifications import mark_sources_read
 
-    memberships = ConversationMember.objects.filter(user=user, left_at__isnull=True)
+    memberships = _memberships(user)
     conversation_ids = list(memberships.values_list("conversation_id", flat=True))
-    # Thread counters before badges, as in mark_conversation_read. Their rows
+    # Thread counters before badges, as in _catch_up. Their rows
     # stay locked until commit, so a reply cannot land between the two.
     mark_threads_read_in(user.pk, conversation_ids)
-    behind = memberships.filter(Q(unread_count__gt=0) | Q(last_read_at__isnull=True))
+    behind = memberships.filter(_BEHIND)
     caught_up = list(behind.values_list("conversation_id", flat=True))
     if caught_up:
         # Through *behind* again: a conversation another tab caught up in
@@ -75,11 +131,30 @@ def mark_all_conversations_read(user):
     return len(caught_up)
 
 
-@transaction.atomic
 def read_thread(root, user):
-    """*user* has read the thread hanging from *root*.
+    """*user* has read the thread hanging from *root*. Returns how many unread
+    replies it cleared."""
+    from workspace.notifications.services.notifications import has_unread_from
 
-    One transaction: the thread counter and the conversation badge are two
+    if unsettled_participations(user.pk).filter(root_message=root).exists():
+        return _catch_up_thread(root, user)
+    # Nothing to clear from the thread, so its badge stays as it is, and the
+    # conversation's notification is read only if that badge is zero.
+    unread = (
+        ConversationMember.objects.filter(
+            conversation_id=root.conversation_id, user=user
+        )
+        .values_list("unread_count", flat=True)
+        .first()
+    )
+    if not unread and has_unread_from(user, [Conversation(pk=root.conversation_id)]):
+        return _catch_up_thread(root, user)
+    return 0
+
+
+@transaction.atomic
+def _catch_up_thread(root, user):
+    """One transaction: the thread counter and the conversation badge are two
     halves of the same number, so a crash between them would leave the badge
     counting replies the thread no longer has.
     """

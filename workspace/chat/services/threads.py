@@ -7,7 +7,7 @@ thing.
 """
 
 from django.db import DEFAULT_DB_ALIAS
-from django.db.models import Count, F, Max, Q, Value
+from django.db.models import Count, Exists, F, Max, OuterRef, Q, Value
 from django.db.models.functions import Greatest
 from django.utils import timezone
 
@@ -136,6 +136,30 @@ def mark_threads_read_in(user_id, conversation_ids):
         user_id=user_id,
         root_message__conversation_id__in=conversation_ids,
     ).update(unread_count=0, last_read_at=timezone.now())
+
+
+def unsettled_participations(user_id):
+    """The thread participations of *user_id* that reading them would change.
+
+    A read zeroes the counter and stamps last_read_at (mark_thread_read,
+    mark_conversation_threads_read). The counter changes unless it is zero.
+    The stamp counts while a live reply of someone else is newer than it, or
+    exists at all when it was never set: deleting that reply takes it back
+    from the counter (retract_thread_reply) unless a stamp past it says it was
+    read, and the counter may by then hold a later reply. On any other row a
+    read writes what the row already means - for a caller that writes, and
+    opens a transaction, only when something is left to read.
+    """
+    replies = Message.objects.filter(
+        conversation_id=OuterRef("root_message__conversation_id"),
+        thread_root_id=OuterRef("root_message_id"),
+        deleted_at__isnull=True,
+    ).exclude(author_id=user_id)
+    return ThreadParticipant.objects.filter(user_id=user_id).filter(
+        ~Q(unread_count=0)
+        | Exists(replies.filter(created_at__gt=OuterRef("last_read_at")))
+        | (Q(last_read_at__isnull=True) & Exists(replies))
+    )
 
 
 def recount_thread(root):

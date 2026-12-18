@@ -36,14 +36,14 @@ class GunicornConfTests(SimpleTestCase):
         return Path(tmp.name)
 
     def test_without_a_directory_one_is_created_for_the_workers(self):
-        self.conf["on_starting"](self.server)
+        self.conf["prepare_metrics_dir"]()
         path = Path(os.environ[ENV])
         self.addCleanup(self.conf["on_exit"], self.server)
         self.assertTrue(path.is_dir())
         self.assertEqual(list(path.iterdir()), [])
 
     def test_the_created_directory_is_removed_on_exit(self):
-        self.conf["on_starting"](self.server)
+        self.conf["prepare_metrics_dir"]()
         path = Path(os.environ[ENV])
         self.conf["on_exit"](self.server)
         self.assertFalse(path.exists())
@@ -54,7 +54,7 @@ class GunicornConfTests(SimpleTestCase):
         (path / "notes.txt").write_text("not ours", encoding="utf-8")
         os.environ[ENV] = str(path)
 
-        self.conf["on_starting"](self.server)
+        self.conf["prepare_metrics_dir"]()
 
         self.assertEqual(os.environ[ENV], str(path))
         self.assertEqual(sorted(p.name for p in path.iterdir()), ["notes.txt"])
@@ -62,7 +62,7 @@ class GunicornConfTests(SimpleTestCase):
     def test_an_operator_directory_survives_exit(self):
         path = self._operator_dir()
         os.environ[ENV] = str(path)
-        self.conf["on_starting"](self.server)
+        self.conf["prepare_metrics_dir"]()
         self.conf["on_exit"](self.server)
         self.assertTrue(path.is_dir())
 
@@ -81,11 +81,71 @@ class GunicornConfTests(SimpleTestCase):
         )
 
     def test_loading_the_config_leaves_prometheus_client_unimported(self):
-        # The master imports this file before forking; importing prometheus_client
-        # there would fix in-memory storage for every worker.
+        # The master imports this file before it loads the app; importing
+        # prometheus_client there would fix in-memory storage for every worker.
         probe = (
             "import runpy, sys; runpy.run_path(sys.argv[1]); "
             "print('prometheus_client' in sys.modules)"
+        )
+        out = subprocess.run(
+            [sys.executable, "-c", probe, str(CONF_PATH)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(out.stdout.strip(), "False")
+
+
+LOADED_BY_GUNICORN = """
+import json, os, sys
+from gunicorn.app.base import Application
+conf = Application.get_config_from_filename(None, sys.argv[1])
+from gevent import local, monkey
+import django
+django.setup()
+from django.db import connections
+print(json.dumps({
+    "preload_app": conf["preload_app"],
+    "metrics_dir": os.path.isdir(os.environ.get("PROMETHEUS_MULTIPROC_DIR", "")),
+    "patched": monkey.is_module_patched("threading") and monkey.is_module_patched("socket"),
+    "greenlet_local_connections": isinstance(connections._connections._storage, local.local),
+}))
+conf["on_exit"](None)
+"""
+
+
+class LoadedByGunicornTests(SimpleTestCase):
+    """What the master needs in place before it preloads the app."""
+
+    def test_the_file_prepares_the_master_before_the_app_loads(self):
+        env = {k: v for k, v in os.environ.items() if k != ENV}
+        env["DJANGO_SETTINGS_MODULE"] = "workspace.settings"
+        result = subprocess.run(
+            [sys.executable, "-c", LOADED_BY_GUNICORN, str(CONF_PATH)],
+            cwd=settings.BASE_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
+        )
+        seen = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual(
+            seen,
+            {
+                "preload_app": True,
+                "metrics_dir": True,
+                "patched": True,
+                # Created unpatched, Django's per-thread storage would hand
+                # every request of a worker the same database connection.
+                "greenlet_local_connections": True,
+            },
+        )
+
+    def test_loaded_any_other_way_the_file_patches_nothing(self):
+        probe = (
+            "import runpy, sys; runpy.run_path(sys.argv[1]); "
+            "from gevent import monkey; print(monkey.is_module_patched('threading'))"
         )
         out = subprocess.run(
             [sys.executable, "-c", probe, str(CONF_PATH)],
@@ -100,14 +160,14 @@ class _Node:
     """An object the cycle collector tracks, which a weak reference can watch."""
 
 
-VIEW_OF_A_FRESH_WORKER = """
+VIEW_AFTER_THE_FREEZE = """
 import gc, json, runpy, sys
 import django
 django.setup()
 from workspace.wsgi import application
 conf = runpy.run_path(sys.argv[1])
 modules_before = set(sys.modules)
-conf["post_worker_init"](None)
+conf[sys.argv[2]](None)
 from django.urls import resolve
 view = resolve("/api/v1/users/me").func
 tracked = any(obj is view for obj in gc.get_objects())
@@ -115,40 +175,51 @@ print(json.dumps({"tracked": tracked, "imported_urlconf": "workspace.urls" not i
 """
 
 
-class WorkerFreezeTests(SimpleTestCase):
-    """A worker takes what it loaded out of the cycle collector's reach."""
+class FreezeTests(SimpleTestCase):
+    """The master, then each worker, take what they loaded out of the cycle
+    collector's reach."""
+
+    HOOKS = ("when_ready", "post_worker_init")
 
     def setUp(self):
         self.conf = runpy.run_path(str(CONF_PATH))
         self.addCleanup(gc.unfreeze)
 
-    def test_what_the_worker_loaded_is_frozen(self):
-        frozen_before = gc.get_freeze_count()
-        self.conf["post_worker_init"](SimpleNamespace())
-        self.assertGreater(gc.get_freeze_count(), frozen_before)
+    def test_what_the_process_loaded_is_frozen(self):
+        for hook in self.HOOKS:
+            with self.subTest(hook=hook):
+                gc.unfreeze()
+                frozen_before = gc.get_freeze_count()
+                self.conf[hook](SimpleNamespace())
+                self.assertGreater(gc.get_freeze_count(), frozen_before)
 
     def test_garbage_is_collected_rather_than_frozen(self):
-        node = _Node()
-        node.cycle = node
-        collected = weakref.ref(node)
-        del node
+        for hook in self.HOOKS:
+            with self.subTest(hook=hook):
+                node = _Node()
+                node.cycle = node
+                collected = weakref.ref(node)
+                del node
 
-        self.conf["post_worker_init"](SimpleNamespace())
+                self.conf[hook](SimpleNamespace())
 
-        self.assertIsNone(collected())
+                self.assertIsNone(collected())
 
     def test_the_views_are_imported_before_the_freeze(self):
         # Django imports the URLconf on the first request: frozen at boot
-        # without it, every view would stay with the collector.
+        # without it, every view would stay with the collector, and the
+        # master would load it after the fork, once in every worker.
         env = {**os.environ, "DJANGO_SETTINGS_MODULE": "workspace.settings"}
-        result = subprocess.run(
-            [sys.executable, "-c", VIEW_OF_A_FRESH_WORKER, str(CONF_PATH)],
-            cwd=settings.BASE_DIR,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=True,
-        )
-        seen = json.loads(result.stdout.strip().splitlines()[-1])
-        self.assertEqual(seen, {"tracked": False, "imported_urlconf": True})
+        for hook in self.HOOKS:
+            with self.subTest(hook=hook):
+                result = subprocess.run(
+                    [sys.executable, "-c", VIEW_AFTER_THE_FREEZE, str(CONF_PATH), hook],
+                    cwd=settings.BASE_DIR,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                    check=True,
+                )
+                seen = json.loads(result.stdout.strip().splitlines()[-1])
+                self.assertEqual(seen, {"tracked": False, "imported_urlconf": True})

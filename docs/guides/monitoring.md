@@ -121,7 +121,7 @@ The container runs several Gunicorn workers (`GUNICORN_WORKERS`), each a separat
 
 - At startup, Gunicorn creates an empty directory under `/tmp` and every worker writes its values there, one file per process. `/metrics` sums them. The directory is removed when Gunicorn exits.
 - When a worker dies, its counters stay in the totals and `sse_active_connections` stops counting its streams.
-- To put the files somewhere else, a tmpfs mount for instance, set `PROMETHEUS_MULTIPROC_DIR`. Workspace empties that directory at startup, so do not share it between containers.
+- To put the files somewhere else, a tmpfs mount for instance, set `PROMETHEUS_MULTIPROC_DIR`, in the container's environment or with Gunicorn's `--env` option (`GUNICORN_CMD_ARGS`). Workspace empties that directory at startup, so do not share it between containers.
 
 Unlike a single-process run such as `manage.py runserver`, the process and garbage-collector series (`process_*`, `python_gc_*`) are not exposed: they have no multiprocess form.
 

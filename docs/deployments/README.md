@@ -57,7 +57,7 @@ Tasks travel from `web` and `beat` to the workers through Redis, at `REDIS_URL`,
 
 | Variable                    | Default        | Effect                                                     |
 |-----------------------------|----------------|------------------------------------------------------------|
-| `GUNICORN_WORKERS`          | `2`            | Worker processes. Each serves many requests at once (gevent) and holds its own copy of the app in memory, about 170 MB; one is enough for a small instance |
+| `GUNICORN_WORKERS`          | `4`            | Worker processes. Each serves many requests at once (gevent). They share the app the master loads once, about 200 MB, and each adds what its own requests hold, about 100 MB under load; one is enough for a small instance |
 | `GUNICORN_BIND`             | `0.0.0.0:8000` | Listening address                                          |
 | `GUNICORN_LOG_LEVEL`        | `info`         | Gunicorn log level                                         |
 | `GUNICORN_ACCESS_LOGFORMAT` | Apache-like    | Access log format                                          |

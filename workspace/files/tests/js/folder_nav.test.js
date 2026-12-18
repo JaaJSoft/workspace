@@ -17,6 +17,7 @@ function load({ url = '/files/shared/tok', canGoBack = false, canGoForward = fal
   const ctx = loadScript('workspace/files/ui/static/files/ui/js/folder_nav.js', {
     location: { pathname, search },
     addEventListener: window.addEventListener.bind(window),
+    removeEventListener: window.removeEventListener.bind(window),
     dispatchEvent: window.dispatchEvent.bind(window),
     Event,
     navHistory: {
@@ -89,4 +90,18 @@ test('navButtons follows the container it was given and every history change', (
   ctx.dispatchEvent(new Event('nav:change'));
 
   assert.equal(buttons.canGoBack, true);
+});
+
+test('navButtons swapped out with its listing stops following history', () => {
+  let canGoBack = false;
+  const { ctx } = load({ containers: { 'folder-browser': { dataset: { parentUrl: '' } } } });
+  ctx.navHistory.canGoBack = () => canGoBack;
+  const buttons = ctx.navButtons('folder-browser');
+  buttons.init();
+
+  buttons.destroy();
+  canGoBack = true;
+  ctx.dispatchEvent(new Event('nav:change'));
+
+  assert.equal(buttons.canGoBack, false);
 });

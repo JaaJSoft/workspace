@@ -64,6 +64,7 @@ window.folderNav.init();
 // `containerId` names the swap target; its data-parent-url attribute is
 // what the Up button follows, so the server decides what "up" means.
 window.navButtons = function navButtons(containerId) {
+  let onNavStateChanged = null;
   return {
     canGoBack: false,
     canGoForward: false,
@@ -71,7 +72,14 @@ window.navButtons = function navButtons(containerId) {
 
     init() {
       this._syncState();
-      window.addEventListener('nav-state-changed', () => this._syncState());
+      onNavStateChanged = () => this._syncState();
+      window.addEventListener('nav-state-changed', onNavStateChanged);
+    },
+
+    // The buttons live inside the listing every navigation swaps out: a
+    // listener left on window would keep each replaced listing alive.
+    destroy() {
+      window.removeEventListener('nav-state-changed', onNavStateChanged);
     },
 
     _syncState() {

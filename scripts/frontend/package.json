@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "build": "npm run build:alpine && npm run build:lucide && npm run build:editor && npm run build:editor-css && npm run build:chat-composer && npm run build:monaco && npm run build:monaco-workers && npm run build:monaco-css && npm run build:emoji-picker && npm run build:emoji-data && npm run build:force-graph && npm run build:foliate && npm run build:calendar && npm run build:cropper && npm run build:heic && npm run build:libraw && npm run build:jxl && npm run build:leaflet && npm run build:supercluster && npm run build:vault && npm run build:vault-test && npm run build:vault-onboarding && npm run build:password-strength && npm run build:css",
-    "build:alpine": "esbuild alpine-bundle.js --bundle --format=iife --minify --target=es2022 --outfile=../../workspace/common/static/ui/js/vendor/alpine/alpine.js",
+    "build:alpine": "node build-alpine.mjs",
     "build:lucide": "node vendor-copy.mjs lucide",
     "build:editor": "esbuild milkdown-editor.js --bundle --format=esm --splitting --minify --target=es2022 --outdir=../../workspace/files/ui/static/files/ui/js/vendor/milkdown --chunk-names=chunk-[hash]",
     "build:chat-composer": "esbuild chat-composer.js --bundle --format=esm --minify --target=es2022 --outfile=../../workspace/chat/ui/static/chat/ui/js/vendor/rich-composer/rich-composer.js",

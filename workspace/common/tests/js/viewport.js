@@ -11,6 +11,8 @@ function viewportGlobals({ width = 1280, height = 800, insets = {} } = {}) {
   return {
     innerWidth: width,
     innerHeight: height,
+    // safe_viewport.js checks the insets once the page has loaded.
+    addEventListener() {},
     document: { documentElement: {} },
     getComputedStyle: () => ({
       getPropertyValue(name) {

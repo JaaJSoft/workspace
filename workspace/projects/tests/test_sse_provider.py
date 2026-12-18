@@ -572,14 +572,18 @@ class PageRevisionTests(_LiveUpdatesBase, TestCase):
         )
         self.assertGreaterEqual(shown, revision)
 
-    def test_a_page_rendered_twice_without_a_change_shows_one_revision(self):
+    def test_pages_rendered_without_a_change_show_one_revision(self):
+        """The first page of a project with no counter starts one, read after
+        its own revision, so the pages after it agree."""
         path = f"/projects/{self.project.uuid}/board"
+        self._rendered_revision(path)
         self.assertEqual(self._rendered_revision(path), self._rendered_revision(path))
 
     def test_a_board_read_again_without_a_change_revalidates(self):
         """Its ETag hashes the page, revision included."""
         self.client.force_login(self.member)
         path = f"/projects/{self.project.uuid}/board"
+        self.client.get(path, headers={"X-Alpine-Request": "true"})
         etag = self.client.get(path, headers={"X-Alpine-Request": "true"})["ETag"]
 
         response = self.client.get(
@@ -608,3 +612,20 @@ class PageRevisionTests(_LiveUpdatesBase, TestCase):
         cache.clear()
         self.assertGreater(project_revision(self.project.uuid), shown)
         self.assertGreater(next_revision(self.project.uuid), shown)
+
+    def test_a_page_settling_late_never_puts_back_an_older_counter(self):
+        """A page reads its revision, a change lands and another page shows
+        it, the counter is lost, then the first page settles: the next change
+        must still be newer than what the second page shows."""
+        for counted in (True, False):
+            with self.subTest(counter_before_the_read=counted):
+                cache.clear()
+                if counted:
+                    next_revision(self.project.uuid)
+                read = project_revision(self.project.uuid)
+                shown_elsewhere = next_revision(self.project.uuid)
+                cache.clear()
+
+                revisions.settle_revision(self.project.uuid, read)
+
+                self.assertGreater(next_revision(self.project.uuid), shown_elsewhere)

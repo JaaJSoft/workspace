@@ -44,15 +44,24 @@ def _worker_pids(master_pid):
 
 @unittest.skipIf(sys.platform == "win32", "gunicorn needs a POSIX host")
 class GunicornWorkersMetricsTests(SimpleTestCase):
+    def gunicorn_env(self, tmp):
+        """What the test adds to the environment gunicorn starts in."""
+        return {}
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.base_url = f"http://127.0.0.1:{_free_port()}"
-        env = {k: v for k, v in os.environ.items() if k != "PROMETHEUS_MULTIPROC_DIR"}
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("PROMETHEUS_MULTIPROC_DIR", "GUNICORN_CMD_ARGS")
+        }
         env |= {
             "DATABASE_URL": f"sqlite:///{tmp.name}/db.sqlite3",
             "METRICS_USER": "prom",
             "METRICS_PASSWORD": "s3cret",
+            **self.gunicorn_env(Path(tmp.name)),
         }
         self.log = open(Path(tmp.name) / "gunicorn.log", "w+", encoding="utf-8")  # noqa: SIM115
         self.addCleanup(self.log.close)
@@ -139,3 +148,22 @@ class GunicornWorkersMetricsTests(SimpleTestCase):
         self._wait_for(self._serves)
         after_kill = [self._live_responses() - before for _ in range(2 * WORKERS)]
         self.assertEqual(after_kill, [REQUESTS] * len(after_kill))
+
+
+class MetricsDirectoryFromGunicornOptionsTests(GunicornWorkersMetricsTests):
+    """The same, with the metrics directory named by gunicorn's --env option,
+    which gunicorn only applies after it has loaded its config file."""
+
+    def gunicorn_env(self, tmp):
+        self.metrics_dir = tmp / "metrics"
+        self.metrics_dir.mkdir()
+        (self.metrics_dir / "counter_7.db").write_bytes(b"stale")
+        return {
+            "GUNICORN_CMD_ARGS": f"--env PROMETHEUS_MULTIPROC_DIR={self.metrics_dir}"
+        }
+
+    def test_the_workers_write_their_values_to_the_named_directory(self):
+        self._get("/health/live")
+        written = {p.name for p in self.metrics_dir.iterdir()}
+        self.assertNotIn("counter_7.db", written)
+        self.assertTrue(any(name.startswith("counter_") for name in written), written)

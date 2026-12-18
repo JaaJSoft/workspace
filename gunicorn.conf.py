@@ -35,25 +35,48 @@ preload_app = True
 _created_dir = None
 
 
-def prepare_metrics_dir():
-    """Give the workers an empty metrics directory before the app loads."""
+def prepare_metrics_dir(path=None):
+    """Give the workers an empty metrics directory before the app loads.
+
+    *path* is the one gunicorn's options name, ahead of the environment's.
+    """
     global _created_dir
-    path = os.environ.get(MULTIPROC_ENV)
+    path = path or os.environ.get(MULTIPROC_ENV)
     if path:
         # Files left by a previous run would be added to this run's totals.
         os.makedirs(path, exist_ok=True)
         for stale in glob.glob(os.path.join(path, "*.db")):
             os.remove(stale)
+        os.environ[MULTIPROC_ENV] = path
     else:
         _created_dir = tempfile.mkdtemp(prefix="prometheus-")
         os.environ[MULTIPROC_ENV] = _created_dir
+
+
+def metrics_dir_from_options():
+    """The metrics directory gunicorn's --env options name, if they name one.
+
+    gunicorn sets those variables after it has loaded this file, just before
+    it preloads the app: too late for the directory to be prepared. They are
+    read here as gunicorn reads them, from GUNICORN_CMD_ARGS and then from the
+    command line, whose list replaces the other.
+    """
+    from gunicorn.config import Config
+
+    cfg = Config()
+    parser = cfg.parser()
+    for args in (cfg.get_cmd_args_from_env(), sys.argv[1:]):
+        options, _ = parser.parse_known_args(args)
+        if options.raw_env is not None:
+            cfg.set("raw_env", options.raw_env)
+    return cfg.env.get(MULTIPROC_ENV)
 
 
 def prepare_master():
     from gevent import monkey
 
     monkey.patch_all()
-    prepare_metrics_dir()
+    prepare_metrics_dir(metrics_dir_from_options())
 
 
 # The name gunicorn loads its config file under, at start and again on every

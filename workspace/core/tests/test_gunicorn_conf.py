@@ -129,14 +129,26 @@ conf["on_exit"](None)
 """
 
 
+LOADED_WITH_OPTIONS = """
+import json, os, sys
+from gunicorn.app.base import Application
+conf = Application.get_config_from_filename(None, sys.argv[1])
+print(json.dumps(os.environ.get("PROMETHEUS_MULTIPROC_DIR")))
+conf["on_exit"](None)
+"""
+
+
 class LoadedByGunicornTests(SimpleTestCase):
     """What the master needs in place before it preloads the app."""
 
-    def _run(self, script):
-        env = {k: v for k, v in os.environ.items() if k != ENV}
+    def _run(self, script, *argv, extra_env=None):
+        env = {
+            k: v for k, v in os.environ.items() if k not in (ENV, "GUNICORN_CMD_ARGS")
+        }
         env["DJANGO_SETTINGS_MODULE"] = "workspace.settings"
+        env |= extra_env or {}
         result = subprocess.run(
-            [sys.executable, "-c", script, str(CONF_PATH)],
+            [sys.executable, "-c", script, str(CONF_PATH), *argv],
             cwd=settings.BASE_DIR,
             env=env,
             capture_output=True,
@@ -146,8 +158,49 @@ class LoadedByGunicornTests(SimpleTestCase):
         )
         return json.loads(result.stdout.strip().splitlines()[-1])
 
+    def _directory(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        return Path(tmp.name)
+
     def test_a_reload_keeps_the_values_the_workers_wrote(self):
         self.assertTrue(self._run(RELOADED_BY_GUNICORN))
+
+    def test_the_directory_gunicorn_cmd_args_names_is_the_one_prepared(self):
+        # gunicorn sets its --env variables after loading the file, too late
+        # for this one: the directory it names must be prepared all the same.
+        path = self._directory() / "metrics"
+        path.mkdir()
+        (path / "counter_7.db").write_bytes(b"stale")
+        (path / "notes.txt").write_text("not ours", encoding="utf-8")
+
+        prepared = self._run(
+            LOADED_WITH_OPTIONS,
+            extra_env={"GUNICORN_CMD_ARGS": f"--workers 2 --env {ENV}={path}"},
+        )
+
+        self.assertEqual(prepared, str(path))
+        self.assertEqual(sorted(p.name for p in path.iterdir()), ["notes.txt"])
+
+    def test_the_directory_the_command_line_names_is_created(self):
+        path = self._directory() / "metrics"
+
+        prepared = self._run(LOADED_WITH_OPTIONS, "--env", f"{ENV}={path}", "app:app")
+
+        self.assertEqual(prepared, str(path))
+        self.assertTrue(path.is_dir())
+
+    def test_the_command_line_wins_over_gunicorn_cmd_args(self):
+        root = self._directory()
+
+        prepared = self._run(
+            LOADED_WITH_OPTIONS,
+            "--env",
+            f"{ENV}={root / 'command-line'}",
+            extra_env={"GUNICORN_CMD_ARGS": f"--env {ENV}={root / 'cmd-args'}"},
+        )
+
+        self.assertEqual(prepared, str(root / "command-line"))
 
     def test_the_file_prepares_the_master_before_the_app_loads(self):
         seen = self._run(LOADED_BY_GUNICORN)

@@ -69,14 +69,25 @@ def import_folder(user):
     return chosen or _default_folder(user)
 
 
-@transaction.atomic
 def ensure_import_folder(user):
-    """The folder imports go to, creating the default one when missing."""
+    """The folder imports go to, creating the default one when missing.
+
+    Once it exists it only reads: a transaction would hold SQLite's write lock
+    while the settings are read from the cache.
+    """
     folder = import_folder(user)
     if folder is None:
-        folder = tree.create_folder(
-            user, default_name(user), icon="image", color="primary", acting_user=user
-        )
+        with transaction.atomic():
+            # Looked up again in the transaction: on SQLite it only begins
+            # once any other writer has committed, so an import started
+            # alongside this one has created it by then.
+            folder = _default_folder(user) or tree.create_folder(
+                user,
+                default_name(user),
+                icon="image",
+                color="primary",
+                acting_user=user,
+            )
     if get_setting(user, MODULE, IMPORT_FOLDER) != str(folder.uuid):
         set_setting(user, MODULE, IMPORT_FOLDER, str(folder.uuid))
     return folder

@@ -24,6 +24,7 @@ import gc
 import glob
 import os
 import shutil
+import sys
 import tempfile
 
 MULTIPROC_ENV = "PROMETHEUS_MULTIPROC_DIR"
@@ -55,9 +56,11 @@ def prepare_master():
     prepare_metrics_dir()
 
 
-# The name gunicorn loads its config file under. Loaded any other way, by a
+# The name gunicorn loads its config file under, at start and again on every
+# SIGHUP. Only the load at start comes before the app: a reload would empty
+# the metrics directory under the running workers. Loaded any other way, by a
 # test for instance, the file only defines its hooks.
-if __name__ == "__config__":
+if __name__ == "__config__" and "workspace" not in sys.modules:
     prepare_master()
 
 

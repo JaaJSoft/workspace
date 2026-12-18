@@ -114,14 +114,29 @@ conf["on_exit"](None)
 """
 
 
+RELOADED_BY_GUNICORN = """
+import json, os, pathlib, sys
+from gunicorn.app.base import Application
+conf = Application.get_config_from_filename(None, sys.argv[1])
+import django
+django.setup()
+written = pathlib.Path(os.environ["PROMETHEUS_MULTIPROC_DIR"]) / "counter_42.db"
+written.write_bytes(b"")
+# What a SIGHUP does: gunicorn loads the file again, the app still running.
+Application.get_config_from_filename(None, sys.argv[1])
+print(json.dumps(written.exists()))
+conf["on_exit"](None)
+"""
+
+
 class LoadedByGunicornTests(SimpleTestCase):
     """What the master needs in place before it preloads the app."""
 
-    def test_the_file_prepares_the_master_before_the_app_loads(self):
+    def _run(self, script):
         env = {k: v for k, v in os.environ.items() if k != ENV}
         env["DJANGO_SETTINGS_MODULE"] = "workspace.settings"
         result = subprocess.run(
-            [sys.executable, "-c", LOADED_BY_GUNICORN, str(CONF_PATH)],
+            [sys.executable, "-c", script, str(CONF_PATH)],
             cwd=settings.BASE_DIR,
             env=env,
             capture_output=True,
@@ -129,7 +144,13 @@ class LoadedByGunicornTests(SimpleTestCase):
             timeout=120,
             check=True,
         )
-        seen = json.loads(result.stdout.strip().splitlines()[-1])
+        return json.loads(result.stdout.strip().splitlines()[-1])
+
+    def test_a_reload_keeps_the_values_the_workers_wrote(self):
+        self.assertTrue(self._run(RELOADED_BY_GUNICORN))
+
+    def test_the_file_prepares_the_master_before_the_app_loads(self):
+        seen = self._run(LOADED_BY_GUNICORN)
         self.assertEqual(
             seen,
             {

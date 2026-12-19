@@ -1,4 +1,5 @@
 import importlib
+from unittest.mock import patch
 
 from django.apps import apps
 from django.contrib.auth import get_user_model
@@ -29,22 +30,27 @@ class MailLabelModelTests(TestCase):
 
     def test_create_label(self):
         label = MailLabel.objects.create(
-            account=self.account,
+            owner=self.user,
             name="Custom1",
             color="error",
             icon="alert-triangle",
         )
         self.assertEqual(label.name, "Custom1")
         self.assertEqual(label.color, "error")
-        self.assertEqual(label.account, self.account)
+        self.assertEqual(label.owner, self.user)
         self.assertEqual(label.position, 0)
 
-    def test_unique_name_per_account(self):
-        MailLabel.objects.create(account=self.account, name="Duplicate")
+    def test_unique_name_per_owner(self):
+        MailLabel.objects.create(owner=self.user, name="Duplicate")
         with self.assertRaises(IntegrityError):
-            MailLabel.objects.create(account=self.account, name="Duplicate")
+            MailLabel.objects.create(owner=self.user, name="Duplicate")
 
-    def test_same_name_different_accounts(self):
+    def test_unique_name_per_owner_ignores_case(self):
+        MailLabel.objects.create(owner=self.user, name="Bills")
+        with self.assertRaises(IntegrityError):
+            MailLabel.objects.create(owner=self.user, name="bILLS")
+
+    def test_same_name_different_owners(self):
         user2 = User.objects.create_user(username="labeluser2", password="pass123")
         account2 = MailAccount.objects.create(
             owner=user2,
@@ -53,26 +59,30 @@ class MailLabelModelTests(TestCase):
             smtp_host="smtp.test.com",
             username="label2@test.com",
         )
-        MailLabel.objects.create(account=self.account, name="Custom")
-        MailLabel.objects.create(account=account2, name="Custom")
+        MailLabel.objects.create(owner=self.account.owner, name="Custom")
+        MailLabel.objects.create(owner=account2.owner, name="Custom")
         self.assertEqual(MailLabel.objects.filter(name="Custom").count(), 2)
 
     def test_ordering(self):
-        MailLabel.objects.create(account=self.account, name="Zebra", position=20)
-        MailLabel.objects.create(account=self.account, name="Alpha", position=10)
-        MailLabel.objects.create(account=self.account, name="Beta", position=10)
+        MailLabel.objects.create(owner=self.account.owner, name="Zebra", position=20)
+        MailLabel.objects.create(owner=self.account.owner, name="Alpha", position=10)
+        MailLabel.objects.create(owner=self.account.owner, name="Beta", position=10)
         labels = list(
             MailLabel.objects.filter(
-                account=self.account, position__gte=10
+                owner=self.account.owner, position__gte=10
             ).values_list("name", flat=True)
         )
         self.assertEqual(labels, ["Alpha", "Beta", "Zebra"])
 
-    def test_cascade_delete_account(self):
-        MailLabel.objects.create(account=self.account, name="Custom")
-        account_uuid = self.account.uuid
+    def test_labels_outlive_the_account(self):
+        label = MailLabel.objects.create(owner=self.user, name="Custom")
         self.account.delete()
-        self.assertEqual(MailLabel.objects.filter(account_id=account_uuid).count(), 0)
+        self.assertTrue(MailLabel.objects.filter(pk=label.pk).exists())
+
+    def test_labels_go_with_their_owner(self):
+        MailLabel.objects.create(owner=self.user, name="Custom")
+        self.user.delete()
+        self.assertFalse(MailLabel.objects.filter(name="Custom").exists())
 
 
 class MailMessageLabelModelTests(TestCase):
@@ -99,7 +109,7 @@ class MailMessageLabelModelTests(TestCase):
         )
         # Use a custom label to avoid collision with seeded defaults
         self.label = MailLabel.objects.create(
-            account=self.account,
+            owner=self.account.owner,
             name="CustomTag",
             color="accent",
         )
@@ -125,7 +135,7 @@ class MailMessageLabelModelTests(TestCase):
         self.assertEqual(MailMessageLabel.objects.count(), 0)
 
     def test_message_labels_reverse(self):
-        label2 = MailLabel.objects.create(account=self.account, name="FYI2")
+        label2 = MailLabel.objects.create(owner=self.account.owner, name="FYI2")
         MailMessageLabel.objects.create(message=self.msg, label=self.label)
         MailMessageLabel.objects.create(message=self.msg, label=label2)
         self.assertEqual(self.msg.message_labels.count(), 2)
@@ -153,7 +163,9 @@ class DefaultLabelSeedTests(TestCase):
             username="seed@test.com",
         )
         labels = list(
-            account.labels.order_by("position").values_list("name", flat=True)
+            account.owner.mail_labels.order_by("position").values_list(
+                "name", flat=True
+            )
         )
         self.assertEqual(
             labels,
@@ -171,7 +183,52 @@ class DefaultLabelSeedTests(TestCase):
         )
         account.display_name = "Updated"
         account.save()
-        self.assertEqual(account.labels.count(), 6)
+        self.assertEqual(account.owner.mail_labels.count(), 6)
+
+    def test_a_second_account_brings_no_defaults_again(self):
+        user = User.objects.create_user(username="seeduser3", password="pass123")
+        for email in ("one@test.com", "two@test.com"):
+            MailAccount.objects.create(
+                owner=user,
+                email=email,
+                imap_host="imap.test.com",
+                smtp_host="smtp.test.com",
+                username=email,
+            )
+        self.assertEqual(user.mail_labels.count(), 6)
+
+    def test_a_first_account_leaves_the_labels_a_person_kept_alone(self):
+        user = User.objects.create_user(username="seeduser4", password="pass123")
+        MailLabel.objects.create(owner=user, name="Kept")
+        MailAccount.objects.create(
+            owner=user,
+            email="again@test.com",
+            imap_host="imap.test.com",
+            smtp_host="smtp.test.com",
+            username="again@test.com",
+        )
+        self.assertEqual(
+            list(user.mail_labels.values_list("name", flat=True)), ["Kept"]
+        )
+
+    def test_a_first_account_racing_another_one_keeps_its_defaults(self):
+        """Two first accounts at once both pass the checks: the second seeding
+        finds the names taken and leaves them, instead of failing the account."""
+        from django.db.models import QuerySet
+
+        user = User.objects.create_user(username="seedrace", password="pass123")
+        MailLabel.objects.create(owner=user, name="Urgent")
+        with patch.object(QuerySet, "exists", return_value=False):
+            account = MailAccount.objects.create(
+                owner=user,
+                email="race@test.com",
+                imap_host="imap.test.com",
+                smtp_host="smtp.test.com",
+                username="race@test.com",
+            )
+        self.assertTrue(MailAccount.objects.filter(pk=account.pk).exists())
+        self.assertEqual(user.mail_labels.count(), 6)
+        self.assertEqual(user.mail_labels.filter(name="Urgent").count(), 1)
 
     def test_signal_skips_seeding_when_raw(self):
         """Regression: loaddata fires post_save with raw=True; the handler must
@@ -213,9 +270,9 @@ class LabelNotifyOnApplySeedTests(TestCase):
             username="s@example.test",
         )
         flagged = set(
-            MailLabel.objects.filter(account=account, notify_on_apply=True).values_list(
-                "name", flat=True
-            )
+            MailLabel.objects.filter(
+                owner=account.owner, notify_on_apply=True
+            ).values_list("name", flat=True)
         )
         self.assertEqual(flagged, {"Urgent"})
 
@@ -229,7 +286,7 @@ class LabelNotifyOnApplySeedTests(TestCase):
             smtp_host="smtp.example.test",
             username="d@example.test",
         )
-        label = MailLabel.objects.create(account=account, name="Custom")
+        label = MailLabel.objects.create(owner=account.owner, name="Custom")
         self.assertFalse(label.notify_on_apply)
 
 
@@ -248,7 +305,7 @@ class NotifyOnApplyBackfillTests(TestCase):
         )
         # The post_save signal already seeded the defaults; reset so this test
         # exercises the migration rather than the signal.
-        MailLabel.objects.filter(account=self.account).update(notify_on_apply=False)
+        MailLabel.objects.filter(owner=self.account.owner).update(notify_on_apply=False)
 
     def test_backfill_flags_urgent_regardless_of_case(self):
         import importlib
@@ -257,7 +314,7 @@ class NotifyOnApplyBackfillTests(TestCase):
 
         from workspace.mail.models import MailLabel
 
-        MailLabel.objects.create(account=self.account, name="urgent bis")
+        MailLabel.objects.create(owner=self.account.owner, name="urgent bis")
         module = importlib.import_module(
             "workspace.mail.migrations.0031_seed_notify_on_apply"
         )
@@ -269,11 +326,13 @@ class NotifyOnApplyBackfillTests(TestCase):
         module.flag_urgent_labels(apps, _Editor)
 
         self.assertTrue(
-            MailLabel.objects.get(account=self.account, name="Urgent").notify_on_apply
+            MailLabel.objects.get(
+                owner=self.account.owner, name="Urgent"
+            ).notify_on_apply
         )
         self.assertFalse(
             MailLabel.objects.get(
-                account=self.account, name="urgent bis"
+                owner=self.account.owner, name="urgent bis"
             ).notify_on_apply
         )
 
@@ -300,10 +359,10 @@ class NotifyOnApplyBackfillTests(TestCase):
             class connection:
                 alias = "default"
 
-        MailLabel.objects.filter(account=self.account, name="Urgent").update(
+        MailLabel.objects.filter(owner=self.account.owner, name="Urgent").update(
             notify_on_apply=False
         )
-        MailLabel.objects.filter(account=self.account, name="Action").update(
+        MailLabel.objects.filter(owner=self.account.owner, name="Action").update(
             notify_on_apply=True
         )
 
@@ -313,61 +372,15 @@ class NotifyOnApplyBackfillTests(TestCase):
         reverse(apps, _Editor)
 
         self.assertFalse(
-            MailLabel.objects.get(account=self.account, name="Urgent").notify_on_apply
+            MailLabel.objects.get(
+                owner=self.account.owner, name="Urgent"
+            ).notify_on_apply
         )
         self.assertTrue(
-            MailLabel.objects.get(account=self.account, name="Action").notify_on_apply
+            MailLabel.objects.get(
+                owner=self.account.owner, name="Action"
+            ).notify_on_apply
         )
-
-
-class SuspiciousLabelBackfillTests(TestCase):
-    """The data migration gives pre-existing accounts the Suspicious label."""
-
-    def setUp(self):
-        self.account = MailAccount.objects.create(
-            owner=User.objects.create_user(username="suspbackfill", password="pass"),
-            email="susp@example.test",
-            imap_host="imap.example.test",
-            smtp_host="smtp.example.test",
-            username="susp@example.test",
-        )
-        self.module = importlib.import_module(
-            "workspace.mail.migrations.0032_seed_suspicious_label"
-        )
-
-    class _Editor:
-        class connection:
-            alias = "default"
-
-    def test_backfill_creates_the_label_on_an_account_without_it(self):
-        # The post_save signal already seeded it; drop it so this test
-        # exercises the migration rather than the signal.
-        MailLabel.objects.filter(account=self.account, name="Suspicious").delete()
-
-        self.module.seed_suspicious_label(apps, self._Editor)
-
-        label = MailLabel.objects.get(account=self.account, name="Suspicious")
-        self.assertEqual(label.color, "error")
-        self.assertEqual(label.icon, "shield")
-        self.assertEqual(label.position, 5)
-        self.assertFalse(label.notify_on_apply)
-
-    def test_backfill_is_idempotent_and_case_insensitive(self):
-        MailLabel.objects.filter(account=self.account, name="Suspicious").update(
-            name="suspicious", color="warning"
-        )
-
-        self.module.seed_suspicious_label(apps, self._Editor)
-
-        matches = MailLabel.objects.filter(
-            account=self.account, name__iexact="suspicious"
-        )
-        self.assertEqual(matches.count(), 1)
-        self.assertEqual(matches.get().color, "warning")
-
-    def test_reverse_is_a_noop(self):
-        reverse = self.module.Migration.operations[0].reverse_code
-        self.assertIs(reverse, migrations.RunPython.noop)
 
 
 class LabelDescriptionTests(TestCase):
@@ -381,11 +394,11 @@ class LabelDescriptionTests(TestCase):
         )
 
     def test_description_defaults_to_blank(self):
-        label = MailLabel.objects.create(account=self.account, name="Perso")
+        label = MailLabel.objects.create(owner=self.account.owner, name="Perso")
         self.assertEqual(label.description, "")
 
     def test_seeded_defaults_ship_with_a_description(self):
-        for label in self.account.labels.all():
+        for label in self.account.owner.mail_labels.all():
             self.assertTrue(
                 label.description,
                 f"seeded label {label.name} has no description",
@@ -403,7 +416,7 @@ class LabelDescriptionBackfillTests(TestCase):
             smtp_host="smtp.example.test",
             username="descbf@example.test",
         )
-        self.account.labels.update(description="")
+        self.account.owner.mail_labels.update(description="")
         self.module = importlib.import_module(
             "workspace.mail.migrations.0034_seed_label_descriptions"
         )
@@ -415,37 +428,23 @@ class LabelDescriptionBackfillTests(TestCase):
     def test_backfill_describes_the_default_labels(self):
         self.module.seed_label_descriptions(apps, self._Editor)
 
-        urgent = MailLabel.objects.get(account=self.account, name="Urgent")
+        urgent = MailLabel.objects.get(owner=self.account.owner, name="Urgent")
         self.assertTrue(urgent.description)
 
     def test_backfill_leaves_a_user_written_description_alone(self):
-        MailLabel.objects.filter(account=self.account, name="Urgent").update(
+        MailLabel.objects.filter(owner=self.account.owner, name="Urgent").update(
             description="Only what my boss sends"
         )
 
         self.module.seed_label_descriptions(apps, self._Editor)
 
         self.assertEqual(
-            MailLabel.objects.get(account=self.account, name="Urgent").description,
+            MailLabel.objects.get(owner=self.account.owner, name="Urgent").description,
             "Only what my boss sends",
         )
 
-    def test_backfill_ignores_a_user_created_case_variant(self):
-        """Both seeders write "Urgent" verbatim, so a lowercase "urgent" is
-        a label the user made and named themselves.
-        """
-        variant = MailLabel.objects.create(account=self.account, name="urgent")
-
-        self.module.seed_label_descriptions(apps, self._Editor)
-
-        variant.refresh_from_db()
-        self.assertEqual(variant.description, "")
-        self.assertTrue(
-            MailLabel.objects.get(account=self.account, name="Urgent").description
-        )
-
     def test_backfill_ignores_labels_the_user_created(self):
-        custom = MailLabel.objects.create(account=self.account, name="Suivi")
+        custom = MailLabel.objects.create(owner=self.account.owner, name="Suivi")
 
         self.module.seed_label_descriptions(apps, self._Editor)
 

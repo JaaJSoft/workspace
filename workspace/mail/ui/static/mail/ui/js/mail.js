@@ -101,11 +101,13 @@ function mailApp() {
     compose: _defaultCompose(),
     showCcBcc: false,
 
-    // Labels
-    labels: {},
+    // Labels: the person's, shared by every account
+    labels: [],
+    labelsLoaded: false,
+    labelsCollapsed: false,
     selectedLabel: null,
     unifiedInbox: false,
-    labelModal: { accountId: null, uuid: null, name: '', description: '', color: 'ghost', icon: '', saving: false, error: '' },
+    labelModal: { uuid: null, name: '', description: '', color: 'ghost', icon: '', saving: false, error: '' },
     labelCtx: { open: false, x: 0, y: 0, label: null },
     dragOverLabel: null,
 
@@ -194,16 +196,19 @@ function mailApp() {
         if (el) this.accounts = JSON.parse(el.textContent);
       } catch (e) {}
 
+      try {
+        const el = document.getElementById('labels-collapsed-data');
+        if (el) this.labelsCollapsed = JSON.parse(el.textContent) === true;
+      } catch (e) {}
+
       // Load all folders and labels, then restore URL state
-      const folderLoads = [];
-      const labelLoads = [];
+      const loads = [this.fetchLabels()];
       for (const acc of this.accounts) {
         this.expandedAccounts[acc.uuid] = true;
         this.syncingAccounts[acc.uuid] = false;
-        folderLoads.push(this.loadFolders(acc.uuid));
-        labelLoads.push(this.fetchLabels(acc.uuid));
+        loads.push(this.loadFolders(acc.uuid));
       }
-      await Promise.all([...folderLoads, ...labelLoads]);
+      await Promise.all(loads);
 
       // Back or forward: the folder or label and the open message follow the
       // URL. Everything is rendered client-side, so an entry left by an
@@ -245,7 +250,8 @@ function mailApp() {
           this.accounts.push(data.account);
           this.expandedAccounts[data.account.uuid] = true;
           await this.loadFolders(data.account.uuid);
-          await this.fetchLabels(data.account.uuid);
+          // A first account brings the default labels.
+          await this.fetchLabels();
           this.closeAddAccount();
           this.syncAccount(data.account.uuid);
 
@@ -269,12 +275,10 @@ function mailApp() {
 
     // ── Resync ─────────────────────────────────────────────
     async resync() {
-      await Promise.all(
-        this.accounts.flatMap((acc) => [
-          this.loadFolders(acc.uuid),
-          this.fetchLabels(acc.uuid),
-        ])
-      );
+      await Promise.all([
+        this.fetchLabels(),
+        ...this.accounts.map((acc) => this.loadFolders(acc.uuid)),
+      ]);
       // Self-guards when nothing is selected yet.
       await this.loadMessages();
     },
@@ -406,11 +410,7 @@ function mailApp() {
     },
 
     _findLabelById(uuid) {
-      for (const accId in this.labels) {
-        const found = (this.labels[accId] || []).find(l => l.uuid === uuid);
-        if (found) return found;
-      }
-      return null;
+      return this.labels.find(l => l.uuid === uuid) || null;
     },
 
     // ── UI helpers ─────────────────────────────────────────

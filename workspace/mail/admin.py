@@ -13,6 +13,7 @@ from .models import (
     MailRule,
     MailRuleLog,
 )
+from .services.accounts import delete_account
 from .services.imap_sync import queue_account_syncs
 from .services.rules.management import set_rules_enabled
 
@@ -73,6 +74,13 @@ class MailAccountAdmin(ModelAdmin):
             messages.SUCCESS,
         )
 
+    def delete_model(self, request, obj):
+        delete_account(obj)
+
+    def delete_queryset(self, request, queryset):
+        for account in queryset:
+            delete_account(account)
+
 
 @admin.register(MailFolder)
 class MailFolderAdmin(ModelAdmin):
@@ -93,16 +101,16 @@ class MailFolderAdmin(ModelAdmin):
 class MailLabelAdmin(ModelAdmin):
     list_display = (
         "name",
-        "account",
+        "owner",
         "color",
         "position",
         "unread_count",
         "notify_on_apply",
     )
     list_filter = ("notify_on_apply",)
-    list_select_related = ("account",)
-    search_fields = ("name", "account__email")
-    autocomplete_fields = ("account",)
+    list_select_related = ("owner",)
+    search_fields = ("name", "owner__username")
+    autocomplete_fields = ("owner",)
 
 
 class MailAttachmentInline(TabularInline):

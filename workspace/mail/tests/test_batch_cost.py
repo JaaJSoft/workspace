@@ -57,7 +57,7 @@ class BatchCostTests(TestCase):
                     account=owner, name=name, display_name=name, folder_type=folder_type
                 )
                 server.mailbox(name)
-            label = owner.labels.first()
+            label = self.user.mail_labels.first()
             messages = [
                 MailMessage.objects.create(
                     account=owner,

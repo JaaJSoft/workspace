@@ -200,7 +200,7 @@ def build_classify_messages(
     also carry the metadata the classifier uses to tell a personal message from
     a broadcast: reply_to, recipient_role, recipient_count, date, folder,
     has_attachments, has_calendar_event, is_reply.
-    labels: the labels available for this account, each a dict with a ``name``
+    labels: the labels the owner defined, each a dict with a ``name``
     and an optional ``description`` of what belongs in it.
     """
     email_block = "\n".join(

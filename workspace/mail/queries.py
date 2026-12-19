@@ -36,8 +36,8 @@ def user_folders(user):
 
 
 def user_labels(user):
-    """Labels of the user's accounts."""
-    return MailLabel.objects.filter(account_id__in=user_account_ids(user))
+    """The user's labels, which hold messages of every account they have."""
+    return MailLabel.objects.filter(owner=user)
 
 
 def user_messages(user):

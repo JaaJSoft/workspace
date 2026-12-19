@@ -31,19 +31,19 @@ document: { getElementById: () => null },
   Object.assign(app, {
     accounts: [{ uuid: 'acc-1' }, { uuid: 'acc-2' }],
     async loadFolders(uuid) { calls.folders.push(uuid); },
-    async fetchLabels(uuid) { calls.labels.push(uuid); },
+    async fetchLabels() { calls.labels.push('labels'); },
     async loadMessages() { calls.messages++; },
   });
   return { app, calls };
 }
 
-test('resync refreshes folders and labels for every account', async () => {
+test('resync refreshes the folders of every account and the labels once', async () => {
   const { app, calls } = makeApp();
 
   await app.resync();
 
   assert.deepEqual(Array.from(calls.folders), ['acc-1', 'acc-2']);
-  assert.deepEqual(Array.from(calls.labels), ['acc-1', 'acc-2']);
+  assert.deepEqual(Array.from(calls.labels), ['labels']);
 });
 
 test('resync reloads the open message list', async () => {

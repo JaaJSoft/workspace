@@ -61,12 +61,12 @@ class ActionBatch:
         self._messages_to_count = []
         self._messages_to_settle = []
 
-    def label(self, label_id, account_id):
-        """The account's label `label_id`, or None."""
-        key = (label_id, account_id)
+    def label(self, label_id, owner_id):
+        """The owner's label `label_id`, or None."""
+        key = (label_id, owner_id)
         if key not in self._labels:
             self._labels[key] = MailLabel.objects.filter(
-                uuid=label_id, account_id=account_id
+                uuid=label_id, owner_id=owner_id
             ).first()
         return self._labels[key]
 
@@ -128,7 +128,7 @@ def _err(type_: str, error: str) -> dict:
 
 
 def _add_label(action: AddLabelAction, message: MailMessage, batch) -> dict:
-    label = batch.label(action.label_id, message.account_id)
+    label = batch.label(action.label_id, message.account.owner_id)
     if label is None:
         return _err("add_label", "label_not_found")
     set_label(message, label, attached=True, refresh=False)
@@ -137,7 +137,7 @@ def _add_label(action: AddLabelAction, message: MailMessage, batch) -> dict:
 
 
 def _remove_label(action: RemoveLabelAction, message: MailMessage, batch) -> dict:
-    label = batch.label(action.label_id, message.account_id)
+    label = batch.label(action.label_id, message.account.owner_id)
     removed = False
     if label is not None:
         removed = set_label(message, label, attached=False, refresh=False)

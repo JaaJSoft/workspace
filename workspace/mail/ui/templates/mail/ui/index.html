@@ -59,7 +59,14 @@
       </div>
 
       <!-- Folder list -->
-      <div class="flex-1 overflow-y-auto py-2 px-3">{% include "mail/ui/partials/folder_list.html" %}</div>
+      <div
+        class="flex-1 overflow-y-auto py-2 px-3{% if not workspace_sidebar_collapsed %} [scrollbar-gutter:stable]{% endif %}"
+        :class="{ '[scrollbar-gutter:stable]': !sidebarCollapsed() }"
+      >
+        {% include "mail/ui/partials/folder_list.html" %}
+      </div>
+
+      {% include "mail/ui/partials/label_list.html" %}
 
       <!-- Compose button (collapsed) -->
       <div
@@ -723,6 +730,7 @@
   {{ notify_mode|json_script:"mail-notify-mode-data" }}
   {{ notify_max_burst|json_script:"mail-notify-burst-data" }}
   {{ mail_prefs|json_script:"mail-prefs-data" }}
+  {{ labels_collapsed|json_script:"labels-collapsed-data" }}
   {{ rule_condition_fields|json_script:"mail-rule-condition-fields-data" }}
   {{ filing_rules|json_script:"mail-filing-rules-data" }}
 {% endblock %}

@@ -20,6 +20,7 @@ from workspace.ai.services.ai_task import (
 from workspace.ai.services.llm import messages_for_storage, run_prompt
 from workspace.common.logging import scrub
 from workspace.common.task_priority import INTERACTIVE_PRIORITY, NORMAL_PRIORITY
+from workspace.common.text import fold_text
 
 logger = logging.getLogger(__name__)
 
@@ -258,7 +259,7 @@ def classify_mail_messages(self, task_id: str):
 
     Reads ``message_uuids`` from ``AITask.input_data``, groups them by
     mail account, and submits each account's messages to the LLM in
-    fixed-size batches with the account's label set as the candidate
+    fixed-size batches with the owner's label set as the candidate
     list. Each message can receive up to ``MAX_LABELS_PER_MESSAGE``.
     """
     from workspace.ai.models import AITask
@@ -296,16 +297,15 @@ def classify_mail_messages(self, task_id: str):
             all_links = []
 
             user_tz = get_user_timezone(ai_task.owner)
+            owner_labels = list(MailLabel.objects.filter(owner=ai_task.owner))
+            label_specs = [
+                {"name": lbl.name, "description": lbl.description}
+                for lbl in owner_labels
+            ]
+            label_by_name = {fold_text(lbl.name): lbl for lbl in owner_labels}
 
-            for account_id, account_msgs in msgs_by_account.items():
+            for account_msgs in msgs_by_account.values():
                 account_email = account_msgs[0].account.email
-                account_labels = list(MailLabel.objects.filter(account_id=account_id))
-                label_specs = [
-                    {"name": lbl.name, "description": lbl.description}
-                    for lbl in account_labels
-                ]
-                label_by_lower = {lbl.name.lower(): lbl for lbl in account_labels}
-
                 for batch in batched(account_msgs, CLASSIFY_BATCH_SIZE, strict=False):
                     uuid_index = {i + 1: m for i, m in enumerate(batch)}
 
@@ -347,7 +347,7 @@ def classify_mail_messages(self, task_id: str):
                         for raw_name in item.labels:
                             if count >= MAX_LABELS_PER_MESSAGE:
                                 break
-                            label = label_by_lower.get(raw_name.lower())
+                            label = label_by_name.get(fold_text(raw_name))
                             if label:
                                 all_links.append(
                                     MailMessageLabel(message=msg, label=label)

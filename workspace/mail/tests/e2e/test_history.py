@@ -47,7 +47,7 @@ class MailHistoryTests(PlaywrightTestCase):
             date=timezone.now(),
             is_read=True,
         )
-        self.label = MailLabel.objects.create(account=account, name="Finance")
+        self.label = MailLabel.objects.create(owner=account.owner, name="Finance")
         MailMessageLabel.objects.create(message=self.message, label=self.label)
         self.base = f"{self.live_server_url}/mail"
         self.login_as(self.user)

@@ -73,7 +73,8 @@ window.mailAccountsMixin = function mailAccountsMixin() {
           this.accounts.push(account);
           this.expandedAccounts[account.uuid] = true;
           await this.loadFolders(account.uuid);
-          await this.fetchLabels(account.uuid);
+          // A first account brings the default labels.
+          await this.fetchLabels();
           this.closeAddAccount();
 
           // Trigger initial sync
@@ -221,6 +222,8 @@ window.mailAccountsMixin = function mailAccountsMixin() {
 
       this.accounts = this.accounts.filter(a => a.uuid !== uuid);
       delete this.folders[uuid];
+      // The labels outlive the account, counted again without its messages.
+      this.fetchLabels();
       if (this.selectedFolder?.account.uuid === uuid) {
         this.selectedFolder = null;
         this.messages = [];

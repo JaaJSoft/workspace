@@ -84,7 +84,7 @@ class Command(BaseCommand):
             smtp_host="smtp.example.com",
             username=SEED_MAIL_EMAIL,
         )
-        MailLabel.objects.create(account=account, name=SEED_CUSTOM_LABEL, color="info")
+        MailLabel.objects.create(owner=alice, name=SEED_CUSTOM_LABEL, color="info")
 
         inbox = MailFolder.objects.create(
             account=account,
@@ -179,21 +179,20 @@ class Command(BaseCommand):
         if not UserPresence.objects.filter(user=alice).exists():
             raise CommandError("UserPresence row for alice missing")
 
-        account = MailAccount.objects.get(email=SEED_MAIL_EMAIL)
+        if not MailAccount.objects.filter(email=SEED_MAIL_EMAIL).exists():
+            raise CommandError(f"Mail account {SEED_MAIL_EMAIL} missing")
         # Defaults seeded by the signal + 1 custom, exactly. Duplicates from
         # the signal firing on raw=True would land here at twice the defaults.
         expected_labels = len(DEFAULT_LABELS) + 1
-        label_count = account.labels.count()
+        label_count = alice.mail_labels.count()
         if label_count != expected_labels:
-            names = list(account.labels.values_list("name", flat=True))
+            names = list(alice.mail_labels.values_list("name", flat=True))
             raise CommandError(
-                f"Expected {expected_labels} labels on {SEED_MAIL_EMAIL}, "
+                f"Expected {expected_labels} labels for alice, "
                 f"got {label_count}: {names}"
             )
 
-        if not MailLabel.objects.filter(
-            account=account, name=SEED_CUSTOM_LABEL
-        ).exists():
+        if not MailLabel.objects.filter(owner=alice, name=SEED_CUSTOM_LABEL).exists():
             raise CommandError(f"Custom label {SEED_CUSTOM_LABEL} missing")
 
         if not Event.objects.filter(title="Smoke Event").exists():

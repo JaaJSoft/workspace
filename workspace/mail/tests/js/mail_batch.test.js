@@ -58,7 +58,7 @@ function makeApp({ answer } = {}) {
     messages: [message('m1'), message('m2'), message('m3', { account: { uuid: OTHER_ACCOUNT } })],
     async loadMessages() { calls.reloads += 1; },
     async loadFolders(uuid) { calls.folderLoads.push(uuid); },
-    async fetchLabels(uuid) { calls.labelLoads.push(uuid); },
+    async fetchLabels() { calls.labelLoads.push('labels'); },
     async _fetch(url, opts = {}) {
       // As the real helper sends it: the body is serialized on the way out.
       const request = { url, method: opts.method || 'GET', body: JSON.parse(JSON.stringify(opts.body ?? null)) };
@@ -330,7 +330,7 @@ test('filing the open message reloads the folders of its account', async () => {
 // ----- Labels -----
 
 const label = () => ({
-  uuid: LABEL, account: { uuid: ACCOUNT }, name: 'Work', color: 'info', icon: 'tag', unread_count: 0,
+  uuid: LABEL, name: 'Work', color: 'info', icon: 'tag', unread_count: 0,
 });
 const labelUuids = (msg) => Array.from(msg.labels, (l) => l.uuid);
 
@@ -387,10 +387,9 @@ test('messages dropped on a label get it in one batch', async () => {
   assert.deepEqual(labelUuids(app.messages[1]), [LABEL]);
 });
 
-// The label is of the first account: the batch skips the message of the other
-// one and leaves it out of its answer.
-test('a label picked for messages of two accounts stays only on those the server labelled', async () => {
-  const { app, calls } = makeApp({ answer: () => changed(['m1']) });
+// A label is the person's: it lands on the messages of every account.
+test('a label picked for messages of two accounts lands on both', async () => {
+  const { app, calls } = makeApp({ answer: () => changed(['m1', 'm3']) });
   app.selectedMessages = ['m1', 'm3'];
   app.msgCtx.msg = app.messages[0];
   const picked = label();
@@ -398,9 +397,9 @@ test('a label picked for messages of two accounts stays only on those the server
   await app.toggleMsgLabel(picked);
 
   assert.deepEqual(labelUuids(app.messages[0]), [LABEL]);
-  assert.deepEqual(labelUuids(app.messages[2]), []);
-  assert.equal(picked.unread_count, 1);
-  assert.deepEqual(calls.labelLoads, [ACCOUNT], 'the server counts the label again');
+  assert.deepEqual(labelUuids(app.messages[2]), [LABEL]);
+  assert.equal(picked.unread_count, 2);
+  assert.deepEqual(calls.labelLoads, ['labels'], 'the server counts the label again');
   assert.deepEqual(calls.errors, []);
 });
 
@@ -441,20 +440,20 @@ test('a label change refused as a whole is taken back with the reason', async ()
   assert.deepEqual(labelUuids(app.messages[1]), []);
   assert.equal(picked.unread_count, 0);
   assert.deepEqual(calls.errors, [GONE]);
-  assert.deepEqual(calls.labelLoads, [ACCOUNT]);
+  assert.deepEqual(calls.labelLoads, ['labels']);
 });
 
-test('messages dropped on a label keep it only where the server put it', async () => {
-  const { app, calls } = makeApp({ answer: () => changed(['m1']) });
+test('messages of two accounts dropped on a label get it on both', async () => {
+  const { app, calls } = makeApp({ answer: () => changed(['m1', 'm3']) });
   const event = { dataTransfer: { getData: () => JSON.stringify(['m1', 'm3']) } };
   const target = label();
 
   await app.onLabelDrop(event, target);
 
   assert.deepEqual(labelUuids(app.messages[0]), [LABEL]);
-  assert.deepEqual(labelUuids(app.messages[2]), []);
-  assert.equal(target.unread_count, 1);
-  assert.deepEqual(calls.labelLoads, [ACCOUNT]);
+  assert.deepEqual(labelUuids(app.messages[2]), [LABEL]);
+  assert.equal(target.unread_count, 2);
+  assert.deepEqual(calls.labelLoads, ['labels']);
 });
 
 test('a drop on a label refused as a whole is taken back with the reason', async () => {
@@ -482,11 +481,11 @@ test('a drop on a label that never reaches the server is taken back', async () =
   assert.equal(calls.errors.length, 1);
 });
 
-test('the labels offered on a message are those of its own account', () => {
+test('every label is offered on a message, whatever its account', () => {
   const { app } = makeApp();
   app.unifiedInbox = true;
-  app.labels = { [ACCOUNT]: [{ uuid: 'a' }], [OTHER_ACCOUNT]: [{ uuid: 'b' }] };
+  app.labels = [{ uuid: 'a' }, { uuid: 'b' }];
   app.msgCtx.msg = app.messages[2];
 
-  assert.deepEqual(Array.from(app._getMsgCtxAccountLabels(), (l) => l.uuid), ['b']);
+  assert.deepEqual(Array.from(app._getMsgCtxLabels(), (l) => l.uuid), ['a', 'b']);
 });

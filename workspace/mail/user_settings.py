@@ -19,6 +19,7 @@ class MailPreferences(Preferences):
 
 class MailSettings(SidebarSettings):
     preferences = MailPreferences()
+    labels_collapsed = serializers.BooleanField()
     notify_mode = serializers.ChoiceField(choices=NOTIFY_MODES)
     notify_max_burst = serializers.IntegerField(
         min_value=1, max_value=HARD_MAX_NOTIFY_BURST

@@ -28,7 +28,7 @@ from workspace.ai.services.confirmation import (
 )
 from workspace.ai.tool_registry import ToolDeps, ToolError, ToolProvider, tool
 from workspace.common.logging import scrub
-from workspace.mail.queries import reachable_message, user_accounts
+from workspace.mail.queries import reachable_message, user_accounts, user_labels
 
 logger = logging.getLogger(__name__)
 
@@ -707,22 +707,13 @@ between providers, so a folder name you guessed is a call that fails."""
         badge_running_label="Listing labels",
         concurrent=True,
     )
-    def list_labels(
-        self, ctx: RunContext[ToolDeps], args: ListMailAccountScopedParams
-    ) -> str:
-        """List the labels defined on a mail account. \
-Call this before label_email: labels are per-account and user-defined, so only a name \
-returned here can be applied."""
-        user = ctx.deps.user
-        from workspace.mail.models import MailLabel
-
-        account, error = _resolve_account(user, args.account)
-        if error:
-            return error
-
-        labels = MailLabel.objects.filter(account=account).order_by("position", "name")
+    def list_labels(self, ctx: RunContext[ToolDeps]) -> str:
+        """List the user's mail labels. Call this before label_email: labels are \
+user-defined and shared by every mail account, so only a name returned here can be \
+applied."""
+        labels = user_labels(ctx.deps.user).order_by("position", "name")
         if not labels:
-            return f"{account.email} has no labels defined."
+            return "No mail labels defined."
         return json.dumps(
             [{"name": label.name, "unread": label.unread_count} for label in labels],
             ensure_ascii=False,
@@ -827,7 +818,6 @@ the user wants a message gone."""
 so this touches nothing on the mail server. Call list_labels first — only an existing \
 label can be applied."""
         user = ctx.deps.user
-        from workspace.mail.models import MailLabel
         from workspace.mail.services.triage import set_label
 
         message = reachable_message(user, args.uuid)
@@ -835,13 +825,10 @@ label can be applied."""
             raise ToolError("Email not found or access denied.")
 
         name = args.label.strip()
-        label = MailLabel.objects.filter(
-            account=message.account, name__iexact=name
-        ).first()
+        label = user_labels(user).filter(name__fiexact=name).first()
         if not label:
             raise ToolError(
-                f'No label named "{name}" on {message.account.email}. '
-                "Call list_labels to see what exists."
+                f'No label named "{name}". Call list_labels to see what exists.'
             )
 
         subject = message.subject or "(no subject)"

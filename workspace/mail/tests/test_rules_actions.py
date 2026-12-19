@@ -6,6 +6,7 @@ from django.test import TestCase
 from workspace.mail.models import (
     MailAccount,
     MailFolder,
+    MailLabel,
     MailMessage,
     MailMessageLabel,
 )
@@ -37,8 +38,8 @@ class _BaseActionTests(TestCase):
             folder=self.folder,
             imap_uid=1,
         )
-        # Use one of the auto-seeded default labels for this account.
-        self.label = self.account.labels.first()
+        # One of the default labels the owner's first account seeded.
+        self.label = self.account.owner.mail_labels.first()
 
 
 class LabelActionTests(_BaseActionTests):
@@ -77,6 +78,38 @@ class LabelActionTests(_BaseActionTests):
         result = apply_action(action, self.msg)
         self.assertFalse(result["ok"])
         self.assertIn("label_not_found", result["error"])
+
+    def test_add_label_on_a_message_of_another_account_of_the_owner(self):
+        second = MailAccount.objects.create(
+            owner=self.user, email="b@x.com", imap_host="x", smtp_host="x", username="b"
+        )
+        inbox = MailFolder.objects.create(
+            account=second, name="INBOX", display_name="Inbox", folder_type="inbox"
+        )
+        elsewhere = MailMessage.objects.create(account=second, folder=inbox, imap_uid=1)
+        action = parse_actions(
+            [{"type": "add_label", "label_id": str(self.label.uuid)}]
+        )[0]
+
+        result = apply_action(action, elsewhere)
+
+        self.assertTrue(result["ok"])
+        self.assertTrue(
+            MailMessageLabel.objects.filter(
+                message=elsewhere, label=self.label
+            ).exists()
+        )
+
+    def test_add_label_of_another_owner_returns_not_ok(self):
+        stranger = User.objects.create_user(username="stranger", password="p")
+        theirs = MailLabel.objects.create(owner=stranger, name="Theirs")
+        action = parse_actions([{"type": "add_label", "label_id": str(theirs.uuid)}])[0]
+
+        result = apply_action(action, self.msg)
+
+        self.assertFalse(result["ok"])
+        self.assertIn("label_not_found", result["error"])
+        self.assertFalse(MailMessageLabel.objects.filter(message=self.msg).exists())
 
     def test_remove_label(self):
         MailMessageLabel.objects.create(message=self.msg, label=self.label)

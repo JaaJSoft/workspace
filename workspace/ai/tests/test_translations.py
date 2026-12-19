@@ -174,7 +174,7 @@ class NotificationTests(TestCase):
         message = MailMessage.objects.create(
             account=account, folder=folder, imap_uid=1, from_email="x@test.com"
         )
-        label = account.labels.get(name="Urgent")
+        label = account.owner.mail_labels.get(name="Urgent")
         label.notify_on_apply = True
         task = AITask.objects.create(
             owner=user, task_type=AITask.TaskType.CLASSIFY, input_data={}

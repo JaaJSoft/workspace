@@ -762,7 +762,7 @@ class GenericProviderCallbackTests(TestCase):
 
     def test_an_account_whose_labels_cannot_be_seeded_is_not_kept(self):
         def fail_on_labels(execute, sql, params, many, context):
-            if sql.startswith('INSERT INTO "mail_maillabel"'):
+            if sql.startswith("INSERT") and 'INTO "mail_maillabel"' in sql:
                 raise OperationalError("database is locked")
             return execute(sql, params, many, context)
 

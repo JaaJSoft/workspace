@@ -277,7 +277,7 @@
               class="select select-sm w-full sm:flex-1 sm:w-auto sm:min-w-0"
               x-model="rulesForm.simpleAction.label_id"
             >
-              <template x-for="lbl in rulesAccountLabels()" :key="lbl.uuid">
+              <template x-for="lbl in rulesLabels()" :key="lbl.uuid">
                 <option :value="lbl.uuid" x-text="lbl.name"></option>
               </template>
             </select>

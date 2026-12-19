@@ -75,8 +75,18 @@ def seed_default_labels(sender, instance, created, raw=False, using=None, **kwar
     # consistent state for related-object creation.
     if raw or not created:
         return
-    from workspace.mail.models import MailLabel
+    from workspace.mail.models import MailAccount, MailLabel
 
+    # Labels are the person's: only their first account brings the defaults,
+    # and never over labels they already have.
+    owner_id = instance.owner_id
+    if MailAccount.objects.using(using).filter(owner_id=owner_id).count() > 1:
+        return
+    if MailLabel.objects.using(using).filter(owner_id=owner_id).exists():
+        return
+    # A first account created at the same moment seeds them too: whichever
+    # lands second leaves the names already taken alone instead of failing.
     MailLabel.objects.using(using).bulk_create(
-        [MailLabel(account=instance, **label_data) for label_data in DEFAULT_LABELS]
+        [MailLabel(owner_id=owner_id, **label_data) for label_data in DEFAULT_LABELS],
+        ignore_conflicts=True,
     )

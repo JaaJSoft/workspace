@@ -10,7 +10,13 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from workspace.common.url_guard import UnsafeUrl
-from workspace.mail.models import MailAccount, MailFolder, MailMessage
+from workspace.mail.models import (
+    MailAccount,
+    MailFolder,
+    MailMessage,
+    MailMessageLabel,
+)
+from workspace.mail.services.counts import refresh_label_counts
 
 User = get_user_model()
 
@@ -136,8 +142,12 @@ class AccountWriteTests(AccountApiTestCase):
         self.assertIs(resp.json()["has_imap_ssl"], False)
 
     def test_an_account_whose_labels_cannot_be_seeded_is_not_kept(self):
+        # Only a person's first account brings the default labels.
+        self.account.delete()
+        self.user.mail_labels.all().delete()
+
         def fail_on_labels(execute, sql, params, many, context):
-            if sql.startswith('INSERT INTO "mail_maillabel"'):
+            if sql.startswith("INSERT") and 'INTO "mail_maillabel"' in sql:
                 raise OperationalError("database is locked")
             return execute(sql, params, many, context)
 
@@ -227,6 +237,24 @@ class AccountWriteTests(AccountApiTestCase):
         self.assertFalse(MailAccount.objects.filter(pk=self.account.pk).exists())
         self.assertFalse(MailMessage.objects.exists())
         self.assertTrue(MailAccount.objects.filter(pk=self.foreign.pk).exists())
+
+    def test_delete_keeps_the_labels_and_counts_them_again(self):
+        inbox = MailFolder.objects.create(
+            account=self.account, name="INBOX", folder_type="inbox"
+        )
+        message = MailMessage.objects.create(
+            account=self.account, folder=inbox, imap_uid=1, is_read=False
+        )
+        urgent = self.user.mail_labels.get(name="Urgent")
+        MailMessageLabel.objects.create(message=message, label=urgent)
+        refresh_label_counts(urgent)
+        urgent.refresh_from_db()
+        self.assertEqual(urgent.unread_count, 1)
+
+        self.client.delete(self.url())
+
+        urgent.refresh_from_db()
+        self.assertEqual(urgent.unread_count, 0)
 
     def test_another_users_account_answers_like_an_unknown_one(self):
         for method, suffix in (

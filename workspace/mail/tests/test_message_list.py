@@ -487,7 +487,7 @@ class MessageShapeTests(MessageListTestCase):
             ai_summary="A **report**.",
         )
         self.label = MailLabel.objects.create(
-            account=self.account, name="Work", color="blue"
+            owner=self.account.owner, name="Work", color="blue"
         )
         MailMessageLabel.objects.create(message=self.msg, label=self.label)
         self.attachment = MailAttachment.objects.create(
@@ -582,7 +582,9 @@ class MessageShapeTests(MessageListTestCase):
         self.assertIs(self._alone()["is_sender_trusted"], True)
 
     def test_the_labels_come_in_their_order(self):
-        first = MailLabel.objects.create(account=self.account, name="Zed", position=0)
+        first = MailLabel.objects.create(
+            owner=self.account.owner, name="Zed", position=0
+        )
         MailLabel.objects.filter(pk=self.label.pk).update(position=5)
         MailMessageLabel.objects.create(message=self.msg, label=first)
 
@@ -627,7 +629,9 @@ class MessageShapeTests(MessageListTestCase):
                 from_email=f"sender{index}@example.com",
                 has_attachments=True,
             )
-            label = MailLabel.objects.create(account=other.account, name=f"L{index}")
+            label = MailLabel.objects.create(
+                owner=other.account.owner, name=f"L{index}"
+            )
             MailMessageLabel.objects.create(message=other, label=label)
             MailAttachment.objects.create(message=other, filename=f"{index}.pdf")
         self.assertEqual(queries(), one)

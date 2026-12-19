@@ -4,7 +4,7 @@ A selection of the unified inbox spans accounts, and every change goes
 through each account's server. So nothing here is all or nothing: each
 function answers an `Outcome`, the messages it changed and those a server
 refused. A message that had nowhere to go (archived already, of another
-account than the folder or the label) is in neither.
+account than the folder) is in neither.
 """
 
 import logging
@@ -198,23 +198,23 @@ def file_messages(messages, filing):
 
 
 def label_messages(messages, label, attached):
-    """Put *label* on *messages*, or take it off: those of its account.
+    """Put *label* on *messages*, or take it off, whatever their account.
 
     Labels are ours, not the server's: nothing is refused, and the label is
-    counted again once for the lot.
+    counted again once for the lot. The caller hands messages and a label of
+    one person.
     """
-    own = [message for message in messages if message.account_id == label.account_id]
-    links = MailMessageLabel.objects.filter(label=label, message__in=own)
+    links = MailMessageLabel.objects.filter(label=label, message__in=messages)
     with transaction.atomic():
         holding = set(links.values_list("message_id", flat=True))
         if attached:
-            changed = [message for message in own if message.pk not in holding]
+            changed = [message for message in messages if message.pk not in holding]
             MailMessageLabel.objects.bulk_create(
                 [MailMessageLabel(message=message, label=label) for message in changed],
                 ignore_conflicts=True,
             )
         else:
-            changed = [message for message in own if message.pk in holding]
+            changed = [message for message in messages if message.pk in holding]
             links.delete()
         refresh_label_counts(label)
     return Outcome(changed, [])

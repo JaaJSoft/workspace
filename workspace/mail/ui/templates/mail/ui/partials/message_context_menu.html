@@ -32,7 +32,7 @@ Rows of the message context menu. The panel around them is
   <hr class="my-1 border-base-300" />
   {% comment %}Label toggles: a leading icon in the label's own color and a
   trailing check for the ones already applied, so not a plain action row.{% endcomment %}
-  <template x-for="label in _getMsgCtxAccountLabels()" :key="label.uuid">
+  <template x-for="label in _getMsgCtxLabels()" :key="label.uuid">
     <li>
       <button
         type="button"

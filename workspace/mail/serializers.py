@@ -216,24 +216,17 @@ class OAuthProviderSerializer(serializers.Serializer):
 # --- labels ----------------------------------------------------------------------
 
 
-class MailLabelSerializer(_ReadOnlyOnceSet, ApiModelSerializer):
-    account = SummaryField(
-        MailAccountSummarySerializer,
-        queryset=MailAccount.objects.all(),
-        narrow=_own_accounts,
-    )
+class MailLabelSerializer(ApiModelSerializer):
     is_notifying = serializers.BooleanField(
         source="notify_on_apply",
         required=False,
         help_text="Whether putting the label on a message notifies its owner.",
     )
-    fixed_fields = ("account",)
 
     class Meta:
         model = MailLabel
         fields = [
             "uuid",
-            "account",
             "name",
             "description",
             "color",
@@ -243,26 +236,19 @@ class MailLabelSerializer(_ReadOnlyOnceSet, ApiModelSerializer):
             "unread_count",
         ]
         read_only_fields = ["uuid", "unread_count"]
-        # The model's own check would name both columns in one message.
+        # The model's own check would name the owner, whom the client never sends.
         validators = []
 
-    def validate(self, attrs):
-        attrs = super().validate(attrs)
-        account = attrs.get("account") or self.instance.account
-        name = attrs.get("name")
-        if name is not None:
-            taken = MailLabel.objects.filter(account=account, name=name)
-            if self.instance is not None:
-                taken = taken.exclude(pk=self.instance.pk)
-            if taken.exists():
-                raise serializers.ValidationError(
-                    {
-                        "name": [
-                            _("A label with this name already exists for this account.")
-                        ]
-                    }
-                )
-        return attrs
+    def validate_name(self, name):
+        # The same name as `label_name=` matches it: ignoring case and accents.
+        taken = user_labels(self.context["request"].user).filter(name__fiexact=name)
+        if self.instance is not None:
+            taken = taken.exclude(pk=self.instance.pk)
+        if taken.exists():
+            raise serializers.ValidationError(
+                _("You already have a label with this name.")
+            )
+        return name
 
 
 # --- folders ---------------------------------------------------------------------

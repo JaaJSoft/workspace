@@ -1,5 +1,5 @@
-"""A person's mail accounts: adding one, changing one, and trying it on its
-servers."""
+"""A person's mail accounts: adding one, changing one, removing one, and
+trying it on its servers."""
 
 import logging
 
@@ -10,7 +10,8 @@ from django.utils.translation import gettext as _
 from workspace.common.logging import scrub
 from workspace.common.url_guard import UnsafeUrl
 
-from ..models import MailAccount
+from ..models import MailAccount, MailLabel
+from .counts import refresh_label_counts
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,17 @@ def update_account(account, values):
         changed.append("password_encrypted")
     account.save(update_fields=[*changed, "updated_at"])
     return account
+
+
+def delete_account(account):
+    """Remove *account* with what is kept of it here.
+
+    Its messages go with it, and so do their places in the owner's labels,
+    which outlive the account: those are counted again.
+    """
+    with transaction.atomic():
+        account.delete()
+        refresh_label_counts(MailLabel.objects.filter(owner_id=account.owner_id))
 
 
 def check_account(account):

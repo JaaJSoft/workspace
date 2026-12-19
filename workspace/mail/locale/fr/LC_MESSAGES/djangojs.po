@@ -177,6 +177,10 @@ msgid "Failed to send email"
 msgstr "Échec de l’envoi de l’e-mail"
 
 #: ui/static/mail/ui/js/mail_folders.js
+msgid "Some accounts could not be synced."
+msgstr "Certains comptes n’ont pas pu être synchronisés."
+
+#: ui/static/mail/ui/js/mail_folders.js
 msgid "Create a subfolder in \"%(name)s\"."
 msgstr "Créer un sous-dossier dans « %(name)s »."
 

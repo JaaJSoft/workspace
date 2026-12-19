@@ -25,6 +25,15 @@ class BadGateway(APIException):
     default_code = "bad_gateway"
 
 
+class RemoteRefused(APIException):
+    """A connection the request creates or changes was refused by the remote
+    it names, or the server will not call its address: nothing was saved."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    default_detail = _("The remote server refused the connection.")
+    default_code = "remote_refused"
+
+
 class Gone(APIException):
     """The row existed and is gone for good: a public link past its expiry,
     an undo asked for after its window closed. The same request will never

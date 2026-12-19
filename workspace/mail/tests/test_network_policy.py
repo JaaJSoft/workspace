@@ -115,6 +115,10 @@ class ConnectionGuardTests(TestCase):
         self.assertEqual(dialed, {"imap": ["imap.corp"], "smtp": ["smtp.corp"]})
 
 
+_IMAP_PROBE = "workspace.mail.services.imap_connection.test_imap_connection"
+_SMTP_PROBE = "workspace.mail.services.smtp.test_smtp_connection"
+
+
 class AccountHostTests(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="owner", password="pass")
@@ -178,7 +182,12 @@ class AccountHostTests(APITestCase):
         self.assertEqual(account.imap_port, 993)
 
     def test_a_named_server_is_accepted_without_a_lookup(self):
-        with FakeNetwork({}) as net:
+        # The servers it is then tried on are not the validation's lookups.
+        with (
+            FakeNetwork({}) as net,
+            patch(_IMAP_PROBE, return_value=(True, None)),
+            patch(_SMTP_PROBE, return_value=(True, None)),
+        ):
             response = self.client.post(
                 "/api/v1/mail/accounts", self._payload(), format="json"
             )

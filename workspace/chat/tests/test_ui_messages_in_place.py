@@ -48,13 +48,13 @@ class InPlaceRenderTestCase(TestCase):
         message.created_at = at
         return message
 
-    def since(self, message):
-        return self.client.get(self.url, {"since": str(message.uuid)})
+    def since(self, message, **params):
+        return self.client.get(self.url, {"since": str(message.uuid), **params})
 
-    def items(self, *items):
+    def items(self, *items, **params):
         return self.client.get(
             self.url,
-            {"item": [",".join(str(m.uuid) for m in item) for item in items]},
+            {"item": [",".join(str(m.uuid) for m in item) for item in items], **params},
         )
 
     def stretch(self, response, key):
@@ -107,6 +107,17 @@ class SinceTests(InPlaceRenderTestCase):
 
         self.assertEqual(len(groups), 1)
         self.assertIn(" continues ", groups[0])
+
+    def test_the_group_opening_the_window_repeats_its_author(self):
+        # A page cut in the middle of Alice's messages shows her name on its
+        # first group: drawn again, it does not join the one out of the window.
+        self.say(self.alice, T0)
+        later = self.say(self.alice, T0 + timedelta(minutes=10))
+
+        response = self.since(later, top=str(later.uuid))
+
+        [group] = self.group_tags(self.stretch(response, later))
+        self.assertNotIn(" continues ", group)
 
     def test_a_new_day_gets_its_separator(self):
         first = self.say(self.alice, T0)
@@ -186,6 +197,18 @@ class ItemTests(InPlaceRenderTestCase):
 
         self.assertEqual(len(self.group_tags(self.stretch(response, first))), 1)
         self.assertEqual(len(self.group_tags(self.stretch(response, second))), 1)
+
+    def test_only_the_item_opening_the_window_repeats_its_author(self):
+        self.say(self.alice, T0)
+        top = self.say(self.alice, T0 + timedelta(minutes=10))
+        below = self.say(self.alice, T0 + timedelta(minutes=20))
+
+        response = self.items([top], [below], top=str(top.uuid))
+
+        [opening] = self.group_tags(self.stretch(response, top))
+        [continuing] = self.group_tags(self.stretch(response, below))
+        self.assertNotIn(" continues ", opening)
+        self.assertIn(" continues ", continuing)
 
     def test_a_deleted_message_splits_its_group(self):
         first = self.say(self.bob, T0)

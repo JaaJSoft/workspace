@@ -48,6 +48,8 @@ window.chatSseMixin = function chatSseMixin() {
     // The messages the events of a burst changed, and whether one of them
     // calls for the whole list (_scheduleSseRefresh).
     _sseRefreshUuids: new Set(),
+    // Deleted messages whose quotes are drawn again with them.
+    _sseRefreshQuoted: new Set(),
     _sseRefreshWhole: false,
     _conversationReloadTimers: {},
     // The latest reload asked of each conversation: an answer that comes
@@ -233,16 +235,12 @@ window.chatSseMixin = function chatSseMixin() {
     // live conversation keeps scrolling with new messages. A reader further
     // up is put back on their message by _refreshCurrentMessages itself.
     async _refreshMessagesPreservingScroll() {
-      const wasAtBottom = this._isNearBottom();
-      await this._refreshCurrentMessages();
-      if (wasAtBottom) this.$nextTick(() => this.scrollToBottom());
+      return this._keepingBottom(() => this._refreshCurrentMessages());
     },
 
     // The same for messages that arrived: nothing above the end moves.
     async _showLatestPreservingScroll() {
-      const wasAtBottom = this._isNearBottom();
-      await this._showLatestMessages();
-      if (wasAtBottom) this.$nextTick(() => this.scrollToBottom());
+      return this._keepingBottom(() => this._showLatestMessages());
     },
 
     _isOpenConversation(detail) {
@@ -252,39 +250,45 @@ window.chatSseMixin = function chatSseMixin() {
     // One SSE poll can carry a burst of reactions, pins, deletions and reads:
     // they share one render of the items of the messages they changed, or
     // one reload when one of them changed the whole list.
-    _scheduleSseRefresh({ pins = false, uuids = [], whole = false } = {}) {
+    _scheduleSseRefresh({ pins = false, uuids = [], quotedBy = [], whole = false } = {}) {
       this._sseRefreshConv = this.activeConversation.uuid;
       this._sseRefreshPins ||= pins;
       this._sseRefreshWhole ||= whole;
       for (const uuid of uuids) {
         if (uuid) this._sseRefreshUuids.add(uuid);
       }
+      for (const uuid of quotedBy) {
+        if (uuid) this._sseRefreshQuoted.add(uuid);
+      }
       if (this._sseRefreshTimer) return;
       this._sseRefreshTimer = setTimeout(() => {
         const refreshPins = this._sseRefreshPins;
         const reload = this._sseRefreshWhole;
         const changed = [...this._sseRefreshUuids];
+        const quotedBy = [...this._sseRefreshQuoted];
         this._sseRefreshTimer = null;
         this._sseRefreshPins = false;
         this._sseRefreshWhole = false;
         this._sseRefreshUuids.clear();
+        this._sseRefreshQuoted.clear();
         // A conversation opened since then was loaded fresh.
         if (this.activeConversation?.uuid !== this._sseRefreshConv) return;
         if (refreshPins) this.loadPinnedMessages(this._sseRefreshConv);
         if (reload) this._refreshMessagesPreservingScroll();
-        else this._rerenderPreservingScroll(changed);
+        else this._rerenderPreservingScroll(changed, { quotedBy });
       }, 300);
     },
 
     // A deleted message splits its group, and every quote of it says so;
-    // a reply takes a reply off its thread's count.
+    // a reply takes a reply off its thread's count. The quotes are looked
+    // up when the render runs, once a load in flight has drawn its own.
     handleSSEMessageDeleted(detail) {
       if (!this._isOpenConversation(detail)) return;
-      const quoting = Array.from(
-        document.querySelectorAll(`[data-reply-uuid="${detail.uuid}"][data-message-uuid]`),
-        (el) => el.dataset.messageUuid,
-      );
-      this._scheduleSseRefresh({ pins: true, uuids: [detail.uuid, detail.thread_root, ...quoting] });
+      this._scheduleSseRefresh({
+        pins: true,
+        uuids: [detail.uuid, detail.thread_root],
+        quotedBy: [detail.uuid],
+      });
     },
 
     handleSSEReaction(detail) {

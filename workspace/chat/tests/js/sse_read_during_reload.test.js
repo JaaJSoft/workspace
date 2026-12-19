@@ -98,7 +98,7 @@ test('a read during a reload is refreshed by a request sent after that reload la
   await runTimers();
 
   assert.equal(requests.length, 2);
-  assert.equal(requests[1].url, '/chat/c1/messages?item=m1');
+  assert.equal(requests[1].url, '/chat/c1/messages?item=m1&top=m1');
 });
 
 test('a read during a full load (jump to the present) is refreshed once that load landed', async () => {
@@ -116,5 +116,5 @@ test('a read during a full load (jump to the present) is refreshed once that loa
   await runTimers();
 
   assert.equal(requests.length, 2);
-  assert.equal(requests[1].url, '/chat/c1/messages?item=m1');
+  assert.equal(requests[1].url, '/chat/c1/messages?item=m1&top=m1');
 });

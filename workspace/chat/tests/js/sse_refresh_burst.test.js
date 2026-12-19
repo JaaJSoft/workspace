@@ -13,7 +13,7 @@ function receipt(first) {
   return { closest: (selector) => (selector === '[data-list-item]' ? { first } : null) };
 }
 
-function buildApp({ pendingReceipt = false, quotes = [] } = {}) {
+function buildApp({ pendingReceipt = false } = {}) {
   const timers = [];
   const page = { pendingReceipt };
   const list = {
@@ -26,12 +26,9 @@ function buildApp({ pendingReceipt = false, quotes = [] } = {}) {
     clearTimeout: () => {},
     document: {
       getElementById: (id) => (id === 'message-list-items' ? list : null),
-      querySelectorAll: (selector) => quotes
-        .filter((quote) => selector === `[data-reply-uuid="${quote.of}"][data-message-uuid]`)
-        .map((quote) => ({ dataset: { messageUuid: quote.uuid } })),
     },
   });
-  const calls = { messages: 0, rendered: [], pins: [] };
+  const calls = { messages: 0, rendered: [], quotedBy: [], pins: [] };
   const app = ctx.chatSseMixin();
   Object.assign(app, {
     activeConversation: { uuid: 'conv-1' },
@@ -39,7 +36,11 @@ function buildApp({ pendingReceipt = false, quotes = [] } = {}) {
     _messageListItemsId: () => 'message-list-items',
     _itemMessages: (item) => [item.first],
     _refreshCurrentMessages: async () => { calls.messages++; },
-    _rerenderPreservingScroll: async (uuids) => { calls.rendered.push(Array.from(uuids).sort()); },
+    _rerenderPreservingScroll: async (uuids, options = {}) => {
+      calls.rendered.push(Array.from(uuids).sort());
+      calls.quotedBy.push(Array.from(options.quotedBy || []).sort());
+    },
+    _keepingBottom: (run) => run(),
     loadPinnedMessages: (uuid) => { calls.pins.push(uuid); },
   });
   const flush = async () => {
@@ -69,12 +70,15 @@ test('a burst of reactions, pins, previews and deletions draws the messages they
 });
 
 test('a deleted message is drawn again with its thread root and the messages quoting it', async () => {
-  const { app, calls, flush } = buildApp({ quotes: [{ of: 'm-1', uuid: 'm-9' }] });
+  // The quotes are looked up by the render itself, once the loads in flight
+  // have landed (messages_in_place.test.js).
+  const { app, calls, flush } = buildApp();
 
   app.handleSSEMessageDeleted(inConv({ thread_root: 'm-root' }));
   await flush();
 
-  assert.deepStrictEqual(calls.rendered, [['m-1', 'm-9', 'm-root']]);
+  assert.deepStrictEqual(calls.rendered, [['m-1', 'm-root']]);
+  assert.deepStrictEqual(calls.quotedBy, [['m-1']]);
 });
 
 test('a cleared conversation reloads the whole list', async () => {

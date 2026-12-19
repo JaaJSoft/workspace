@@ -17,6 +17,8 @@ const { loadScripts } = require('../../../common/tests/js/loader');
 function makeItem(prefix, messages) {
   const item = {
     id: `${prefix}-item-${messages[0]}`,
+    previousElementSibling: null,
+    hasAttribute: (name) => name === 'data-list-item',
     querySelectorAll: (selector) => (selector === '[data-message-uuid]'
       ? messages.map((uuid) => ({ dataset: { messageUuid: uuid } }))
       : []),
@@ -38,9 +40,17 @@ function buildDom(groups, prefix = 'msg') {
     byId.set(item.id, item);
     for (const [id, bubble] of bubbles) byId.set(id, bubble);
   }
+  items.forEach((item, i) => { item.previousElementSibling = items[i - 1] || null; });
+  // Message uuid -> the messages quoting it.
+  const quotes = {};
   const listId = prefix === 'msg' ? 'message-list' : 'thread-message-list';
   byId.set(`${listId}-items`, {
-    querySelectorAll: (selector) => (selector === ':scope > [data-list-item]' ? items : []),
+    querySelectorAll: (selector) => {
+      if (selector === ':scope > [data-list-item]') return items;
+      const quoted = /data-reply-uuid="([^"]+)"/.exec(selector);
+      if (quoted) return (quotes[quoted[1]] || []).map((uuid) => ({ dataset: { messageUuid: uuid } }));
+      return [];
+    },
     replaceChildren() {},
   });
   byId.set(`${listId}-state`, { dataset: { offset: '10', end: '23', hasNewer: 'false' } });
@@ -48,6 +58,7 @@ function buildDom(groups, prefix = 'msg') {
     byId,
     items,
     removed,
+    quotes,
     document: {
       getElementById: (id) => byId.get(id) || null,
       querySelectorAll: () => [],
@@ -71,9 +82,9 @@ function buildApp({ groups = [['a1', 'a2'], ['b1']], ajax, merged = true } = {})
     $nextTick(fn) { if (fn) fn(); },
     $ajax: ajax || (async (url, options) => {
       calls.push({ url, options: { ...options, targets: Array.from(options.targets) } });
-      return merged ? [{}] : [];
+      return merged ? Array.from(options.targets, () => ({})) : [];
     }),
-    _refreshCurrentMessages: async () => { reloads.push(app.hasNewerMessages); },
+    _refreshCurrentMessages: async () => { reloads.push(app.hasNewerMessages); return true; },
   });
   return { app, dom, calls, reloads };
 }
@@ -86,7 +97,7 @@ test('new messages are asked for from the first message of the last item', async
   await app._showLatestMessages();
 
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, '/chat/c1/messages?since=b1');
+  assert.equal(calls[0].url, '/chat/c1/messages?since=b1&limit=1000');
   assert.deepStrictEqual(calls[0].options.targets, ['message-list-state', 'msg-item-b1']);
   assert.equal(calls[0].options.focus, false);
   assert.deepStrictEqual(reloads, []);
@@ -129,6 +140,37 @@ test('an answer the list did not take falls back to a reload', async () => {
   assert.equal(reloads.length, 1);
 });
 
+test('the last item opening the window says so', async () => {
+  const { app, calls } = buildApp({ groups: [['a1', 'a2']] });
+
+  await app._showLatestMessages();
+
+  assert.equal(calls[0].url, '/chat/c1/messages?since=a1&limit=1000&top=a1');
+});
+
+test('an answer cut short of the present reloads the list from the present', async () => {
+  // The last group alone filled the answer: what arrived after it is not in.
+  const { app, dom, reloads } = buildApp({
+    ajax: async (url, options) => {
+      dom.byId.get('message-list-state').dataset.hasNewer = 'true';
+      return Array.from(options.targets, () => ({}));
+    },
+  });
+
+  assert.equal(await app._showLatestMessages(), true);
+
+  assert.deepStrictEqual(reloads, [false]);
+});
+
+test('an answer that left the last item out falls back to a reload', async () => {
+  // A server answering a plain page has the state element and no item.
+  const { app, reloads } = buildApp({ ajax: async () => [{}, undefined] });
+
+  await app._showLatestMessages();
+
+  assert.equal(reloads.length, 1);
+});
+
 test('a reload for a conversation left meanwhile is not sent', async () => {
   const { app, reloads } = buildApp({
     ajax: async () => {
@@ -147,7 +189,7 @@ test('calls made while one is out share the one after it', async () => {
   const { app, calls } = buildApp({
     ajax: (url) => {
       calls.push({ url });
-      return new Promise((resolve) => answers.push(() => resolve([{}])));
+      return new Promise((resolve) => answers.push(() => resolve([{}, {}])));
     },
   });
 
@@ -205,13 +247,24 @@ test('an update reached once another conversation is open sends nothing', async 
 test('a sent message takes the place of its pending bubble', async () => {
   const order = [];
   const { app } = buildApp({
-    ajax: async () => { order.push('merged'); return [{}]; },
+    ajax: async () => { order.push('merged'); return [{}, {}]; },
   });
   app._removeOptimisticMessage = (id) => order.push(`removed ${id}`);
 
   await app._showSent('_optimistic_1');
 
   assert.deepStrictEqual(order, ['merged', 'removed _optimistic_1']);
+});
+
+test('a pending bubble stays when its message could not be drawn', async () => {
+  // The message was saved: the bubble is the only copy on screen.
+  const { app } = buildApp({ ajax: async () => { throw new Error('offline'); } });
+  const removed = [];
+  app._removeOptimisticMessage = (id) => removed.push(id);
+
+  await app._showSent('_optimistic_1');
+
+  assert.deepStrictEqual(removed, []);
 });
 
 test('a message sent from a stretch of the past takes the list back to the present', async () => {
@@ -232,9 +285,49 @@ test('changed messages draw their items again, each named by the messages it sho
   await app._rerenderMessages(['a2', 'c1', 'a1']);
 
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, '/chat/c1/messages?item=a1%2Ca2&item=c1');
+  assert.equal(calls[0].url, '/chat/c1/messages?item=a1,a2&item=c1&top=a1');
   assert.deepStrictEqual(calls[0].options.targets, ['msg-item-a1', 'msg-item-c1']);
   assert.deepStrictEqual(reloads, []);
+});
+
+test('an answer that left an item out falls back to a reload', async () => {
+  const { app, reloads } = buildApp({
+    groups: [['a1'], ['b1']],
+    ajax: async () => [{}, undefined],
+  });
+
+  await app._rerenderMessages(['a1', 'b1']);
+
+  assert.equal(reloads.length, 1);
+});
+
+test('the quotes of a deleted message are looked up once the loads in flight have landed', async () => {
+  // A load answered before the deletion may draw a quote of it.
+  const { app, dom, calls } = buildApp({ groups: [['a1'], ['b1'], ['c1']] });
+  let landed;
+  app._messagesRefreshing = 1;
+  app._messagesIdle = () => new Promise((resolve) => { landed = resolve; });
+
+  const rendering = app._rerenderMessages(['b1'], { quotedBy: ['b1'] });
+  await new Promise((resolve) => setImmediate(resolve));
+  dom.quotes.b1 = ['c1'];
+  app._messagesRefreshing = 0;
+  landed();
+  await rendering;
+
+  assert.deepStrictEqual(calls[0].options.targets, ['msg-item-b1', 'msg-item-c1']);
+});
+
+test('a request longer than the server takes reloads the list', async () => {
+  // Under the item and message caps, past the request line gunicorn reads.
+  const uuid = (n) => String(n).padStart(36, '0');
+  const groups = Array.from({ length: 50 }, (_, i) => [uuid(2 * i), uuid(2 * i + 1)]);
+  const { app, calls, reloads } = buildApp({ groups });
+
+  await app._rerenderMessages(groups.map(([first]) => first));
+
+  assert.deepStrictEqual(calls, []);
+  assert.equal(reloads.length, 1);
 });
 
 test('a message that is not on screen asks for nothing', async () => {
@@ -254,6 +347,92 @@ test('more items than one request may draw reload the list', async () => {
 
   assert.deepStrictEqual(calls, []);
   assert.equal(reloads.length, 1);
+});
+
+// ── Day separators ─────────────────────────────────────────
+
+// The items wrapper's children in order: a day separator for each date, an
+// item for each other entry.
+function buildChildren(entries) {
+  const children = [];
+  for (const entry of entries) {
+    const isDay = entry.startsWith('day:');
+    const el = {
+      name: entry,
+      dataset: isDay ? { day: entry.slice(4) } : {},
+      hasAttribute: (name) => (isDay ? name === 'data-day' : name === 'data-list-item'),
+      remove() { children.splice(children.indexOf(el), 1); },
+      get nextElementSibling() { return children[children.indexOf(el) + 1] || null; },
+    };
+    children.push(el);
+  }
+  return children;
+}
+
+test('a day left without messages loses its separator', async () => {
+  const children = buildChildren(['day:03-09', 'a1', 'day:03-10', 'day:03-11', 'b1', 'day:03-12']);
+  const { app, dom } = buildApp();
+  dom.byId.set('message-list-items', {
+    querySelectorAll: (selector) => (selector === ':scope > [data-day]'
+      ? children.filter((el) => el.dataset.day)
+      : []),
+  });
+
+  app._tidyDays();
+
+  assert.deepStrictEqual(children.map((el) => el.name), ['day:03-09', 'a1', 'day:03-11', 'b1']);
+});
+
+test('the second separator of a day split across two pages goes', async () => {
+  const children = buildChildren(['day:03-09', 'a1', 'day:03-09', 'b1']);
+  const { app, dom } = buildApp();
+  dom.byId.set('message-list-items', {
+    querySelectorAll: (selector) => (selector === ':scope > [data-day]'
+      ? children.filter((el) => el.dataset.day)
+      : []),
+  });
+
+  app._tidyDays();
+
+  assert.deepStrictEqual(children.map((el) => el.name), ['day:03-09', 'a1', 'b1']);
+});
+
+// ── Keeping the reader at the end ──────────────────────────
+
+function buildScroller(app) {
+  const listeners = [];
+  const container = {
+    scrollTop: 0,
+    scrollHeight: 100,
+    clientHeight: 100,
+    addEventListener: (type, fn) => listeners.push(fn),
+    removeEventListener: (type, fn) => listeners.splice(listeners.indexOf(fn), 1),
+    scroll(top) { this.scrollTop = top; listeners.forEach((fn) => fn()); },
+  };
+  app.$refs = { messagesContainer: container };
+  let scrolled = 0;
+  app.scrollToBottom = () => { scrolled++; };
+  return { container, scrolled: () => scrolled };
+}
+
+test('a reader at the end stays there when the list grows', async () => {
+  const { app } = buildApp();
+  const { container, scrolled } = buildScroller(app);
+
+  await app._keepingBottom(async () => { container.scrollHeight = 300; });
+
+  assert.equal(scrolled(), 1);
+});
+
+test('a reader who scrolled up while the update was out is left where they are', async () => {
+  const { app } = buildApp();
+  const { container, scrolled } = buildScroller(app);
+  container.scrollHeight = 1000;
+  container.scrollTop = 900;
+
+  await app._keepingBottom(async () => { container.scroll(400); });
+
+  assert.equal(scrolled(), 0);
 });
 
 // ── The thread panel ───────────────────────────────────────

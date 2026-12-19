@@ -460,7 +460,7 @@ def _window(paginator, page):
 
 # The most items one request draws again, and the most messages they hold.
 MAX_ITEMS = 50
-MAX_ITEM_MESSAGES = 500
+MAX_ITEM_MESSAGES = 100
 
 
 def _mark_read_receipts(messages, user, conversation_uuid):
@@ -532,6 +532,10 @@ def conversation_messages_view(request, conversation_uuid):
       and the ones after it, to bring in what arrived since.
     - ``item=<uuid>,<uuid>`` (repeated): items on screen, each named by the
       messages it shows, drawn again after a change to one of them.
+
+    With either, ``top=<uuid>`` names the item no other item is above on
+    screen: it repeats its author, as it did when the window was drawn,
+    whatever comes before it out of the window.
     """
     membership = get_active_membership(request.user, conversation_uuid)
     if not membership:
@@ -594,6 +598,14 @@ def conversation_messages_view(request, conversation_uuid):
     )
 
 
+def _lead(request, flow, key, first):
+    """The message above the item *key* opens, whose first message is
+    *first*: None when nothing is on screen above it (``top``)."""
+    if first is None or parse_uuid_or_none(request.GET.get("top")) == key:
+        return None
+    return message_before(flow, first)
+
+
 def _messages_since(request, conversation_uuid, membership, flow, qs):
     first = find_message(flow, request.GET.get("since"))
     if first is None:
@@ -605,7 +617,7 @@ def _messages_since(request, conversation_uuid, membership, flow, qs):
         request.user,
         membership.role,
         stretch=True,
-        lead=message_before(flow, first),
+        lead=_lead(request, flow, first.uuid, first),
     )
     return render(
         request,
@@ -631,7 +643,7 @@ def _messages_items(request, conversation_uuid, membership, flow, qs):
             (found[uuid] for uuid in uuids if uuid in found),
             key=lambda message: (message.created_at, message.uuid),
         )
-        lead = message_before(flow, messages[0]) if messages else None
+        lead = _lead(request, flow, uuids[0], messages[0] if messages else None)
         items.append(
             {
                 # The id it has on screen: from its first message there,

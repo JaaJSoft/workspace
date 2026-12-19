@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from django.http import Http404
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import status
-from rest_framework.exceptions import APIException, ValidationError
+from rest_framework.exceptions import ValidationError
 from rest_framework.generics import (
     GenericAPIView,
     ListAPIView,
@@ -15,7 +15,7 @@ from rest_framework.generics import (
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from workspace.common.exceptions import Conflict
+from workspace.common.exceptions import Conflict, RemoteRefused
 
 from .errors import REPORTED_ERRORS
 from .filters import JobFilter, JobItemFilter
@@ -35,13 +35,6 @@ from .serializers import (
 from .services import connections as connections_service
 from .services import jobs as jobs_service
 from .services import login_flows as login_flows_service
-
-
-class RemoteRefused(APIException):
-    """The remote could not be used, or the server will not call its address."""
-
-    status_code = status.HTTP_400_BAD_REQUEST
-    default_code = "remote_refused"
 
 
 @contextmanager

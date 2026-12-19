@@ -67,6 +67,10 @@ msgstr "j N Y"
 msgid "The current state does not allow this."
 msgstr "L’état actuel ne le permet pas."
 
+#: exceptions.py
+msgid "The remote server refused the connection."
+msgstr "Le serveur distant a refusé la connexion."
+
 #: serializers.py
 msgid "The same uuid is listed twice."
 msgstr "Le même uuid est listé deux fois."

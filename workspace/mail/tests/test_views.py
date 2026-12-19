@@ -214,7 +214,7 @@ class MessageListPayloadTests(APITestCase):
             account=self.account, name="INBOX", folder_type="inbox"
         )
         self.label = MailLabel.objects.create(
-            account=self.account, name="Work", color="blue"
+            owner=self.account.owner, name="Work", color="blue"
         )
         self.next_uid = 1
         self.client.force_authenticate(self.user)

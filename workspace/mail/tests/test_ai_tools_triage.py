@@ -67,8 +67,8 @@ class MailTriageToolsTestCase(TestCase):
     def tearDown(self):
         cache.clear()
 
-    def _call(self, tool, params):
-        return tool(tool_context(user=self.user), params)
+    def _call(self, tool, *params):
+        return tool(tool_context(user=self.user), *params)
 
 
 class ListFoldersAndLabelsTests(MailTriageToolsTestCase):
@@ -82,27 +82,22 @@ class ListFoldersAndLabelsTests(MailTriageToolsTestCase):
         self.assertEqual(folders["Inbox"]["unread"], 3)
         self.assertEqual(folders["Inbox"]["type"], "inbox")
 
-    def test_labels_are_scoped_to_the_account(self):
-        MailLabel.objects.filter(account=self.account, name="Urgent").update(
-            unread_count=2
-        )
-        other = MailAccount.objects.create(
-            owner=self.user,
-            email="other@example.com",
-            is_active=False,
-            imap_host="imap.example.com",
-            smtp_host="smtp.example.com",
-            username="other@example.com",
-        )
-        MailLabel.objects.create(account=other, name="Elsewhere")
+    def test_labels_are_the_users_own(self):
+        MailLabel.objects.filter(owner=self.user, name="Urgent").update(unread_count=2)
+        MailLabel.objects.create(owner=self.user, name="Mine", position=99)
+        stranger = User.objects.create_user(username="stranger", password="x")
+        MailLabel.objects.create(owner=stranger, name="Theirs")
 
-        labels = json.loads(
-            self._call(self.tools.list_labels, ListMailAccountScopedParams())
-        )
+        labels = json.loads(self._call(self.tools.list_labels))
         names = [entry["name"] for entry in labels]
-        self.assertNotIn("Elsewhere", names)
+        self.assertIn("Mine", names)
+        self.assertNotIn("Theirs", names)
         self.assertEqual(names[0], "Urgent")
         self.assertEqual(labels[0]["unread"], 2)
+
+    def test_no_label_is_reported(self):
+        self.user.mail_labels.all().delete()
+        self.assertEqual(self._call(self.tools.list_labels), "No mail labels defined.")
 
     def test_no_account_is_reported(self):
         self.account.delete()
@@ -304,7 +299,7 @@ class LabelEmailTests(MailTriageToolsTestCase):
     def setUp(self):
         super().setUp()
         # Every account is seeded with a default set of labels.
-        self.label = MailLabel.objects.get(account=self.account, name="Urgent")
+        self.label = MailLabel.objects.get(owner=self.account.owner, name="Urgent")
 
     def test_add_and_remove(self):
         result = self._call(
@@ -346,15 +341,9 @@ class LabelEmailTests(MailTriageToolsTestCase):
             )
         self.assertIn("Call list_labels", caught.exception.reason)
 
-    def test_a_label_from_another_account_is_not_reachable(self):
-        other = MailAccount.objects.create(
-            owner=self.user,
-            email="other@example.com",
-            imap_host="imap.example.com",
-            smtp_host="smtp.example.com",
-            username="other@example.com",
-        )
-        MailLabel.objects.create(account=other, name="Foreign")
+    def test_another_users_label_is_not_reachable(self):
+        stranger = User.objects.create_user(username="stranger", password="x")
+        MailLabel.objects.create(owner=stranger, name="Foreign")
         with self.assertRaises(ToolError) as caught:
             self._call(
                 self.tools.label_email,

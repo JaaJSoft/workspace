@@ -29,8 +29,8 @@ class ImportantMailTests(TestCase):
         self.account = self._account(self.user)
         self.inbox = self._folder(self.account, "INBOX", "inbox")
         # Seeded with every new account; the default "Urgent" one notifies.
-        self.urgent = MailLabel.objects.get(account=self.account, name="Urgent")
-        self.fyi = MailLabel.objects.get(account=self.account, name="FYI")
+        self.urgent = MailLabel.objects.get(owner=self.account.owner, name="Urgent")
+        self.fyi = MailLabel.objects.get(owner=self.account.owner, name="FYI")
         self.uids = count(1)
 
     def _account(self, owner):

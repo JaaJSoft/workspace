@@ -31,7 +31,7 @@ class _Base(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="vu", password="p")
         self.account = _account(self.user, "v@x.com")
-        self.label = self.account.labels.first()
+        self.label = self.account.owner.mail_labels.first()
         self.other = User.objects.create_user(username="o", password="p")
         self.other_account = _account(self.other, "o@x.com")
         self.client = APIClient()

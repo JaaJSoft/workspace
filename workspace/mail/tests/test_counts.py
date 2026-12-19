@@ -41,7 +41,7 @@ class RefreshLabelsForMessagesTests(TestCase):
 
     def _stale_label(self, name):
         return MailLabel.objects.create(
-            account=self.account, name=name, unread_count=99
+            owner=self.account.owner, name=name, unread_count=99
         )
 
     def test_recounts_the_labels_of_the_given_messages(self):

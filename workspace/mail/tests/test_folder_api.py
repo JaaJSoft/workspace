@@ -1385,7 +1385,7 @@ class MailFolderMarkReadTests(MailTestMixin, APITestCase):
             is_read=False,
         )
         label = MailLabel.objects.create(
-            account=self.account,
+            owner=self.account.owner,
             name="Important",
             unread_count=1,
         )

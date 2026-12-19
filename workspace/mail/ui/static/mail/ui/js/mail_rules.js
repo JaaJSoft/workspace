@@ -10,10 +10,7 @@ window.mailRulesMixin = function mailRulesMixin() {
       this.rulesList = [];
       this.rulesSearch = '';
 
-      const tasks = [];
-      if (!this.folders[account.uuid]) tasks.push(this.loadFolders(account.uuid));
-      if (!this.labels[account.uuid]) tasks.push(this.fetchLabels(account.uuid));
-      if (tasks.length) await Promise.all(tasks);
+      if (!this.folders[account.uuid]) await this.loadFolders(account.uuid);
 
       await this._loadRules();
       document.getElementById('mail-rules-dialog').showModal();
@@ -65,8 +62,8 @@ window.mailRulesMixin = function mailRulesMixin() {
       });
     },
 
-    rulesAccountLabels() {
-      return (this.labels[this.rulesAccount?.uuid] || []);
+    rulesLabels() {
+      return this.labels;
     },
 
     rulesAccountFolders() {

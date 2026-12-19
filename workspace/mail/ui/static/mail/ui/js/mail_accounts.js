@@ -73,7 +73,8 @@ window.mailAccountsMixin = function mailAccountsMixin() {
           this.accounts.push(account);
           this.expandedAccounts[account.uuid] = true;
           await this.loadFolders(account.uuid);
-          await this.fetchLabels(account.uuid);
+          // A first account brings the default labels.
+          await this.fetchLabels();
           this.closeAddAccount();
 
           // Trigger initial sync

@@ -43,7 +43,7 @@ class EngineTests(TestCase):
             display_name="Inbox",
             folder_type="inbox",
         )
-        self.label = self.account.labels.first()  # auto-seeded
+        self.label = self.account.owner.mail_labels.first()  # auto-seeded
         self.msg = MailMessage.objects.create(
             account=self.account,
             folder=self.folder,
@@ -226,7 +226,7 @@ class ApplyRuleToFolderTests(TestCase):
             display_name="Inbox",
             folder_type="inbox",
         )
-        self.label = self.account.labels.first()
+        self.label = self.account.owner.mail_labels.first()
 
     def _msg(self, **kw):
         kw.setdefault("account", self.account)
@@ -403,7 +403,7 @@ class EngineBatchingTests(TestCase):
             display_name="Inbox",
             folder_type="inbox",
         )
-        self.label = self.account.labels.first()
+        self.label = self.account.owner.mail_labels.first()
         self.messages = [
             MailMessage.objects.create(
                 account=self.account,
@@ -522,7 +522,7 @@ class ApplyRuleCostTests(TestCase):
                 folder_type=folder_type,
             )
             self.server.mailbox(name)
-        self.label, self.other_label = self.account.labels.all()[:2]
+        self.label, self.other_label = self.account.owner.mail_labels.all()[:2]
         self.runs = 0
 
     def run_rule(self, count, actions, conditions=NEWS, dry_run=False):

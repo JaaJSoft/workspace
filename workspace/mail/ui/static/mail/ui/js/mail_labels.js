@@ -1,13 +1,14 @@
 // Mail labels: fetch, select, create / edit / delete (modal),
 // label context menu, toggle on message via context menu, drag-drop targets.
+// A label is the person's and holds messages of every account.
 window.mailLabelsMixin = function mailLabelsMixin() {
   return {
     // ----- Labels -----
-    async fetchLabels(accountId) {
+    async fetchLabels() {
       try {
-        const resp = await fetch(`/api/v1/mail/labels?account=${accountId}`, { credentials: 'same-origin' });
+        const resp = await fetch('/api/v1/mail/labels', { credentials: 'same-origin' });
         if (resp.ok) {
-          this.labels[accountId] = await resp.json();
+          this.labels = await resp.json();
         }
       } catch (e) {
         console.warn('Failed to fetch labels:', e);
@@ -18,9 +19,17 @@ window.mailLabelsMixin = function mailLabelsMixin() {
       this._switchScope(null, label);
     },
 
-    showLabelModal(accountId, label) {
+    labelsUnread() {
+      return this.labels.reduce((total, label) => total + (label.unread_count || 0), 0);
+    },
+
+    toggleLabelsCollapsed() {
+      this.labelsCollapsed = !this.labelsCollapsed;
+      window.saveUserSetting('mail', 'labels_collapsed', this.labelsCollapsed).catch(() => {});
+    },
+
+    showLabelModal(label) {
       this.labelModal = {
-        accountId: label ? label.account.uuid : accountId,
         uuid: label?.uuid || null,
         name: label?.name || '',
         description: label?.description || '',
@@ -46,7 +55,7 @@ window.mailLabelsMixin = function mailLabelsMixin() {
 
     async saveLabelModal() {
       const m = this.labelModal;
-      if (!m.name.trim() || !m.accountId) return;
+      if (!m.name.trim()) return;
       m.saving = true;
       m.error = '';
       try {
@@ -57,13 +66,12 @@ window.mailLabelsMixin = function mailLabelsMixin() {
           method: isEdit ? 'PATCH' : 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
-          body: JSON.stringify(isEdit
-            ? { name: m.name.trim(), description: m.description.trim(), color: m.color, icon: m.icon, is_notifying: m.notifyOnApply }
-            : { account: m.accountId, name: m.name.trim(), description: m.description.trim(), color: m.color, icon: m.icon, is_notifying: m.notifyOnApply }
-          ),
+          body: JSON.stringify({
+            name: m.name.trim(), description: m.description.trim(), color: m.color, icon: m.icon, is_notifying: m.notifyOnApply,
+          }),
         });
         if (resp.ok) {
-          await this.fetchLabels(m.accountId);
+          await this.fetchLabels();
           this.closeLabelModal();
         } else {
           m.error = await window.apiErrorFrom(resp, gettext('Failed to save label.'));
@@ -100,7 +108,7 @@ window.mailLabelsMixin = function mailLabelsMixin() {
           if (this.selectedLabel?.uuid === m.uuid) {
             this.selectedLabel = null;
           }
-          await this.fetchLabels(m.accountId);
+          await this.fetchLabels();
           this.closeLabelModal();
         }
       } catch (e) {
@@ -124,19 +132,18 @@ window.mailLabelsMixin = function mailLabelsMixin() {
       if (!label) return;
 
       if (action === 'edit') {
-        this.showLabelModal(null, label);
+        this.showLabelModal(label);
       } else if (action === 'delete') {
-        this.showLabelModal(null, label);
+        this.showLabelModal(label);
         this.$nextTick(() => this.deleteLabelConfirm());
       }
     },
 
     // Puts `label` on the messages `ids` names, or takes it off, showing the
-    // change at once. The batch skips a message of another account than the
-    // label's, and one that no longer exists refuses the lot. Its answer
-    // lists the messages it changed, which leaves out one a stale list showed
-    // in the old state: that one already is as shown, so only another
-    // account's messages go back to what they showed before.
+    // change at once. A message that no longer exists refuses the lot, and
+    // every message goes back to what it showed. The answer lists the
+    // messages it changed, which leaves out one a stale list showed in the
+    // old state: that one already is as shown.
     async _labelMessages(label, ids, adding) {
       const prevUnreadCount = label.unread_count || 0;
       const shown = [];
@@ -165,12 +172,12 @@ window.mailLabelsMixin = function mailLabelsMixin() {
 
       let unreadChanged = 0;
       for (const { msg, prevLabels } of shown) {
-        if (!changed || msg.account?.uuid !== label.account.uuid) msg.labels = prevLabels;
+        if (!changed) msg.labels = prevLabels;
         else if (changed.has(msg.uuid) && !msg.is_read) unreadChanged += 1;
       }
       label.unread_count = Math.max(0, prevUnreadCount + (adding ? unreadChanged : -unreadChanged));
       // The server's count also covers the messages the list does not hold.
-      await this.fetchLabels(label.account.uuid);
+      await this.fetchLabels();
     },
 
     // ----- Toggle label on a message (context menu) -----

@@ -1,0 +1,134 @@
+{% load i18n %}
+{% comment %}
+  The labels are the person's and span every account, so they sit below the
+  folders, out of their scroll: in sight however many accounts there are.
+  Capped at 40% of the sidebar, they scroll on their own past that. What comes
+  and goes with the rail or the folded section carries its first-paint state
+  in the HTML and drops it through the object-form binding once Alpine runs.
+{% endcomment %}
+{% translate "Labels" as labels_title %}
+{% translate "New label" as label_create_title %}
+<section
+  class="shrink-0 min-h-0 max-h-[40%] flex flex-col border-t border-base-300 px-3 pt-2 pb-1{% if not accounts %} hidden{% endif %}"
+  :class="{ hidden: accounts.length === 0 }"
+  aria-label="{{ labels_title }}"
+>
+  {# Header (expanded): folds the section, creates a label #}
+  <div
+    class="flex items-center justify-between gap-2 pl-1 pr-0.5 pb-1{% if workspace_sidebar_collapsed %} hidden{% endif %}"
+    :class="{ hidden: sidebarCollapsed() }"
+  >
+    <button
+      type="button"
+      class="flex items-center gap-1.5 min-w-0 px-1 py-0.5 rounded text-xs font-semibold text-base-content/50 uppercase tracking-wider hover:text-base-content/80 transition-colors"
+      @click="toggleLabelsCollapsed()"
+      :aria-expanded="labelsCollapsed ? 'false' : 'true'"
+      aria-expanded="{% if labels_collapsed %}false{% else %}true{% endif %}"
+    >
+      <i
+        data-lucide="{% if labels_collapsed %}chevron-right{% else %}chevron-down{% endif %}"
+        :data-lucide="labelsCollapsed ? 'chevron-right' : 'chevron-down'"
+        class="w-3.5 h-3.5 shrink-0"
+      ></i>
+      <span class="truncate">{{ labels_title }}</span>
+      <span
+        x-show="labelsCollapsed && labelsUnread() > 0"
+        x-cloak
+        class="badge badge-xs badge-module normal-case tracking-normal"
+        x-text="labelsUnread()"
+      ></span>
+    </button>
+    <button
+      type="button"
+      class="btn btn-ghost btn-square btn-xs hover:text-module"
+      @click="showLabelModal()"
+      title="{{ label_create_title }}"
+      aria-label="{{ label_create_title }}"
+    >
+      <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+    </button>
+  </div>
+
+  {# Rows (expanded) #}
+  <div
+    class="min-h-0 overflow-y-auto flex flex-col gap-0.5 pb-1{% if workspace_sidebar_collapsed or labels_collapsed %} hidden{% endif %}"
+    :class="{ hidden: sidebarCollapsed() || labelsCollapsed }"
+  >
+    <template x-for="label in labels" :key="label.uuid">
+      <button
+        type="button"
+        class="flex items-center gap-2.5 w-full px-3 py-1.5 text-sm rounded-lg transition-colors"
+        :class="{
+          'ring-2 ring-offset-1 bg-base-content/5': dragOverLabel?.uuid === label.uuid,
+          ['bg-' + (label.color && label.color !== 'ghost' ? label.color : 'base-content') + '/10 text-' + (label.color && label.color !== 'ghost' ? label.color : 'base-content')]: selectedLabel?.uuid === label.uuid && dragOverLabel?.uuid !== label.uuid,
+          'text-base-content/70 hover:bg-base-content/5': selectedLabel?.uuid !== label.uuid && dragOverLabel?.uuid !== label.uuid,
+        }"
+        @click="selectLabel(label)"
+        @contextmenu="openLabelContextMenu($event, label)"
+        @dragover.prevent="onLabelDragOver($event, label)"
+        @dragleave="onLabelDragLeave($event, label)"
+        @drop.prevent="onLabelDrop($event, label)"
+      >
+        <span
+          class="shrink-0"
+          :class="label.color && label.color !== 'ghost' ? 'text-' + label.color : 'text-base-content/50'"
+        >
+          <i :data-lucide="label.icon || 'tag'" class="w-4 h-4"></i>
+        </span>
+        <span class="flex-1 text-left truncate" x-text="label.name"></span>
+        <span
+          x-show="label.unread_count > 0"
+          class="badge badge-xs badge-module"
+          x-text="label.unread_count"
+        ></span>
+      </button>
+    </template>
+    <button
+      type="button"
+      x-show="labels.length === 0"
+      class="flex items-center gap-2.5 w-full px-3 py-1.5 text-sm rounded-lg transition-colors text-base-content/50 hover:bg-base-content/5 hover:text-module"
+      @click="showLabelModal()"
+    >
+      <i data-lucide="tag" class="w-4 h-4"></i>
+      {% translate "Add label" %}
+    </button>
+  </div>
+
+  {# Rail (collapsed sidebar): one icon per label #}
+  <div
+    class="min-h-0 overflow-y-auto flex flex-col gap-0.5 pb-1{% if not workspace_sidebar_collapsed %} hidden{% endif %}"
+    :class="{ hidden: !sidebarCollapsed() }"
+  >
+    <template
+      x-for="label in labels"
+      :key="'c-' + label.uuid + '-' + (label.icon || '')"
+    >
+      <button
+        type="button"
+        class="relative flex items-center justify-center w-10 h-10 mx-auto rounded-lg transition-colors"
+        :class="{
+          'ring-2 ring-offset-1 bg-base-content/5': dragOverLabel?.uuid === label.uuid,
+          'bg-base-content/10': selectedLabel?.uuid === label.uuid && dragOverLabel?.uuid !== label.uuid,
+          'hover:bg-base-content/5': selectedLabel?.uuid !== label.uuid && dragOverLabel?.uuid !== label.uuid,
+        }"
+        :title="label.name"
+        :aria-label="label.name"
+        @click="selectLabel(label)"
+        @contextmenu="openLabelContextMenu($event, label)"
+        @dragover.prevent="onLabelDragOver($event, label)"
+        @dragleave="onLabelDragLeave($event, label)"
+        @drop.prevent="onLabelDrop($event, label)"
+      >
+        <span
+          :class="label.color && label.color !== 'ghost' ? 'text-' + label.color : 'text-base-content/60'"
+        >
+          <i :data-lucide="label.icon || 'tag'" class="w-5 h-5"></i>
+        </span>
+        <span
+          x-show="label.unread_count > 0"
+          class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-module"
+        ></span>
+      </button>
+    </template>
+  </div>
+</section>

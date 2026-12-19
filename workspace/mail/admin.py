@@ -93,16 +93,16 @@ class MailFolderAdmin(ModelAdmin):
 class MailLabelAdmin(ModelAdmin):
     list_display = (
         "name",
-        "account",
+        "owner",
         "color",
         "position",
         "unread_count",
         "notify_on_apply",
     )
     list_filter = ("notify_on_apply",)
-    list_select_related = ("account",)
-    search_fields = ("name", "account__email")
-    autocomplete_fields = ("account",)
+    list_select_related = ("owner",)
+    search_fields = ("name", "owner__username")
+    autocomplete_fields = ("owner",)
 
 
 class MailAttachmentInline(TabularInline):

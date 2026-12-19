@@ -158,7 +158,7 @@ class MessageFlagsViewTests(MessageFlagsMixin, TestCase):
         self.assertIn("is_read", resp.data)
 
     def test_marking_read_recomputes_the_label_counters(self):
-        label = MailLabel.objects.get(account=self.account, name="Urgent")
+        label = MailLabel.objects.get(owner=self.account.owner, name="Urgent")
         MailMessageLabel.objects.create(message=self.message, label=label)
         MailLabel.objects.filter(pk=label.pk).update(unread_count=42)
 

@@ -99,7 +99,7 @@ class MailAdminTests(TestCase):
         self.assertNotContains(response, "bad@test.com")
 
     def test_label_change_list_renders(self):
-        MailLabel.objects.create(account=self.account_ok, name="Invoices")
+        MailLabel.objects.create(owner=self.account_ok.owner, name="Invoices")
         response = self.client.get(reverse("admin:mail_maillabel_changelist"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Invoices")

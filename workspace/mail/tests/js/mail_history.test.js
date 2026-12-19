@@ -73,7 +73,7 @@ function makeApp(search = '') {
     accounts: [{ uuid: ACCOUNT }],
     $nextTick: (fn) => fn(),
     async loadFolders(uuid) { this.folders[uuid] = folders; },
-    async fetchLabels(uuid) { this.labels[uuid] = [{ uuid: LABEL, account: { uuid: ACCOUNT } }]; },
+    async fetchLabels() { this.labels = [{ uuid: LABEL }]; },
     async loadMessages() {},
     async _fetch(url) {
       fetched.push(url);
@@ -120,7 +120,7 @@ test('switching folder, label or inbox replaces, on a phone too', async () => {
   writes.length = 0;
 
   await app.selectFolder(app.folders[ACCOUNT][1]);
-  app.selectLabel(app.labels[ACCOUNT][0]);
+  app.selectLabel(app.labels[0]);
   await app.selectUnifiedInbox();
 
   assert.deepEqual(writes, [

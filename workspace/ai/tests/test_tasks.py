@@ -923,8 +923,8 @@ class ClassifyMailMessagesTests(TestCase):
             from_name="News",
             from_email="news@co.com",
         )
-        self.label_urgent = self.account.labels.get(name="Urgent")
-        self.label_newsletter = self.account.labels.get(name="Newsletter")
+        self.label_urgent = self.account.owner.mail_labels.get(name="Urgent")
+        self.label_newsletter = self.account.owner.mail_labels.get(name="Newsletter")
 
     def test_the_message_queryset_takes_more_messages_than_a_statement_binds(self):
         from workspace.ai.tasks.mail import _classify_message_queryset
@@ -963,6 +963,42 @@ class ClassifyMailMessagesTests(TestCase):
         )
         ai_task.refresh_from_db()
         self.assertEqual(ai_task.status, AITask.Status.COMPLETED)
+
+    def test_classifies_the_messages_of_every_account_with_the_owners_labels(self):
+        second = MailAccount.objects.create(
+            owner=self.user,
+            email="cls2@test.com",
+            imap_host="imap.test.com",
+            smtp_host="smtp.test.com",
+            username="cls2@test.com",
+        )
+        inbox = MailFolder.objects.create(
+            account=second, name="INBOX", display_name="Inbox", folder_type="inbox"
+        )
+        elsewhere = MailMessage.objects.create(
+            account=second, folder=inbox, imap_uid=1, subject="Outage"
+        )
+        ai_task = AITask.objects.create(
+            owner=self.user,
+            task_type=AITask.TaskType.CLASSIFY,
+            input_data={"message_uuids": [str(self.msg1.uuid), str(elsewhere.uuid)]},
+        )
+        from workspace.ai.tasks.mail import classify_mail_messages
+        from workspace.mail.models import MailMessageLabel
+
+        with _labelling(
+            [{"i": 1, "labels": ["Urgent"]}], [{"i": 1, "labels": ["Urgent"]}]
+        ):
+            classify_mail_messages(str(ai_task.uuid))
+
+        self.assertEqual(
+            set(
+                MailMessageLabel.objects.filter(label=self.label_urgent).values_list(
+                    "message_id", flat=True
+                )
+            ),
+            {self.msg1.pk, elsewhere.pk},
+        )
 
     def test_classify_prompt_receives_sender_fields(self):
         """The prompt payload must carry each message's sender columns."""
@@ -1039,7 +1075,7 @@ class ClassifyMailMessagesTests(TestCase):
     def test_classify_prompt_receives_label_descriptions(self):
         """The label block carries what the user said belongs in each label."""
         MailLabel.objects.create(
-            account=self.account,
+            owner=self.account.owner,
             name="Suivi",
             description="Client follow-ups I still owe an answer",
         )

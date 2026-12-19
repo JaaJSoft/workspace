@@ -165,7 +165,7 @@ class BatchFlagAnswerTests(TwoMessageBatchMixin, TestCase):
 
     @patch("workspace.mail.services.imap_messages.set_uids_flag")
     def test_marking_read_moves_the_unread_counters(self, _store):
-        label = MailLabel.objects.create(account=self.account, name="Work")
+        label = MailLabel.objects.create(owner=self.account.owner, name="Work")
         MailMessageLabel.objects.create(message=self.messages[0], label=label)
         MailFolder.objects.filter(pk=self.inbox.pk).update(unread_count=2)
         MailLabel.objects.filter(pk=label.pk).update(unread_count=1)
@@ -326,7 +326,7 @@ class BatchLabelTests(TwoMessageBatchMixin, TestCase):
     def setUp(self):
         super().setUp()
         self.label = MailLabel.objects.create(
-            account=self.account, name="Work", color="blue"
+            owner=self.account.owner, name="Work", color="blue"
         )
 
     def _labels(self, message):
@@ -417,7 +417,7 @@ class BatchLabelTests(TwoMessageBatchMixin, TestCase):
 
         self.assertEqual(MailMessageLabel.objects.filter(label=self.label).count(), 2)
 
-    def test_a_message_of_another_account_than_the_label_is_left_out(self):
+    def test_a_label_lands_on_the_messages_of_every_account(self):
         second = _account(self.user, "second@example.com")
         second_inbox = MailFolder.objects.create(
             account=second, name="INBOX", folder_type="inbox"
@@ -435,15 +435,15 @@ class BatchLabelTests(TwoMessageBatchMixin, TestCase):
 
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertEqual(
-            [row["uuid"] for row in resp.data], [str(self.messages[0].uuid)]
+            sorted(row["uuid"] for row in resp.data),
+            sorted([str(self.messages[0].uuid), str(elsewhere.uuid)]),
         )
-        self.assertEqual(self._labels(elsewhere), [])
+        self.assertEqual(self._labels(elsewhere), ["Work"])
 
     def test_other_users_label_answers_like_an_unknown_one(self):
         other = User.objects.create_user(username="labelother", password="pass")
-        foreign = MailLabel.objects.create(
-            account=_account(other, "other@example.com"), name="Theirs"
-        )
+        _account(other, "other@example.com")
+        foreign = MailLabel.objects.create(owner=other, name="Theirs")
         absent = uuid.uuid4()
 
         for action in ("add_label", "remove_label"):

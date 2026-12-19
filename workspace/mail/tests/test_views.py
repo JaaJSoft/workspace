@@ -126,7 +126,17 @@ class MailAccountSignatureApiTests(APITestCase):
             )
             return write(account, values)
 
-        with patch.object(account_views, "update_account", sync_lands_then_write):
+        with (
+            patch.object(account_views, "update_account", sync_lands_then_write),
+            patch(
+                "workspace.mail.services.imap_connection.test_imap_connection",
+                return_value=(True, None),
+            ),
+            patch(
+                "workspace.mail.services.smtp.test_smtp_connection",
+                return_value=(True, None),
+            ),
+        ):
             resp = self.client.patch(
                 self.url,
                 data=orjson.dumps({"display_name": "New Name", "password": "pw"}),

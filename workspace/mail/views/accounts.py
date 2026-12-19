@@ -13,7 +13,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from workspace.common.exceptions import Conflict
+from workspace.common.exceptions import Conflict, RemoteRefused
 from workspace.common.logging import scrub
 from workspace.common.task_priority import INTERACTIVE_PRIORITY
 
@@ -25,7 +25,12 @@ from ..serializers import (
     MailServersSerializer,
     OAuthProviderSerializer,
 )
-from ..services.accounts import check_account, create_account, update_account
+from ..services.accounts import (
+    ConnectionRefused,
+    check_account,
+    create_account,
+    update_account,
+)
 from ..services.autodiscover import discover
 from ..services.oauth2 import get_available_providers
 
@@ -89,7 +94,13 @@ class OAuthProviderListView(APIView):
 @extend_schema(tags=["Mail - Accounts"])
 @extend_schema_view(
     get=extend_schema(summary="List the caller's mail accounts"),
-    post=extend_schema(summary="Add a mail account"),
+    post=extend_schema(
+        summary="Add a mail account",
+        description=(
+            "Tried on its IMAP and SMTP servers first: one that does not let "
+            "it in answers 400, and nothing is saved."
+        ),
+    ),
 )
 class MailAccountListView(ListCreateAPIView):
     permission_classes = [IsAuthenticated]
@@ -101,15 +112,25 @@ class MailAccountListView(ListCreateAPIView):
         return user_accounts(self.request.user)
 
     def perform_create(self, serializer):
-        serializer.instance = create_account(
-            self.request.user, serializer.validated_data
-        )
+        try:
+            serializer.instance = create_account(
+                self.request.user, serializer.validated_data
+            )
+        except ConnectionRefused as refusal:
+            raise RemoteRefused(refusal.user_message) from refusal
 
 
 @extend_schema(tags=["Mail - Accounts"])
 @extend_schema_view(
     get=extend_schema(summary="Get a mail account"),
-    patch=extend_schema(summary="Change a mail account"),
+    patch=extend_schema(
+        summary="Change a mail account",
+        description=(
+            "A change to its servers, username or password is tried on them "
+            "first: one that does not let the account in answers 400, and "
+            "nothing is saved."
+        ),
+    ),
     delete=extend_schema(
         summary="Remove a mail account",
         description="With what is kept of it here. The server keeps its own.",
@@ -126,7 +147,10 @@ class MailAccountDetailView(RetrieveUpdateDestroyAPIView):
         return user_accounts(self.request.user)
 
     def perform_update(self, serializer):
-        update_account(serializer.instance, serializer.validated_data)
+        try:
+            update_account(serializer.instance, serializer.validated_data)
+        except ConnectionRefused as refusal:
+            raise RemoteRefused(refusal.user_message) from refusal
 
 
 class _AccountActionView(GenericAPIView):

@@ -1083,9 +1083,18 @@ msgstr "Activée"
 msgid "Stop processing more rules after this one"
 msgstr "Ne pas appliquer d’autres règles après celle-ci"
 
-#: views/accounts.py
+#: services/accounts.py
 msgid "Connection failed"
 msgstr "Échec de la connexion"
+
+#: services/accounts.py
+#, python-format
+msgid ""
+"The %(protocol)s server did not let this account in. Check its address, "
+"its port, the username and the password."
+msgstr ""
+"Le serveur %(protocol)s a refusé ce compte. Vérifiez son adresse, son "
+"port, le nom d’utilisateur et le mot de passe."
 
 #: views/accounts.py
 msgid "Account is inactive"

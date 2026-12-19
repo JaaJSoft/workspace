@@ -257,3 +257,35 @@ test('an error says whether the rotation itself had left', async () => {
   const afterRotate = harness({ rotateEnvelope: async () => { throw new TypeError('network error'); } });
   await assert.rejects(afterRotate.R.commit(ROTATION, never), (err) => err.rotationSent === true);
 });
+
+// --- outcome ----------------------------------------------------------------
+
+// What vaultApi rejects with once a request passed its deadline.
+const unanswered = () => Object.assign(new Error('the vault did not answer'), {
+  name: 'VaultApiError', status: 0, unanswered: true, rotationSent: true,
+});
+const PENDING = { sealed: { wrapped_kex_priv: 'new-kex' }, expected: 'old-kex' };
+
+test('a rotation past its deadline that landed is found by the envelope in place', async () => {
+  const { R } = harness({ envelope: { ...ENVELOPE, wrapped_kex_priv: 'new-kex' } });
+  assert.equal(await R.outcome(PENDING, unanswered(), false), 'landed');
+});
+
+test('a rotation past its deadline over an envelope still in place is unknown, never absent', async () => {
+  // The aborted request may still reach the server and be committed.
+  const { R } = harness();
+  assert.equal(await R.outcome(PENDING, unanswered(), false), 'unknown');
+});
+
+test('a rotation past its deadline under a third envelope is superseded', async () => {
+  const { R } = harness({ envelope: { ...ENVELOPE, wrapped_kex_priv: 'other-kex' } });
+  assert.equal(await R.outcome(PENDING, unanswered(), false), 'superseded');
+});
+
+test('a confirm that failed before the rotation left is absent, with no read', async () => {
+  const { R, calls } = harness();
+  const err = unanswered();
+  delete err.rotationSent;
+  assert.equal(await R.outcome(PENDING, err, false), 'absent');
+  assert.deepStrictEqual(calls, []);
+});

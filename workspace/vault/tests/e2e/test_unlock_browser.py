@@ -167,6 +167,29 @@ class UnlockWalkTests(PlaywrightTestCase):
         )
         self.assertEqual([url for url in requests if "/api/v1/vault/vaults" in url], [])
 
+    def test_an_envelope_request_that_never_answers_gives_the_form_back(self):
+        # A proxy that accepts the connection and stays silent. The clock is
+        # Playwright's, which also drives AbortSignal.timeout: the deadline
+        # passes without the test waiting it out.
+        self._onboard()
+        self.page.reload()
+        self.page.clock.install()
+        # Never fulfilled, never aborted: the request stays open.
+        self.page.route("**/api/v1/vault/account", lambda route: None)
+        try:
+            with self.page.expect_request("**/api/v1/vault/account"):
+                self._unlock()
+            self.page.clock.run_for(31_000)
+            self.page.get_by_text(
+                "The vault could not be reached. Check your connection and try again."
+            ).wait_for(timeout=15000)
+            # The form comes back. A failed unlock empties the password, so
+            # the retry starts by typing it again.
+            self.page.fill("input[autocomplete='current-password']", GOOD_PASSWORD)
+            self.assertTrue(self.page.is_enabled("button:has-text('Unlock')"))
+        finally:
+            self.page.unroute_all(behavior="ignoreErrors")
+
     def test_the_right_password_opens_the_vault_and_shows_its_name(self):
         self._onboard()
         self.page.reload()

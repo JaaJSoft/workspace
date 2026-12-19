@@ -334,6 +334,7 @@ window.vaultOnboarding = function vaultOnboarding() {
       try {
         const response = await fetch('/api/v1/vault/account', {
           headers: { Accept: 'application/json' },
+          signal: window.vaultApi.deadline(),
         });
         if (!response.ok) return 'no';
         const envelope = await response.json();
@@ -359,6 +360,9 @@ window.vaultOnboarding = function vaultOnboarding() {
           'X-CSRFToken': getCSRFToken(),
         },
         body: JSON.stringify(body || {}),
+        // A finalize past it lands in the catch like a dropped connection,
+        // and sealedByThisPage() asks the server what it kept.
+        signal: window.vaultApi.deadline(),
       });
     },
   };

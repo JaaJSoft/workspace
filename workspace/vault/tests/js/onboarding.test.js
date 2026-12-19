@@ -29,6 +29,9 @@ function component(extra = {}) {
     // builder that would otherwise have used it.
     vaultCrypto: { uuidV7: () => 'first-vault-uuid' },
     ...extra,
+    // api.js hands the page's own requests their deadline; a test that stubs
+    // the client keeps that part of it.
+    vaultApi: { deadline: () => 'deadline', ...(extra.vaultApi || {}) },
   });
   return ctx.vaultOnboarding();
 }
@@ -716,4 +719,20 @@ test('a storage failure does not block the no-signer path from reaching the vaul
   assert.equal(attempted, false);
   assert.deepEqual(navigated, ['/vault/']);
   assert.equal(app.error, '');
+});
+
+test('the page\'s own requests carry the vault client\'s deadline', async () => {
+  // A finalize a proxy holds open would otherwise keep the page busy for good;
+  // past the deadline it lands in the catch that asks the server what it kept.
+  const signals = [];
+  const onboarding = component({
+    fetch: async (url, init) => {
+      signals.push(init.signal);
+      return { ok: false, status: 500, json: async () => ({}) };
+    },
+  });
+  onboarding.password = 'orbit-lantern-pebble-quartz-71';
+  await onboarding.generateAndSeal();
+  assert.ok(signals.length > 0);
+  assert.ok(signals.every((signal) => signal === 'deadline'));
 });

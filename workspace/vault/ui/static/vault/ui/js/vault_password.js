@@ -7,7 +7,28 @@
 // server keeps the old one until an unlock proves the new one: that is why a
 // success locks the session and asks for the new password straight away. The
 // steps themselves are envelope_rotation.js's; this file is the dialog.
-//
+
+// A request that got no answer is not a refusal, and a password typed again
+// will not help it.
+function passwordChangeFailure(err) {
+  return err && err.unanswered
+    ? gettext('The vault could not be reached. Check your connection and try again.')
+    : gettext('The password could not be changed. Try again.');
+}
+
+// What the dialog says of a rotation that did not land, by what
+// vaultEnvelopeRotation.outcome found. The envelope a rotation replaces stays
+// in the previous slot, so the current password opens the vault either way.
+function passwordRotationFailure(outcome, err) {
+  if (outcome === 'unknown') {
+    return gettext('This page could not check whether your password was changed. Your current password still opens your vault - try the change again.');
+  }
+  if (outcome === 'superseded' || (err && err.status === 409)) {
+    return gettext('Your account changed in another tab. Reload and try again.');
+  }
+  return passwordChangeFailure(err);
+}
+
 // Never name this mixin after a password: CodeQL (js/clear-text-storage)
 // treats whatever a call to such a name returns as a secret, and once it is
 // spread into the root every localStorage write the vault browser makes is flagged.
@@ -162,11 +183,14 @@ window.vaultPasswordChange = function vaultPasswordChange() {
         try {
           if (!(await window.vaultEnvelopeRotation.commit(rotation, gone))) return;
         } catch (err) {
+          // A rotation sent and not answered may have landed: the envelope in
+          // place says so before the dialog says anything.
+          const outcome = await window.vaultEnvelopeRotation.outcome(rotation, err, false);
           if (gone()) return;
-          this.error = err && err.status === 409
-            ? gettext('Your account changed in another tab. Reload and try again.')
-            : gettext('The password could not be changed. Try again.');
-          return;
+          if (outcome !== 'landed') {
+            this.error = passwordRotationFailure(outcome, err);
+            return;
+          }
         }
         if (gone()) return;
         // The account now opens with the key this dialog was given. A device
@@ -178,7 +202,7 @@ window.vaultPasswordChange = function vaultPasswordChange() {
         this.$dispatch('vault-password-changed');
         window.vaultSession.lock();
       } catch (err) {
-        if (!gone()) this.error = gettext('The password could not be changed. Try again.');
+        if (!gone()) this.error = passwordChangeFailure(err);
       } finally {
         this.busy = false;
       }

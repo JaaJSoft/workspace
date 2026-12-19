@@ -361,6 +361,8 @@ window.vaultBrowser = (function () {
         this.onSwitcherLocked();
       },
 
+      // Resolves to true once the listing describes what the server holds,
+      // and to false when it could not be read or a lock cut it short.
       load: async function () {
         // Whatever reload was being held, this is it.
         this.reloadDeferred = false;
@@ -391,15 +393,25 @@ window.vaultBrowser = (function () {
             const first = this.entryTypes[0];
             if (first) this.newEntry(first.id);
           }
+          return true;
         } catch (err) {
           // A lock caught the rows mid-flight. There is nothing to report:
           // the user is looking at the password form, and a message here
           // would blame the listing for an idle timeout.
           if (err && err.reason === 'locked') return;
           this.error = gettext('This vault could not be loaded. Try again.');
+          return false;
         } finally {
           this.loading = false;
         }
+      },
+
+      // A write left unanswered may have landed, and only the server can say.
+      // The listing is read again and `landed` asked of it: true or false, or
+      // null when the listing could not be read either.
+      landedAfterReload: async function (landed) {
+        if (!(await this.load())) return null;
+        return landed();
       },
 
       loadVault: async function () {
@@ -1204,7 +1216,9 @@ window.vaultBrowser = (function () {
           this.busy = false;
         }
         await this.load();
-        if (failure) {
+        if (failure && failure.unanswered) {
+          this.error = gettext('The vault did not answer. The list above shows whether the trash was emptied.');
+        } else if (failure) {
           this.error = gettext('The trash could not be emptied. The list above is up to date.');
         }
       },
@@ -1275,6 +1289,8 @@ window.vaultBrowser = (function () {
         if (failure && failure.name === 'VaultResignBlocked') {
           this.error =
             gettext('An entry could not be verified. It was left untouched, and so were the ones after it.');
+        } else if (failure && failure.unanswered) {
+          this.error = gettext('The vault did not answer. The list above shows which entries changed.');
         } else if (failure) {
           this.error =
             gettext('Some entries could not be changed. The list above is up to date.');
@@ -1576,8 +1592,14 @@ window.vaultBrowser = (function () {
           delete values.totp;
         }
         this.busy = true;
+        let body = null;
+        const closeDraft = () => {
+          this.generatorField = null;
+          this.generatorFollows = null;
+          this.draft = null;
+        };
         try {
-          const body = await window.buildEntryWriteRequest(
+          body = await window.buildEntryWriteRequest(
             window.vaultSession,
             this.openVault,
             Object.assign({}, draft, stored, {
@@ -1589,14 +1611,29 @@ window.vaultBrowser = (function () {
           } else {
             await window.vaultApi.updateEntry(draft.uuid, body);
           }
-          this.generatorField = null;
-          this.generatorFollows = null;
-          this.draft = null;
+          closeDraft();
           await this.load();
         } catch (err) {
           if (err && err.reason === 'locked') return;
           if (err && err.name === 'VaultResignBlocked') {
             this.error = gettext('This entry could not be verified. It was left untouched.');
+            return;
+          }
+          if (err && err.unanswered) {
+            // The signature is what the server stores as it was sent: finding
+            // it on the row is finding this write.
+            const saved = await this.landedAfterReload(() => {
+              const row = this.rowFor(draft.uuid);
+              return !!row && row.metadata_sig === body.metadata_sig;
+            });
+            if (!window.vaultSession.isUnlocked()) return;
+            if (saved) {
+              closeDraft();
+              return;
+            }
+            this.error = saved === false
+              ? gettext('The vault did not answer, and the entry was not saved. Try again.')
+              : gettext('The vault did not answer, so whether the entry was saved is not known. Reload the page to check before saving again.');
             return;
           }
           this.error = gettext('That entry could not be saved. Try again.');
@@ -1627,7 +1664,7 @@ window.vaultBrowser = (function () {
         if (!confirmed) return;
         await this.flushDeferredReload();
         this.busy = true;
-        let failed = false;
+        let failure = null;
         try {
           await window.vaultResign.deleteTagSafely(
             this.openVault, tag.uuid, this.entryRows, this.unverifiedEntryRows
@@ -1639,12 +1676,18 @@ window.vaultBrowser = (function () {
               gettext('This tag is on an entry that could not be verified. It was left untouched.');
             return;
           }
-          failed = true;
+          failure = err;
         } finally {
           this.busy = false;
         }
-        await this.load();
-        if (failed) {
+        // The removal and the re-signed entries land in one transaction, so
+        // the tag still listed is the whole of it not landing.
+        const removed = await this.landedAfterReload(() => !this.tagById(tag.uuid));
+        if (!failure || removed || !window.vaultSession.isUnlocked()) return;
+        if (failure.unanswered && removed === null) {
+          this.error =
+            gettext('The vault did not answer, so whether the tag was removed is not known. Reload the page to check.');
+        } else {
           this.error =
             gettext('The tag was not removed. Every entry it touched is unchanged - nothing was left half-written.');
         }
@@ -1668,7 +1711,7 @@ window.vaultBrowser = (function () {
         if (!confirmed) return;
         await this.flushDeferredReload();
         this.busy = true;
-        let failed = false;
+        let failure = null;
         try {
           await window.vaultResign.deleteFolderSafely(
             this.openVault, folder.uuid, this.folders, this.entryRows,
@@ -1681,12 +1724,18 @@ window.vaultBrowser = (function () {
               gettext('This folder holds an entry that could not be verified. It was left untouched.');
             return;
           }
-          failed = true;
+          failure = err;
         } finally {
           this.busy = false;
         }
-        await this.load();
-        if (failed) {
+        // One transaction, as for a tag: the folder still listed means none
+        // of it landed.
+        const removed = await this.landedAfterReload(() => !this.folderById(folder.uuid));
+        if (!failure || removed || !window.vaultSession.isUnlocked()) return;
+        if (failure.unanswered && removed === null) {
+          this.error =
+            gettext('The vault did not answer, so whether the folder was deleted is not known. Reload the page to check.');
+        } else {
           this.error =
             gettext('The folder was not deleted. Its entries and subfolders are unchanged - nothing was left half-moved.');
         }
@@ -1753,6 +1802,18 @@ window.vaultBrowser = (function () {
           await this.load();
         } catch (err) {
           if (err && err.reason === 'locked') return;
+          if (err && err.unanswered) {
+            const created = await this.landedAfterReload(() => !!this.tagById(draft.uuid));
+            if (!window.vaultSession.isUnlocked()) return;
+            if (created) {
+              this.tagDraft = null;
+              return;
+            }
+            this.error = created === false
+              ? gettext('The vault did not answer, and the tag was not created. Try again.')
+              : gettext('The vault did not answer, so whether the tag was created is not known. Reload the page to check before trying again.');
+            return;
+          }
           this.error = gettext('That tag could not be created. Try again.');
         } finally {
           this.busy = false;
@@ -1787,9 +1848,10 @@ window.vaultBrowser = (function () {
           stored = { parent: folder.parent || null, position: folder.position || 0 };
         }
         this.busy = true;
+        let body = null;
         try {
           if (draft.existing) window.vaultResign.assertMayResign({ metadata_sig: storedSig });
-          const body = await window.buildFolderWriteRequest(
+          body = await window.buildFolderWriteRequest(
             window.vaultSession,
             this.openVault,
             Object.assign({}, draft, stored, { name: name }),
@@ -1809,6 +1871,21 @@ window.vaultBrowser = (function () {
           if (err && err.reason === 'locked') return;
           if (err && err.name === 'VaultResignBlocked') {
             this.error = gettext('This folder could not be verified. It was left untouched.');
+            return;
+          }
+          if (err && err.unanswered) {
+            const saved = await this.landedAfterReload(() => {
+              const folder = this.folderById(draft.uuid);
+              return !!folder && folder.metadata_sig === body.metadata_sig;
+            });
+            if (!window.vaultSession.isUnlocked()) return;
+            if (saved) {
+              this.folderDraft = null;
+              return;
+            }
+            this.error = saved === false
+              ? gettext('The vault did not answer, and the folder was not saved. Try again.')
+              : gettext('The vault did not answer, so whether the folder was saved is not known. Reload the page to check before trying again.');
             return;
           }
           this.error = draft.existing

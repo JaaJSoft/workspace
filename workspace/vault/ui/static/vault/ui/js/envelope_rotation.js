@@ -133,5 +133,42 @@ window.vaultEnvelopeRotation = (function () {
     return true;
   }
 
-  return { prepare: prepare, commit: commit };
+  // What a failed attempt at a rotation proves: 'landed' when the envelope in
+  // place is the one it sealed, 'absent' when it was never applied, and
+  // otherwise 'unknown' or 'superseded'. Calling either of those a failure
+  // would have the owner throw away credentials that may open the account.
+  //
+  // Never applied means that no copy is unanswered: none left, or the server
+  // itself refused the only one. A copy that got no answer, or a gateway's, may
+  // be committed for as long as the envelope it names is in place - no read
+  // rules that out, and no delay either, since nothing bounds how long a
+  // request is held on its way. That is 'unknown', and only the server's answer
+  // to the rotation settles it.
+  //
+  // With a third envelope in place the rotation can no longer be committed: it
+  // is conditional on the envelope it read, which never comes back. Whether it
+  // was, before that envelope arrived, is beyond telling - a password change
+  // made since with the new key seals a third envelope that this key opens.
+  // That is 'superseded': over, and nothing may be said of the credentials.
+  async function outcome(pending, err, inDoubt) {
+    const sent = !!(err && err.rotationSent);
+    if (!sent && !inDoubt) return 'absent';
+    const status = err && err.status;
+    // The server itself refused the only copy there is.
+    const refused = !inDoubt && sent && status >= 400 && status < 500;
+    let envelope;
+    try {
+      envelope = await window.vaultApi.fetchEnvelope();
+    } catch (readError) {
+      // A conflict is the one refusal that speaks of the envelope: it is no
+      // longer the one named, and may be this rotation's own, applied by a copy
+      // the transport sent twice. Every other refusal stands without the read.
+      return refused && status !== 409 ? 'absent' : 'unknown';
+    }
+    if (envelope.wrapped_kex_priv === pending.sealed.wrapped_kex_priv) return 'landed';
+    if (refused) return 'absent';
+    return envelope.wrapped_kex_priv === pending.expected ? 'unknown' : 'superseded';
+  }
+
+  return { prepare: prepare, commit: commit, outcome: outcome };
 })();

@@ -117,6 +117,7 @@ function harness(overrides = {}) {
       setInterval: () => 1,
       clearInterval: () => {},
       Date: globalThis.Date,
+      AbortSignal,
       fetch: overrides.fetch || (async (url, init = {}) => {
         const method = init.method || 'GET';
         requests.push([method, url, init.body === undefined ? undefined : JSON.parse(init.body)]);
@@ -372,6 +373,22 @@ test('a throttled envelope is not reported as a network failure', async () => {
     h.session.unlock({ password: 'pw', secretText: SECRET, remember: false }),
     (err) => err.reason === 'throttled'
   );
+});
+
+test('an envelope request that never answers ends the unlock as a network failure', async () => {
+  // A proxy holding the connection open: the form would otherwise spin with
+  // its button disabled until the page is reloaded.
+  const deadline = new AbortController();
+  const h = harness({
+    fetch: (url, init) => new Promise((resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(init.signal.reason));
+    }),
+    globals: { AbortSignal: { timeout: () => deadline.signal } },
+  });
+  const unlocking = h.session.unlock({ password: 'pw', secretText: SECRET, remember: false });
+  deadline.abort(new DOMException('signal timed out', 'TimeoutError'));
+  await assert.rejects(unlocking, (err) => err.reason === 'network' && err.cause.unanswered === true);
+  assert.equal(h.session.isUnlocked(), false);
 });
 
 test('remembering the device stores the recovery key and nothing else', async () => {
@@ -1334,6 +1351,7 @@ function realSession(envelope) {
       setInterval: () => 1,
       clearInterval: () => {},
       Date: globalThis.Date,
+      AbortSignal,
       fetch: async () => ({ ok: true, status: 200, json: async () => envelope }),
     }
   );

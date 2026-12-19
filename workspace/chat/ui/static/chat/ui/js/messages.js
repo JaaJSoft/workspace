@@ -72,6 +72,8 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     // is asked for once it lands (_showLatestMessages).
     _latestRun: null,
     _latestAgain: false,
+    // Whether one of the calls it serves wants the latest rows on a reload.
+    _latestToEnd: false,
     editingMessageUuid: null,
     replyingTo: null,
     pinnedMessages: [],
@@ -882,8 +884,10 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     // present the list is reloaded, as it is when there is no item to go on
     // from. Calls made while one is out share the one after it, which sees
     // what they were about. Resolves to whether the list now reaches the
-    // present.
-    _showLatestMessages() {
+    // present. latest: a reload falling back for it takes the latest rows,
+    // not the reader's.
+    _showLatestMessages({ latest = false } = {}) {
+      this._latestToEnd ||= latest;
       if (this._latestRun) {
         this._latestAgain = true;
         return this._latestRun;
@@ -893,22 +897,23 @@ window.chatMessagesMixin = function chatMessagesMixin() {
         try {
           do {
             this._latestAgain = false;
-            shown = await this._showLatestOnce();
+            shown = await this._showLatestOnce({ latest: this._latestToEnd });
           } while (this._latestAgain);
         } finally {
           this._latestRun = null;
+          this._latestToEnd = false;
         }
         return shown;
       })();
       return this._latestRun;
     },
 
-    _showLatestOnce() {
-      if (!this._rendersInPlace() || this.hasNewerMessages) return this._reloadToPresent();
+    _showLatestOnce(reload = {}) {
+      if (!this._rendersInPlace() || this.hasNewerMessages) return this._reloadToPresent(reload);
       return this._inPlaceTurn(async () => {
         const last = this._lastItem();
         // Away from the present, or emptied, while it waited its turn.
-        if (this.hasNewerMessages || !last) return this._reloadToPresent();
+        if (this.hasNewerMessages || !last) return this._reloadToPresent(reload);
         const conversation = this.activeConversation.uuid;
         const since = last.id.slice(this._itemPrefix().length);
         // As many rows as one request takes: the last group alone can fill
@@ -926,7 +931,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
         // Refused, its first message out of the flow by now, or cut short
         // of the present: the whole list, from the present.
         this.hasNewerMessages = false;
-        return this._reloadToPresent();
+        return this._reloadToPresent(reload);
       });
     },
 
@@ -937,17 +942,14 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     },
 
     // A message this page sent, shown in place of its pending bubble. Sent
-    // from a stretch of the past, or past what the update in place could
-    // reach, it takes the list to its latest rows, which replace the bubble.
-    // The bubble stays when the message could not be drawn: it was saved.
+    // from a stretch of the past, or past what the update in place can
+    // reach, it takes the list to its latest rows, which replace the bubble
+    // with the rest. The bubble stays when the message could not be drawn
+    // (it was saved): no reload replaces the list before one that shows it.
     async _showSent(tempId) {
       if (!this.hasNewerMessages && this._rendersInPlace()) {
-        const conversation = this.activeConversation?.uuid;
-        if (await this._showLatestMessages()) {
-          this._removeOptimisticMessage(tempId);
-          return;
-        }
-        if (this._surfaceGone() || this.activeConversation?.uuid !== conversation) return;
+        if (await this._showLatestMessages({ latest: true })) this._removeOptimisticMessage(tempId);
+        return;
       }
       // Cleared here, right before the reload, and not when the send began:
       // a newer page landing meanwhile sets it again, and a failed send

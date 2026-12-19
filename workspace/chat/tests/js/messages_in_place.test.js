@@ -286,8 +286,8 @@ test('a message sent from a stretch of the past takes the list back to the prese
 });
 
 test('a sent message the update in place could not reach is shown from the latest rows', async () => {
-  // A reader away from the end keeps their rows on a reload, and that
-  // reload can stop short of the present too.
+  // A reload keeping a reader's rows can stop short of the present too:
+  // a send skips it and takes the latest rows, wherever the reader is.
   const urls = [];
   const { app, dom } = buildApp({
     realRefresh: true,
@@ -298,17 +298,37 @@ test('a sent message the update in place could not reach is shown from the lates
     },
   });
   app.$refs.messagesContainer = { scrollTop: 0, scrollHeight: 1000, clientHeight: 100 };
+
+  await app._showSent('_optimistic_1');
+
+  assert.equal(urls.length, 2);
+  assert.match(urls[0], /since=b1/);
+  assert.doesNotMatch(urls[1], /offset=/, 'the latest rows');
+  assert.equal(app.hasNewerMessages, false);
+});
+
+test('a pending bubble stays when the latest rows fail to load after a short catch-up', async () => {
+  // No reload replaced the list, bubble included, before the one that
+  // fails: the bubble is still the copy on screen.
+  const urls = [];
+  const { app, dom } = buildApp({
+    realRefresh: true,
+    ajax: async (url, options) => {
+      urls.push(url);
+      if (!/since=/.test(url)) throw new Error('offline');
+      dom.byId.get('message-list-state').dataset.hasNewer = 'true';
+      return Array.from(options.targets, () => ({}));
+    },
+  });
+  app.$refs.messagesContainer = { scrollTop: 0, scrollHeight: 1000, clientHeight: 100 };
   const removed = [];
   app._removeOptimisticMessage = (id) => removed.push(id);
 
   await app._showSent('_optimistic_1');
 
-  assert.equal(urls.length, 3);
-  assert.match(urls[0], /since=b1/);
-  assert.match(urls[1], /offset=10/, 'the reader\'s rows first');
-  assert.doesNotMatch(urls[2], /offset=/, 'then the latest rows');
-  assert.equal(app.hasNewerMessages, false);
-  assert.deepStrictEqual(removed, [], 'the list replaced the bubble with the rest');
+  assert.equal(urls.length, 2);
+  assert.doesNotMatch(urls[1], /offset=/, 'no reload of the reader\'s rows came first');
+  assert.deepStrictEqual(removed, []);
 });
 
 // ── Changed messages ───────────────────────────────────────

@@ -261,7 +261,12 @@ class RelayedEventsTests(StreamTestCase):
 
         self.assertEqual(
             self._events(self.provider, "chat.link_preview.generated"),
-            [{"conversation": str(self.conv.uuid)}],
+            [
+                {
+                    "message": str(self.own_message.uuid),
+                    "conversation": str(self.conv.uuid),
+                }
+            ],
         )
 
 

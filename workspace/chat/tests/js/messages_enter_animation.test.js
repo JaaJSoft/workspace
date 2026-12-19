@@ -6,9 +6,9 @@ const { loadScripts } = require('../../../common/tests/js/loader');
 
 /**
  * Pin which element gets the `msg-enter` class (the CSS entrance animation in
- * chat.css). Every refresh replaces the whole list, so the class must land on
- * the one bubble that is actually new - never on the bubbles re-rendered
- * around it - and on the optimistic bubble of a send, which the real bubble
+ * chat.css). A new message is drawn with the group it joins, so the class
+ * must land on the one bubble that is actually new - never on the bubbles
+ * re-rendered around it - and on the optimistic bubble of a send, which the real bubble
  * later replaces without animating again.
  */
 function makeElement(id) {
@@ -64,8 +64,8 @@ function buildApp() {
     async _listConversation() {},
     refreshConversationItems() {},
     // Stand-in for the alpine-ajax merge: the server partial lands with the
-    // old bubbles re-rendered and the new one appended.
-    async _refreshCurrentMessages() {
+    // last group re-rendered and the new bubble in it.
+    async _showLatestMessages() {
       for (const id of ['msg-old', 'msg-new']) dom.byId.set(id, makeElement(id));
     },
   });

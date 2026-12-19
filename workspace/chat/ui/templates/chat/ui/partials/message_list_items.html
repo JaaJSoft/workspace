@@ -1,0 +1,4 @@
+{# Items on screen drawn again (?item=), one element per item: merge targets of _rerenderMessages in messages.js. #}
+{% for item in items %}
+  {% include "chat/ui/partials/_message_list_stretch.html" %}
+{% endfor %}

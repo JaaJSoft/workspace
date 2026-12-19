@@ -1,0 +1,11 @@
+{% comment %}
+  Items of the conversation's flow drawn again, from one item on screen on: the element with that item's id, whose
+  content takes its place (see _message_groups.html). data-conversation-uuid lets the client refuse it once another
+  conversation is open.
+{% endcomment %}
+<div
+  id="msg-item-{{ item.key }}"
+  data-conversation-uuid="{{ conversation_uuid }}"
+>
+  {% include "chat/ui/partials/_message_groups.html" with groups=item.groups %}
+</div>

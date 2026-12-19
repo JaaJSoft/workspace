@@ -23,6 +23,10 @@ window.chatMessagesMixin = function chatMessagesMixin() {
   // paginator's max_limit).
   const PAGE_SIZE = 50;
   const MAX_LIMIT = 1000;
+  // The most items one request draws again, and the most messages they
+  // hold (MAX_ITEMS and MAX_ITEM_MESSAGES in chat/ui/views.py).
+  const MAX_ITEMS = 50;
+  const MAX_ITEM_MESSAGES = 500;
 
   return {
     // ── State ────────────────────────────────────────────────
@@ -59,6 +63,12 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     // may scroll while the request is out.
     _anchorOnMerge: false,
     _refreshAnchor: null,
+    // The renders in place, one after the other (_inPlaceTurn).
+    _inPlaceQueue: Promise.resolve(),
+    // The bringing in of the latest messages under way, and whether another
+    // is asked for once it lands (_showLatestMessages).
+    _latestRun: null,
+    _latestAgain: false,
     editingMessageUuid: null,
     replyingTo: null,
     pinnedMessages: [],
@@ -510,13 +520,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
           // Re-render this conversation's sidebar row (and bubble it to the
           // top), without waiting for the stream to say so.
           this.refreshConversationItems([this.activeConversation.uuid]);
-          // Re-fetch messages - replaces optimistic bubble with real server-rendered one
-          // What was sent belongs at the present. Cleared here, right before
-          // the refresh, and not when the send began: a newer page landing
-          // meanwhile sets it again, and a failed send keeps the past on
-          // screen as it was.
-          this.hasNewerMessages = false;
-          await this._refreshCurrentMessages();
+          await this._showSent(tempId);
           // If bot already replied during the round-trip, hide typing immediately
           if (isBotConv) {
             const groups = document.getElementById(this._messagesContainerId())?.querySelectorAll('.msg-group');
@@ -588,12 +592,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
           // The sender is excluded from the SSE broadcast, so the send path
           // refreshes its own sidebar row.
           this.refreshConversationItems([convUuid]);
-          // What was sent belongs at the present. Cleared here, right before
-          // the refresh, and not when the send began: a newer page landing
-          // meanwhile sets it again, and a failed send keeps the past on
-          // screen as it was.
-          this.hasNewerMessages = false;
-          await this._refreshCurrentMessages();
+          await this._showSent(tempId);
           this.$nextTick(() => this.scrollToBottom());
           return true;
         }
@@ -623,9 +622,8 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     // must all be set BEFORE insertion: the element reads them once, on
     // connect.
     _injectOptimisticMessage(tempId, body, replyInfo, files) {
-      // Into the items wrapper, not the container: the next full-list merge
-      // is what replaces the optimistic bubble with the real server-rendered
-      // message, and it only swaps content inside the list.
+      // Into the items wrapper, not the container: the message drawn in its
+      // place lands there, right before it (_showSent).
       const container = document.getElementById(this._messageListItemsId());
       if (!container) return;
 
@@ -641,14 +639,14 @@ window.chatMessagesMixin = function chatMessagesMixin() {
       group.body = body || '';
       group.replyInfo = replyInfo || null;
       group.pendingFiles = files || [];
-      // The server-rendered bubble that replaces this one on the next merge
-      // does not animate: the entrance was already played here.
+      // The server-rendered bubble that replaces this one does not animate:
+      // the entrance was already played here.
       group.classList.add('msg-enter');
       container.appendChild(group);
     },
 
     // Play the entrance animation on one bubble. Called right after the merge
-    // that inserted it: every refresh re-renders the whole list, so the class
+    // that inserted it: the merge draws its whole group again, so the class
     // has to be put on the bubble that is actually new, never on the group.
     _animateMessageEntry(uuid) {
       document.getElementById(`${this._messageIdPrefix()}-${uuid}`)?.classList.add('msg-enter');
@@ -727,6 +725,149 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     _messagesIdle() {
       if (!this._messagesRefreshing) return Promise.resolve();
       return new Promise((resolve) => { this._messagesIdleWaiters.push(resolve); });
+    },
+
+    // ── Drawing items again in place ─────────────────────────
+    // The list is made of items, a message group or a system line each,
+    // whose id comes from their first message (_message_groups.html). A
+    // change to a message draws its item again, and new messages are drawn
+    // after the last item, itself drawn again since they may join its group.
+    // The answer holds an element with the item's id whose content lands
+    // after the item before the item goes (its x-merge="after"): every other
+    // element of the list stays as it is.
+
+    // The thread panel's endpoint only draws pages: it reloads instead.
+    _rendersInPlace() { return true; },
+
+    _itemPrefix() { return `${this._messageIdPrefix()}-item-`; },
+
+    // The item showing a message on this surface, or null.
+    _itemOf(uuid) {
+      const el = document.getElementById(`${this._messageIdPrefix()}-${uuid}`);
+      return el?.closest('[data-list-item]') || null;
+    },
+
+    // The messages an item shows, the one its id names first.
+    _itemMessages(item) {
+      const key = item.id.slice(this._itemPrefix().length);
+      const shown = Array.from(item.querySelectorAll('[data-message-uuid]'), (el) => el.dataset.messageUuid);
+      return [key, ...new Set(shown.filter((uuid) => uuid !== key))];
+    },
+
+    _lastItem() {
+      const items = document.getElementById(this._messageListItemsId());
+      const all = items?.querySelectorAll(':scope > [data-list-item]') || [];
+      return all.length ? all[all.length - 1] : null;
+    },
+
+    // Renders in place take turns, behind any load of the whole list in
+    // flight: answered after them, that load would put back what they
+    // changed. A turn reached once the conversation changed does nothing.
+    _inPlaceTurn(run) {
+      const conversation = this.activeConversation?.uuid;
+      const turn = this._inPlaceQueue.then(async () => {
+        await this._messagesIdle();
+        if (this._surfaceGone() || this.activeConversation?.uuid !== conversation) return;
+        this._messagesLoadStarted();
+        try {
+          await run();
+        } catch (e) {
+          console.error('Failed to update messages', e);
+        } finally {
+          this._messagesLoadSettled();
+        }
+      });
+      this._inPlaceQueue = turn;
+      return turn;
+    },
+
+    // The items showing these messages, drawn again. A message that is not
+    // on screen has nothing to show.
+    _rerenderMessages(uuids) {
+      if (!this._rendersInPlace()) return this._refreshCurrentMessages();
+      return this._inPlaceTurn(async () => {
+        const items = [...new Set(uuids.map((uuid) => this._itemOf(uuid)).filter(Boolean))];
+        if (!items.length) return;
+        const named = items.map((item) => this._itemMessages(item));
+        if (named.length > MAX_ITEMS || named.flat().length > MAX_ITEM_MESSAGES) {
+          await this._refreshCurrentMessages();
+          return;
+        }
+        const query = named.map((messages) => `item=${encodeURIComponent(messages.join(','))}`).join('&');
+        await this._ajaxList(`${this._messagesBaseUrl()}?${query}`, {
+          targets: items.map((item) => item.id),
+          focus: false,
+        });
+      });
+    },
+
+    // The same, keeping a reader at the end there when the items grow.
+    async _rerenderPreservingScroll(uuids) {
+      const wasAtBottom = this._isNearBottom();
+      await this._rerenderMessages(uuids);
+      if (wasAtBottom) this.$nextTick(() => this.scrollToBottom());
+    },
+
+    // Brings in the messages past the last item on screen. Away from the
+    // present the list is reloaded, as it is when there is no item to go on
+    // from. Calls made while one is out share the one after it, which sees
+    // what they were about.
+    _showLatestMessages() {
+      if (this._latestRun) {
+        this._latestAgain = true;
+        return this._latestRun;
+      }
+      this._latestRun = (async () => {
+        try {
+          do {
+            this._latestAgain = false;
+            await this._showLatestOnce();
+          } while (this._latestAgain);
+        } finally {
+          this._latestRun = null;
+        }
+      })();
+      return this._latestRun;
+    },
+
+    _showLatestOnce() {
+      if (!this._rendersInPlace() || this.hasNewerMessages) return this._refreshCurrentMessages();
+      return this._inPlaceTurn(async () => {
+        const last = this._lastItem();
+        // Away from the present, or emptied, while it waited its turn.
+        if (this.hasNewerMessages || !last) {
+          await this._refreshCurrentMessages();
+          return;
+        }
+        const conversation = this.activeConversation.uuid;
+        const since = last.id.slice(this._itemPrefix().length);
+        const render = await this._ajaxList(this._messagesUrl({ since }), {
+          targets: [this._messageListStateId(), last.id],
+          focus: false,
+        });
+        if ((render || []).some(Boolean)) {
+          this._readPaginationState('newer');
+          this._dropRepeatedDays();
+        } else if (!this._surfaceGone() && this.activeConversation?.uuid === conversation) {
+          // Refused, or its first message is out of the flow by now.
+          await this._refreshCurrentMessages();
+        }
+      });
+    },
+
+    // A message this page sent, shown in place of its pending bubble. Sent
+    // from a stretch of the past, it takes the list back to the present.
+    async _showSent(tempId) {
+      if (this.hasNewerMessages || !this._rendersInPlace()) {
+        // Cleared here, right before the reload, and not when the send
+        // began: a newer page landing meanwhile sets it again, and a failed
+        // send keeps the past on screen as it was.
+        this.hasNewerMessages = false;
+        await this._refreshCurrentMessages();
+        return;
+      }
+      await this._showLatestMessages();
+      this._removeOptimisticMessage(tempId);
     },
 
     // ── Replying ───────────────────────────────────────────
@@ -900,10 +1041,9 @@ window.chatMessagesMixin = function chatMessagesMixin() {
         );
 
         if (resp.ok) {
-          // Re-fetch to get server-rendered reactions with proper grouping
-          await this._refreshCurrentMessages();
+          await this._rerenderPreservingScroll([messageId]);
           // Then whatever other surface shows a copy of this message: the
-          // refresh above only repaints the surface the click landed on.
+          // render above only repaints the surface the click landed on.
           this._notifyPeerSurface();
         }
       } catch (e) {
@@ -958,7 +1098,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
         });
         if (resp.ok) {
           await this.loadPinnedMessages(this.activeConversation.uuid);
-          await this._refreshCurrentMessages();
+          await this._rerenderPreservingScroll([messageId]);
           this._notifyPeerSurface();
         }
       } catch (e) {
@@ -976,7 +1116,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
         });
         if (resp.ok) {
           await this.loadPinnedMessages(this.activeConversation.uuid);
-          await this._refreshCurrentMessages();
+          await this._rerenderPreservingScroll([messageId]);
           this._notifyPeerSurface();
         }
       } catch (e) {

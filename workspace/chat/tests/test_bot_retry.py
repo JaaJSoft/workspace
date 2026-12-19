@@ -136,6 +136,7 @@ class BotRetryTests(APITestCase):
                     {
                         "uuid": str(self.failed.uuid),
                         "conversation": str(self.conv.uuid),
+                        "thread_root": None,
                     },
                 )
             ],

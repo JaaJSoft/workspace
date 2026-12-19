@@ -206,7 +206,15 @@ class FetchLinkPreviewsTaskTests(TestCase):
 
         self.assertEqual(
             told(self.user.pk),
-            [("chat.link_preview.generated", {"conversation": str(self.conv.pk)})],
+            [
+                (
+                    "chat.link_preview.generated",
+                    {
+                        "message": str(self.message.pk),
+                        "conversation": str(self.conv.pk),
+                    },
+                )
+            ],
         )
 
     @patch("workspace.chat.services.link_preview.fetch_opengraph")

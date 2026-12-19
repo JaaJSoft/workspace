@@ -132,6 +132,8 @@ window.chatThreadPanel = function chatThreadPanel(rootUuid, focusUuid = null) {
     _messageListId() { return 'thread-message-list'; },
     _messageIdPrefix() { return 'tmsg'; },
     _messagesBaseUrl() { return `/chat/threads/${this.threadRootUuid}/messages`; },
+    // The thread's endpoint draws pages only: a change reloads the panel.
+    _rendersInPlace() { return false; },
     // The page's single emoji picker belongs to the chat page; the panel
     // borrows it, and the pick comes back to the panel's own composer or
     // message.

@@ -399,7 +399,11 @@ class MessageApiTests(ChatTestMixin, APITestCase):
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
         deleted = (
             "chat.message.deleted",
-            {"uuid": sent["uuid"], "conversation": str(self.group.uuid)},
+            {
+                "uuid": sent["uuid"],
+                "conversation": str(self.group.uuid),
+                "thread_root": None,
+            },
         )
         self.assertEqual((others, own), ([deleted], [deleted]))
 

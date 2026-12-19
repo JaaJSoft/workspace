@@ -1,29 +1,45 @@
 'use strict';
 
 // One SSE poll can carry many reactions, pins, deletions and read receipts
-// for the open conversation. Each used to refetch the whole message window.
+// for the open conversation. They share one render of the items of the
+// messages they changed, where each used to refetch the whole window.
 
 const test = require('node:test');
 const assert = require('node:assert');
 const { loadScript } = require('../../../common/tests/js/loader');
 
-function buildApp({ pendingReceipt = false } = {}) {
+// A receipt still waiting on readers, in the group of message *first*.
+function receipt(first) {
+  return { closest: (selector) => (selector === '[data-list-item]' ? { first } : null) };
+}
+
+function buildApp({ pendingReceipt = false, quotes = [] } = {}) {
   const timers = [];
   const page = { pendingReceipt };
+  const list = {
+    querySelectorAll: (selector) => (
+      selector === '[data-read-pending]' && page.pendingReceipt ? [receipt('m-own')] : []
+    ),
+  };
   const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/sse.js', {
     setTimeout: (fn) => { timers.push(fn); return timers.length; },
     clearTimeout: () => {},
     document: {
-      getElementById: () => null,
-      querySelector: (selector) => (selector === '[data-read-pending]' && page.pendingReceipt ? {} : null),
+      getElementById: (id) => (id === 'message-list-items' ? list : null),
+      querySelectorAll: (selector) => quotes
+        .filter((quote) => selector === `[data-reply-uuid="${quote.of}"][data-message-uuid]`)
+        .map((quote) => ({ dataset: { messageUuid: quote.uuid } })),
     },
   });
-  const calls = { messages: 0, pins: [] };
+  const calls = { messages: 0, rendered: [], pins: [] };
   const app = ctx.chatSseMixin();
   Object.assign(app, {
     activeConversation: { uuid: 'conv-1' },
     _isNearBottom: () => false,
+    _messageListItemsId: () => 'message-list-items',
+    _itemMessages: (item) => [item.first],
     _refreshCurrentMessages: async () => { calls.messages++; },
+    _rerenderPreservingScroll: async (uuids) => { calls.rendered.push(Array.from(uuids).sort()); },
     loadPinnedMessages: (uuid) => { calls.pins.push(uuid); },
   });
   const flush = async () => {
@@ -34,10 +50,10 @@ function buildApp({ pendingReceipt = false } = {}) {
 
 const inConv = (extra = {}) => ({ uuid: 'm-1', conversation: 'conv-1', ...extra });
 const reaction = (extra = {}) => ({ message: 'm-1', conversation: 'conv-1', emoji: '👍', ...extra });
-const preview = { conversation: 'conv-1' };
+const preview = { message: 'm-3', conversation: 'conv-1' };
 const read = (conversation) => ({ uuid: conversation });
 
-test('a burst of reactions, pins, previews and deletions refetches the messages once', async () => {
+test('a burst of reactions, pins, previews and deletions draws the messages they changed once', async () => {
   const { app, calls, flush } = buildApp();
 
   for (let i = 0; i < 5; i++) app.handleSSEReaction(reaction());
@@ -47,8 +63,30 @@ test('a burst of reactions, pins, previews and deletions refetches the messages 
   app.handleSSEMessageDeleted(inConv({ uuid: 'm-2' }));
   await flush();
 
-  assert.equal(calls.messages, 1);
+  assert.equal(calls.messages, 0, 'no reload of the whole list');
+  assert.deepStrictEqual(calls.rendered, [['m-1', 'm-2', 'm-3']]);
   assert.deepStrictEqual(calls.pins, ['conv-1']);
+});
+
+test('a deleted message is drawn again with its thread root and the messages quoting it', async () => {
+  const { app, calls, flush } = buildApp({ quotes: [{ of: 'm-1', uuid: 'm-9' }] });
+
+  app.handleSSEMessageDeleted(inConv({ thread_root: 'm-root' }));
+  await flush();
+
+  assert.deepStrictEqual(calls.rendered, [['m-1', 'm-9', 'm-root']]);
+});
+
+test('a cleared conversation reloads the whole list', async () => {
+  const { app, calls, flush } = buildApp();
+
+  app.refreshConversationItems = () => {};
+  app.handleSSEReaction(reaction());
+  app.handleSSEConversationCleared({ uuid: 'conv-1' });
+  await flush();
+
+  assert.equal(calls.messages, 1);
+  assert.deepStrictEqual(calls.rendered, []);
 });
 
 test('events of another conversation refetch nothing', async () => {
@@ -59,6 +97,7 @@ test('events of another conversation refetch nothing', async () => {
   await flush();
 
   assert.equal(calls.messages, 0);
+  assert.deepStrictEqual(calls.rendered, []);
 });
 
 test('a read receipt refetches nothing when no receipt on screen is waiting on readers', async () => {
@@ -67,7 +106,7 @@ test('a read receipt refetches nothing when no receipt on screen is waiting on r
   app.handleSSERead(read('conv-1'));
   await flush();
 
-  assert.equal(calls.messages, 0);
+  assert.deepStrictEqual(calls.rendered, []);
 });
 
 test('a read arriving during a reload is judged on what that reload brings, by a request of its own', async () => {
@@ -78,7 +117,7 @@ test('a read arriving during a reload is judged on what that reload brings, by a
 
   const reading = app.handleSSERead(read('conv-1'));
   await flush();
-  assert.equal(calls.messages, 0);
+  assert.deepStrictEqual(calls.rendered, []);
 
   // The reload lands with a receipt the read concerns, then a fresh request goes out.
   page.pendingReceipt = true;
@@ -87,7 +126,7 @@ test('a read arriving during a reload is judged on what that reload brings, by a
   await reading;
   await flush();
 
-  assert.equal(calls.messages, 1);
+  assert.deepStrictEqual(calls.rendered, [['m-own']]);
 });
 
 test('a read arriving during a reload that brings no waiting receipt refetches nothing', async () => {
@@ -98,17 +137,18 @@ test('a read arriving during a reload that brings no waiting receipt refetches n
   await app.handleSSERead(read('conv-1'));
   await flush();
 
-  assert.equal(calls.messages, 0);
+  assert.deepStrictEqual(calls.rendered, []);
 });
 
-test('a read receipt refreshes a receipt still waiting on readers', async () => {
+test('a read draws again the groups whose receipt still waits on readers, once per burst', async () => {
   const { app, calls, flush } = buildApp({ pendingReceipt: true });
 
   app.handleSSERead(read('conv-1'));
   app.handleSSERead(read('conv-1'));
   await flush();
 
-  assert.equal(calls.messages, 1);
+  assert.equal(calls.messages, 0);
+  assert.deepStrictEqual(calls.rendered, [['m-own']]);
 });
 
 test('a refresh scheduled for a conversation the user has since left is dropped', async () => {
@@ -118,15 +158,15 @@ test('a refresh scheduled for a conversation the user has since left is dropped'
   app.activeConversation = { uuid: 'conv-2' };
   await flush();
 
-  assert.equal(calls.messages, 0);
+  assert.deepStrictEqual(calls.rendered, []);
 });
 
-test('an unpin reloads the pinned bar along with the messages', async () => {
+test('an unpin reloads the pinned bar along with the message', async () => {
   const { app, calls, flush } = buildApp();
 
   app.handleSSEMessageUnpinned(inConv());
   await flush();
 
-  assert.equal(calls.messages, 1);
+  assert.deepStrictEqual(calls.rendered, [['m-1']]);
   assert.deepStrictEqual(calls.pins, ['conv-1']);
 });

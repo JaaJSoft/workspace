@@ -272,6 +272,9 @@ function buildSseApp({ openThreadRoot = null, showInline = false } = {}) {
     async _refreshCurrentMessages() {
       counters.refreshed++;
     },
+    async _showLatestMessages() {
+      counters.refreshed++;
+    },
     scrollToBottom() {
       counters.scrolled++;
     },
@@ -538,7 +541,7 @@ test('a reaction in the main flow tells the panel to repaint', async () => {
   );
   const app = ctx.chatMessagesMixin();
   app.activeConversation = { uuid: 'c1' };
-  app._refreshCurrentMessages = async () => {};
+  app._rerenderPreservingScroll = async () => {};
 
   await app.toggleReaction('m1', '👍');
 
@@ -596,7 +599,7 @@ for (const action of ['pinMessage', 'unpinMessage']) {
     );
     const app = ctx.chatMessagesMixin();
     app.activeConversation = { uuid: 'c1' };
-    app._refreshCurrentMessages = async () => {};
+    app._rerenderPreservingScroll = async () => {};
 
     await app[action]('m1');
 

@@ -55,6 +55,7 @@ class ChatServicesAnnounceTests(TestCase):
         return {
             "uuid": str(self.message.uuid),
             "conversation": str(self.conversation.uuid),
+            "thread_root": None,
         }
 
     def _types(self, user):

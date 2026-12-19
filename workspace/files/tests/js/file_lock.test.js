@@ -137,3 +137,39 @@ test('closing the editor hands back a lock it holds, and nothing otherwise', asy
   refused.lock.dispose();
   assert.deepEqual(refused.requests, [`PUT ${LOCK_URL}`]);
 });
+
+test('a lock granted after the editor closed is handed back, and keeps nothing alive', async () => {
+  let grant;
+  const late = new Promise((resolve) => { grant = resolve; });
+  const { lock, requests, intervals, listeners } = makeLock([late, reply(204, null)]);
+  const editor = { lockOwner: 'someone' };
+  let acquired = 0;
+
+  lock.acquire(editor, { onAcquired: () => { acquired += 1; } });
+  lock.dispose();
+  grant(reply(200, {}));
+  await settle();
+
+  assert.deepEqual(requests, [`PUT ${LOCK_URL}`, `DELETE ${LOCK_URL}`]);
+  assert.equal(intervals.length, 0, 'no heartbeat holds the closed editor');
+  assert.equal(listeners.beforeunload, undefined);
+  assert.equal(acquired, 0);
+  assert.equal(editor.lockOwner, 'someone');
+});
+
+test('a forced lock granted after the editor closed is handed back', async () => {
+  let grant;
+  const late = new Promise((resolve) => { grant = resolve; });
+  const { lock, requests, intervals } = makeLock([reply(204, null), late, reply(204, null)]);
+  let acquired = 0;
+
+  lock.forceUnlock({ lockOwner: 'ann' }, { onAcquired: () => { acquired += 1; } });
+  await settle();
+  lock.dispose();
+  grant(reply(200, {}));
+  await settle();
+
+  assert.deepEqual(requests, [`DELETE ${LOCK_URL}`, `PUT ${LOCK_URL}`, `DELETE ${LOCK_URL}`]);
+  assert.equal(intervals.length, 0);
+  assert.equal(acquired, 0);
+});

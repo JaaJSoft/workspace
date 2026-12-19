@@ -3,7 +3,8 @@
 Ctrl+S used to be bound with ``editor.addCommand``, which registers in
 Monaco's global command registry: disposing the editor left the handler
 there, and with it the closed viewer and all its nodes, one more per file
-opened.
+opened. The editing lock did the same when its answer landed after the
+viewer closed: the heartbeat it started held the viewer and renewed the lock.
 
 Skipped unless E2E=1.
 """
@@ -68,6 +69,35 @@ class TextViewerReleaseTests(PlaywrightTestCase):
         self.assertTrue(
             released(self.page, "first"), "the closed viewer is still reachable"
         )
+
+    def test_a_viewer_closed_before_its_lock_arrives_is_released(self):
+        held = []
+        self.page.route(
+            "**/lock",
+            lambda route: (
+                held.append(route)
+                if route.request.method == "PUT"
+                else route.continue_()
+            ),
+        )
+        with self.page.expect_request(
+            lambda r: r.method == "PUT" and r.url.endswith("/lock")
+        ):
+            self._open(self.files[0])
+        watch(self.page, '[x-data^="textViewerMonaco"]', "first")
+        self._close()
+
+        with self.page.expect_response(
+            lambda r: r.request.method == "DELETE" and r.url.endswith("/lock")
+        ):
+            for route in held:
+                route.continue_()
+
+        self.assertTrue(
+            released(self.page, "first"), "the closed viewer is still reachable"
+        )
+        self.files[0].refresh_from_db()
+        self.assertIsNone(self.files[0].locked_by_id)
 
     def test_ctrl_s_saves_once(self):
         viewer = self._open(self.files[0])

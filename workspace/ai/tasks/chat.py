@@ -16,7 +16,11 @@ from workspace.ai.services.ai_task import claim_task, close_task
 from workspace.ai.services.bot_access import run_refusal
 from workspace.ai.services.bot_runs import StopReason, run_bot
 from workspace.ai.services.chat_summary import maybe_dispatch_summary_update
-from workspace.ai.services.conversation_history import build_conversation_history
+from workspace.ai.services.conversation_history import (
+    build_conversation_history,
+    read_by_a_later_reply,
+    reply_run_note,
+)
 from workspace.ai.services.llm import run_prompt
 from workspace.ai.services.responses import (
     handle_generation_error,
@@ -95,8 +99,19 @@ def generate_chat_response(self, ai_task_id: str):
         _close_without_reply(ai_task, f"Refused: {refusal}")
         return {"status": "skipped", "reason": refusal}
 
+    if trigger_message.deleted_at is not None:
+        _close_unanswered(ai_task)
+        return {"status": "skipped", "reason": "message_deleted"}
+
     try:
         history = build_conversation_history(conversation_id, bot_profile, human_user)
+
+        # Asked again, the bot answers again, whatever it wrote before.
+        if not ai_task.input_data.get("retry") and read_by_a_later_reply(
+            history.window, message_id, bot_user.id
+        ):
+            _close_unanswered(ai_task)
+            return {"status": "skipped", "reason": "already_answered"}
 
         bot_name = bot_user.get_full_name() or bot_user.username
 
@@ -107,6 +122,7 @@ def generate_chat_response(self, ai_task_id: str):
             user=human_user,
             bot=bot_user,
             summary=history.summary,
+            situation=reply_run_note(history.window, message_id, bot_user.id),
         )
 
         def cancelled_by_user():
@@ -169,6 +185,11 @@ def generate_chat_response(self, ai_task_id: str):
 def _close_without_reply(ai_task, reason):
     """End a run that posts nothing, so the chat stops showing it as under way."""
     close_task(ai_task, ai_task.Status.FAILED, error=reason)
+
+
+def _close_unanswered(ai_task):
+    """End a run whose message no longer waits for an answer: nothing failed."""
+    close_task(ai_task, ai_task.Status.COMPLETED, result="[SKIP]")
 
 
 @shared_task(

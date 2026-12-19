@@ -9,8 +9,12 @@ from .conversations import conversation_bot
 logger = logging.getLogger(__name__)
 
 
-def trigger_bot_response(conversation_id, message, sender):
-    """If the conversation includes a bot, trigger an AI response."""
+def trigger_bot_response(conversation_id, message, sender, *, retry=False):
+    """If the conversation includes a bot, trigger an AI response.
+
+    *retry* says the sender asked for another answer to *message*: the bot
+    then answers even where a reply it already wrote covers the message.
+    """
     bot = conversation_bot(conversation_id, other_than=sender)
     if bot:
         # Dispatched rather than enqueued: the AITask exists from this point,
@@ -26,6 +30,7 @@ def trigger_bot_response(conversation_id, message, sender):
                 input_data={
                     "conversation_id": str(conversation_id),
                     "message_id": str(message.uuid),
+                    **({"retry": True} if retry else {}),
                 },
             )
         except Exception:

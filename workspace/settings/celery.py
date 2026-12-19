@@ -37,7 +37,9 @@ CELERY_WORKER_CONCURRENCY = (
 )
 # KiB. A child whose resident memory passed this is replaced once its current
 # task ends: a single huge image or archive otherwise stays paid for until the
-# worker restarts. 0 turns recycling off.
+# worker restarts. 0 turns recycling off. Celery reads the child's peak
+# (ru_maxrss), which counts the pages it still shares with the worker it was
+# forked from.
 _max_memory_per_child = env_non_negative_int("CELERY_WORKER_MAX_MEMORY_PER_CHILD")
 CELERY_WORKER_MAX_MEMORY_PER_CHILD = (
     512 * 1024 if _max_memory_per_child is None else _max_memory_per_child or None

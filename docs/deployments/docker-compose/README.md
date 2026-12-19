@@ -5,14 +5,15 @@ Simple single-node deployment using Docker Compose and SQLite.
 ## Architecture
 
 ```
-┌──────────────┐  ┌───────────────┐  ┌──────────────┐  ┌──────────────┐
-│     web      │  │ celery-worker │  │ celery-beat  │  │   migrate    │
-│   gunicorn   │  │  background   │  │  scheduler   │  │  (one-shot)  │
-│    :8000     │  │    tasks      │  │              │  │              │
-└──────┬───────┘  └──────┬────────┘  └──────┬───────┘  └──────┬───────┘
-       │                 │                  │                 │
-       ├─────────────────┼──────────────────┼─────────────────┤
-       │                 │                  │                 │
+┌──────────────┐  ┌───────────────┐  ┌──────────────┐
+│     web      │  │ celery-worker │  │   migrate    │
+│   gunicorn   │  │  background   │  │  (one-shot)  │
+│    :8000     │  │   tasks and   │  │              │
+│              │  │   scheduler   │  │              │
+└──────┬───────┘  └──────┬────────┘  └──────┬───────┘
+       │                 │                  │
+       ├─────────────────┼──────────────────┤
+       │                 │                  │
 ┌──────┴─────────────────┴──────────────────┴──┐   volume: workspace-data
 │          redis   (cache, sessions,           │   (SQLite + user files)
 │           queue of background tasks)         │
@@ -22,12 +23,11 @@ Simple single-node deployment using Docker Compose and SQLite.
 | Service           | Role                                                        |
 |-------------------|-------------------------------------------------------------|
 | **web**           | Django/Gunicorn HTTP server                                 |
-| **celery-worker** | Celery worker: runs every background task                   |
-| **celery-beat**   | Celery beat: sends the periodic tasks to the worker         |
-| **migrate**       | Applies the migrations, then exits. The three services above only start once it succeeded |
-| **redis**         | Redis: cache, sessions, and the queue tasks travel through from `web` and `celery-beat` to `celery-worker` |
+| **celery-worker** | Celery worker: runs every background task, and the scheduler that sends the periodic ones (`CELERY_WORKER_BEAT`) |
+| **migrate**       | Applies the migrations, then exits. The two services above only start once it succeeded |
+| **redis**         | Redis: cache, sessions, and the queue tasks travel through from `web` and the scheduler to `celery-worker` |
 
-Each service of the app runs the same image with the same environment, shared through the `x-workspace` block at the top of the file, and differs only by `PROCESS_TYPE`.
+Each service of the app runs the same image with the same environment, shared through the `x-workspace` block at the top of the file, and differs only by `PROCESS_TYPE`; the worker also sets `CELERY_WORKER_BEAT`.
 
 ## Prerequisites
 
@@ -65,7 +65,7 @@ All settings are configurable via environment variables or a `.env` file next to
 | `USE_X_FORWARDED_PORT` | *(empty)*                        | Set to `1` when the proxy rewrites the public port |
 | `GUNICORN_WORKERS`     | `4`                              | Number of Gunicorn workers                |
 | `CELERY_WORKER_CONCURRENCY` | *(one per CPU the container may use)* | Celery worker processes. Each holds its own copy of the models its tasks load, so memory grows with this number |
-| `CELERY_WORKER_MAX_MEMORY_PER_CHILD` | `524288`           | KiB. A Celery process that went past this is replaced after its current task; `0` disables |
+| `CELERY_WORKER_MAX_MEMORY_PER_CHILD` | `524288`           | KiB. A Celery process that went past this is replaced after its current task; `0` disables. The memory it shares with the worker counts too, see [Processes](../README.md#worker) |
 | `WEBPUSH_VAPID_PRIVATE_KEY` | *(empty)*                   | VAPID private key. `manage.py generate_vapid_keys` prints raw base64url; PEM and base64url DER are also accepted |
 | `WEBPUSH_VAPID_PUBLIC_KEY`  | *(empty)*                   | VAPID public key (base64url)              |
 | `WEBPUSH_VAPID_MAILTO`      | *(empty)*                   | Contact email for VAPID claims (`mailto:…`) |

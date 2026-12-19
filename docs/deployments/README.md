@@ -49,7 +49,7 @@ Every container runs the same image and the same command, `run.sh`. `PROCESS_TYP
 | `worker`        | A Celery worker                 | one or more             |
 | `beat`          | The Celery scheduler            | exactly one             |
 
-A single-node deployment can do without the `beat` container: `CELERY_WORKER_BEAT=1` runs the scheduler inside the worker. Set it on one worker only, or every periodic task runs once per worker.
+A single-node deployment can do without the `beat` container: `CELERY_WORKER_BEAT=1` runs the scheduler inside the worker. There it is a process forked from the worker, sharing the app the worker loaded, and holds about 20 MB of its own, where a `beat` container loads the whole app again, about 250 MB. The Docker Compose and Kubernetes examples run it that way. Set it on one worker only, or every periodic task runs once per worker.
 
 Tasks travel from `web` and `beat` to the workers through Redis, at `REDIS_URL`, which every process must reach. Without it, Celery falls back to a queue held in memory by each process, so nothing one of them sends ever reaches another. That only works with `DEBUG` on, where each task runs inline in the process that sends it. With `DEBUG` off, the three processes refuse to start and `manage.py check` reports `core.E001`.
 
@@ -71,7 +71,7 @@ Celery reads every option of `celery worker` from an environment variable: `CELE
 |--------------------------------------|-------------------------------|--------|
 | `CELERY_WORKER_CONCURRENCY`          | one per CPU the container may use | Child processes. Each holds its own copy of the libraries and models its tasks load, so memory grows with this number. A CPU limit counts (Kubernetes `limits.cpu`, `docker run --cpus`), not the cores of the host |
 | `CELERY_WORKER_AUTOSCALE`            | *(unset)*                     | `max,min`, e.g. `6,1`: up to *max* children under load, back down to *min* when idle, which hands an idle child's memory back. Replaces the concurrency |
-| `CELERY_WORKER_MAX_MEMORY_PER_CHILD` | `524288`                      | KiB of resident memory after which a child is replaced, once its current task ends. `0` disables |
+| `CELERY_WORKER_MAX_MEMORY_PER_CHILD` | `524288`                      | KiB of resident memory after which a child is replaced, once its current task ends. `0` disables. The count is the child's peak, and includes the memory it shares with the worker it was forked from, about 220 MB from the start: the default leaves a child about 290 MB of its own. The photo models need more, see [Photos](../photos/README.md) |
 | `CELERY_WORKER_MAX_TASKS_PER_CHILD`  | *(unset)*                     | Replace a child after that many tasks |
 | `CELERY_WORKER_BEAT`                 | *(unset)*                     | `1` (or `true`, `yes`, `on`) runs the scheduler in this worker (single node, one worker only). Read by `run.sh`: a worker started with another command needs `--beat` |
 | `CELERY_WORKER_LOGLEVEL`             | `info`                        | Worker log level |

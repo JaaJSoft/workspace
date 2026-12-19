@@ -1,5 +1,6 @@
 # Every Workspace service runs the same image with the same environment; only
-# PROCESS_TYPE (or the command, for migrate) tells them apart.
+# PROCESS_TYPE (or the command, for migrate) tells them apart, and the worker
+# also runs the scheduler (CELERY_WORKER_BEAT).
 x-workspace: &workspace
   # A release tag (ghcr.io/jaajsoft/workspace:0.45.0) keeps upgrades deliberate.
   # Self-built: `docker build -t workspace .` at the repository root, then
@@ -96,12 +97,10 @@ services:
     environment:
       <<: *workspace-env
       PROCESS_TYPE: worker
-
-  celery-beat:
-    <<: *workspace
-    environment:
-      <<: *workspace-env
-      PROCESS_TYPE: beat
+      # Also runs the scheduler: a beat service of its own would load the
+      # whole app again for it. Run one worker service only, or move the
+      # scheduler to a service of its own with PROCESS_TYPE: beat.
+      CELERY_WORKER_BEAT: "1"
 
   # Applies the migrations, then exits; the services above wait for it to
   # succeed, so a release never serves a schema it has not migrated yet.

@@ -6,11 +6,11 @@ Single-pod deployment using SQLite and plain Kubernetes manifests.
 
 ```
 Pod workspace (×1, Recreate)
-┌─────────┬─────────┬─────────┬─────────┐
-│   web   │ worker  │  beat   │  redis  │
-│ gunicorn│ celery  │ celery  │  :6379  │
-│  :8000  │         │         │         │
-└────┴────┴────┴────┴─────────┴─────────┘
+┌─────────┬─────────┬─────────┐
+│   web   │ worker  │  redis  │
+│ gunicorn│ celery  │  :6379  │
+│  :8000  │ + beat  │         │
+└────┴────┴────┴────┴─────────┘
      │         │
      ▼         ▼
   PVC /app/data (SQLite + user files)
@@ -21,15 +21,14 @@ All containers run in a single pod:
 | Container  | Role                             | Image                             |
 |------------|----------------------------------|-----------------------------------|
 | **web**    | Django/Gunicorn HTTP server      | `ghcr.io/jaajsoft/workspace:main` |
-| **worker** | Celery worker (background tasks) | `ghcr.io/jaajsoft/workspace:main` |
-| **beat**   | Celery beat (task scheduler)     | `ghcr.io/jaajsoft/workspace:main` |
+| **worker** | Celery worker (background tasks) and the scheduler (`CELERY_WORKER_BEAT`) | `ghcr.io/jaajsoft/workspace:main` |
 | **redis**  | Cache and Celery broker          | `redis:7-alpine`                  |
 
 `main` is the edge build: it follows the main branch. For a deployment that only moves when you decide, replace it in `app.yaml` with a release tag.
 
 An **initContainer** (`migrate`) runs database migrations before the pod starts.
 
-The three Workspace containers run the same image and command; `PROCESS_TYPE` picks what each one starts. The worker and scheduler options are listed under [Processes](../README.md#processes).
+The two Workspace containers run the same image and command; `PROCESS_TYPE` picks what each one starts. The worker and scheduler options are listed under [Processes](../README.md#processes).
 
 ## Files
 
@@ -126,7 +125,7 @@ kubectl apply -f ingress.yaml
 | `GUNICORN_WORKERS`     | `4`                             | Number of Gunicorn workers                |
 | `GUNICORN_LOG_LEVEL`   | `info`                          | Gunicorn log level                        |
 | `CELERY_WORKER_CONCURRENCY` | *(one per CPU of the container limit)* | Celery worker processes. Each holds its own copy of the models its tasks load, so memory grows with this number. `app.yaml` limits the worker to 2 CPUs |
-| `CELERY_WORKER_MAX_MEMORY_PER_CHILD` | `524288`          | KiB. A Celery process that went past this is replaced after its current task; `0` disables |
+| `CELERY_WORKER_MAX_MEMORY_PER_CHILD` | `524288`          | KiB. A Celery process that went past this is replaced after its current task; `0` disables. The memory it shares with the worker counts too, see [Processes](../README.md#worker) |
 | `DJANGO_LOG_LEVEL`     | `INFO`                          | Django log level                          |
 | `TRASH_RETENTION_DAYS` | `30`                            | Days before trashed files are purged      |
 | `MEDIA_ROOT`           | `/app/data`                     | Root directory for user files and uploads |
@@ -208,4 +207,4 @@ The two URLs stay on the cluster network: the app fetches the discovery XML from
 
 ## Scaling Limitations
 
-This setup uses **SQLite** and runs as a **single replica** (`Recreate` strategy). It is not horizontally scalable. To scale beyond one pod, switch to PostgreSQL and separate the worker/beat into their own deployments.
+This setup uses **SQLite** and runs as a **single replica** (`Recreate` strategy). It is not horizontally scalable. To scale beyond one pod, switch to PostgreSQL and move the worker into a deployment of its own, and the scheduler into another with exactly one replica (`PROCESS_TYPE=beat`, without `CELERY_WORKER_BEAT` on the worker).

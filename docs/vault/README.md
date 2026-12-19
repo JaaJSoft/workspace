@@ -130,8 +130,8 @@ without the banner about a previous password or recovery key.
 The vault then locks and asks for the new key. The old one still opens the
 account, with a banner saying so, until an unlock with the new key has told the
 server to drop it. The first one normally does; if its request fails, the next
-one does. After that, a device that remembered the old key is asked for the new
-one. The master password does not change, and no vault is re-encrypted.
+one asks again. After that, a device that remembered the old key is asked for the
+new one. The master password does not change, and no vault is re-encrypted.
 
 ## Export
 

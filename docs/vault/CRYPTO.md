@@ -374,21 +374,22 @@ device remembers is that unlock's, and a session that has proved the key is not
 locked. The page says what was found. If that session went through an envelope
 from after the rotation - the new key was replaced in turn from another device -
 the dialog applies nothing either, and the page says that the account has moved
-on. In every other case the session locks, as after any replacement, and the
-device ends up holding the new key only where the dialog asked for it and
-nothing was decided since - a device told to forget while the answer was out
-stays that way, and a key it was handed meanwhile is an older one, which it
-drops. The unlock form then reads the device again, except over a key being
-typed at a gate that came up meanwhile.
+on; the answer to a copy the page sent itself is read the same way. In every
+other case the session locks, as after any replacement, and the device ends up
+holding the new key only where the dialog asked for it and nothing was decided
+since - a device told to forget while the answer was out stays that way, and a
+key it was handed meanwhile is an older one, which it drops. The unlock form
+then reads the device again, except over a key being typed at a gate that came
+up meanwhile.
 
 On success the key this device remembers is replaced or dropped, the session
 locks, and the next unlock opens the current envelope with the new key and sends
 `confirm`. The cost is the one a password change accepts: until that `confirm`
 is applied, the previous envelope still opens with the **old** secret key. It is
 sent once the session is open and never awaited, so an unlock whose `confirm`
-failed leaves the old key working until the next one. A device that remembers
-the old key keeps opening through it during that window, with the banner, and is
-asked for the new one afterwards.
+failed leaves the old key working, and the next one sends it again. A device
+that remembers the old key keeps opening through it during that window, with the
+banner, and is asked for the new one afterwards.
 
 ### A remembered key that no longer opens
 

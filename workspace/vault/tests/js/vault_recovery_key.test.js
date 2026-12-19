@@ -1427,8 +1427,12 @@ test('a lock during the check does not cost the old key its cleanup', async () =
 test('a key remembered by an unlock made during the check is kept, and that session left open', async () => {
   // The page's own copy lands, its answer is slow, and the user unlocks
   // meanwhile and has the key remembered: the new one, or one that replaced
-  // it in turn from another device.
-  for (const [openedBy, remembered] of [['new-kex', NEW_KEY_GROUPED], ['elsewhere-kex', 'LATER-KEY']]) {
+  // it in turn from another device - and then the page's key opens nothing
+  // any more, so nothing tells its owner to unlock with it.
+  for (const [openedBy, remembered, notice] of [
+    ['new-kex', NEW_KEY_GROUPED, 'landed'],
+    ['elsewhere-kex', 'LATER-KEY', 'superseded'],
+  ]) {
     let answer;
     const { h, mixin } = unanswered({
       rotateEnvelope: () => new Promise((resolve) => { answer = () => resolve(null); }),
@@ -1441,7 +1445,8 @@ test('a key remembered by an unlock made during the check is kept, and that sess
     await tick();
     answer();
     await tick();
-    assert.equal(mixin.recoveryKeyNotice, 'landed');
+    assert.equal(mixin.recoveryKeyNotice, notice, `after an unlock through ${openedBy}`);
+    assert.equal(mixin.recoveryKeyUnsettled, null);
     assert.equal(h.session.remembered, remembered, 'the key a later unlock stored was dropped');
     assert.equal(h.session.locks, 0, `a session ${openedBy} opened was locked`);
   }

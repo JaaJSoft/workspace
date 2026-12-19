@@ -55,6 +55,17 @@ window.vaultRecoveryKeyOutcome = async function vaultRecoveryKeyOutcome(pending,
   return envelope.wrapped_kex_priv === pending.expected ? 'unknown' : 'superseded';
 };
 
+// Whether the page was unlocked, since `began` was read, through an envelope
+// from after this rotation: neither the one it replaces nor its own. The key
+// was then replaced again from elsewhere while an answer was out. Nothing may
+// be said of this rotation's key any more, and that session and what its
+// unlock had the device remember are nobody's to undo.
+window.vaultRecoveryKeyOvertaken = function vaultRecoveryKeyOvertaken(rotation, began, opened) {
+  return opened !== began
+    && opened !== rotation.expected
+    && opened !== rotation.sealed.wrapped_kex_priv;
+};
+
 // Said by the dialog while it is open and by the page afterwards: one text,
 // so that the two cannot drift. It does not say that a key which unlocks is
 // the key in use: the envelope a rotation replaced still opens with the
@@ -286,6 +297,10 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
       // Anything short of an answer leaves the question as open as it was.
       if (outcome !== 'landed') {
         this.recoveryKeyNotice = 'unsettled';
+        return;
+      }
+      if (window.vaultRecoveryKeyOvertaken(rotation, openedBy, this.recoveryKeyOpenedBy)) {
+        this.recoveryKeySuperseded();
         return;
       }
       this.recoveryKeyFound(rotation, offered, gateHeld);
@@ -554,11 +569,7 @@ window.vaultRecoveryKeyChange = function vaultRecoveryKeyChange() {
           this.tellPage('found', pending);
           return;
         }
-        if (this.recoveryKeyOpenedBy !== openedBy && this.recoveryKeyOpenedBy !== pending.expected) {
-          // Or an envelope from after this rotation has: the key was replaced
-          // again from elsewhere while the answer was out, and the page
-          // unlocked with that one. Its session and what its unlock had the
-          // device remember are not this dialog's to undo.
+        if (window.vaultRecoveryKeyOvertaken(pending, openedBy, this.recoveryKeyOpenedBy)) {
           this.tellPage('superseded', pending);
           return;
         }

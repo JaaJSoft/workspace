@@ -52,18 +52,22 @@ class TaskNotPending(Exception):
     """The task was claimed or closed before this run could claim it."""
 
 
-def open_task(owner, task_type, input_data, *, running=False):
+def open_task(owner, task_type, input_data, *, running=False, started_at=None):
     """Create the task and say so.
 
     *running* is for the caller that runs it itself, without a queue (a
     scheduled message, a check-in on a goal): it starts as it is created.
+    *started_at* is when that run began, for one that read the conversation
+    before its task existed.
     """
     from workspace.ai.events import TaskCreated, TaskStarted
     from workspace.core.events import emit
 
     fields = {"owner": owner, "task_type": task_type, "input_data": input_data}
     if running:
-        fields.update(status=AITask.Status.RUNNING, started_at=timezone.now())
+        fields.update(
+            status=AITask.Status.RUNNING, started_at=started_at or timezone.now()
+        )
     ai_task = AITask.objects.create(**fields)
     emit(TaskCreated, ai_task)
     if running:

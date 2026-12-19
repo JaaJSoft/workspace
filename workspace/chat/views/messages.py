@@ -322,8 +322,9 @@ class MessageRetryView(MessageMixin, APIView):
     @extend_schema(
         summary="Have the assistant answer again",
         description=(
-            "Removes the assistant's message and asks it for a new answer to "
-            "the caller's last message."
+            "Removes the assistant's message and asks it to write again: a "
+            "new answer to the caller's last message, or a new message of "
+            "its own when that one still has its answer."
         ),
         request=None,
         responses={204: None},
@@ -345,7 +346,9 @@ class MessageRetryView(MessageMixin, APIView):
             raise Conflict(_("No user message found to retry."))
         conversation_id = target.conversation_id
         remove_message(target, actor=request.user)
-        bot_replies.trigger_bot_response(conversation_id, last_own, request.user)
+        bot_replies.trigger_bot_response(
+            conversation_id, last_own, request.user, retry=True
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

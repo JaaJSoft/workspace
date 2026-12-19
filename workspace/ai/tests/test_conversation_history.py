@@ -20,7 +20,10 @@ from pydantic_ai.messages import (
 from workspace.ai.models import AITask, BotProfile, ConversationSummary
 from workspace.ai.services.conversation_history import (
     _elapsed_phrase,
+    answered_by_another_reply,
     build_conversation_history,
+    messages_to_answer,
+    reply_run_note,
     unprompted_run_note,
 )
 from workspace.ai.tests.agents import tool_results
@@ -874,3 +877,216 @@ class UnpromptedRunNoteTests(TestCase):
         note = self._note()
         self.assertIn("The last message in the conversation is yours", note)
         self.assertIn("not written in the recent history", note)
+
+
+class ReplyAfterTheBotWroteTests(TestCase):
+    """A reply asked for a message the bot has written after."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="rhea", email="r@test.com", password="pw"
+        )
+        self.bot_user = User.objects.create_user(
+            username="latebot", email="lb@test.com", password="pw"
+        )
+        self.bot_profile = BotProfile.objects.create(user=self.bot_user)
+        self.conv = Conversation.objects.create(
+            kind=Conversation.Kind.DM, created_by=self.user
+        )
+        self.now = timezone.now()
+
+    def tearDown(self):
+        cache.clear()
+
+    def _post(self, author, body, ago, **kwargs):
+        msg = Message.objects.create(
+            conversation=self.conv, author=author, body=body, **kwargs
+        )
+        Message.objects.filter(pk=msg.pk).update(
+            created_at=self.now - timedelta(seconds=ago)
+        )
+        msg.refresh_from_db()
+        return msg
+
+    def _bot_post(self, body, ago, started_ago=None, **input_data):
+        """A bot message and its task, the run having started *started_ago* seconds ago."""
+        msg = self._post(self.bot_user, body, ago)
+        AITask.objects.create(
+            owner=self.bot_user,
+            task_type=AITask.TaskType.CHAT,
+            status=AITask.Status.COMPLETED,
+            input_data={"conversation_id": str(self.conv.pk), **input_data},
+            started_at=started_ago and self.now - timedelta(seconds=started_ago),
+            chat_message=msg,
+        )
+        return msg
+
+    def _reply(self, to, body, ago, started_ago=None, answers=None):
+        """A reply to *to*, its task listing *answers* when the run kept any."""
+        listed = {} if answers is None else {"answers": [str(m.uuid) for m in answers]}
+        return self._bot_post(body, ago, started_ago, message_id=str(to.uuid), **listed)
+
+    def _window(self):
+        return build_conversation_history(
+            self.conv.pk, self.bot_profile, self.user
+        ).window
+
+    def _note(self, trigger_id):
+        return reply_run_note(self._window(), str(trigger_id), self.bot_user.id)
+
+    def _answered(self, trigger):
+        return answered_by_another_reply(
+            self._window(), str(trigger.uuid), self.bot_user.id
+        )
+
+    def _to_answer(self, trigger_id):
+        return messages_to_answer(self._window(), str(trigger_id))
+
+    def _bodies(self):
+        """The messages in the order the model reads them."""
+        return [msg.body for msg in reversed(self._window())]
+
+    def test_a_message_sent_while_the_bot_was_writing_comes_after_its_reply(self):
+        first = self._post(self.user, "hi", 70)
+        second = self._post(self.user, "what should I pack?", 50)
+        self._reply(first, "Hello! Where to?", 20, started_ago=65)
+
+        self.assertEqual(
+            self._bodies(), ["hi", "Hello! Where to?", "what should I pack?"]
+        )
+        self.assertEqual(self._note(second.uuid), "")
+
+    def test_a_message_the_reply_had_read_stays_before_it(self):
+        first = self._post(self.user, "hi", 70)
+        self._post(self.user, "how are you?", 60)
+        self._reply(first, "Hello! Fine, and you?", 20, started_ago=40)
+
+        self.assertEqual(
+            self._bodies(), ["hi", "how are you?", "Hello! Fine, and you?"]
+        )
+
+    def test_a_reply_never_stamped_keeps_the_place_it_landed_in(self):
+        first = self._post(self.user, "hi", 70)
+        self._post(self.user, "how are you?", 50)
+        self._reply(first, "Hello!", 20)
+
+        self.assertEqual(self._bodies(), ["hi", "how are you?", "Hello!"])
+
+    def test_only_the_end_of_the_history_moves(self):
+        asked = self._post(self.user, "hi", 60)
+        self._reply(asked, "Hello!", 40, started_ago=55)
+        # Started before the user wrote, landed after the reply.
+        self._bot_post("Your daily tip.", 20, started_ago=90, schedule_id="s1")
+
+        self.assertEqual(self._bodies(), ["hi", "Hello!", "Your daily tip."])
+
+    def test_a_history_ending_on_the_message_to_answer_needs_no_note(self):
+        asked = self._post(self.user, "hi", 10)
+        self.assertEqual(self._note(asked.uuid), "")
+
+    def test_a_call_notice_after_the_message_is_not_the_bot_writing(self):
+        asked = self._post(self.user, "hi", 10)
+        self._post(self.user, "Call ended", 5, kind=Message.Kind.SYSTEM)
+        self.assertEqual(self._note(asked.uuid), "")
+
+    def test_a_message_the_bot_wrote_after_is_said_to_be_its_own(self):
+        asked = self._post(self.user, "what should I pack?", 50)
+        self._bot_post("Your daily tip.", 20, started_ago=30, schedule_id="s1")
+
+        note = self._note(asked.uuid)
+
+        self.assertIn("The last message in the conversation is yours", note)
+        self.assertIn("do not answer it as if the user had sent it", note)
+        self.assertIn("the user's last message, sent 1 minute ago", note)
+        self.assertIn("no reply from you yet", note)
+
+    def test_every_message_still_waiting_is_counted(self):
+        first = self._post(self.user, "hi", 70)
+        self._post(self.user, "what should I pack?", 50)
+        self._bot_post("Your daily tip.", 20, started_ago=30, schedule_id="s1")
+
+        note = self._note(first.uuid)
+
+        self.assertIn("the user's last 2 messages", note)
+        self.assertIn("the first of them sent 1 minute ago", note)
+
+    def test_a_message_that_has_its_reply_is_not_waiting(self):
+        asked = self._post(self.user, "hi", 7200)
+        self._reply(asked, "Hello! How are you?", 7190)
+
+        note = self._note(asked.uuid)
+
+        self.assertIn(
+            "The last message in the conversation is yours, sent 2 hours ago", note
+        )
+        self.assertIn("Every message of the user in the history already has", note)
+        self.assertIn("write a new message of your own", note)
+        self.assertNotIn("no reply from you yet", note)
+
+    def test_a_message_gone_from_the_history_is_not_waiting(self):
+        self._bot_post("Still there?", 60, schedule_id="s1")
+        gone = self._post(self.user, "oops", 10)
+        Message.objects.filter(pk=gone.pk).update(deleted_at=self.now)
+
+        self.assertIn("write a new message of your own", self._note(gone.uuid))
+
+    def test_a_call_notice_the_bot_never_read_moves_with_the_message_before_it(self):
+        first = self._post(self.user, "hi", 70)
+        self._post(self.user, "what should I pack?", 50)
+        self._post(self.user, "Call ended", 40, kind=Message.Kind.SYSTEM)
+        self._reply(first, "Hello! Where to?", 20, started_ago=65)
+
+        self.assertEqual(
+            self._bodies(),
+            ["hi", "Hello! Where to?", "what should I pack?", "Call ended"],
+        )
+
+    def test_a_reply_answers_the_message_asked_for_and_what_came_after(self):
+        first = self._post(self.user, "hi", 70)
+        second = self._post(self.user, "how are you?", 60)
+
+        self.assertCountEqual(
+            self._to_answer(first.uuid), [str(first.uuid), str(second.uuid)]
+        )
+        self.assertEqual(self._to_answer(second.uuid), [str(second.uuid)])
+
+    def test_a_reply_to_a_message_gone_from_the_history_answers_none(self):
+        self._post(self.user, "hi", 70)
+        gone = self._post(self.user, "oops", 10)
+        Message.objects.filter(pk=gone.pk).update(deleted_at=self.now)
+
+        self.assertEqual(self._to_answer(gone.uuid), [])
+
+    def test_a_reply_that_listed_a_message_answered_it(self):
+        first = self._post(self.user, "hi", 70)
+        second = self._post(self.user, "how are you?", 60)
+        self._reply(first, "Hello! Fine, and you?", 20, answers=[first, second])
+
+        self.assertTrue(self._answered(second))
+
+    def test_a_reply_started_after_a_message_is_no_proof_it_read_it(self):
+        # The run may have read the conversation before the message was committed.
+        first = self._post(self.user, "hi", 70)
+        second = self._post(self.user, "how are you?", 60)
+        self._reply(first, "Hello!", 20, started_ago=40, answers=[first])
+
+        self.assertFalse(self._answered(second))
+
+    def test_a_reply_that_listed_nothing_answered_only_what_it_was_asked(self):
+        first = self._post(self.user, "hi", 70)
+        second = self._post(self.user, "how are you?", 60)
+        self._reply(first, "Hello!", 20, started_ago=40)
+
+        self.assertFalse(self._answered(second))
+
+    def test_a_message_of_its_own_initiative_answers_nobody(self):
+        asked = self._post(self.user, "how are you?", 60)
+        self._bot_post("Your daily tip.", 20, started_ago=40, schedule_id="s1")
+
+        self.assertFalse(self._answered(asked))
+
+    def test_the_reply_to_the_message_itself_is_not_another_one(self):
+        asked = self._post(self.user, "how are you?", 60)
+        self._reply(asked, "Fine, and you?", 20, answers=[asked])
+
+        self.assertFalse(self._answered(asked))

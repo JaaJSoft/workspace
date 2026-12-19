@@ -224,6 +224,8 @@ def run_agent_goal_check(self, goal_id: str, claim_token: str):
 
     user_tz = get_user_timezone(human_user or goal.created_by)
 
+    # Taken before the history is read: what the run had read is told by it.
+    started_at = timezone.now()
     history = build_conversation_history(str(conversation.pk), bot_profile, human_user)
 
     bot_name = bot_user.get_full_name() or bot_user.username
@@ -243,6 +245,7 @@ def run_agent_goal_check(self, goal_id: str, claim_token: str):
         AITask.TaskType.AGENT,
         {"goal_id": goal_id, "conversation_id": str(conversation.pk)},
         running=True,
+        started_at=started_at,
     )
 
     try:

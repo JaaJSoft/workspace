@@ -135,6 +135,8 @@ def generate_scheduled_response(self, schedule_id: str, claim_token: str):
         )
         return {"status": "skipped", "reason": refusal}
 
+    # Taken before the history is read: what the run had read is told by it.
+    started_at = timezone.now()
     history = build_conversation_history(str(conversation.pk), bot_profile, human_user)
 
     bot_name = bot_user.get_full_name() or bot_user.username
@@ -166,6 +168,7 @@ def generate_scheduled_response(self, schedule_id: str, claim_token: str):
         AITask.TaskType.CHAT,
         {"schedule_id": schedule_id, "conversation_id": str(conversation.pk)},
         running=True,
+        started_at=started_at,
     )
     announce_started(ai_task)
 

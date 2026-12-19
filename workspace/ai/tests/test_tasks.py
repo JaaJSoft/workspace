@@ -1,13 +1,15 @@
 import base64
 import json
 import uuid
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.db import connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
-from pydantic_ai.messages import ModelResponse
+from django.utils import timezone
+from pydantic_ai.messages import ModelResponse, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.usage import RequestUsage
 
@@ -186,6 +188,164 @@ class GenerateChatResponseTests(TestCase):
 
         self.assertEqual(result["status"], "error")
         self.assertEqual(AITask.objects.get(pk=task_id).status, AITask.Status.FAILED)
+
+
+@override_settings(
+    AI_API_KEY="test-key",
+    AI_MODEL="gpt-4o-mini",
+    AI_MAX_TOKENS=100,
+    CELERY_TASK_ALWAYS_EAGER=True,
+    CELERY_TASK_EAGER_PROPAGATES=True,
+)
+class ReplyAfterTheBotWroteTests(TestCase):
+    """A reply whose run starts with a message of the bot after the one it answers.
+
+    With nothing of the user after its own last turn, a model answers that
+    turn as if the user had written it.
+    """
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="user", password="pass123")
+        self.bot_user = User.objects.create_user(username="bot", password="pass123")
+        BotProfile.objects.create(
+            user=self.bot_user, system_prompt="You are a test bot.", is_public=True
+        )
+        self.conversation = Conversation.objects.create(
+            kind=Conversation.Kind.DM, created_by=self.user, title="Named"
+        )
+        for member in (self.user, self.bot_user):
+            ConversationMember.objects.create(
+                conversation=self.conversation, user=member
+            )
+        self.now = timezone.now()
+
+    def _post(self, author, body, ago):
+        message = Message.objects.create(
+            conversation=self.conversation, author=author, body=body
+        )
+        Message.objects.filter(pk=message.pk).update(
+            created_at=self.now - timedelta(seconds=ago)
+        )
+        message.refresh_from_db()
+        return message
+
+    def _bot_post(self, body, ago, started_ago, **input_data):
+        message = self._post(self.bot_user, body, ago)
+        AITask.objects.create(
+            owner=self.bot_user,
+            task_type=AITask.TaskType.CHAT,
+            status=AITask.Status.COMPLETED,
+            input_data={"conversation_id": str(self.conversation.pk), **input_data},
+            started_at=self.now - timedelta(seconds=started_ago),
+            chat_message=message,
+        )
+        return message
+
+    def _two_messages_and_a_reply_that_read_both(self):
+        """Two messages in a row, the reply asked for the first written with
+        both in front of it. Returns the second."""
+        first = self._post(self.user, "Hi!", 70)
+        second = self._post(self.user, "How are you?", 60)
+        result, _, task = self._run(first, reply("Hello! Fine, and you?"))
+        self.assertEqual(result["status"], "ok")
+        self.assertCountEqual(
+            task.input_data["answers"], [str(first.uuid), str(second.uuid)]
+        )
+        return second
+
+    def _run(self, message, *replies, **input_data):
+        from workspace.ai.tasks.chat import generate_chat_response
+
+        task_id = queue_chat_task(
+            self.conversation, message, self.bot_user, **input_data
+        )
+        with scripted(*replies) as script:
+            result = generate_chat_response(task_id)
+        return result, script, AITask.objects.get(pk=task_id)
+
+    def test_the_reply_is_told_the_last_message_is_its_own(self):
+        asked = self._post(self.user, "What should I pack?", 60)
+        self._bot_post("Your daily tip: drink water.", 20, 25, schedule_id="s1")
+
+        result, script, _ = self._run(asked, reply("A raincoat."))
+
+        self.assertEqual(result["status"], "ok")
+        context = script.sent[-1].parts[-1].content
+        self.assertIn("The last message in the conversation is yours", context)
+        self.assertIn("do not answer it as if the user had sent it", context)
+        self.assertIn("the user's last message", context)
+
+    def test_a_message_sent_while_the_bot_was_writing_ends_the_history(self):
+        first = self._post(self.user, "Hi!", 70)
+        second = self._post(self.user, "What should I pack?", 50)
+        self._bot_post(
+            "Hello! Where to?", 20, started_ago=65, message_id=str(first.uuid)
+        )
+
+        result, script, _ = self._run(second, reply("A raincoat."))
+
+        self.assertEqual(result["status"], "ok")
+        last = script.sent[-1].parts
+        self.assertEqual(
+            [part.content for part in last if isinstance(part, UserPromptPart)],
+            ["What should I pack?"],
+        )
+        self.assertNotIn("last message", last[-1].content)
+
+    def test_a_reply_that_ends_on_the_message_it_answers_is_told_nothing(self):
+        asked = self._post(self.user, "What should I pack?", 60)
+
+        _, script, _ = self._run(asked, reply("A raincoat."))
+
+        self.assertNotIn("last message", script.sent[-1].parts[-1].content)
+
+    def test_a_message_an_earlier_reply_had_read_gets_no_second_reply(self):
+        second = self._two_messages_and_a_reply_that_read_both()
+
+        result, script, task = self._run(second)
+
+        self.assertEqual(result, {"status": "skipped", "reason": "already_answered"})
+        self.assertEqual(script.requests, [])
+        self.assertEqual(Message.objects.filter(author=self.bot_user).count(), 1)
+        self.assertEqual(task.status, AITask.Status.COMPLETED)
+
+    def test_a_reply_that_did_not_list_a_message_leaves_it_its_own_reply(self):
+        # Started after the second message was sent, yet without it in its
+        # history: read before the message was committed.
+        first = self._post(self.user, "Hi!", 70)
+        second = self._post(self.user, "How are you?", 60)
+        self._bot_post(
+            "Hello!",
+            20,
+            started_ago=40,
+            message_id=str(first.uuid),
+            answers=[str(first.uuid)],
+        )
+
+        result, _, _ = self._run(second, reply("Fine, and you?"))
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(Message.objects.filter(author=self.bot_user).count(), 2)
+
+    def test_asked_again_the_bot_answers_what_a_reply_had_read(self):
+        second = self._two_messages_and_a_reply_that_read_both()
+
+        result, _, _ = self._run(second, reply("Still fine!"), retry=True)
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(Message.objects.filter(author=self.bot_user).count(), 2)
+
+    def test_a_message_deleted_before_the_run_starts_gets_no_reply(self):
+        self._bot_post("Still there?", 120, 125, schedule_id="s1")
+        asked = self._post(self.user, "oops", 10)
+        Message.objects.filter(pk=asked.pk).update(deleted_at=self.now)
+
+        result, script, task = self._run(asked)
+
+        self.assertEqual(result, {"status": "skipped", "reason": "message_deleted"})
+        self.assertEqual(script.requests, [])
+        self.assertEqual(Message.objects.filter(author=self.bot_user).count(), 1)
+        self.assertEqual(task.status, AITask.Status.COMPLETED)
 
 
 @override_settings(

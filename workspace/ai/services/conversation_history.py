@@ -1,6 +1,6 @@
 import logging
 from datetime import timedelta
-from itertools import pairwise
+from itertools import pairwise, takewhile
 from typing import NamedTuple
 
 from django.conf import settings
@@ -36,9 +36,9 @@ class ConversationHistory(NamedTuple):
     # The conversation as Pydantic AI messages, oldest first.
     messages: list
     summary: str
-    # The Message rows the history was built from, newest first: what a
-    # caller describing "the state of the conversation" must read, so that
-    # the description and the history never disagree.
+    # The Message rows the history was built from, in its order, newest
+    # first: what a caller describing "the state of the conversation" must
+    # read, so that the description and the history never disagree.
     window: list
 
 
@@ -209,6 +209,111 @@ def unprompted_run_note(window, bot_user_id):
     else:
         since = f"The user's last message was {_elapsed_phrase(now - last_user.created_at)} ago."
     return f"{lead} The last message in the conversation is {whose}, sent {ago} ago. {since}"
+
+
+def _reply_tasks(window, bot_user_id):
+    """The task of each message in *window* the bot wrote as a reply."""
+    return [
+        task
+        for m in window
+        if m.author_id == bot_user_id
+        for task in m.ai_tasks.all()
+        if task.input_data.get("message_id")
+    ]
+
+
+def _waiting(spoken, trigger):
+    """The user's messages from *trigger* on: what a reply asked for it reads
+    as still to answer."""
+    return [
+        m
+        for m in spoken
+        if m.created_at >= trigger.created_at and not hasattr(m.author, "bot_profile")
+    ]
+
+
+def messages_to_answer(window, trigger_id):
+    """The uuids of the messages a reply asked for *trigger_id* answers.
+
+    A reply answers the conversation as it stands when its run reads it:
+    the message it was asked for, and what the user sent after it. Its task
+    keeps the list, the one proof that a message was in front of the run.
+    """
+    spoken = [m for m in window if m.kind != m.Kind.SYSTEM]
+    trigger = next((m for m in spoken if str(m.uuid) == trigger_id), None)
+    if trigger is None:
+        return []
+    return [str(m.uuid) for m in _waiting(spoken, trigger)]
+
+
+def answered_by_another_reply(window, trigger_id, bot_user_id):
+    """Whether a reply asked for another message answered *trigger_id* too.
+
+    Two messages sent in a row ask for two replies. When the first run
+    reads the conversation with the second message already in, it answers
+    both: a second reply would find nothing left to answer but the first.
+
+    Only what a reply's task lists counts (see ``messages_to_answer``). A
+    run started after a message was sent may still have read the
+    conversation before that message was committed, so the clock proves
+    nothing here, and a wrong yes leaves a message without any answer.
+    """
+    return any(
+        task.input_data["message_id"] != trigger_id
+        and trigger_id in task.input_data.get("answers", ())
+        for task in _reply_tasks(window, bot_user_id)
+    )
+
+
+def reply_run_note(window, trigger_id, bot_user_id):
+    """Context sentence for a reply whose history ends on a bot's message.
+
+    A reply normally ends on the message it answers, and needs no note. It
+    does not when the bot wrote after reading that message: a scheduled
+    message or a check-in came in between, or the user asked for another
+    answer in place of a later message. The last turn the model reads is
+    then its own, and with no user turn after it a model answers that turn
+    as if the user had written it.
+
+    *trigger_id* is the message the reply was asked for. Its own reply
+    still standing in the history means nothing waits for an answer.
+    """
+    spoken = [m for m in window if m.kind != m.Kind.SYSTEM]
+    if not spoken or not hasattr(spoken[0].author, "bot_profile"):
+        return ""
+    now = timezone.now()
+    whose = "yours" if spoken[0].author_id == bot_user_id else "another bot's"
+    lead = (
+        f"The last message in the conversation is {whose}, sent "
+        f"{_elapsed_phrase(now - spoken[0].created_at)} ago, not the user's: "
+        "do not answer it as if the user had sent it."
+    )
+    trigger = next((m for m in spoken if str(m.uuid) == trigger_id), None)
+    if trigger is None or any(
+        task.input_data["message_id"] == trigger_id
+        for task in _reply_tasks(window, bot_user_id)
+    ):
+        # Told only that nothing waits for a reply, a model takes it that
+        # there is nothing to write: it is told what to write.
+        return (
+            f"{lead} Every message of the user in the history already has your "
+            "reply, and they have written nothing since: write a new message of "
+            "your own, as a follow-up to what you said."
+        )
+    waiting = _waiting(spoken, trigger)
+    since = _elapsed_phrase(now - trigger.created_at)
+    if len(waiting) == 1:
+        which = f"the user's last message, sent {since} ago: it has"
+    else:
+        which = (
+            f"the user's last {len(waiting)} messages, the first of them sent "
+            f"{since} ago: they have"
+        )
+    return (
+        f"{lead} You are answering {which} no reply from you yet, and what you "
+        "wrote since was not an answer. Answer now, without repeating what you "
+        "have already said."
+    )
 
 
 def _replay_budget(turn_age):
@@ -411,6 +516,53 @@ def _assistant_images_part(media_parts, caption_notes=()):
     return UserPromptPart([note, *media_parts])
 
 
+def _is_bot_message(msg):
+    return msg.kind != msg.Kind.SYSTEM and hasattr(msg.author, "bot_profile")
+
+
+def _read_until(msg):
+    """When the run that wrote a bot's message read the conversation.
+
+    Its task is stamped as the run starts, before the history is read.
+    Without the stamp nothing says the message was written before it
+    landed.
+    """
+    started = [task.started_at for task in msg.ai_tasks.all() if task.started_at]
+    return max(started, default=msg.created_at)
+
+
+def _unread_last(newest_first):
+    """Put what the bot's latest messages never read after them.
+
+    A bot's message lands when its run ends, and says what the run made of
+    the conversation as it started. What the user sent in between comes
+    first by the clock, yet is news to the bot: in the order of the clock
+    the history ends on the bot's own message, the user's still unanswered
+    above it. A model answers what its history ends on, and takes a history
+    that ends on its own turn for a turn of the user.
+
+    A call notice among them moves along: left in place it would end the
+    scan, and the messages before it would stay above the bot's.
+
+    Only the end of the history moves: further up, a message keeps the
+    place the user saw it land in. A message sent before the run started
+    and committed after it read counts as read: it stays where the clock
+    put it, and the reply is told that it waits (``reply_run_note``).
+    """
+    latest = list(takewhile(_is_bot_message, newest_first))
+    if not latest:
+        return newest_first
+    read_until = max(_read_until(msg) for msg in latest)
+    earlier = newest_first[len(latest) :]
+    unread = list(
+        takewhile(
+            lambda msg: not _is_bot_message(msg) and msg.created_at > read_until,
+            earlier,
+        )
+    )
+    return [*unread, *latest, *earlier[len(unread) :]]
+
+
 def build_conversation_history(conversation_id, bot_profile, human_user):
     """Build the LLM message history for a conversation.
 
@@ -431,11 +583,13 @@ def build_conversation_history(conversation_id, bot_profile, human_user):
     summary_text = conv_summary.content if conv_summary else ""
 
     # The task that posted a bot message says what the message was (a
-    # reply, a scheduled message, a check-in); its raw_messages are large
-    # and not wanted here.
+    # reply, a scheduled message, a check-in) and when its run started; its
+    # raw_messages are large and not wanted here.
     posting_tasks = Prefetch(
         "ai_tasks",
-        queryset=AITask.objects.only("uuid", "task_type", "input_data", "chat_message"),
+        queryset=AITask.objects.only(
+            "uuid", "task_type", "input_data", "started_at", "chat_message"
+        ),
     )
     all_msgs = list(
         Message.objects.filter(conversation_id=conversation_id, deleted_at__isnull=True)
@@ -448,6 +602,7 @@ def build_conversation_history(conversation_id, bot_profile, human_user):
         .prefetch_related("attachments", posting_tasks)
         .order_by("-created_at")[:recent_window]
     )
+    all_msgs = _unread_last(all_msgs)
 
     if summary_text and conv_summary.up_to:
         msgs_to_use = [m for m in all_msgs if m.created_at > conv_summary.up_to]

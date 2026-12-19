@@ -57,9 +57,10 @@ def build_chat_messages(
         user: The user interacting with the bot (for memory lookup).
         bot: The bot's user instance (for memory lookup).
         summary: Rolling summary of older conversation messages.
-        situation: What prompted this run, when it was not a user message
-            (see ``conversation_history.unprompted_run_note``). Rides in the
-            trailing context block, next to the current time.
+        situation: What the model must be told when the history does not end
+            on a message of the user to answer (see ``unprompted_run_note``
+            and ``reply_run_note`` in ``conversation_history``). Rides in
+            the trailing context block, next to the current time.
     """
     base_prompt = system_prompt or DEFAULT_SYSTEM_PROMPT
 

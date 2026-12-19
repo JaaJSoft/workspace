@@ -56,6 +56,8 @@ class BotRetryTests(APITestCase):
         self.assertEqual(resp.content, b"")
         self.assertFalse(Message.objects.filter(pk=self.failed.pk).exists())
         trigger.assert_called_once()
+        # Marked as asked again: the bot answers even what it had answered.
+        self.assertEqual(trigger.call_args.kwargs, {"retry": True})
 
     def test_a_message_that_is_not_the_assistant_s_cannot_be_retried(self, trigger):
         own = Message.objects.get(conversation=self.conv, author=self.alice)

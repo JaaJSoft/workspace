@@ -1,5 +1,105 @@
 # Changelog
 
+## 0.48.0 - Faster, Everywhere
+
+### Highlights
+
+Workspace is much faster on large libraries and busy servers, and Chat, People and the installed app finally feel at home on a phone. Storage gets easier to manage too: quota warnings, one-click cleanups and lossless JPEG XL compression.
+
+### Files
+
+- **Free up space from the storage analysis**: empty the trash, trash every extra copy of your duplicates or optimize every file that can be made smaller, in one click. Files ticked in the largest files and duplicates lists can be trashed, moved or optimized together.
+- **Optimize JPEG photos into JPEG XL** without any loss, about 17% smaller, from a selection in Files or Photos. The file keeps its shares, tags, albums and comments, and the original goes to the trash, where it can be restored.
+- JPEG XL images are supported everywhere: thumbnails, the image viewer and the Photos library, in every browser.
+- You get a notification when your storage, or a group's, reaches 80% and then 95% of its quota, with a link to the Storage view.
+- Select all in a very large folder selects the whole listing at once, without loading every page first, so tens of thousands of items can be trashed, moved, starred or downloaded together.
+- Uploaded files appear in the listing one by one as they land, instead of all at once when the whole queue is done.
+- The properties of a photo or a video end with a **Show in Photos** link that opens it in the Photos timeline, on the day it was taken.
+
+### Chat
+
+- **Catch up faster**: All and Unread tabs, a *Mark all as read* button, and Alt+Shift+Down / Alt+Shift+Up to jump to the next or previous conversation with unread messages. The browser tab shows the unread count, leaving out conversations set to notify of nothing.
+- **On a phone, the conversation list takes the whole screen** and the open conversation replaces it, like a messaging app. A bar at the bottom holds a New button to start a conversation or an AI chat.
+- Group admins can delete any message of their group, such as spam or a message posted in the wrong place.
+- Changes to a group (members joining or leaving, a new name, a new admin) show on everyone's screen right away and leave a line in the conversation.
+- Messages are now limited to 20,000 characters. The composer counts down near the limit and offers to send a longer text as a Markdown file instead.
+- Reading a reply in the thread panel clears the conversation's notification, so your phone no longer rings for it a minute later.
+
+### AI Assistants
+
+- Assistants can now work with your files: browse folders, search by name, size or date, write text files, and move, rename, copy or trash several files at once, with the same permissions you have.
+- While a reply runs, its bubble shows which round it is on, a running clock and what the model is doing. A very long reply now stops cleanly and keeps the work it had done, and asking it to continue picks up from there.
+- The steps of a reply stay in view as they run, and a step that failed (a file it cannot open, an unknown colleague) is shown as failed.
+- The generation details call their speed figure "Throughput" and explain what it measures.
+- Adding a mail account no longer floods the assistant: the messages of the first sync are sorted and scanned for events during your night.
+
+### Photos
+
+- **Recently added** lists the library by upload date, so an imported backup of old photos or a screenshot without a date shows up on top.
+- Automatic tags reach far more photos, with twice as many tags to choose from. A tag you removed is never added back.
+- Sensitive photos can be hidden entirely instead of blurred, from the Photos preferences.
+- When a person is linked to a contact with a birthday, their page and the "People in this photo" dialog show how old they were.
+- Faces and silhouettes get a right-click menu to open their photo or set them as the person's cover, one at a time or for a selection.
+- After jumping to a date, scrolling up loads the newer photos above it.
+
+### Projects
+
+- **Complete a task in one click** from backlog and list rows, board cards and the dashboard's Today card, with an undo in the confirmation.
+- A task reference like WR-42 becomes a link to the task in task descriptions, comments, chat messages and notes, for anyone who can open it.
+- Several French labels read more naturally.
+
+### People
+
+- Contacts can be sorted by name, by recently added or by most contacted, each with its own section headers. Your choice is remembered.
+- On a phone, address books and lists are filter chips above the contacts, and a bottom bar holds Import, New contact and More, so all of them can be reached.
+
+### Calendar
+
+- The event panel is redesigned: it leads with the time, reads more clearly, and puts Edit or your answer to the invitation within reach.
+
+### Installed app on phones
+
+- The app is no longer drawn under the phone's status bar and gesture bar: the bottom bars, the chat composer and the last entry of a context menu stay clear of them, including right after launch.
+- The search opened from the navbar covers the whole screen again, and tapping outside the results closes it.
+
+### Interface
+
+- The command palette finds commands without accents and in your language: "reunion" finds "Nouvel événement".
+- The sign-in form is tighter, can show the password, keeps your username after a failed attempt and works better with password managers.
+- Module sidebars share one header height, and the controls in the corners of photo and file cards line up.
+
+### Performance
+
+- **Search is much faster** on large libraries in every module: from about a second to a few hundredths for typical queries.
+- **The Photos timeline is much faster on large instances and large libraries**, and no longer slows down as other people add photos. The same goes for the Shared with me list.
+- Pages and API calls are faster overall, task lists answer about 1.5 times faster, and long lists draw their icons sooner.
+- Tabs left open for a long time, Chat especially, no longer keep growing in memory.
+- Your presence and phone notifications follow what you actually do in the browser: a calendar or contacts app syncing in the background no longer keeps you online.
+
+### API
+
+- **The REST API no longer accepts your account password.** Checking it took about 200 ms on every call. Scripts that signed in with a username and password now need an API token.
+- Scripts can follow what happens in your workspace through the live event stream with an API token, narrowed to the events they need.
+- Similar photos and the search by description are available through the API.
+
+### Security
+
+- Answering No to an assistant's confirmation, or leaving it unanswered, now really cancels the email or file change it asked about.
+- An open page stops receiving live updates within a minute of signing out elsewhere, a password change or the account being disabled.
+
+### Fixes
+
+- Going back to a Files folder no longer shows an unstyled page.
+- A photo whose content was replaced shows its new thumbnail right away.
+- Moving a file or folder from a group folder to the root of your own files works again.
+- A folder with the same name as one in the trash can be moved, renamed or restored without mixing up their files.
+- Saving a document that was moved to the trash meanwhile is refused instead of reporting success.
+- A folder copy says which files it left out because they are in quarantine.
+- A star, pin or rename made while the listing was refreshing no longer disappears.
+- A reply written in the thread panel while it was loading shows up right away.
+- In Projects, the closed sprint switcher no longer takes the clicks meant for the first rows of the page.
+- Photos opens again for people east of UTC when the library holds a photo dated on the last day of year 9999.
+
 ## 0.47.0 - Polish & Consistency
 
 ### Highlights

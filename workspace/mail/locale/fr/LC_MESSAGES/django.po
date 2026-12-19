@@ -542,11 +542,11 @@ msgstr "Fusionnés : %%(names)s"
 msgid "All Inboxes"
 msgstr "Toutes les boîtes"
 
-#: ui/templates/mail/ui/partials/folder_list.html
+#: ui/templates/mail/ui/partials/label_list.html
 msgid "Labels"
 msgstr "Étiquettes"
 
-#: ui/templates/mail/ui/partials/folder_list.html
+#: ui/templates/mail/ui/partials/label_list.html
 msgid "New label"
 msgstr "Nouvelle étiquette"
 
@@ -1184,10 +1184,6 @@ msgstr ""
 msgid "Attachment not found."
 msgstr "Pièce jointe introuvable."
 
-#: views/labels.py
-msgid "A label with this name already exists for this account."
-msgstr "Une étiquette de ce nom existe déjà pour ce compte."
-
 #: views/messages.py
 msgid "Failed to move the message to trash"
 msgstr "Impossible de déplacer le message dans la corbeille"
@@ -1328,6 +1324,10 @@ msgstr "Indiquez une règle, ou des conditions à essayer."
 #: serializers.py
 msgid "A draft stays on the account it was started on."
 msgstr "Un brouillon reste sur le compte où il a été commencé."
+
+#: serializers.py views/labels.py
+msgid "You already have a label with this name."
+msgstr "Vous avez déjà une étiquette de ce nom."
 
 #: services/folder_changes.py
 msgid "The parent is a folder of another account."

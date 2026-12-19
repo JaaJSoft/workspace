@@ -25,7 +25,12 @@ from ..serializers import (
     MailServersSerializer,
     OAuthProviderSerializer,
 )
-from ..services.accounts import check_account, create_account, update_account
+from ..services.accounts import (
+    check_account,
+    create_account,
+    delete_account,
+    update_account,
+)
 from ..services.autodiscover import discover
 from ..services.oauth2 import get_available_providers
 
@@ -127,6 +132,9 @@ class MailAccountDetailView(RetrieveUpdateDestroyAPIView):
 
     def perform_update(self, serializer):
         update_account(serializer.instance, serializer.validated_data)
+
+    def perform_destroy(self, instance):
+        delete_account(instance)
 
 
 class _AccountActionView(GenericAPIView):

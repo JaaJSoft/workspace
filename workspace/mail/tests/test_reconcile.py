@@ -289,7 +289,7 @@ class ReconcileFlagTests(ReconcileFolderMixin, TestCase):
 
         msg = self._make_msg(100, is_read=False)
         label = MailLabel.objects.create(
-            account=self.account,
+            owner=self.account.owner,
             name="Important",
             unread_count=1,
         )
@@ -308,7 +308,7 @@ class ReconcileFlagTests(ReconcileFolderMixin, TestCase):
 
         msg = self._make_msg(100, is_read=True)
         label = MailLabel.objects.create(
-            account=self.account,
+            owner=self.account.owner,
             name="Important",
             unread_count=0,
         )
@@ -502,7 +502,7 @@ class ReconcileBeyondTheParameterLimitTests(ReconcileFolderMixin, TestCase):
         self._fill_folder(is_read=False)
         messages = list(MailMessage.objects.filter(folder=self.folder))
         label = MailLabel.objects.create(
-            account=self.account, name="Important", unread_count=self.MESSAGE_COUNT
+            owner=self.account.owner, name="Important", unread_count=self.MESSAGE_COUNT
         )
         MailMessageLabel.objects.bulk_create(
             MailMessageLabel(message=message, label=label) for message in messages

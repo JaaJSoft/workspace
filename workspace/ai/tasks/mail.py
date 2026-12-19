@@ -258,7 +258,7 @@ def classify_mail_messages(self, task_id: str):
 
     Reads ``message_uuids`` from ``AITask.input_data``, groups them by
     mail account, and submits each account's messages to the LLM in
-    fixed-size batches with the account's label set as the candidate
+    fixed-size batches with the owner's label set as the candidate
     list. Each message can receive up to ``MAX_LABELS_PER_MESSAGE``.
     """
     from workspace.ai.models import AITask
@@ -296,16 +296,15 @@ def classify_mail_messages(self, task_id: str):
             all_links = []
 
             user_tz = get_user_timezone(ai_task.owner)
+            owner_labels = list(MailLabel.objects.filter(owner=ai_task.owner))
+            label_specs = [
+                {"name": lbl.name, "description": lbl.description}
+                for lbl in owner_labels
+            ]
+            label_by_lower = {lbl.name.lower(): lbl for lbl in owner_labels}
 
-            for account_id, account_msgs in msgs_by_account.items():
+            for account_msgs in msgs_by_account.values():
                 account_email = account_msgs[0].account.email
-                account_labels = list(MailLabel.objects.filter(account_id=account_id))
-                label_specs = [
-                    {"name": lbl.name, "description": lbl.description}
-                    for lbl in account_labels
-                ]
-                label_by_lower = {lbl.name.lower(): lbl for lbl in account_labels}
-
                 for batch in batched(account_msgs, CLASSIFY_BATCH_SIZE, strict=False):
                     uuid_index = {i + 1: m for i, m in enumerate(batch)}
 

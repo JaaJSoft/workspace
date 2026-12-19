@@ -32,7 +32,7 @@ class MailLabelCRUDTests(TestCase):
         self.client.force_authenticate(self.user)
 
     def test_list_labels(self):
-        resp = self.client.get(f"/api/v1/mail/labels?account={self.account.uuid}")
+        resp = self.client.get("/api/v1/mail/labels")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(len(resp.data), len(DEFAULT_LABELS))
         self.assertEqual(resp.data[0]["name"], "Urgent")
@@ -46,102 +46,63 @@ class MailLabelCRUDTests(TestCase):
             username="second@test.com",
         )
 
-    def test_list_without_a_filter_spans_the_callers_accounts(self):
+    def test_one_set_of_labels_serves_every_account_of_the_caller(self):
         self._second_account()
         resp = self.client.get("/api/v1/mail/labels")
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(len(resp.data), 2 * len(DEFAULT_LABELS))
-        self.assertEqual(
-            {label["account"]["email"] for label in resp.data},
-            {"lbl@test.com", "second@test.com"},
-        )
+        self.assertEqual(len(resp.data), len(DEFAULT_LABELS))
         self.assertNotIn("X-Has-More", resp)
 
-    def test_filter_by_account_email(self):
-        self._second_account()
-        resp = self.client.get("/api/v1/mail/labels?account_email=SECOND@test.com")
-        self.assertEqual(len(resp.data), len(DEFAULT_LABELS))
-        self.assertEqual(
-            {label["account"]["email"] for label in resp.data}, {"second@test.com"}
-        )
-
-    def test_other_users_account_lists_like_an_unknown_one(self):
+    def test_another_users_labels_are_not_listed(self):
         user2 = User.objects.create_user(username="other", password="pass")
-        acc2 = MailAccount.objects.create(
-            owner=user2,
-            email="other@test.com",
-            imap_host="imap.test.com",
-            smtp_host="smtp.test.com",
-            username="other@test.com",
-        )
-        hidden = self.client.get(f"/api/v1/mail/labels?account={acc2.uuid}")
-        unknown = self.client.get(f"/api/v1/mail/labels?account={uuid.uuid4()}")
-        self.assertEqual(hidden.status_code, 200)
-        self.assertEqual(hidden.data, [])
-        self.assertEqual(
-            (hidden.status_code, hidden.content), (unknown.status_code, unknown.content)
-        )
-
-    def test_list_malformed_account_returns_400(self):
-        """Non-UUID account param must not crash with ValidationError -> 500."""
-        resp = self.client.get("/api/v1/mail/labels?account=not-a-uuid")
-        self.assertEqual(resp.status_code, 400)
-        self.assertIn("account", resp.data)
+        MailLabel.objects.create(owner=user2, name="Theirs")
+        resp = self.client.get("/api/v1/mail/labels")
+        self.assertNotIn("Theirs", {label["name"] for label in resp.data})
 
     def test_create_label(self):
         resp = self.client.post(
             "/api/v1/mail/labels",
-            {
-                "account": str(self.account.uuid),
-                "name": "Custom",
-                "color": "accent",
-            },
+            {"name": "Custom", "color": "accent"},
         )
         self.assertEqual(resp.status_code, 201)
         self.assertEqual(resp.data["name"], "Custom")
-        self.assertEqual(
-            resp.data["account"],
-            {
-                "uuid": str(self.account.uuid),
-                "email": "lbl@test.com",
-                "display_name": "",
-            },
-        )
+        self.assertNotIn("account", resp.data)
         self.assertTrue(
-            MailLabel.objects.filter(account=self.account, name="Custom").exists()
+            MailLabel.objects.filter(owner=self.user, name="Custom").exists()
         )
 
     def test_create_notifying_label_persists_it(self):
         resp = self.client.post(
             "/api/v1/mail/labels",
-            {
-                "account": str(self.account.uuid),
-                "name": "Critical",
-                "is_notifying": True,
-            },
+            {"name": "Critical", "is_notifying": True},
         )
         self.assertEqual(resp.status_code, 201)
         self.assertTrue(resp.data["is_notifying"])
         self.assertTrue(
-            MailLabel.objects.get(account=self.account, name="Critical").notify_on_apply
+            MailLabel.objects.get(
+                owner=self.account.owner, name="Critical"
+            ).notify_on_apply
         )
 
     def test_create_duplicate_name_is_refused_on_name(self):
         resp = self.client.post(
             "/api/v1/mail/labels",
-            {
-                "account": str(self.account.uuid),
-                "name": "Urgent",
-            },
+            {"name": "Urgent"},
         )
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(
-            resp.data,
-            {"name": ["A label with this name already exists for this account."]},
+            resp.data, {"name": ["You already have a label with this name."]}
+        )
+
+    def test_create_a_case_variant_of_a_taken_name_is_refused_on_name(self):
+        resp = self.client.post("/api/v1/mail/labels", {"name": "uRGENT"})
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(
+            resp.data, {"name": ["You already have a label with this name."]}
         )
 
     def test_rename_to_a_taken_name_is_refused_on_name(self):
-        label = MailLabel.objects.create(account=self.account, name="Mine")
+        label = MailLabel.objects.create(owner=self.account.owner, name="Mine")
         resp = self.client.patch(
             f"/api/v1/mail/labels/{label.uuid}", {"name": "Urgent"}, format="json"
         )
@@ -156,25 +117,21 @@ class MailLabelCRUDTests(TestCase):
 
         def validate(serializer, attrs):
             attrs = real_validate(serializer, attrs)
-            MailLabel.objects.create(account=self.account, name=name)
+            MailLabel.objects.create(owner=self.account.owner, name=name)
             return attrs
 
         return patch.object(MailLabelSerializer, "validate", validate)
 
     def test_a_name_taken_while_creating_is_refused_on_name(self):
         with self._taken_meanwhile("Travel"):
-            resp = self.client.post(
-                "/api/v1/mail/labels",
-                {"account": str(self.account.uuid), "name": "Travel"},
-            )
+            resp = self.client.post("/api/v1/mail/labels", {"name": "Travel"})
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(
-            resp.data,
-            {"name": ["A label with this name already exists for this account."]},
+            resp.data, {"name": ["You already have a label with this name."]}
         )
 
     def test_a_name_taken_while_renaming_is_refused_on_name(self):
-        label = MailLabel.objects.create(account=self.account, name="Mine")
+        label = MailLabel.objects.create(owner=self.account.owner, name="Mine")
         with self._taken_meanwhile("Travel"):
             resp = self.client.patch(
                 f"/api/v1/mail/labels/{label.uuid}", {"name": "Travel"}, format="json"
@@ -185,73 +142,34 @@ class MailLabelCRUDTests(TestCase):
         self.assertEqual(label.name, "Mine")
 
     def test_rename_to_its_own_name_is_accepted(self):
-        label = MailLabel.objects.create(account=self.account, name="Mine")
+        label = MailLabel.objects.create(owner=self.account.owner, name="Mine")
         resp = self.client.patch(
             f"/api/v1/mail/labels/{label.uuid}", {"name": "Mine"}, format="json"
         )
         self.assertEqual(resp.status_code, 200)
 
-    def test_same_name_on_another_account_is_accepted(self):
-        second = self._second_account()
-        MailLabel.objects.create(account=second, name="Shared name")
-        resp = self.client.post(
-            "/api/v1/mail/labels",
-            {"account": str(self.account.uuid), "name": "Shared name"},
-        )
+    def test_a_name_another_user_holds_is_accepted(self):
+        other = User.objects.create_user(username="other-name", password="pass")
+        MailLabel.objects.create(owner=other, name="Shared name")
+        resp = self.client.post("/api/v1/mail/labels", {"name": "Shared name"})
         self.assertEqual(resp.status_code, 201)
 
-    def test_create_in_other_users_account_answers_like_an_unknown_one(self):
-        user2 = User.objects.create_user(username="other-create", password="pass")
-        acc2 = MailAccount.objects.create(
-            owner=user2,
-            email="oc@test.com",
-            imap_host="imap.test.com",
-            smtp_host="smtp.test.com",
-            username="oc@test.com",
+    def test_an_account_named_on_create_is_ignored(self):
+        resp = self.client.post(
+            "/api/v1/mail/labels",
+            {"account": str(self.account.uuid), "name": "Loose"},
         )
-        absent = uuid.uuid4()
-
-        def create(account):
-            return self.client.post(
-                "/api/v1/mail/labels", {"account": str(account), "name": "Leak"}
-            )
-
-        hidden = create(acc2.uuid)
-        unknown = create(absent)
-
-        self.assertEqual(hidden.status_code, 400)
-        self.assertIn("account", hidden.data)
-        self.assertEqual(
-            (hidden.status_code, hidden.content),
-            (
-                unknown.status_code,
-                unknown.content.replace(str(absent).encode(), str(acc2.uuid).encode()),
-            ),
-        )
-        self.assertFalse(MailLabel.objects.filter(name="Leak").exists())
-
-    def test_the_account_of_a_label_cannot_be_changed(self):
-        second = self._second_account()
-        label = MailLabel.objects.create(account=self.account, name="Mine")
-        resp = self.client.patch(
-            f"/api/v1/mail/labels/{label.uuid}",
-            {"account": str(second.uuid)},
-            format="json",
-        )
-        self.assertEqual(resp.status_code, 400)
-        self.assertIn("account", resp.data)
-        label.refresh_from_db()
-        self.assertEqual(label.account_id, self.account.pk)
+        self.assertEqual(resp.status_code, 201)
+        self.assertEqual(MailLabel.objects.get(name="Loose").owner, self.user)
 
     def test_get_label(self):
-        label = self.account.labels.get(name="Urgent")
+        label = self.account.owner.mail_labels.get(name="Urgent")
         resp = self.client.get(f"/api/v1/mail/labels/{label.uuid}")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(
             set(resp.data),
             {
                 "uuid",
-                "account",
                 "name",
                 "description",
                 "color",
@@ -263,7 +181,7 @@ class MailLabelCRUDTests(TestCase):
         )
 
     def test_update_label(self):
-        label = self.account.labels.first()
+        label = self.account.owner.mail_labels.first()
         resp = self.client.patch(
             f"/api/v1/mail/labels/{label.uuid}",
             {"color": "primary", "icon": "star"},
@@ -275,7 +193,7 @@ class MailLabelCRUDTests(TestCase):
         self.assertEqual(label.icon, "star")
 
     def test_delete_label(self):
-        label = self.account.labels.first()
+        label = self.account.owner.mail_labels.first()
         resp = self.client.delete(f"/api/v1/mail/labels/{label.uuid}")
         self.assertEqual(resp.status_code, 204)
         self.assertFalse(MailLabel.objects.filter(pk=label.pk).exists())
@@ -289,7 +207,7 @@ class MailLabelCRUDTests(TestCase):
             smtp_host="smtp.test.com",
             username="other2@test.com",
         )
-        label2 = acc2.labels.first()
+        label2 = acc2.owner.mail_labels.first()
         hidden = self.client.delete(f"/api/v1/mail/labels/{label2.uuid}")
         unknown = self.client.delete(f"/api/v1/mail/labels/{uuid.uuid4()}")
         self.assertEqual(hidden.status_code, 404)
@@ -300,11 +218,11 @@ class MailLabelCRUDTests(TestCase):
 
     def test_unauthenticated(self):
         self.client.logout()
-        resp = self.client.get(f"/api/v1/mail/labels?account={self.account.uuid}")
+        resp = self.client.get("/api/v1/mail/labels")
         self.assertIn(resp.status_code, [401, 403])
 
     def test_patch_sets_is_notifying(self):
-        label = MailLabel.objects.create(account=self.account, name="Deadline")
+        label = MailLabel.objects.create(owner=self.account.owner, name="Deadline")
         resp = self.client.patch(
             f"/api/v1/mail/labels/{label.uuid}",
             {"is_notifying": True},
@@ -316,8 +234,8 @@ class MailLabelCRUDTests(TestCase):
         self.assertTrue(label.notify_on_apply)
 
     def test_list_exposes_is_notifying(self):
-        MailLabel.objects.create(account=self.account, name="Deadline")
-        resp = self.client.get(f"/api/v1/mail/labels?account={self.account.uuid}")
+        MailLabel.objects.create(owner=self.account.owner, name="Deadline")
+        resp = self.client.get("/api/v1/mail/labels")
         self.assertEqual(resp.status_code, 200)
         self.assertIn("is_notifying", resp.json()[0])
         self.assertFalse(resp.json()[0]["is_notifying"])
@@ -326,7 +244,6 @@ class MailLabelCRUDTests(TestCase):
         resp = self.client.post(
             "/api/v1/mail/labels",
             {
-                "account": str(self.account.uuid),
                 "name": "Suivi",
                 "description": "Client follow-ups I still owe an answer",
             },
@@ -336,12 +253,12 @@ class MailLabelCRUDTests(TestCase):
             resp.data["description"], "Client follow-ups I still owe an answer"
         )
         self.assertEqual(
-            MailLabel.objects.get(account=self.account, name="Suivi").description,
+            MailLabel.objects.get(owner=self.account.owner, name="Suivi").description,
             "Client follow-ups I still owe an answer",
         )
 
     def test_patch_sets_description(self):
-        label = MailLabel.objects.create(account=self.account, name="Perso")
+        label = MailLabel.objects.create(owner=self.account.owner, name="Perso")
         resp = self.client.patch(
             f"/api/v1/mail/labels/{label.uuid}",
             {"description": "Anything from friends and family"},
@@ -353,7 +270,7 @@ class MailLabelCRUDTests(TestCase):
 
     def test_patch_can_clear_the_description(self):
         label = MailLabel.objects.create(
-            account=self.account, name="Perso", description="Friends and family"
+            owner=self.account.owner, name="Perso", description="Friends and family"
         )
         resp = self.client.patch(
             f"/api/v1/mail/labels/{label.uuid}",
@@ -368,7 +285,6 @@ class MailLabelCRUDTests(TestCase):
         resp = self.client.post(
             "/api/v1/mail/labels",
             {
-                "account": str(self.account.uuid),
                 "name": "TooLong",
                 "description": "x" * 201,
             },
@@ -376,7 +292,7 @@ class MailLabelCRUDTests(TestCase):
         self.assertEqual(resp.status_code, 400)
 
     def test_list_exposes_description(self):
-        resp = self.client.get(f"/api/v1/mail/labels?account={self.account.uuid}")
+        resp = self.client.get("/api/v1/mail/labels")
         self.assertEqual(resp.status_code, 200)
         self.assertIn("description", resp.json()[0])
 
@@ -421,7 +337,7 @@ class MessageLabelFilterTests(TestCase):
             imap_uid=1,
             subject="Archived urgent",
         )
-        self.label_urgent = self.account.labels.get(name="Urgent")
+        self.label_urgent = self.account.owner.mail_labels.get(name="Urgent")
         MailMessageLabel.objects.create(message=self.msg1, label=self.label_urgent)
         MailMessageLabel.objects.create(message=self.msg3, label=self.label_urgent)
         self.client = APIClient()
@@ -441,7 +357,7 @@ class MessageLabelFilterTests(TestCase):
         self.assertEqual([m["uuid"] for m in resp.data], [str(self.msg1.uuid)])
 
     def test_several_labels_list_a_message_holding_two_of_them_once(self):
-        label_fyi = self.account.labels.get(name="FYI")
+        label_fyi = self.account.owner.mail_labels.get(name="FYI")
         MailMessageLabel.objects.create(message=self.msg1, label=label_fyi)
         MailMessageLabel.objects.create(message=self.msg2, label=label_fyi)
 
@@ -491,7 +407,7 @@ class MessageLabelFilterTests(TestCase):
             smtp_host="smtp.test.com",
             username="o3@test.com",
         )
-        label2 = acc2.labels.first()
+        label2 = acc2.owner.mail_labels.first()
         hidden = self.client.get(f"/api/v1/mail/messages?label={label2.uuid}")
         unknown = self.client.get(f"/api/v1/mail/messages?label={uuid.uuid4()}")
         self.assertEqual(hidden.status_code, 200)
@@ -509,7 +425,7 @@ class MessageLabelFilterTests(TestCase):
             smtp_host="smtp.test.com",
             username="on@test.com",
         )
-        MailLabel.objects.create(account=acc2, name="Theirs only")
+        MailLabel.objects.create(owner=acc2.owner, name="Theirs only")
         resp = self.client.get("/api/v1/mail/messages?label_name=Theirs only")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.data, [])
@@ -537,8 +453,8 @@ class MessageLabelAssignTests(TestCase):
             imap_uid=1,
             subject="Test",
         )
-        self.label_urgent = self.account.labels.get(name="Urgent")
-        self.label_fyi = self.account.labels.get(name="FYI")
+        self.label_urgent = self.account.owner.mail_labels.get(name="Urgent")
+        self.label_fyi = self.account.owner.mail_labels.get(name="FYI")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 
@@ -615,7 +531,7 @@ class MessageLabelAssignTests(TestCase):
 
     def test_other_users_label_answers_like_an_unknown_one(self):
         acc2, _msg2 = self._foreign("other4")
-        foreign_label = acc2.labels.first()
+        foreign_label = acc2.owner.mail_labels.first()
 
         self._assert_like_unknown(
             self._url(self.msg, foreign_label),
@@ -623,7 +539,7 @@ class MessageLabelAssignTests(TestCase):
         )
         self.assertEqual(self.msg.message_labels.count(), 0)
 
-    def test_label_of_another_own_account_answers_like_an_unknown_one(self):
+    def test_a_label_goes_on_a_message_of_any_of_the_callers_accounts(self):
         second = MailAccount.objects.create(
             owner=self.user,
             email="second@test.com",
@@ -631,13 +547,19 @@ class MessageLabelAssignTests(TestCase):
             smtp_host="smtp.test.com",
             username="second@test.com",
         )
-        elsewhere = second.labels.first()
-
-        self._assert_like_unknown(
-            self._url(self.msg, elsewhere),
-            f"/api/v1/mail/messages/{self.msg.uuid}/labels/{uuid.uuid4()}",
+        inbox = MailFolder.objects.create(
+            account=second, name="INBOX", display_name="Inbox", folder_type="inbox"
         )
-        self.assertEqual(self.msg.message_labels.count(), 0)
+        elsewhere = MailMessage.objects.create(
+            account=second, folder=inbox, imap_uid=1, subject="Elsewhere"
+        )
+
+        resp = self.client.put(self._url(elsewhere, self.label_urgent))
+
+        self.assertEqual(resp.status_code, 204)
+        self.assertTrue(
+            elsewhere.message_labels.filter(label=self.label_urgent).exists()
+        )
 
     def test_other_users_message_answers_like_an_unknown_one(self):
         _acc2, msg2 = self._foreign("other5")

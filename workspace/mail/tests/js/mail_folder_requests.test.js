@@ -78,7 +78,7 @@ function makeApp({ dialog = {}, answer = () => json({}) } = {}) {
       return answer(request);
     },
     async loadFolders(uuid) { calls.folderLoads.push(uuid); },
-    async fetchLabels(uuid) { calls.labelLoads.push(uuid); },
+    async fetchLabels() { calls.labelLoads.push('labels'); },
     async loadMessages() { calls.reloads += 1; },
     _mailUrl: () => '/mail',
   });
@@ -318,7 +318,7 @@ test('marking a folder read is answered without a body', async () => {
   assert.equal(target.unread_count, 0);
   assert.equal(app.messages[0].is_read, true);
   assert.equal(app.messageDetail.is_read, true);
-  assert.deepEqual(calls.labelLoads, [ACCOUNT], 'the labels of its account are counted again');
+  assert.deepEqual(calls.labelLoads, ['labels'], 'the labels are counted again');
   assert.deepEqual(calls.warnings, []);
 });
 

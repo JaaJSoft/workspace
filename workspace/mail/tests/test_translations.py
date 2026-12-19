@@ -149,7 +149,6 @@ class MailQueryParameterRefusalLanguageTests(TestCase):
     def test_malformed_uuid_is_refused_in_french(self):
         for url, parameter in (
             ("/api/v1/mail/folders?account=nope", "account"),
-            ("/api/v1/mail/labels?account=nope", "account"),
             ("/api/v1/mail/rules?account=nope", "account"),
             ("/api/v1/mail/messages?folder=nope", "folder"),
             ("/api/v1/mail/messages?label=nope", "label"),

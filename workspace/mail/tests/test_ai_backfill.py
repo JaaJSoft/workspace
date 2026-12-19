@@ -114,7 +114,7 @@ class BackfillTests(TestCase):
         deleted, labelled, kept = self.messages[:3]
         deleted.deleted_at = timezone.now()
         deleted.save(update_fields=["deleted_at"])
-        label = MailLabel.objects.create(account=self.account, name="Bills")
+        label = MailLabel.objects.create(owner=self.account.owner, name="Bills")
         MailMessageLabel.objects.create(message=labelled, label=label)
 
         self._backfill()

@@ -204,19 +204,16 @@ window.mailFoldersMixin = function mailFoldersMixin() {
     },
 
     async refreshFolder() {
-      if (this.unifiedInbox) {
-        // Sync all accounts in parallel
+      if (this.unifiedInbox || this.selectedLabel) {
+        // Both span every account: sync them all in parallel.
         await Promise.all(this.accounts.map(acc => this.syncAccount(acc.uuid)));
+        if (this.selectedLabel) await this.fetchLabels();
         this.loadMessages();
         return;
       }
-      const accountUuid = this.selectedFolder?.account.uuid || this.selectedLabel?.account.uuid;
+      const accountUuid = this.selectedFolder?.account.uuid;
       if (!accountUuid) return;
       await this.syncAccount(accountUuid);
-      if (this.selectedLabel) {
-        await this.fetchLabels(accountUuid);
-        this.loadMessages();
-      }
     },
 
     async classifyFolder() {
@@ -325,7 +322,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       // Recomputing locally from this.messages would under-count: that
       // array only holds the current page, so messages in other pages or
       // folders attached to the same label wouldn't be considered.
-      await this.fetchLabels(folder.account.uuid);
+      await this.fetchLabels();
     },
 
     async _createFolder(accountUuid, parentFolder) {

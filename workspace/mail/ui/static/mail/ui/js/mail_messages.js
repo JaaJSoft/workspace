@@ -316,7 +316,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
      * @param {number} delta - +1 (became unread) or -1 (became read / removed)
      */
     _adjustUnreadCount(msg, delta) {
-      const accountId = msg.account?.uuid || this.selectedFolder?.account.uuid || this.selectedLabel?.account.uuid;
+      const accountId = msg.account?.uuid || this.selectedFolder?.account.uuid;
       // Folder unread count
       if (this.selectedFolder) {
         this.selectedFolder.unread_count = Math.max(0, (this.selectedFolder.unread_count || 0) + delta);
@@ -326,10 +326,8 @@ window.mailMessagesMixin = function mailMessagesMixin() {
         if (folder) folder.unread_count = Math.max(0, (folder.unread_count || 0) + delta);
       }
       // Label unread counts
-      const msgLabels = msg.labels || [];
-      const accountLabels = accountId ? (this.labels[accountId] || []) : [];
-      for (const ml of msgLabels) {
-        const lbl = accountLabels.find(l => l.uuid === ml.uuid);
+      for (const ml of msg.labels || []) {
+        const lbl = this.labels.find(l => l.uuid === ml.uuid);
         if (lbl) lbl.unread_count = Math.max(0, (lbl.unread_count || 0) + delta);
       }
     },
@@ -592,15 +590,8 @@ window.mailMessagesMixin = function mailMessagesMixin() {
         ? [...this.selectedMessages] : [msg.uuid];
     },
 
-    _getMsgCtxAccountLabels() {
-      // Prefer the right-clicked message's account over the selection
-      // context: in the unified ("All inboxes") view, both selectedFolder
-      // and selectedLabel are null, so falling back to them would leave
-      // the labels submenu empty. Each message carries its own account.
-      const accountId = this.msgCtx.msg?.account?.uuid
-        || this.selectedFolder?.account.uuid
-        || this.selectedLabel?.account.uuid;
-      return accountId ? (this.labels[accountId] || []) : [];
+    _getMsgCtxLabels() {
+      return this.labels;
     },
 
     _msgCtxHasLabel(labelUuid) {

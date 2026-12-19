@@ -43,6 +43,10 @@ def index(request):
             "notify_mode": resolve_notify_mode(request.user),
             "notify_max_burst": resolve_notify_burst(request.user),
             "mail_prefs": preferences if isinstance(preferences, dict) else {},
+            "labels_collapsed": get_setting(
+                request.user, "mail", "labels_collapsed", default=False
+            )
+            is True,
             "rule_condition_fields": condition_fields(),
             "filing_rules": {
                 "archive_refused_from": list(ARCHIVE_REFUSED_FROM),

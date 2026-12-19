@@ -30,7 +30,7 @@ for Gmail.
 ## Reading
 
 Mail opens on **All Inboxes**, the inboxes of every account in one list. The
-sidebar lists each account's folders and labels.
+sidebar lists each account's folders, with the labels at its foot.
 
 - **Search** looks through the open folder or label by subject, sender and
   body, ignoring case and accents, best matches first. The *Unread*, *Starred*
@@ -95,11 +95,14 @@ user made, **Merge into...** declares them one folder: it shows all their mail
 with the combined counts, receives what the app files, and the alias leaves
 the sidebar. Nothing moves on the server, and *Merged folders* undoes it.
 
-**Labels** belong to an account and live in Workspace, not on the mail server.
-Each has a name, a color, an icon and an optional one-line description of what
-belongs there, which the AI reads when it sorts. Every account starts with
-*Urgent*, *Action*, *FYI*, *Newsletter*, *Notification* and *Suspicious*
-(phishing, scams and unsolicited mail the provider's filter missed).
+**Labels** are yours, shared by every account, and live in Workspace, not on
+the mail server. A label holds messages of any account, and opening it lists
+them all. Each has a name (unique, ignoring case), a color, an icon and an
+optional one-line description of what belongs there, which the AI reads when
+it sorts. They stay at the foot of the sidebar, however many accounts sit
+above them, and the section folds away. Your first account brings *Urgent*,
+*Action*, *FYI*, *Newsletter*, *Notification* and *Suspicious* (phishing, scams
+and unsolicited mail the provider's filter missed).
 
 ## Filters and rules
 

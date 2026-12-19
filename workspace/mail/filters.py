@@ -17,7 +17,6 @@ from workspace.users.services.settings import get_user_timezone
 from .models import (
     MailCorrespondent,
     MailFolder,
-    MailLabel,
     MailMessage,
     MailMessageLabel,
     MailRule,
@@ -61,12 +60,6 @@ class FolderFilter(_OfAccount):
         if not asked.get("include_aliases"):
             queryset = queryset.filter(alias_of__isnull=True)
         return queryset
-
-
-class LabelFilter(_OfAccount):
-    class Meta:
-        model = MailLabel
-        fields = []
 
 
 class CorrespondentFilter(_OfAccount):

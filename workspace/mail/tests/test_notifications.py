@@ -248,7 +248,7 @@ class NotifyLabeledMessagesTests(MailNotifyBase):
     def setUp(self):
         super().setUp()
         set_setting(self.alice, "mail", "notify_mode", "labels")
-        self.urgent = MailLabel.objects.get(account=self.account, name="Urgent")
+        self.urgent = MailLabel.objects.get(owner=self.account.owner, name="Urgent")
         # Push dispatch is unrelated to this policy layer; stub it out so the
         # suite doesn't warn about an unconfigured VAPID key.
         self.enterContext(
@@ -438,7 +438,7 @@ class ClassifyWiringTests(MailNotifyBase):
     def test_two_notifying_labels_on_one_message_produce_a_single_notification(self):
         # Flip a second seeded label rather than creating a new one, so the
         # fixture stays close to real account data.
-        MailLabel.objects.filter(account=self.account, name="Action").update(
+        MailLabel.objects.filter(owner=self.account.owner, name="Action").update(
             notify_on_apply=True
         )
         message = self.make_message(uid=1, subject="Server down")

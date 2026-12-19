@@ -91,7 +91,7 @@ class SetFlagTests(TriageServiceTestCase):
         self.assertTrue(self.message.is_starred)
 
     def test_read_flags_propagate_to_the_label_counters(self):
-        label = MailLabel.objects.get(account=self.account, name="Urgent")
+        label = MailLabel.objects.get(owner=self.account.owner, name="Urgent")
         MailMessageLabel.objects.create(message=self.message, label=label)
         MailLabel.objects.filter(pk=label.pk).update(unread_count=7)
         with patch("workspace.mail.services.imap_messages.mark_read"):
@@ -100,7 +100,7 @@ class SetFlagTests(TriageServiceTestCase):
         self.assertEqual(label.unread_count, 0)
 
     def test_a_star_leaves_the_label_counters_alone(self):
-        label = MailLabel.objects.get(account=self.account, name="Urgent")
+        label = MailLabel.objects.get(owner=self.account.owner, name="Urgent")
         MailMessageLabel.objects.create(message=self.message, label=label)
         MailLabel.objects.filter(pk=label.pk).update(unread_count=7)
         with patch("workspace.mail.services.imap_messages.star_message"):
@@ -205,7 +205,7 @@ class MarkFolderReadTests(TriageServiceTestCase):
     def test_a_message_imported_during_the_imap_calls_stays_unread(self):
         # Its UID was not in the STORE, so the server never got its \Seen:
         # marking it read here would be undone by the next sync.
-        label = MailLabel.objects.get(account=self.account, name="Urgent")
+        label = MailLabel.objects.get(owner=self.account.owner, name="Urgent")
         MailMessageLabel.objects.create(message=self.message, label=label)
         arrived = []
 
@@ -358,7 +358,7 @@ class MoveToFolderTests(TriageServiceTestCase):
     def test_a_retired_unread_message_leaves_its_label_counts(self):
         from workspace.mail.services.bulk_triage import move_messages
 
-        label = MailLabel.objects.get(account=self.account, name="Urgent")
+        label = MailLabel.objects.get(owner=self.account.owner, name="Urgent")
         MailMessageLabel.objects.create(message=self.message, label=label)
         MailLabel.objects.filter(pk=label.pk).update(unread_count=1)
 
@@ -431,7 +431,7 @@ class MoveToFolderTests(TriageServiceTestCase):
         copy is not imported a second time."""
         from workspace.mail.services.imap_sync import sync_folder_messages
 
-        label = MailLabel.objects.get(account=self.account, name="Urgent")
+        label = MailLabel.objects.get(owner=self.account.owner, name="Urgent")
         MailMessageLabel.objects.create(message=self.message, label=label)
         with fake_imap() as server:
             server.deliver(
@@ -461,7 +461,7 @@ class MoveToFolderTests(TriageServiceTestCase):
 class SetLabelTests(TriageServiceTestCase):
     def setUp(self):
         super().setUp()
-        self.label = MailLabel.objects.get(account=self.account, name="Urgent")
+        self.label = MailLabel.objects.get(owner=self.account.owner, name="Urgent")
 
     def test_attaching_reports_the_change_and_counts_the_unread(self):
         self.assertTrue(set_label(self.message, self.label, True))

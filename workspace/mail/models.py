@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.db import models
+from django.db.models.functions import Lower
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import pgettext_lazy
 
@@ -220,13 +221,17 @@ _NOT_RECEIVING_FOLDER_TYPES = frozenset(
 
 
 class MailLabel(models.Model):
-    """User-defined label that can be applied to mail messages."""
+    """User-defined label that can be applied to mail messages.
+
+    A label belongs to the person, not to one of their accounts: it lives in
+    this workspace only, so it can hold messages of every account they have.
+    """
 
     uuid = models.UUIDField(primary_key=True, default=uuid_v7_or_v4, editable=False)
-    account = models.ForeignKey(
-        MailAccount,
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
-        related_name="labels",
+        related_name="mail_labels",
     )
     name = models.CharField(max_length=100)
     # What belongs in this label, in the owner's words. Fed to the AI
@@ -246,13 +251,14 @@ class MailLabel(models.Model):
         ordering = ["position", "name"]
         constraints = [
             models.UniqueConstraint(
-                fields=["account", "name"],
-                name="unique_mail_label_per_account",
+                "owner",
+                Lower("name"),
+                name="unique_mail_label_per_owner",
             ),
         ]
 
     def __str__(self):
-        return f"{self.account.email} / {self.name}"
+        return self.name
 
 
 class MailMessage(models.Model):

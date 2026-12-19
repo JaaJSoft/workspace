@@ -671,7 +671,7 @@ class ClassifyTaskTests(MailFixtureMixin, APITestCase):
     def test_excludes_already_labeled_messages(self, mock_delay):
         from workspace.mail.models import MailMessageLabel
 
-        label = self.account.labels.first()
+        label = self.account.owner.mail_labels.first()
         MailMessageLabel.objects.create(message=self.msg, label=label)
 
         resp = self._classify()

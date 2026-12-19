@@ -1,4 +1,11 @@
-from django.test import TestCase
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+from django.conf import settings
+from django.test import SimpleTestCase, TestCase
 
 
 class DetectFromBytesTest(TestCase):
@@ -229,3 +236,45 @@ class IsoMediaImageTest(TestCase):
 
         self.assertEqual(detect_from_name("photo.avif").group, "image")
         self.assertEqual(detect_from_name("IMG_0001.HEIC").label, "heif")
+
+
+LOAD_THEN_FORK = """
+import json, os, signal
+import django
+django.setup()
+from workspace.files.services.detection import detect_from_bytes
+
+SAMPLE = b'import os\\nimport sys\\n\\ndef main():\\n    print("hello world")\\n'
+threads_before = len(os.listdir("/proc/self/task"))
+label = detect_from_bytes(SAMPLE).label
+started = len(os.listdir("/proc/self/task")) - threads_before
+pid = os.fork()
+if pid == 0:
+    signal.alarm(20)
+    os._exit(0 if detect_from_bytes(SAMPLE).label == label else 1)
+child = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+print(json.dumps({"label": label, "started_threads": started, "child_exit": child}))
+"""
+
+
+@unittest.skipUnless(sys.platform == "linux", "counts the threads in /proc")
+class DetectionModelThreadsTest(SimpleTestCase):
+    """The gunicorn master loads the model and forks its workers from it."""
+
+    def test_the_model_runs_on_the_calling_thread_and_survives_a_fork(self):
+        env = {**os.environ, "DJANGO_SETTINGS_MODULE": "workspace.settings"}
+        result = subprocess.run(
+            [sys.executable, "-c", LOAD_THEN_FORK],
+            cwd=settings.BASE_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
+        )
+        seen = json.loads(result.stdout.strip().splitlines()[-1])
+        # A pool of threads, one per core, would not survive the fork: a
+        # child would wait for threads that only exist in its parent.
+        self.assertEqual(
+            seen, {"label": "python", "started_threads": 0, "child_exit": 0}
+        )

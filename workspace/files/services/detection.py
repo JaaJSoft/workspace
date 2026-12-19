@@ -27,10 +27,43 @@ def _get_magika():
     if _magika is None:
         with _magika_lock:
             if _magika is None:
-                from magika import Magika
-
-                _magika = Magika()
+                _magika = _single_threaded_magika()
     return _magika
+
+
+def load_model():
+    """Load the detection model now rather than on the first detection."""
+    _get_magika()
+
+
+def _single_threaded_magika():
+    """Magika, running its model on the calling thread alone.
+
+    Left to itself, onnxruntime starts a pool of threads in every process that
+    loads the model, one per core of the host whatever share of it the
+    container may use. The pool does not survive the fork of the gunicorn
+    master that loads the model for its workers, and its threads spin between
+    detections: on one thread, a detection takes a few milliseconds longer and
+    half the CPU.
+    """
+    import onnxruntime
+    from magika import Magika
+
+    class SingleThreadedMagika(Magika):
+        # Magika takes no session options, so its private method that builds
+        # the session is replaced. test_detection fails if that stops working.
+        def _init_onnx_session(self):
+            onnxruntime.disable_telemetry_events()
+            options = onnxruntime.SessionOptions()
+            options.intra_op_num_threads = 1
+            options.inter_op_num_threads = 1
+            return onnxruntime.InferenceSession(
+                self._model_path,
+                sess_options=options,
+                providers=["CPUExecutionProvider"],
+            )
+
+    return SingleThreadedMagika()
 
 
 def _load_kb():

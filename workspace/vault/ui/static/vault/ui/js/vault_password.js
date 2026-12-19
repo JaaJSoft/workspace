@@ -156,6 +156,9 @@ window.vaultPasswordChange = function vaultPasswordChange() {
           throw err;
         }
         if (!rotation || gone()) return;
+        // What the device holds as the change leaves. A key it is handed while
+        // the answer is out was chosen in another window, after this change.
+        const held = window.vaultSession.rememberedSecret();
         try {
           if (!(await window.vaultEnvelopeRotation.commit(rotation, gone))) return;
         } catch (err) {
@@ -169,7 +172,9 @@ window.vaultPasswordChange = function vaultPasswordChange() {
         // The account now opens with the key this dialog was given. A device
         // that holds another one would hand it to the gate that follows,
         // where it fails the way a wrong new password does.
-        if (this.deviceHoldsAnotherKey(secretText)) window.vaultSession.forgetDevice();
+        if (window.vaultSession.rememberedSecret() === held && this.deviceHoldsAnotherKey(secretText)) {
+          window.vaultSession.forgetDevice();
+        }
         this.$dispatch('vault-password-changed');
         window.vaultSession.lock();
       } catch (err) {

@@ -214,6 +214,24 @@ test('a device key that no longer decodes is dropped once another key went throu
   assert.deepStrictEqual(h.ending, ['forget', 'told', 'lock']);
 });
 
+test('a key the device is handed while the change is out stays on it', async () => {
+  // The answer is slow. Another window of this browser replaces the recovery
+  // key meanwhile and has the new one remembered: it is not the key this
+  // dialog saw on the device, and not this dialog's to drop.
+  let session;
+  const h = harness({
+    remembered: DEVICE_KEY,
+    rotateEnvelope: async () => { session.remembered = 'LATER-KEY'; return null; },
+  });
+  session = h.session;
+  h.component.init();
+  h.component.typeAnotherKey();
+  ready(h.component, { secretText: TYPED_KEY });
+  await h.component.submit();
+  assert.deepStrictEqual(h.ending, ['told', 'lock']);
+  assert.equal(h.session.remembered, 'LATER-KEY');
+});
+
 test('a change that was refused leaves the device its key', async () => {
   const h = await changedWith(TYPED_KEY, {
     rotateEnvelope: async () => { const e = new Error('x'); e.status = 409; throw e; },

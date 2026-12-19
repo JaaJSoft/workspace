@@ -299,6 +299,7 @@
     // Keep complex objects OUT of Alpine's reactive scope
     let _monaco = null;
     let _editor = null;
+    let _editHandlersOf = null;
     let _themeObserver = null;
     let _prefsSaveTimer = null;
     let _lock = null;
@@ -363,12 +364,23 @@
       return getComputedStyle(document.documentElement).colorScheme === 'dark' ? 'vs-dark' : 'vs';
     }
 
+    // Once per editor: the lock can grant editing after the editor is up.
+    // Ctrl+S is an editor listener, which goes with the editor: addCommand
+    // registers in Monaco's global command registry, which disposing the
+    // editor does not clear, so its handler would keep every viewer closed
+    // since, DOM included, for the life of the page.
     function _attachEditHandlers(self) {
+      if (_editHandlersOf === _editor) return;
+      _editHandlersOf = _editor;
       _editor.onDidChangeModelContent(function() {
         self.isDirty = _editor.getValue() !== self.originalContent;
       });
-      _editor.addCommand(_monaco.KeyMod.CtrlCmd | _monaco.KeyCode.KeyS, function() {
-        self.save();
+      _editor.onKeyDown(function(e) {
+        if ((e.ctrlKey || e.metaKey) && e.keyCode === _monaco.KeyCode.KeyS) {
+          e.preventDefault();
+          e.stopPropagation();
+          self.save();
+        }
       });
     }
 
@@ -767,6 +779,7 @@
         if (_editor) {
           _editor.dispose();
           _editor = null;
+          _editHandlersOf = null;
         }
       },
     };

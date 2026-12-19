@@ -414,6 +414,33 @@ test('forgetting the device clears the stored recovery key', async () => {
   assert.equal(h.session.rememberedSecret(), null);
 });
 
+test('a device can be handed a key outside an unlock', () => {
+  // The key a replacement just put in place: no unlock has happened with it
+  // yet, and the next one must find it here.
+  const h = harness();
+  h.session.rememberDevice('NEW-KEY');
+  assert.deepEqual([...h.storage.keys()], ['vault.secret-key']);
+  assert.equal(h.session.rememberedSecret(), 'NEW-KEY');
+});
+
+test('a device that cannot store the new key does not go on offering the old one', async () => {
+  // A full quota refuses the write and keeps what was there: the key that was
+  // just replaced, which the next unlock would use without a word.
+  const stored = new Map([['vault.secret-key', 'OLD-KEY']]);
+  const h = harness({
+    globals: {
+      localStorage: {
+        getItem: (key) => (stored.has(key) ? stored.get(key) : null),
+        setItem: () => { throw new Error('quota exceeded'); },
+        removeItem: (key) => { stored.delete(key); },
+      },
+    },
+  });
+  assert.equal(h.session.rememberedSecret(), 'OLD-KEY');
+  h.session.rememberDevice('NEW-KEY');
+  assert.equal(h.session.rememberedSecret(), null);
+});
+
 test('unlocking again without remembering revokes a previously remembered key', async () => {
   const h = harness();
   await h.session.unlock({ password: 'pw', secretText: SECRET, remember: true });
@@ -625,6 +652,7 @@ test('a storage that refuses every access does not take the screen down with it'
   });
   assert.equal(session.rememberedSecret(), null);
   assert.doesNotThrow(() => session.forgetDevice());
+  assert.doesNotThrow(() => session.rememberDevice('NEW-KEY'));
 });
 
 // A metadata-key harness: the unlock path's hkdf stub returns a two-byte
@@ -841,6 +869,7 @@ test('a wrong password on the current envelope falls back to the previous one', 
   await h.session.unlock({ password: 'pw', secretText: SECRET });
   assert.equal(h.session.isUnlocked(), true);
   assert.equal(h.session.openedWithPrevious(), true);
+  assert.equal(h.session.openedEnvelope(), PREVIOUS.previous_wrapped_kex_priv);
   assert.deepStrictEqual(opened, [ENVELOPE.wrapped_kex_priv, PREVIOUS.previous_wrapped_kex_priv, PREVIOUS.previous_wrapped_sig_priv]);
   await h.session.envelopeWrites();
   assert.deepStrictEqual(h.requests.filter((r) => r[0] === 'POST'), []);
@@ -933,6 +962,7 @@ test('opening the current envelope while a previous one exists confirms it', asy
   const h = harness({ envelope: { ...ENVELOPE, ...PREVIOUS } });
   await h.session.unlock({ password: 'pw', secretText: SECRET });
   assert.equal(h.session.openedWithPrevious(), false);
+  assert.equal(h.session.openedEnvelope(), ENVELOPE.wrapped_kex_priv);
   await h.session.envelopeWrites();
   const posts = h.requests.filter((r) => r[0] === 'POST');
   assert.deepStrictEqual(posts.map((r) => r[1]), ['/api/v1/vault/account/confirm']);
@@ -1051,8 +1081,11 @@ test('locking forgets which envelope opened the session', async () => {
   });
   await h.session.unlock({ password: 'pw', secretText: SECRET });
   assert.equal(h.session.openedWithPrevious(), true);
+  assert.equal(h.session.openedEnvelope(), PREVIOUS.previous_wrapped_kex_priv);
   h.session.lock();
   assert.equal(h.session.openedWithPrevious(), false);
+  // Which envelope opened a session says nothing once that session is over.
+  assert.equal(h.session.openedEnvelope(), null);
 });
 
 // The entry keys the export walks the account with. Deriving one is an HPKE

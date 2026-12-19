@@ -147,6 +147,7 @@ function browser(options = {}) {
       'workspace/vault/ui/static/vault/ui/js/vault_generator.js',
       'workspace/vault/ui/static/vault/ui/js/vault_export.js',
       'workspace/vault/ui/static/vault/ui/js/vault_password.js',
+      'workspace/vault/ui/static/vault/ui/js/vault_recovery_key.js',
       'workspace/vault/ui/static/vault/ui/js/vault_file_entry.js',
       'workspace/vault/ui/static/vault/ui/js/vault_browser.js',
     ],
@@ -3340,7 +3341,9 @@ test('locking closes the password change and its passwords with it', async () =>
 
 test('a change leaves its notice on the unlock form until the next unlock', async () => {
   let previous = true;
-  const { component } = browser({ session: { openedWithPrevious: () => previous } });
+  const { component } = browser({
+    session: { openedWithPrevious: () => previous, openedEnvelope: () => (previous ? 'previous-kex' : 'current-kex') },
+  });
   component.init();
   component.load = async () => {};
   component.startMigration = () => {};

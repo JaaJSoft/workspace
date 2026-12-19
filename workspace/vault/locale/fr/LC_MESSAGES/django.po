@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-27 08:14+0000\n"
+"POT-Creation-Date: 2026-12-12 16:34+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -60,12 +60,142 @@ msgstr ""
 "Conservez vos mots de passe dans un coffre-fort chiffré de bout en bout."
 
 #: apps.py
+msgctxt "command palette keyword"
+msgid "passwords"
+msgstr "mots de passe"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "vault"
+msgstr "coffre-fort"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "secrets"
+msgstr "secrets"
+
+#: apps.py
 msgid "Lock vault"
 msgstr "Verrouiller le coffre-fort"
 
 #: apps.py
+msgctxt "command palette keyword"
+msgid "lock"
+msgstr "verrouiller"
+
+#: apps.py
 msgid "New entry"
 msgstr "Nouvelle entrée"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "new"
+msgstr "nouveau"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "entry"
+msgstr "entrée"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "password"
+msgstr "mot de passe"
+
+#: serializers.py
+msgid "This key derivation algorithm is not supported."
+msgstr "Cet algorithme de dérivation de clé n’est pas pris en charge."
+
+#: serializers.py
+msgid "These key derivation parameters are not supported."
+msgstr "Ces paramètres de dérivation de clé ne sont pas pris en charge."
+
+#: serializers.py
+msgid "This must be base64url text."
+msgstr "Ce texte doit être encodé en base64url."
+
+#: serializers.py
+msgid "This ciphertext header is not supported."
+msgstr "L’en-tête de ce texte chiffré n’est pas pris en charge."
+
+#: serializers.py
+msgid "This is not the current key derivation algorithm."
+msgstr "Ce n’est pas l’algorithme de dérivation de clé en vigueur."
+
+#: serializers.py
+msgid "These are not the current key derivation parameters."
+msgstr "Ce ne sont pas les paramètres de dérivation de clé en vigueur."
+
+#: serializers.py
+msgid "This is not sealed under the current suite."
+msgstr "Ce n’est pas scellé avec la suite en vigueur."
+
+#: serializers.py
+msgid "This HPKE suite is not supported."
+msgstr "Cette suite HPKE n’est pas prise en charge."
+
+#: serializers.py
+msgid "This must be an object."
+msgstr "Ce doit être un objet."
+
+#: serializers.py
+msgid "An entry carries at most 64 fields."
+msgstr "Une entrée porte 64 champs au plus."
+
+#: serializers.py
+msgid ""
+"A field id must be a reserved identifier or a well-formed custom: label."
+msgstr ""
+"L’identifiant d’un champ doit être un identifiant réservé ou un libellé "
+"custom: bien formé."
+
+#: serializers.py
+msgid "A field value must be base64url text."
+msgstr "La valeur d’un champ doit être un texte encodé en base64url."
+
+#: serializers.py
+msgid "A field value is too long."
+msgstr "La valeur d’un champ est trop longue."
+
+#: serializers.py
+msgid "The same entry is listed twice."
+msgstr "La même entrée est citée deux fois."
+
+#: serializers.py
+msgid "This kind of item is unknown."
+msgstr "Ce type d’élément est inconnu."
+
+#: serializers.py
+msgid "These are not the keys an item of this kind takes."
+msgstr "Ce ne sont pas les clés qu’attend un élément de ce type."
+
+#: serializers.py
+msgid "The same item is listed twice."
+msgstr "Le même élément est cité deux fois."
+
+#: serializers.py
+msgid "This batch holds too many ciphertexts."
+msgstr "Ce lot contient trop de textes chiffrés."
+
+#: services/migration.py
+msgid "A ciphertext was emptied or filled."
+msgstr "Un texte chiffré a été vidé ou rempli."
+
+#: services/migration.py
+msgid "A ciphertext is not under the current suite."
+msgstr "Un texte chiffré n’est pas sous la suite en vigueur."
+
+#: services/migration.py
+msgid "A signature does not verify."
+msgstr "Une signature n’est pas valide."
+
+#: services/migration.py
+msgid "The key wrap is not under the current suite."
+msgstr "La clé scellée n’est pas sous la suite en vigueur."
+
+#: services/migration.py
+msgid "A migration cannot add or remove a field."
+msgstr "Une migration ne peut ni ajouter ni retirer un champ."
 
 #: types.py
 msgctxt "entry type"
@@ -141,14 +271,6 @@ msgstr ""
 
 #: ui/templates/vault/ui/index.html
 msgid ""
-"Unlocked with your previous password. Your new one takes over the first time "
-"you use it."
-msgstr ""
-"Déverrouillé avec votre ancien mot de passe. Le nouveau prend le relais dès "
-"que vous l’utilisez."
-
-#: ui/templates/vault/ui/index.html
-msgid ""
 "Some items could not be updated to the latest encryption. They still open "
 "normally; the app will try again next time."
 msgstr ""
@@ -184,11 +306,13 @@ msgid "How it works"
 msgstr "Fonctionnement"
 
 #: ui/templates/vault/ui/onboarding.html
+#: ui/templates/vault/ui/partials/recovery_key_dialog.html
 #: ui/templates/vault/ui/partials/unlock_form.html
 msgid "Master password"
 msgstr "Mot de passe principal"
 
 #: ui/templates/vault/ui/onboarding.html
+#: ui/templates/vault/ui/partials/browser_sidebar.html
 #: ui/templates/vault/ui/partials/password_dialog.html
 #: ui/templates/vault/ui/partials/unlock_form.html
 msgid "Recovery key"
@@ -257,6 +381,7 @@ msgstr ""
 "perdez cet appareil."
 
 #: ui/templates/vault/ui/onboarding.html
+#: ui/templates/vault/ui/partials/recovery_key_dialog.html
 msgid "Download the emergency kit (PDF)"
 msgstr "Télécharger le kit de secours (PDF)"
 
@@ -335,6 +460,14 @@ msgstr ""
 #: ui/templates/vault/ui/partials/_preferences_content.html
 msgid "Forget the key"
 msgstr "Oublier la clé"
+
+#: ui/templates/vault/ui/partials/account_notices.html
+msgid ""
+"Unlocked with your previous password or recovery key. The new one takes over "
+"the first time you use it."
+msgstr ""
+"Déverrouillé avec votre ancien mot de passe ou votre ancienne clé de "
+"récupération. Leur remplaçant prend le relais dès que vous l’utilisez."
 
 #: ui/templates/vault/ui/partials/browser_content.html
 #: ui/templates/vault/ui/partials/browser_mosaic.html
@@ -506,6 +639,11 @@ msgstr "Exporter ce compte"
 #: ui/templates/vault/ui/partials/browser_sidebar.html
 msgid "Change your master password"
 msgstr "Changer votre mot de passe principal"
+
+#: ui/templates/vault/ui/partials/browser_sidebar.html
+#: ui/templates/vault/ui/partials/recovery_key_dialog.html
+msgid "Replace your recovery key"
+msgstr "Remplacer votre clé de récupération"
 
 #: ui/templates/vault/ui/partials/browser_sidebar.html
 msgid "Lock"
@@ -803,6 +941,21 @@ msgstr ""
 msgid "Create a vault"
 msgstr "Créer un coffre-fort"
 
+#: ui/templates/vault/ui/partials/opening_key_field.html
+#: ui/templates/vault/ui/partials/unlock_form.html
+msgid "From your emergency kit. Dashes and case are ignored."
+msgstr "Depuis votre kit de secours. Tirets et casse ignorés."
+
+#: ui/templates/vault/ui/partials/opening_key_field.html
+msgid "Recovery key remembered on this device. It is used without being shown."
+msgstr ""
+"Clé de récupération mémorisée sur cet appareil. Elle est utilisée sans être "
+"affichée."
+
+#: ui/templates/vault/ui/partials/opening_key_field.html
+msgid "Use another key"
+msgstr "Autre clé"
+
 #: ui/templates/vault/ui/partials/password_dialog.html
 msgid "Change master password"
 msgstr "Changer le mot de passe principal"
@@ -818,17 +971,6 @@ msgstr ""
 #: ui/templates/vault/ui/partials/password_dialog.html
 msgid "Current master password"
 msgstr "Mot de passe principal actuel"
-
-#: ui/templates/vault/ui/partials/password_dialog.html
-#: ui/templates/vault/ui/partials/unlock_form.html
-msgid "From your emergency kit. Dashes and case are ignored."
-msgstr "Depuis votre kit de secours. Tirets et casse ignorés."
-
-#: ui/templates/vault/ui/partials/password_dialog.html
-msgid "Recovery key remembered on this device. It is used without being shown."
-msgstr ""
-"Clé de récupération mémorisée sur cet appareil. Elle est utilisée sans être "
-"affichée."
 
 #: ui/templates/vault/ui/partials/password_dialog.html
 msgid "New master password"
@@ -867,6 +1009,76 @@ msgid "Breach check unavailable: you can still continue"
 msgstr ""
 "Vérification des fuites indisponible : vous pouvez tout de même continuer"
 
+#: ui/templates/vault/ui/partials/recovery_key_dialog.html
+msgid ""
+"Your vaults are not re-encrypted. Your current key keeps working until you "
+"unlock with the new one."
+msgstr ""
+"Vos coffres-forts ne sont pas rechiffrés. Votre clé actuelle reste valable "
+"jusqu’à ce que vous déverrouilliez avec la nouvelle."
+
+#: ui/templates/vault/ui/partials/recovery_key_dialog.html
+msgid ""
+"Replace your key when someone else may have seen it: a lost emergency kit, a "
+"photo of it, a shared computer that remembered it. A new one is created on "
+"this device and shown once."
+msgstr ""
+"Remplacez votre clé quand quelqu’un d’autre a pu la voir : un kit de secours "
+"perdu, une photo de ce kit, un ordinateur partagé qui l’a mémorisée. Une "
+"nouvelle clé est créée sur cet appareil et affichée une seule fois."
+
+#: ui/templates/vault/ui/partials/recovery_key_dialog.html
+msgid "Current recovery key"
+msgstr "Clé de récupération actuelle"
+
+#: ui/templates/vault/ui/partials/recovery_key_dialog.html
+msgid "Create a new key"
+msgstr "Créer une nouvelle clé"
+
+#: ui/templates/vault/ui/partials/recovery_key_dialog.html
+msgid ""
+"Nothing has changed yet. This key replaces your current one when you confirm "
+"below; your vault then locks and asks for it. Confirm before leaving this "
+"page: a vault that locks first discards this key."
+msgstr ""
+"Rien n’a encore changé. Cette clé remplace l’actuelle quand vous confirmez "
+"ci-dessous ; votre coffre-fort se verrouille alors et vous la demande. "
+"Confirmez avant de quitter cette page : si le coffre-fort se verrouille "
+"avant, cette clé est abandonnée."
+
+#: ui/templates/vault/ui/partials/recovery_key_dialog.html
+msgid ""
+"Save it somewhere safe and offline. With your master password, it is the "
+"only way into your vaults."
+msgstr ""
+"Conservez-la en lieu sûr, hors ligne. Avec votre mot de passe principal, "
+"c’est le seul moyen d’ouvrir vos coffres-forts."
+
+#: ui/templates/vault/ui/partials/recovery_key_dialog.html
+msgid ""
+"I have saved my new recovery key. Without it, nobody can open my vaults."
+msgstr ""
+"J’ai conservé ma nouvelle clé de récupération. Sans elle, personne ne peut "
+"ouvrir mes coffres-forts."
+
+#: ui/templates/vault/ui/partials/recovery_key_dialog.html
+#: ui/templates/vault/ui/partials/unlock_form.html
+msgid "Remember my recovery key on this device"
+msgstr "Mémoriser ma clé de récupération sur cet appareil"
+
+#: ui/templates/vault/ui/partials/recovery_key_dialog.html
+#: ui/templates/vault/ui/partials/unlock_form.html
+msgid ""
+"Anything that can run code on this page can then read it, so leave it off on "
+"a shared computer."
+msgstr ""
+"Tout ce qui peut exécuter du code sur cette page pourra alors la lire : "
+"laissez cette option désactivée sur un ordinateur partagé."
+
+#: ui/templates/vault/ui/partials/recovery_key_dialog.html
+msgid "Replace my recovery key"
+msgstr "Remplacer ma clé"
+
 #: ui/templates/vault/ui/partials/switcher_menu.html
 msgid "Nothing can be done with this vault"
 msgstr "Aucune action possible sur ce coffre-fort"
@@ -900,16 +1112,8 @@ msgid "Password changed - unlock with your new password."
 msgstr "Mot de passe changé - déverrouillez avec le nouveau."
 
 #: ui/templates/vault/ui/partials/unlock_form.html
-msgid "Remember my recovery key on this device"
-msgstr "Mémoriser ma clé de récupération sur cet appareil"
-
-#: ui/templates/vault/ui/partials/unlock_form.html
-msgid ""
-"Anything that can run code on this page can then read it, so leave it off on "
-"a shared computer."
-msgstr ""
-"Tout ce qui peut exécuter du code sur cette page pourra alors la lire : "
-"laissez cette option désactivée sur un ordinateur partagé."
+msgid "Recovery key replaced - unlock with your new key."
+msgstr "Clé de récupération remplacée - déverrouillez avec la nouvelle."
 
 #: ui/templates/vault/ui/partials/unlock_form.html
 msgid "Kept in this browser. It is used without being shown."
@@ -972,103 +1176,11 @@ msgctxt "vault sort"
 msgid "Modified"
 msgstr "Modification"
 
-#: serializers.py
-msgid "This key derivation algorithm is not supported."
-msgstr "Cet algorithme de dérivation de clé n’est pas pris en charge."
-
-#: serializers.py
-msgid "These key derivation parameters are not supported."
-msgstr "Ces paramètres de dérivation de clé ne sont pas pris en charge."
-
-#: serializers.py
-msgid "This must be base64url text."
-msgstr "Ce texte doit être encodé en base64url."
-
-#: serializers.py
-msgid "This ciphertext header is not supported."
-msgstr "L’en-tête de ce texte chiffré n’est pas pris en charge."
-
-#: serializers.py
-msgid "This is not the current key derivation algorithm."
-msgstr "Ce n’est pas l’algorithme de dérivation de clé en vigueur."
-
-#: serializers.py
-msgid "These are not the current key derivation parameters."
-msgstr "Ce ne sont pas les paramètres de dérivation de clé en vigueur."
-
-#: serializers.py
-msgid "This is not sealed under the current suite."
-msgstr "Ce n’est pas scellé avec la suite en vigueur."
-
-#: serializers.py
-msgid "This HPKE suite is not supported."
-msgstr "Cette suite HPKE n’est pas prise en charge."
-
-#: serializers.py
-msgid "This must be an object."
-msgstr "Ce doit être un objet."
-
-#: serializers.py
-msgid "An entry carries at most 64 fields."
-msgstr "Une entrée porte 64 champs au plus."
-
-#: serializers.py
-msgid "A field id must be a reserved identifier or a well-formed custom: label."
-msgstr "L’identifiant d’un champ doit être un identifiant réservé ou un libellé custom: bien formé."
-
-#: serializers.py
-msgid "A field value must be base64url text."
-msgstr "La valeur d’un champ doit être un texte encodé en base64url."
-
-#: serializers.py
-msgid "A field value is too long."
-msgstr "La valeur d’un champ est trop longue."
-
-#: serializers.py
-msgid "The same entry is listed twice."
-msgstr "La même entrée est citée deux fois."
-
-#: serializers.py
-msgid "This kind of item is unknown."
-msgstr "Ce type d’élément est inconnu."
-
-#: serializers.py
-msgid "These are not the keys an item of this kind takes."
-msgstr "Ce ne sont pas les clés qu’attend un élément de ce type."
-
-#: serializers.py
-msgid "The same item is listed twice."
-msgstr "Le même élément est cité deux fois."
-
-#: serializers.py
-msgid "This batch holds too many ciphertexts."
-msgstr "Ce lot contient trop de textes chiffrés."
-
-#: services/migration.py
-msgid "A ciphertext was emptied or filled."
-msgstr "Un texte chiffré a été vidé ou rempli."
-
-#: services/migration.py
-msgid "A ciphertext is not under the current suite."
-msgstr "Un texte chiffré n’est pas sous la suite en vigueur."
-
-#: services/migration.py
-msgid "A signature does not verify."
-msgstr "Une signature n’est pas valide."
-
-#: services/migration.py
-msgid "The key wrap is not under the current suite."
-msgstr "La clé scellée n’est pas sous la suite en vigueur."
-
-#: services/migration.py
-msgid "A migration cannot add or remove a field."
-msgstr "Une migration ne peut ni ajouter ni retirer un champ."
-
 #: views/account.py
 msgid "You have no vault account."
 msgstr "Vous n’avez pas de compte de coffre-fort."
 
-#: views/account.py
+#: views/account.py views/context.py
 msgid "Set up your vault account first."
 msgstr "Configurez d’abord votre compte de coffre-fort."
 
@@ -1108,11 +1220,11 @@ msgstr "Un dossier ne peut pas se contenir lui-même."
 msgid "The entry could not be validated."
 msgstr "L’entrée n’a pas pu être validée."
 
-#: views/context.py
+#: views/context.py views/entries.py
 msgid "This entry is not in the trash."
 msgstr "Cette entrée n’est pas dans la corbeille."
 
-#: views/context.py
+#: views/context.py views/entries.py
 msgid "This entry is in the trash."
 msgstr "Cette entrée est dans la corbeille."
 
@@ -1141,12 +1253,12 @@ msgid "The entries sent are not those of these folders."
 msgstr "Les entrées envoyées ne sont pas celles de ces dossiers."
 
 #: views/migration.py
-msgid "A row changed since it was read."
-msgstr "Une ligne a changé depuis sa lecture."
-
-#: views/migration.py
 msgid "An item names a row that is not in this vault."
 msgstr "Un élément désigne une ligne absente de ce coffre-fort."
+
+#: views/migration.py
+msgid "A row changed since it was read."
+msgstr "Une ligne a changé depuis sa lecture."
 
 #: views/tags.py
 msgid "Entries still carry this tag."
@@ -1155,38 +1267,3 @@ msgstr "Des entrées portent encore cette étiquette."
 #: views/tags.py
 msgid "The entries sent are not those that carry these tags."
 msgstr "Les entrées envoyées ne sont pas celles qui portent ces étiquettes."
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "passwords"
-msgstr "mots de passe"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "vault"
-msgstr "coffre-fort"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "secrets"
-msgstr "secrets"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "lock"
-msgstr "verrouiller"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "new"
-msgstr "nouveau"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "entry"
-msgstr "entrée"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "password"
-msgstr "mot de passe"

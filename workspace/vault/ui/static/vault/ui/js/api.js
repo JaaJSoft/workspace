@@ -104,8 +104,9 @@ window.vaultApi = (function () {
     fetchEnvelope: function () {
       return request(ROOT + '/account');
     },
-    // Every envelope write: the unlock's re-wrap and the password change. The
-    // server applies it only against the envelope named as expected.
+    // Every envelope write: the unlock's re-wrap, the password change and the
+    // recovery key replacement. The server applies it only against the
+    // envelope named as expected.
     rotateEnvelope: function (body) {
       return request(ROOT + '/account/rotate', { method: 'POST', body: body });
     },

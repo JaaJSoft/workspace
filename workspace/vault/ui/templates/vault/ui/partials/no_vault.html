@@ -14,6 +14,8 @@
   <div class="lg:hidden px-4 pt-3 flex-none">
     {% include "ui/partials/drawer_toggle.html" with drawer_id="vault-drawer" class="-ml-1" %}
   </div>
+  {# The sidebar still offers the recovery key here, so what became of one is said here too. #}
+  {% include "vault/ui/partials/account_notices.html" %}
   <div class="flex-1 flex items-center justify-center px-6">
     <div class="max-w-md text-center flex flex-col items-center gap-4">
       <div class="rounded-full bg-base-200 p-5">

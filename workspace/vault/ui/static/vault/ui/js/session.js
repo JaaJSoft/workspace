@@ -91,6 +91,10 @@ window.vaultSession = (function () {
   // Whether the live session was opened by the envelope a password change
   // kept, rather than by the current one. Nothing is written back then.
   let openedByPrevious = false;
+  // The stored envelope that opened the live session, named by its wrapped
+  // key. What tells a page holding a rotation of its own whether the key it
+  // put in place is the one this session was opened with.
+  let openedEnvelope = null;
   // The writes the last unlock sent after it committed. Never awaited by the
   // page, and never rejecting.
   let pendingWrites = Promise.resolve();
@@ -172,6 +176,7 @@ window.vaultSession = (function () {
   return {
     isUnlocked: function () { return unlocked; },
     openedWithPrevious: function () { return openedByPrevious; },
+    openedEnvelope: function () { return openedEnvelope; },
     envelopeWrites: function () { return pendingWrites; },
     accountUuid: function () { return accountUuid; },
     accountKexPublicRaw: function () { return kexPublicRaw; },
@@ -192,6 +197,18 @@ window.vaultSession = (function () {
         localStorage.removeItem(VAULT_SECRET_STORAGE_KEY);
       } catch (err) {
         // Nothing readable was stored either, so there is nothing to undo.
+      }
+    },
+    // For a key that changed outside an unlock: the one a replacement just
+    // put in place. The old value goes first, so a storage that refuses the
+    // write (a full quota) leaves the device asking for the key, which its
+    // owner has just saved, rather than offering the one that was replaced.
+    rememberDevice: function (secretText) {
+      try {
+        localStorage.removeItem(VAULT_SECRET_STORAGE_KEY);
+        localStorage.setItem(VAULT_SECRET_STORAGE_KEY, secretText);
+      } catch (err) {
+        // Best-effort only, as in unlock().
       }
     },
     onLock: function (callback) { lockCallbacks.push(callback); },
@@ -352,6 +369,7 @@ window.vaultSession = (function () {
       unlocked = true;
       expiresAt = Date.now() + idleLockMs;
       openedByPrevious = opened === 'previous';
+      openedEnvelope = openedByPrevious ? envelope.previous_wrapped_kex_priv : envelope.wrapped_kex_priv;
       pendingWrites = writeEnvelopeBack(envelope, opened, resealed);
 
       // Failing to remember - or forget - the device does not mean failing
@@ -374,6 +392,7 @@ window.vaultSession = (function () {
       if (!unlocked) return;
       unlocked = false;
       openedByPrevious = false;
+      openedEnvelope = null;
       generation += 1;
       // Dropped, not merely made unreachable: the point of a lock is to stop
       // holding the keys, and these are keys.

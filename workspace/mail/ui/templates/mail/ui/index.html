@@ -59,7 +59,12 @@
       </div>
 
       <!-- Folder list -->
-      <div class="flex-1 overflow-y-auto py-2 px-3">{% include "mail/ui/partials/folder_list.html" %}</div>
+      <div
+        class="flex-1 overflow-y-auto py-2 px-3{% if not workspace_sidebar_collapsed %} [scrollbar-gutter:stable]{% endif %}"
+        :class="{ '[scrollbar-gutter:stable]': !sidebarCollapsed() }"
+      >
+        {% include "mail/ui/partials/folder_list.html" %}
+      </div>
 
       {% include "mail/ui/partials/label_list.html" %}
 

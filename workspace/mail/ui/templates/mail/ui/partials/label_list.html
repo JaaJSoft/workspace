@@ -2,25 +2,28 @@
 {% comment %}
   The labels are the person's and span every account, so they sit below the
   folders, out of their scroll: in sight however many accounts there are.
-  Capped at 40% of the sidebar, they scroll on their own past that. What comes
-  and goes with the rail or the folded section carries its first-paint state
-  in the HTML and drops it through the object-form binding once Alpine runs.
+  Capped at 40% of the sidebar, they scroll on their own past that, under a
+  sticky header. Expanded, the section and the folder list both keep a
+  scrollbar gutter, so their buttons line up whichever of them scrolls. What
+  comes and goes with the rail or the folded section carries its first-paint
+  state in the HTML and drops it through the object-form binding once Alpine
+  runs.
 {% endcomment %}
 {% translate "Labels" as labels_title %}
 {% translate "New label" as label_create_title %}
 <section
-  class="shrink-0 min-h-0 max-h-[40%] flex flex-col border-t border-base-300 px-3 pt-2 pb-1{% if not accounts %} hidden{% endif %}"
-  :class="{ hidden: accounts.length === 0 }"
+  class="shrink-0 max-h-[40%] overflow-y-auto border-t border-base-300 px-3 pb-1{% if not accounts %} hidden{% endif %}{% if not workspace_sidebar_collapsed %} [scrollbar-gutter:stable]{% endif %}"
+  :class="{ hidden: accounts.length === 0, '[scrollbar-gutter:stable]': !sidebarCollapsed() }"
   aria-label="{{ labels_title }}"
 >
   {# Header (expanded): folds the section, creates a label #}
   <div
-    class="flex items-center justify-between gap-2 pl-1 pr-0.5 pb-1{% if workspace_sidebar_collapsed %} hidden{% endif %}"
+    class="sticky top-0 z-10 bg-base-200 flex items-center justify-between gap-2 px-2 pt-2 pb-1{% if workspace_sidebar_collapsed %} hidden{% endif %}"
     :class="{ hidden: sidebarCollapsed() }"
   >
     <button
       type="button"
-      class="flex items-center gap-1.5 min-w-0 px-1 py-0.5 rounded text-xs font-semibold text-base-content/50 uppercase tracking-wider hover:text-base-content/80 transition-colors"
+      class="flex items-center gap-2 min-w-0 py-0.5 rounded text-xs font-semibold text-base-content/50 uppercase tracking-wider hover:text-base-content/80 transition-colors"
       @click="toggleLabelsCollapsed()"
       :aria-expanded="labelsCollapsed ? 'false' : 'true'"
       aria-expanded="{% if labels_collapsed %}false{% else %}true{% endif %}"
@@ -45,13 +48,13 @@
       title="{{ label_create_title }}"
       aria-label="{{ label_create_title }}"
     >
-      <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+      <i data-lucide="plus" class="w-3 h-3"></i>
     </button>
   </div>
 
   {# Rows (expanded) #}
   <div
-    class="min-h-0 overflow-y-auto flex flex-col gap-0.5 pb-1{% if workspace_sidebar_collapsed or labels_collapsed %} hidden{% endif %}"
+    class="flex flex-col gap-0.5 pb-1{% if workspace_sidebar_collapsed or labels_collapsed %} hidden{% endif %}"
     :class="{ hidden: sidebarCollapsed() || labelsCollapsed }"
   >
     <template x-for="label in labels" :key="label.uuid">
@@ -96,7 +99,7 @@
 
   {# Rail (collapsed sidebar): one icon per label #}
   <div
-    class="min-h-0 overflow-y-auto flex flex-col gap-0.5 pb-1{% if not workspace_sidebar_collapsed %} hidden{% endif %}"
+    class="flex flex-col gap-0.5 pt-2 pb-1{% if not workspace_sidebar_collapsed %} hidden{% endif %}"
     :class="{ hidden: !sidebarCollapsed() }"
   >
     <template

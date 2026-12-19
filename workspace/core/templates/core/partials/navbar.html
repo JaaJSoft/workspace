@@ -8,9 +8,11 @@
   scroll is the bar's sticky container, and a sticky box stays inside its
   container's padding: there the offset is negative, or the bar could not
   climb.
+  The surface and its blur sit on ::before: the bar itself, once blurred, would
+  become the containing block of the fixed search overlay, sized to the bar.
 {% endcomment %}
 <div
-  class="navbar bg-base-100/80 border-b border-base-300 backdrop-blur-lg sticky top-0 [body.overflow-hidden>&]:-top-[env(safe-area-inset-top)] z-50 min-h-[calc(3.25rem+env(safe-area-inset-top))] py-1 -mt-[env(safe-area-inset-top)] pt-[calc(0.25rem+env(safe-area-inset-top))]"
+  class="navbar border-b border-base-300 sticky top-0 [body.overflow-hidden>&]:-top-[env(safe-area-inset-top)] z-50 min-h-[calc(3.25rem+env(safe-area-inset-top))] py-1 -mt-[env(safe-area-inset-top)] pt-[calc(0.25rem+env(safe-area-inset-top))] before:absolute before:inset-0 before:-z-10 before:bg-base-100/80 before:backdrop-blur-lg"
 >
   <div
     class="flex items-center {% if navbar_full_width %}container mx-auto max-w-none{% else %}container mx-auto{% endif %}"

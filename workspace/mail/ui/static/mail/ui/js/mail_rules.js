@@ -10,7 +10,10 @@ window.mailRulesMixin = function mailRulesMixin() {
       this.rulesList = [];
       this.rulesSearch = '';
 
-      if (!this.folders[account.uuid]) await this.loadFolders(account.uuid);
+      const loads = [];
+      if (!this.folders[account.uuid]) loads.push(this.loadFolders(account.uuid));
+      if (!this.labelsLoaded) loads.push(this.fetchLabels());
+      await Promise.all(loads);
 
       await this._loadRules();
       document.getElementById('mail-rules-dialog').showModal();

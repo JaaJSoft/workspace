@@ -11,8 +11,10 @@ from workspace.mail.models import (
     MailFolder,
     MailLabel,
     MailMessage,
+    MailMessageLabel,
     MailRule,
 )
+from workspace.mail.services.counts import refresh_label_counts
 
 User = get_user_model()
 
@@ -65,6 +67,47 @@ class MailAdminTests(TestCase):
             )
         self.assertEqual(response.status_code, 302)
         delay.assert_called_once_with(str(self.account_ok.uuid))
+
+    def _unread_label_on(self, account):
+        inbox = MailFolder.objects.create(
+            account=account, name="INBOX", folder_type="inbox"
+        )
+        message = MailMessage.objects.create(account=account, folder=inbox, imap_uid=1)
+        label = MailLabel.objects.create(owner=self.admin, name=f"On {account.email}")
+        MailMessageLabel.objects.create(message=message, label=label)
+        refresh_label_counts(label)
+        label.refresh_from_db()
+        self.assertEqual(label.unread_count, 1)
+        return label
+
+    def test_deleting_an_account_counts_the_labels_again(self):
+        label = self._unread_label_on(self.account_ok)
+
+        response = self.client.post(
+            reverse("admin:mail_mailaccount_delete", args=[self.account_ok.pk]),
+            {"post": "yes"},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        label.refresh_from_db()
+        self.assertEqual(label.unread_count, 0)
+
+    def test_deleting_accounts_in_bulk_counts_the_labels_again(self):
+        label = self._unread_label_on(self.account_error)
+
+        response = self.client.post(
+            reverse("admin:mail_mailaccount_changelist"),
+            {
+                "action": "delete_selected",
+                "_selected_action": [str(self.account_error.uuid)],
+                "post": "yes",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(MailAccount.objects.filter(pk=self.account_error.pk).exists())
+        label.refresh_from_db()
+        self.assertEqual(label.unread_count, 0)
 
     def test_rule_actions_toggle_is_enabled_and_stamp_updated_at(self):
         rule = MailRule.objects.create(

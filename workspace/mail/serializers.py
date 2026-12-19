@@ -240,7 +240,8 @@ class MailLabelSerializer(ApiModelSerializer):
         validators = []
 
     def validate_name(self, name):
-        taken = user_labels(self.context["request"].user).filter(name__iexact=name)
+        # The same name as `label_name=` matches it: ignoring case and accents.
+        taken = user_labels(self.context["request"].user).filter(name__fiexact=name)
         if self.instance is not None:
             taken = taken.exclude(pk=self.instance.pk)
         if taken.exists():

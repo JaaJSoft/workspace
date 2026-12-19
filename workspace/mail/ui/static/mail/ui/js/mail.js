@@ -103,6 +103,7 @@ function mailApp() {
 
     // Labels: the person's, shared by every account
     labels: [],
+    labelsLoaded: false,
     labelsCollapsed: false,
     selectedLabel: null,
     unifiedInbox: false,

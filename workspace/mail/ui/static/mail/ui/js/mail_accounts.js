@@ -222,6 +222,8 @@ window.mailAccountsMixin = function mailAccountsMixin() {
 
       this.accounts = this.accounts.filter(a => a.uuid !== uuid);
       delete this.folders[uuid];
+      // The labels outlive the account, counted again without its messages.
+      this.fetchLabels();
       if (this.selectedFolder?.account.uuid === uuid) {
         this.selectedFolder = null;
         this.messages = [];

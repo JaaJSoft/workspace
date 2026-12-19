@@ -181,6 +181,7 @@ test('a rule made from a message belongs to the account of the message', async (
     accounts: [{ uuid: 'acc-1' }, { uuid: 'acc-2' }],
     folders: { 'acc-2': [] },
     labels: [],
+    labelsLoaded: true,
     rulesForm: {},
     rulesEditing: null,
     rulesOpenForm() { opened = true; this.rulesEditing = { name: '' }; },

@@ -94,6 +94,16 @@ class MailLabelCRUDTests(TestCase):
             resp.data, {"name": ["You already have a label with this name."]}
         )
 
+    def test_create_an_accent_or_case_variant_of_a_taken_name_is_refused(self):
+        MailLabel.objects.create(owner=self.user, name="École")
+        for variant in ("école", "ECOLE", "Ecole"):
+            with self.subTest(variant=variant):
+                resp = self.client.post("/api/v1/mail/labels", {"name": variant})
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(
+                    resp.data, {"name": ["You already have a label with this name."]}
+                )
+
     def test_create_a_case_variant_of_a_taken_name_is_refused_on_name(self):
         resp = self.client.post("/api/v1/mail/labels", {"name": "uRGENT"})
         self.assertEqual(resp.status_code, 400)

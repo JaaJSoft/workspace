@@ -9,6 +9,7 @@ window.mailLabelsMixin = function mailLabelsMixin() {
         const resp = await fetch('/api/v1/mail/labels', { credentials: 'same-origin' });
         if (resp.ok) {
           this.labels = await resp.json();
+          this.labelsLoaded = true;
         }
       } catch (e) {
         console.warn('Failed to fetch labels:', e);

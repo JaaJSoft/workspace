@@ -205,8 +205,12 @@ window.mailFoldersMixin = function mailFoldersMixin() {
 
     async refreshFolder() {
       if (this.unifiedInbox || this.selectedLabel) {
-        // Both span every account: sync them all in parallel.
-        await Promise.all(this.accounts.map(acc => this.syncAccount(acc.uuid)));
+        // Both span every account: sync them all in parallel. One that fails
+        // does not keep the others' mail from showing.
+        const synced = await Promise.allSettled(this.accounts.map(acc => this.syncAccount(acc.uuid)));
+        if (synced.some(result => result.status === 'rejected')) {
+          window.AppAlert.error(gettext('Some accounts could not be synced.'));
+        }
         if (this.selectedLabel) await this.fetchLabels();
         this.loadMessages();
         return;

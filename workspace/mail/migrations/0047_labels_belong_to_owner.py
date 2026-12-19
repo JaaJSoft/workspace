@@ -1,6 +1,7 @@
 """Labels belong to the person, no longer to one of their accounts.
 
-The labels of one person that share a name (ignoring case) become one: the one
+The labels of one person that share a name (ignoring case and accents, as the
+API compares names) become one: the one
 holding the most messages stays and takes the messages of the others, along
 with a description when it had none, and notifies when any of them did. The
 rules naming a label that went are pointed at the one that stayed.
@@ -10,6 +11,8 @@ one loses their labels. The logic is inlined: a migration must not change
 meaning when live code does.
 """
 
+import unicodedata
+import uuid
 from collections import defaultdict
 
 import django.db.models.deletion
@@ -19,8 +22,21 @@ from django.db import migrations, models
 from django.db.models import Count
 
 
+def _fold(name):
+    decomposed = unicodedata.normalize("NFKD", name)
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
 def _merge_key(label):
-    return (label.account.owner_id, label.name.lower())
+    return (label.account.owner_id, _fold(label.name))
+
+
+def _label_id(value):
+    """The canonical form of a rule's label id: the API takes any spelling."""
+    try:
+        return str(uuid.UUID(str(value)))
+    except ValueError:
+        return None
 
 
 def give_labels_to_owners(apps, schema_editor):
@@ -97,7 +113,9 @@ def give_labels_to_owners(apps, schema_editor):
     for rule in MailRule.objects.using(db).iterator():
         changed = False
         for action in rule.actions or []:
-            target = replaced_by.get(str(action.get("label_id", "")))
+            if not isinstance(action, dict):
+                continue
+            target = replaced_by.get(_label_id(action.get("label_id")))
             if target:
                 action["label_id"] = target
                 changed = True

@@ -12,8 +12,8 @@
 {% translate "Labels" as labels_title %}
 {% translate "New label" as label_create_title %}
 <section
-  class="shrink-0 max-h-[40%] overflow-y-auto border-t border-base-300 px-3 pb-1{% if not accounts %} hidden{% endif %}{% if not workspace_sidebar_collapsed %} [scrollbar-gutter:stable]{% endif %}"
-  :class="{ hidden: accounts.length === 0, '[scrollbar-gutter:stable]': !sidebarCollapsed() }"
+  class="shrink-0 max-h-[40%] overflow-y-auto border-t border-base-300 pb-1{% if not accounts %} hidden{% endif %}{% if not workspace_sidebar_collapsed %} px-3 [scrollbar-gutter:stable]{% endif %}"
+  :class="{ hidden: accounts.length === 0, 'px-3': !sidebarCollapsed(), '[scrollbar-gutter:stable]': !sidebarCollapsed() }"
   aria-label="{{ labels_title }}"
 >
   {# Header (expanded): folds the section, creates a label #}

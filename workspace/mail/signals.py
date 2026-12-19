@@ -84,6 +84,9 @@ def seed_default_labels(sender, instance, created, raw=False, using=None, **kwar
         return
     if MailLabel.objects.using(using).filter(owner_id=owner_id).exists():
         return
+    # A first account created at the same moment seeds them too: whichever
+    # lands second leaves the names already taken alone instead of failing.
     MailLabel.objects.using(using).bulk_create(
-        [MailLabel(owner_id=owner_id, **label_data) for label_data in DEFAULT_LABELS]
+        [MailLabel(owner_id=owner_id, **label_data) for label_data in DEFAULT_LABELS],
+        ignore_conflicts=True,
     )

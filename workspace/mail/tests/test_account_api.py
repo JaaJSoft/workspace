@@ -147,7 +147,7 @@ class AccountWriteTests(AccountApiTestCase):
         self.user.mail_labels.all().delete()
 
         def fail_on_labels(execute, sql, params, many, context):
-            if sql.startswith('INSERT INTO "mail_maillabel"'):
+            if sql.startswith("INSERT") and 'INTO "mail_maillabel"' in sql:
                 raise OperationalError("database is locked")
             return execute(sql, params, many, context)
 

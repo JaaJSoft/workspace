@@ -13,6 +13,7 @@ from .models import (
     MailRule,
     MailRuleLog,
 )
+from .services.accounts import delete_account
 from .services.imap_sync import queue_account_syncs
 from .services.rules.management import set_rules_enabled
 
@@ -72,6 +73,13 @@ class MailAccountAdmin(ModelAdmin):
             f"Sync queued for {count} active account(s).",
             messages.SUCCESS,
         )
+
+    def delete_model(self, request, obj):
+        delete_account(obj)
+
+    def delete_queryset(self, request, queryset):
+        for account in queryset:
+            delete_account(account)
 
 
 @admin.register(MailFolder)

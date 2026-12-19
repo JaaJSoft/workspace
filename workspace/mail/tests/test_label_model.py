@@ -1,4 +1,5 @@
 import importlib
+from unittest.mock import patch
 
 from django.apps import apps
 from django.contrib.auth import get_user_model
@@ -209,6 +210,25 @@ class DefaultLabelSeedTests(TestCase):
         self.assertEqual(
             list(user.mail_labels.values_list("name", flat=True)), ["Kept"]
         )
+
+    def test_a_first_account_racing_another_one_keeps_its_defaults(self):
+        """Two first accounts at once both pass the checks: the second seeding
+        finds the names taken and leaves them, instead of failing the account."""
+        from django.db.models import QuerySet
+
+        user = User.objects.create_user(username="seedrace", password="pass123")
+        MailLabel.objects.create(owner=user, name="Urgent")
+        with patch.object(QuerySet, "exists", return_value=False):
+            account = MailAccount.objects.create(
+                owner=user,
+                email="race@test.com",
+                imap_host="imap.test.com",
+                smtp_host="smtp.test.com",
+                username="race@test.com",
+            )
+        self.assertTrue(MailAccount.objects.filter(pk=account.pk).exists())
+        self.assertEqual(user.mail_labels.count(), 6)
+        self.assertEqual(user.mail_labels.filter(name="Urgent").count(), 1)
 
     def test_signal_skips_seeding_when_raw(self):
         """Regression: loaddata fires post_save with raw=True; the handler must

@@ -166,6 +166,49 @@ class LabelsBelongToOwnerMigrationTests(TransactionTestCase):
             ],
         )
 
+    def test_accent_and_case_variants_are_one_name(self):
+        school = self._label(self.work, "École")
+        self._link(school, self._message(self.work))
+        self._label(self.home, "ecole")
+
+        Label, _ = self._new()
+
+        self.assertEqual(
+            list(
+                Label.objects.filter(owner_id=self.alice.pk).values_list(
+                    "pk", flat=True
+                )
+            ),
+            [school.pk],
+        )
+
+    def test_a_rule_naming_the_label_in_another_spelling_of_its_uuid_follows_it(self):
+        work_news = self._label(self.work, "News")
+        home_news = self._label(self.home, "News")
+        self._link(work_news, self._message(self.work))
+        rule = self.Rule.objects.create(
+            account=self.home,
+            name="Newsletters",
+            actions=[
+                {"type": "add_label", "label_id": str(home_news.pk).upper()},
+                {"type": "remove_label", "label_id": home_news.pk.hex},
+                {"type": "add_label", "label_id": "not-a-uuid"},
+                "not-an-action",
+            ],
+        )
+
+        _, Rule = self._new()
+
+        self.assertEqual(
+            Rule.objects.get(pk=rule.pk).actions,
+            [
+                {"type": "add_label", "label_id": str(work_news.pk)},
+                {"type": "remove_label", "label_id": str(work_news.pk)},
+                {"type": "add_label", "label_id": "not-a-uuid"},
+                "not-an-action",
+            ],
+        )
+
     def test_two_people_keep_their_labels_apart(self):
         alices = self._label(self.work, "Urgent")
         bobs = self._label(self.bobs, "Urgent")

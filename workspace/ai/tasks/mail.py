@@ -20,6 +20,7 @@ from workspace.ai.services.ai_task import (
 from workspace.ai.services.llm import messages_for_storage, run_prompt
 from workspace.common.logging import scrub
 from workspace.common.task_priority import INTERACTIVE_PRIORITY, NORMAL_PRIORITY
+from workspace.common.text import fold_text
 
 logger = logging.getLogger(__name__)
 
@@ -301,7 +302,7 @@ def classify_mail_messages(self, task_id: str):
                 {"name": lbl.name, "description": lbl.description}
                 for lbl in owner_labels
             ]
-            label_by_lower = {lbl.name.lower(): lbl for lbl in owner_labels}
+            label_by_name = {fold_text(lbl.name): lbl for lbl in owner_labels}
 
             for account_msgs in msgs_by_account.values():
                 account_email = account_msgs[0].account.email
@@ -346,7 +347,7 @@ def classify_mail_messages(self, task_id: str):
                         for raw_name in item.labels:
                             if count >= MAX_LABELS_PER_MESSAGE:
                                 break
-                            label = label_by_lower.get(raw_name.lower())
+                            label = label_by_name.get(fold_text(raw_name))
                             if label:
                                 all_links.append(
                                     MailMessageLabel(message=msg, label=label)

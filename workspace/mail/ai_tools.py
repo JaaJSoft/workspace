@@ -825,7 +825,7 @@ label can be applied."""
             raise ToolError("Email not found or access denied.")
 
         name = args.label.strip()
-        label = user_labels(user).filter(name__iexact=name).first()
+        label = user_labels(user).filter(name__fiexact=name).first()
         if not label:
             raise ToolError(
                 f'No label named "{name}". Call list_labels to see what exists.'

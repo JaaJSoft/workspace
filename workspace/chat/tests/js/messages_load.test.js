@@ -312,12 +312,18 @@ test('loadMoreMessages at the top of the list issues no request', async () => {
 
 test('a day split across two pages keeps its first separator only', () => {
   const removed = [];
-  const divider = (day) => ({ dataset: { day }, remove() { removed.push(day); } });
+  const item = { hasAttribute: (name) => name === 'data-list-item' };
+  const divider = (day) => ({
+    dataset: { day },
+    nextElementSibling: item,
+    hasAttribute: (name) => name === 'data-day',
+    remove() { removed.push(day); },
+  });
   const dividers = [divider('2024-03-01'), divider('2024-03-02'), divider('2024-03-02'), divider('2024-03-03')];
   const dom = buildDom();
   dom.nodes['message-list-items'].querySelectorAll = () => dividers;
   const { app } = buildApp({ dom });
-  app._dropRepeatedDays();
+  app._tidyDays();
   assert.deepStrictEqual(removed, ['2024-03-02']);
 });
 

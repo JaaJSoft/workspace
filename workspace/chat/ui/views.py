@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import BadRequest
 from django.db.models import OuterRef, Prefetch, Subquery
 from django.db.models.functions import Lower
 from django.http import Http404, HttpResponse, HttpResponseForbidden
@@ -32,7 +33,11 @@ from workspace.chat.services.conversations import (
     user_conversation_ids,
 )
 from workspace.chat.services.deletion import can_delete_message
-from workspace.chat.services.message_lists import find_message, page_messages
+from workspace.chat.services.message_lists import (
+    find_message,
+    message_before,
+    page_messages,
+)
 from workspace.chat.services.reactions import quick_reactions_for
 from workspace.chat.services.rendering import with_reader_html
 from workspace.chat.services.system_messages import CALL, system_message_label
@@ -332,20 +337,35 @@ def conversation_items_view(request):
     )
 
 
-def group_messages(messages, current_user, role=None):
+def group_messages(messages, current_user, role=None, *, stretch=False, lead=None):
     """Group consecutive messages by same author within 5 min, with date separators.
 
     *role* is the viewer's in the conversation, which decides whose messages
-    they may delete. Returns a list of dicts:
+    they may delete. *stretch* says the messages are drawn again in place of
+    a stretch of a list already on screen: the first opens a group of its
+    own, as it does there, and its day gets no separator, which stays on
+    screen above it. *lead* is then the message right above them, which says
+    whether that first group repeats its author. Returns a list of dicts:
       {'type': 'date', 'date': date_obj}
       {'type': 'messages', 'author': user, 'is_own': bool, 'deletable': bool,
        'messages': [msg, ...]}
     """
+    messages = with_reader_html(list(messages), current_user)
     groups = []
     current_date = None
     current_group = None
+    # What sits right above the first group, when nothing in *groups* does.
+    above = None
+    if stretch and messages:
+        current_date = timezone.localdate(messages[0].created_at)
+        if (
+            lead is not None
+            and lead.kind != Message.Kind.SYSTEM
+            and timezone.localdate(lead.created_at) == current_date
+        ):
+            above = {"type": "messages", "author": lead.author}
 
-    for msg in with_reader_html(list(messages), current_user):
+    for msg in messages:
         msg_date = timezone.localdate(msg.created_at)
 
         # Insert date separator when the day changes
@@ -382,7 +402,7 @@ def group_messages(messages, current_user, role=None):
         else:
             if current_group:
                 groups.append(current_group)
-            previous = current_group or (groups[-1] if groups else None)
+            previous = current_group or (groups[-1] if groups else above)
             current_group = {
                 "type": "messages",
                 "author": msg.author,
@@ -438,39 +458,114 @@ def _window(paginator, page):
     }
 
 
+# The most items one request draws again, and the most messages they hold.
+MAX_ITEMS = 50
+MAX_ITEM_MESSAGES = 100
+
+
+def _mark_read_receipts(messages, user, conversation_uuid):
+    """Set on each of the user's own *messages* how many members read it."""
+    own_msgs = [m for m in messages if m.author_id == user.id and not m.deleted_at]
+    if not own_msgs:
+        return
+    member_read_ats = list(
+        ConversationMember.objects.filter(
+            conversation_id=conversation_uuid,
+            left_at__isnull=True,
+        )
+        .exclude(user=user)
+        .values_list("last_read_at", flat=True)
+    )
+    total_recipients = len(member_read_ats)
+    for msg in own_msgs:
+        read_count = sum(1 for ra in member_read_ats if ra and ra >= msg.created_at)
+        msg.read_count = read_count
+        msg.total_recipients = total_recipients
+        msg.all_read = read_count == total_recipients and total_recipients > 0
+
+
+def _flow_context(request, conversation_uuid):
+    """What every message of the flow is drawn with, whatever part is asked."""
+    return {
+        "current_user": request.user,
+        "quick_emojis": quick_reactions_for(request.user),
+        "pinned_message_ids": set(
+            PinnedMessage.objects.filter(conversation_id=conversation_uuid).values_list(
+                "message_id", flat=True
+            )
+        ),
+        "conversation_kind": Conversation.objects.filter(pk=conversation_uuid)
+        .values_list("kind", flat=True)
+        .first()
+        or "dm",
+        "conversation_uuid": str(conversation_uuid),
+    }
+
+
+def _named_items(request):
+    """The ``item`` parameters: each the uuids of the messages one item shows,
+    in the order it shows them. A malformed uuid names nothing."""
+    items = []
+    for raw in request.GET.getlist("item"):
+        uuids = [
+            uuid
+            for uuid in (parse_uuid_or_none(part) for part in raw.split(","))
+            if uuid is not None
+        ]
+        if uuids:
+            items.append(list(dict.fromkeys(uuids)))
+    if len(items) > MAX_ITEMS or sum(map(len, items)) > MAX_ITEM_MESSAGES:
+        raise BadRequest("Too many items.")
+    return items
+
+
 @login_required
 def conversation_messages_view(request, conversation_uuid):
-    """Partial: server-rendered grouped messages for a conversation."""
+    """Partial: server-rendered grouped messages for a conversation.
+
+    A page of the flow by default (``limit`` and ``offset``, or the page
+    holding ``message``). Two other shapes draw again what the list on screen
+    already shows, each item (a message group, a system line) in an element
+    that takes the place of the one on screen with its id:
+
+    - ``since=<uuid>``: the messages from that one on, for the item it opens
+      and the ones after it, to bring in what arrived since.
+    - ``item=<uuid>,<uuid>`` (repeated): items on screen, each named by the
+      messages it shows, drawn again after a change to one of them.
+
+    With either, ``top=<uuid>`` names the item no other item is above on
+    screen: it repeats its author, as it did when the window was drawn,
+    whatever comes before it out of the window.
+    """
     membership = get_active_membership(request.user, conversation_uuid)
     if not membership:
         return HttpResponseForbidden()
 
-    qs = (
-        Message.objects.filter(conversation_id=conversation_uuid)
-        .select_related(
-            "author",
-            "author__bot_profile",
-            "reply_to",
-            "reply_to__author",
-            "conversation",
-            "interaction",
-            "interaction__interacted_by",
-        )
-        .prefetch_related(
-            "reactions__user",
-            "attachments",
-            "link_previews__preview",
-            _ai_usage_prefetch(),
-        )
+    scope = Message.objects.filter(conversation_id=conversation_uuid)
+    inline = show_thread_replies_inline(request.user)
+    flow = scope if inline else scope.filter(thread_root__isnull=True)
+    qs = flow.select_related(
+        "author",
+        "author__bot_profile",
+        "reply_to",
+        "reply_to__author",
+        "conversation",
+        "interaction",
+        "interaction__interacted_by",
+    ).prefetch_related(
+        "reactions__user",
+        "attachments",
+        "link_previews__preview",
+        _ai_usage_prefetch(),
     )
 
-    inline = show_thread_replies_inline(request.user)
-    if not inline:
-        qs = qs.filter(thread_root__isnull=True)
+    if "since" in request.GET:
+        return _messages_since(request, conversation_uuid, membership, flow, qs)
+    if "item" in request.GET:
+        return _messages_items(request, conversation_uuid, membership, flow, qs)
 
     # ?message= is looked up in this conversation only: a message of another
     # one opens the latest page, exactly like a message that does not exist.
-    scope = Message.objects.filter(conversation_id=conversation_uuid)
     target = find_message(scope, request.GET.get("message"))
     anchor = target
     # A reply outside the flow is reached through its thread: the flow opens
@@ -478,43 +573,7 @@ def conversation_messages_view(request, conversation_uuid):
     if target is not None and target.thread_root_id and not inline:
         anchor = find_message(scope, target.thread_root_id)
     messages_page, paginator = page_messages(request, qs, anchor)
-
-    # Read receipt data: for own messages, compute read counts in bulk
-    own_msgs = [
-        m for m in messages_page if m.author_id == request.user.id and not m.deleted_at
-    ]
-    if own_msgs:
-        member_read_ats = list(
-            ConversationMember.objects.filter(
-                conversation_id=conversation_uuid,
-                left_at__isnull=True,
-            )
-            .exclude(user=request.user)
-            .values_list("last_read_at", flat=True)
-        )
-        total_recipients = len(member_read_ats)
-        for msg in own_msgs:
-            read_count = sum(1 for ra in member_read_ats if ra and ra >= msg.created_at)
-            msg.read_count = read_count
-            msg.total_recipients = total_recipients
-            msg.all_read = read_count == total_recipients and total_recipients > 0
-
-    conversation_kind = (
-        Conversation.objects.filter(
-            pk=conversation_uuid,
-        )
-        .values_list("kind", flat=True)
-        .first()
-        or "dm"
-    )
-
-    groups = group_messages(messages_page, request.user, membership.role)
-
-    pinned_message_ids = set(
-        PinnedMessage.objects.filter(conversation_id=conversation_uuid).values_list(
-            "message_id", flat=True
-        )
-    )
+    _mark_read_receipts(messages_page, request.user, conversation_uuid)
 
     from workspace.ai.services.chat_generations import active_chat_tasks
 
@@ -530,16 +589,75 @@ def conversation_messages_view(request, conversation_uuid):
         request,
         "chat/ui/partials/message_list.html",
         {
-            "groups": groups,
+            **_flow_context(request, conversation_uuid),
+            "groups": group_messages(messages_page, request.user, membership.role),
             "window": _window(paginator, messages_page),
             "target": target,
-            "current_user": request.user,
-            "quick_emojis": quick_reactions_for(request.user),
-            "pinned_message_ids": pinned_message_ids,
-            "conversation_kind": conversation_kind,
-            "conversation_uuid": str(conversation_uuid),
             "bot_processing": bot_processing,
         },
+    )
+
+
+def _lead(request, flow, key, first):
+    """The message above the item *key* opens, whose first message is
+    *first*: None when nothing is on screen above it (``top``)."""
+    if first is None or parse_uuid_or_none(request.GET.get("top")) == key:
+        return None
+    return message_before(flow, first)
+
+
+def _messages_since(request, conversation_uuid, membership, flow, qs):
+    first = find_message(flow, request.GET.get("since"))
+    if first is None:
+        raise Http404
+    page, paginator = page_messages(request, qs, first=first)
+    _mark_read_receipts(page, request.user, conversation_uuid)
+    groups = group_messages(
+        page,
+        request.user,
+        membership.role,
+        stretch=True,
+        lead=_lead(request, flow, first.uuid, first),
+    )
+    return render(
+        request,
+        "chat/ui/partials/message_list_since.html",
+        {
+            **_flow_context(request, conversation_uuid),
+            "item": {"key": first.uuid, "groups": groups},
+            "window": _window(paginator, page),
+        },
+    )
+
+
+def _messages_items(request, conversation_uuid, membership, flow, qs):
+    named = _named_items(request)
+    found = {
+        message.uuid: message
+        for message in qs.filter(uuid__in=[uuid for item in named for uuid in item])
+    }
+    _mark_read_receipts(found.values(), request.user, conversation_uuid)
+    items = []
+    for uuids in named:
+        messages = sorted(
+            (found[uuid] for uuid in uuids if uuid in found),
+            key=lambda message: (message.created_at, message.uuid),
+        )
+        lead = _lead(request, flow, uuids[0], messages[0] if messages else None)
+        items.append(
+            {
+                # The id it has on screen: from its first message there,
+                # gone or not.
+                "key": uuids[0],
+                "groups": group_messages(
+                    messages, request.user, membership.role, stretch=True, lead=lead
+                ),
+            }
+        )
+    return render(
+        request,
+        "chat/ui/partials/message_list_items.html",
+        {**_flow_context(request, conversation_uuid), "items": items},
     )
 
 

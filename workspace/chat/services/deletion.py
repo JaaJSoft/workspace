@@ -128,7 +128,11 @@ def remove_message(message, *, actor=None):
     blobs on storage.
     """
     # Deleting empties the instance: the event is told from what named it.
-    removed = SimpleNamespace(uuid=message.pk, conversation_id=message.conversation_id)
+    removed = SimpleNamespace(
+        uuid=message.pk,
+        conversation_id=message.conversation_id,
+        thread_root_id=message.thread_root_id,
+    )
     _soft_delete(message)
     message.delete()
     emit(MessageDeleted, removed, actor=actor)

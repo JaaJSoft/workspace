@@ -1,9 +1,9 @@
 'use strict';
 
 // A read receipt that arrives while the message list is reloading was not
-// seen by that reload's response. The refresh it calls for must be a request
-// of its own: alpine-ajax hands a GET for a URL already in flight the answer
-// of that first request, written before the read.
+// seen by that reload's response. The render it calls for must be a request
+// of its own, sent once the reload landed: answered after it, the reload
+// would put back the receipt as it was before the read.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -14,12 +14,26 @@ function node(id, dataset = {}) {
 }
 
 function buildApp() {
+  const page = { pendingReceipt: false };
+  // The group of message m1, whose receipt waits on readers once the reload
+  // brought it.
+  const item = {
+    id: 'msg-item-m1',
+    querySelectorAll: () => [],
+  };
+  const receipt = { closest: (selector) => (selector === '[data-list-item]' ? item : null) };
+  const bubble = { closest: (selector) => (selector === '[data-list-item]' ? item : null) };
+  const items = node('message-list-items');
+  items.querySelectorAll = (selector) => (
+    selector === '[data-read-pending]' && page.pendingReceipt ? [receipt] : []
+  );
   const nodes = {
     'message-list': node('message-list'),
     'message-list-state': node('message-list-state', { offset: '0', end: '20', hasNewer: 'false' }),
-    'message-list-items': node('message-list-items'),
+    'message-list-items': items,
+    'msg-m1': bubble,
+    'msg-item-m1': item,
   };
-  const page = { pendingReceipt: false };
   const timers = [];
   const ctx = loadScripts(
     ['workspace/chat/ui/static/chat/ui/js/messages.js', 'workspace/chat/ui/static/chat/ui/js/sse.js'],
@@ -28,7 +42,6 @@ function buildApp() {
       clearTimeout: () => {},
       document: {
         getElementById: (id) => nodes[id] || null,
-        querySelector: (selector) => (selector === '[data-read-pending]' && page.pendingReceipt ? {} : null),
       },
     },
   );
@@ -85,7 +98,7 @@ test('a read during a reload is refreshed by a request sent after that reload la
   await runTimers();
 
   assert.equal(requests.length, 2);
-  assert.notStrictEqual(requests[1], requests[0]);
+  assert.equal(requests[1].url, '/chat/c1/messages?item=m1&top=m1');
 });
 
 test('a read during a full load (jump to the present) is refreshed once that load landed', async () => {
@@ -103,5 +116,5 @@ test('a read during a full load (jump to the present) is refreshed once that loa
   await runTimers();
 
   assert.equal(requests.length, 2);
-  assert.notStrictEqual(requests[1], requests[0]);
+  assert.equal(requests[1].url, '/chat/c1/messages?item=m1&top=m1');
 });

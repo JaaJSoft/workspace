@@ -45,6 +45,12 @@ window.chatSseMixin = function chatSseMixin() {
     _sseRefreshTimer: null,
     _sseRefreshPins: false,
     _sseRefreshConv: null,
+    // The messages the events of a burst changed, and whether one of them
+    // calls for the whole list (_scheduleSseRefresh).
+    _sseRefreshUuids: new Set(),
+    // Deleted messages whose quotes are drawn again with them.
+    _sseRefreshQuoted: new Set(),
+    _sseRefreshWhole: false,
     _conversationReloadTimers: {},
     // The latest reload asked of each conversation: an answer that comes
     // back after a later one is dropped.
@@ -140,7 +146,7 @@ window.chatSseMixin = function chatSseMixin() {
             this._missedLive = true;
           } else {
             const wasAtBottom = this._isNearBottom();
-            await this._refreshCurrentMessages();
+            await this._showLive(detail.uuid);
             this._animateMessageEntry(detail.uuid);
             if (wasAtBottom) this.scrollToBottom();
           }
@@ -169,7 +175,7 @@ window.chatSseMixin = function chatSseMixin() {
       const shown = document.getElementById(`${this._messageIdPrefix()}-${detail.uuid}`);
       if (this._isOpenConversation(detail) && !shown) {
         if (this.hasNewerMessages) this._missedLive = true;
-        else await this._refreshMessagesPreservingScroll();
+        else await this._showLatestPreservingScroll(detail.uuid);
       }
       await this._listConversation(detail.conversation);
       this.refreshConversationItems([detail.conversation], { bump: false });
@@ -192,9 +198,16 @@ window.chatSseMixin = function chatSseMixin() {
             }),
           );
         }
-        // The flow shows the message, or the reply count of its thread.
-        if (this.hasNewerMessages) this._missedLive = true;
-        else await this._refreshMessagesPreservingScroll();
+        // The flow shows the message, and its thread's root its count of
+        // replies.
+        if (!route.mainFlow) {
+          // Not in the flow: nothing arrives past its end.
+        } else if (this.hasNewerMessages) {
+          this._missedLive = true;
+        } else {
+          await this._showLatestPreservingScroll(detail.uuid);
+        }
+        if (route.bumpRoot) await this._rerenderMessages([route.bumpRoot]);
       }
       await this._listConversation(detail.conversation);
       this.refreshConversationItems([detail.conversation]);
@@ -218,14 +231,28 @@ window.chatSseMixin = function chatSseMixin() {
       this._showEdit(message);
     },
 
-    // A refresh for an SSE event (reactions, edits, link previews, pins,
-    // read receipts) that keeps a reader at the end there, so a live
-    // conversation keeps scrolling with new messages. A reader further up
-    // is put back on their message by _refreshCurrentMessages itself.
+    // A reload for an SSE event that keeps a reader at the end there, so a
+    // live conversation keeps scrolling with new messages. A reader further
+    // up is put back on their message by _refreshCurrentMessages itself.
     async _refreshMessagesPreservingScroll() {
-      const wasAtBottom = this._isNearBottom();
-      await this._refreshCurrentMessages();
-      if (wasAtBottom) this.$nextTick(() => this.scrollToBottom());
+      return this._keepingBottom(() => this._refreshCurrentMessages());
+    },
+
+    // The same for messages that arrived: nothing above the end moves.
+    async _showLatestPreservingScroll(uuid) {
+      return this._keepingBottom(() => this._showLive(uuid));
+    },
+
+    // The messages past the end of the list, for a live message that has to
+    // be among them. One saved after a message sent later sorts before it,
+    // and so before where the catch-up starts: drawn nowhere, it calls for
+    // a reload, which puts it in its place.
+    async _showLive(uuid) {
+      const conversation = this.activeConversation?.uuid;
+      await this._showLatestMessages();
+      if (!uuid || this.hasNewerMessages || this._surfaceGone?.()) return;
+      if (this.activeConversation?.uuid !== conversation) return;
+      if (!document.getElementById(`${this._messageIdPrefix()}-${uuid}`)) await this._refreshCurrentMessages();
     },
 
     _isOpenConversation(detail) {
@@ -233,31 +260,57 @@ window.chatSseMixin = function chatSseMixin() {
     },
 
     // One SSE poll can carry a burst of reactions, pins, deletions and reads:
-    // they share one refetch instead of one each.
-    _scheduleSseRefresh({ pins = false } = {}) {
+    // they share one render of the items of the messages they changed, or
+    // one reload when one of them changed the whole list.
+    _scheduleSseRefresh({ pins = false, uuids = [], quotedBy = [], whole = false } = {}) {
       this._sseRefreshConv = this.activeConversation.uuid;
       this._sseRefreshPins ||= pins;
+      this._sseRefreshWhole ||= whole;
+      for (const uuid of uuids) {
+        if (uuid) this._sseRefreshUuids.add(uuid);
+      }
+      for (const uuid of quotedBy) {
+        if (uuid) this._sseRefreshQuoted.add(uuid);
+      }
       if (this._sseRefreshTimer) return;
       this._sseRefreshTimer = setTimeout(() => {
         const refreshPins = this._sseRefreshPins;
+        const reload = this._sseRefreshWhole;
+        const changed = [...this._sseRefreshUuids];
+        const quotedBy = [...this._sseRefreshQuoted];
         this._sseRefreshTimer = null;
         this._sseRefreshPins = false;
+        this._sseRefreshWhole = false;
+        this._sseRefreshUuids.clear();
+        this._sseRefreshQuoted.clear();
         // A conversation opened since then was loaded fresh.
         if (this.activeConversation?.uuid !== this._sseRefreshConv) return;
         if (refreshPins) this.loadPinnedMessages(this._sseRefreshConv);
-        this._refreshMessagesPreservingScroll();
+        if (reload) this._refreshMessagesPreservingScroll();
+        else this._rerenderPreservingScroll(changed, { quotedBy });
       }, 300);
     },
 
+    // A deleted message splits its group, and every quote of it says so;
+    // a reply takes a reply off its thread's count. The quotes are looked
+    // up when the render runs, once a load in flight has drawn its own.
     handleSSEMessageDeleted(detail) {
-      if (this._isOpenConversation(detail)) {
-        // Re-fetch to get proper grouping after deletion
-        this._scheduleSseRefresh({ pins: true });
+      if (!this._isOpenConversation(detail)) return;
+      // A server that does not say which thread the message was in leaves
+      // the root's count of replies to a reload.
+      if (!('thread_root' in detail)) {
+        this._scheduleSseRefresh({ pins: true, whole: true });
+        return;
       }
+      this._scheduleSseRefresh({
+        pins: true,
+        uuids: [detail.uuid, detail.thread_root],
+        quotedBy: [detail.uuid],
+      });
     },
 
     handleSSEReaction(detail) {
-      if (this._isOpenConversation(detail)) this._scheduleSseRefresh();
+      if (this._isOpenConversation(detail)) this._scheduleSseRefresh({ uuids: [detail.message] });
     },
 
     handleSSEUnread(detail) {
@@ -274,22 +327,26 @@ window.chatSseMixin = function chatSseMixin() {
       }
     },
 
+    // A server that does not say which message has its preview reloads.
     handleSSELinkPreview(detail) {
-      if (this._isOpenConversation(detail)) this._scheduleSseRefresh();
+      if (!this._isOpenConversation(detail)) return;
+      if (detail.message) this._scheduleSseRefresh({ uuids: [detail.message] });
+      else this._scheduleSseRefresh({ whole: true });
     },
 
     handleSSEMessagePinned(detail) {
-      if (this._isOpenConversation(detail)) this._scheduleSseRefresh({ pins: true });
+      if (this._isOpenConversation(detail)) this._scheduleSseRefresh({ pins: true, uuids: [detail.uuid] });
     },
 
     handleSSEMessageUnpinned(detail) {
-      if (this._isOpenConversation(detail)) this._scheduleSseRefresh({ pins: true });
+      if (this._isOpenConversation(detail)) this._scheduleSseRefresh({ pins: true, uuids: [detail.uuid] });
     },
 
     // A read only changes a receipt on the user's own messages that is still
-    // waiting on readers (_read_receipt.html marks it). A refresh in flight
-    // was answered before this read, so the receipts are judged once it has
-    // landed, and the refresh they call for is a request of its own.
+    // waiting on readers (_read_receipt.html marks it): the groups holding
+    // one are drawn again. A load in flight was answered before this read,
+    // so the receipts are judged once it has landed, and the render they
+    // call for is a request of its own.
     async handleSSERead(detail) {
       const isOpen = () => this.activeConversation?.uuid === detail.uuid;
       if (!isOpen()) return;
@@ -297,8 +354,13 @@ window.chatSseMixin = function chatSseMixin() {
         await this._messagesIdle();
         if (!isOpen()) return;
       }
-      if (!document.querySelector('[data-read-pending]')) return;
-      this._scheduleSseRefresh();
+      const list = document.getElementById(this._messageListItemsId());
+      const waiting = Array.from(list?.querySelectorAll('[data-read-pending]') || [], (receipt) => {
+        const item = receipt.closest('[data-list-item]');
+        return item ? this._itemMessages(item)[0] : null;
+      }).filter(Boolean);
+      if (!waiting.length) return;
+      this._scheduleSseRefresh({ uuids: waiting });
     },
 
     // A conversation's title changed server-side (AI regeneration, rename by
@@ -572,7 +634,7 @@ window.chatSseMixin = function chatSseMixin() {
 
     // Every message of a conversation was removed, from another page.
     handleSSEConversationCleared(detail) {
-      if (this.activeConversation?.uuid === detail.uuid) this._scheduleSseRefresh({ pins: true });
+      if (this.activeConversation?.uuid === detail.uuid) this._scheduleSseRefresh({ pins: true, whole: true });
       this.refreshConversationItems([detail.uuid], { bump: false });
     },
 

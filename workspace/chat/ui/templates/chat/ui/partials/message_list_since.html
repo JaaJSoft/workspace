@@ -1,0 +1,6 @@
+{% comment %}
+  The messages from one on screen on (?since=): where the list now ends, and the item that message opens drawn again
+  with every message after it. Merge targets of _showLatestMessages in messages.js.
+{% endcomment %}
+{% include "chat/ui/partials/_message_list_state.html" with list_id="message-list" %}
+{% include "chat/ui/partials/_message_list_stretch.html" %}

@@ -46,7 +46,7 @@ function buildApp({ fetched = null, fetchOk = true, shown = [], answer = null } 
     showInfoPanel: true,
     hasNewerMessages: false,
     _messageIdPrefix: () => 'msg',
-    _refreshMessagesPreservingScroll: async () => { calls.messageRefreshes += 1; },
+    _showLatestPreservingScroll: async () => { calls.messageRefreshes += 1; },
     closeConversation: () => { calls.closed += 1; },
     refreshConversationList: () => { calls.listRefreshes += 1; },
     // Copied out of the script's realm, which the assertions compare across.

@@ -29,6 +29,7 @@ function buildApp({ attended = true, readSucceeds = true } = {}) {
     _messageIdPrefix: () => 'msg',
     _isNearBottom: () => false,
     _refreshCurrentMessages: async () => {},
+    _showLatestMessages: async () => {},
     _animateMessageEntry: () => {},
     scrollToBottom: () => {},
     markAsRead: async (id) => { calls.markAsRead.push(id); return page.readSucceeds; },
@@ -124,6 +125,7 @@ test('a message past the end of a stretch of the past is still counted unread', 
   const { app, calls } = buildApp({ attended: false });
   let refreshed = 0;
   app._refreshCurrentMessages = async () => { refreshed += 1; };
+  app._showLatestMessages = async () => { refreshed += 1; };
   app.hasNewerMessages = true;
 
   await app.handleSSEMessage(incoming);

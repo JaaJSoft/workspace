@@ -25,7 +25,7 @@ function buildApp({ rendered = false, sending = false, open = 'conv-1', panel = 
       panel ? { mainFlow: false, bumpRoot: 'root-1', panel: true } : { mainFlow: true, bumpRoot: null, panel: false }
     ),
   });
-  const calls = { markAsRead: [], refreshed: 0, rows: [], threadUnread: [] };
+  const calls = { markAsRead: [], shown: 0, rerendered: [], rows: [], threadUnread: [] };
   const app = ctx.chatSseMixin();
   Object.assign(app, {
     currentUserId: ME,
@@ -37,7 +37,9 @@ function buildApp({ rendered = false, sending = false, open = 'conv-1', panel = 
     isBotMessage: () => false,
     _messageEls: () => (rendered ? [{}] : []),
     _isNearBottom: () => false,
-    _refreshCurrentMessages: async () => { calls.refreshed++; },
+    _showLive: async () => { calls.shown++; },
+    _keepingBottom: (run) => run(),
+    _rerenderMessages: async (uuids) => { calls.rerendered.push(Array.from(uuids)); },
     $nextTick: () => {},
     markAsRead: async (id) => { calls.markAsRead.push(id); return true; },
     markThreadRead: () => { calls.markAsRead.push('thread'); },
@@ -57,7 +59,7 @@ test('a message sent from another page shows in the open conversation', async ()
 
   await app.handleSSEMessage(mine());
 
-  assert.equal(calls.refreshed, 1);
+  assert.equal(calls.shown, 1);
   assert.deepStrictEqual(calls.rows, [['conv-1']]);
 });
 
@@ -76,7 +78,7 @@ test('one\'s own message in another conversation is not unread', async () => {
   await app.handleSSEMessage(mine('conv-2'));
 
   assert.equal(app.conversations[1].unread_count, 0);
-  assert.equal(calls.refreshed, 0);
+  assert.equal(calls.shown, 0);
   assert.deepStrictEqual(calls.rows, [['conv-2']]);
 });
 
@@ -86,7 +88,7 @@ test('the page sending a message leaves its echo to the answer of the request', 
 
   await app.handleSSEMessage(mine());
 
-  assert.equal(calls.refreshed, 0);
+  assert.equal(calls.shown, 0);
 });
 
 test('a message the page already shows is not loaded again', async () => {
@@ -94,7 +96,7 @@ test('a message the page already shows is not loaded again', async () => {
 
   await app.handleSSEMessage(mine());
 
-  assert.equal(calls.refreshed, 0);
+  assert.equal(calls.shown, 0);
 });
 
 test('one\'s own reply from another page reaches the open thread, uncounted', async () => {
@@ -108,6 +110,9 @@ test('one\'s own reply from another page reaches the open thread, uncounted', as
   );
   assert.deepStrictEqual(calls.threadUnread, []);
   assert.deepStrictEqual(calls.markAsRead, []);
+  // Out of the flow: the flow only draws its root again, for its count.
+  assert.equal(calls.shown, 0);
+  assert.deepStrictEqual(calls.rerendered, [['root-1']]);
 });
 
 test('a message with no author is someone else\'s', async () => {

@@ -50,6 +50,9 @@ class MessageUpdated(_AboutAMessage):
 class MessageDeleted(_AboutAMessage):
     type = "chat.message.deleted"
 
+    # The thread whose count of replies it leaves, null outside one.
+    thread_root = serializers.UUIDField(source="thread_root_id", allow_null=True)
+
 
 class MessagePinned(_AboutAMessage):
     type = "chat.message.pinned"
@@ -68,6 +71,7 @@ class LinkPreviewGenerated(Event):
 
     type = "chat.link_preview.generated"
 
+    message = serializers.UUIDField(source="pk")
     conversation = serializers.UUIDField(source="conversation_id")
 
     @staticmethod

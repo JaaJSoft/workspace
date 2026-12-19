@@ -15,7 +15,9 @@ import sys
 from django.conf import settings
 from django.test import SimpleTestCase
 
-# Imported by the code that runs them, never by a web worker at boot.
+# Imported by the code that runs them, never by the app at boot. The gunicorn
+# master loads the detection model (magika, onnxruntime) on purpose, in its
+# when_ready hook, for its workers to share.
 TASK_ONLY = (
     "aiohttp",  # through pywebpush
     "magika",

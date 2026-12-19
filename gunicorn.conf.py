@@ -113,7 +113,15 @@ def freeze_loaded_app():
 
 
 def when_ready(server):
-    """In the master, once the app is loaded and before the first fork."""
+    """In the master, once the app is loaded and before the first fork.
+
+    The model that detects the type of every upload is loaded here too, so
+    that the workers share it: loaded on a worker's first upload, each would
+    hold a copy of its own.
+    """
+    from workspace.files.services.detection import load_model
+
+    load_model()
     freeze_loaded_app()
 
 

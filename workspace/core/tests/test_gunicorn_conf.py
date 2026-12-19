@@ -249,6 +249,18 @@ print(json.dumps({"tracked": tracked, "imported_urlconf": "workspace.urls" not i
 """
 
 
+MODEL_AFTER_WHEN_READY = """
+import json, runpy, sys
+import django
+django.setup()
+from workspace.wsgi import application
+from workspace.files.services import detection
+conf = runpy.run_path(sys.argv[1])
+conf["when_ready"](None)
+print(json.dumps(detection._magika is not None))
+"""
+
+
 class FreezeTests(SimpleTestCase):
     """The master, then each worker, take what they loaded out of the cycle
     collector's reach."""
@@ -278,6 +290,21 @@ class FreezeTests(SimpleTestCase):
                 self.conf[hook](SimpleNamespace())
 
                 self.assertIsNone(collected())
+
+    def test_the_master_loads_the_detection_model_before_the_fork(self):
+        # Every upload runs it: loaded on a worker's first upload, each
+        # worker would hold a copy of its own.
+        env = {**os.environ, "DJANGO_SETTINGS_MODULE": "workspace.settings"}
+        result = subprocess.run(
+            [sys.executable, "-c", MODEL_AFTER_WHEN_READY, str(CONF_PATH)],
+            cwd=settings.BASE_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
+        )
+        self.assertEqual(result.stdout.strip().splitlines()[-1], "true")
 
     def test_the_views_are_imported_before_the_freeze(self):
         # Django imports the URLconf on the first request: frozen at boot

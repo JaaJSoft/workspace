@@ -21,6 +21,8 @@ from workspace.mail.services.counts import refresh_label_counts
 User = get_user_model()
 
 URL = "/api/v1/mail/accounts"
+IMAP_PROBE = "workspace.mail.services.imap_connection.test_imap_connection"
+SMTP_PROBE = "workspace.mail.services.smtp.test_smtp_connection"
 FIELDS = {
     "uuid",
     "email",
@@ -115,16 +117,32 @@ class AccountListTests(AccountApiTestCase):
         self.assertIn(self.client.get(self.url()).status_code, (401, 403))
 
 
+def _servers_let_in(test):
+    """Both servers accept whatever account the test writes."""
+    for target in (IMAP_PROBE, SMTP_PROBE):
+        probe = patch(target, return_value=(True, None))
+        probe.start()
+        test.addCleanup(probe.stop)
+
+
+def _payload(**overrides):
+    return {
+        "email": "new@example.org",
+        "imap_host": "imap.example.org",
+        "smtp_host": "smtp.example.org",
+        "username": "new",
+        "password": "hunter2",
+        **overrides,
+    }
+
+
 class AccountWriteTests(AccountApiTestCase):
+    def setUp(self):
+        super().setUp()
+        _servers_let_in(self)
+
     def _payload(self, **overrides):
-        return {
-            "email": "new@example.org",
-            "imap_host": "imap.example.org",
-            "smtp_host": "smtp.example.org",
-            "username": "new",
-            "password": "hunter2",
-            **overrides,
-        }
+        return _payload(**overrides)
 
     def test_create_answers_the_account_and_keeps_its_password_sealed(self):
         resp = self.client.post(
@@ -278,8 +296,139 @@ class AccountWriteTests(AccountApiTestCase):
         self.assertTrue(MailAccount.objects.filter(pk=self.foreign.pk).exists())
 
 
-IMAP_PROBE = "workspace.mail.services.imap_connection.test_imap_connection"
-SMTP_PROBE = "workspace.mail.services.smtp.test_smtp_connection"
+class AccountConnectionCheckTests(AccountApiTestCase):
+    """An account is kept only once its servers let it in: on creation, and
+    on a change to its servers or credentials."""
+
+    def _probes(self, imap=(True, None), smtp=(True, None)):
+        def probe(target, outcome):
+            if isinstance(outcome, Exception):
+                return patch(target, side_effect=outcome)
+            return patch(target, return_value=outcome)
+
+        imap_probe = probe(IMAP_PROBE, imap).start()
+        smtp_probe = probe(SMTP_PROBE, smtp).start()
+        self.addCleanup(patch.stopall)
+        return imap_probe, smtp_probe
+
+    def test_a_refused_sign_in_creates_nothing_and_says_which_server(self):
+        for protocol in ("imap", "smtp"):
+            with self.subTest(protocol=protocol):
+                refused = {protocol: (False, "[AUTHENTICATIONFAILED] at 10.1.2.3")}
+                self._probes(**refused)
+
+                resp = self.client.post(URL, _payload(), format="json")
+
+                self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+                detail = resp.json()["detail"]
+                self.assertIn(protocol.upper(), detail)
+                self.assertNotIn("10.1.2.3", detail)
+                self.assertFalse(
+                    MailAccount.objects.filter(email="new@example.org").exists()
+                )
+                patch.stopall()
+
+    def test_smtp_is_not_tried_once_imap_refused(self):
+        _imap, smtp = self._probes(imap=(False, "refused"))
+
+        self.client.post(URL, _payload(), format="json")
+
+        smtp.assert_not_called()
+
+    def test_a_server_mail_may_not_call_says_why(self):
+        refusal = UnsafeUrl("private network")
+        self._probes(smtp=refusal)
+
+        resp = self.client.post(URL, _payload(), format="json")
+
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(resp.json()["detail"], str(refusal.user_message))
+        self.assertFalse(MailAccount.objects.filter(email="new@example.org").exists())
+
+    def test_the_servers_are_tried_with_what_was_sent(self):
+        imap, smtp = self._probes()
+
+        resp = self.client.post(URL, _payload(imap_port=143), format="json")
+
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED, resp.content)
+        tried = imap.call_args.args[0]
+        self.assertEqual(
+            (tried.imap_host, tried.imap_port, tried.username, tried.get_password()),
+            ("imap.example.org", 143, "new", "hunter2"),
+        )
+        smtp.assert_called_once()
+
+    def test_a_created_account_carries_its_successful_check(self):
+        self._probes()
+
+        resp = self.client.post(URL, _payload(), format="json")
+
+        self.assertIsNone(resp.json()["imap_error"])
+        self.assertIsNone(resp.json()["smtp_error"])
+        self.assertIsNotNone(resp.json()["last_checked_at"])
+
+    def test_a_refused_change_of_credentials_keeps_the_old_ones(self):
+        for change in (
+            {"password": "wrong"},
+            {"username": "someone-else"},
+            {"imap_host": "imap.elsewhere.org"},
+            {"has_smtp_starttls": False},
+            {"smtp_port": 25},
+        ):
+            with self.subTest(change=change):
+                self._probes(imap=(False, "refused"))
+
+                resp = self.client.patch(self.url(), change, format="json")
+
+                self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn("IMAP", resp.json()["detail"])
+                account = MailAccount.objects.get(pk=self.account.pk)
+                self.assertEqual(
+                    (
+                        account.get_password(),
+                        account.username,
+                        account.imap_host,
+                        account.smtp_use_tls,
+                        account.smtp_port,
+                    ),
+                    ("secret", "me@example.com", "imap.example.com", True, 587),
+                )
+                patch.stopall()
+
+    def test_an_accepted_change_of_credentials_is_kept_with_its_check(self):
+        self.account.imap_error = "Connection failed"
+        self.account.save()
+        self._probes()
+
+        resp = self.client.patch(self.url(), {"password": "rotated"}, format="json")
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.content)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.get_password(), "rotated")
+        self.assertIsNone(self.account.imap_error)
+        self.assertIsNotNone(self.account.last_checked_at)
+
+    def test_a_change_that_leaves_the_servers_alone_tries_nothing(self):
+        imap, smtp = self._probes(imap=(False, "refused"))
+        # What the edit form sends: every field, the servers as they are.
+        resp = self.client.patch(
+            self.url(),
+            {
+                "display_name": "Me",
+                "imap_host": "imap.example.com",
+                "imap_port": 993,
+                "has_imap_ssl": True,
+                "smtp_host": "smtp.example.com",
+                "smtp_port": 587,
+                "has_smtp_starttls": True,
+                "username": "me@example.com",
+            },
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.content)
+        imap.assert_not_called()
+        smtp.assert_not_called()
 
 
 class AccountTestEndpointTests(AccountApiTestCase):

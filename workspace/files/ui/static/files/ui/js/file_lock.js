@@ -17,6 +17,7 @@ window.fileLock = function(fileUuid, getCSRFToken) {
   let _beforeUnloadHandler = null;
   let _sseHandlers = [];
   let _hasLock = false;
+  let _disposed = false;
   const _lockUrl = '/api/v1/files/' + fileUuid + '/lock';
 
   function _fetch(method) {
@@ -38,6 +39,14 @@ window.fileLock = function(fileUuid, getCSRFToken) {
       window.removeEventListener(h.event, h.handler);
     });
     _sseHandlers = [];
+  }
+
+  // A PUT answer can land after the editor closed: a lock granted then is handed
+  // back, never renewed by a heartbeat that would keep the closed editor alive.
+  function _stillOpen(resp) {
+    if (!_disposed) return true;
+    if (resp.ok) _fetch('DELETE').catch(function() {});
+    return false;
   }
 
   function startHeartbeat(self, onConflict) {
@@ -87,6 +96,7 @@ window.fileLock = function(fileUuid, getCSRFToken) {
       });
 
       _fetch('PUT').then(function(resp) {
+        if (!_stillOpen(resp)) return;
         if (resp.ok) {
           _hasLock = true;
           self.lockOwner = null;
@@ -116,6 +126,7 @@ window.fileLock = function(fileUuid, getCSRFToken) {
         _hasLock = false;
         return _fetch('PUT');
       }).then(function(resp) {
+        if (!_stillOpen(resp)) return;
         if (resp.ok) {
           _hasLock = true;
           self.lockOwner = null;
@@ -138,6 +149,7 @@ window.fileLock = function(fileUuid, getCSRFToken) {
      * Release the lock and stop heartbeat. Call in dispose().
      */
     dispose: function() {
+      _disposed = true;
       _removeSSEListeners();
       stopHeartbeat();
       if (_hasLock) {

@@ -8,124 +8,142 @@
 {% block body %}
   {% translate "Signing in..." as signing_in_label %}
   {% translate "Sign In" as sign_in_label %}
-  <div class="flex-1 flex items-center justify-center p-4">
+  {% translate "Show password" as show_password_label %}
+  {% translate "Hide password" as hide_password_label %}
+  <main class="flex-1 flex items-center justify-center p-4">
     <div
-      class="card w-full max-w-md bg-base-100 shadow-2xl border border-base-300"
+      class="card w-full max-w-sm bg-base-100 shadow-xl border border-base-300"
     >
-      <div class="card-body p-8">
-        <!-- Logo/Header -->
-        <div class="flex flex-col items-center mb-8">
-          <div class="mb-3">{% include "ui/partials/app_logo.html" with size="md" %}</div>
-          <p class="text-base-content/60 text-sm">{% translate "Sign in to continue" %}</p>
-        </div>
+      <div class="card-body gap-6 p-6 sm:p-8">
+        <header class="flex flex-col items-center gap-2">
+          {% include "ui/partials/app_logo.html" with size="md" %}
+          <h1 class="text-sm text-base-content/60">{% translate "Sign in to continue" %}</h1>
+        </header>
 
-        <!-- Error messages -->
-        {% if form.errors %}
-          <inline-alert type="error" message="{% translate 'Invalid username or password. Please try again.' %}" class="mb-4"></inline-alert>
-        {% endif %}
-
-        {% if next %}
-          {% if user.is_authenticated %}
-            <inline-alert type="warning" message="{% translate "Your account doesn't have access to this page." %}" class="mb-4"></inline-alert>
+        <div class="flex flex-col gap-4">
+          {% if form.errors %}
+            <inline-alert id="login-error" type="error" message="{% translate 'Invalid username or password. Please try again.' %}"></inline-alert>
           {% endif %}
-        {% endif %}
 
-        {% if oidc_enabled %}
-          <a
-            id="oidc-login-button"
-            href="{% url 'oidc_authentication_init' %}?next={{ next|urlencode }}"
-            class="btn btn-outline w-full gap-2 mb-2"
+          {% if next and user.is_authenticated %}
+            <inline-alert type="warning" message="{% translate "Your account doesn't have access to this page." %}"></inline-alert>
+          {% endif %}
+
+          {% if oidc_enabled %}
+            <a
+              id="oidc-login-button"
+              href="{% url 'oidc_authentication_init' %}?next={{ next|urlencode }}"
+              class="btn btn-outline w-full"
+            >
+              <i data-lucide="key-round" class="w-4 h-4"></i>
+              {% blocktranslate trimmed with provider=oidc_provider_name %}
+                Sign in with {{ provider }}
+              {% endblocktranslate %}
+            </a>
+            <div class="divider my-0 text-xs text-base-content/50">{% translate "OR" %}</div>
+          {% endif %}
+
+          <form
+            method="post"
+            action="{% url 'login' %}"
+            class="flex flex-col gap-2"
+            x-data="{ isSubmitting: false, passwordRevealed: false }"
+            @submit="isSubmitting = true; passwordRevealed = false"
+            @pageshow.window="isSubmitting = false"
           >
-            <i data-lucide="key-round" class="w-5 h-5"></i>
-            {% blocktranslate trimmed with provider=oidc_provider_name %}
-              Sign in with {{ provider }}
-            {% endblocktranslate %}
-          </a>
-          <div class="divider text-xs text-base-content/40 my-2">{% translate "OR" %}</div>
-        {% endif %}
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ next }}" />
 
-        <!-- Login Form -->
-        <form
-          method="post"
-          action="{% url 'login' %}"
-          x-data="{ isSubmitting: false }"
-          @submit="isSubmitting = true"
-        >
-          {% csrf_token %}
+            <div class="fieldset">
+              <label class="fieldset-legend" for="{{ form.username.id_for_label }}">
+                {% translate "Username" context "login form" %}
+              </label>
+              <label class="input w-full">
+                <i data-lucide="user" class="w-4 h-4 text-base-content/40"></i>
+                <input
+                  type="text"
+                  name="username"
+                  id="{{ form.username.id_for_label }}"
+                  class="grow"
+                  value="{{ form.username.value|default_if_none:'' }}"
+                  placeholder="{% translate 'Enter your username' %}"
+                  maxlength="{{ form.username.field.max_length }}"
+                  autocomplete="username"
+                  autocapitalize="none"
+                  autocorrect="off"
+                  spellcheck="false"
+                  required
+                  {% if form.errors %}aria-invalid="true" aria-describedby="login-error"{% endif %}
+                  {% if not form.username.value %}autofocus{% endif %}
+                />
+              </label>
+            </div>
 
-          <!-- Username Field -->
-          <div class="fieldset w-full mb-4">
-            <label class="fieldset-legend" for="{{ form.username.id_for_label }}">
-              <span class="font-medium">{% translate "Username" context "login form" %}</span>
-            </label>
-            <label
-              class="input flex items-center gap-2 focus-within:border-primary/50 transition-colors w-full"
-            >
-              <i data-lucide="user" class="w-4 h-4 text-base-content/40"></i>
-              <input
-                type="text"
-                name="username"
-                id="{{ form.username.id_for_label }}"
-                class="grow"
-                placeholder="{% translate 'Enter your username' %}"
-                required
-                autofocus
-              />
-            </label>
-          </div>
+            <div class="fieldset">
+              <label class="fieldset-legend" for="{{ form.password.id_for_label }}">{% translate "Password" %}</label>
+              <label class="input w-full pe-1">
+                <i data-lucide="lock" class="w-4 h-4 text-base-content/40"></i>
+                <input
+                  type="password"
+                  :type="passwordRevealed ? 'text' : 'password'"
+                  name="password"
+                  id="{{ form.password.id_for_label }}"
+                  class="grow"
+                  placeholder="{% translate 'Enter your password' %}"
+                  autocomplete="current-password"
+                  required
+                  {% if form.errors %}aria-invalid="true" aria-describedby="login-error"{% endif %}
+                  {% if form.username.value %}autofocus{% endif %}
+                />
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm btn-square text-base-content/50"
+                  title="{{ show_password_label }}"
+                  aria-label="{{ show_password_label }}"
+                  :title="passwordRevealed ? '{{ hide_password_label|escapejs }}' : '{{ show_password_label|escapejs }}'"
+                  :aria-label="passwordRevealed ? '{{ hide_password_label|escapejs }}' : '{{ show_password_label|escapejs }}'"
+                  :aria-pressed="passwordRevealed"
+                  @click="passwordRevealed = !passwordRevealed"
+                >
+                  <i data-lucide="eye" class="w-4 h-4" x-show="!passwordRevealed"></i>
+                  <i
+                    data-lucide="eye-off"
+                    class="w-4 h-4"
+                    x-show="passwordRevealed"
+                    x-cloak
+                  ></i>
+                </button>
+              </label>
+            </div>
 
-          <!-- Password Field -->
-          <div class="fieldset w-full mb-6">
-            <label class="fieldset-legend" for="{{ form.password.id_for_label }}">
-              <span class="font-medium">{% translate "Password" %}</span>
-            </label>
-            <label
-              class="input flex items-center gap-2 focus-within:border-primary/50 transition-colors w-full"
-            >
-              <i data-lucide="lock" class="w-4 h-4 text-base-content/40"></i>
-              <input
-                type="password"
-                name="password"
-                id="{{ form.password.id_for_label }}"
-                class="grow"
-                placeholder="{% translate 'Enter your password' %}"
-                required
-              />
-            </label>
-          </div>
-
-          <!-- Hidden next field -->
-          <input type="hidden" name="next" value="{{ next }}" />
-
-          <!-- Submit Button -->
-          <div class="fieldset mt-6">
             <button
               type="submit"
-              class="btn btn-primary w-full gap-2 h-12 text-base font-medium shadow-lg hover:shadow-xl transition-all"
+              class="btn btn-primary w-full mt-3"
               :disabled="isSubmitting"
             >
-              <span x-show="!isSubmitting">
-                <i data-lucide="log-in" class="w-5 h-5"></i>
-              </span>
-              <span x-show="isSubmitting" class="loading loading-spinner loading-md"></span>
+              <span
+                x-show="isSubmitting"
+                x-cloak
+                class="loading loading-spinner loading-sm"
+              ></span>
+              <i data-lucide="log-in" class="w-4 h-4" x-show="!isSubmitting"></i>
               <span
                 x-text="isSubmitting ? '{{ signing_in_label|escapejs }}' : '{{ sign_in_label|escapejs }}'"
-              ></span>
+              >{{ sign_in_label }}</span>
             </button>
-          </div>
-        </form>
+          </form>
+        </div>
 
-        <!-- Admin Login (discreet secondary link) -->
-        <div class="text-center mt-6">
+        <footer class="text-center">
           <a
-            href="/admin/"
+            href="{% url 'admin:index' %}"
             class="text-xs text-base-content/50 hover:text-base-content transition-colors inline-flex items-center gap-1.5"
           >
             <i data-lucide="shield" class="w-3.5 h-3.5"></i>
             {% translate "Admin Login" %}
           </a>
-        </div>
+        </footer>
       </div>
     </div>
-  </div>
+  </main>
 {% endblock %}

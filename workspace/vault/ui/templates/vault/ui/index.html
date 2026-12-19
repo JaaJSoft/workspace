@@ -80,15 +80,8 @@
     {% endcomment %}
     <template x-if="state === 'unlocked'">
       <div class="h-full flex min-h-0 w-full">
-        {% comment %}
-            The notices about the account stay above the empty state: the
-            sidebar still offers the recovery key to an account with no vault.
-        {% endcomment %}
         <template x-if="hasNoVault()">
-          <div class="flex-1 flex flex-col min-w-0 min-h-0">
-            {% include "vault/ui/partials/account_notices.html" %}
-            {% include "vault/ui/partials/no_vault.html" %}
-          </div>
+          {% include "vault/ui/partials/no_vault.html" %}
         </template>
 
         <main class="flex-1 flex flex-col min-w-0 min-h-0" x-show="!hasNoVault()">

@@ -197,7 +197,8 @@ The local backends run on the CPU. SigLIP 2 is the most accurate, and the only
 one usable for searches typed in French; CLIP costs a quarter of its CPU (about
 90 ms a photo against 315 ms) for a smaller host. Each worker process keeps the
 model in memory: raise `CELERY_WORKER_MAX_MEMORY_PER_CHILD` to 2.5 GB
-(`2621440`) for SigLIP 2, 1.5 GB for CLIP. The
+(`2621440`) for SigLIP 2, 1.5 GB for CLIP, and give the worker container that
+much for each of its child processes (`CELERY_WORKER_CONCURRENCY`). The
 [embedding bench](embedding-bench.md) compares them.
 
 **`remote` sends every photo and frames of every video to another service**,

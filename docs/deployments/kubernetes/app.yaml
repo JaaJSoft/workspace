@@ -119,6 +119,13 @@ spec:
           env:
             - name: PROCESS_TYPE
               value: worker
+            # Also runs the scheduler: a container of its own would load the
+            # whole app again for it. The pod has a single replica; with
+            # several, move it to a deployment of its own (PROCESS_TYPE=beat).
+            - name: CELERY_WORKER_BEAT
+              value: "1"
+            - name: CELERY_BEAT_SCHEDULE_FILENAME
+              value: /app/data/celerybeat-schedule
           envFrom:
             - configMapRef:
                 name: workspace-config
@@ -133,32 +140,11 @@ spec:
               memory: 1024Mi
             limits:
               # Also sizes the Celery pool: one child process per CPU of the
-              # limit, each holding its own copy of the models it loads.
+              # limit, each holding its own copy of the models it loads. Photo
+              # embeddings take far more per child: see "Embeddings" in
+              # docs/photos/README.md before turning them on.
               cpu: "2"
               memory: 2048Mi
-
-        - name: beat
-          image: ghcr.io/jaajsoft/workspace:main
-          imagePullPolicy: Always
-          env:
-            - name: PROCESS_TYPE
-              value: beat
-            - name: CELERY_BEAT_SCHEDULE_FILENAME
-              value: /tmp/celerybeat-schedule
-          envFrom:
-            - configMapRef:
-                name: workspace-config
-            - secretRef:
-                name: workspace-secrets
-          volumeMounts:
-            - name: tmp
-              mountPath: /tmp
-          resources:
-            requests:
-              cpu: 50m
-              memory: 512Mi
-            limits:
-              memory: 1024Mi
 
         - name: redis
           image: redis:7-alpine

@@ -272,7 +272,7 @@ function buildSseApp({ openThreadRoot = null, showInline = false } = {}) {
     async _refreshCurrentMessages() {
       counters.refreshed++;
     },
-    async _showLatestMessages() {
+    async _showLive() {
       counters.refreshed++;
     },
     scrollToBottom() {

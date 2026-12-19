@@ -37,7 +37,7 @@ function buildApp({ rendered = false, sending = false, open = 'conv-1', panel = 
     isBotMessage: () => false,
     _messageEls: () => (rendered ? [{}] : []),
     _isNearBottom: () => false,
-    _showLatestMessages: async () => { calls.shown++; },
+    _showLive: async () => { calls.shown++; },
     _keepingBottom: (run) => run(),
     _rerenderMessages: async (uuids) => { calls.rerendered.push(Array.from(uuids)); },
     $nextTick: () => {},

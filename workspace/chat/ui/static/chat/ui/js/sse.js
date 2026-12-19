@@ -146,7 +146,7 @@ window.chatSseMixin = function chatSseMixin() {
             this._missedLive = true;
           } else {
             const wasAtBottom = this._isNearBottom();
-            await this._showLatestMessages();
+            await this._showLive(detail.uuid);
             this._animateMessageEntry(detail.uuid);
             if (wasAtBottom) this.scrollToBottom();
           }
@@ -175,7 +175,7 @@ window.chatSseMixin = function chatSseMixin() {
       const shown = document.getElementById(`${this._messageIdPrefix()}-${detail.uuid}`);
       if (this._isOpenConversation(detail) && !shown) {
         if (this.hasNewerMessages) this._missedLive = true;
-        else await this._showLatestPreservingScroll();
+        else await this._showLatestPreservingScroll(detail.uuid);
       }
       await this._listConversation(detail.conversation);
       this.refreshConversationItems([detail.conversation], { bump: false });
@@ -205,7 +205,7 @@ window.chatSseMixin = function chatSseMixin() {
         } else if (this.hasNewerMessages) {
           this._missedLive = true;
         } else {
-          await this._showLatestPreservingScroll();
+          await this._showLatestPreservingScroll(detail.uuid);
         }
         if (route.bumpRoot) await this._rerenderMessages([route.bumpRoot]);
       }
@@ -239,8 +239,20 @@ window.chatSseMixin = function chatSseMixin() {
     },
 
     // The same for messages that arrived: nothing above the end moves.
-    async _showLatestPreservingScroll() {
-      return this._keepingBottom(() => this._showLatestMessages());
+    async _showLatestPreservingScroll(uuid) {
+      return this._keepingBottom(() => this._showLive(uuid));
+    },
+
+    // The messages past the end of the list, for a live message that has to
+    // be among them. One saved after a message sent later sorts before it,
+    // and so before where the catch-up starts: drawn nowhere, it calls for
+    // a reload, which puts it in its place.
+    async _showLive(uuid) {
+      const conversation = this.activeConversation?.uuid;
+      await this._showLatestMessages();
+      if (!uuid || this.hasNewerMessages || this._surfaceGone?.()) return;
+      if (this.activeConversation?.uuid !== conversation) return;
+      if (!document.getElementById(`${this._messageIdPrefix()}-${uuid}`)) await this._refreshCurrentMessages();
     },
 
     _isOpenConversation(detail) {
@@ -284,6 +296,12 @@ window.chatSseMixin = function chatSseMixin() {
     // up when the render runs, once a load in flight has drawn its own.
     handleSSEMessageDeleted(detail) {
       if (!this._isOpenConversation(detail)) return;
+      // A server that does not say which thread the message was in leaves
+      // the root's count of replies to a reload.
+      if (!('thread_root' in detail)) {
+        this._scheduleSseRefresh({ pins: true, whole: true });
+        return;
+      }
       this._scheduleSseRefresh({
         pins: true,
         uuids: [detail.uuid, detail.thread_root],
@@ -309,8 +327,11 @@ window.chatSseMixin = function chatSseMixin() {
       }
     },
 
+    // A server that does not say which message has its preview reloads.
     handleSSELinkPreview(detail) {
-      if (this._isOpenConversation(detail)) this._scheduleSseRefresh({ uuids: [detail.message] });
+      if (!this._isOpenConversation(detail)) return;
+      if (detail.message) this._scheduleSseRefresh({ uuids: [detail.message] });
+      else this._scheduleSseRefresh({ whole: true });
     },
 
     handleSSEMessagePinned(detail) {

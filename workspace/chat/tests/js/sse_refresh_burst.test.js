@@ -60,8 +60,8 @@ test('a burst of reactions, pins, previews and deletions draws the messages they
   for (let i = 0; i < 5; i++) app.handleSSEReaction(reaction());
   app.handleSSEMessagePinned(inConv());
   app.handleSSELinkPreview(preview);
-  app.handleSSEMessageDeleted(inConv());
-  app.handleSSEMessageDeleted(inConv({ uuid: 'm-2' }));
+  app.handleSSEMessageDeleted(inConv({ thread_root: null }));
+  app.handleSSEMessageDeleted(inConv({ uuid: 'm-2', thread_root: null }));
   await flush();
 
   assert.equal(calls.messages, 0, 'no reload of the whole list');
@@ -79,6 +79,28 @@ test('a deleted message is drawn again with its thread root and the messages quo
 
   assert.deepStrictEqual(calls.rendered, [['m-1', 'm-root']]);
   assert.deepStrictEqual(calls.quotedBy, [['m-1']]);
+});
+
+test('a preview event that does not name its message reloads the whole list', async () => {
+  // Sent by a server older than the page: nothing says what to draw again.
+  const { app, calls, flush } = buildApp();
+
+  app.handleSSELinkPreview({ conversation: 'conv-1' });
+  await flush();
+
+  assert.equal(calls.messages, 1);
+  assert.deepStrictEqual(calls.rendered, []);
+});
+
+test('a deletion that does not name its thread reloads the whole list', async () => {
+  // The root of the thread it was in, out of reach otherwise, shows a count.
+  const { app, calls, flush } = buildApp();
+
+  app.handleSSEMessageDeleted(inConv());
+  await flush();
+
+  assert.equal(calls.messages, 1);
+  assert.deepStrictEqual(calls.rendered, []);
 });
 
 test('a cleared conversation reloads the whole list', async () => {

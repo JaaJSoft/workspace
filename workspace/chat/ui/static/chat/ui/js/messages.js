@@ -287,6 +287,9 @@ window.chatMessagesMixin = function chatMessagesMixin() {
       const scrollContainer = this.$refs.messagesContainer;
       const prevScrollHeight = scrollContainer.scrollHeight;
 
+      // A load in flight like any other: a render in place waits for the
+      // page, which may draw what it is about (a quote of a deleted message).
+      this._messagesLoadStarted();
       try {
         // Two targets: the state element is replaced, and the older groups
         // are prepended into the items wrapper. Both live inside the list, so
@@ -307,6 +310,8 @@ window.chatMessagesMixin = function chatMessagesMixin() {
         }
       } catch (e) {
         console.error('Failed to load more messages', e);
+      } finally {
+        this._messagesLoadSettled();
       }
       this.loadingMoreMessages = false;
     },
@@ -319,6 +324,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
 
       this.loadingNewerMessages = true;
       let catchUp = false;
+      this._messagesLoadStarted();
       try {
         this.itemsMerge = 'append';
         const render = await this._ajaxList(
@@ -332,6 +338,8 @@ window.chatMessagesMixin = function chatMessagesMixin() {
         }
       } catch (e) {
         console.error('Failed to load newer messages', e);
+      } finally {
+        this._messagesLoadSettled();
       }
       this.loadingNewerMessages = false;
       if (catchUp) {
@@ -897,7 +905,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
         try {
           do {
             this._latestAgain = false;
-            shown = await this._showLatestOnce({ latest: this._latestToEnd });
+            shown = await this._showLatestOnce();
           } while (this._latestAgain);
         } finally {
           this._latestRun = null;
@@ -908,12 +916,12 @@ window.chatMessagesMixin = function chatMessagesMixin() {
       return this._latestRun;
     },
 
-    _showLatestOnce(reload = {}) {
-      if (!this._rendersInPlace() || this.hasNewerMessages) return this._reloadToPresent(reload);
+    _showLatestOnce() {
+      if (!this._rendersInPlace() || this.hasNewerMessages) return this._reloadToPresent();
       return this._inPlaceTurn(async () => {
         const last = this._lastItem();
         // Away from the present, or emptied, while it waited its turn.
-        if (this.hasNewerMessages || !last) return this._reloadToPresent(reload);
+        if (this.hasNewerMessages || !last) return this._reloadToPresent();
         const conversation = this.activeConversation.uuid;
         const since = last.id.slice(this._itemPrefix().length);
         // As many rows as one request takes: the last group alone can fill
@@ -931,14 +939,17 @@ window.chatMessagesMixin = function chatMessagesMixin() {
         // Refused, its first message out of the flow by now, or cut short
         // of the present: the whole list, from the present.
         this.hasNewerMessages = false;
-        return this._reloadToPresent(reload);
+        return this._reloadToPresent();
       });
     },
 
     // A reload, and whether the list it left reaches the present: one
-    // keeping a reader's rows above can stop short of it.
-    async _reloadToPresent(options) {
-      return (await this._refreshCurrentMessages(options)) && !this.hasNewerMessages;
+    // keeping a reader's rows above can stop short of it. Its rows are the
+    // latest ones once a send asked for them, even one that joined the run
+    // after this pass began.
+    async _reloadToPresent() {
+      const latest = this._latestToEnd;
+      return (await this._refreshCurrentMessages({ latest })) && !this.hasNewerMessages;
     },
 
     // A message this page sent, shown in place of its pending bubble. Sent

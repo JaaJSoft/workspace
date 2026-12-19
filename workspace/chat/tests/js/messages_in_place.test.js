@@ -331,6 +331,60 @@ test('a pending bubble stays when the latest rows fail to load after a short cat
   assert.deepStrictEqual(removed, []);
 });
 
+test('a send joining a catch-up under way has its fallback take the latest rows', async () => {
+  // The pass was already out when the send joined: its fallback still
+  // follows what the send asked for.
+  let release = null;
+  const { app, dom, reloadOptions } = buildApp({
+    ajax: (url, options) => {
+      const merged = Array.from(options.targets, () => ({}));
+      // The pass after it, asked for by the send, reaches the present.
+      if (release) {
+        dom.byId.get('message-list-state').dataset.hasNewer = 'false';
+        return Promise.resolve(merged);
+      }
+      return new Promise((resolve) => {
+        release = () => {
+          dom.byId.get('message-list-state').dataset.hasNewer = 'true';
+          resolve(merged);
+        };
+      });
+    },
+  });
+
+  const live = app._showLatestMessages();
+  await new Promise((resolve) => setImmediate(resolve));
+  const sent = app._showSent('_optimistic_1');
+  release();
+  await Promise.all([live, sent]);
+
+  assert.equal(reloadOptions[0].latest, true);
+});
+
+test('an update waits for a page loading above the list', async () => {
+  // The page may draw a quote of the message the update is about.
+  let landed;
+  const { app, calls } = buildApp({
+    ajax: (url, options) => {
+      calls.push({ url, options: { ...options, targets: Array.from(options.targets) } });
+      if (/offset=/.test(url)) return new Promise((resolve) => { landed = () => resolve([]); });
+      return Promise.resolve(Array.from(options.targets, () => ({})));
+    },
+  });
+  app.hasMoreMessages = true;
+
+  const paging = app.loadMoreMessages();
+  const rendering = app._rerenderMessages(['b1']);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 1, 'only the page is out');
+
+  landed();
+  await Promise.all([paging, rendering]);
+
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].url, /item=b1/);
+});
+
 // ── Changed messages ───────────────────────────────────────
 
 test('changed messages draw their items again, each named by the messages it shows', async () => {

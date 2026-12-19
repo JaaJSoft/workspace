@@ -258,6 +258,34 @@ class RunAgentGoalCheckTests(TestCase):
         self.assertEqual(task.task_type, AITask.TaskType.AGENT)
         self.assertEqual(task.status, AITask.Status.COMPLETED)
 
+    def test_the_task_is_stamped_before_the_history_is_read(self):
+        # The stamp says what the check-in had read: a message sent while
+        # the history was being built must not pass for read.
+        goal = self._goal()
+
+        from workspace.ai.services.conversation_history import (
+            build_conversation_history,
+        )
+        from workspace.ai.tasks.agent_goals import run_agent_goal_check
+
+        read_at = []
+
+        def reading(*args, **kwargs):
+            read_at.append(timezone.now())
+            return build_conversation_history(*args, **kwargs)
+
+        with (
+            patch(
+                "workspace.ai.tasks.agent_goals.build_conversation_history",
+                side_effect=reading,
+            ),
+            scripted(self._llm_result("Nothing to report.")),
+        ):
+            run_agent_goal_check(str(goal.uuid), goal.next_check_at.isoformat())
+
+        started_at = AITask.objects.get(owner=self.bot_user).started_at
+        self.assertLessEqual(started_at, read_at[0])
+
     def test_final_text_without_tool_call_is_discarded(self):
         # Silence is the default: plain text at the end of a check-in never
         # reaches the user, even when the model wrote a chatty update.

@@ -222,25 +222,45 @@ def _reply_tasks(window, bot_user_id):
     ]
 
 
-def read_by_a_later_reply(window, trigger_id, bot_user_id):
-    """Whether a reply to another message had already read *trigger_id*.
+def _waiting(spoken, trigger):
+    """The user's messages from *trigger* on: what a reply asked for it reads
+    as still to answer."""
+    return [
+        m
+        for m in spoken
+        if m.created_at >= trigger.created_at and not hasattr(m.author, "bot_profile")
+    ]
 
-    Two messages sent in a row ask for two replies, and a reply answers the
-    conversation as it stands when its run starts. When the first run starts
-    with the second message already in, it answers both: a second reply
-    would find nothing left to answer but the first one.
 
-    A task is stamped as its run starts, just before the history is read.
-    A message the bot sent on its own initiative answers something else,
-    and does not count.
+def messages_to_answer(window, trigger_id):
+    """The uuids of the messages a reply asked for *trigger_id* answers.
+
+    A reply answers the conversation as it stands when its run reads it:
+    the message it was asked for, and what the user sent after it. Its task
+    keeps the list, the one proof that a message was in front of the run.
     """
-    trigger = next((m for m in window if str(m.uuid) == trigger_id), None)
+    spoken = [m for m in window if m.kind != m.Kind.SYSTEM]
+    trigger = next((m for m in spoken if str(m.uuid) == trigger_id), None)
     if trigger is None:
-        return False
+        return []
+    return [str(m.uuid) for m in _waiting(spoken, trigger)]
+
+
+def answered_by_another_reply(window, trigger_id, bot_user_id):
+    """Whether a reply asked for another message answered *trigger_id* too.
+
+    Two messages sent in a row ask for two replies. When the first run
+    reads the conversation with the second message already in, it answers
+    both: a second reply would find nothing left to answer but the first.
+
+    Only what a reply's task lists counts (see ``messages_to_answer``). A
+    run started after a message was sent may still have read the
+    conversation before that message was committed, so the clock proves
+    nothing here, and a wrong yes leaves a message without any answer.
+    """
     return any(
         task.input_data["message_id"] != trigger_id
-        and task.started_at is not None
-        and task.started_at > trigger.created_at
+        and trigger_id in task.input_data.get("answers", ())
         for task in _reply_tasks(window, bot_user_id)
     )
 
@@ -280,11 +300,7 @@ def reply_run_note(window, trigger_id, bot_user_id):
             "reply, and they have written nothing since: write a new message of "
             "your own, as a follow-up to what you said."
         )
-    waiting = [
-        m
-        for m in spoken
-        if m.created_at >= trigger.created_at and not hasattr(m.author, "bot_profile")
-    ]
+    waiting = _waiting(spoken, trigger)
     since = _elapsed_phrase(now - trigger.created_at)
     if len(waiting) == 1:
         which = f"the user's last message, sent {since} ago: it has"
@@ -507,8 +523,9 @@ def _is_bot_message(msg):
 def _read_until(msg):
     """When the run that wrote a bot's message read the conversation.
 
-    Its task is stamped as the run starts. Without the stamp nothing says
-    the message was written before it landed.
+    Its task is stamped as the run starts, before the history is read.
+    Without the stamp nothing says the message was written before it
+    landed.
     """
     started = [task.started_at for task in msg.ai_tasks.all() if task.started_at]
     return max(started, default=msg.created_at)
@@ -524,8 +541,13 @@ def _unread_last(newest_first):
     above it. A model answers what its history ends on, and takes a history
     that ends on its own turn for a turn of the user.
 
+    A call notice among them moves along: left in place it would end the
+    scan, and the messages before it would stay above the bot's.
+
     Only the end of the history moves: further up, a message keeps the
-    place the user saw it land in.
+    place the user saw it land in. A message sent before the run started
+    and committed after it read counts as read: it stays where the clock
+    put it, and the reply is told that it waits (``reply_run_note``).
     """
     latest = list(takewhile(_is_bot_message, newest_first))
     if not latest:

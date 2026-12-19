@@ -859,3 +859,5 @@ class ChatReplyTests(TestCase):
         self.assertEqual(round_["results"][0]["tool_call_id"], "call_abc")
         task = AITask.objects.get(chat_message=bot_message)
         self.assertEqual(task.raw_messages["stop"], "timed_out")
+        # The notice is no answer: a message it had read keeps its own reply.
+        self.assertEqual(task.input_data["answers"], [])

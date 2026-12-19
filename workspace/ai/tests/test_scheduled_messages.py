@@ -382,6 +382,43 @@ class GenerateScheduledResponseTests(TestCase):
         self.assertFalse(schedule.is_active)
         self.assertIsNotNone(schedule.last_run_at)
 
+    def test_the_task_is_stamped_before_the_history_is_read(self):
+        # The stamp says what the run had read: a message sent while the
+        # history was being built must not pass for read.
+        schedule = ScheduledMessage.objects.create(
+            conversation=self.conversation,
+            bot=self.bot_user,
+            created_by=self.user,
+            prompt="Say hello to the user",
+            kind=ScheduledMessage.Kind.ONCE,
+            next_run_at=timezone.now() - timedelta(minutes=1),
+        )
+
+        from workspace.ai.services.conversation_history import (
+            build_conversation_history,
+        )
+        from workspace.ai.tasks.scheduled import generate_scheduled_response
+
+        read_at = []
+
+        def reading(*args, **kwargs):
+            read_at.append(timezone.now())
+            return build_conversation_history(*args, **kwargs)
+
+        with (
+            patch(
+                "workspace.ai.tasks.scheduled.build_conversation_history",
+                side_effect=reading,
+            ),
+            scripted(reply("Hello!")),
+        ):
+            generate_scheduled_response(
+                str(schedule.uuid), schedule.next_run_at.isoformat()
+            )
+
+        started_at = AITask.objects.get(owner=self.bot_user).started_at
+        self.assertLessEqual(started_at, read_at[0])
+
     def test_recurring_stays_active(self):
         now = timezone.now()
         schedule = ScheduledMessage.objects.create(

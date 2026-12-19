@@ -17,8 +17,9 @@ from workspace.ai.services.bot_access import run_refusal
 from workspace.ai.services.bot_runs import StopReason, run_bot
 from workspace.ai.services.chat_summary import maybe_dispatch_summary_update
 from workspace.ai.services.conversation_history import (
+    answered_by_another_reply,
     build_conversation_history,
-    read_by_a_later_reply,
+    messages_to_answer,
     reply_run_note,
 )
 from workspace.ai.services.llm import run_prompt
@@ -107,11 +108,18 @@ def generate_chat_response(self, ai_task_id: str):
         history = build_conversation_history(conversation_id, bot_profile, human_user)
 
         # Asked again, the bot answers again, whatever it wrote before.
-        if not ai_task.input_data.get("retry") and read_by_a_later_reply(
+        if not ai_task.input_data.get("retry") and answered_by_another_reply(
             history.window, message_id, bot_user.id
         ):
             _close_unanswered(ai_task)
             return {"status": "skipped", "reason": "already_answered"}
+
+        # Kept for the replies asked for the other messages this one answers.
+        ai_task.input_data = {
+            **ai_task.input_data,
+            "answers": messages_to_answer(history.window, message_id),
+        }
+        ai_task.save(update_fields=["input_data"])
 
         bot_name = bot_user.get_full_name() or bot_user.username
 
@@ -147,6 +155,9 @@ def generate_chat_response(self, ai_task_id: str):
         body = None
         if run.stop is StopReason.TIMED_OUT:
             body = timed_out_body(human_user)
+            # Saying the work stopped answers nothing: the messages still wait.
+            ai_task.input_data = {**ai_task.input_data, "answers": []}
+            ai_task.save(update_fields=["input_data"])
         posted = post_bot_message(conversation, bot_user, run, ai_task, body=body)
         if posted is None:
             logger.info(

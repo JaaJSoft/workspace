@@ -242,10 +242,14 @@ class ReplyAfterTheBotWroteTests(TestCase):
         return message
 
     def _two_messages_and_a_reply_that_read_both(self):
+        """Two messages in a row, the reply asked for the first written with
+        both in front of it. Returns the second."""
         first = self._post(self.user, "Hi!", 70)
         second = self._post(self.user, "How are you?", 60)
-        self._bot_post(
-            "Hello! Fine, and you?", 20, started_ago=40, message_id=str(first.uuid)
+        result, _, task = self._run(first, reply("Hello! Fine, and you?"))
+        self.assertEqual(result["status"], "ok")
+        self.assertCountEqual(
+            task.input_data["answers"], [str(first.uuid), str(second.uuid)]
         )
         return second
 
@@ -304,6 +308,24 @@ class ReplyAfterTheBotWroteTests(TestCase):
         self.assertEqual(script.requests, [])
         self.assertEqual(Message.objects.filter(author=self.bot_user).count(), 1)
         self.assertEqual(task.status, AITask.Status.COMPLETED)
+
+    def test_a_reply_that_did_not_list_a_message_leaves_it_its_own_reply(self):
+        # Started after the second message was sent, yet without it in its
+        # history: read before the message was committed.
+        first = self._post(self.user, "Hi!", 70)
+        second = self._post(self.user, "How are you?", 60)
+        self._bot_post(
+            "Hello!",
+            20,
+            started_ago=40,
+            message_id=str(first.uuid),
+            answers=[str(first.uuid)],
+        )
+
+        result, _, _ = self._run(second, reply("Fine, and you?"))
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(Message.objects.filter(author=self.bot_user).count(), 2)
 
     def test_asked_again_the_bot_answers_what_a_reply_had_read(self):
         second = self._two_messages_and_a_reply_that_read_both()

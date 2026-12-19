@@ -20,8 +20,9 @@ from pydantic_ai.messages import (
 from workspace.ai.models import AITask, BotProfile, ConversationSummary
 from workspace.ai.services.conversation_history import (
     _elapsed_phrase,
+    answered_by_another_reply,
     build_conversation_history,
-    read_by_a_later_reply,
+    messages_to_answer,
     reply_run_note,
     unprompted_run_note,
 )
@@ -920,8 +921,10 @@ class ReplyAfterTheBotWroteTests(TestCase):
         )
         return msg
 
-    def _reply(self, to, body, ago, started_ago=None):
-        return self._bot_post(body, ago, started_ago, message_id=str(to.uuid))
+    def _reply(self, to, body, ago, started_ago=None, answers=None):
+        """A reply to *to*, its task listing *answers* when the run kept any."""
+        listed = {} if answers is None else {"answers": [str(m.uuid) for m in answers]}
+        return self._bot_post(body, ago, started_ago, message_id=str(to.uuid), **listed)
 
     def _window(self):
         return build_conversation_history(
@@ -931,10 +934,13 @@ class ReplyAfterTheBotWroteTests(TestCase):
     def _note(self, trigger_id):
         return reply_run_note(self._window(), str(trigger_id), self.bot_user.id)
 
-    def _already_read(self, trigger):
-        return read_by_a_later_reply(
+    def _answered(self, trigger):
+        return answered_by_another_reply(
             self._window(), str(trigger.uuid), self.bot_user.id
         )
+
+    def _to_answer(self, trigger_id):
+        return messages_to_answer(self._window(), str(trigger_id))
 
     def _bodies(self):
         """The messages in the order the model reads them."""
@@ -1024,35 +1030,63 @@ class ReplyAfterTheBotWroteTests(TestCase):
 
         self.assertIn("write a new message of your own", self._note(gone.uuid))
 
-    def test_a_reply_started_after_a_message_came_in_had_read_it(self):
+    def test_a_call_notice_the_bot_never_read_moves_with_the_message_before_it(self):
+        first = self._post(self.user, "hi", 70)
+        self._post(self.user, "what should I pack?", 50)
+        self._post(self.user, "Call ended", 40, kind=Message.Kind.SYSTEM)
+        self._reply(first, "Hello! Where to?", 20, started_ago=65)
+
+        self.assertEqual(
+            self._bodies(),
+            ["hi", "Hello! Where to?", "what should I pack?", "Call ended"],
+        )
+
+    def test_a_reply_answers_the_message_asked_for_and_what_came_after(self):
         first = self._post(self.user, "hi", 70)
         second = self._post(self.user, "how are you?", 60)
-        self._reply(first, "Hello! Fine, and you?", 20, started_ago=40)
 
-        self.assertTrue(self._already_read(second))
+        self.assertCountEqual(
+            self._to_answer(first.uuid), [str(first.uuid), str(second.uuid)]
+        )
+        self.assertEqual(self._to_answer(second.uuid), [str(second.uuid)])
 
-    def test_a_reply_started_before_a_message_came_in_had_not(self):
+    def test_a_reply_to_a_message_gone_from_the_history_answers_none(self):
+        self._post(self.user, "hi", 70)
+        gone = self._post(self.user, "oops", 10)
+        Message.objects.filter(pk=gone.pk).update(deleted_at=self.now)
+
+        self.assertEqual(self._to_answer(gone.uuid), [])
+
+    def test_a_reply_that_listed_a_message_answered_it(self):
         first = self._post(self.user, "hi", 70)
-        second = self._post(self.user, "how are you?", 40)
-        self._reply(first, "Hello!", 20, started_ago=60)
+        second = self._post(self.user, "how are you?", 60)
+        self._reply(first, "Hello! Fine, and you?", 20, answers=[first, second])
 
-        self.assertFalse(self._already_read(second))
+        self.assertTrue(self._answered(second))
+
+    def test_a_reply_started_after_a_message_is_no_proof_it_read_it(self):
+        # The run may have read the conversation before the message was committed.
+        first = self._post(self.user, "hi", 70)
+        second = self._post(self.user, "how are you?", 60)
+        self._reply(first, "Hello!", 20, started_ago=40, answers=[first])
+
+        self.assertFalse(self._answered(second))
+
+    def test_a_reply_that_listed_nothing_answered_only_what_it_was_asked(self):
+        first = self._post(self.user, "hi", 70)
+        second = self._post(self.user, "how are you?", 60)
+        self._reply(first, "Hello!", 20, started_ago=40)
+
+        self.assertFalse(self._answered(second))
 
     def test_a_message_of_its_own_initiative_answers_nobody(self):
         asked = self._post(self.user, "how are you?", 60)
         self._bot_post("Your daily tip.", 20, started_ago=40, schedule_id="s1")
 
-        self.assertFalse(self._already_read(asked))
+        self.assertFalse(self._answered(asked))
 
-    def test_the_reply_to_the_message_itself_is_not_a_later_one(self):
+    def test_the_reply_to_the_message_itself_is_not_another_one(self):
         asked = self._post(self.user, "how are you?", 60)
-        self._reply(asked, "Fine, and you?", 20, started_ago=40)
+        self._reply(asked, "Fine, and you?", 20, answers=[asked])
 
-        self.assertFalse(self._already_read(asked))
-
-    def test_a_reply_never_stamped_is_not_taken_to_have_read_anything(self):
-        first = self._post(self.user, "hi", 70)
-        second = self._post(self.user, "how are you?", 60)
-        self._reply(first, "Hello!", 20)
-
-        self.assertFalse(self._already_read(second))
+        self.assertFalse(self._answered(asked))

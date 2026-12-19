@@ -322,8 +322,9 @@ class MessageRetryView(MessageMixin, APIView):
     @extend_schema(
         summary="Have the assistant answer again",
         description=(
-            "Removes the assistant's message and asks it for a new answer to "
-            "the caller's last message."
+            "Removes the assistant's message and asks it to write again: a "
+            "new answer to the caller's last message, or a new message of "
+            "its own when that one still has its answer."
         ),
         request=None,
         responses={204: None},

@@ -66,7 +66,7 @@ function buildDom(groups, prefix = 'msg') {
   };
 }
 
-function buildApp({ groups = [['a1', 'a2'], ['b1']], ajax, merged = true } = {}) {
+function buildApp({ groups = [['a1', 'a2'], ['b1']], ajax, merged = true, realRefresh = false } = {}) {
   const dom = buildDom(groups);
   const ctx = loadScripts(['workspace/chat/ui/static/chat/ui/js/messages.js'], {
     document: dom.document,
@@ -74,6 +74,7 @@ function buildApp({ groups = [['a1', 'a2'], ['b1']], ajax, merged = true } = {})
   const app = ctx.chatMessagesMixin();
   const calls = [];
   const reloads = [];
+  const reloadOptions = [];
   Object.assign(app, {
     activeConversation: { uuid: 'c1' },
     _windowStart: 10,
@@ -84,9 +85,15 @@ function buildApp({ groups = [['a1', 'a2'], ['b1']], ajax, merged = true } = {})
       calls.push({ url, options: { ...options, targets: Array.from(options.targets) } });
       return merged ? Array.from(options.targets, () => ({})) : [];
     }),
-    _refreshCurrentMessages: async () => { reloads.push(app.hasNewerMessages); return true; },
   });
-  return { app, dom, calls, reloads };
+  if (!realRefresh) {
+    app._refreshCurrentMessages = async (options = {}) => {
+      reloads.push(app.hasNewerMessages);
+      reloadOptions.push(options);
+      return true;
+    };
+  }
+  return { app, dom, calls, reloads, reloadOptions };
 }
 
 // ── New messages ───────────────────────────────────────────
@@ -268,13 +275,40 @@ test('a pending bubble stays when its message could not be drawn', async () => {
 });
 
 test('a message sent from a stretch of the past takes the list back to the present', async () => {
-  const { app, calls, reloads } = buildApp();
+  const { app, calls, reloads, reloadOptions } = buildApp();
   app.hasNewerMessages = true;
 
   await app._showSent('_optimistic_1');
 
   assert.deepStrictEqual(calls, []);
   assert.deepStrictEqual(reloads, [false], 'reloaded at the present');
+  assert.equal(reloadOptions[0].latest, true);
+});
+
+test('a sent message the update in place could not reach is shown from the latest rows', async () => {
+  // A reader away from the end keeps their rows on a reload, and that
+  // reload can stop short of the present too.
+  const urls = [];
+  const { app, dom } = buildApp({
+    realRefresh: true,
+    ajax: async (url, options) => {
+      urls.push(url);
+      dom.byId.get('message-list-state').dataset.hasNewer = /since=|offset=/.test(url) ? 'true' : 'false';
+      return Array.from(options.targets, () => ({}));
+    },
+  });
+  app.$refs.messagesContainer = { scrollTop: 0, scrollHeight: 1000, clientHeight: 100 };
+  const removed = [];
+  app._removeOptimisticMessage = (id) => removed.push(id);
+
+  await app._showSent('_optimistic_1');
+
+  assert.equal(urls.length, 3);
+  assert.match(urls[0], /since=b1/);
+  assert.match(urls[1], /offset=10/, 'the reader\'s rows first');
+  assert.doesNotMatch(urls[2], /offset=/, 'then the latest rows');
+  assert.equal(app.hasNewerMessages, false);
+  assert.deepStrictEqual(removed, [], 'the list replaced the bubble with the rest');
 });
 
 // ── Changed messages ───────────────────────────────────────
@@ -431,6 +465,34 @@ test('a reader who scrolled up while the update was out is left where they are',
   container.scrollTop = 900;
 
   await app._keepingBottom(async () => { container.scroll(400); });
+
+  assert.equal(scrolled(), 0);
+});
+
+test('a reader who scrolls up before the scroll to the end runs is left where they are', async () => {
+  const { app } = buildApp();
+  const { container, scrolled } = buildScroller(app);
+  const ticks = [];
+  app.$nextTick = (fn) => ticks.push(fn);
+  container.scrollHeight = 1000;
+  container.scrollTop = 900;
+
+  await app._keepingBottom(async () => {});
+  container.scroll(400);
+  ticks.forEach((fn) => fn());
+
+  assert.equal(scrolled(), 0);
+});
+
+test('a conversation opened before the scroll to the end runs is not scrolled', async () => {
+  const { app } = buildApp();
+  const { scrolled } = buildScroller(app);
+  const ticks = [];
+  app.$nextTick = (fn) => ticks.push(fn);
+
+  await app._keepingBottom(async () => {});
+  app.activeConversation = { uuid: 'c2' };
+  ticks.forEach((fn) => fn());
 
   assert.equal(scrolled(), 0);
 });

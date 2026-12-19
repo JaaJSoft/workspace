@@ -679,19 +679,20 @@ window.chatMessagesMixin = function chatMessagesMixin() {
       if (el) el.remove();
     },
 
-    async _refreshCurrentMessages() {
+    async _refreshCurrentMessages({ latest = false } = {}) {
       // Reload the surface in place. Unlike loadMessages this never clears
       // first: the replace merge swaps old content for new in one step, so
       // the container cannot flash empty mid-refresh. Resolves to whether
-      // the list took the answer.
+      // the list took the answer. latest: the latest rows, wherever the
+      // reader is.
       if (!this.activeConversation || this._surfaceGone()) return false;
       // The rows on screen stay on screen. A reader following the end gets
       // as many of the latest rows as the window held, so whatever arrived
       // meanwhile shows. Anyone else gets the same rows from the same start,
       // plus room for what arrived when the window reaches the present, and
       // the message being read is put back where it was.
-      const away = this.hasNewerMessages;
-      const following = !away && this._isNearBottom();
+      const away = !latest && this.hasNewerMessages;
+      const following = latest || (!away && this._isNearBottom());
       const rows = Math.max(this._windowEnd - this._windowStart, 1);
       let query;
       if (following) {
@@ -863,10 +864,13 @@ window.chatMessagesMixin = function chatMessagesMixin() {
       try {
         return await run();
       } finally {
-        container.removeEventListener?.('scroll', onScroll);
-        if (!left && !this._surfaceGone() && this.activeConversation?.uuid === conversation) {
-          this.$nextTick(() => this.scrollToBottom());
-        }
+        // Judged when the scroll would happen, after the merge has rendered.
+        this.$nextTick(() => {
+          container.removeEventListener?.('scroll', onScroll);
+          if (!left && !this._surfaceGone() && this.activeConversation?.uuid === conversation) {
+            this.scrollToBottom();
+          }
+        });
       }
     },
 
@@ -900,11 +904,11 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     },
 
     _showLatestOnce() {
-      if (!this._rendersInPlace() || this.hasNewerMessages) return this._refreshCurrentMessages();
+      if (!this._rendersInPlace() || this.hasNewerMessages) return this._reloadToPresent();
       return this._inPlaceTurn(async () => {
         const last = this._lastItem();
         // Away from the present, or emptied, while it waited its turn.
-        if (this.hasNewerMessages || !last) return this._refreshCurrentMessages();
+        if (this.hasNewerMessages || !last) return this._reloadToPresent();
         const conversation = this.activeConversation.uuid;
         const since = last.id.slice(this._itemPrefix().length);
         // As many rows as one request takes: the last group alone can fill
@@ -922,23 +926,34 @@ window.chatMessagesMixin = function chatMessagesMixin() {
         // Refused, its first message out of the flow by now, or cut short
         // of the present: the whole list, from the present.
         this.hasNewerMessages = false;
-        return this._refreshCurrentMessages();
+        return this._reloadToPresent();
       });
     },
 
+    // A reload, and whether the list it left reaches the present: one
+    // keeping a reader's rows above can stop short of it.
+    async _reloadToPresent(options) {
+      return (await this._refreshCurrentMessages(options)) && !this.hasNewerMessages;
+    },
+
     // A message this page sent, shown in place of its pending bubble. Sent
-    // from a stretch of the past, it takes the list back to the present.
+    // from a stretch of the past, or past what the update in place could
+    // reach, it takes the list to its latest rows, which replace the bubble.
     // The bubble stays when the message could not be drawn: it was saved.
     async _showSent(tempId) {
-      if (this.hasNewerMessages || !this._rendersInPlace()) {
-        // Cleared here, right before the reload, and not when the send
-        // began: a newer page landing meanwhile sets it again, and a failed
-        // send keeps the past on screen as it was.
-        this.hasNewerMessages = false;
-        await this._refreshCurrentMessages();
-        return;
+      if (!this.hasNewerMessages && this._rendersInPlace()) {
+        const conversation = this.activeConversation?.uuid;
+        if (await this._showLatestMessages()) {
+          this._removeOptimisticMessage(tempId);
+          return;
+        }
+        if (this._surfaceGone() || this.activeConversation?.uuid !== conversation) return;
       }
-      if (await this._showLatestMessages()) this._removeOptimisticMessage(tempId);
+      // Cleared here, right before the reload, and not when the send began:
+      // a newer page landing meanwhile sets it again, and a failed send
+      // keeps the past on screen as it was.
+      this.hasNewerMessages = false;
+      await this._refreshCurrentMessages({ latest: true });
     },
 
     // ── Replying ───────────────────────────────────────────

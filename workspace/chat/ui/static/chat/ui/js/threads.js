@@ -157,14 +157,15 @@ window.chatThreadPanel = function chatThreadPanel(rootUuid, focusUuid = null) {
     _dead: false,
     _surfaceGone() { return this._dead; },
 
-    async _refreshCurrentMessages() {
-      await messages._refreshCurrentMessages.call(this);
+    async _refreshCurrentMessages(options) {
+      const merged = await messages._refreshCurrentMessages.call(this, options);
       // Then the conversation behind the panel: its copy of the root carries
       // the reply count, and with the inline preference on it lists the
       // replies too. Neither updates on its own: the page that sends a message
       // leaves its echo on the stream alone - so without this, writing in the
       // panel needs a page reload to show up in the flow.
       window.dispatchEvent(new CustomEvent('chat:refresh-messages'));
+      return merged;
     },
 
     // A live reply to the thread on screen: reload the panel, then animate

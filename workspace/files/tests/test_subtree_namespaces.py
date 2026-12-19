@@ -221,6 +221,90 @@ class MovingOntoAPathATreeHoldsTests(IsolatedMediaRootMixin, TestCase):
         self.assertEqual(bucket_usage.used_bytes(owner=self.bob, group=None), 6)
 
 
+class FoldersSharingAPathWithTheTrashTests(IsolatedMediaRootMixin, TestCase):
+    """A trashed folder keeps its path, and only live names are unique.
+
+    So a live folder and a trashed one can sit at the same path of one tree,
+    and the subtree of either is the rows below it, never the other's.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.alice = User.objects.create_user(username="alice", password="pass")
+        self.group = Group.objects.create(name="Team")
+        self.alice.groups.add(self.group)
+        self.group_root = tree.create_folder(self.alice, "Team", group=self.group)
+
+    def _trashed_docs(self, parent, name="Docs"):
+        folder = tree.create_folder(self.alice, name, parent=parent)
+        old = _file(self.alice, "old.txt", folder, b"1234")
+        trash.soft_delete(folder, acting_user=self.alice)
+        return folder, old
+
+    def test_moving_a_folder_out_leaves_a_trashed_namesake_behind(self):
+        trashed_docs, old = self._trashed_docs(self.group_root)
+        docs = tree.create_folder(self.alice, "Docs", parent=self.group_root)
+        new = _file(self.alice, "new.txt", docs, b"12")
+        inbox = tree.create_folder(self.alice, "Inbox")
+
+        tree.move(docs, inbox, acting_user=self.alice)
+
+        old.refresh_from_db()
+        self.assertEqual(
+            (old.owner_id, old.group_id, old.path, old.parent_id),
+            (self.alice.id, self.group.id, "Team/Docs/old.txt", trashed_docs.pk),
+        )
+        new.refresh_from_db()
+        self.assertEqual((new.group_id, new.path), (None, "Inbox/Docs/new.txt"))
+
+    def test_renaming_a_folder_leaves_a_trashed_namesake_in_its_path(self):
+        _, old = self._trashed_docs(None)
+        docs = tree.create_folder(self.alice, "Docs")
+
+        tree.rename(docs, "Papers", acting_user=self.alice)
+
+        old.refresh_from_db()
+        self.assertEqual(old.path, "Docs/old.txt")
+
+    def test_renaming_a_folder_leaves_a_trashed_namesake_in_another_case_alone(self):
+        _, old = self._trashed_docs(None, name="docs")
+        docs = tree.create_folder(self.alice, "Docs")
+
+        tree.rename(docs, "Papers", acting_user=self.alice)
+
+        old.refresh_from_db()
+        self.assertEqual(old.path, "docs/old.txt")
+
+    def test_a_folder_restored_under_a_new_name_leaves_the_live_namesake_alone(self):
+        trashed_docs, old = self._trashed_docs(None)
+        docs = tree.create_folder(self.alice, "Docs")
+        new = _file(self.alice, "new.txt", docs, b"12")
+
+        trash.restore(trashed_docs, acting_user=self.alice)
+
+        trashed_docs.refresh_from_db()
+        self.assertNotEqual(trashed_docs.name, "Docs")
+        old.refresh_from_db()
+        self.assertEqual(
+            (old.deleted_at, old.path), (None, f"{trashed_docs.name}/old.txt")
+        )
+        new.refresh_from_db()
+        self.assertEqual(new.path, "Docs/new.txt")
+
+    def test_subtree_bytes_leaves_a_trashed_namesake_out(self):
+        trashed_docs, _ = self._trashed_docs(None)
+        docs = tree.create_folder(self.alice, "Docs")
+        _file(self.alice, "new.txt", docs, b"12")
+
+        self.assertEqual(
+            (
+                subtree_bytes(docs, include_trashed=True),
+                subtree_bytes(trashed_docs, include_trashed=True),
+            ),
+            (2, 4),
+        )
+
+
 class SubtreeReadsTests(APITestCase):
     def setUp(self):
         self.alice = User.objects.create_user(username="alice", password="pass")

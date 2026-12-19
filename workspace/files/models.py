@@ -9,7 +9,7 @@ from django.core.signals import setting_changed
 from django.core.validators import MinValueValidator
 from django.db import models, transaction
 from django.db.models import Case, F, Q, Value, When
-from django.db.models.functions import Concat, Lower, Substr
+from django.db.models.functions import Concat, Length, Lower, Substr
 from django.db.models.signals import post_delete, pre_delete
 from django.dispatch import receiver
 from django.utils import timezone
@@ -582,6 +582,7 @@ class File(models.Model):
                         old_path,
                         new_path,
                         tree_q(old_data["owner_id"], old_data["group_id"]),
+                        self.pk,
                     )
                 return
 
@@ -604,12 +605,47 @@ class File(models.Model):
                 )
 
     @classmethod
-    def _update_descendant_paths(cls, old_path, new_path, namespace):
-        prefix = f"{old_path}/"
+    def _update_descendant_paths(cls, old_path, new_path, namespace, folder_pk):
         start_pos = len(old_path) + 2
-        cls.objects.filter(namespace, path__startswith=prefix).update(
+        cls.objects.filter(cls._rows_below(old_path, namespace, folder_pk)).update(
             path=Concat(Value(f"{new_path}/"), Substr("path", start_pos))
         )
+
+    @classmethod
+    def _rows_below(cls, path, namespace, folder_pk):
+        """The rows below the folder *folder_pk*, at *path* in *namespace*.
+
+        Matched by path, less the subtrees of the tree's other folders at
+        that path: a trashed folder keeps its path, and only live names are
+        unique, so the tree can hold the same path more than once.
+        """
+        below = namespace & Q(path__startswith=f"{path}/")
+        # A prefix and a length, not an equality: on SQLite the prefix match
+        # ignores ASCII case, and so must this.
+        namesakes = list(
+            cls.objects.filter(
+                namespace, node_type=cls.NodeType.FOLDER, path__startswith=path
+            )
+            .alias(path_length=Length("path"))
+            .filter(path_length=len(path))
+            .exclude(pk=folder_pk)
+            .values_list("pk", flat=True)
+        )
+        if namesakes:
+            below &= ~Q(pk__in=cls._pks_below(namesakes))
+        return below
+
+    @classmethod
+    def _pks_below(cls, folder_pks):
+        """Every row below *folder_pks*, through the parent links."""
+        found = []
+        frontier = list(folder_pks)
+        while frontier:
+            frontier = list(
+                cls.objects.filter(parent_id__in=frontier).values_list("pk", flat=True)
+            )
+            found.extend(frontier)
+        return found
 
     @classmethod
     def _build_path_for(cls, name, parent_id):
@@ -680,19 +716,17 @@ class File(models.Model):
             return False
         return self.lock_expires_at and self.lock_expires_at > timezone.now()
 
-    def _descendant_filter(self, *, include_self=True, namespace=None):
+    def _descendant_filter(self, *, include_self=True):
         """This node's subtree, within its own tree only.
 
-        *namespace* is the tree to look in when the node's own row has left
-        it already (``tree_q`` of the owner and group it had).
+        Runs a query when built: the folders of the tree that share the
+        node's path (``_rows_below``).
         """
         own = models.Q(pk=self.pk)
         path = self.path
         if self.node_type != self.NodeType.FOLDER or not path:
             return own if include_self else models.Q(pk__in=())
-        if namespace is None:
-            namespace = tree_q(self.owner_id, self.group_id)
-        below = namespace & models.Q(path__startswith=f"{path}/")
+        below = self._rows_below(path, tree_q(self.owner_id, self.group_id), self.pk)
         return own | below if include_self else below
 
 

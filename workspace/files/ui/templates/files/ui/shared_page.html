@@ -138,7 +138,7 @@
                 </p>
               {% endif %}
             </div>
-            {% if show_listing and total %}
+            {% if show_listing and total or show_listing and search_query %}
               <a
                 href="{{ archive_url }}"
                 class="btn btn-sm btn-module gap-1"

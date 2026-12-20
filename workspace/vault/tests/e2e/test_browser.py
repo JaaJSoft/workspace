@@ -21,6 +21,7 @@ import re
 import time
 
 from django.core.cache import cache
+from playwright.sync_api import expect
 
 from workspace.common.tests.e2e.base import PlaywrightTestCase
 from workspace.vault.models import VaultEntry, VaultTag
@@ -502,11 +503,13 @@ class VaultBrowserTests(VaultBrowserCase):
             state="attached",
             timeout=10000,
         )
-        self.assertEqual(
-            self.page.locator("[data-testid='entry-mosaic'] i[data-lucide]").count(),
-            0,
+        # Retried, not counted once: the icon of the entry's type takes its
+        # name from a binding, so the observer draws it after the static icons
+        # the wait above already saw.
+        expect(
+            mosaic.locator("i[data-lucide]"),
             "a placeholder was left undrawn in the subtree x-if created",
-        )
+        ).to_have_count(0, timeout=10000)
 
         self.page.get_by_role("button", name="List view").click()
         list_view.wait_for(timeout=10000)
@@ -521,11 +524,10 @@ class VaultBrowserTests(VaultBrowserCase):
             state="attached",
             timeout=10000,
         )
-        self.assertEqual(
-            self.page.locator("[data-testid='entry-list'] i[data-lucide]").count(),
-            0,
+        expect(
+            list_view.locator("i[data-lucide]"),
             "a placeholder was left undrawn in the rebuilt table",
-        )
+        ).to_have_count(0, timeout=10000)
 
     def test_a_second_vault_is_created_and_switched_to_without_unlocking_again(self):
         """Switching is the gesture the listing used to own, and the one that

@@ -41,7 +41,9 @@ files.
   diagram, in the colours of your theme: a flowchart, a sequence, a schedule,
   a pie chart and every other type [Mermaid](https://mermaid.js.org) knows.
   The button in its corner shows the source again. A block that is not a
-  valid diagram stays a code block, with what is wrong under it.
+  valid diagram stays a code block, with what is wrong under it. A message
+  posted before diagrams were drawn keeps its code block until it is edited,
+  or until an administrator re-renders the messages (see *Administration*).
 - **Drafts** are kept per conversation in the browser.
 - **@mentions** suggest members as you type and notify the person mentioned.
   In a group, `@everyone` notifies all members.
@@ -128,7 +130,10 @@ The Celery worker fetches link previews. Celery beat runs two chat tasks:
   with `python manage.py purge_orphan_attachments` (`--dry-run` to preview).
 
 `python manage.py rerender_messages` rebuilds the HTML of every stored
-message, for example after a Markdown rendering change.
+message, for example after a Markdown rendering change (`--dry-run` to count
+them first). `--contains <text>` keeps to the messages holding a text: after
+an upgrade that brings diagrams, `--contains '```mermaid'` draws the ones of
+earlier messages without rewriting the rest.
 
 Link previews are fetched by the server. Addresses on private or internal
 networks are refused.

@@ -6,13 +6,18 @@ from workspace.chat.services.rendering import render_message_body
 
 
 class Command(BaseCommand):
-    help = "Re-render body_html for all non-deleted chat messages."
+    help = "Re-render body_html for the non-deleted chat messages."
 
     def add_arguments(self, parser):
         parser.add_argument(
             "--dry-run",
             action="store_true",
             help="Show count without writing changes.",
+        )
+        parser.add_argument(
+            "--contains",
+            metavar="TEXT",
+            help="Only the messages whose text holds TEXT, e.g. '```mermaid'.",
         )
 
     def handle(self, *args, **options):
@@ -22,6 +27,8 @@ class Command(BaseCommand):
 
         dry_run = options["dry_run"]
         qs = Message.objects.filter(deleted_at__isnull=True).exclude(body="")
+        if options["contains"]:
+            qs = qs.filter(body__contains=options["contains"])
         total = qs.count()
         self.stdout.write(f"Messages to re-render: {total}")
 

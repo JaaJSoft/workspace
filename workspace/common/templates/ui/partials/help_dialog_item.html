@@ -5,9 +5,9 @@
     {{ item.title }}
   </div>
   <div class="collapse-content">
-    {# Fixed layout: the shortcut tables of a section share their column widths, so the keys and descriptions line up from one table to the next. #}
+    {# From sm up, a fixed layout: the shortcut tables of a section share their column widths, so keys and descriptions line up from one table to the next. A phone has no room to spare for it. #}
     <div
-      class="prose prose-sm max-w-none pt-2 [&_table]:w-full [&_table]:table-fixed [&_td:first-child]:w-2/5 sm:[&_td:first-child]:w-1/3 sm:[&_td:nth-child(3)]:w-32 [&_td:nth-child(3)]:text-right"
+      class="prose prose-sm max-w-none pt-2 [&_table]:w-full sm:[&_table]:table-fixed sm:[&_td:first-child]:w-1/3 sm:[&_td:nth-child(3)]:w-32 [&_td:nth-child(3)]:text-right"
     >
       {{ item.content }}
     </div>

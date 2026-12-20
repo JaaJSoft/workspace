@@ -362,7 +362,7 @@ test('an answer about a file the gallery left behind is dropped', async () => {
 // The modal presentation (fileViewerModal): its items are not Files rows, so
 // the gallery, the endpoints, the registry and the history are its options.
 // *more* maps a gallery id to the pages its listing still holds, each a list
-// of items: while one is left the gallery carries a [data-gallery-more]
+// of items: while one is left the gallery ends with a [data-gallery-more]
 // element whose load() appends it, a new element each time, as a swap does.
 function makeModal(options = {}, { items = {}, more = {}, location = 'http://x/chat/c' } = {}) {
   const panel = { replaceChildren() {}, querySelector: () => null };
@@ -372,25 +372,34 @@ function makeModal(options = {}, { items = {}, more = {}, location = 'http://x/c
   const loadsMore = [];
   // id -> [{uuid, name, type}], each a gallery container holding its items.
   const containers = {};
+  // id -> the elements of that gallery in page order, for a test to put one
+  // standing for unloaded items among them (letGo below).
+  const lists = {};
+  const row = (item) => ({
+    offsetParent: {},
+    dataset: {},
+    hasAttribute: () => false,
+    getAttribute(attr) {
+      return {
+        'data-attachment-uuid': item.uuid,
+        'data-attachment-name': item.name,
+        'data-attachment-type': item.type,
+      }[attr] ?? null;
+    },
+  });
   for (const [id, list] of Object.entries(items)) {
     const rows = [];
-    const add = (item) => rows.push({
-      offsetParent: {},
-      dataset: {},
-      getAttribute(attr) {
-        return {
-          'data-attachment-uuid': item.uuid,
-          'data-attachment-name': item.name,
-          'data-attachment-type': item.type,
-        }[attr] ?? null;
-      },
-    });
+    lists[id] = rows;
+    const add = (item) => rows.push(row(item));
     list.forEach(add);
     const pages = [...(more[id] || [])];
     let sentinel = null;
     const renew = () => {
       sentinel = pages.length
         ? {
+          offsetParent: {},
+          dataset: {},
+          hasAttribute: (name) => name === 'data-gallery-more',
           async load() {
             loadsMore.push(id);
             pages.shift().forEach(add);
@@ -401,9 +410,8 @@ function makeModal(options = {}, { items = {}, more = {}, location = 'http://x/c
     };
     renew();
     containers[id] = {
-      querySelectorAll: () => rows,
+      querySelectorAll: () => (sentinel ? [...rows, sentinel] : rows),
       querySelector(selector) {
-        if (selector === '[data-gallery-more]') return sentinel;
         const uuid = /="([^"]+)"/.exec(selector)[1];
         return rows.find((r) => r.getAttribute('data-attachment-uuid') === uuid) || null;
       },
@@ -467,8 +475,39 @@ function makeModal(options = {}, { items = {}, more = {}, location = 'http://x/c
   modal.init();
   const opener = (detail) => listeners[options.event]({ detail });
   const restore = (href) => { win.href = href; return listeners['nav:restore'](); };
-  return { modal, dialog, loads, loadsMore, actionCalls, history, opener, restore, listeners };
+  return { modal, dialog, loads, loadsMore, actionCalls, history, opener, restore, listeners, lists, row };
 }
+
+// Takes the items from `from` to `to` out of a gallery's page and leaves one
+// element standing for them, as a Photos timeline does with the rows far
+// from the screen: its load() puts them back in its place. `counted: false`
+// makes it one that cannot tell how many items it stands for; `empty` one
+// whose read brings nothing; `perRead` one whose read brings that many, its
+// first ones, and leaves it standing for the rest.
+function letGo({ lists, row }, id, from, to, { counted = true, empty = false, perRead = Infinity } = {}) {
+  const rows = lists[id];
+  const uuidOf = (el) => el.getAttribute('data-attachment-uuid');
+  const start = rows.findIndex((el) => uuidOf(el) === from);
+  const gone = rows.slice(start, rows.findIndex((el) => uuidOf(el) === to) + 1);
+  const stub = {
+    offsetParent: {},
+    dataset: counted ? { galleryCount: String(gone.length) } : {},
+    loads: 0,
+    getAttribute: () => null,
+    hasAttribute: (name) => name === 'data-gallery-more' || (counted && name === 'data-gallery-count'),
+    async load() {
+      stub.loads += 1;
+      if (empty) return;
+      const back = gone.splice(0, perRead).map((el) => row({ uuid: uuidOf(el), name: `${uuidOf(el)}.png` }));
+      rows.splice(rows.indexOf(stub), gone.length ? 0 : 1, ...back);
+      if (counted) stub.dataset.galleryCount = String(gone.length);
+    },
+  };
+  rows.splice(start, gone.length, stub);
+  return stub;
+}
+
+const LETTERS = ['a', 'b', 'c', 'd', 'e'].map((uuid) => ({ uuid, name: `${uuid}.png` }));
 
 test('the modal opens on its own event and fills the endpoints with the uuid', () => {
   const { modal, dialog, loads } = makeModal({
@@ -640,6 +679,103 @@ test('a step back while the next page loads is not undone by it', async () => {
   await stepping;
 
   assert.equal(modal.fileUuid, 'a');
+});
+
+test('items the page let go count in the pager, where they stand', () => {
+  const made = makeModal({ event: 'open', gallery: 'timeline' }, { items: { timeline: LETTERS } });
+  letGo(made, 'timeline', 'b', 'd');
+
+  made.opener({ uuid: 'e', name: 'e.png' });
+
+  assert.equal(made.modal._currentIndex(), 4);
+  assert.equal(made.modal._totalViewable(), 5);
+  // Every item is accounted for: the count is not open-ended.
+  assert.equal(made.modal._galleryMore(), null);
+});
+
+test('stepping back into items the page let go reads them first', async () => {
+  const made = makeModal({ event: 'open', gallery: 'timeline' }, { items: { timeline: LETTERS } });
+  const stub = letGo(made, 'timeline', 'b', 'd');
+  made.opener({ uuid: 'e', name: 'e.png' });
+  assert.equal(made.modal._hasPrev(), true);
+
+  await made.modal.navigatePrev();
+
+  assert.equal(made.modal.fileUuid, 'd');
+  assert.equal(stub.loads, 1);
+});
+
+test('stepping forward does not skip the items the page let go', async () => {
+  const made = makeModal({ event: 'open', gallery: 'timeline' }, { items: { timeline: LETTERS } });
+  letGo(made, 'timeline', 'b', 'd');
+  made.opener({ uuid: 'a', name: 'a.png' });
+
+  await made.modal.navigateNext();
+
+  assert.equal(made.modal.fileUuid, 'b');
+});
+
+test('items let go whose read brings nothing leave the viewer on its file', async () => {
+  for (const [from, step] of [['e', 'navigatePrev'], ['a', 'navigateNext']]) {
+    const made = makeModal({ event: 'open', gallery: 'timeline' }, { items: { timeline: LETTERS } });
+    const stub = letGo(made, 'timeline', 'b', 'd', { empty: true });
+    made.opener({ uuid: from, name: `${from}.png` });
+
+    await made.modal[step]();
+
+    assert.equal(made.modal.fileUuid, from, step);
+    assert.equal(stub.loads, 1, step);
+  }
+});
+
+test('going back, items that come a few at a time are read until the nearest is in', async () => {
+  // One read brings the first items an element stands for, and the step
+  // back wants its last: the element is read again while it gives some.
+  const made = makeModal({ event: 'open', gallery: 'timeline' }, { items: { timeline: LETTERS } });
+  const stub = letGo(made, 'timeline', 'b', 'd', { perRead: 1 });
+  made.opener({ uuid: 'e', name: 'e.png' });
+
+  await made.modal.navigatePrev();
+
+  assert.equal(made.modal.fileUuid, 'd');
+  assert.equal(stub.loads, 3);
+});
+
+test('each read the viewer waited on is one more for the pager to follow', async () => {
+  // The pager reads the page, which tells Alpine nothing: a read that
+  // took an element away, bringing no item, still has to redraw it.
+  const made = makeModal({ event: 'open', gallery: 'timeline' }, { items: { timeline: LETTERS } });
+  letGo(made, 'timeline', 'b', 'd', { empty: true });
+  made.opener({ uuid: 'e', name: 'e.png' });
+  assert.equal(made.modal._galleryReads, 0);
+
+  await made.modal.navigatePrev();
+
+  assert.equal(made.modal._galleryReads, 1);
+});
+
+test('items still to load before the first one are stepped into, and leave the count open', async () => {
+  const made = makeModal({ event: 'open', gallery: 'timeline' }, { items: { timeline: LETTERS } });
+  const above = letGo(made, 'timeline', 'a', 'b', { counted: false });
+  made.opener({ uuid: 'c', name: 'c.png' });
+
+  assert.equal(made.modal._galleryMore(), above);
+  assert.equal(made.modal._currentIndex(), 0);
+  assert.equal(made.modal._hasPrev(), true);
+  await made.modal.navigatePrev();
+
+  assert.equal(made.modal.fileUuid, 'b');
+  assert.equal(made.modal._galleryMore(), null);
+});
+
+test('the first and the last item of a gallery held whole lead nowhere', () => {
+  const { modal, opener } = makeModal({ event: 'open', gallery: 'timeline' }, { items: { timeline: LETTERS } });
+
+  opener({ uuid: 'a', name: 'a.png' });
+  assert.deepEqual([modal._hasPrev(), modal._hasNext()], [false, true]);
+
+  opener({ uuid: 'e', name: 'e.png' });
+  assert.deepEqual([modal._hasPrev(), modal._hasNext()], [true, false]);
 });
 
 test('a modal without a gallery steps nowhere', () => {

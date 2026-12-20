@@ -1,0 +1,13 @@
+{% comment %}
+  A span of the timeline the grid had let go (timeline_window.js): the
+  listing's endpoint returns it for ?first=&last=, and alpine-ajax puts the
+  children of #timeline-span before the stub that stood for them. data-rest
+  is set on a span cut short: the cursor of the first photo left out, which
+  the stub stays to ask for.
+{% endcomment %}
+<div
+  id="timeline-span"
+  {% if span_rest %}data-rest="{{ span_rest }}"{% endif %}
+>
+  {% include "photos/ui/partials/timeline_entries.html" %}
+</div>

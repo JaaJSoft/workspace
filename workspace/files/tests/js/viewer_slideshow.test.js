@@ -84,6 +84,15 @@ function makeHost({ uuids = ['a', 'b', 'c'], blurSensitive = false, storage = {}
     _totalViewable() {
       return this.uuids.length;
     },
+    _currentIndex() {
+      return this.uuids.indexOf(this.fileUuid);
+    },
+    // `more` stands for items the page does not hold after the last one.
+    more: false,
+    _hasNext() {
+      const idx = this._currentIndex();
+      return idx >= 0 && (idx < this.uuids.length - 1 || this.more);
+    },
     _row: () => null,
     _on(target, type, handler) {
       target.addEventListener(type, handler);
@@ -210,6 +219,77 @@ test('a page loaded during the wait carries the slideshow on', () => {
   mock.timers.tick(5000);
   host.uuids = ['a', 'b', 'c'];
   mock.timers.tick(5000);
+  assert.deepEqual(host.steps, ['c']);
+  assert.equal(host.slideshowPlaying, true);
+});
+
+const settled = () => new Promise((resolve) => { setImmediate(resolve); });
+
+test('a step that could not read the next file gives this one another turn, then tries again', async () => {
+  // The next file is one the page does not hold (a row a timeline let go),
+  // and the read that would bring it fails: the shell steps nowhere.
+  const { host, exits } = makeHost();
+  let tries = 0;
+  host.navigateNext = async () => { tries += 1; };
+  host.startSlideshow();
+  await settled();
+
+  mock.timers.tick(5000);
+  assert.equal(tries, 1);
+  await settled();
+  mock.timers.tick(4999);
+  assert.equal(tries, 1);
+  mock.timers.tick(1);
+
+  assert.equal(tries, 2);
+  assert.equal(host.slideshowPlaying, true);
+  // Twice nothing: the slideshow ends there, as at the end of a gallery.
+  await settled();
+  assert.equal(host.slideshowPlaying, false);
+  assert.equal(exits.length, 1);
+});
+
+test('a second try that reads the next file carries the slideshow on', async () => {
+  const { host } = makeHost();
+  let tries = 0;
+  const step = host.navigateNext;
+  host.navigateNext = async function navigateNext() {
+    tries += 1;
+    if (tries > 1) step.call(this);
+  };
+  host.startSlideshow();
+
+  mock.timers.tick(5000);
+  await settled();
+  mock.timers.tick(5000);
+  await settled();
+  assert.deepEqual(host.steps, ['b']);
+
+  // The turn that found nothing is forgotten: one more is owed again.
+  host._onShown(host.panel);
+  host.navigateNext = async () => {};
+  mock.timers.tick(5000);
+  await settled();
+  assert.equal(host.slideshowPlaying, true);
+});
+
+test('past the last file loaded, the slideshow reads the listing further', async () => {
+  // The page holds more after its last item (a sentinel still to load):
+  // the step reads it, where the last file of a gallery would wait and stop.
+  const { host } = makeHost({ uuids: ['a', 'b'] });
+  host.fileUuid = 'b';
+  host.more = true;
+  host.navigateNext = async function navigateNext() {
+    this.uuids = ['a', 'b', 'c'];
+    this.more = false;
+    this.fileUuid = 'c';
+    this.steps.push('c');
+  };
+  host.startSlideshow();
+
+  mock.timers.tick(5000);
+  await settled();
+
   assert.deepEqual(host.steps, ['c']);
   assert.equal(host.slideshowPlaying, true);
 });

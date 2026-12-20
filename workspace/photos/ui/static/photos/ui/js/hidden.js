@@ -77,8 +77,7 @@ window.photosHiddenMixin = function photosHiddenMixin() {
         if (moved.includes(this.propertiesUuid)) this.closePropertiesPanel();
         this._removeTiles(moved);
         // Emptied: the whole listing, for its empty state.
-        const emptied = !document.querySelector('#timeline-grid [data-uuid]');
-        this._refresh(['photos-nav', emptied ? 'photos-content' : 'photos-header']);
+        this._refresh(['photos-nav', this._emptied() ? 'photos-content' : 'photos-header']);
       }
       if (moved.length) {
         const count = moved.length;

@@ -121,10 +121,8 @@ window.photosCaptureDetailsMixin = function photosCaptureDetailsMixin() {
     // Whether the viewer may correct every photo of `uuids`, as the page
     // was rendered for them.
     canEditCaptureDetails(uuids) {
-      return uuids.length > 0 && uuids.every((uuid) => {
-        const tile = this._tile(uuid);
-        return !!tile && tile.dataset.canEditDetails === '1';
-      });
+      return uuids.length > 0
+        && uuids.every((uuid) => this._photoData(uuid).canEditDetails === '1');
     },
 
     selectionEditsDetails() {
@@ -135,7 +133,7 @@ window.photosCaptureDetailsMixin = function photosCaptureDetailsMixin() {
       this.closeSelectionMenu();
       if (!this.canEditCaptureDetails(uuids)) return;
       const sample = uuids
-        .map((uuid) => this._tile(uuid)?.dataset.takenAt)
+        .map((uuid) => this._photoData(uuid).takenAt)
         .find((iso) => iso) || '';
       const parts = photosWallClock(sample);
       this.captureDialog = {

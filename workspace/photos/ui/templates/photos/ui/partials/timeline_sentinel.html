@@ -1,11 +1,13 @@
 {% comment %}
   A sentinel of the timeline: loads the page at url as it scrolls into view,
-  the one below the grid or, with newer, the one above it.
+  the one below the grid or, with newer, the one above it. data-gallery-more
+  tells the viewer that photos it can step into are still to load there.
 {% endcomment %}
 {% load i18n %}
 <div
   x-data="timelineSentinel('{{ url|escapejs }}'{% if newer %}, true{% endif %})"
   class="flex justify-center py-6"
+  data-gallery-more
 >
   <button
     type="button"

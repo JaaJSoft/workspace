@@ -1,4 +1,6 @@
+import re
 from datetime import UTC, datetime
+from html import unescape
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
@@ -611,6 +613,24 @@ class LibraryMapPhotosTests(TestCase):
         page = self._grid(**{k: v[0] for k, v in query.items()})
         self.assertIn(str(self.tower.uuid), page)
         self.assertNotIn('id="map-photos"', page)
+
+    @CONFIGURED
+    def test_a_span_the_grid_let_go_keeps_the_area_and_period(self):
+        area = {"bbox": "2,48,3,49", "from": "2023-01", "to": "2024-12"}
+        html = self._grid(**area)
+        cursors = re.findall(r'data-cursor="([^"]+)"', html)
+        span_url = urlsplit(unescape(re.search(r'data-span-url="([^"]+)"', html)[1]))
+        self.assertEqual(span_url.path, reverse("photos_ui:map_photos"))
+        query = {key: value[0] for key, value in parse_qs(span_url.query).items()}
+        self.assertEqual((query["from"], query["to"]), ("2023-01", "2024-12"))
+
+        span = self._grid(**query, first=cursors[1], last=cursors[1])
+
+        self.assertIn('id="timeline-span"', span)
+        self.assertNotIn('id="map-photos"', span)
+        self.assertIn(str(self.tower.uuid), span)
+        self.assertNotIn(str(self.louvre.uuid), span)
+        self.assertEqual(self._get(**area, first="nope", last="nope").status_code, 400)
 
 
 @UNCONFIGURED

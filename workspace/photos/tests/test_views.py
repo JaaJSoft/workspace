@@ -1,6 +1,7 @@
 import json
 import re
 from datetime import UTC, datetime
+from html import unescape
 from unittest import skipUnless
 from unittest.mock import patch
 
@@ -23,7 +24,7 @@ from workspace.files.models import (
 from workspace.files.services import trash, tree
 from workspace.files.services.hard_delete import hard_delete_tree
 from workspace.files.services.sharing import share_file
-from workspace.photos.models import Album, MediaItem
+from workspace.photos.models import Album, AlbumItem, MediaItem
 from workspace.photos.services.albums import create_album
 from workspace.photos.services.hidden import hide_files
 from workspace.users.services.settings import set_setting
@@ -49,6 +50,18 @@ def _previous_url(response):
     """The url the sentinel above the grid will fetch, or None when nothing is newer."""
     match = re.search(r"timelineSentinel\('([^']+)', true\)", response.content.decode())
     return match and json.loads(f'"{match[1]}"')
+
+
+def _cursors(response):
+    """The cursor each tile carries, in page order."""
+    return re.findall(r'data-cursor="([^"]+)"', response.content.decode())
+
+
+def _span_url(response):
+    """Where the grid reads a span it let go again, or None for a grid that
+    keeps every row."""
+    match = re.search(r'data-span-url="([^"]*)"', response.content.decode())
+    return match and unescape(match[1])
 
 
 class PhotosViewTestCase(TestCase):
@@ -624,6 +637,117 @@ class PaginationTests(PhotosViewTestCase):
         self.client.logout()
 
         self.assertEqual(self.client.get("/photos/timeline?cursor=x").status_code, 302)
+
+
+class SpanTests(PhotosViewTestCase):
+    """A span is a stretch of a listing its grid let go as it scrolled away
+    (timeline_window.js), asked again by the cursors its tiles carried."""
+
+    def setUp(self):
+        super().setUp()
+        self.photos = [
+            make_photo(self.user, f"p{day}.jpg", _at(2024, 7, day, 12))
+            for day in (14, 13, 12, 11)
+        ]
+        self.cursors = _cursors(self.client.get("/photos"))
+
+    def _span(self, first, last, follows=None, **params):
+        span = {"first": self.cursors[first], "last": self.cursors[last]}
+        if follows is not None:
+            span["follows"] = self.cursors[follows]
+        return self.client.get("/photos/timeline", span | params)
+
+    def test_every_tile_carries_its_cursor_and_the_grid_where_to_read_spans(self):
+        response = self.client.get("/photos")
+
+        self.assertEqual(len(self.cursors), 4)
+        self.assertEqual(_span_url(response), "/photos/timeline")
+        self.assertContains(response, 'x-data="timelineWindow()"')
+
+    def test_a_span_is_answered_alone_for_the_stub_that_asked(self):
+        response = self._span(1, 2, follows=0)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "photos/ui/partials/timeline_span.html")
+        self.assertContains(response, 'id="timeline-span"')
+        self.assertNotContains(response, 'id="timeline-grid"')
+        self.assertNotContains(response, "timelineSentinel")
+        self.assertEqual(self._tiles(response), [str(f.uuid) for f in self.photos[1:3]])
+        self.assertEqual(_cursors(response), self.cursors[1:3])
+        # The month goes on from the photo it follows.
+        self.assertNotContains(response, "data-month=")
+        self.assertNotContains(response, "data-rest=")
+
+    def test_a_span_opening_the_grid_has_its_own_headers(self):
+        response = self._span(0, 1)
+
+        self.assertContains(response, 'data-month="2024-07"')
+
+    def test_a_span_stays_in_the_view_it_is_read_from(self):
+        for photo in (self.photos[0], self.photos[2]):
+            FileFavorite.objects.create(owner=self.user, file=photo)
+        page = self.client.get("/photos?favorites=1")
+        self.assertEqual(_span_url(page), "/photos/timeline?favorites=1")
+
+        response = self._span(0, 3, favorites="1")
+
+        self.assertEqual(
+            self._tiles(response),
+            [str(self.photos[0].uuid), str(self.photos[2].uuid)],
+        )
+
+    def test_another_users_photos_never_come_in_a_span(self):
+        bob = User.objects.create_user(username="bob")
+        make_photo(bob, "bobs.jpg", _at(2024, 7, 13, 9))
+
+        response = self._span(0, 3)
+
+        self.assertEqual(self._tiles(response), [str(f.uuid) for f in self.photos])
+
+    @patch("workspace.photos.services.timeline.SPAN_SIZE", 2)
+    def test_a_span_cut_short_names_where_its_rest_starts(self):
+        response = self._span(0, 3)
+
+        self.assertEqual(self._tiles(response), [str(f.uuid) for f in self.photos[:2]])
+        self.assertContains(response, f'data-rest="{self.cursors[2]}"')
+
+    def test_a_malformed_span_is_400(self):
+        good = self.cursors[0]
+        for span in (
+            {"last": good},
+            {"first": "nope", "last": good},
+            {"first": good, "last": "d1.zzz"},
+            {"first": good, "last": good, "follows": "nope"},
+            # A cursor of Recently added is not one of the timeline.
+            {"first": good.replace("d", "a", 1), "last": good},
+        ):
+            with self.subTest(span=span):
+                response = self.client.get("/photos/timeline", span)
+                self.assertEqual(response.status_code, 400)
+
+    def test_recently_added_reads_its_spans_by_upload_date(self):
+        page = self.client.get("/photos?recent=1")
+        cursors = _cursors(page)
+        self.assertEqual(_span_url(page), "/photos/timeline?recent=1")
+
+        response = self.client.get(
+            "/photos/timeline",
+            {"recent": "1", "first": cursors[1], "last": cursors[2]},
+        )
+
+        self.assertEqual(self._tiles(response), self._tiles(page)[1:3])
+        self.assertEqual(_cursors(response), cursors[1:3])
+        # A cursor of the timeline is not one of Recently added.
+        mixed = self.client.get(
+            "/photos/timeline",
+            {"recent": "1", "first": self.cursors[0], "last": self.cursors[1]},
+        )
+        self.assertEqual(mixed.status_code, 400)
+
+    def test_a_span_requires_login(self):
+        self.client.logout()
+
+        self.assertEqual(self._span(0, 1).status_code, 302)
 
 
 @skipUnless(connection.vendor == "sqlite", "SQLite query plans")
@@ -1242,6 +1366,83 @@ class AlbumPaginationTests(PhotosViewTestCase):
         )
 
         self.assertEqual(response.status_code, 400)
+
+
+class AlbumSpanTests(PhotosViewTestCase):
+    """An album sorted by date reads the spans its grid let go; one sorted by
+    hand has none, and keeps every row."""
+
+    def setUp(self):
+        super().setUp()
+        self.photos = [
+            make_photo(self.user, f"p{day}.jpg", _at(2024, 7, day, 12))
+            for day in range(1, 6)
+        ]
+        self.album = create_album(self.user, "Trip", files=self.photos)
+        self.url = f"/photos/albums/{self.album.uuid}"
+
+    def _sort_by_hand(self):
+        self.album.sort_mode = Album.SortMode.MANUAL
+        self.album.save(update_fields=["sort_mode"])
+
+    def _span(self, first, last):
+        return self.client.get(f"{self.url}/timeline", {"first": first, "last": last})
+
+    def test_by_capture_date(self):
+        page = self.client.get(self.url)
+        cursors = _cursors(page)
+        self.assertEqual(_span_url(page), f"{self.url}/timeline")
+
+        response = self._span(cursors[1], cursors[3])
+
+        self.assertTemplateUsed(response, "photos/ui/partials/timeline_span.html")
+        self.assertEqual(self._tiles(response), self._tiles(page)[1:4])
+        # Its tiles are the album's: what the viewer may do there comes along.
+        self.assertContains(response, 'data-removable="1"', count=3)
+
+    def test_an_album_sorted_by_hand_keeps_every_row(self):
+        # Its order moves under an open page: a stretch read again would be
+        # the photos now between two positions, not the ones that left.
+        self._sort_by_hand()
+        first = AlbumItem.objects.get(album=self.album, file=self.photos[0])
+
+        page = self.client.get(self.url)
+        more = self.client.get(
+            f"{self.url}/timeline", {"cursor": f"m{first.position}.{first.file_id}"}
+        )
+
+        self.assertEqual(len(self._tiles(page)), 5)
+        self.assertEqual(len(self._tiles(more)), 4)
+        for response in (page, more):
+            self.assertEqual(_cursors(response), [])
+            self.assertIsNone(_span_url(response))
+
+    def test_a_span_of_an_album_sorted_by_hand_is_refused(self):
+        dated = _cursors(self.client.get(self.url))
+        first = AlbumItem.objects.get(album=self.album, file=self.photos[0])
+        manual = f"m{first.position}.{first.file_id}"
+
+        # A cursor of the hand-sorted order is no end of a span.
+        self.assertEqual(self._span(manual, manual).status_code, 400)
+        self._sort_by_hand()
+        self.assertEqual(self._span(manual, manual).status_code, 400)
+        self.assertEqual(self._span(dated[0], dated[1]).status_code, 400)
+
+    def test_an_album_out_of_reach_answers_like_one_that_does_not_exist(self):
+        bob = User.objects.create_user(username="bob")
+        theirs = create_album(bob, "Theirs", files=[make_photo(bob, "b.jpg", None)])
+        cursors = _cursors(self.client.get(self.url))
+        span = {"first": cursors[0], "last": cursors[1]}
+
+        hidden = self.client.get(f"/photos/albums/{theirs.uuid}/timeline", span)
+        absent = self.client.get(
+            "/photos/albums/00000000-0000-4000-8000-000000000000/timeline", span
+        )
+
+        self.assertEqual(hidden.status_code, 404)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
 
 
 class SwapFragmentTests(PhotosViewTestCase):

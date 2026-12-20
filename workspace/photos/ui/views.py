@@ -133,7 +133,9 @@ from workspace.photos.services.timeline import (
     parse_manual_cursor,
     parse_recent_cursor,
     recent_page,
+    recent_span,
     timeline_page,
+    timeline_span,
     with_album_fields,
     with_timeline_fields,
 )
@@ -409,6 +411,44 @@ def _scope_tabs(user, scope, filter_params, defaults, page="photos_ui:index"):
     ]
 
 
+@dataclass(frozen=True)
+class _Span:
+    """A stretch of a listing its page let go as it scrolled away, asked
+    again by the cursors of its two end photos, ``?first=`` and ``?last=``,
+    and of the photo before it on the page, ``?follows=``, empty when it
+    opens what the page holds."""
+
+    first: str
+    last: str
+    follows: str
+
+    def decoded(self, parse):
+        """Its cursors read by *parse*, as ``(first, last, follows)`` with
+        None for a span that follows nothing. ValueError on a cursor *parse*
+        does not read."""
+        follows = parse(self.follows) if self.follows else None
+        return parse(self.first), parse(self.last), follows
+
+
+def _span(request):
+    """The span a request asks for, or None when it asks for a page."""
+    if "last" not in request.GET:
+        return None
+    return _Span(
+        first=request.GET.get("first", ""),
+        last=request.GET["last"],
+        follows=request.GET.get("follows", ""),
+    )
+
+
+def _dated_span(files, ends, tz, tiles, recent=False):
+    """The span of *files* between *ends*, a ``_Span`` decoded: in the
+    timeline's order, or with *recent* in Recently added's."""
+    first, last, follows = ends
+    read = recent_span if recent else timeline_span
+    return read(files, first, last, tz, tiles, follows=follows)
+
+
 def _paging(page, page_url, view_params=None):
     """The entries of *page* and the URLs of the pages after and above it,
     if any."""
@@ -425,25 +465,54 @@ def _paging(page, page_url, view_params=None):
     }
 
 
-def _page_context(request, page, page_url, view_params=None):
-    mark_tile_actions(page.photos, request.user)
-    return _paging(page, page_url, view_params) | {
-        "tile_width": _tile_width(request.user),
+def _spans(page, page_url, view_params=None):
+    """What lets a grid drop the rows far from the screen and read them
+    again: where it asks a span from, and on a span cut short, the cursor
+    its rest starts at.
+
+    Only for a listing in an order that stands still, shown to someone who
+    may know when each photo was taken: a tile then carries its cursor, which
+    is that instant. A hand-sorted album and a public link keep every row.
+    """
+    query = urlencode(view_params or {})
+    return {
+        "span_url": f"{page_url}?{query}" if query else page_url,
+        "span_rest": page.rest,
     }
 
 
+def _page_context(request, page, page_url, view_params=None):
+    mark_tile_actions(page.photos, request.user)
+    return (
+        _paging(page, page_url, view_params)
+        | _spans(page, page_url, view_params)
+        | {"tile_width": _tile_width(request.user)}
+    )
+
+
 def _timeline_page_context(
-    request, files, position, tz, view_params, recent=False, who=None, newer=False
+    request,
+    files,
+    position,
+    tz,
+    view_params,
+    recent=False,
+    who=None,
+    newer=False,
+    ends=None,
 ):
     """A page of the timeline, or with *recent* of Recently added, whose
     *position* then comes from ``parse_recent_cursor``. With *newer*, the
-    page of the timeline above *position* instead."""
-    if recent:
-        paginate = recent_page
+    page of the timeline above *position* instead; with *ends*, a ``_Span``
+    decoded, that stretch of it, whatever the position."""
+    tiles = partial(with_timeline_fields, user=request.user)
+    if ends is not None:
+        page = _dated_span(files, ends, tz, tiles, recent)
+    elif recent:
+        page = recent_page(files, position, tz, tiles)
     else:
         paginate = newer_page if newer else timeline_page
-    tiles = partial(with_timeline_fields, user=request.user)
-    page = paginate(files, position, tz, tiles)
+        page = paginate(files, position, tz, tiles)
     if who is not None and who.person is not None:
         _mark_ages(page.entries, who.person.birthday)
     return _page_context(request, page, reverse("photos_ui:timeline"), view_params)
@@ -468,38 +537,47 @@ def _recent(request, who, hidden):
     return who is None and not hidden and is_truthy(request.GET.get("recent"))
 
 
-def _album_page(album, files, tiles, cursor, tz):
+def _album_page(album, files, tiles, cursor, tz, span=None):
     """The first page of *album*'s *files* when *cursor* is None, else the
-    one after it, in the album's sort mode. *tiles* prepares the files for
-    display, as for ``timeline_page``; the album's own fields are added here.
+    one after it, in the album's sort mode; with *span*, that stretch of an
+    album sorted by date instead. *tiles* prepares the files for display, as
+    for ``timeline_page``; the album's own fields are added here.
 
-    ValueError on a cursor that is not one of the album's sort mode.
+    ValueError on a cursor that is not one of the album's sort mode, and on
+    a span of an album sorted by hand, which has none.
     """
 
     def album_tiles(rows):
         return with_album_fields(tiles(rows), album)
 
     if album.sort_mode == Album.SortMode.MANUAL:
+        if span is not None:
+            raise ValueError("no span in a manual order")
         after = parse_manual_cursor(cursor) if cursor is not None else None
         return manual_page(album_tiles(files), after)
+    if span is not None:
+        return _dated_span(files, span.decoded(parse_cursor), tz, album_tiles)
     position = parse_cursor(cursor) if cursor is not None else START
     return timeline_page(files, position, tz, album_tiles)
 
 
-def _album_page_context(request, album, role, files, cursor, tz):
-    """The page of *album* after *cursor* (the first for None), its tiles
-    marked for the viewer's *role* (``timeline.mark_album_tiles``).
+def _album_page_context(request, album, role, files, cursor, tz, span=None):
+    """The page of *album* after *cursor* (the first for None), or *span* of
+    it, its tiles marked for the viewer's *role*
+    (``timeline.mark_album_tiles``).
 
     ValueError on a cursor that is not one of the album's sort mode.
     """
     tiles = partial(with_timeline_fields, user=request.user)
-    page = _album_page(album, files, tiles, cursor, tz)
+    page = _album_page(album, files, tiles, cursor, tz, span)
     mark_album_tiles(page.photos, request.user, album, role)
     page_url = reverse("photos_ui:album_timeline", args=[album.uuid])
-    return _paging(page, page_url) | {
-        "manual_order": album.sort_mode == Album.SortMode.MANUAL,
-        "tile_width": _tile_width(request.user),
-    }
+    manual = album.sort_mode == Album.SortMode.MANUAL
+    return (
+        _paging(page, page_url)
+        | ({} if manual else _spans(page, page_url))
+        | {"manual_order": manual, "tile_width": _tile_width(request.user)}
+    )
 
 
 def _sidebar_albums(user, active_album=None):
@@ -1057,18 +1135,25 @@ def pending(request):
 @login_required
 def timeline(request):
     """The page after ``?cursor=``, appended to the grid by alpine-ajax, or
-    with ``?newer=`` the page above that photo, put on top of it."""
+    with ``?newer=`` the page above that photo, put on top of it. With
+    ``?first=&last=``, the span between those two photos, put back where the
+    grid had let it go (``_Span``)."""
     who = _who(request)
     defaults = _defaults(request.user)
     hidden = who is None and is_truthy(request.GET.get("hidden"))
     recent = _recent(request, who, hidden)
     scope = _view_scope(request, defaults, who, hidden)
     favorites, media_type, tag = _filters(request, defaults)
+    span = _span(request)
     # Recently added opens on no date, so it has nothing above its first page.
-    newer = not recent and "newer" in request.GET
+    newer = span is None and not recent and "newer" in request.GET
     parse = parse_recent_cursor if recent else parse_cursor
+    position, ends = START, None
     try:
-        position = parse(request.GET.get("newer" if newer else "cursor", ""))
+        if span is None:
+            position = parse(request.GET.get("newer" if newer else "cursor", ""))
+        else:
+            ends = span.decoded(parse)
     except ValueError:
         return HttpResponseBadRequest("Invalid cursor.")
     files = _of_type(
@@ -1086,9 +1171,19 @@ def timeline(request):
         recent,
         who,
         newer,
+        ends,
     )
-    template = "timeline_newer_page" if newer else "timeline_page"
-    return render(request, f"photos/ui/partials/{template}.html", context)
+    return render(request, _page_template(newer, span), context)
+
+
+def _page_template(newer=False, span=None):
+    """The partial a part of a listing is answered with: a page for the
+    foot of the grid, one for its head, or a span for where it was."""
+    if span is not None:
+        name = "timeline_span"
+    else:
+        name = "timeline_newer_page" if newer else "timeline_page"
+    return f"photos/ui/partials/{name}.html"
 
 
 # Leaflet's deepest zoom on the usual tile servers: street level and a bit.
@@ -1240,7 +1335,8 @@ def library_map_photos(request):
 
     The first page comes in its panel, with how many photos the area holds;
     ``?cursor=`` asks for the page after it, appended by alpine-ajax as the
-    timeline's are. 400 on a malformed area, period or cursor.
+    timeline's are, and ``?first=&last=`` for a span the grid had let go.
+    400 on a malformed area, period or cursor.
     """
     if not map_available():
         raise Http404
@@ -1248,13 +1344,15 @@ def library_map_photos(request):
     scope = _scope(request, defaults)
     media_type = _media_type(request, defaults)
     raw_cursor = request.GET.get("cursor", "")
+    span = _span(request)
+    tz = get_user_timezone(request.user)
     try:
         area = parse_area(request.GET.get("bbox", ""))
         period = _map_period(request)
         position = parse_cursor(raw_cursor) if raw_cursor else START
+        ends = span.decoded(parse_cursor) if span is not None else None
     except ValueError:
         return HttpResponseBadRequest("Invalid area, period or cursor.")
-    tz = get_user_timezone(request.user)
     files = in_area(
         _of_type(
             library_files(request.user, scope, blurred=shown_blurred(request.user)),
@@ -1268,10 +1366,13 @@ def library_map_photos(request):
         "bbox": f"{area.west},{area.south},{area.east},{area.north}"
     }
     tiles = partial(with_timeline_fields, user=request.user)
-    page = timeline_page(files, position, tz, tiles)
+    if ends is not None:
+        page = _dated_span(files, ends, tz, tiles)
+    else:
+        page = timeline_page(files, position, tz, tiles)
     context = _page_context(request, page, reverse("photos_ui:map_photos"), view_params)
-    if raw_cursor:
-        return render(request, "photos/ui/partials/timeline_page.html", context)
+    if raw_cursor or span is not None:
+        return render(request, _page_template(span=span), context)
     context["count_label"] = _count_label(media_type_counts(files), media_type)
     return render(request, "photos/ui/partials/map_photos.html", context)
 
@@ -1351,10 +1452,13 @@ def album(request, uuid):
 
 @login_required
 def album_timeline(request, uuid):
-    """The page of an album after ``?cursor=``, appended by alpine-ajax."""
+    """The page of an album after ``?cursor=``, appended by alpine-ajax, or
+    with ``?first=&last=`` a span of it the grid had let go, in an album
+    sorted by date."""
     album = reachable_album(request.user, uuid)
     if album is None:
         raise Http404
+    span = _span(request)
     try:
         context = _album_page_context(
             request,
@@ -1363,10 +1467,11 @@ def album_timeline(request, uuid):
             album_files(request.user, album, blurred=shown_blurred(request.user)),
             request.GET.get("cursor", ""),
             get_user_timezone(request.user),
+            span,
         )
     except ValueError:
         return HttpResponseBadRequest("Invalid cursor.")
-    return render(request, "photos/ui/partials/timeline_page.html", context)
+    return render(request, _page_template(span=span), context)
 
 
 def _viewer_html(request, file_obj, content_url, blur):

@@ -15,7 +15,7 @@
   <button
     type="button"
     class="btn btn-ghost btn-xs btn-square md:hidden disabled:bg-transparent disabled:border-transparent"
-    :disabled="panelEditing || _currentIndex() <= 0"
+    :disabled="panelEditing || !_hasPrev()"
     @click="navigatePrev()"
     title="{% translate 'Previous file' %}"
     aria-label="{% translate 'Previous file' %}"

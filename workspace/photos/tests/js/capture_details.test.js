@@ -129,7 +129,8 @@ function app({ tiles = [], requests = [], alerts = [], response = [media('a'), m
     selection: [],
     selectionBusy: false,
     propertiesUuid: null,
-    _tile: (uuid) => byUuid[uuid] || null,
+    // What a tile says of its photo, or said before the grid let it go.
+    _photoData: (uuid) => (byUuid[uuid] ? byUuid[uuid].dataset : {}),
     closeSelectionMenu() {},
     clearSelection() { this.selection = []; },
     _refresh: (targets) => refreshed.push(targets),

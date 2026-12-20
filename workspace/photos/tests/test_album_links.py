@@ -12,7 +12,7 @@ from django.contrib.auth.hashers import make_password
 from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
-from django.test import RequestFactory, TestCase
+from django.test import Client, RequestFactory, TestCase
 from django.utils import timezone
 from django.utils.html import escapejs
 
@@ -547,6 +547,32 @@ class PublicPageTests(LinkTestCase):
 
         self.assertEqual(page.status_code, 200)
         self.assertIn("data-shared-photo", page.content.decode())
+        self.assertNotIn("data-cursor", page.content.decode())
+
+    def test_no_tile_says_when_its_photo_was_taken(self):
+        # A tile's cursor is the instant its photo was taken, which the link
+        # serves the photo without: the public grid has none, and with them
+        # no span to read again.
+        html = self.client.get(self.page).content.decode()
+
+        self.assertEqual(html.count("data-shared-photo"), 3)
+        self.assertNotIn("data-cursor", html)
+        self.assertNotIn("data-span-url", html)
+        self.assertNotIn("timeline_window.js", html)
+
+    def test_a_span_is_not_read_through_the_link(self):
+        owner = Client()
+        owner.force_login(self.owner)
+        mine = owner.get(f"/photos/albums/{self.album.uuid}").content.decode()
+        cursors = re.findall(r'data-cursor="([^"]+)"', mine)
+        self.assertEqual(len(cursors), 3)
+
+        span = self.client.get(
+            f"{self.page}/timeline", {"first": cursors[0], "last": cursors[1]}
+        )
+
+        # The ends of a span mean nothing there: a page asked without its cursor.
+        self.assertEqual(span.status_code, 400)
 
     def test_the_next_page_wants_the_password_too(self):
         self.link.password = make_password("s3cret")

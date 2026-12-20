@@ -81,6 +81,11 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
     // The detail of the last open event. Its URLs and isFile hold for its
     // uuid, and back then forward reopens it when no row names it.
     _opener: null,
+    // How many reads of the gallery the viewer has waited on. The gallery
+    // is read off the page, which tells Alpine nothing: whatever counts or
+    // steps through it reads this too, so the pager follows a read that
+    // changed it.
+    _galleryReads: 0,
 
     // The window event that opens the viewer.
     _openEvent: 'open-file-viewer',
@@ -130,75 +135,114 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
       };
     },
 
-    _getViewableFiles() {
+    // The gallery in page order: its viewable items and, where they sit
+    // among them, the elements standing for items the page does not hold
+    // ([data-gallery-more]), each as {more, count}. The file browser has one
+    // after the rows it has loaded (#listing-more); a Photos timeline also
+    // has them above its first row and wherever it let rows go. `count` is
+    // how many items the element says it stands for (data-gallery-count),
+    // 0 when it cannot tell.
+    _galleryEntries() {
+      void this._galleryReads;
       const root = this._galleryRoot();
       if (!root) return [];
       const gallery = this._gallery;
-      const rows = root.querySelectorAll(`[${gallery.uuid}]${gallery.row}${gallery.viewable}`);
-      return Array.from(rows)
-        .filter((row) => row.offsetParent !== null)
-        .map((row) => this._item(row));
+      const rows = `[${gallery.uuid}]${gallery.row}${gallery.viewable}`;
+      return Array.from(root.querySelectorAll(`${rows}, [data-gallery-more]`))
+        .filter((el) => el.offsetParent !== null)
+        .map((el) => (el.hasAttribute('data-gallery-more')
+          ? { more: el, count: Number(el.dataset.galleryCount) || 0 }
+          : this._item(el)));
     },
 
-    // The element that reads more of the gallery while the listing it pages
-    // through holds more than the page has loaded (the file browser's
-    // #listing-more), null otherwise.
+    _getViewableFiles() {
+      return this._galleryEntries().filter((entry) => !entry.more);
+    },
+
+    // An element of the gallery that cannot tell how many items it stands
+    // for, null when there is none: the gallery then holds more than the
+    // pager can count.
     _galleryMore() {
-      const root = this._galleryRoot();
-      return root ? root.querySelector('[data-gallery-more]') : null;
+      const open = this._galleryEntries()
+        .find((entry) => entry.more && !entry.more.hasAttribute('data-gallery-count'));
+      return open ? open.more : null;
     },
 
-    _hasNext() {
-      const index = this._currentIndex();
-      return index >= 0 && (index < this._totalViewable() - 1 || !!this._galleryMore());
-    },
-
-    async navigateNext() {
-      if (this.panelEditing) return;
-      const from = this.fileUuid;
-      let files = this._getViewableFiles();
-      let idx = files.findIndex(f => f.uuid === from);
-      // Past the last file loaded, read the listing further until a next one
-      // comes or nothing is left. A page takes a while: the step is dropped
-      // when the viewer moved to another file, closed or started editing
-      // meanwhile, or it would undo that.
-      while (idx >= 0 && idx === files.length - 1) {
-        const more = this._galleryMore();
-        if (!more) return;
-        await window.Alpine.$data(more).load();
-        if (this.fileUuid !== from || this.panelEditing) return;
-        if (this._galleryMore() === more) return;
-        files = this._getViewableFiles();
-        idx = files.findIndex(f => f.uuid === from);
-      }
-      if (idx >= 0 && idx < files.length - 1) {
-        const next = files[idx + 1];
-        this.openFile(next.uuid, next.name, next.fileType, true, next.at);
-      }
-    },
-
-    navigatePrev() {
-      if (this.panelEditing) return;
-      const files = this._getViewableFiles();
-      const idx = files.findIndex(f => f.uuid === this.fileUuid);
-      if (idx > 0) {
-        const prev = files[idx - 1];
-        this.openFile(prev.uuid, prev.name, prev.fileType, true, prev.at);
-      }
-    },
-
-    _currentIndex() {
+    // What comes right after the file on screen in the gallery (1), or
+    // right before it (-1): an item, an element standing for some, or
+    // nothing at either end.
+    _neighbour(direction) {
       // Read the reactive uuid before querying the DOM so these bindings
       // re-evaluate when the viewer opens, even if the file list was
       // empty (or not yet swapped in) when Alpine initialized.
       const current = this.fileUuid;
-      const files = this._getViewableFiles();
-      return files.findIndex(f => f.uuid === current);
+      const entries = this._galleryEntries();
+      const index = entries.findIndex((entry) => entry.uuid === current);
+      return index < 0 ? undefined : entries[index + direction];
+    },
+
+    _hasNext() {
+      return !!this._neighbour(1);
+    },
+
+    _hasPrev() {
+      return !!this._neighbour(-1);
+    },
+
+    navigateNext() {
+      return this._step(1);
+    },
+
+    navigatePrev() {
+      return this._step(-1);
+    },
+
+    // Steps to the item next to the one on screen. Where the gallery holds
+    // items the page does not have, they are read first, until one comes
+    // or the read brings nothing. A read takes a while: the step is dropped
+    // when the viewer moved to another file, closed or started editing
+    // meanwhile, or it would undo that.
+    async _step(direction) {
+      if (this.panelEditing) return;
+      const from = this.fileUuid;
+      let read = null;
+      let left = 0;
+      for (;;) {
+        const to = this._neighbour(direction);
+        if (!to) return;
+        if (!to.more) {
+          this.openFile(to.uuid, to.name, to.fileType, true, to.at);
+          return;
+        }
+        // Still there once read: the read brought nothing, unless the
+        // element stands for fewer items than it did. One read only brings
+        // so many, and going back they come in from its far end.
+        if (to.more === read && to.count >= left) return;
+        read = to.more;
+        left = to.count;
+        await window.Alpine.$data(read).load();
+        this._galleryReads += 1;
+        if (this.fileUuid !== from || this.panelEditing) return;
+      }
+    },
+
+    // The place of the file on screen among the gallery's items, counting
+    // the ones the page does not hold where they say how many they are;
+    // -1 when it is not one of them.
+    _currentIndex() {
+      const current = this.fileUuid;
+      let index = 0;
+      for (const entry of this._galleryEntries()) {
+        if (!entry.more && entry.uuid === current) return index;
+        index += entry.more ? entry.count : 1;
+      }
+      return -1;
     },
 
     _totalViewable() {
       void this.fileUuid;
-      return this._getViewableFiles().length;
+      return this._galleryEntries()
+        .reduce((total, entry) => total + (entry.more ? entry.count : 1), 0);
     },
 
     _openerOf(uuid) {

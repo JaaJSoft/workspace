@@ -30,6 +30,7 @@ function load({ mobile = false, collapsed = false, observers = [], ...extra } = 
       'workspace/photos/ui/static/photos/ui/js/hidden.js',
       'workspace/photos/ui/static/photos/ui/js/capture_details.js',
       'workspace/photos/ui/static/photos/ui/js/timeline_sentinel.js',
+      'workspace/photos/ui/static/photos/ui/js/timeline_window.js',
       'workspace/photos/ui/static/photos/ui/js/photos.js',
       'workspace/files/ui/static/files/ui/js/file_operations.js',
     ],
@@ -337,6 +338,13 @@ function tile(dataset = {}) {
       ...dataset,
     },
   };
+}
+
+// A tile as a row of #timeline-grid: it carries its place in the listing.
+const TILE_ATTRIBUTES = ['data-uuid', 'data-cursor'];
+
+function gridTile(dataset = {}) {
+  return { ...tile(dataset), hasAttribute: (name) => TILE_ATTRIBUTES.includes(name), matches: () => false };
 }
 
 function fetchActionsReturning(payload) {
@@ -1126,13 +1134,20 @@ test('a refused save is swallowed', async () => {
 // ── Selection ────────────────────────────────────────────
 
 // A page of tiles in display order, and the album the page shows (or none).
+// #timeline-grid holds the tiles a test has not removed (`removed`), each a
+// row of its own, as undated photos and the tiles of a hand-sorted album are.
 function grid(uuids, album = null) {
-  const tiles = uuids.map((uuid) => tile({ uuid, selected: '0' }));
+  const tiles = uuids.map((uuid) => gridTile({ uuid, selected: '0' }));
   const byUuid = Object.fromEntries(tiles.map((t) => [t.dataset.uuid, t]));
+  const timelineGrid = { get children() { return tiles.filter((t) => !t.removed); } };
   return {
     tiles: byUuid,
+    grid: timelineGrid,
     document: {
-      getElementById: (id) => (id === 'album-data' && album ? { textContent: JSON.stringify(album) } : null),
+      getElementById: (id) => {
+        if (id === 'timeline-grid') return timelineGrid;
+        return id === 'album-data' && album ? { textContent: JSON.stringify(album) } : null;
+      },
       querySelector: (selector) => {
         const match = /data-uuid="([^"]+)"/.exec(selector);
         return match ? byUuid[match[1]] || null : null;
@@ -2115,11 +2130,6 @@ test('trashing the selection removes the tiles the server accepted', async () =>
     t.closest = () => day;
     t.remove = () => { t.removed = true; };
   }
-  // The grid still holds a tile: the header is refreshed, not the listing.
-  const byUuid = page.document.querySelector;
-  page.document.querySelector = (selector) => (
-    selector === '#timeline-grid [data-uuid]' ? page.tiles.b : byUuid(selector)
-  );
   const refreshed = [];
   const { ctx } = load({
     document: page.document,
@@ -2143,6 +2153,7 @@ test('trashing the selection removes the tiles the server accepted', async () =>
   assert.equal(page.tiles.b.removed, undefined);
   assert.equal(app.showPropertiesPanel, false);
   assert.equal(app.selection.length, 0);
+  // The grid still holds a tile: the header is refreshed, not the listing.
   assert.deepEqual(refreshed, [['photos-nav', 'photos-header']]);
 });
 
@@ -2465,13 +2476,9 @@ function hiddenPage(uuids, { hiddenView = false, folders = [] } = {}) {
   const getElementById = (id) => {
     if (id === 'photos-hidden-view-data' && hiddenView) return { textContent: 'true' };
     if (id === 'photos-hidden-folders-data') return { textContent: JSON.stringify(folders) };
-    return null;
+    return page.document.getElementById(id);
   };
-  // What is left on the grid, for the empty-state check after a write.
-  const querySelector = (selector) => (selector === '#timeline-grid [data-uuid]'
-    ? Object.values(page.tiles).find((t) => !t.removed) || null
-    : page.document.querySelector(selector));
-  return { ...page, document: { ...page.document, getElementById, querySelector } };
+  return { ...page, document: { ...page.document, getElementById } };
 }
 
 function loadHidden(page, routes, requests, alerts = [], extra = {}) {
@@ -2702,6 +2709,9 @@ function timeline(rows, { newer = false } = {}) {
     parent,
     children: [],
     matches: (selector) => selector.split(',').some((part) => part.trim() === `[data-${attr}]`),
+    // A tile is what carries its place in the listing.
+    hasAttribute: (name) => name === 'data-cursor' && attr === 'uuid',
+    querySelectorAll() { return this.children.filter((child) => child.dataset.uuid); },
     remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); this.removed = true; },
   });
   const build = (row, parent) => {
@@ -3183,8 +3193,11 @@ test('under the Hide preference a photo marked sensitive leaves the grid', async
 test('under the Hide preference a mark refreshes the header of a grid it leaves tiles in, the whole Map page', async () => {
   for (const [onMap, expected] of [[false, 'photos-header'], [true, 'photos-content']]) {
     const document = {
-      getElementById: (id) => (onMap && id === 'library-map-page' ? {} : null),
-      querySelector: () => ({ dataset: { uuid: 'u2' } }),
+      getElementById: (id) => {
+        if (id === 'timeline-grid') return { children: [gridTile({ uuid: 'u2' })] };
+        return onMap && id === 'library-map-page' ? {} : null;
+      },
+      querySelector: () => null,
     };
     const { app, refreshed } = sensitiveApp({ hide: true, document });
 
@@ -3216,4 +3229,261 @@ test('a saved blur preference lists again under the Hide preference alone', () =
 
     assert.equal(refreshed.length, expected, JSON.stringify(options));
   }
+});
+
+// ── Photos the grid let go ───────────────────────────────
+// timeline_window.js takes the rows far from the screen out of the grid and
+// leaves a stub for them. A selection is made of photos, not of tiles: it
+// keeps the ones whose tiles left, in their place and with what their tiles
+// said of them.
+
+// A grid whose rows can leave it. `letGo(ctx, uuids)` hands their tiles to
+// the grid's own script, which puts a stub in their place; `comeBack(uuids)`
+// puts tiles for them before that stub, fresh from the server, as its read
+// does. `data` maps a uuid to what its tile says besides.
+function windowedGrid(uuids, { album = null, data = {} } = {}) {
+  const children = [];
+  const node = (extra) => ({
+    dataset: {},
+    style: {},
+    attributes: {},
+    setAttribute(name, value) { this.attributes[name] = value; },
+    matches: () => false,
+    before(...nodes) { children.splice(children.indexOf(this), 0, ...nodes); },
+    remove() { children.splice(children.indexOf(this), 1); this.removed = true; },
+    ...extra,
+  });
+  const newTile = (uuid) => node({
+    dataset: { uuid, cursor: `c-${uuid}`, selected: '0', viewable: '1', displayName: `${uuid}.jpg`, fileType: 'jpeg', ...(data[uuid] || {}) },
+    hasAttribute: (name) => TILE_ATTRIBUTES.includes(name),
+    offsetParent: {},
+    closest: () => null,
+  });
+  const tiles = {};
+  for (const uuid of uuids) {
+    tiles[uuid] = newTile(uuid);
+    children.push(tiles[uuid]);
+  }
+  const isStub = (child) => 'timelineStub' in child.dataset;
+  const shown = () => children.filter((child) => child.dataset.uuid);
+  const timelineGrid = { children, querySelectorAll: () => children.filter(isStub) };
+  const stubs = [];
+  return {
+    tiles,
+    grid: timelineGrid,
+    stubs,
+    letGo(ctx, gone) {
+      const stub = ctx.timelineLetGoRows(gone.map((uuid) => tiles[uuid]), 100, '');
+      stubs.push(stub);
+      return stub;
+    },
+    comeBack(back, stub = stubs[stubs.length - 1]) {
+      for (const uuid of back) {
+        tiles[uuid] = newTile(uuid);
+        stub.before(tiles[uuid]);
+      }
+      stub.remove();
+    },
+    document: {
+      createElement: () => node({ hasAttribute(name) { return name === 'data-timeline-stub' && isStub(this); } }),
+      getElementById: (id) => {
+        if (id === 'timeline-grid') return timelineGrid;
+        return id === 'album-data' && album ? { textContent: JSON.stringify(album) } : null;
+      },
+      querySelector: (selector) => {
+        const match = /data-uuid="([^"]+)"/.exec(selector);
+        const found = match && tiles[match[1]];
+        return found && !found.removed ? found : null;
+      },
+      querySelectorAll: (selector) => (selector.includes('data-selected="0"')
+        ? shown().filter((child) => child.dataset.selected === '0')
+        : shown()),
+    },
+  };
+}
+
+test('a selected photo stays selected, in its place, once its tile has left the grid', () => {
+  const page = windowedGrid(['a', 'b', 'c', 'd']);
+  const { ctx } = load({ document: page.document });
+  const app = ctx.photosApp();
+  app.toggleTileSelection(page.tiles.b, { shiftKey: false });
+
+  page.letGo(ctx, ['b', 'c']);
+
+  assert.deepEqual(Array.from(app.selection), ['b']);
+  assert.deepEqual(Array.from(app._tileUuids()), ['a', 'b', 'c', 'd']);
+});
+
+test('shift selects through the photos the grid let go', () => {
+  const page = windowedGrid(['a', 'b', 'c', 'd', 'e']);
+  const { ctx } = load({ document: page.document });
+  const app = ctx.photosApp();
+  app.toggleTileSelection(page.tiles.a, { shiftKey: false });
+  page.letGo(ctx, ['b', 'c']);
+
+  app.toggleTileSelection(page.tiles.d, { shiftKey: true });
+
+  assert.deepEqual(Array.from(app.selection), ['a', 'b', 'c', 'd']);
+  assert.equal(page.tiles.d.dataset.selected, '1');
+});
+
+test('a range reaches back to a photo whose own tile has left', () => {
+  const page = windowedGrid(['a', 'b', 'c', 'd', 'e']);
+  const { ctx } = load({ document: page.document });
+  const app = ctx.photosApp();
+  app.toggleTileSelection(page.tiles.b, { shiftKey: false });
+  page.letGo(ctx, ['a', 'b', 'c']);
+
+  app.toggleTileSelection(page.tiles.e, { shiftKey: true });
+
+  assert.deepEqual(Array.from(app.selection), ['b', 'c', 'd', 'e']);
+});
+
+test('select all takes the photos the grid let go, in page order', () => {
+  const page = windowedGrid(['a', 'b', 'c', 'd']);
+  const { ctx } = load({ document: page.document });
+  const app = ctx.photosApp();
+  page.letGo(ctx, ['a', 'b']);
+
+  app.selectAll();
+
+  assert.deepEqual(Array.from(app.selection), ['a', 'b', 'c', 'd']);
+});
+
+test('rows coming back show the selection they held, and nothing else', () => {
+  const page = windowedGrid(['a', 'b', 'c', 'd']);
+  const { ctx } = load({ document: page.document });
+  const app = ctx.photosApp();
+  app.toggleTileSelection(page.tiles.b, { shiftKey: false });
+  const stub = page.letGo(ctx, ['b', 'c']);
+  const box = { checked: false };
+
+  page.comeBack(['b', 'c']);
+  page.tiles.b.querySelector = (selector) => (selector === '[data-select]' ? box : null);
+  app.onMerged({ target: { id: stub.id } });
+
+  assert.equal(page.tiles.b.dataset.selected, '1');
+  assert.equal(box.checked, true);
+  assert.equal(page.tiles.c.dataset.selected, '0');
+  assert.deepEqual(Array.from(app.selection), ['b']);
+});
+
+test('what a tile said of its photo still gates the selection once the tile is gone', async () => {
+  const page = windowedGrid(['a', 'b', 'c'], {
+    album: { uuid: 'al1' },
+    data: {
+      a: { removable: '1' },
+      b: { removable: '1', canEditDetails: '1', takenAt: '2024-07-14T10:00:00+00:00' },
+      c: { removable: '0', albumScoped: '1' },
+    },
+  });
+  const { ctx } = load({
+    document: page.document,
+    getCSRFToken: () => 't',
+    fetch: jsonFetch({ [ALBUM_ACTIONS]: { al1: [{ id: 'remove_items' }] } }),
+    fileActions: { fetchActions: async () => ({}) },
+  });
+  const app = ctx.photosApp();
+  await app.syncAlbum();
+  page.letGo(ctx, ['b', 'c']);
+
+  app.selection = ['a', 'b'];
+  assert.equal(app.selectionRemovable(), true);
+  assert.equal(app.selectionAlbumScoped(), false);
+  assert.equal(app.canEditCaptureDetails(['b']), true);
+  assert.equal(app.canEditCaptureDetails(['a', 'b']), false);
+
+  app.selection = ['a', 'b', 'c'];
+  assert.equal(app.selectionRemovable(), false);
+  assert.equal(app.selectionAlbumScoped(), true);
+});
+
+test('the date dialog starts from a selected photo whose tile has left', () => {
+  const page = windowedGrid(['a', 'b'], {
+    data: { a: { canEditDetails: '1', takenAt: '2024-07-14T10:00:00+00:00' }, b: { canEditDetails: '1' } },
+  });
+  const { ctx } = load({ document: page.document });
+  const app = ctx.photosApp();
+  page.letGo(ctx, ['a']);
+
+  app.openCaptureDialog(['a', 'b']);
+
+  assert.equal(app.captureDialog.sample, '2024-07-14T10:00:00+00:00');
+  assert.deepEqual(Array.from(app.captureDialog.uuids), ['a', 'b']);
+});
+
+test('photos taken off the listing leave the rows the grid let go', () => {
+  const page = windowedGrid(['a', 'b', 'c']);
+  const { ctx } = load({ document: page.document });
+  const app = ctx.photosApp();
+  page.letGo(ctx, ['a', 'b']);
+  app.selection = ['a', 'c'];
+
+  app._removeTiles(['a', 'c']);
+
+  assert.deepEqual(Array.from(app._tileUuids()), ['b']);
+  assert.deepEqual(Array.from(app.selection), []);
+  // No tile is left, but a photo is: the listing is not empty.
+  assert.equal(app._emptied(), false);
+
+  app._removeTiles(['b']);
+  assert.equal(app._emptied(), true);
+});
+
+test('the play button reads the head of the album back before it starts', async () => {
+  const page = windowedGrid(['a', 'b', 'c']);
+  const scrolled = [];
+  const getElementById = (id) => (id === 'photos-content'
+    ? { scrollTo: (options) => scrolled.push(options.top) }
+    : page.document.getElementById(id));
+  const { ctx, dispatched } = load({ document: { ...page.document, getElementById } });
+  const app = ctx.photosApp();
+  const stub = page.letGo(ctx, ['a', 'b']);
+  ctx.Alpine = { $data: (el) => ({ load: async () => { assert.equal(el, stub); page.comeBack(['a', 'b']); } }) };
+
+  const playing = app.playSlideshow();
+  // Not from the first tile left on the grid.
+  assert.equal(dispatched.length, 0);
+  await playing;
+
+  assert.deepEqual(scrolled, [0]);
+  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched[0].detail.uuid, 'a');
+  assert.equal(dispatched[0].detail.slideshow, true);
+});
+
+// The page of an album whose first rows the grid let go, and what its play
+// button dispatched. `read` stands for the read of the stub at its head.
+function playingFromAStub(read) {
+  const page = windowedGrid(['a', 'b', 'c']);
+  const shown = { grid: page.grid };
+  const getElementById = (id) => {
+    if (id === 'photos-content') return { scrollTo() {} };
+    return id === 'timeline-grid' ? shown.grid : page.document.getElementById(id);
+  };
+  const { ctx, dispatched } = load({ document: { ...page.document, getElementById } });
+  const app = ctx.photosApp();
+  page.letGo(ctx, ['a', 'b']);
+  ctx.Alpine = { $data: () => ({ load: async () => read(page, shown) }) };
+  return { app, dispatched };
+}
+
+test('the play button starts nothing when the head of the album did not come back', async () => {
+  // The read failed: the first tile left on the grid is not the album's first.
+  const { app, dispatched } = playingFromAStub(() => {});
+
+  await app.playSlideshow();
+
+  assert.equal(dispatched.length, 0);
+});
+
+test('the play button starts nothing on a listing the page moved to meanwhile', async () => {
+  const { app, dispatched } = playingFromAStub((page, shown) => {
+    page.comeBack(['a', 'b']);
+    shown.grid = { children: [] };
+  });
+
+  await app.playSlideshow();
+
+  assert.equal(dispatched.length, 0);
 });

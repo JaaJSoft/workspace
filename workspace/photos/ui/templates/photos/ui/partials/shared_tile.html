@@ -3,6 +3,9 @@
   tile_template): the thumbnail, through the link, opening the photo on the
   page in place. Nothing else: a visitor has no selection and no menu.
   shared_thumbnail_url and shared_view_url come from ui.views._shared_tiles.
+  Unlike photo_tile.html it carries no data-cursor: a cursor is the instant
+  the photo was taken, which a link that serves it without its metadata does
+  not hand out. The public grid keeps every row instead.
 {% endcomment %}
 {% load photos_filters %}
 <a

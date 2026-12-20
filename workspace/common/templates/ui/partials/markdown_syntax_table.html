@@ -4,6 +4,7 @@
   written in the reader's language so the result column matches it.
   Parameters:
     math - also list the $$...$$ block, for an editor that renders LaTeX
+    diagrams - the language of the code block a page draws as a diagram, to list it too
 {% endcomment %}
 {% translate "bold" as bold %}
 {% translate "italic" as italic %}
@@ -46,6 +47,12 @@
       <tr>
         <td><code>$$math$$</code></td>
         <td>{% translate "LaTeX math (KaTeX)" %}</td>
+      </tr>
+    {% endif %}
+    {% if diagrams %}
+      <tr>
+        <td><code>```{{ diagrams }}</code></td>
+        <td>{% translate "Diagram (Mermaid)" %}</td>
       </tr>
     {% endif %}
   </tbody>

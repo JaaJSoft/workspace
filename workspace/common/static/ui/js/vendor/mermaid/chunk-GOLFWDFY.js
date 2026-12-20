@@ -1,0 +1,1 @@
+import{a as r,i as t}from"./chunk-BOFVXZO5.js";function d(e,s){if(!e.startsWith("@{")||!e.endsWith("}"))return;let{value:i,diagnostics:o}=t(e.slice(1));if(!(o.some(n=>n.severity==="error")||!r(i)||Object.keys(i).length!==1))return s.find(n=>n===i.view)}function l(e){return d(e,["collapsed"])!==void 0}export{d as a,l as b};

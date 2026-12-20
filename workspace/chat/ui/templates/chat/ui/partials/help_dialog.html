@@ -1,4 +1,5 @@
-{% load i18n ui_tags %}
+{% load i18n ui_tags chat_tags %}
+{% diagram_language as drawn_language %}
 {% help_items as items %}
   keyboard | {% translate "Keyboard Shortcuts" %} | checked
   <h4 class="font-semibold mt-0 mb-2">{% translate "Messages" %}</h4>
@@ -88,7 +89,7 @@
       to editing the raw Markdown instead.
     {% endblocktranslate %}
   </p>
-  {% include "ui/partials/markdown_syntax_table.html" only %}
+  {% include "ui/partials/markdown_syntax_table.html" with diagrams=drawn_language only %}
   ---
   message-circle | {% translate "Conversations" %}
   <ul>

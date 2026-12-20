@@ -1292,3 +1292,7 @@ msgstr "Cet élément n'existe pas ou ne vous est pas accessible."
 #, python-format
 msgid "Item %(uuid)s does not exist or is out of your reach."
 msgstr "L'élément %(uuid)s n'existe pas ou ne vous est pas accessible."
+
+#: templates/ui/partials/markdown_syntax_table.html
+msgid "Diagram (Mermaid)"
+msgstr "Schéma (Mermaid)"

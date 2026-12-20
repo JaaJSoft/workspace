@@ -178,3 +178,24 @@ msgid_plural "%(count)s items no longer exist or are out of your reach."
 msgstr[0] "%(count)s élément n'existe plus ou ne vous est plus accessible."
 msgstr[1] "%(count)s d'éléments n'existent plus ou ne vous sont plus accessibles."
 msgstr[2] "%(count)s éléments n'existent plus ou ne vous sont plus accessibles."
+
+#: static/ui/js/mermaid_diagram.js
+msgid "Diagram"
+msgstr "Schéma"
+
+#: static/ui/js/mermaid_diagram.js
+msgid "Show the diagram"
+msgstr "Afficher le schéma"
+
+#: static/ui/js/mermaid_diagram.js
+msgid "Show the source"
+msgstr "Afficher le code"
+
+#: static/ui/js/mermaid_diagram.js
+#, python-format
+msgid "This diagram could not be drawn: %(reason)s"
+msgstr "Ce schéma n'a pas pu être dessiné : %(reason)s"
+
+#: static/ui/js/mermaid_diagram.js
+msgid "This diagram could not be drawn."
+msgstr "Ce schéma n'a pas pu être dessiné."

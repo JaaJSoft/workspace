@@ -1,0 +1,1 @@
+import{P as n}from"./chunk-OHJVHU4D.js";function c(r){let e=r.themeVariables,o=new Set;if(typeof e!="object"||e===null)return o;for(let[s,t]of Object.entries(e))typeof t=="string"&&n(t)!==void 0&&o.add(s);return o}export{c as a};

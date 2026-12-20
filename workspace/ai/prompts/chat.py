@@ -178,6 +178,25 @@ def build_chat_messages(
         f"\n\n{section}" for section in tool_registry.instructions(bot)
     )
 
+    from workspace.chat.services.rendering import DIAGRAM_LANGUAGE
+
+    diagram_instructions = (
+        "\n\n## Diagrams\n"
+        f"A fenced code block whose language is {DIAGRAM_LANGUAGE} is shown to "
+        "the user as a drawn diagram. Write one when a flow, an exchange between "
+        "parties, a structure, a schedule or a breakdown in shares is clearer "
+        "drawn than described: flowchart, sequenceDiagram, stateDiagram-v2, "
+        "erDiagram, classDiagram, gantt, mindmap, timeline, pie.\n"
+        "- Keep the labels short, and put a label in double quotes when it "
+        "holds parentheses, brackets or quotes of its own.\n"
+        f"- Draw a diagram with a {DIAGRAM_LANGUAGE} block, never with ASCII "
+        "art or box-drawing characters, and never describe in words a diagram "
+        "you were asked to draw. A file tree or a listing is no diagram: it "
+        "stays text.\n"
+        "- A diagram comes with a sentence saying what it shows; it does not "
+        "replace the answer."
+    )
+
     past_images_instructions = (
         "\n\n## Past images\n"
         "History markers like [image: filename - description] or "
@@ -213,6 +232,7 @@ def build_chat_messages(
         f"{persistence_instructions}"
         f"{failure_instructions}"
         f"{tool_instructions}"
+        f"{diagram_instructions}"
         f"{past_images_instructions}"
         f"{safety_instructions}"
         f"{memory_block}"

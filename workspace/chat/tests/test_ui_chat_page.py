@@ -14,6 +14,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 
 from workspace.chat.models import Conversation, ConversationMember
+from workspace.chat.services.rendering import DIAGRAM_LANGUAGE
 from workspace.common.services.image import SOURCE_TYPES
 
 from .test_chat import ChatTestMixin
@@ -75,3 +76,12 @@ class ChatPageGroupAvatarInputTests(ChatTestMixin, TestCase):
         self.client.force_login(self.creator)
         response = self.client.get("/chat")
         self.assertContains(response, f'accept="{",".join(SOURCE_TYPES)}"')
+
+
+class ChatPageHelpTests(ChatTestMixin, TestCase):
+    def test_the_help_names_the_block_the_chat_draws(self):
+        # The renderer, the bots' prompt and this row share one definition of
+        # the language: a row naming another would teach a block nobody draws.
+        self.client.force_login(self.creator)
+        html = self.client.get("/chat").content.decode()
+        self.assertIn(f"```{DIAGRAM_LANGUAGE}</code>", html)

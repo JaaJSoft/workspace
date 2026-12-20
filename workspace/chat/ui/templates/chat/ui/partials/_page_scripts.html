@@ -9,6 +9,11 @@
 {{ chat_prefs|json_script:"chat-prefs-data" }}
 <script src="{% static 'chat/ui/js/chat_preferences.js' %}"></script>
 <script src="{% static 'chat/ui/js/conversations.js' %}"></script>
+{# Draws the Mermaid code blocks of a message; the renderer itself loads with the first one. #}
+<script
+  src="{% static 'ui/js/mermaid_diagram.js' %}"
+  data-bundle-url="{% static 'ui/js/vendor/mermaid/mermaid-diagram.js' %}"
+></script>
 <script src="{% static 'chat/ui/js/message_shell.js' %}"></script>
 {# How each tool shows, for the steps of a reply under way: its events name a tool, not its label. #}
 {% tool_badges as tool_badges %}

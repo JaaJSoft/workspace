@@ -14,6 +14,9 @@ from workspace.projects.services.reference_links import (
 # start of a block names its language as well as the whole of it, at a bounded cost.
 GUESS_LEXER_SAMPLE_CHARS = 2000
 
+# The language of a code block the page draws as a diagram.
+DIAGRAM_LANGUAGE = "mermaid"
+
 
 class _ChatRenderer(mistune.HTMLRenderer):
     """Markdown renderer with Pygments syntax highlighting for code blocks."""
@@ -34,7 +37,12 @@ class _ChatRenderer(mistune.HTMLRenderer):
 
         highlighted = highlight(code, lexer, self._formatter)
         lang_attr = f' data-lang="{mistune.escape(lang)}"' if lang else ""
-        return f'<pre class="code-block"{lang_attr}><code>{highlighted}</code></pre>\n'
+        block = f'<pre class="code-block"{lang_attr}><code>{highlighted}</code></pre>'
+        if lang and lang.lower() == DIAGRAM_LANGUAGE:
+            # The page draws it; the block stays what a reader without the
+            # renderer gets, and what the API returns.
+            block = f"<mermaid-diagram>{block}</mermaid-diagram>"
+        return f"{block}\n"
 
     def codespan(self, text):
         return f'<code class="code-inline">{mistune.escape(text)}</code>'

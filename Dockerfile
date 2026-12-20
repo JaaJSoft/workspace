@@ -25,15 +25,35 @@ COPY workspace/ ./workspace/
 RUN cd scripts/frontend && npm run build:css
 
 # Stage 2: Python builder
-FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim AS builder
+# uv is taken as a lone binary from its own image, onto the Debian the runtime
+# stage runs. Its Debian-flavoured images follow one Debian release and are no
+# longer rebuilt once the next is out: their uv, and the Python it knows, stay
+# where they were.
+FROM ghcr.io/astral-sh/uv:latest AS uv
+
+FROM mirror.gcr.io/library/debian:trixie-slim AS builder
+
+COPY --from=uv /uv /bin/uv
 
 # The runtime never writes bytecode (PYTHONDONTWRITEBYTECODE), so whatever is
 # not compiled at build time is compiled again by every process at every start:
-# uv compiles the dependencies here, the runtime stage compiles the standard
-# library (the base image strips its bytecode to stay small) and the app.
+# uv compiles the standard library and the dependencies here, the runtime
+# stage compiles the app.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    UV_COMPILE_BYTECODE=1
+    UV_COMPILE_BYTECODE=1 \
+    UV_PYTHON_INSTALL_DIR=/python \
+    UV_PYTHON_PREFERENCE=only-managed
+
+# The interpreter the image runs: uv's standalone build of CPython, the one of
+# a development machine, which carries its own SQLite. A distribution's Python
+# runs on the distribution's SQLite, and that one stays at the version its
+# release shipped with: older than the app supports (common.W003) for most of
+# a Debian's life.
+# Its pip goes: the image installs nothing once built, and pip's vendored
+# copies of other packages trip image scanners on code nothing runs.
+RUN uv python install 3.14 --no-bin \
+    && rm -rf /python/*/lib/python3.14/site-packages/pip* /python/*/bin/pip*
 
 WORKDIR /app
 
@@ -54,7 +74,8 @@ COPY workspace/ ./workspace/
 RUN mkdir -p /models     && for backend in $FACE_MODELS; do         SECRET_KEY=build-secret DEBUG=0 PHOTOS_MODEL_DIR=/models         .venv/bin/python manage.py download_face_models --backend "$backend" || exit 1;     done
 
 # Stage 4: Runtime
-FROM mirror.gcr.io/library/python:3.14-slim
+# Debian alone: the interpreter comes from the builder stage.
+FROM mirror.gcr.io/library/debian:trixie-slim
 
 # OCI metadata - static labels
 LABEL org.opencontainers.image.title="workspace" \
@@ -63,7 +84,7 @@ LABEL org.opencontainers.image.title="workspace" \
       org.opencontainers.image.source="https://github.com/JaaJSoft/workspace" \
       org.opencontainers.image.vendor="JaaJSoft" \
       org.opencontainers.image.licenses="BUSL-1.1" \
-      org.opencontainers.image.base.name="docker.io/library/python:3.14-slim"
+      org.opencontainers.image.base.name="docker.io/library/debian:trixie-slim"
 
 # OCI metadata - dynamic labels (overridden at build time by CI)
 ARG VERSION=dev
@@ -80,26 +101,23 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH=/app/.venv/bin:$PATH \
     DEBUG=0
 
-# System deps required at runtime (cairosvg needs libcairo, video frames need ffmpeg).
+# System deps required at runtime (cairosvg needs libcairo, video frames need ffmpeg),
+# and what any Python reads from the system: the certificate authorities TLS
+# verifies against, the time zones, /etc/services and /etc/protocols.
 # `apt-get upgrade` pulls pending Debian security patches without waiting for the
-# python:3.14-slim base image to be rebuilt with them. APT_REFRESH busts the layer
-# cache (CI passes the current date): without it a cached layer replays forever and
-# the upgrade never sees newly published patches.
+# base image to be rebuilt with them. APT_REFRESH busts the layer cache (CI passes
+# the current date): without it a cached layer replays forever and the upgrade
+# never sees newly published patches.
 ARG APT_REFRESH=0
 RUN echo "apt refresh: ${APT_REFRESH}" \
     && apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
+    ca-certificates tzdata netbase \
     libcairo2 libpango-1.0-0 libpangocairo-1.0-0 libgdk-pixbuf-2.0-0 \
     ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
-# The runtime never installs packages (the app runs from the prebuilt venv), so
-# drop the base image's pip. Its vendored copies of setuptools/msgpack/requests
-# (pip/_vendor) otherwise trip image scanners on CVEs in code nothing executes.
-# python -m ensurepip can restore pip in a live container if ever needed.
-RUN python -m pip uninstall -y pip
-
-# The standard library's bytecode, see the builder stage.
-RUN python -m compileall -q -j 0 "$(python -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"
+# The interpreter, where the venv expects it.
+COPY --from=builder /python /python
 
 # Create a non-root user
 RUN useradd -m appuser

@@ -11,6 +11,7 @@ class CommonConfig(AppConfig):
         from django.core.checks import register
 
         from workspace.common.bulk_update import bind_bulk_update
+        from workspace.common.db.checks import check_sqlite_planner
         from workspace.common.folding import register_sqlite_fold
         from workspace.common.in_lists import bind_long_lists
         from workspace.common.search.checks import check_sqlite_fts_support
@@ -20,6 +21,7 @@ class CommonConfig(AppConfig):
         from workspace.common.vectors.sqlite import load_sqlite_vec
 
         register(check_sqlite_fts_support)
+        register(check_sqlite_planner)
         register(check_vector_backends)
 
         bind_long_lists()

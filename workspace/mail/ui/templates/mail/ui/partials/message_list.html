@@ -1,6 +1,7 @@
 <!-- Message list header -->
 {% load i18n %}
 {% translate "All Inboxes" as all_inboxes_label %}
+{% translate "All folders" as all_folders_label %}
 {% translate "Messages" as messages_label %}
 {% translate "Unknown" context "mail sender" as unknown_sender_label %}
 {% translate "(no subject)" as no_subject_label %}
@@ -10,7 +11,7 @@
   {% include "ui/partials/drawer_toggle.html" with drawer_id="mail-drawer" class="lg:hidden" %}
   <h3
     class="font-semibold text-sm flex-1 truncate"
-    x-text="unifiedInbox ? '{{ all_inboxes_label|escapejs }}' : (selectedLabel?.name || selectedFolder?.display_name || '{{ messages_label|escapejs }}')"
+    x-text="filters.everywhere ? '{{ all_folders_label|escapejs }}' : (unifiedInbox ? '{{ all_inboxes_label|escapejs }}' : (selectedLabel?.name || selectedFolder?.display_name || '{{ messages_label|escapejs }}'))"
   ></h3>
   <button
     type="button"
@@ -34,17 +35,17 @@
     type="button"
     class="btn btn-ghost btn-sm lg:btn-xs btn-square"
     @click="refreshFolder()"
-    :disabled="unifiedInbox ? accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account.uuid || selectedLabel?.account.uuid] === true"
+    :disabled="_listSpansAccounts() ? accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account.uuid] === true"
     title="{% translate "Refresh" %}"
   >
     <i
       data-lucide="refresh-cw"
       class="w-3.5 h-3.5"
-      x-show="unifiedInbox ? !accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account.uuid || selectedLabel?.account.uuid] !== true"
+      x-show="_listSpansAccounts() ? !accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account.uuid] !== true"
     ></i>
     <span
       class="loading loading-spinner loading-xs"
-      x-show="unifiedInbox ? accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account.uuid || selectedLabel?.account.uuid] === true"
+      x-show="_listSpansAccounts() ? accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account.uuid] === true"
       x-cloak
     ></span>
   </button>
@@ -62,6 +63,7 @@
       type="text"
       class="input input-xs w-full pl-8 pr-7 text-sm"
       placeholder="{% translate "Search messages..." %}"
+      title="{% translate "Operators: from:, to:, has:attachment, is:unread, is:starred, after:, before:, label:, in:. Press ? for the details." %}"
       x-model="filters.search"
       @input="onSearchInput()"
       @keydown.escape.stop="filters.search = ''; applyFilters()"
@@ -78,6 +80,15 @@
   </div>
   <!-- Toggle filters -->
   <div class="flex items-center gap-1.5 flex-wrap">
+    <button
+      type="button"
+      class="btn btn-xs gap-1"
+      :class="filters.everywhere ? 'btn-module' : 'btn-ghost'"
+      @click="toggleFilter('everywhere')"
+      title="{% translate "Search every folder of every account, except Spam, Trash and hidden folders" %}"
+    >
+      <i data-lucide="folders" class="w-3 h-3"></i> {{ all_folders_label }}
+    </button>
     <button
       type="button"
       class="btn btn-xs gap-1"
@@ -227,8 +238,15 @@
 
 <!-- Message list -->
 <div class="flex-1 overflow-y-auto" x-show="!loadingMessages">
+  <!-- A search the server could not read -->
+  <div x-show="searchError" x-cloak class="p-3">
+    <inline-alert type="warning"><span x-text="searchError"></span></inline-alert>
+  </div>
   <!-- No messages -->
-  <div x-show="messages.length === 0 && !loadingMessages" class="h-full">
+  <div
+    x-show="messages.length === 0 && !loadingMessages && !searchError"
+    class="h-full"
+  >
     {% translate "No messages" as no_messages_label %}
     {% include "ui/partials/empty_state.html" with icon="inbox" title=no_messages_label class="h-full" %}
   </div>
@@ -298,10 +316,22 @@
             x-text="'+' + (msg.labels.length - 3)"
           ></span>
         </div>
-        <!-- Account badge (unified inbox) -->
-        <div x-show="unifiedInbox && accounts.length > 1" x-cloak class="mt-0.5">
+        <!-- Where it is: the account of a list spanning several, the folder of a search of every folder -->
+        <div
+          x-show="(unifiedInbox && accounts.length > 1) || filters.everywhere"
+          x-cloak
+          class="flex items-center gap-1 mt-0.5 min-w-0"
+        >
+          <span
+            class="badge badge-ghost badge-xs gap-0.5 truncate max-w-40"
+            x-show="filters.everywhere && msg.folder"
+          >
+            <i data-lucide="folder" class="w-2.5 h-2.5 shrink-0"></i>
+            <span class="truncate" x-text="msg.folder?.display_name"></span>
+          </span>
           <span
             class="badge badge-ghost badge-xs truncate max-w-40"
+            x-show="accounts.length > 1"
             x-text="_getAccountEmail(msg.account.uuid)"
           ></span>
         </div>

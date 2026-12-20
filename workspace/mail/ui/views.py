@@ -16,6 +16,7 @@ from workspace.mail.services.notifications import (
 )
 from workspace.mail.services.oauth2 import get_available_providers
 from workspace.mail.services.rules.choices import condition_fields
+from workspace.mail.services.search_query import OPERATORS
 from workspace.mail.services.triage import ARCHIVE_REFUSED_FROM, SPAM_REFUSED_FROM
 from workspace.people.queries import person_with_email, user_persons
 from workspace.users.queries import active_user_with_email
@@ -48,6 +49,7 @@ def index(request):
             )
             is True,
             "rule_condition_fields": condition_fields(),
+            "search_operators": list(OPERATORS),
             "filing_rules": {
                 "archive_refused_from": list(ARCHIVE_REFUSED_FROM),
                 "spam_refused_from": list(SPAM_REFUSED_FROM),

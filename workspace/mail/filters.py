@@ -18,11 +18,18 @@ from .models import (
     MailCorrespondent,
     MailFolder,
     MailMessage,
-    MailMessageLabel,
     MailRule,
 )
-from .queries import user_folders, user_labels
+from .queries import merged_group_ids, user_folders, user_labels
 from .search import fts_messages
+from .services.search_query import (
+    QueryError,
+    labelled,
+    named_folders,
+    named_labels,
+    narrow,
+    parse_query,
+)
 
 
 class _OfAccount(filters.FilterSet):
@@ -86,10 +93,49 @@ class RuleFilter(_OfAccount):
         fields = []
 
 
+class MailQueryField(forms.CharField):
+    """The search box's query, read into its operators and its words."""
+
+    def clean(self, value):
+        value = super().clean(value)
+        if not value or not value.strip():
+            return None
+        try:
+            return parse_query(value)
+        except QueryError as error:
+            raise forms.ValidationError(str(error)) from None
+
+
+class MailQueryFilter(filters.CharFilter):
+    """A string in the schema, a MailQuery once read."""
+
+    field_class = MailQueryField
+
+
+# What a list that names no place leaves out.
+_SET_ASIDE = Q(is_hidden=True) | Q(
+    folder_type__in=[MailFolder.FolderType.SPAM, MailFolder.FolderType.TRASH]
+)
+_PLACES = ("folder", "folder_name", "folder_type", "label", "label_name")
+
+
 class MessageFilter(_OfAccount):
-    q = filters.CharFilter(
+    """A list that names no folder or label, by a parameter or by `in:` or
+    `label:` in `q`, is every folder of every account but Spam, Trash and the
+    folders the caller hid."""
+
+    q = MailQueryFilter(
         method="search",
-        help_text="Text of the message. The best matches come first.",
+        help_text=(
+            "Text of the message, the best matches first. It takes operators "
+            "among its words: `from:` and `to:` (part of an address or a "
+            "name), `has:attachment`, `is:unread`, `is:starred`, `after:` and "
+            "`before:` (a day, `2026-12-31`, in the caller's timezone, "
+            "inclusive), `label:` and `in:` (a folder by its path, the name it "
+            "shows or its kind: `in:sent`). A value holding spaces is quoted: "
+            '`from:"Alice Martin"`. `from:`, `to:`, `label:` or `in:` twice '
+            "matches either value; every `has:` and `is:` must hold."
+        ),
     )
     folder = MultiValueFilter(
         child=forms.UUIDField(),
@@ -126,41 +172,34 @@ class MessageFilter(_OfAccount):
         model = MailMessage
         fields = []
 
+    def filter_queryset(self, queryset):
+        queryset = super().filter_queryset(queryset)
+        asked = self.form.cleaned_data
+        query = asked.get("q")
+        if any(asked.get(place) for place in _PLACES) or (
+            query and query.names_a_place
+        ):
+            return queryset
+        set_aside = user_folders(self.request.user).filter(_SET_ASIDE)
+        return queryset.exclude(folder_id__in=merged_group_ids(set_aside))
+
     def _in_groups(self, queryset, folders):
         """The messages of *folders* and of the folders merged into them, or
         into the folder they are themselves merged into."""
-        roots = {folder.alias_of_id or folder.pk for folder in folders}
-        merged = MailFolder.objects.filter(alias_of__in=roots).values_list(
-            "pk", flat=True
-        )
-        # Ids rather than a condition on the joined folder table, which no
-        # index of the messages can serve.
-        return queryset.filter(folder_id__in=[*roots, *merged])
+        return queryset.filter(folder_id__in=merged_group_ids(folders))
 
     def in_folders(self, queryset, name, values):
         folders = user_folders(self.request.user).filter(pk__in=values)
         return self._in_groups(queryset, folders)
 
-    def _labelled(self, queryset, labels):
-        # A subquery rather than a join: a message holding two of the labels
-        # would otherwise come back twice.
-        held = MailMessageLabel.objects.filter(label__in=labels)
-        return queryset.filter(pk__in=held.values("message_id"))
-
     def with_labels(self, queryset, name, values):
-        return self._labelled(queryset, values)
+        return labelled(queryset, values)
 
     def with_labels_named(self, queryset, name, values):
-        named = Q()
-        for value in values:
-            named |= Q(name__fiexact=value)
-        return self._labelled(queryset, user_labels(self.request.user).filter(named))
+        return labelled(queryset, named_labels(user_labels(self.request.user), values))
 
     def in_folders_named(self, queryset, name, values):
-        named = Q()
-        for value in values:
-            named |= Q(name__fiexact=value) | Q(display_name__fiexact=value)
-        folders = user_folders(self.request.user).filter(named)
+        folders = named_folders(user_folders(self.request.user), values)
         return self._in_groups(queryset, folders)
 
     def _day(self, day):
@@ -175,8 +214,16 @@ class MessageFilter(_OfAccount):
         _start, end = self._day(day)
         return queryset.filter(date__lt=end)
 
-    def search(self, queryset, name, value):
-        value = value.strip()
-        if not value:
+    def search(self, queryset, name, query):
+        user = self.request.user
+        queryset = narrow(
+            queryset,
+            query,
+            folders=user_folders(user),
+            labels=user_labels(user),
+            tz=get_user_timezone(user),
+        )
+        if not query.text:
             return queryset
-        return fts_messages(queryset, value).order_by("-search_rank", "-date", "-uuid")
+        found = fts_messages(queryset, query.text)
+        return found.order_by("-search_rank", "-date", "-uuid")

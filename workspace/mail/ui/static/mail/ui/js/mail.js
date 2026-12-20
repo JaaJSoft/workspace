@@ -21,6 +21,7 @@ function mailApp() {
     // Server-side definitions (services/rules/choices.py, services/triage.py).
     rulesConditionFields: _pageData('mail-rule-condition-fields-data', []),
     filingRules: _pageData('mail-filing-rules-data', { archive_refused_from: [], spam_refused_from: [] }),
+    searchOperators: _pageData('mail-search-operators-data', []),
     folders: {},        // { accountUuid: [folder, ...] }
     messages: [],
     selectedFolder: null,
@@ -67,7 +68,11 @@ function mailApp() {
       unread: false,
       starred: false,
       attachments: false,
+      // Every folder of every account rather than the open one.
+      everywhere: false,
     },
+    // Why the server refused the search, '' when it did not.
+    searchError: '',
     _searchTimer: null,
 
     // Account context menu
@@ -418,8 +423,16 @@ function mailApp() {
       return _cleanName(raw);
     },
 
+    // The words of the search, without its operators (`from:alice`), which
+    // the server matches against fields rather than text. Any other
+    // `name:value` (`10:30`, a link) is words to the server too.
     highlightSearch(text) {
-      return highlightMatch(text, this.filters.search?.trim());
+      let words = this.filters.search || '';
+      if (this.searchOperators.length) {
+        const names = this.searchOperators.join('|');
+        words = words.replace(new RegExp(`(?<!\\S)(?:${names}):("[^"]*"|\\S+)`, 'gi'), ' ');
+      }
+      return highlightMatch(text, words.replace(/\s+/g, ' ').trim());
     },
 
     _closeDrawerOnMobile() {

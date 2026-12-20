@@ -33,8 +33,30 @@ Mail opens on **All Inboxes**, the inboxes of every account in one list. The
 sidebar lists each account's folders, with the labels at its foot.
 
 - **Search** looks through the open folder or label by subject, sender and
-  body, ignoring case and accents, best matches first. The *Unread*, *Starred*
-  and *Attachments* filters narrow the list.
+  body, ignoring case and accents, best matches first. *All folders* widens it
+  to every folder of every account, each result naming its folder; Spam, Trash
+  and the hidden folders stay out unless `in:` names them. The *Unread*,
+  *Starred* and *Attachments* filters narrow the list.
+- **Search operators** narrow a search, alone or with words. A value holding
+  spaces is quoted (`from:"Alice Martin"`). `from:`, `to:`, `label:` or `in:`
+  given twice matches either value; every `has:` and `is:` must hold, and a
+  second `after:` or `before:` replaces the first. A day goes from 1900 to
+  9998.
+
+  | Operator | Finds the messages |
+  |---|---|
+  | `from:alice` | sent by an address or a name containing the text |
+  | `to:bob@example.com` | sent or copied to an address or a name containing the text |
+  | `has:attachment` | with an attachment |
+  | `is:unread`, `is:starred` | not read yet, starred |
+  | `after:2026-01-31`, `before:2026-12-31` | dated that day or later, or earlier, both inclusive, in the user's timezone (`2026/12/31` works too) |
+  | `label:work` | holding that label |
+  | `in:Projects`, `in:sent` | in a folder, by its path, the name it shows or its kind (`inbox`, `sent`, `drafts`, `archive`, `spam`, `trash`), Spam, Trash and hidden folders included |
+
+  The API takes the same language in the `q` of `GET /api/v1/mail/messages`,
+  which lists every folder but Spam, Trash and the hidden ones when nothing
+  names a folder or a label. An operator given a value it cannot read
+  (`before:soon`) answers 400 under `q`.
 - **Select** several messages to mark them read or unread, star, archive,
   report as spam, move or delete them in one go. Dragging messages onto a folder moves them; onto a
   label, applies it.

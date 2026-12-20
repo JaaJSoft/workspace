@@ -81,7 +81,9 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       // when a fetch fails or is superseded mid-flight.
       const p = page !== undefined ? page : this.currentPage;
       const params = new URLSearchParams();
-      if (this.unifiedInbox) {
+      if (this.filters.everywhere) {
+        // No place named: every folder but Spam, Trash and the hidden ones.
+      } else if (this.unifiedInbox) {
         // The Inbox of every account at once.
         params.set('folder_type', 'inbox');
       } else if (this.selectedLabel) {
@@ -137,6 +139,18 @@ window.mailMessagesMixin = function mailMessagesMixin() {
             break;
           }
           if (!isCurrent()) return;
+          // A query the server cannot read (`before:soon`) lists nothing,
+          // and says why.
+          if (page === 1 && res.status === 400) {
+            const reason = await window.apiErrorFrom(res, gettext('This search cannot be read.'));
+            if (!isCurrent()) return;
+            this.searchError = reason;
+            this.messages = [];
+            this.currentPage = 1;
+            this.totalMessages = 0;
+            this.hasMoreMessages = false;
+            return;
+          }
           // A page that fails ends the list there: loadMoreMessages asks
           // for it again on the next scroll.
           if (!res.ok) break;
@@ -157,6 +171,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
         }
         // A page that threw leaves the loop without the checks above.
         if (!kept || !isCurrent()) return;
+        this.searchError = '';
         this.messages = rows;
         this.currentPage = kept;
         this.totalMessages = total;
@@ -198,11 +213,13 @@ window.mailMessagesMixin = function mailMessagesMixin() {
 
     // ----- Filters -----
     _hasActiveFilters() {
-      return !!(this.filters.search || this.filters.unread || this.filters.starred || this.filters.attachments);
+      const f = this.filters;
+      return !!(f.search || f.unread || f.starred || f.attachments || f.everywhere);
     },
 
     _resetFilters() {
-      this.filters = { search: '', unread: false, starred: false, attachments: false };
+      this.filters = { search: '', unread: false, starred: false, attachments: false, everywhere: false };
+      this.searchError = '';
       if (this._searchTimer) { clearTimeout(this._searchTimer); this._searchTimer = null; }
     },
 
@@ -317,14 +334,12 @@ window.mailMessagesMixin = function mailMessagesMixin() {
      */
     _adjustUnreadCount(msg, delta) {
       const accountId = msg.account?.uuid || this.selectedFolder?.account.uuid;
-      // Folder unread count
-      if (this.selectedFolder) {
-        this.selectedFolder.unread_count = Math.max(0, (this.selectedFolder.unread_count || 0) + delta);
-      } else if (this.unifiedInbox) {
-        const accFolders = this.folders[accountId] || [];
-        const folder = accFolders.find(f => f.uuid === msg.folder?.uuid);
-        if (folder) folder.unread_count = Math.max(0, (folder.unread_count || 0) + delta);
-      }
+      // Folder unread count: the message's own folder when the list spans
+      // several, its merge group's canonical included.
+      const folder = this.selectedFolder && !this.filters.everywhere
+        ? this.selectedFolder
+        : this._resolveFolderUuid(accountId, msg.folder?.uuid);
+      if (folder) folder.unread_count = Math.max(0, (folder.unread_count || 0) + delta);
       // Label unread counts
       for (const ml of msg.labels || []) {
         const lbl = this.labels.find(l => l.uuid === ml.uuid);
@@ -404,7 +419,8 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     _deleteIsPermanent(msg) {
       const accountId = msg.account?.uuid || this.selectedFolder?.account.uuid;
       const folders = this.folders[accountId];
-      if (!folders) return false;
+      // Folders that did not load cannot tell whether a Trash is there.
+      if (!folders) return true;
       const folder = this._resolveFolderUuid(accountId, msg.folder?.uuid);
       if (folder?.type === 'trash') return true;
       return !folders.some(f => f.type === 'trash');

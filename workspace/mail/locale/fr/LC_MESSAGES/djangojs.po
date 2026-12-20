@@ -422,6 +422,10 @@ msgstr "En-têtes copiés"
 msgid "Could not copy the headers."
 msgstr "Impossible de copier les en-têtes."
 
+#: ui/static/mail/ui/js/mail_messages.js
+msgid "This search cannot be read."
+msgstr "Cette recherche est illisible."
+
 #: ui/static/mail/ui/js/mail_accounts.js
 msgid "Last sync failed"
 msgstr "Échec de la dernière synchronisation"

@@ -14,6 +14,7 @@ Skipped unless E2E=1 is set.
 from __future__ import annotations
 
 import io
+from urllib.parse import unquote
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from PIL import Image
@@ -148,6 +149,9 @@ class DiagramTests(PlaywrightTestCase):
         self._open()
         image = self._drawn(message)
         light = image.get_attribute("src")
+        # Its colours are the page's: one the element failed to read off the
+        # theme would have come out black.
+        self.assertNotIn("#000000", unquote(light))
 
         self.page.evaluate(
             "document.documentElement.setAttribute('data-theme', 'dark')"

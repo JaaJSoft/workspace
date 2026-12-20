@@ -62,9 +62,12 @@
   function hex(colour) {
     pixel = pixel || document.createElement('canvas').getContext('2d', { willReadFrequently: true });
     pixel.clearRect(0, 0, 1, 1);
-    pixel.fillStyle = '#000';
+    // A colour the canvas cannot read leaves the fill as it was: every read
+    // starts from the default black, never from the colour read before.
+    pixel.save();
     pixel.fillStyle = colour;
     pixel.fillRect(0, 0, 1, 1);
+    pixel.restore();
     const [r, g, b] = pixel.getImageData(0, 0, 1, 1).data;
     return '#' + [r, g, b].map((channel) => channel.toString(16).padStart(2, '0')).join('');
   }

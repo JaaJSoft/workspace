@@ -35,17 +35,17 @@
     type="button"
     class="btn btn-ghost btn-sm lg:btn-xs btn-square"
     @click="refreshFolder()"
-    :disabled="unifiedInbox ? accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account.uuid || selectedLabel?.account.uuid] === true"
+    :disabled="_listSpansAccounts() ? accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account.uuid] === true"
     title="{% translate "Refresh" %}"
   >
     <i
       data-lucide="refresh-cw"
       class="w-3.5 h-3.5"
-      x-show="unifiedInbox ? !accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account.uuid || selectedLabel?.account.uuid] !== true"
+      x-show="_listSpansAccounts() ? !accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account.uuid] !== true"
     ></i>
     <span
       class="loading loading-spinner loading-xs"
-      x-show="unifiedInbox ? accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account.uuid || selectedLabel?.account.uuid] === true"
+      x-show="_listSpansAccounts() ? accounts.some(a => syncingAccounts[a.uuid]) : syncingAccounts[selectedFolder?.account.uuid] === true"
       x-cloak
     ></span>
   </button>

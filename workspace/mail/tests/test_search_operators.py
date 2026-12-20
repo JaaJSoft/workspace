@@ -258,7 +258,7 @@ class OperatorTests(MessageListTestCase):
         self.assertEqual(self.subjects(q="10:30"), ["Standup"])
 
     def test_a_value_an_operator_cannot_take_400_under_q(self):
-        for query in ("before:yesterday", "has:link", "is:spam"):
+        for query in ("before:yesterday", "has:link", "is:spam", "before:9999-12-31"):
             with self.subTest(query=query):
                 resp = self.client.get(URL, {"q": query})
                 self.assertEqual(resp.status_code, 400)

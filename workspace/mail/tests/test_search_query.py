@@ -31,6 +31,15 @@ class ParseQueryTests(SimpleTestCase):
     def test_an_operator_twice_keeps_both_values(self):
         self.assertEqual(parse_query("from:alice from:bob").senders, ("alice", "bob"))
 
+    def test_a_second_day_replaces_the_first(self):
+        query = parse_query("after:2026-01-01 after:2026-02-01")
+        self.assertEqual(query.after, date(2026, 2, 1))
+
+    def test_every_flag_given_is_kept(self):
+        self.assertEqual(
+            parse_query("is:unread is:starred").flags, {"unread", "starred"}
+        )
+
     def test_operator_names_ignore_case(self):
         query = parse_query("FROM:alice Has:Attachment IS:UNREAD")
 
@@ -63,6 +72,12 @@ class ParseQueryTests(SimpleTestCase):
 
     def test_a_value_it_cannot_take_is_refused(self):
         for query in ("before:yesterday", "after:2026-13-01", "has:link", "is:spam"):
+            with self.subTest(query=query), self.assertRaises(QueryError):
+                parse_query(query)
+
+    def test_a_day_past_what_a_datetime_holds_is_refused(self):
+        # The bounds of 9999-12-31, or of 0001-01-01 east of UTC, overflow.
+        for query in ("before:9999-12-31", "after:9999-12-31", "after:0001-01-01"):
             with self.subTest(query=query), self.assertRaises(QueryError):
                 parse_query(query)
 

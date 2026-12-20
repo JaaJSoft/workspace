@@ -38,8 +38,10 @@ sidebar lists each account's folders, with the labels at its foot.
   and the hidden folders stay out unless `in:` names them. The *Unread*,
   *Starred* and *Attachments* filters narrow the list.
 - **Search operators** narrow a search, alone or with words. A value holding
-  spaces is quoted (`from:"Alice Martin"`), and the same operator twice
-  matches either value.
+  spaces is quoted (`from:"Alice Martin"`). `from:`, `to:`, `label:` or `in:`
+  given twice matches either value; every `has:` and `is:` must hold, and a
+  second `after:` or `before:` replaces the first. A day goes from 1900 to
+  9998.
 
   | Operator | Finds the messages |
   |---|---|

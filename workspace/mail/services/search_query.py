@@ -19,6 +19,14 @@ from ..queries import merged_group_ids
 _TOKEN_RE = re.compile(r'(?P<name>\w+):(?:"(?P<quoted>[^"]*)"|(?P<bare>\S+))|\S+')
 
 _DAY_FORMATS = ("%Y-%m-%d", "%Y/%m/%d")
+# Past either end, the bounds of a day in some timezone fall outside what a
+# datetime can hold.
+_EARLIEST_DAY = date(1900, 1, 1)
+_LATEST_DAY = date(9998, 12, 31)
+
+# The operators that take several values, one matching is enough.
+_LISTED = ("from", "to", "label", "in")
+OPERATORS = (*_LISTED, "after", "before", "has", "is")
 
 
 class QueryError(ValueError):
@@ -45,9 +53,12 @@ class MailQuery:
 def _day(name, value):
     for day_format in _DAY_FORMATS:
         try:
-            return datetime.strptime(value, day_format).date()
+            day = datetime.strptime(value, day_format).date()
         except ValueError:
             continue
+        if _EARLIEST_DAY <= day <= _LATEST_DAY:
+            return day
+        break
     raise QueryError(
         _("%(operator)s takes a day, such as %(operator)s2026-12-31.")
         % {"operator": f"{name}:"}
@@ -71,10 +82,12 @@ def parse_query(query):
     """*query* split into its operators and the words left, or QueryError.
 
     An unknown ``name:value`` stays words, so a time (``10:30``) or a link
-    is still searched for. An operator given twice matches either value.
+    is still searched for. ``from:``, ``to:``, ``label:`` or ``in:`` given
+    twice matches either value; each ``has:`` and ``is:`` must hold; a second
+    ``after:`` or ``before:`` replaces the first.
     """
     words = []
-    lists = {"from": [], "to": [], "label": [], "in": []}
+    lists = {name: [] for name in _LISTED}
     after = before = None
     flags = set()
     for match in _TOKEN_RE.finditer(query or ""):

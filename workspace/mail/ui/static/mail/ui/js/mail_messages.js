@@ -142,8 +142,9 @@ window.mailMessagesMixin = function mailMessagesMixin() {
           // A query the server cannot read (`before:soon`) lists nothing,
           // and says why.
           if (page === 1 && res.status === 400) {
-            this.searchError = await window.apiErrorFrom(res, gettext('This search cannot be read.'));
+            const reason = await window.apiErrorFrom(res, gettext('This search cannot be read.'));
             if (!isCurrent()) return;
+            this.searchError = reason;
             this.messages = [];
             this.currentPage = 1;
             this.totalMessages = 0;
@@ -333,14 +334,12 @@ window.mailMessagesMixin = function mailMessagesMixin() {
      */
     _adjustUnreadCount(msg, delta) {
       const accountId = msg.account?.uuid || this.selectedFolder?.account.uuid;
-      // Folder unread count
-      if (this.selectedFolder) {
-        this.selectedFolder.unread_count = Math.max(0, (this.selectedFolder.unread_count || 0) + delta);
-      } else if (this.unifiedInbox) {
-        const accFolders = this.folders[accountId] || [];
-        const folder = accFolders.find(f => f.uuid === msg.folder?.uuid);
-        if (folder) folder.unread_count = Math.max(0, (folder.unread_count || 0) + delta);
-      }
+      // Folder unread count: the message's own folder when the list spans
+      // several, its merge group's canonical included.
+      const folder = this.selectedFolder && !this.filters.everywhere
+        ? this.selectedFolder
+        : this._resolveFolderUuid(accountId, msg.folder?.uuid);
+      if (folder) folder.unread_count = Math.max(0, (folder.unread_count || 0) + delta);
       // Label unread counts
       for (const ml of msg.labels || []) {
         const lbl = this.labels.find(l => l.uuid === ml.uuid);
@@ -420,7 +419,8 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     _deleteIsPermanent(msg) {
       const accountId = msg.account?.uuid || this.selectedFolder?.account.uuid;
       const folders = this.folders[accountId];
-      if (!folders) return false;
+      // Folders that did not load cannot tell whether a Trash is there.
+      if (!folders) return true;
       const folder = this._resolveFolderUuid(accountId, msg.folder?.uuid);
       if (folder?.type === 'trash') return true;
       return !folders.some(f => f.type === 'trash');

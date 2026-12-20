@@ -133,7 +133,8 @@ class MessageFilter(_OfAccount):
             "`before:` (a day, `2026-12-31`, in the caller's timezone, "
             "inclusive), `label:` and `in:` (a folder by its path, the name it "
             "shows or its kind: `in:sent`). A value holding spaces is quoted: "
-            '`from:"Alice Martin"`. The same operator twice matches either value.'
+            '`from:"Alice Martin"`. `from:`, `to:`, `label:` or `in:` twice '
+            "matches either value; every `has:` and `is:` must hold."
         ),
     )
     folder = MultiValueFilter(

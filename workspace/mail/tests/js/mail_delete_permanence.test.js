@@ -63,9 +63,11 @@ test('an account without a Trash folder deletes for good', () => {
   assert.equal(app._deleteIsPermanent(msgIn('inbox-uuid')), true);
 });
 
-test('an account whose folders are not loaded keeps the Trash wording', () => {
+// Without its folders, nothing says the account has a Trash to move into:
+// warning of a permanent delete is the side that can be wrong without harm.
+test('an account whose folders did not load warns of a permanent delete', () => {
   const app = makeApp({});
-  assert.equal(app._deleteIsPermanent(msgIn('inbox-uuid')), false);
+  assert.equal(app._deleteIsPermanent(msgIn('inbox-uuid')), true);
 });
 
 // "Confirm before delete" turned off skips the dialog for a move to Trash,
@@ -134,4 +136,11 @@ test('a permanent delete still asks when confirming is turned off', async () => 
   );
   await app.deleteMessage(IN_TRASH);
   assert.equal(confirms.length, 1);
+});
+
+test('a delete on an account whose folders did not load still asks when confirming is turned off', async () => {
+  const { app, confirms } = makeDeletingApp({}, { confirmBeforeDelete: false });
+  await app.deleteMessage(IN_INBOX);
+  assert.equal(confirms.length, 1);
+  assert.equal(confirms[0].okLabel, 'Delete permanently');
 });

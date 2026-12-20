@@ -391,9 +391,13 @@
     }
 
     _saveButton(item, { grid = false, chip = false } = {}) {
+      // On a touch screen the button over a picture would sit on every one
+      // of them: a tap opens the viewer, whose header saves it too
+      // (attachment_viewer_actions.html). A file chip has no viewer to fall
+      // back on, so its button stays.
       const btn = el('button', chip
         ? 'btn btn-ghost btn-xs btn-square opacity-0 group-hover/att:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity shrink-0'
-        : 'absolute top-1 right-1 btn btn-xs btn-square bg-base-100/80 hover:bg-base-100 border-base-300 shadow-xs opacity-0 group-hover/att:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity');
+        : 'absolute top-1 right-1 btn btn-xs btn-square bg-base-100/80 hover:bg-base-100 border-base-300 shadow-xs opacity-0 group-hover/att:opacity-100 [@media(hover:none)]:hidden transition-opacity');
       // .stop inside the mosaic: the whole cell opens the viewer on click.
       // x-on:, not the @ shorthand: setAttribute rejects '@' in a name.
       btn.setAttribute(grid ? 'x-on:click.stop' : 'x-on:click', `saveAttachmentToFiles('${item.uuid}')`);

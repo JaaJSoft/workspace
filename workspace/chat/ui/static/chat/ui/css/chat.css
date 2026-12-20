@@ -17,24 +17,28 @@
   }
 }
 
-/* Grouped bubble radius adjustments - connected look */
+/* Grouped bubble radius adjustments - connected look.
+   Each bubble sits in its own .msg-item wrapper next to its hover toolbar
+   (message_shell.js), so what places it in its group is the wrapper among
+   the column's other wrappers, never the bubble among its siblings: the
+   toolbar after it would make every bubble "not the last". */
 
 /* Other user (left-aligned): reduce top-left corner on subsequent bubbles */
-.msg-group-start .msg-bubble:not(:first-child) {
+.msg-group-start .msg-item ~ .msg-item > .msg-bubble {
   border-top-left-radius: 0.25rem; /* 4px */
 }
 
 /* Own user (right-aligned): reduce top-right corner on subsequent bubbles */
-.msg-group-end .msg-bubble:not(:first-child) {
+.msg-group-end .msg-item ~ .msg-item > .msg-bubble {
   border-top-right-radius: 0.25rem; /* 4px */
 }
 
 /* Reduce bottom corners on non-last bubbles for a connected feel */
-.msg-group-start .msg-bubble:not(:last-of-type) {
+.msg-group-start .msg-item:has(~ .msg-item) > .msg-bubble {
   border-bottom-left-radius: 0.25rem;
 }
 
-.msg-group-end .msg-bubble:not(:last-of-type) {
+.msg-group-end .msg-item:has(~ .msg-item) > .msg-bubble {
   border-bottom-right-radius: 0.25rem;
 }
 

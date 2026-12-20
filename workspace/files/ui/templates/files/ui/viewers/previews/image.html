@@ -1,5 +1,7 @@
 {% comment %}
-  An image, at its own size up to the frame the host allows. A format the
+  An image, at its own size up to the frame the host allows. The frame hugs
+  the image (w-fit): stretched to a wider host, its rounded corners would
+  clip empty space instead of the image. A format the
   browser cannot draw (HEIC, RAW, TIFF) falls back to the server thumbnail,
   which <file-preview> swaps in from data-fallback-src. data-sensitive lets
   the page's blur rules (input.css) apply.
@@ -11,7 +13,7 @@
   data-preview-openable
 >
   <div
-    class="file-preview-frame overflow-hidden rounded-lg"
+    class="file-preview-frame w-fit max-w-full overflow-hidden rounded-lg"
     data-sensitive="{{ sensitive }}"
   >
     <img

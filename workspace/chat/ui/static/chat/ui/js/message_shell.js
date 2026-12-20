@@ -266,7 +266,7 @@
 
       // Focusable so that a tap on a touch screen, which has no hover, can
       // still reveal the action toolbar (message_group.html) through focus.
-      const wrap = el('div', 'relative group/msg hover:z-20 focus-within:z-20 outline-none max-w-full');
+      const wrap = el('div', 'msg-item relative group/msg hover:z-20 focus-within:z-20 outline-none max-w-full');
       wrap.tabIndex = -1;
       wrap.appendChild(bubble);
       for (const node of afterBubble) wrap.appendChild(node);
@@ -277,7 +277,7 @@
     // ── Pending (optimistic) message ─────────────────────────
 
     _pendingMessage() {
-      const wrap = el('div', 'relative group/msg hover:z-20 max-w-full');
+      const wrap = el('div', 'msg-item relative group/msg hover:z-20 max-w-full');
       const bubble = el('div', 'msg-bubble rounded-2xl text-sm bg-module/15 text-base-content opacity-70');
       bubble.setAttribute(':class', COMPACT_BUBBLE_PAD);
 
@@ -391,9 +391,13 @@
     }
 
     _saveButton(item, { grid = false, chip = false } = {}) {
+      // On a touch screen the button over a picture would sit on every one
+      // of them: a tap opens the viewer, whose header saves it too
+      // (attachment_viewer_actions.html). A file chip has no viewer to fall
+      // back on, so its button stays.
       const btn = el('button', chip
         ? 'btn btn-ghost btn-xs btn-square opacity-0 group-hover/att:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity shrink-0'
-        : 'absolute top-1 right-1 btn btn-xs btn-square bg-base-100/80 hover:bg-base-100 border-base-300 shadow-xs opacity-0 group-hover/att:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity');
+        : 'absolute top-1 right-1 btn btn-xs btn-square bg-base-100/80 hover:bg-base-100 border-base-300 shadow-xs opacity-0 group-hover/att:opacity-100 [@media(hover:none)]:hidden transition-opacity');
       // .stop inside the mosaic: the whole cell opens the viewer on click.
       // x-on:, not the @ shorthand: setAttribute rejects '@' in a name.
       btn.setAttribute(grid ? 'x-on:click.stop' : 'x-on:click', `saveAttachmentToFiles('${item.uuid}')`);
@@ -424,7 +428,10 @@
 
     _singleMedia(item) {
       const interactive = !this._pending && safeUuid(item.uuid);
-      const wrap = el('div', 'relative group/att inline-block');
+      // self-start: the attachment column would otherwise stretch the
+      // wrapper to a bubble its text made wider than the image, and the save
+      // button pinned to its corner would float off the image.
+      const wrap = el('div', 'relative group/att inline-block self-start');
       if (interactive) {
         this._stampAttachment(wrap, item);
         const preview = this._preview(item, { bare: '' });

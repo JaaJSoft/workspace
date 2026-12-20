@@ -437,9 +437,3 @@
 .milkdown .file-embed .file-preview-placeholder {
   border-style: dashed;
 }
-
-.milkdown .file-embed .file-preview-frame {
-  display: inline-block;
-  max-width: 100%;
-  vertical-align: top;
-}

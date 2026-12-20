@@ -186,6 +186,22 @@ jobs:
           sarif_file: trivy-results.sarif
           category: trivy-image
 
+      # The image carries its own interpreter for the sake of its SQLite. On
+      # the default database, a SQLite the app warns about (common.W003) means
+      # the image went back to a distribution's.
+      - name: Check the image runs a SQLite the app supports
+        run: |
+          docker run --rm workspace:ci python -c \
+            'import sqlite3, sys; print("Python", sys.version.split()[0], "on SQLite", sqlite3.sqlite_version)'
+          out=$(docker run --rm --network host \
+            -e REDIS_URL=redis://127.0.0.1:6379 \
+            -e SECRET_KEY=smoke-test-key-not-secret \
+            workspace:ci python manage.py check 2>&1) || { echo "$out"; exit 1; }
+          echo "$out"
+          if grep -q 'common.W003' <<< "$out"; then
+            echo "The image runs a SQLite older than the app supports" >&2; exit 1
+          fi
+
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
 

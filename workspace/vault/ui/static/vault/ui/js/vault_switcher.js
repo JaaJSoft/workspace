@@ -295,6 +295,7 @@ window.vaultSwitcherMixin = function vaultSwitcherMixin() {
 
     openVaultDialog: function (mode, vault) {
       this.closeVaultMenu();
+      this.error = '';
       this.vaultDialog = {
         vault: vault, mode: mode, name: vault.name, description: vault.description || '',
       };

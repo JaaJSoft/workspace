@@ -3804,3 +3804,16 @@ test('an unanswered trash batch says the listing shows what changed', async () =
   await component.applyTo('trash', [component.rowFor('e-1')]);
   assert.equal(component.error, 'The vault did not answer. The list above shows which entries changed.');
 });
+
+test('opening a dialog drops an error an earlier action left', async () => {
+  // The dialogs show the page's error line, and one about another action
+  // would read as being about the dialog just opened.
+  const { component } = typed();
+  component.init();
+  await component.load();
+  for (const open of [() => component.newEntry('login'), () => component.newTag(), () => component.newFolder()]) {
+    component.error = 'That tag could not be created. Try again.';
+    open();
+    assert.equal(component.error, '');
+  }
+});

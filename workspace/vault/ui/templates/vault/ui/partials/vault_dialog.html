@@ -12,6 +12,10 @@
     <div class="modal-box max-w-md">
       {% include "ui/partials/dialog_header.html" with icon_expr="vaultDialog.mode === 'rename' ? 'pencil' : 'palette'" title_expr="vaultDialogTitle()" close_expr="closeVaultDialog()" only %}
 
+      <inline-alert type="error" x-show="error" x-cloak class="mb-4">
+      <span x-text="error"></span>
+      </inline-alert>
+
       <label class="fieldset" x-show="vaultDialog.mode === 'rename'">
         <span class="text-sm">{% translate "Name" %}</span>
         <input

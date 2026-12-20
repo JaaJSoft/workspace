@@ -1425,6 +1425,9 @@ window.vaultBrowser = (function () {
 
       newEntry: function (typeId) {
         this.closeMenu();
+        // A dialog shows the page's error line: one left by an earlier action
+        // is not about what it is opening.
+        this.error = '';
         this.draft = {
           uuid: window.vaultCrypto.uuidV7(),
           // Created where the user is looking: a filtered listing is a claim
@@ -1451,6 +1454,7 @@ window.vaultBrowser = (function () {
       // form opens what it is about to let the user edit - and only that.
       editEntry: async function (entry) {
         this.closeMenu();
+        this.error = '';
         const row = this.rowFor(entry.uuid);
         if (!row || !this.openVault) return;
         const values = {};
@@ -1743,6 +1747,7 @@ window.vaultBrowser = (function () {
 
       renameFolder: function (folder) {
         this.closeMenu();
+        this.error = '';
         // Everything the signature covers travels with the draft: a rename
         // re-signs the whole record, so dropping the parent or the position
         // here would move the folder to the root as a side effect of
@@ -1760,6 +1765,7 @@ window.vaultBrowser = (function () {
 
       newFolder: function () {
         this.closeMenu();
+        this.error = '';
         const parent = this.view === 'all' && !this.tagFilter ? this.folderUuid : null;
         this.folderDraft = {
           uuid: window.vaultCrypto.uuidV7(),
@@ -1774,6 +1780,7 @@ window.vaultBrowser = (function () {
 
       newTag: function () {
         this.closeMenu();
+        this.error = '';
         this.tagDraft = {
           uuid: window.vaultCrypto.uuidV7(),
           name: '',

@@ -17,6 +17,10 @@
     <div class="modal-box max-w-lg">
       {% include "ui/partials/dialog_header.html" with icon_expr="typeIcon(draft.type)" title_expr="entryDialogTitle()" close_expr="closeEntryDialog()" only %}
 
+      <inline-alert type="error" x-show="error" x-cloak class="mb-4">
+      <span x-text="error"></span>
+      </inline-alert>
+
       <form @submit.prevent="saveEntry()" class="space-y-3">
         <label class="fieldset">
           <span class="text-sm">{% translate "Name" %}</span>
@@ -246,6 +250,10 @@
   <div class="modal modal-open">
     <div class="modal-box max-w-sm">
       {% include "ui/partials/dialog_header.html" with icon_expr="folderDraft.existing ? 'folder-pen' : 'folder-plus'" title_expr="folderDialogTitle()" close_expr="closeFolderDialog()" only %}
+
+      <inline-alert type="error" x-show="error" x-cloak class="mb-4">
+      <span x-text="error"></span>
+      </inline-alert>
       <form @submit.prevent="saveFolder()">
         <input
           type="text"

@@ -98,7 +98,8 @@
       <img
         src="{{ thumbnail }}"
         srcset="{{ thumbnail|tile_srcset:file }}"
-        sizes="auto, (min-width: 640px) {{ tile_width }}px,
+        sizes="auto,
+               (min-width: 640px) {{ tile_width }}px,
                calc((100vw - 24px) / 3)"
         alt="{{ file.name }}"
         class="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"

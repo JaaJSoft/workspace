@@ -178,7 +178,14 @@ window.viewerSlideshowMixin = function viewerSlideshowMixin() {
       const idx = files.findIndex((f) => f.uuid === this.fileUuid);
       if (idx >= 0 && idx < files.length - 1) {
         this._slideshowAtEnd = false;
-        this.navigateNext();
+        const from = this.fileUuid;
+        // The step may have to read items the page does not hold (the shell's
+        // _step). When that brings nothing, nothing is shown and no turn
+        // starts: this file takes another, then the step is tried again.
+        Promise.resolve(this.navigateNext()).then(() => {
+          const stalled = this.fileUuid === from && this._slideshowTimer === null;
+          if (stalled && this.slideshowPlaying && this.open) this._scheduleSlideshowStep();
+        });
         return;
       }
       if (idx >= 0 && !this._slideshowAtEnd) {

@@ -214,6 +214,25 @@ test('a page loaded during the wait carries the slideshow on', () => {
   assert.equal(host.slideshowPlaying, true);
 });
 
+test('a step that could not read the next file gives this one another turn, then tries again', async () => {
+  // The next file is one the page does not hold (a row a timeline let go),
+  // and the read that would bring it fails: the shell steps nowhere.
+  const { host } = makeHost();
+  let tries = 0;
+  host.navigateNext = async () => { tries += 1; };
+  host.startSlideshow();
+
+  mock.timers.tick(5000);
+  assert.equal(tries, 1);
+  await new Promise((resolve) => { setImmediate(resolve); });
+  mock.timers.tick(4999);
+  assert.equal(tries, 1);
+  mock.timers.tick(1);
+
+  assert.equal(tries, 2);
+  assert.equal(host.slideshowPlaying, true);
+});
+
 test('a hidden tab holds the slideshow, and showing it again restarts the turn', () => {
   const { host, doc } = makeHost();
   host.startSlideshow();

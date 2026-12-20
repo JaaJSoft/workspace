@@ -30,7 +30,7 @@
   const ALL_THE_ROOM = '100000px';
   // A drawing wider than its room shrinks to fit, down to this share of its
   // size: past it the labels are too small to read, and the card scrolls.
-  const SMALLEST_SCALE = 0.75;
+  const SMALLEST_SCALE = 0.6;
   // What a drawing takes from the theme, by the name the renderer knows it by.
   const THEME_COLOURS = {
     ink: 'var(--color-base-content)',

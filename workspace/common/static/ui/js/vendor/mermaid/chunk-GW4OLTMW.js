@@ -1,0 +1,1 @@
+import{b as n}from"./chunk-4XP65FIA.js";function p(e){return!e.includes("\uFB02")&&!e.includes("\xB6\xDF")?e:e.replace(/ﬂ°(?!°)(\w+)¶ß/g,(t,r)=>n(`&${r};`,0)?t:`#${r};`).replace(/ﬂ°°/g,"&#").replace(/ﬂ°/g,"&").replace(/¶ß/g,";")}var s=e=>e.includes("#")?e.replace(/#(\w+);/g,(t,r)=>{let c=/^\d+$/.test(r)?`&#${r};`:`&${r};`;return c[1]==="#"||n(c,0)?c:t}):e;export{p as a,s as b};

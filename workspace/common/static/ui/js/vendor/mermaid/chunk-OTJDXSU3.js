@@ -1,0 +1,1 @@
+var o=(t,r)=>({start:t,end:r});function s(t,r,i=!1){let{start:e,end:n}=r;for(;e<n&&/\s/.test(t[e]);)e++;for(;n>e&&/\s/.test(t[n-1]);)n--;return e<n||!i?o(e,n):o(r.start,r.end)}function c(t){let r=t.match(/`+/g)??[],i="`".repeat(Math.max(0,...r.map(n=>n.length))+1),e=t.startsWith("`")||t.endsWith("`")||t===""?" ":"";return`${i}${e}${t}${e}${i}`}export{o as a,s as b,c};

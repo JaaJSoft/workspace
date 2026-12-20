@@ -306,6 +306,23 @@ emoji-picker {
   border-radius: 0.25rem;
 }
 
+/* ── Diagrams ─────────────────────────────────────────── */
+/* A drawing keeps to the bubble's border the gap a picture keeps there (the
+   attachment block's mt-1.5 / mb-1.5), first or last in the message included:
+   the :first-child and :last-child rules above would take it away. */
+.msg-body.prose mermaid-diagram,
+.msg-body.prose mermaid-diagram:first-child,
+.msg-body.prose mermaid-diagram:last-child {
+  margin-top: 0.375rem;
+  margin-bottom: 0.375rem;
+}
+
+/* The source sits exactly where the drawing does. */
+.msg-body mermaid-diagram .code-block { margin: 0; }
+
+/* Once drawn, the corner belongs to the button that swaps the two. */
+.msg-body mermaid-diagram[data-drawn] .code-block[data-lang]::before { content: none; }
+
 /* Pygments token colors - DaisyUI-aware via oklch */
 .msg-body .code-block .c,
 .msg-body .code-block .cm,

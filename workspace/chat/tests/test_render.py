@@ -47,6 +47,29 @@ class RenderMessageBodyTest(TestCase):
         # The whole block is still rendered, not only the sample.
         self.assertEqual(html.count("return"), 2000)
 
+    def test_a_mermaid_block_is_handed_to_the_page_to_draw(self):
+        html = render_message_body("```mermaid\nflowchart TD\n  A --> B\n```")
+        self.assertIn("<mermaid-diagram><pre", html)
+        self.assertIn("</pre></mermaid-diagram>", html)
+        # The source rides inside as the code block it would have been.
+        self.assertIn('data-lang="mermaid"', html)
+        self.assertIn("A --&gt; B", html)
+
+    def test_a_mermaid_block_is_recognised_whatever_its_case(self):
+        html = render_message_body('```Mermaid\npie\n  "a" : 1\n```')
+        self.assertIn("<mermaid-diagram>", html)
+
+    def test_markup_in_a_mermaid_block_stays_escaped(self):
+        html = render_message_body(
+            '```mermaid\nflowchart TD\n  A["<img src=x onerror=alert(1)>"]\n```'
+        )
+        self.assertNotIn("<img", html)
+        self.assertIn("&lt;img", html)
+
+    def test_a_block_of_another_language_is_no_diagram(self):
+        html = render_message_body("```python\nprint('hi')\n```")
+        self.assertNotIn("mermaid-diagram", html)
+
     def test_unordered_list(self):
         html = render_message_body("- one\n- two\n- three")
         self.assertIn("<ul>", html)

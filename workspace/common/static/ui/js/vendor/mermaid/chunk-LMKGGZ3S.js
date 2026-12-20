@@ -1,0 +1,1 @@
+function r(n,t,u){if(t.layout!=="grid")return n;let d=e=>{let o=u(e.id);return o===void 0||o===e.id?e:{...e,placement:{...e.placement,key:o}}};return{...n,nodes:n.nodes.map(d),groups:n.groups.map(d)}}export{r as a};

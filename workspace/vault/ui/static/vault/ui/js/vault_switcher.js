@@ -250,9 +250,7 @@ window.vaultSwitcherMixin = function vaultSwitcherMixin() {
         return !!row && row.metadata_sig === body.metadata_sig;
       });
       if (saved || !window.vaultSession.isUnlocked()) return saved;
-      this.error = saved === false
-        ? gettext('The vault did not answer, and the change was not saved. Try again.')
-        : gettext('The vault did not answer, so whether the change was saved is not known. Reload the page to check.');
+      this.error = gettext('The vault did not answer, so whether the change was saved is not known yet. Reload the page in a moment to check.');
       return false;
     },
 
@@ -270,9 +268,7 @@ window.vaultSwitcherMixin = function vaultSwitcherMixin() {
         }
         return;
       }
-      this.error = gone === false
-        ? gettext('No answer came back, and the vault was not deleted. Try again.')
-        : gettext('No answer came back, so whether the vault was deleted is not known. Reload the page to check.');
+      this.error = gettext('No answer came back, so whether the vault was deleted is not known yet. Reload the page in a moment to check.');
     },
 
     // Every vault write re-signs the row, so a reload held back by a
@@ -436,13 +432,21 @@ window.vaultSwitcherMixin = function vaultSwitcherMixin() {
           // the assumption that this is the vault a lost answer already wrote
           // into something checked.
           try {
-            await this.load();
+            const read = await this.load();
             if (!window.vaultSession.isUnlocked()) return;
             const pending = this.pendingVaultUuid;
-            if (!this.vaults.some(function (v) { return v.uuid === pending; })) {
-              this.error = gettext('The vault could not be created. Try again.');
+            const created = read
+              ? this.vaults.find(function (v) { return v.uuid === pending; })
+              : null;
+            if (!created) {
+              // Only a 409 checked against a fresh listing is a refusal. A
+              // request nobody answered may still land after the read.
+              this.error = err.status === 409 && read
+                ? gettext('The vault could not be created. Try again.')
+                : gettext('This page could not tell whether the vault was created. Reload the page in a moment to check.');
               return;
             }
+            if (draft.favorite && !created.is_favorite) await this.favouriteAfterCreate(created);
             this.closeCreateDialog();
             // Opened like one created cleanly. Confirming a vault exists and
             // then leaving the user where they were is the same puzzle by

@@ -3622,11 +3622,12 @@ test('a new entry left unanswered that landed closes like a save', async () => {
   assert.equal(component.busy, false);
 });
 
-test('a new entry left unanswered that did not land keeps the form and says so', async () => {
+test('a new entry left unanswered and not found keeps the form, its outcome open', async () => {
+  // Not found on the read is not "not saved": the request may still land.
   const component = await unansweredNewEntry(unansweredEntryServer({ lands: false }));
   assert.notEqual(component.draft, null);
   assert.equal(component.draft.name, 'Fresh');
-  assert.equal(component.error, 'The vault did not answer, and the entry was not saved. Try again.');
+  assert.match(component.error, /whether the entry was saved is not known yet/);
   assert.equal(component.busy, false);
 });
 
@@ -3700,10 +3701,10 @@ test('an unanswered tag removal that landed reports nothing wrong', async () => 
   assert.equal(component.error, '');
 });
 
-test('an unanswered tag removal that did not land says the tag stayed', async () => {
+test('an unanswered tag removal still listed leaves its outcome open', async () => {
   const component = await unansweredTagDeletion(tagServer({ lands: false }));
   assert.equal(component.tags.length, 1);
-  assert.match(component.error, /The tag was not removed/);
+  assert.match(component.error, /whether the tag was removed is not known yet/);
 });
 
 test('an unanswered tag removal that cannot be checked says so', async () => {
@@ -3761,7 +3762,7 @@ test('an unanswered folder rename that landed closes the dialog', async () => {
   assert.equal(component.error, '');
 });
 
-test('an unanswered folder rename that did not land keeps the dialog', async () => {
+test('an unanswered folder rename not found keeps the dialog', async () => {
   const { component, ctx } = browser({ api: folderServer({ lands: false }) });
   ctx.buildFolderWriteRequest = async () => ({ encrypted_name: 'ct2', metadata_sig: 'sig-new' });
   component.init();
@@ -3770,7 +3771,7 @@ test('an unanswered folder rename that did not land keeps the dialog', async () 
   component.folderDraft.name = 'Travel';
   await component.saveFolder();
   assert.notEqual(component.folderDraft, null);
-  assert.equal(component.error, 'The vault did not answer, and the folder was not saved. Try again.');
+  assert.match(component.error, /whether the folder was saved is not known yet/);
 });
 
 test('an unanswered folder deletion that landed reports nothing wrong', async () => {
@@ -3783,16 +3784,16 @@ test('an unanswered folder deletion that landed reports nothing wrong', async ()
   assert.equal(component.error, '');
 });
 
-test('an unanswered folder deletion that did not land says it stayed', async () => {
+test('an unanswered folder deletion still listed leaves its outcome open', async () => {
   const { component } = browser({ api: folderServer({ lands: false }) });
   component.init();
   await component.load();
   component.confirm = async () => true;
   await component.deleteFolder(component.folders[0]);
-  assert.match(component.error, /The folder was not deleted/);
+  assert.match(component.error, /whether the folder was deleted is not known yet/);
 });
 
-test('an unanswered trash batch says the listing shows what changed', async () => {
+test('an unanswered trash batch says what changed is not known yet', async () => {
   const { component } = browser({
     api: {
       listEntries: async () => [entryWith('e-1')],
@@ -3802,7 +3803,7 @@ test('an unanswered trash batch says the listing shows what changed', async () =
   component.init();
   await component.load();
   await component.applyTo('trash', [component.rowFor('e-1')]);
-  assert.equal(component.error, 'The vault did not answer. The list above shows which entries changed.');
+  assert.match(component.error, /which entries changed is not known yet/);
 });
 
 test('opening a dialog drops an error an earlier action left', async () => {
@@ -3816,4 +3817,59 @@ test('opening a dialog drops an error an earlier action left', async () => {
     open();
     assert.equal(component.error, '');
   }
+});
+
+test('a tag the server still lists is not taken for removed because it no longer opens', async () => {
+  // A row this page cannot read is left out of the opened listing: judged
+  // there, a removal that never landed would read as done.
+  let reloads = 0;
+  const { component } = browser({
+    api: {
+      ...tagServer({ lands: false }),
+      deleteTags: async () => { throw unanswered(); },
+    },
+    session: {
+      verifyRecord: async () => {
+        if (reloads > 0) throw new Error('no longer verifies');
+      },
+    },
+  });
+  component.init();
+  await component.load();
+  reloads += 1;
+  component.confirm = async () => true;
+  await component.deleteTag(component.tags[0]);
+  assert.equal(component.tags.length, 0, 'the row no longer opens');
+  assert.match(component.error, /whether the tag was removed is not known yet/);
+});
+
+test('a tag an earlier attempt created is not taken for an edited draft', async () => {
+  // The first attempt landed as "Bank"; the draft was renamed and sent again.
+  let sent = 0;
+  const { component, ctx } = browser({ api: tagServer({ lands: true }) });
+  ctx.buildTagWriteRequest = async (session, vault, draft) => {
+    sent += 1;
+    return { uuid: draft.uuid, vault: VAULT_UUID, encrypted_name: 'ct', color: draft.color, metadata_sig: 'sig-' + sent };
+  };
+  component.init();
+  await component.load();
+  component.newTag();
+  component.tagDraft.name = 'Bank';
+  component.tagDraft.uuid = 't-2';
+  const api = ctx.vaultApi;
+  const created = api.createTag;
+  let first = true;
+  api.createTag = async (body) => {
+    if (first) { first = false; return created(body); }
+    throw unanswered();
+  };
+  await component.saveTag();
+  assert.equal(component.tagDraft, null, 'the first attempt is found by its own signature');
+
+  component.newTag();
+  component.tagDraft.uuid = 't-2';
+  component.tagDraft.name = 'Banking';
+  await component.saveTag();
+  assert.notEqual(component.tagDraft, null);
+  assert.match(component.error, /whether the tag was created is not known yet/);
 });

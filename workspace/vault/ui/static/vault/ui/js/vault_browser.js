@@ -407,11 +407,11 @@ window.vaultBrowser = (function () {
       },
 
       // A write left unanswered may have landed, and only the server can say.
-      // The listing is read again and `landed` asked of it: true or false, or
-      // null when the listing could not be read either.
+      // The listing is read again and `landed` asked of it. Only a yes settles
+      // anything: the request may still be on its way and land after the
+      // read, so a no is as open as a listing that could not be read.
       landedAfterReload: async function (landed) {
-        if (!(await this.load())) return null;
-        return landed();
+        return (await this.load()) && landed();
       },
 
       loadVault: async function () {
@@ -566,7 +566,7 @@ window.vaultBrowser = (function () {
       loadContents: async function () {
         const vault = this.openVault;
         const session = window.vaultSession;
-        const { rows, folders, tags, entries } = await window.vaultReader.readContents(session, vault);
+        const { rows, listedUuids, folders, tags, entries } = await window.vaultReader.readContents(session, vault);
         // Neither await is atomic with the lock: an idle timeout can fire in
         // between, and by then onLocked has already emptied the store.
         // Assigning anyway would put opened names back into a locked page.
@@ -582,6 +582,7 @@ window.vaultBrowser = (function () {
         this.entryRows = entries.verifiedRows;
         this.unverifiedEntryRows = rows.filter(function (row) { return !verified.has(row.uuid); });
         this.setData({
+          listedUuids: listedUuids,
           folders: folders.rows,
           tags: tags.rows,
           entries: entries.rows,
@@ -1217,7 +1218,7 @@ window.vaultBrowser = (function () {
         }
         await this.load();
         if (failure && failure.unanswered) {
-          this.error = gettext('The vault did not answer. The list above shows whether the trash was emptied.');
+          this.error = gettext('The vault did not answer, so whether the trash was emptied is not known yet. Reload the page in a moment to check.');
         } else if (failure) {
           this.error = gettext('The trash could not be emptied. The list above is up to date.');
         }
@@ -1290,7 +1291,7 @@ window.vaultBrowser = (function () {
           this.error =
             gettext('An entry could not be verified. It was left untouched, and so were the ones after it.');
         } else if (failure && failure.unanswered) {
-          this.error = gettext('The vault did not answer. The list above shows which entries changed.');
+          this.error = gettext('The vault did not answer, so which entries changed is not known yet. Reload the page in a moment to check.');
         } else if (failure) {
           this.error =
             gettext('Some entries could not be changed. The list above is up to date.');
@@ -1635,9 +1636,7 @@ window.vaultBrowser = (function () {
               closeDraft();
               return;
             }
-            this.error = saved === false
-              ? gettext('The vault did not answer, and the entry was not saved. Try again.')
-              : gettext('The vault did not answer, so whether the entry was saved is not known. Reload the page to check before saving again.');
+            this.error = gettext('The vault did not answer, so whether the entry was saved is not known yet. Reload the page in a moment to check before saving again.');
             return;
           }
           this.error = gettext('That entry could not be saved. Try again.');
@@ -1685,12 +1684,12 @@ window.vaultBrowser = (function () {
           this.busy = false;
         }
         // The removal and the re-signed entries land in one transaction, so
-        // the tag still listed is the whole of it not landing.
-        const removed = await this.landedAfterReload(() => !this.tagById(tag.uuid));
+        // the tag gone from the server's listing is the whole of it.
+        const removed = await this.landedAfterReload(() => !this.listedUuids.includes(tag.uuid));
         if (!failure || removed || !window.vaultSession.isUnlocked()) return;
-        if (failure.unanswered && removed === null) {
+        if (failure.unanswered) {
           this.error =
-            gettext('The vault did not answer, so whether the tag was removed is not known. Reload the page to check.');
+            gettext('The vault did not answer, so whether the tag was removed is not known yet. Reload the page in a moment to check.');
         } else {
           this.error =
             gettext('The tag was not removed. Every entry it touched is unchanged - nothing was left half-written.');
@@ -1732,13 +1731,12 @@ window.vaultBrowser = (function () {
         } finally {
           this.busy = false;
         }
-        // One transaction, as for a tag: the folder still listed means none
-        // of it landed.
-        const removed = await this.landedAfterReload(() => !this.folderById(folder.uuid));
+        // One transaction, as for a tag.
+        const removed = await this.landedAfterReload(() => !this.listedUuids.includes(folder.uuid));
         if (!failure || removed || !window.vaultSession.isUnlocked()) return;
-        if (failure.unanswered && removed === null) {
+        if (failure.unanswered) {
           this.error =
-            gettext('The vault did not answer, so whether the folder was deleted is not known. Reload the page to check.');
+            gettext('The vault did not answer, so whether the folder was deleted is not known yet. Reload the page in a moment to check.');
         } else {
           this.error =
             gettext('The folder was not deleted. Its entries and subfolders are unchanged - nothing was left half-moved.');
@@ -1798,8 +1796,9 @@ window.vaultBrowser = (function () {
         const name = (draft.name || '').trim();
         if (!name) return;
         this.busy = true;
+        let body = null;
         try {
-          const body = await window.buildTagWriteRequest(
+          body = await window.buildTagWriteRequest(
             window.vaultSession,
             this.openVault,
             Object.assign({}, draft, { name: name }),
@@ -1810,15 +1809,18 @@ window.vaultBrowser = (function () {
         } catch (err) {
           if (err && err.reason === 'locked') return;
           if (err && err.unanswered) {
-            const created = await this.landedAfterReload(() => !!this.tagById(draft.uuid));
+            // By signature, not by uuid: a draft edited since an earlier
+            // attempt landed is not the tag that attempt created.
+            const created = await this.landedAfterReload(() => {
+              const tag = this.tagById(draft.uuid);
+              return !!tag && tag.metadata_sig === body.metadata_sig;
+            });
             if (!window.vaultSession.isUnlocked()) return;
             if (created) {
               this.tagDraft = null;
               return;
             }
-            this.error = created === false
-              ? gettext('The vault did not answer, and the tag was not created. Try again.')
-              : gettext('The vault did not answer, so whether the tag was created is not known. Reload the page to check before trying again.');
+            this.error = gettext('The vault did not answer, so whether the tag was created is not known yet. Reload the page in a moment to check before trying again.');
             return;
           }
           this.error = gettext('That tag could not be created. Try again.');
@@ -1890,9 +1892,7 @@ window.vaultBrowser = (function () {
               this.folderDraft = null;
               return;
             }
-            this.error = saved === false
-              ? gettext('The vault did not answer, and the folder was not saved. Try again.')
-              : gettext('The vault did not answer, so whether the folder was saved is not known. Reload the page to check before trying again.');
+            this.error = gettext('The vault did not answer, so whether the folder was saved is not known yet. Reload the page in a moment to check before trying again.');
             return;
           }
           this.error = draft.existing

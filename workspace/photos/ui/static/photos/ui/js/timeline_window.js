@@ -2,18 +2,18 @@
 // above or below the screen leave it for a stub of their height, and a stub
 // reads its photos again as it comes back into reach: the listing's endpoint
 // answers the span between two cursors (?first=&last=, timeline_span.html).
-// Shared by the Photos pages and the page of a public album link, as the
-// sentinels are (timeline_sentinel.js, loaded first).
+// Loaded after timeline_sentinel.js, whose scroll root and turns it shares.
 //
 // A stub takes whole lines of the grid, so the lines around it stay as they
 // were laid out and its photos fill the same height when they come back:
 // nothing on screen moves either way.
 
-// Screens kept rendered on each side of the one in view.
+// How far from the screen a stub starts reading, in px: as far as a
+// sentinel starts loading the next page.
+const TIMELINE_REACH = 800;
+// Screens kept rendered on each side of the one in view. Never less than a
+// screen past TIMELINE_REACH: a stub in reach would read what was just let go.
 const TIMELINE_KEPT_SCREENS = 2;
-// How far ahead of the screen a stub starts reading, in screens: less than
-// what is kept, or a stub would read what was just let go.
-const TIMELINE_REACH_SCREENS = 1;
 // The fewest photos a stub stands for: about a page.
 const TIMELINE_STUB_PHOTOS = 60;
 // How long the grid lets a scroll run before it looks for rows to let go.
@@ -29,6 +29,8 @@ const TIMELINE_KEPT_FACTS = ['viewable', 'albumScoped', 'removable', 'canEditDet
 // of each. Off the DOM: a stub is one empty element whatever it stands for.
 const timelineStubPhotos = new WeakMap();
 const timelineLetGo = new Map();
+// The photos taken off the listing since the grid started (timelineForget).
+const timelineGone = new Set();
 let timelineStubCount = 0;
 
 // The headers, day groups and stubs of a grid in reading order. The pages
@@ -44,17 +46,21 @@ function timelineIsStub(row) {
   return row.hasAttribute('data-timeline-stub');
 }
 
-// A row's tiles: itself for a photo laid out on its own, a day group's.
+// A row's tiles as the grid reads them back: itself for a photo laid out on
+// its own, a day group's. A tile is one that carries its cursor.
 function timelineTiles(row) {
   return row.hasAttribute('data-cursor') ? [row] : Array.from(row.querySelectorAll('[data-cursor]'));
 }
 
-// Every photo the grid has shown so far, in page order: the tiles it holds
-// and the ones its stubs stand for.
+// Every photo the grid has shown so far, in page order: the tiles it holds,
+// with or without a cursor (a ranking's have none), and the ones its stubs
+// stand for.
 function timelineUuids(grid) {
-  return timelineRows(grid).flatMap((row) => (timelineIsStub(row)
-    ? timelineStubPhotos.get(row) || []
-    : timelineTiles(row).map((tile) => tile.dataset.uuid)));
+  return timelineRows(grid).flatMap((row) => {
+    if (timelineIsStub(row)) return timelineStubPhotos.get(row) || [];
+    if (row.hasAttribute('data-uuid')) return [row.dataset.uuid];
+    return Array.from(row.querySelectorAll('[data-uuid]'), (tile) => tile.dataset.uuid);
+  });
 }
 
 // What a tile said of a photo before it left the grid (TIMELINE_KEPT_FACTS),
@@ -65,15 +71,30 @@ function timelineLetGoPhoto(uuid) {
 }
 
 // Photos that left the listing (trashed, hidden, taken out of the album):
-// the stubs standing for them stop counting them. A stub keeps its height,
-// which the read that fills it corrects.
+// the stubs standing for them stop counting them, and a span read before
+// they left does not bring them back (timelineWithoutGone). A stub keeps
+// its height, which the read that fills it corrects.
 function timelineForget(grid, uuids) {
-  const gone = new Set(uuids.filter((uuid) => timelineLetGo.delete(uuid)));
-  if (!gone.size) return;
+  uuids.forEach((uuid) => timelineGone.add(uuid));
+  const held = new Set(uuids.filter((uuid) => timelineLetGo.delete(uuid)));
+  if (!held.size) return;
   grid.querySelectorAll('[data-timeline-stub]').forEach((stub) => {
     const photos = timelineStubPhotos.get(stub) || [];
-    const left = photos.filter((uuid) => !gone.has(uuid));
+    const left = photos.filter((uuid) => !held.has(uuid));
     if (left.length !== photos.length) timelineStubHolds(stub, left);
+  });
+}
+
+// Takes out of a span, before it goes into the grid, the photos that left
+// the listing while it was being read: the server rendered it before they
+// did. A day left without a photo goes with them.
+function timelineWithoutGone(span) {
+  if (!timelineGone.size) return;
+  span.querySelectorAll('[data-uuid]').forEach((tile) => {
+    if (!timelineGone.has(tile.dataset.uuid)) return;
+    const day = tile.closest('[data-day]');
+    tile.remove();
+    if (day && !day.querySelector('[data-uuid]')) day.remove();
   });
 }
 
@@ -84,12 +105,9 @@ function timelineStubHolds(stub, uuids) {
   stub.dataset.galleryCount = String(viewable.length);
 }
 
-// What scrolls the grid, and the stretch of it on screen as { top, bottom }.
-// No scroll root means the page itself scrolls (a public album link).
+// The stretch of the scroll container on screen, as { top, bottom }.
 function timelineView(el) {
-  const root = timelineScrollRoot(el);
-  if (!root) return { top: 0, bottom: document.documentElement.clientHeight };
-  const rect = root.getBoundingClientRect();
+  const rect = timelineScrollRoot(el).getBoundingClientRect();
   return { top: rect.top, bottom: rect.bottom };
 }
 
@@ -185,7 +203,6 @@ function timelineLetGoRows(rows, height, follows) {
   const uuids = [];
   for (const tile of tiles) {
     const uuid = tile.dataset.uuid;
-    if (!uuid) continue;
     uuids.push(uuid);
     timelineLetGo.set(uuid, Object.fromEntries(
       TIMELINE_KEPT_FACTS.filter((fact) => fact in tile.dataset).map((fact) => [fact, tile.dataset[fact]]),
@@ -233,30 +250,23 @@ function timelineFilled(stub, rest, top) {
 window.timelineWindow = function timelineWindow() {
   // Off the component: a timer and listeners are nothing to render from.
   let timer = null;
-  let dragging = false;
   let listeners = [];
 
   return {
     init() {
       timelineLetGo.clear();
-      // Without it no stub would ever read its photos back.
-      if (!('IntersectionObserver' in window)) return;
+      timelineGone.clear();
       const grid = this.$el;
+      const root = timelineScrollRoot(grid);
+      // Without an observer no stub would ever read its photos back.
+      if (!root || !('IntersectionObserver' in window)) return;
       const on = (target, type, handler, options) => {
         target.addEventListener(type, handler, options);
         listeners.push(() => target.removeEventListener(type, handler, options));
       };
       const soon = () => this._soon();
-      on(timelineScrollRoot(grid) || window, 'scroll', soon, { passive: true });
+      on(root, 'scroll', soon, { passive: true });
       on(grid, 'ajax:merged', soon);
-      // A tile being dragged must still be there to drop. Read once the
-      // event has run: a drag the page refuses never ends.
-      on(grid, 'dragstart', (event) => setTimeout(() => {
-        dragging = !event.defaultPrevented;
-      }));
-      on(grid, 'dragend', () => {
-        dragging = false;
-      });
     },
 
     destroy() {
@@ -277,9 +287,10 @@ window.timelineWindow = function timelineWindow() {
     // tall as the lines it replaces, so taking one out moves no other.
     trim() {
       const grid = this.$el;
-      if (dragging || !grid.isConnected) return;
+      if (!grid.isConnected) return;
       const view = timelineView(grid);
-      const kept = (view.bottom - view.top) * TIMELINE_KEPT_SCREENS;
+      const screen = view.bottom - view.top;
+      const kept = Math.max(screen * TIMELINE_KEPT_SCREENS, TIMELINE_REACH + screen);
       const rows = timelineRows(grid);
       const focused = document.activeElement;
       const measured = rows.map((row) => {
@@ -310,8 +321,11 @@ window.timelineWindow = function timelineWindow() {
 // A stub: reads its photos as it scrolls into reach, as a sentinel reads
 // the next page, and goes once they are in.
 window.timelineStub = function timelineStub() {
-  // Off the component, like the grid's.
+  // Off the component, like the grid's. `near` is the observer's last word
+  // on whether the stub is in reach: asked again by measuring, the answer
+  // could differ from the observer's, which would then never speak again.
   let reading = null;
+  let near = false;
   let wanted = false;
   let retry = null;
 
@@ -321,12 +335,12 @@ window.timelineStub = function timelineStub() {
 
     init() {
       if (!('IntersectionObserver' in window)) return;
-      const reach = `${TIMELINE_REACH_SCREENS * 100}%`;
       this._observer = new IntersectionObserver(
         (entries) => {
-          if (entries.some((entry) => entry.isIntersecting)) this._load();
+          near = entries[entries.length - 1].isIntersecting;
+          if (near) this._load();
         },
-        { root: timelineScrollRoot(this.$el), rootMargin: `${reach} 0px ${reach} 0px` },
+        { root: timelineScrollRoot(this.$el), rootMargin: `${TIMELINE_REACH}px 0px ${TIMELINE_REACH}px 0px` },
       );
       this._observer.observe(this.$el);
     },
@@ -346,48 +360,50 @@ window.timelineStub = function timelineStub() {
 
     // One read at a time, in turn with the sentinels' (timelineLoads). A
     // read that scrolling asked for is dropped, when its turn comes, if the
-    // stub has scrolled out of reach meanwhile.
+    // stub has scrolled out of reach meanwhile. A read that left the stub
+    // standing for the rest of a cut span asks again whether it is in reach.
     _load() {
       if (reading) return reading;
       const run = () => {
-        if (this._gone || !(wanted || this._inReach())) return undefined;
+        if (this._gone || !(wanted || near)) return false;
         return this._read();
       };
       const done = timelineLoads.then(run);
       timelineLoads = done.catch(() => {});
-      reading = done.catch(() => this._retryLater()).finally(() => {
-        reading = null;
-      });
+      reading = done.then(
+        (more) => {
+          reading = null;
+          wanted = false;
+          if (more) this._again();
+        },
+        () => {
+          reading = null;
+          wanted = false;
+          clearTimeout(retry);
+          retry = setTimeout(() => this._again(), TIMELINE_RETRY_DELAY);
+        },
+      );
       return reading;
-    },
-
-    _inReach() {
-      const view = timelineView(this.$el);
-      const reach = (view.bottom - view.top) * TIMELINE_REACH_SCREENS;
-      const rect = this.$el.getBoundingClientRect();
-      return rect.bottom >= view.top - reach && rect.top <= view.bottom + reach;
     },
 
     // The observer only speaks when the stub comes into reach, and it may
     // have stayed there: watching it anew asks the question again.
-    _retryLater() {
-      clearTimeout(retry);
-      retry = setTimeout(() => {
-        if (this._gone || !this._observer) return;
-        this._observer.unobserve(this.$el);
-        this._observer.observe(this.$el);
-      }, TIMELINE_RETRY_DELAY);
+    _again() {
+      if (this._gone || !this._observer) return;
+      this._observer.unobserve(this.$el);
+      this._observer.observe(this.$el);
     },
 
     // The photos take the stub's place at the height it held for them. When
     // that height is off (the window was resized since, photos came or
     // went), what follows moves by the difference: the scroll takes it up
     // if any of that is on screen or above it, measured as the sentinel
-    // above the grid does.
+    // above the grid does. Resolves to whether the stub still stands for
+    // photos: the rest of a span the server cut.
     async _read() {
       const stub = this.$el;
       const grid = stub.closest('[data-span-url]');
-      if (!grid) return;
+      if (!grid) return false;
       const params = new URLSearchParams({ first: stub.dataset.first, last: stub.dataset.last });
       if (stub.dataset.follows) params.set('follows', stub.dataset.follows);
       const base = grid.dataset.spanUrl;
@@ -398,7 +414,9 @@ window.timelineStub = function timelineStub() {
       let top = 0;
       let rest = '';
       const measure = (event) => {
-        rest = event.detail.content.dataset.rest || '';
+        const span = event.detail.content;
+        rest = span.dataset.rest || '';
+        timelineWithoutGone(span);
         top = stub.getBoundingClientRect().top;
         const rows = timelineRows(grid);
         anchor = rows[rows.indexOf(stub) + 1] || null;
@@ -421,10 +439,11 @@ window.timelineStub = function timelineStub() {
         stub.removeEventListener('ajax:merged', filled);
         stub.removeEventListener('ajax:missing', keep);
       }
-      if (!anchor || !anchor.isConnected || before >= timelineView(grid).bottom) return;
-      const shift = anchor.getBoundingClientRect().top - before;
-      const scroller = timelineScrollRoot(grid) || document.scrollingElement;
-      if (shift) scroller.scrollBy({ top: shift, behavior: 'instant' });
+      if (anchor && anchor.isConnected && before < timelineView(grid).bottom) {
+        const shift = anchor.getBoundingClientRect().top - before;
+        if (shift) timelineScrollRoot(grid).scrollBy({ top: shift, behavior: 'instant' });
+      }
+      return !!rest && stub.isConnected;
     },
   };
 };

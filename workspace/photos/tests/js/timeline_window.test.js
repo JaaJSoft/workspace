@@ -91,6 +91,10 @@ class El extends Node {
     return this.descendants().filter((el) => names.some((name) => el.hasAttribute(name)));
   }
 
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] || null;
+  }
+
   contains(el) {
     return el === this || this.descendants().includes(el);
   }
@@ -125,19 +129,17 @@ const tile = (uuid, { top = 0, height = 100, data = {} } = {}) => new El({
   top, height, data: { uuid, cursor: `c-${uuid}`, viewable: '1', ...data },
 });
 
-// A page: the scroll container, 900px tall from 100px down, around a grid
-// of `rows`. The script is loaded with the document and timers it reads.
-function page(rows, { spanUrl = '/photos/timeline', scrollRoot = true } = {}) {
+// A page: the scroll container, `height` tall from 100px down, around a
+// grid of `rows`. The script is loaded with the document and timers it reads.
+function page(rows, { spanUrl = '/photos/timeline', height = 900 } = {}) {
   const grid = new El({ id: 'timeline-grid', data: { spanUrl }, children: rows });
   const scrolls = [];
-  const root = new El({ id: scrollRoot ? 'photos-content' : 'page', top: 100, height: 900, children: [grid] });
+  const root = new El({ id: 'photos-content', top: 100, height, children: [grid] });
   root.scrollBy = (options) => scrolls.push(options.top);
   const observers = [];
   const timers = [];
   const doc = {
     activeElement: null,
-    documentElement: { clientHeight: 700 },
-    scrollingElement: root,
     createElement: () => new El(),
   };
   const ctx = loadScripts(
@@ -337,6 +339,16 @@ test('a span follows the photo before it, through a header or another stub', () 
   assert.equal(ctx.timelineCursorBefore(grid.children, grid.children.indexOf(rows[4])), 'c-c');
 });
 
+test('a listing whose tiles carry no cursor still counts its photos', () => {
+  // A ranking (similar photos, a search by description): one page, which
+  // the grid never lets go, and whose tiles have no place to be read from.
+  const plain = (uuid) => new El({ data: { uuid } });
+  const day = new El({ data: { day: '2024-07-14' }, children: [plain('b'), plain('c')] });
+  const { ctx, grid } = page([plain('a'), day, plain('d')]);
+
+  assert.deepEqual(Array.from(ctx.timelineUuids(grid)), ['a', 'b', 'c', 'd']);
+});
+
 test('the rows of a page put on top count in their place', () => {
   const newer = new El({ id: 'timeline-newer', children: [tile('n1'), tile('n2')] });
   const { ctx, grid } = page([newer, tile('a')]);
@@ -359,16 +371,36 @@ test('photos that left the listing leave the stubs that stood for them', () => {
   assert.equal(stub.style.height, '100px');
 });
 
-test('a new grid starts with nothing let go', () => {
+test('a new grid starts with nothing let go and nothing gone', () => {
   const rows = [tile('a'), tile('b')];
   const { ctx, grid } = page(rows);
   ctx.timelineLetGoRows([rows[0]], 100, '');
+  ctx.timelineForget(grid, ['b']);
   const next = ctx.timelineWindow();
   next.$el = grid;
 
   next.init();
 
   assert.equal(ctx.timelineLetGoPhoto('a'), undefined);
+  // A photo taken off one listing is no stranger to the next.
+  const span = new El({ children: [tile('b')] });
+  ctx.timelineWithoutGone(span);
+  assert.equal(span.children.length, 1);
+});
+
+test('a span read before photos left the listing comes in without them', () => {
+  const { ctx, grid } = page([tile('a')]);
+  const day = new El({ data: { day: '2024-07-14' }, children: [tile('b'), tile('c')] });
+  const emptied = new El({ data: { day: '2024-07-13' }, children: [tile('d')] });
+  const span = new El({ children: [new El({ data: { month: '2024-07' } }), day, emptied, tile('e')] });
+
+  ctx.timelineForget(grid, ['c', 'd', 'e']);
+  ctx.timelineWithoutGone(span);
+
+  // The day left without a photo goes with it; a header is the page's to
+  // tidy, as after any removal.
+  assert.deepEqual(span.descendants().filter((el) => el.dataset.uuid).map((el) => el.dataset.uuid), ['b']);
+  assert.deepEqual(span.children.map((el) => el.dataset.month || el.dataset.day), ['2024-07', '2024-07-14']);
 });
 
 // ── The grid's pass ──────────────────────────────────────
@@ -446,55 +478,29 @@ test('a scroll and a merge ask for one pass, a while later', () => {
   assert.equal(at.grid.children.length < 600, true);
 });
 
-test('nothing leaves the grid while a tile is dragged', () => {
-  const at = tiled(600, -3000);
-  const component = gridOf(at);
-  component.init();
-  const afterEvent = () => at.timers.filter((timer) => timer.delay === undefined).pop().run();
-
-  at.grid.fire('dragstart');
-  afterEvent();
-  component.trim();
-  assert.equal(at.grid.children.length, 600);
-
-  at.grid.fire('dragend');
-  component.trim();
-  assert.equal(at.grid.children.length < 600, true);
-});
-
-test('a drag the page refused does not hold the grid', () => {
-  const at = tiled(600, -3000);
-  const component = gridOf(at);
-  component.init();
-  at.grid.addEventListener('dragstart', (event) => event.preventDefault());
-
-  at.grid.fire('dragstart');
-  at.timers.filter((timer) => timer.delay === undefined).pop().run();
-  component.trim();
-
-  assert.equal(at.grid.children.length < 600, true);
-});
-
-test('a page that scrolls as a whole is measured against the window', () => {
+test('a short screen keeps what a stub in reach would read back', () => {
+  // 300px of screen: two of them are less than the 800px a stub reads from,
+  // so the grid keeps that reach and a screen more, 1100px either side.
   const rows = Array.from({ length: 600 }, (_, index) => tile(`p${index}`, { top: -3000 + Math.floor(index / 10) * 104 }));
-  const at = page(rows, { scrollRoot: false });
+  const at = page(rows, { height: 300 });
 
   gridOf(at).trim();
 
-  // 700px of window: kept from -1400px to 2100px, so fifteen lines are out
-  // of reach above (two stubs) and ten below (one, the last line staying).
+  // Kept from -1000px: nineteen lines end above it, three stubs of six.
+  // Two screens alone would have let twenty-four go.
   const stubs = at.grid.children.map((row) => row.hasAttribute('data-timeline-stub'));
-  assert.deepEqual(stubs.slice(0, 3), [true, true, false]);
-  assert.equal(at.grid.children[2], rows[120]);
-  assert.equal(stubs.filter(Boolean).length, 3);
+  assert.deepEqual(stubs.slice(0, 4), [true, true, true, false]);
+  assert.equal(at.grid.children[3], rows[180]);
 });
 
 // ── A stub reading its photos back ───────────────────────
 
 // The stub of rows two and three of a grid of five tiles, each a line of
-// its own, with its component. `$ajax` answers as alpine-ajax does: the
-// stub hears ajax:merge, `arrive` puts the rows in, then ajax:merged.
-function stubbed({ spanUrl, arrive = () => {}, rest = '' } = {}) {
+// its own, with its component. `$ajax` answers as alpine-ajax does: `during`
+// runs while the answer is on its way, then the stub hears ajax:merge with
+// the span (the tiles named in `span`, cut at `rest`), `arrive` puts the
+// rows in, then ajax:merged.
+function stubbed({ spanUrl, arrive = () => {}, rest = '', span = [], during = () => {} } = {}) {
   const rows = ['a', 'b', 'c', 'd', 'e'].map((uuid, index) => tile(uuid, { top: -300 + index * 104 }));
   const at = page(rows, spanUrl ? { spanUrl } : {});
   const stub = at.ctx.timelineLetGoRows([rows[1], rows[2]], 204, 'c-a');
@@ -505,8 +511,10 @@ function stubbed({ spanUrl, arrive = () => {}, rest = '' } = {}) {
   component.$el = stub;
   component.$ajax = async (url, options) => {
     calls.push([url, Array.from(options.targets)]);
-    stub.fire('ajax:merge', { content: { dataset: rest ? { rest } : {} } });
-    arrive({ ...at, stub, rows });
+    during({ ...at, stub, rows });
+    const content = new El({ data: rest ? { rest } : {}, children: span.map((uuid) => tile(uuid)) });
+    stub.fire('ajax:merge', { content });
+    arrive({ ...at, stub, rows, span: content });
     stub.fire('ajax:merged');
   };
   return { ...at, rows, stub, component, calls };
@@ -514,13 +522,13 @@ function stubbed({ spanUrl, arrive = () => {}, rest = '' } = {}) {
 
 const settle = () => new Promise((resolve) => { setImmediate(resolve); });
 
-test('a stub watches itself a screen ahead of the scroll container', () => {
+test('a stub watches itself as far ahead of the scroll container as a sentinel', () => {
   const { component, observers, root, stub } = stubbed();
 
   component.init();
 
   assert.equal(observers[0].options.root, root);
-  assert.equal(observers[0].options.rootMargin, '100% 0px 100% 0px');
+  assert.equal(observers[0].options.rootMargin, '800px 0px 800px 0px');
   assert.deepEqual(observers[0].observed, [stub]);
   component.destroy();
   assert.equal(observers[0].disconnected, true);
@@ -547,17 +555,28 @@ test('coming into reach reads the span into the stub, which then goes', async ()
 });
 
 test('a read that scrolling asked for is dropped once the stub is out of reach', async () => {
-  const { component, observers, calls, stub } = stubbed();
+  const { component, observers, calls } = stubbed();
   component.init();
-  // A screen is 900px: 2000px above its top is out of reach.
-  stub.top = -2200;
 
+  // In reach, then out of it before the read had its turn: the observer's
+  // last word is the one that counts.
   observers[0].callback([{ isIntersecting: true }]);
+  observers[0].callback([{ isIntersecting: false }]);
   await settle();
   assert.deepEqual(calls, []);
 
-  // The viewer steps into it: read wherever it is.
+  observers[0].callback([{ isIntersecting: false }, { isIntersecting: true }]);
+  await settle();
+  assert.equal(calls.length, 1);
+});
+
+test('the viewer stepping into a stub reads it wherever it is', async () => {
+  const { component, observers, calls } = stubbed();
+  component.init();
+  observers[0].callback([{ isIntersecting: false }]);
+
   await component.load();
+
   assert.equal(calls.length, 1);
 });
 
@@ -634,6 +653,52 @@ test('a span cut short leaves the stub standing for the rest', async () => {
   assert.equal(stub.dataset.galleryCount, '1');
   assert.deepEqual(Array.from(ctx.timelineUuids(grid)), ['a', 'b', 'c', 'd', 'e']);
   assert.equal(ctx.timelineLetGoPhoto('b'), undefined);
+});
+
+test('a stub left standing for the rest is watched anew', async () => {
+  // Still in reach, the observer has nothing new to say: asked again, it
+  // says whether the rest is to be read now.
+  const { component, observers, stub, calls } = stubbed({
+    rest: 'c-c',
+    arrive: ({ stub: target, rows: all }) => target.before(all[1]),
+  });
+  component.init();
+
+  observers[0].callback([{ isIntersecting: true }]);
+  await settle();
+
+  assert.deepEqual(observers[0].unobserved, [stub]);
+  assert.deepEqual(observers[0].observed, [stub, stub]);
+  observers[0].callback([{ isIntersecting: true }]);
+  await settle();
+  assert.deepEqual(calls.map(([url]) => url), [
+    '/photos/timeline?first=c-b&last=c-c&follows=c-a',
+    '/photos/timeline?first=c-c&last=c-c&follows=c-b',
+  ]);
+});
+
+test('a stub whose photos are all back is not watched again', async () => {
+  const { component, observers } = stubbed({
+    arrive: ({ stub: target, rows: all }) => target.before(all[1], all[2]),
+  });
+  component.init();
+
+  await component.load();
+
+  assert.deepEqual(observers[0].unobserved, []);
+});
+
+test('a photo taken off the listing while its span was read does not come back', async () => {
+  const { component, grid, rows, ctx } = stubbed({
+    arrive: ({ stub: target, rows: all, span }) => target.before(...span.children.map((el) => all.find((row) => row.dataset.uuid === el.dataset.uuid))),
+    span: ['b', 'c'],
+    during: ({ ctx: scripts, grid: listing }) => scripts.timelineForget(listing, ['c']),
+  });
+
+  await component.load();
+
+  assert.deepEqual(grid.children, [rows[0], rows[1], rows[3], rows[4]]);
+  assert.deepEqual(Array.from(ctx.timelineUuids(grid)), ['a', 'b', 'd', 'e']);
 });
 
 test('an answer without the span leaves the stub be', async () => {

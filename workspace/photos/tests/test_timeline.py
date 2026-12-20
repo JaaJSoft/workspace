@@ -824,6 +824,29 @@ class SpanTests(TimelineTestCase):
         )
 
     @patch("workspace.photos.services.timeline.SPAN_SIZE", 2)
+    def test_a_cut_span_goes_on_past_a_photo_gone_while_it_was_read(self):
+        # The first photo left out goes to the trash between the read of the
+        # keys and the read of the rows: the photos after it are still owed.
+        last = self._cursor(self.jul02)
+
+        def tiles(rows):
+            File.objects.filter(pk=self.jul14[1].pk).update(deleted_at=_at(2026, 12, 1))
+            return self._tiles(rows)
+
+        span = timeline_span(self._files(), self._cursor(self.aug), last, UTC, tiles)
+
+        self.assertEqual(
+            [photo.name for photo in span.photos], ["aug.jpg", "jul14-15.jpg"]
+        )
+        self.assertIsNotNone(span.rest)
+        rest = timeline_span(
+            self._files(), parse_cursor(span.rest), last, UTC, self._tiles
+        )
+        self.assertEqual(
+            [photo.name for photo in rest.photos], ["jul14-9.jpg", "jul02.jpg"]
+        )
+
+    @patch("workspace.photos.services.timeline.SPAN_SIZE", 2)
     def test_a_span_of_exactly_one_answer_has_no_rest(self):
         span = self._span(self.aug, self.jul14[0])
 
@@ -870,6 +893,25 @@ class RecentSpanTests(TimelineTestCase):
             self._cursor(self.photos[2]),
             UTC,
             self._tiles,
+        )
+
+        self.assertEqual([photo.name for photo in span.photos], ["up3.jpg"])
+        self.assertEqual(span.rest, encode_recent_cursor(self.photos[1]))
+
+    @patch("workspace.photos.services.timeline.SPAN_SIZE", 1)
+    def test_a_cut_span_goes_on_past_a_photo_gone_while_it_was_read(self):
+        def tiles(rows):
+            File.objects.filter(pk=self.photos[1].pk).update(
+                deleted_at=_at(2026, 12, 1)
+            )
+            return self._tiles(rows)
+
+        span = recent_span(
+            self._files(),
+            self._cursor(self.photos[0]),
+            self._cursor(self.photos[2]),
+            UTC,
+            tiles,
         )
 
         self.assertEqual([photo.name for photo in span.photos], ["up3.jpg"])

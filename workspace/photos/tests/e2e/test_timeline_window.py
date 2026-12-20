@@ -3,8 +3,9 @@
 The JS tests pin which rows a pass lets go and what a stub asks for
 (timeline_window.test.js); only a laid out page can prove the rest: that the
 grid stays bounded over a long scroll, that nothing on screen moves when rows
-and stubs trade places, and that a selection, the viewer and a drag still
-reach the photos whose tiles left. Skipped unless E2E=1 is set.
+and stubs trade places, and that a selection and the viewer still reach the
+photos whose tiles left. An album sorted by hand and a public album link keep
+every row. Skipped unless E2E=1 is set.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from playwright.sync_api import expect
 
 from workspace.common.tests.e2e.base import PlaywrightTestCase
 from workspace.files.models import FileFavorite
-from workspace.photos.models import Album, AlbumItem
+from workspace.photos.models import Album
 from workspace.photos.services.album_sharing import create_link
 from workspace.photos.services.albums import create_album
 from workspace.photos.tests.images import make_photo
@@ -33,7 +34,7 @@ STATE = """(root) => {
   const scroller = root ? document.getElementById(root) : document.scrollingElement;
   const view = root ? scroller.getBoundingClientRect() : { top: 0, bottom: scroller.clientHeight };
   const key = (tile) => tile.dataset.uuid || tile.dataset.sharedPhoto;
-  const tiles = Array.from(document.querySelectorAll('#timeline-grid [data-cursor]'));
+  const tiles = Array.from(document.querySelectorAll('#timeline-grid [data-uuid], #timeline-grid [data-shared-photo]'));
   const shown = (el) => {
     const rect = el.getBoundingClientRect();
     return rect.bottom > view.top && rect.top < view.bottom;
@@ -154,14 +155,18 @@ class WindowTestCase(PlaywrightTestCase):
             self._scroll(by)
         raise AssertionError("the listing never ended")
 
-    def _to_the_end(self):
-        """Scrolled to the last photo, every page loaded on the way, with
-        rows let go above."""
+    def _to_the_end(self, let_go=True):
+        """Scrolled to the last photo, every page loaded on the way: with
+        rows let go above, or with *let_go* False every row still there."""
         for _ in range(60):
             self._jump(10**9)
             state = self._settled()
             if state["atEnd"] and not state["more"]:
-                self.assertGreater(state["stubs"], 0)
+                if let_go:
+                    self.assertGreater(state["stubs"], 0)
+                else:
+                    self.assertEqual(state["stubs"], 0)
+                    self.assertEqual(state["tiles"], self.order)
                 return state
         raise AssertionError("the listing never ended")
 
@@ -326,75 +331,44 @@ class TimelineWindowTests(WindowTestCase):
         self._assert_in_order(self._state())
 
 
-class ManualAlbumWindowTests(WindowTestCase):
-    """An album sorted by hand: one run of tiles, no day to cut a line on."""
+class AlbumWindowTests(WindowTestCase):
+    def test_an_album_sorted_by_date_lets_rows_go_and_reads_them_back(self):
+        album = create_album(self.user, "Trip", files=self.photos)
+        self._open(f"/photos/albums/{album.uuid}")
+        end = self._to_the_end()
+        self.assertEqual(end["tiles"][-3:], self.order[-3:])
 
-    def setUp(self):
-        super().setUp()
-        self.album = create_album(
+        self._jump(0)
+        top = self._settled()
+
+        self.assertEqual([uuid for uuid, _ in top["onScreen"]][:3], self.order[:3])
+        self._assert_in_order(top)
+
+    def test_an_album_sorted_by_hand_keeps_every_row(self):
+        # Its order moves under an open page: a stretch read again would be
+        # the photos now between two places, not the ones that left.
+        album = create_album(
             self.user, "Trip", files=self.photos, sort_mode=Album.SortMode.MANUAL
         )
+        self._open(f"/photos/albums/{album.uuid}")
 
-    def _album_order(self):
-        return [
-            str(pk)
-            for pk in AlbumItem.objects.filter(album=self.album)
-            .order_by("position", "file_id")
-            .values_list("file_id", flat=True)
-        ]
-
-    def test_a_drag_still_reorders_with_rows_let_go(self):
-        self._open(f"/photos/albums/{self.album.uuid}")
-        self._to_the_end()
-        # The album's actions load after the page: reorder must be known.
-        self.page.wait_for_load_state("networkidle")
-        moved, target = self.order[-1], self.order[-3]
-        source = self._tile(moved).bounding_box()
-        onto = self._tile(target).bounding_box()
-
-        self.page.mouse.move(source["x"] + 40, source["y"] + 40)
-        self.page.mouse.down()
-        self.page.mouse.move(source["x"] + 40, source["y"] + 50, steps=5)
-        # The left half of the tile: before it.
-        self.page.mouse.move(onto["x"] + 10, onto["y"] + 40, steps=20)
-        self.page.wait_for_timeout(200)
-        self.page.mouse.move(onto["x"] + 12, onto["y"] + 42, steps=3)
-        self.page.mouse.up()
-
-        expected = [*self.order[:-3], moved, self.order[-3], self.order[-2]]
-        self.page.wait_for_function(
-            "(tail) => JSON.stringify([...document.querySelectorAll("
-            "'#timeline-grid [data-uuid]')].slice(-3).map(t => t.dataset.uuid))"
-            " === JSON.stringify(tail)",
-            arg=expected[-3:],
-        )
-        self.assertEqual(self._album_order(), expected)
-        # The rows let go come back in the album's order, around the move.
-        self.rank = {uuid: rank for rank, uuid in enumerate(expected)}
-        up, _ = self._walk(-STEP)
-        self.assertEqual(sorted(up, key=self.rank.get), expected)
-        down, _ = self._walk(STEP)
-        self.assertEqual(sorted(down, key=self.rank.get), expected)
-        self.assertEqual(self._state()["tiles"][-3:], expected[-3:])
+        self._to_the_end(let_go=False)
 
 
-class SharedAlbumWindowTests(WindowTestCase):
-    """The page of a public album link scrolls as a whole, without the app."""
+class SharedAlbumTests(WindowTestCase):
+    """The page of a public album link, which scrolls as a whole: its tiles
+    do not say when their photos were taken, so it has no row to read again
+    and keeps them all."""
 
     ROOT = None
-    DAYS = 60
 
-    def test_a_visitor_scrolls_a_linked_album_both_ways(self):
+    def test_a_linked_album_keeps_every_row(self):
         album = create_album(self.user, "Trip", files=self.photos)
         link = create_link(album, acting_user=self.user)
         self.page.goto(f"{self.live_server_url}/photos/shared/{link.token}")
         self.page.wait_for_selector("#timeline-grid [data-shared-photo]")
 
-        down, most = self._walk(STEP)
+        self._to_the_end(let_go=False)
+        self._jump(0)
 
-        self.assertEqual(down, self.order)
-        self.assertGreater(self._state()["stubs"], 0)
-        self.assertLess(most, len(self.order))
-        up, _ = self._walk(-STEP)
-        self.assertEqual(sorted(up, key=self.rank.get), self.order)
-        self.assertEqual(self._state()["tiles"][:6], self.order[:6])
+        self.assertEqual(self._settled()["tiles"], self.order)

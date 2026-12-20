@@ -341,8 +341,10 @@ function tile(dataset = {}) {
 }
 
 // A tile as a row of #timeline-grid: it carries its place in the listing.
+const TILE_ATTRIBUTES = ['data-uuid', 'data-cursor'];
+
 function gridTile(dataset = {}) {
-  return { ...tile(dataset), hasAttribute: (name) => name === 'data-cursor', matches: () => false };
+  return { ...tile(dataset), hasAttribute: (name) => TILE_ATTRIBUTES.includes(name), matches: () => false };
 }
 
 function fetchActionsReturning(payload) {
@@ -3253,7 +3255,7 @@ function windowedGrid(uuids, { album = null, data = {} } = {}) {
   });
   const newTile = (uuid) => node({
     dataset: { uuid, cursor: `c-${uuid}`, selected: '0', viewable: '1', displayName: `${uuid}.jpg`, fileType: 'jpeg', ...(data[uuid] || {}) },
-    hasAttribute: (name) => name === 'data-cursor',
+    hasAttribute: (name) => TILE_ATTRIBUTES.includes(name),
     offsetParent: {},
     closest: () => null,
   });
@@ -3428,38 +3430,6 @@ test('photos taken off the listing leave the rows the grid let go', () => {
   assert.equal(app._emptied(), true);
 });
 
-test('a drag carrying photos the grid let go moves them all, then reads the album again', async () => {
-  const page = windowedGrid(['a', 'b', 'c', 'd'], { album: { uuid: 'al1' } });
-  const requests = [];
-  const { ctx } = load({
-    document: page.document,
-    getCSRFToken: () => 't',
-    fetch: jsonFetch((url) => (url.endsWith('/available-actions') ? { al1: [{ id: 'reorder' }] } : null), requests),
-    location: { href: '/photos/albums/al1' },
-  });
-  const app = ctx.photosApp();
-  const refreshed = [];
-  app.$ajax = (url, opts) => { refreshed.push(Array.from(opts.targets)); return Promise.resolve(); };
-  await app.syncAlbum();
-  app.selection = ['c', 'a'];
-  page.letGo(ctx, ['b', 'c']);
-  const target = page.tiles.d;
-  target.getBoundingClientRect = () => ({ left: 0, width: 100 });
-  let moved = false;
-  target.after = () => { moved = true; };
-
-  app.startTileDrag({ dataTransfer: dataTransfer() }, page.tiles.a);
-  await app.dropTileDrag({ clientX: 80, preventDefault() {} }, target);
-  await app._refreshing;
-
-  // In page order, the photo without a tile included.
-  assert.deepEqual(requests[1], [
-    'POST', '/api/v1/photos/albums/al1/items/move', { uuids: ['a', 'c'], after: 'd' },
-  ]);
-  assert.equal(moved, false);
-  assert.deepEqual(refreshed, [['photos-nav', 'photos-content']]);
-});
-
 test('the play button reads the head of the album back before it starts', async () => {
   const page = windowedGrid(['a', 'b', 'c']);
   const scrolled = [];
@@ -3480,4 +3450,40 @@ test('the play button reads the head of the album back before it starts', async 
   assert.equal(dispatched.length, 1);
   assert.equal(dispatched[0].detail.uuid, 'a');
   assert.equal(dispatched[0].detail.slideshow, true);
+});
+
+// The page of an album whose first rows the grid let go, and what its play
+// button dispatched. `read` stands for the read of the stub at its head.
+function playingFromAStub(read) {
+  const page = windowedGrid(['a', 'b', 'c']);
+  const shown = { grid: page.grid };
+  const getElementById = (id) => {
+    if (id === 'photos-content') return { scrollTo() {} };
+    return id === 'timeline-grid' ? shown.grid : page.document.getElementById(id);
+  };
+  const { ctx, dispatched } = load({ document: { ...page.document, getElementById } });
+  const app = ctx.photosApp();
+  page.letGo(ctx, ['a', 'b']);
+  ctx.Alpine = { $data: () => ({ load: async () => read(page, shown) }) };
+  return { app, dispatched };
+}
+
+test('the play button starts nothing when the head of the album did not come back', async () => {
+  // The read failed: the first tile left on the grid is not the album's first.
+  const { app, dispatched } = playingFromAStub(() => {});
+
+  await app.playSlideshow();
+
+  assert.equal(dispatched.length, 0);
+});
+
+test('the play button starts nothing on a listing the page moved to meanwhile', async () => {
+  const { app, dispatched } = playingFromAStub((page, shown) => {
+    page.comeBack(['a', 'b']);
+    shown.grid = { children: [] };
+  });
+
+  await app.playSlideshow();
+
+  assert.equal(dispatched.length, 0);
 });

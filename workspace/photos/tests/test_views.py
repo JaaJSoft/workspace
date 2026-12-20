@@ -1369,7 +1369,8 @@ class AlbumPaginationTests(PhotosViewTestCase):
 
 
 class AlbumSpanTests(PhotosViewTestCase):
-    """An album reads the spans its grid let go in its own order."""
+    """An album sorted by date reads the spans its grid let go; one sorted by
+    hand has none, and keeps every row."""
 
     def setUp(self):
         super().setUp()
@@ -1380,10 +1381,9 @@ class AlbumSpanTests(PhotosViewTestCase):
         self.album = create_album(self.user, "Trip", files=self.photos)
         self.url = f"/photos/albums/{self.album.uuid}"
 
-    def _manual(self):
+    def _sort_by_hand(self):
         self.album.sort_mode = Album.SortMode.MANUAL
         self.album.save(update_fields=["sort_mode"])
-        return _cursors(self.client.get(self.url))
 
     def _span(self, first, last):
         return self.client.get(f"{self.url}/timeline", {"first": first, "last": last})
@@ -1400,77 +1400,38 @@ class AlbumSpanTests(PhotosViewTestCase):
         # Its tiles are the album's: what the viewer may do there comes along.
         self.assertContains(response, 'data-removable="1"', count=3)
 
-    def test_in_manual_order(self):
-        cursors = self._manual()
+    def test_an_album_sorted_by_hand_keeps_every_row(self):
+        # Its order moves under an open page: a stretch read again would be
+        # the photos now between two positions, not the ones that left.
+        self._sort_by_hand()
+        first = AlbumItem.objects.get(album=self.album, file=self.photos[0])
 
-        response = self._span(cursors[1], cursors[3])
-
-        self.assertEqual(self._tiles(response), [str(f.uuid) for f in self.photos[1:4]])
-        self.assertEqual(_cursors(response), cursors[1:4])
-        self.assertContains(response, 'draggable="true"', count=3)
-
-    def _renumber(self):
-        """Move every item as a move that runs out of room between two items
-        does: the positions earlier cursors were written with name other
-        places."""
-        items = list(AlbumItem.objects.filter(album=self.album).order_by("position"))
-        for rank, item in enumerate(items, start=1):
-            item.position = rank * 7
-        AlbumItem.objects.bulk_update(items, ["position"])
-
-    def test_a_renumbered_album_still_answers_the_same_photos(self):
-        cursors = self._manual()
-        self._renumber()
-
-        response = self._span(cursors[1], cursors[3])
-
-        self.assertEqual(self._tiles(response), [str(f.uuid) for f in self.photos[1:4]])
-
-    def test_an_end_taken_out_of_the_album_bounds_by_where_it_was(self):
-        cursors = self._manual()
-        AlbumItem.objects.filter(album=self.album, file=self.photos[1]).delete()
-
-        response = self._span(cursors[1], cursors[3])
-
-        self.assertEqual(self._tiles(response), [str(f.uuid) for f in self.photos[2:4]])
-
-    def test_an_end_the_viewer_cannot_see_is_no_photo_to_them(self):
-        # Trashed, the photo is out of the album for whoever looks at it: its
-        # cursor answers as that of a photo which left the album does, and
-        # says nothing of where the album still holds it.
-        cursors = self._manual()
-        self._renumber()
-        trash.soft_delete(self.photos[1], acting_user=self.user)
-        hidden = self._span(cursors[1], cursors[3])
-        AlbumItem.objects.filter(album=self.album, file=self.photos[1]).delete()
-        gone = self._span(cursors[1], cursors[3])
-
-        self.assertEqual(
-            (hidden.status_code, hidden.content), (gone.status_code, gone.content)
+        page = self.client.get(self.url)
+        more = self.client.get(
+            f"{self.url}/timeline", {"cursor": f"m{first.position}.{first.file_id}"}
         )
 
-    @patch("workspace.photos.services.timeline.SPAN_SIZE", 2)
-    def test_a_manual_span_cut_short_names_where_its_rest_starts(self):
-        cursors = self._manual()
+        self.assertEqual(len(self._tiles(page)), 5)
+        self.assertEqual(len(self._tiles(more)), 4)
+        for response in (page, more):
+            self.assertEqual(_cursors(response), [])
+            self.assertIsNone(_span_url(response))
 
-        response = self._span(cursors[0], cursors[4])
-
-        self.assertEqual(self._tiles(response), [str(f.uuid) for f in self.photos[:2]])
-        self.assertContains(response, f'data-rest="{cursors[2]}"')
-
-    def test_a_cursor_of_the_other_sort_mode_is_refused(self):
+    def test_a_span_of_an_album_sorted_by_hand_is_refused(self):
         dated = _cursors(self.client.get(self.url))
-        manual = self._manual()
+        first = AlbumItem.objects.get(album=self.album, file=self.photos[0])
+        manual = f"m{first.position}.{first.file_id}"
 
+        # A cursor of the hand-sorted order is no end of a span.
+        self.assertEqual(self._span(manual, manual).status_code, 400)
+        self._sort_by_hand()
+        self.assertEqual(self._span(manual, manual).status_code, 400)
         self.assertEqual(self._span(dated[0], dated[1]).status_code, 400)
-        self.album.sort_mode = Album.SortMode.CAPTURE_DATE
-        self.album.save(update_fields=["sort_mode"])
-        self.assertEqual(self._span(manual[0], manual[1]).status_code, 400)
 
     def test_an_album_out_of_reach_answers_like_one_that_does_not_exist(self):
         bob = User.objects.create_user(username="bob")
         theirs = create_album(bob, "Theirs", files=[make_photo(bob, "b.jpg", None)])
-        cursors = self._manual()
+        cursors = _cursors(self.client.get(self.url))
         span = {"first": cursors[0], "last": cursors[1]}
 
         hidden = self.client.get(f"/photos/albums/{theirs.uuid}/timeline", span)

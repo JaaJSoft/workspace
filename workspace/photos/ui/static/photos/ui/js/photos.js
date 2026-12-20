@@ -603,13 +603,22 @@ window.photosApp = function photosApp() {
     // The album's play button: the slideshow from the first tile shown.
     // Scrolled far down, the grid has let the album's first rows go: they
     // are read back first, at the top, where the viewer will look for them.
-    playSlideshow() {
+    // Nothing plays when they are not back (the read failed), or when the
+    // page went to another listing meanwhile: its first photo is not the
+    // one that was asked for.
+    async playSlideshow() {
       const grid = this._grid();
       const head = grid ? timelineRows(grid)[0] : null;
-      if (!head || !timelineIsStub(head)) return this._playFromFirst();
+      if (!head || !timelineIsStub(head)) {
+        this._playFromFirst();
+        return;
+      }
       const scroller = document.getElementById('photos-content');
       if (scroller) scroller.scrollTo({ top: 0, behavior: 'instant' });
-      return window.Alpine.$data(head).load().then(() => this._playFromFirst());
+      await window.Alpine.$data(head).load();
+      if (this._grid() !== grid) return;
+      const first = timelineRows(grid)[0];
+      if (first && !timelineIsStub(first)) this._playFromFirst();
     },
 
     _playFromFirst() {
@@ -2016,13 +2025,7 @@ window.photosApp = function photosApp() {
       } catch (err) {
         window.AppAlert.error(err.reason || gettext('Failed to reorder the album'));
       }
-      // A selection carries the photos of rows the grid let go, which have
-      // no tile to move: the album is read again, in its new order.
-      if (done.some((u) => !this._tile(u))) {
-        this._refresh(['photos-nav', 'photos-content']);
-        return;
-      }
-      const moved = done.map((u) => this._tile(u));
+      const moved = done.map((u) => this._tile(u)).filter(Boolean);
       if (side === 'before') {
         moved.forEach((el) => tile.before(el));
       } else {

@@ -124,9 +124,7 @@ from workspace.photos.services.timeline import (
     START,
     UNDATED,
     library_counts,
-    manual_bound,
     manual_page,
-    manual_span,
     mark_album_tiles,
     mark_tile_actions,
     newer_page,
@@ -452,9 +450,8 @@ def _dated_span(files, ends, tz, tiles, recent=False):
 
 
 def _paging(page, page_url, view_params=None):
-    """The entries of *page*, the URLs of the pages after and above it, if
-    any, and the one a span of the listing is read again from."""
-    query = urlencode(view_params or {})
+    """The entries of *page* and the URLs of the pages after and above it,
+    if any."""
 
     def url(key, cursor):
         if not cursor:
@@ -465,6 +462,20 @@ def _paging(page, page_url, view_params=None):
         "entries": page.entries,
         "next_url": url("cursor", page.next_cursor),
         "previous_url": url("newer", page.previous_cursor),
+    }
+
+
+def _spans(page, page_url, view_params=None):
+    """What lets a grid drop the rows far from the screen and read them
+    again: where it asks a span from, and on a span cut short, the cursor
+    its rest starts at.
+
+    Only for a listing in an order that stands still, shown to someone who
+    may know when each photo was taken: a tile then carries its cursor, which
+    is that instant. A hand-sorted album and a public link keep every row.
+    """
+    query = urlencode(view_params or {})
+    return {
         "span_url": f"{page_url}?{query}" if query else page_url,
         "span_rest": page.rest,
     }
@@ -472,9 +483,11 @@ def _paging(page, page_url, view_params=None):
 
 def _page_context(request, page, page_url, view_params=None):
     mark_tile_actions(page.photos, request.user)
-    return _paging(page, page_url, view_params) | {
-        "tile_width": _tile_width(request.user),
-    }
+    return (
+        _paging(page, page_url, view_params)
+        | _spans(page, page_url, view_params)
+        | {"tile_width": _tile_width(request.user)}
+    )
 
 
 def _timeline_page_context(
@@ -526,24 +539,22 @@ def _recent(request, who, hidden):
 
 def _album_page(album, files, tiles, cursor, tz, span=None):
     """The first page of *album*'s *files* when *cursor* is None, else the
-    one after it, in the album's sort mode; with *span*, that stretch of the
-    album instead. *tiles* prepares the files for display, as for
-    ``timeline_page``; the album's own fields are added here.
+    one after it, in the album's sort mode; with *span*, that stretch of an
+    album sorted by date instead. *tiles* prepares the files for display, as
+    for ``timeline_page``; the album's own fields are added here.
 
-    ValueError on a cursor that is not one of the album's sort mode.
+    ValueError on a cursor that is not one of the album's sort mode, and on
+    a span of an album sorted by hand, which has none.
     """
 
     def album_tiles(rows):
         return with_album_fields(tiles(rows), album)
 
     if album.sort_mode == Album.SortMode.MANUAL:
-        rows = album_tiles(files)
         if span is not None:
-            return manual_span(
-                rows, manual_bound(rows, span.first), manual_bound(rows, span.last)
-            )
+            raise ValueError("no span in a manual order")
         after = parse_manual_cursor(cursor) if cursor is not None else None
-        return manual_page(rows, after)
+        return manual_page(album_tiles(files), after)
     if span is not None:
         return _dated_span(files, span.decoded(parse_cursor), tz, album_tiles)
     position = parse_cursor(cursor) if cursor is not None else START
@@ -561,10 +572,12 @@ def _album_page_context(request, album, role, files, cursor, tz, span=None):
     page = _album_page(album, files, tiles, cursor, tz, span)
     mark_album_tiles(page.photos, request.user, album, role)
     page_url = reverse("photos_ui:album_timeline", args=[album.uuid])
-    return _paging(page, page_url) | {
-        "manual_order": album.sort_mode == Album.SortMode.MANUAL,
-        "tile_width": _tile_width(request.user),
-    }
+    manual = album.sort_mode == Album.SortMode.MANUAL
+    return (
+        _paging(page, page_url)
+        | ({} if manual else _spans(page, page_url))
+        | {"manual_order": manual, "tile_width": _tile_width(request.user)}
+    )
 
 
 def _sidebar_albums(user, active_album=None):
@@ -1440,7 +1453,8 @@ def album(request, uuid):
 @login_required
 def album_timeline(request, uuid):
     """The page of an album after ``?cursor=``, appended by alpine-ajax, or
-    with ``?first=&last=`` a span of it the grid had let go."""
+    with ``?first=&last=`` a span of it the grid had let go, in an album
+    sorted by date."""
     album = reachable_album(request.user, uuid)
     if album is None:
         raise Http404
@@ -1535,16 +1549,13 @@ def _link_tiles(files):
     return files.select_related("media_item", "media_info")
 
 
-def _shared_page_context(link, cursor, span=None):
-    """The page of the linked album after *cursor* (the first for None), or
-    *span* of it.
+def _shared_page_context(link, cursor):
+    """The page of the linked album after *cursor* (the first for None).
 
     ValueError on a malformed cursor.
     """
     album = link.album
-    page = _album_page(
-        album, link_files(album), _link_tiles, cursor, _album_tz(album), span
-    )
+    page = _album_page(album, link_files(album), _link_tiles, cursor, _album_tz(album))
     _shared_tiles(link, page.photos)
     page_url = reverse("photos_ui:shared_album_timeline", args=[link.token])
     return _paging(page, page_url, {}) | {
@@ -1659,19 +1670,17 @@ def shared_album(request, token):
 
 def shared_album_timeline(request, token):
     """The page of a linked album after ``?cursor=``, appended as the
-    visitor scrolls, or with ``?first=&last=`` a span of it the grid had
-    let go."""
+    visitor scrolls."""
     link = find_link(token)
     if link is None or link.is_expired:
         raise Http404
     if not has_access(link, request):
         raise Http404
-    span = _span(request)
     try:
-        context = _shared_page_context(link, request.GET.get("cursor", ""), span)
+        context = _shared_page_context(link, request.GET.get("cursor", ""))
     except ValueError:
         return HttpResponseBadRequest("Invalid cursor.")
-    return render(request, _page_template(span=span), context)
+    return render(request, "photos/ui/partials/timeline_page.html", context)
 
 
 def _people_clusters(user):

@@ -152,7 +152,7 @@ class WindowTestCase(PlaywrightTestCase):
             if at_end and not after["stubOnScreen"]:
                 return seen, most
             self._scroll(by)
-        self.fail("the listing never ended")
+        raise AssertionError("the listing never ended")
 
     def _to_the_end(self):
         """Scrolled to the last photo, every page loaded on the way, with
@@ -163,7 +163,7 @@ class WindowTestCase(PlaywrightTestCase):
             if state["atEnd"] and not state["more"]:
                 self.assertGreater(state["stubs"], 0)
                 return state
-        self.fail("the listing never ended")
+        raise AssertionError("the listing never ended")
 
 
 class BoundedGridTests(WindowTestCase):
@@ -267,7 +267,7 @@ class TimelineWindowTests(WindowTestCase):
             if self._tile(uuid).count():
                 return self._tile(uuid)
             self._scroll(STEP)
-        self.fail("the photo never came back")
+        raise AssertionError("the photo never came back")
 
     def test_a_selection_outlives_its_tiles(self):
         self._open()

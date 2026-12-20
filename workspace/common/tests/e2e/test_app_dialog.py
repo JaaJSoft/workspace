@@ -16,12 +16,12 @@ class AppDialogEnterKeyTests(PlaywrightTestCase):
         self.login_as(self.create_user(username="dialog-keys"))
         self.page.goto(f"{self.live_server_url}/users/settings")
 
-    def _answer_with_enter_on(self, kind, button_id):
+    def _answer_with_enter_on(self, kind, button_id=None, *, selector=None):
         self.page.evaluate(
             f"() => {{ window.__answer = 'pending';"
             f" AppDialog.{kind}({{ title: 'Delete' }}).then((a) => {{ window.__answer = a; }}); }}"
         )
-        self.page.locator(f"#{button_id}").focus()
+        self.page.locator(selector or f"#{button_id}").focus()
         self.page.keyboard.press("Enter")
         self.page.wait_for_function("window.__answer !== 'pending'")
         return self.page.evaluate("window.__answer")
@@ -29,6 +29,15 @@ class AppDialogEnterKeyTests(PlaywrightTestCase):
     def test_enter_on_cancel_cancels_a_confirm(self):
         self.assertIs(
             self._answer_with_enter_on("confirm", "app-dialog-confirm-cancel"), False
+        )
+
+    def test_enter_on_the_header_close_button_cancels_a_confirm(self):
+        self.assertIs(
+            self._answer_with_enter_on(
+                "confirm",
+                selector='#app-dialog-confirm button[aria-label="Close"]',
+            ),
+            False,
         )
 
     def test_enter_on_ok_confirms(self):

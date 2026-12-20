@@ -3,13 +3,13 @@
 // saving each choice as it is made. A listing row does not carry the
 // folder's icon and color, so the folder is read before the dialog opens.
 window.folderIconDialog = function folderIconDialog() {
-  // The picker's save callback is a closure: the folder on screen is kept
-  // here rather than on the component.
-  let inGroup = false;
-  const picker = window.iconPicker('', 'folder', 'text-warning', '/api/v1/files/', () => {
+  // The group folders opened here: a save may land after the dialog moved
+  // to another folder, so it is told apart by its uuid.
+  const groupFolders = new Set();
+  const picker = window.iconPicker('', 'folder', 'text-warning', '/api/v1/files/', (icon, color, uuid) => {
     window.dispatchEvent(new CustomEvent('pinned-folders-changed'));
     window.dispatchEvent(new CustomEvent('folder-icons-changed'));
-    if (inGroup) window.dispatchEvent(new CustomEvent('group-folders-changed'));
+    if (groupFolders.has(uuid)) window.dispatchEvent(new CustomEvent('group-folders-changed'));
   });
 
   return {
@@ -31,7 +31,8 @@ window.folderIconDialog = function folderIconDialog() {
         return;
       }
       const folder = await response.json();
-      inGroup = !!folder.group;
+      if (seq !== this._openSeq) return;
+      if (folder.group) groupFolders.add(folder.uuid);
       this.uuid = folder.uuid;
       this.name = folder.name;
       this.selectedIcon = folder.icon || 'folder';

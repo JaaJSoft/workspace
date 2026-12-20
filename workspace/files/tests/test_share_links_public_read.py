@@ -235,6 +235,18 @@ class SharedFolderArchiveTests(SharedFolderReadTests):
         self.assertIn('filename="Sub.zip"', resp["Content-Disposition"])
         self.assertEqual(names, ["in.txt"])
 
+    def test_a_folder_named_outside_latin_1_keeps_its_name(self):
+        self.sub.name = "旅行"
+        self.sub.save(update_fields=["name"])
+
+        resp, names = self.archive(self.read_link.token, file=str(self.sub.uuid))
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            resp["Content-Disposition"],
+            "attachment; filename*=utf-8''%E6%97%85%E8%A1%8C.zip",
+        )
+
     def test_a_folder_outside_the_link_answers_like_an_unknown_one(self):
         elsewhere = File.objects.create(
             owner=self.owner, name="Elsewhere", node_type=File.NodeType.FOLDER

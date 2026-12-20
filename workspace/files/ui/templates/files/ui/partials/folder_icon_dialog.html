@@ -9,13 +9,7 @@
   <div class="modal-box max-w-md">
     {% translate "Change icon" as folder_icon_title %}
     {% include "ui/partials/dialog_header.html" with icon="palette" title=folder_icon_title subtitle_expr="name" close_form=True only %}
-    <div class="flex justify-center mb-4">
-      <div
-        class="w-14 h-14 flex items-center justify-center bg-base-200 rounded-xl"
-        x-ref="previewIcon"
-      ></div>
-    </div>
-    {% include "ui/partials/icon_picker.html" %}
+    {% include "ui/partials/icon_picker.html" with preview=True %}
     <div class="modal-action">
       <form method="dialog">
         <button type="submit" class="btn btn-module btn-sm">{% translate "Done" %}</button>

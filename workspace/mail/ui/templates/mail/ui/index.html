@@ -306,22 +306,13 @@
          folderIconEdit.icon,
          folderIconEdit.color,
          '/api/v1/mail/folders/',
-         function(icon, color) { onFolderIconSaved(icon, color); }
+         function(icon, color, uuid) { onFolderIconSaved(icon, color, uuid); }
        )"
       x-effect="if (folderIconEdit.uuid) { uuid = folderIconEdit.uuid; selectedIcon = folderIconEdit.icon || 'folder'; selectedColor = folderIconEdit.color || 'text-warning'; $nextTick(() => updatePreviewIcon()); }"
     >
       {% include "ui/partials/dialog_header.html" with icon="folder-pen" title=_("Change folder icon") subtitle_expr="folderIconEdit.name" only %}
 
-      <!-- Preview -->
-      <div class="flex justify-center mb-4">
-        <div
-          class="w-14 h-14 flex items-center justify-center bg-base-200 rounded-xl"
-          x-ref="previewIcon"
-          x-init="$nextTick(() => updatePreviewIcon())"
-        ></div>
-      </div>
-
-      {% include "ui/partials/icon_picker.html" %}
+      {% include "ui/partials/icon_picker.html" with preview=True %}
 
       <div class="modal-action">
         <button

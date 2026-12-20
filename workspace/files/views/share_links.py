@@ -6,6 +6,7 @@ from django.core.files.storage import default_storage
 from django.db.models import F
 from django.http import FileResponse, StreamingHttpResponse
 from django.utils import timezone
+from django.utils.http import content_disposition_header
 from django.utils.translation import gettext as _
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
@@ -17,7 +18,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
-from workspace.common.http_ranges import safe_filename, serve_with_ranges
+from workspace.common.http_ranges import serve_with_ranges
 from workspace.common.link_access import csrf_failure, keep_private
 from workspace.files.models import File, FileShareLink
 from workspace.files.serializers import (
@@ -415,8 +416,8 @@ class SharedFileDownloadView(_SharedFileBytesView):
         response = StreamingHttpResponse(
             zip_stream(folder_entries(node)), content_type="application/zip"
         )
-        response["Content-Disposition"] = (
-            f'attachment; filename="{safe_filename(node.name)}.zip"'
+        response["Content-Disposition"] = content_disposition_header(
+            True, f"{node.name}.zip"
         )
         response["Cache-Control"] = PRIVATE
         return response

@@ -5,10 +5,22 @@ Renders icon grid + optional color grid + optional save indicator.
 Must be placed inside an element with an Alpine x-data context
 that provides: icons, selectedIcon, selectIcon().
 Optional: colors, selectedColor, selectColor(), saving, saved.
+
+preview=True adds the chosen icon in its color above the grids, drawn by
+updatePreviewIcon() (iconPicker() in ui/js/icon_picker.js has it).
 {% endcomment %}
 {% load i18n %}
 
 <div class="space-y-3">
+  {% if preview %}
+    <div class="flex justify-center mb-4">
+      <div
+        class="w-14 h-14 flex items-center justify-center bg-base-200 rounded-xl"
+        x-ref="previewIcon"
+        x-init="$nextTick(() => updatePreviewIcon())"
+      ></div>
+    </div>
+  {% endif %}
   <!-- Icon Selection -->
   <div>
     <label class="text-xs text-base-content/60 mb-1.5 block">{% translate "Icon" %}</label>

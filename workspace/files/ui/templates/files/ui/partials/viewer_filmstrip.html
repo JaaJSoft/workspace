@@ -15,31 +15,32 @@
   data-viewer-filmstrip
 >
   <template x-for="item in filmstripItems()" :key="item.uuid">
-    <button
-      type="button"
-      role="listitem"
-      class="relative shrink-0 w-14 h-14 rounded-md overflow-hidden bg-base-200 flex items-center justify-center transition-opacity"
-      :class="item.uuid === fileUuid ? 'ring-2 ring-module ring-offset-2 ring-offset-base-100 opacity-100' : 'opacity-60 hover:opacity-100 focus-visible:opacity-100'"
-      :title="item.name"
-      :aria-label="item.name"
-      :aria-current="item.uuid === fileUuid ? 'true' : null"
-      :data-filmstrip-active="item.uuid === fileUuid ? '' : null"
-      :data-sensitive="item.sensitive || null"
-      @click="item.uuid !== fileUuid && openFile(item.uuid, item.name, item.fileType, true, item.at)"
-    >
-      <template x-if="item.thumbnail">
-        <img
-          :src="item.thumbnail"
-          alt=""
-          class="w-full h-full object-cover"
-          loading="lazy"
-          decoding="async"
-          draggable="false"
-        />
-      </template>
-      <template x-if="!item.thumbnail">
-        <i :data-lucide="item.icon" class="w-6 h-6 text-base-content/50"></i>
-      </template>
-    </button>
+    <div role="listitem" class="shrink-0">
+      <button
+        type="button"
+        class="relative shrink-0 w-14 h-14 rounded-md overflow-hidden bg-base-200 flex items-center justify-center transition-opacity"
+        :class="item.uuid === fileUuid ? 'ring-2 ring-module ring-offset-2 ring-offset-base-100 opacity-100' : 'opacity-60 hover:opacity-100 focus-visible:opacity-100'"
+        :title="item.name"
+        :aria-label="item.name"
+        :aria-current="item.uuid === fileUuid ? 'true' : null"
+        :data-filmstrip-active="item.uuid === fileUuid ? '' : null"
+        :data-sensitive="item.sensitive || null"
+        @click="item.uuid !== fileUuid && openFile(item.uuid, item.name, item.fileType, true, item.at)"
+      >
+        <template x-if="item.thumbnail">
+          <img
+            :src="item.thumbnail"
+            alt=""
+            class="w-full h-full object-cover"
+            loading="lazy"
+            decoding="async"
+            draggable="false"
+          />
+        </template>
+        <template x-if="!item.thumbnail">
+          <i :data-lucide="item.icon" class="w-6 h-6 text-base-content/50"></i>
+        </template>
+      </button>
+    </div>
   </template>
 </div>

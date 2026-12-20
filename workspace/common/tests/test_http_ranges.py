@@ -14,7 +14,6 @@ from rest_framework.test import APIRequestFactory
 
 from workspace.common.http_ranges import (
     parse_byte_range,
-    safe_filename,
     serve_with_ranges,
     stream_range,
 )
@@ -119,32 +118,6 @@ class StreamRangeTests(SimpleTestCase):
         next(gen)  # pull just one chunk
         gen.close()  # simulate client disconnect
         self.assertTrue(fh.closed)
-
-
-class SafeFilenameTests(SimpleTestCase):
-    """`safe_filename` blocks header injection via CR/LF and quote escaping."""
-
-    def test_strips_cr_lf(self):
-        self.assertEqual(
-            safe_filename("a\r\nb"),
-            "ab",
-        )
-
-    def test_escapes_double_quotes(self):
-        self.assertEqual(
-            safe_filename('na"me.pdf'),
-            'na\\"me.pdf',
-        )
-
-    def test_escapes_backslash_first(self):
-        """Backslash must be doubled BEFORE the quote escape runs."""
-        self.assertEqual(
-            safe_filename(r'a\b"c'),
-            r"a\\b\"c",
-        )
-
-    def test_plain_name_unchanged(self):
-        self.assertEqual(safe_filename("report.pdf"), "report.pdf")
 
 
 class ServeWithRangesTests(SimpleTestCase):
@@ -253,6 +226,58 @@ class ServeWithRangesTests(SimpleTestCase):
         )
         self.assertEqual(resp.status_code, 206)
         self.assertIn("attachment", resp["Content-Disposition"])
+
+    def test_a_name_outside_latin_1_keeps_its_name(self):
+        cases = (
+            (None, "inline_filename", "inline"),
+            ("bytes=0-9", "inline_filename", "inline"),
+            (None, "attachment_filename", "attachment"),
+            ("bytes=0-9", "attachment_filename", "attachment"),
+        )
+        for range_header, argument, disposition in cases:
+            with self.subTest(range=range_header, disposition=disposition):
+                resp = serve_with_ranges(
+                    self._request(range_header),
+                    file_handle=_make_handle(self.payload),
+                    file_size=len(self.payload),
+                    content_type="application/pdf",
+                    **{argument: "旅行.pdf"},
+                )
+                self.assertEqual(
+                    resp["Content-Disposition"],
+                    f"{disposition}; filename*=utf-8''%E6%97%85%E8%A1%8C.pdf",
+                )
+
+    def test_a_name_cannot_close_the_filename_it_sits_in(self):
+        for range_header in (None, "bytes=0-9"):
+            with self.subTest(range=range_header):
+                resp = serve_with_ranges(
+                    self._request(range_header),
+                    file_handle=_make_handle(self.payload),
+                    file_size=len(self.payload),
+                    content_type="application/pdf",
+                    inline_filename='a\\b"; x="c.pdf',
+                )
+                self.assertEqual(
+                    resp["Content-Disposition"],
+                    'inline; filename="a\\\\b\\"; x=\\"c.pdf"',
+                )
+
+    def test_a_line_break_in_a_name_stays_inside_the_header(self):
+        for range_header in (None, "bytes=0-9"):
+            with self.subTest(range=range_header):
+                resp = serve_with_ranges(
+                    self._request(range_header),
+                    file_handle=_make_handle(self.payload),
+                    file_size=len(self.payload),
+                    content_type="application/pdf",
+                    attachment_filename="a\r\nX-Injected: yes.pdf",
+                )
+                self.assertEqual(
+                    resp["Content-Disposition"],
+                    "attachment; filename*=utf-8''a%0D%0AX-Injected%3A%20yes.pdf",
+                )
+                self.assertNotIn("X-Injected", resp)
 
     def test_cache_control_propagated_on_200(self):
         resp = serve_with_ranges(

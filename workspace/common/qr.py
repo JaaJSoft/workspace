@@ -13,10 +13,9 @@ import io
 
 import segno
 from django.http import HttpResponse
+from django.utils.http import content_disposition_header
 from PIL import Image, ImageColor, ImageDraw
 from segno import DataOverflowError
-
-from .http_ranges import safe_filename
 
 # Recovers ~15% of a damaged symbol. Level L would pack the same payload into
 # a smaller grid, but a code read off a screen at an angle needs the slack.
@@ -159,5 +158,7 @@ def qr_response(qr, kind, name):
     in the page, and called ``<name>.<kind>`` once saved."""
     render, content_type, scale = _IMAGE_KINDS[kind]
     response = HttpResponse(render(qr, scale=scale), content_type=content_type)
-    response["Content-Disposition"] = f'inline; filename="{safe_filename(name)}.{kind}"'
+    response["Content-Disposition"] = content_disposition_header(
+        False, f"{name}.{kind}"
+    )
     return response

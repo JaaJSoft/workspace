@@ -235,6 +235,17 @@ class AlbumArchiveTests(AlbumFilesTestCase):
             sorted(self.archive(response).namelist()), ["beach (2).jpg", "beach.jpg"]
         )
 
+    def test_an_album_titled_outside_latin_1_keeps_its_name(self):
+        self.album.title = "旅行"
+        self.album.save(update_fields=["title"])
+
+        response = self.client.get(f"{API}/{self.album.uuid}/download")
+
+        self.assertEqual(
+            response["Content-Disposition"],
+            "attachment; filename*=utf-8''%E6%97%85%E8%A1%8C.zip",
+        )
+
     def test_a_selection(self):
         response = self.client.post(
             f"{API}/{self.album.uuid}/download",

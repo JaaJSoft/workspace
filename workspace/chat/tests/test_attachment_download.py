@@ -168,7 +168,9 @@ class AttachmentDownloadTests(APITestCase):
         disposition = resp["Content-Disposition"]
         self.assertNotIn("\n", disposition)
         self.assertNotIn("\r", disposition)
-        self.assertIn('na\\"mewithbad.pdf', disposition)
+        self.assertEqual(
+            disposition, "inline; filename*=utf-8''na%22me%0Awith%0Dbad.pdf"
+        )
         self._consume(resp)
 
     def _warm(self, user):

@@ -210,3 +210,11 @@ class ResponseTests(SimpleTestCase):
             response["Content-Disposition"],
             'inline; filename="a\\"; attachment; x=\\"b.svg"',
         )
+
+    def test_a_name_outside_latin_1_keeps_its_name(self):
+        response = qr_response(self.code, "png", "Анна Иванова")
+        self.assertEqual(
+            response["Content-Disposition"],
+            "inline; filename*=utf-8''"
+            "%D0%90%D0%BD%D0%BD%D0%B0%20%D0%98%D0%B2%D0%B0%D0%BD%D0%BE%D0%B2%D0%B0.png",
+        )

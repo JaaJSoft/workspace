@@ -1,4 +1,5 @@
 from django.http import HttpResponse
+from django.utils.http import content_disposition_header
 from django.utils.translation import gettext as _
 from django_filters.utils import translate_validation
 from drf_spectacular.types import OpenApiTypes
@@ -10,7 +11,6 @@ from rest_framework.response import Response
 
 from workspace.common.exceptions import Conflict
 from workspace.common.filters import KeyFilter, without_none
-from workspace.common.http_ranges import safe_filename
 from workspace.common.mixins import CacheControlMixin
 from workspace.common.qr import QRTooLarge, qr_response
 
@@ -35,8 +35,8 @@ _VCF = {(200, "text/vcard"): OpenApiTypes.BINARY}
 
 def _vcf_response(text, filename):
     response = HttpResponse(text, content_type=VCARD_CONTENT_TYPE)
-    response["Content-Disposition"] = (
-        f'attachment; filename="{safe_filename(filename)}.vcf"'
+    response["Content-Disposition"] = content_disposition_header(
+        True, f"{filename}.vcf"
     )
     return response
 

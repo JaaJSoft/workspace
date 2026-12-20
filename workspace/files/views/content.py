@@ -8,6 +8,7 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.http import FileResponse, HttpResponse, StreamingHttpResponse
 from django.utils import translation
+from django.utils.http import content_disposition_header
 from django.utils.translation import gettext as _
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -24,7 +25,6 @@ from rest_framework.views import APIView
 
 from workspace.common.http_ranges import (
     parse_byte_range,
-    safe_filename,
     serve_inline,
     stream_range,
 )
@@ -89,8 +89,8 @@ class FileContentView(NodeMixin, APIView):
         """*response*, carrying the bytes of *file_obj*, to view in the page,
         or to download when its type would run as a page of the app."""
         if is_active_content(content_type):
-            response["Content-Disposition"] = (
-                f'attachment; filename="{safe_filename(file_obj.name)}"'
+            response["Content-Disposition"] = content_disposition_header(
+                True, file_obj.name
             )
         else:
             serve_inline(response, file_obj.name)
@@ -291,8 +291,8 @@ class FileDownloadView(NodeMixin, APIView):
             response = StreamingHttpResponse(
                 zip_stream(folder_entries(node)), content_type="application/zip"
             )
-            response["Content-Disposition"] = (
-                f'attachment; filename="{safe_filename(node.name)}.zip"'
+            response["Content-Disposition"] = content_disposition_header(
+                True, f"{node.name}.zip"
             )
             return response
 

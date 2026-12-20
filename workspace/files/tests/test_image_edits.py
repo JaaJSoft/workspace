@@ -594,6 +594,19 @@ class EditedDownloadTests(ImageEditTestMixin, APITestCase):
         self.assertEqual(img.size, (1000, 1000))
         self.assertTrue(_close(img.convert("RGB").getpixel((500, 500)), RED))
 
+    def test_an_edited_image_named_outside_latin_1_keeps_its_name(self):
+        File.objects.filter(pk=self.file.pk).update(
+            name="写真.jpg", image_edit={"rotation": 90}
+        )
+
+        resp, _ = self._download()
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            resp["Content-Disposition"],
+            "attachment; filename*=utf-8''%E5%86%99%E7%9C%9F.jpg",
+        )
+
     def test_an_image_past_the_pixel_cap_downloads_its_original(self):
         File.objects.filter(pk=self.file.pk).update(image_edit={"rotation": 90})
 

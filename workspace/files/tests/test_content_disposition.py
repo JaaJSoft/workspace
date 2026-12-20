@@ -1,9 +1,8 @@
-"""Regression tests for Content-Disposition filename sanitization.
+"""The name a file is served under, in its Content-Disposition header.
 
-The /content and /download endpoints build the Content-Disposition header by
-interpolating File.name into a quoted-string parameter. File.name is a CharField
-that accepts any printable character, including double quotes and CRLF, so the
-raw interpolation is a header-injection vector. These tests pin the sanitizer.
+File.name accepts any printable character: double quotes and CR/LF must not
+close the parameter or the header, and a name outside Latin-1 must reach the
+browser intact rather than as a MIME-encoded header it cannot read.
 """
 
 from django.contrib.auth import get_user_model
@@ -38,17 +37,17 @@ class ContentDispositionSanitizationTests(APITestCase):
         # No raw CR/LF -> no response-splitting.
         self.assertNotIn("\r", header_value)
         self.assertNotIn("\n", header_value)
-        # No unescaped double-quote that would close the quoted-string
-        # parameter early. Allow the surrounding `"..."` quotes; the inner
-        # quote from the filename must be backslash-escaped.
+        if 'filename="' not in header_value:
+            # The percent-encoded form, which holds no quote at all.
+            self.assertIn("filename*=utf-8''", header_value)
+            self.assertNotIn('"', header_value)
+            return
+        # Every quote inside the quoted-string is backslash-escaped.
         inner = header_value.split('filename="', 1)[1].rsplit('"', 1)[0]
-        # Every literal `"` inside must be preceded by a backslash.
-        i = 0
-        while i < len(inner):
-            if inner[i] == '"':
+        for i, char in enumerate(inner):
+            if char == '"':
                 self.assertGreater(i, 0)
                 self.assertEqual(inner[i - 1], "\\")
-            i += 1
 
     def test_content_range_response_sanitizes_filename(self):
         f = self._make_file(
@@ -109,3 +108,61 @@ class ContentDispositionSanitizationTests(APITestCase):
         self.assertEqual(resp.status_code, 200)
         self.assert_safe_disposition(resp["Content-Disposition"])
         self.assertNotIn("X-Injected", resp)
+
+
+class NamesOutsideLatin1Tests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="kana", password="pass123")
+        self.client.force_authenticate(user=self.user)
+
+    def _make_file(self, name, mime, parent=None):
+        f = File(
+            owner=self.user,
+            name=name,
+            node_type=File.NodeType.FILE,
+            mime_type=mime,
+            parent=parent,
+        )
+        f.content = ContentFile(b"data", name="blob.bin")
+        f.size = 4
+        f.save()
+        return f
+
+    def test_content_to_view(self):
+        f = self._make_file("旅行.pdf", "application/pdf")
+        for range_header in ({}, {"HTTP_RANGE": "bytes=0-1"}):
+            with self.subTest(range=bool(range_header)):
+                resp = self.client.get(
+                    f"/api/v1/files/{f.uuid}/content", **range_header
+                )
+                self.assertEqual(
+                    resp["Content-Disposition"],
+                    "inline; filename*=utf-8''%E6%97%85%E8%A1%8C.pdf",
+                )
+
+    def test_content_that_would_run_as_a_page(self):
+        f = self._make_file("旅行.html", "text/html")
+        resp = self.client.get(f"/api/v1/files/{f.uuid}/content")
+        self.assertEqual(
+            resp["Content-Disposition"],
+            "attachment; filename*=utf-8''%E6%97%85%E8%A1%8C.html",
+        )
+
+    def test_download_of_a_file(self):
+        f = self._make_file("旅行.pdf", "application/pdf")
+        resp = self.client.get(f"/api/v1/files/{f.uuid}/download")
+        self.assertEqual(
+            resp["Content-Disposition"],
+            "attachment; filename*=utf-8''%E6%97%85%E8%A1%8C.pdf",
+        )
+
+    def test_download_of_a_folder(self):
+        folder = File.objects.create(
+            owner=self.user, name="旅行", node_type=File.NodeType.FOLDER
+        )
+        self._make_file("data.txt", "text/plain", parent=folder)
+        resp = self.client.get(f"/api/v1/files/{folder.uuid}/download")
+        self.assertEqual(
+            resp["Content-Disposition"],
+            "attachment; filename*=utf-8''%E6%97%85%E8%A1%8C.zip",
+        )

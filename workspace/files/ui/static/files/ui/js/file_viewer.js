@@ -29,6 +29,12 @@
 // `open-properties`, which the page hosting propertiesPanelMixin() answers,
 // and `viewer-file-shown` on each file, so an open panel follows the
 // gallery (followViewer()).
+// How many files the filmstrip shows on each side of the one on screen.
+const FILMSTRIP_REACH = 12;
+// The icon of a file without a thumbnail whose row names no icon (a photo
+// tile), by the viewer it opens in.
+const FILMSTRIP_VIEWER_ICONS = { image: 'image', video: 'video' };
+
 window.fileViewerShellMixin = function fileViewerShellMixin() {
   return {
     ...viewerPanelMixin(),
@@ -132,6 +138,12 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
         viewer: row.dataset.viewer || '',
         // A row may name the moment a video opens at, in seconds.
         at: row.dataset.at ? Number(row.dataset.at) : null,
+        // What the filmstrip draws it with. A photo tile carries its level
+        // as data-sensitive, which blurs the tile; a Files row as
+        // data-sensitive-level, which blurs nothing: the row holds avatars.
+        thumbnail: row.dataset.thumbnail || '',
+        icon: row.dataset.icon || FILMSTRIP_VIEWER_ICONS[row.dataset.viewer] || 'file',
+        sensitive: Number(row.dataset.sensitiveLevel || row.dataset.sensitive) || 0,
       };
     },
 
@@ -157,6 +169,23 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
 
     _getViewableFiles() {
       return this._galleryEntries().filter((entry) => !entry.more);
+    },
+
+    // The files the page holds around the one on screen, for the
+    // filmstrip: none while it is the only one.
+    filmstripItems() {
+      const current = this.fileUuid;
+      const files = this._getViewableFiles();
+      const index = files.findIndex((entry) => entry.uuid === current);
+      if (index < 0 || files.length < 2) return [];
+      return files.slice(Math.max(0, index - FILMSTRIP_REACH), index + FILMSTRIP_REACH + 1);
+    },
+
+    // Brings the file on screen to the middle of the filmstrip.
+    centerFilmstrip(strip) {
+      const active = strip.querySelector('[data-filmstrip-active]');
+      if (!active) return;
+      strip.scrollLeft = active.offsetLeft - (strip.clientWidth - active.offsetWidth) / 2;
     },
 
     // An element of the gallery that cannot tell how many items it stands

@@ -1,19 +1,119 @@
 {% load i18n %}
 {% comment %}
-  The folder-listing box inside the shared page's swappable content region.
+  The folder-listing box inside the shared page's swappable content region:
+  a toolbar (search in this folder, sort, list or grid), one page of rows,
+  and the pager.
 
-  Required context:
+  Required context (see _shared_folder_listing_context):
     - entries: list of dicts - uuid, name, is_folder, icon, icon_color,
       size (None for a folder), modified (datetime), is_quarantined, url,
       download_url (None for a folder), thumbnail_url (None without one,
       used by the grid only).
       No path is ever included here - see _shared_folder_listing_context.
-    - has_more: bool
-    - view_mode: "list" or "grid" - the toggle that flips it lives in the
-      page's breadcrumb bar, not here
+    - view_mode: "list" or "grid"; list_view_url, grid_view_url flip it
+    - search_query, search_params (the hidden fields the search form sends
+      back), clear_search_url
+    - ordering_choices: [{label, url, active}]
+    - total, page, page_count, first_index, last_index, prev_page_url,
+      next_page_url
 {% endcomment %}
 <div id="shared-listing" class="bg-base-200 min-h-48">
-  {% if not entries %}
+  {% if total or search_query %}
+    <div
+      class="flex items-center gap-2 px-3 py-2 border-b border-base-300 bg-base-100"
+      data-shared-toolbar
+    >
+      <form
+        method="get"
+        action="{{ request.path }}"
+        x-target.push="shared-content"
+        class="flex-1 min-w-0 max-w-xs"
+        role="search"
+      >
+        {% for name, value in search_params.items %}
+          <input type="hidden" name="{{ name }}" value="{{ value }}" />
+        {% endfor %}
+        <label class="input input-sm flex items-center gap-2 w-full">
+          <i data-lucide="search" class="w-4 h-4 text-base-content/50 shrink-0"></i>
+          <input
+            type="search"
+            name="q"
+            value="{{ search_query }}"
+            maxlength="100"
+            class="grow min-w-0"
+            placeholder="{% translate 'Search this folder' %}"
+            aria-label="{% translate 'Search this folder' %}"
+          />
+          {% if search_query %}
+            <a
+              href="{{ clear_search_url }}"
+              x-target.push="shared-content"
+              class="btn btn-ghost btn-xs btn-square -mr-2"
+              aria-label="{% translate 'Clear the search' %}"
+              title="{% translate 'Clear the search' %}"
+            >
+              <i data-lucide="x" class="w-3.5 h-3.5"></i>
+            </a>
+          {% endif %}
+        </label>
+      </form>
+      <div class="flex items-center gap-1 ml-auto shrink-0">
+        <div class="dropdown dropdown-end">
+          <div
+            tabindex="0"
+            role="button"
+            class="btn btn-ghost btn-sm gap-1"
+            title="{% translate 'Sort' %}"
+            aria-label="{% translate 'Sort' %}"
+          >
+            <i data-lucide="arrow-down-up" class="w-4 h-4"></i>
+            {% for choice in ordering_choices %}
+              {% if choice.active %}<span class="max-sm:hidden">{{ choice.label }}</span>{% endif %}
+            {% endfor %}
+          </div>
+          <ul
+            tabindex="0"
+            class="dropdown-content menu menu-sm z-10 w-48 p-1 mt-1 rounded-box border border-base-300 bg-base-100 shadow-lg"
+          >
+            {% for choice in ordering_choices %}
+              <li>
+                <a
+                  href="{{ choice.url }}"
+                  x-target.push="shared-content"
+                  {% if choice.active %}class="menu-active" aria-current="true"{% endif %}
+                >{{ choice.label }}</a>
+              </li>
+            {% endfor %}
+          </ul>
+        </div>
+        <a
+          href="{{ list_view_url }}"
+          x-target.push="shared-content"
+          class="btn btn-ghost btn-sm btn-square {% if view_mode != 'grid' %}bg-module/15 hover:bg-module/25 text-module{% endif %}"
+          title="{% translate 'List view' %}"
+          aria-label="{% translate 'List view' %}"
+        >
+          <i data-lucide="list" class="w-4 h-4"></i>
+        </a>
+        <a
+          href="{{ grid_view_url }}"
+          x-target.push="shared-content"
+          class="btn btn-ghost btn-sm btn-square {% if view_mode == 'grid' %}bg-module/15 hover:bg-module/25 text-module{% endif %}"
+          title="{% translate 'Grid view' %}"
+          aria-label="{% translate 'Grid view' %}"
+        >
+          <i data-lucide="grid-2x2" class="w-4 h-4"></i>
+        </a>
+      </div>
+    </div>
+  {% endif %}
+  {% if not entries and search_query %}
+    {% blocktranslate trimmed asvar no_match_message with query=search_query %}
+      Nothing here has "{{ query }}" in its name.
+    {% endblocktranslate %}
+    {% translate "No matching items" as no_match_title %}
+    {% include "files/ui/partials/empty_folder.html" with title=no_match_title message=no_match_message %}
+  {% elif not entries %}
     {% if link.allows_upload %}
       {% include "files/ui/partials/empty_folder.html" with message=_("Send files below to fill it.") %}
     {% else %}
@@ -80,15 +180,41 @@
     </ul>
   {% endif %}
 
-  {% if has_more %}
-    <div
-      class="px-6 py-3 text-sm text-base-content/50 text-center border-t border-base-300"
+  {% if page_count > 1 %}
+    <nav
+      class="flex items-center justify-between gap-3 px-4 py-3 text-sm text-base-content/60 border-t border-base-300 bg-base-100"
+      aria-label="{% translate 'Pages' %}"
+      data-shared-pager
     >
-      {% blocktranslate trimmed count counter=entries|length %}
-        Only the first {{ counter }} entry is shown.
-      {% plural %}
-        Only the first {{ counter }} entries are shown.
-      {% endblocktranslate %}
-    </div>
+      <span>
+        {% blocktranslate trimmed with first=first_index last=last_index total=total %}
+          {{ first }}-{{ last }} of {{ total }}
+        {% endblocktranslate %}
+      </span>
+      <div class="join">
+        {% if prev_page_url %}
+          <a
+            href="{{ prev_page_url }}"
+            x-target.push="shared-content"
+            class="btn btn-sm join-item"
+            data-shared-page-prev
+          >
+            <i data-lucide="chevron-left" class="w-4 h-4"></i>
+            {% translate "Previous" %}
+          </a>
+        {% endif %}
+        {% if next_page_url %}
+          <a
+            href="{{ next_page_url }}"
+            x-target.push="shared-content"
+            class="btn btn-sm join-item"
+            data-shared-page-next
+          >
+            {% translate "Next" %}
+            <i data-lucide="chevron-right" class="w-4 h-4"></i>
+          </a>
+        {% endif %}
+      </div>
+    </nav>
   {% endif %}
 </div>

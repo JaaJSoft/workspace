@@ -106,6 +106,15 @@ def thumbnail_srcset(url):
     )
 
 
+@register.filter
+def smallest_thumbnail(url):
+    """The thumbnail at *url* in its smallest size, '' without one."""
+    if not url:
+        return ""
+    separator = "&" if "?" in url else "?"
+    return f"{url}{separator}size={THUMBNAIL_SIZES[0]}"
+
+
 @register.filter(needs_autoescape=True)
 def highlight(text, needle, autoescape=True):
     """Wrap every case-insensitive occurrence of *needle* in *text* in <mark>.

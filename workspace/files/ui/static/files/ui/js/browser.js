@@ -115,6 +115,9 @@ window.fileBrowser = function fileBrowser() {
           case 'manage_tags':
             this.openTagPicker(uuid, name);
             break;
+          case 'customize_icon':
+            window.dispatchEvent(new CustomEvent('open-folder-icon', { detail: { uuid } }));
+            break;
           case 'create_shortcut':
             this.createShortcut(uuid, name);
             break;
@@ -541,6 +544,7 @@ window.fileBrowser = function fileBrowser() {
         const remaining = colliding.length - index - 1;
         const answer = await AppDialog.select({
           title: gettext('File already exists'),
+          okClass: 'btn-module',
           message: interpolate(
             gettext('A file named "%(name)s" already exists in this folder. What should happen to the new one?'),
             { name: file.name },
@@ -1113,6 +1117,7 @@ window.fileBrowser = function fileBrowser() {
       if (decided) return decided;
       const answer = await AppDialog.select({
         title: gettext('Files with the same name'),
+        okClass: 'btn-module',
         message: gettext('Some of these files may already exist in the destination. What should happen to a file whose name is taken?'),
         options: [
           { value: 'rename', label: gettext('Keep both (rename the new file)') },

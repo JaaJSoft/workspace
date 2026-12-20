@@ -7,6 +7,7 @@
  *   AppAlert.error('Failed to save');
  *   const el = AppAlert.show({ message: 'Uploading...', duration: 0 });
  *   AppAlert.dismiss(el);
+ *   AppAlert.reserveCorner(panel);  // toasts stack above a panel fixed bottom-right
  *
  * show() options: type info|success|warning|error (default info), title,
  * duration in ms (0 keeps the toast until dismissed; default 5000, errors
@@ -97,12 +98,49 @@
     alertElement.remove();
   }
 
+  // Room kept free in the bottom-right corner by the panels fixed there
+  // (reserveCorner): the toasts stack above the tallest one on screen.
+  const RESERVED_GAP_PX = 8;
+  const reserved = new Set();
+  let reserveObserver = null;
+  let reservedRoom = 0;
+  let currentPosition = 'bottom-right';
+
   function updateContainerPosition(position) {
-    const corner = POSITION_CLASSES[position] || POSITION_CLASSES['bottom-right'];
-    container.className = 'fixed m-safe flex flex-col gap-2 max-w-md ' + corner;
+    currentPosition = POSITION_CLASSES[position] ? position : 'bottom-right';
+    container.className = 'fixed m-safe flex flex-col gap-2 max-w-md ' + POSITION_CLASSES[currentPosition];
 
     // Keep z-index in style to ensure it's always applied
     container.style.zIndex = '99999';
+    // Empty, the corner's bottom-4 applies.
+    container.style.bottom = currentPosition === 'bottom-right' && reservedRoom
+      ? `calc(1rem + ${reservedRoom}px)`
+      : '';
+  }
+
+  // A hidden panel (display: none) measures 0 and keeps no room.
+  function measureReserved() {
+    let room = 0;
+    reserved.forEach((el) => {
+      if (!el.isConnected) {
+        reserved.delete(el);
+        reserveObserver.unobserve(el);
+        return;
+      }
+      const height = el.getBoundingClientRect().height;
+      if (height) room = Math.max(room, height + RESERVED_GAP_PX);
+    });
+    reservedRoom = room;
+    updateContainerPosition(currentPosition);
+  }
+
+  // A panel fixed in the bottom-right corner (a page's progress panel)
+  // hands itself here, so the toasts show above it rather than over it.
+  function reserveCorner(el) {
+    if (!el || reserved.has(el)) return;
+    reserved.add(el);
+    if (!reserveObserver) reserveObserver = new ResizeObserver(measureReserved);
+    reserveObserver.observe(el);
   }
 
   function success(message, options) {
@@ -133,7 +171,8 @@
     warning,
     info,
     dismiss,
-    clearAll
+    clearAll,
+    reserveCorner
   };
 
   // Django messages handed off by toasts.html.

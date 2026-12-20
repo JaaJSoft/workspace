@@ -61,6 +61,16 @@ class FileUpdateTests(FileUpdateFixture):
         self.docs.refresh_from_db()
         self.assertEqual((self.docs.icon, self.docs.color), ("book", "text-info"))
 
+    def test_a_file_takes_no_icon_nor_color(self):
+        for body in ({"icon": "book"}, {"color": "text-info"}):
+            with self.subTest(body=body):
+                response = self.patch(self.note, body)
+
+                self.assertEqual(response.status_code, 403, response.content)
+                self.assertIn("detail", response.json())
+        self.note.refresh_from_db()
+        self.assertEqual((self.note.icon, self.note.color), (None, None))
+
     def test_a_file_takes_a_mime_type(self):
         response = self.patch(self.note, {"mime_type": "text/plain"})
 

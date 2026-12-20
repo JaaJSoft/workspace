@@ -1,6 +1,12 @@
+import io
+import uuid
+import zipfile
+from datetime import UTC, timedelta
+
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -191,3 +197,98 @@ class SharedFolderReadTests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertIn("private", resp["Cache-Control"])
         self.assertIn("Cookie", resp["Vary"])
+
+
+class SharedFolderArchiveTests(SharedFolderReadTests):
+    """``GET .../download`` on a folder: a ZIP of every file below it, behind
+    the same gates as a file's bytes."""
+
+    def archive(self, token, **params):
+        resp = self.client.get(f"/api/v1/files/shared/{token}/download", params)
+        if resp.status_code != status.HTTP_200_OK:
+            return resp, None
+        with zipfile.ZipFile(io.BytesIO(b"".join(resp.streaming_content))) as archive:
+            names = sorted(archive.namelist())
+        return resp, names
+
+    def test_the_link_folder_comes_whole_with_its_subfolders(self):
+        File.objects.create(
+            owner=self.owner,
+            name="top.txt",
+            node_type=File.NodeType.FILE,
+            parent=self.root,
+            size=3,
+            content=ContentFile(b"top", name="top.txt"),
+        )
+
+        resp, names = self.archive(self.read_link.token)
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp["Content-Type"], "application/zip")
+        self.assertIn('filename="Shared.zip"', resp["Content-Disposition"])
+        self.assertEqual(names, ["Sub/in.txt", "top.txt"])
+
+    def test_a_subfolder_comes_alone(self):
+        resp, names = self.archive(self.read_link.token, file=str(self.sub.uuid))
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertIn('filename="Sub.zip"', resp["Content-Disposition"])
+        self.assertEqual(names, ["in.txt"])
+
+    def test_a_folder_outside_the_link_answers_like_an_unknown_one(self):
+        elsewhere = File.objects.create(
+            owner=self.owner, name="Elsewhere", node_type=File.NodeType.FOLDER
+        )
+
+        hidden, _ = self.archive(self.read_link.token, file=str(elsewhere.uuid))
+        absent, _ = self.archive(self.read_link.token, file=str(uuid.uuid4()))
+
+        self.assertEqual(hidden.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
+
+    def test_a_drop_link_gives_no_archive(self):
+        resp, _ = self.archive(self.drop_link.token)
+
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_a_locked_link_gives_no_archive_until_unlocked(self):
+        from django.contrib.auth.hashers import make_password
+
+        self.read_link.password = make_password("secret")
+        self.read_link.save(update_fields=["password"])
+        locked, _ = self.archive(self.read_link.token)
+        self.assertNotEqual(locked.status_code, status.HTTP_200_OK)
+
+        self._unlock()
+        unlocked, names = self.archive(self.read_link.token)
+        self.assertEqual(unlocked.status_code, status.HTTP_200_OK)
+        self.assertEqual(names, ["Sub/in.txt"])
+        self.assertIn("private", unlocked["Cache-Control"])
+
+    def test_an_archive_records_a_view(self):
+        self.archive(self.read_link.token)
+
+        self.read_link.refresh_from_db()
+        self.assertEqual(self.read_link.view_count, 1)
+
+
+class SharedLinkExpiryMetaTests(SharedFolderReadTests):
+    def test_meta_says_when_the_link_stops_opening(self):
+        self.read_link.expires_at = timezone.now() + timedelta(days=3)
+        self.read_link.save(update_fields=["expires_at"])
+
+        resp = self.client.get(f"/api/v1/files/shared/{self.read_link.token}")
+
+        self.assertEqual(
+            resp.json()["expires_at"],
+            self.read_link.expires_at.astimezone(UTC)
+            .isoformat()
+            .replace("+00:00", "Z"),
+        )
+
+    def test_a_link_without_expiry_says_null(self):
+        resp = self.client.get(f"/api/v1/files/shared/{self.read_link.token}")
+
+        self.assertIsNone(resp.json()["expires_at"])

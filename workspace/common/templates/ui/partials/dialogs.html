@@ -5,7 +5,7 @@
 <dialog id="app-dialog-confirm" class="modal">
   <div class="modal-box">
     {% translate "Confirm" as default_title %}
-    {% include "ui/partials/dialog_header.html" with icon_id="app-dialog-confirm-icon" title=default_title title_id="app-dialog-confirm-title" class="mb-0" only %}
+    {% include "ui/partials/dialog_header.html" with icon_id="app-dialog-confirm-icon" title=default_title title_id="app-dialog-confirm-title" class="mb-0" close_form=True only %}
     <p
       id="app-dialog-confirm-message"
       class="py-2 mt-2 wrap-break-word"
@@ -38,7 +38,7 @@
 <dialog id="app-dialog-prompt" class="modal">
   <div class="modal-box">
     {% translate "Input" as default_title %}
-    {% include "ui/partials/dialog_header.html" with icon_id="app-dialog-prompt-icon" title=default_title title_id="app-dialog-prompt-title" class="mb-0" only %}
+    {% include "ui/partials/dialog_header.html" with icon_id="app-dialog-prompt-icon" title=default_title title_id="app-dialog-prompt-title" class="mb-0" close_form=True only %}
     <p id="app-dialog-prompt-message" class="text-sm text-base-content/70"></p>
     <input
       id="app-dialog-prompt-input"
@@ -80,7 +80,7 @@
 <dialog id="app-dialog-select" class="modal">
   <div class="modal-box">
     {% translate "Select" as default_title %}
-    {% include "ui/partials/dialog_header.html" with icon_id="app-dialog-select-icon" title=default_title title_id="app-dialog-select-title" class="mb-0" only %}
+    {% include "ui/partials/dialog_header.html" with icon_id="app-dialog-select-icon" title=default_title title_id="app-dialog-select-title" class="mb-0" close_form=True only %}
     <p id="app-dialog-select-message" class="text-sm text-base-content/70"></p>
     <select id="app-dialog-select-input" class="select w-full mt-4"></select>
     <label
@@ -122,7 +122,7 @@
 <dialog id="app-dialog-message" class="modal">
   <div class="modal-box">
     {% translate "Message" as default_title %}
-    {% include "ui/partials/dialog_header.html" with icon_id="app-dialog-message-icon" title=default_title title_id="app-dialog-message-title" class="mb-0" only %}
+    {% include "ui/partials/dialog_header.html" with icon_id="app-dialog-message-icon" title=default_title title_id="app-dialog-message-title" class="mb-0" close_form=True only %}
     <div
       id="app-dialog-message-message"
       class="py-2 mt-2 wrap-break-word whitespace-pre-line"

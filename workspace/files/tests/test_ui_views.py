@@ -580,27 +580,50 @@ class SharedFolderListingTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertNotContains(resp, 'id="shared-listing"')
 
-    def test_more_children_than_the_page_size_are_truncated(self):
+    def test_more_children_than_the_page_size_are_paged(self):
         bulk_root = File.objects.create(
             owner=self.owner, name="Bulk", node_type=File.NodeType.FOLDER
         )
         link = FileShareLink.objects.create(
             file=bulk_root, created_by=self.owner, mode=FileShareLink.Mode.READ
         )
-        for index in range(SHARED_FOLDER_PAGE_SIZE + 5):
-            File.objects.create(
+        File.objects.bulk_create(
+            File(
                 owner=self.owner,
                 name=f"f{index:04}.txt",
                 node_type=File.NodeType.FILE,
                 parent=bulk_root,
+                path=f"Bulk/f{index:04}.txt",
             )
-        resp = self.client.get(f"/files/shared/{link.token}")
-        self.assertEqual(resp.status_code, 200)
-        content = resp.content.decode()
-        self.assertEqual(content.count('title="Download"'), SHARED_FOLDER_PAGE_SIZE)
-        self.assertContains(
-            resp, f"Only the first {SHARED_FOLDER_PAGE_SIZE} entries are shown."
+            for index in range(SHARED_FOLDER_PAGE_SIZE + 5)
         )
+
+        first = self.client.get(f"/files/shared/{link.token}")
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(len(first.context["entries"]), SHARED_FOLDER_PAGE_SIZE)
+        self.assertEqual(first.context["prev_page_url"], "")
+        self.assertIn("page=2", first.context["next_page_url"])
+        self.assertContains(
+            first, f"1-{SHARED_FOLDER_PAGE_SIZE} of {SHARED_FOLDER_PAGE_SIZE + 5}"
+        )
+
+        second = self.client.get(first.context["next_page_url"])
+        names = [entry["name"] for entry in second.context["entries"]]
+        self.assertEqual(
+            names,
+            [
+                f"f{index:04}.txt"
+                for index in range(SHARED_FOLDER_PAGE_SIZE, SHARED_FOLDER_PAGE_SIZE + 5)
+            ],
+        )
+        self.assertEqual(second.context["next_page_url"], "")
+
+        past_the_end = self.client.get(f"/files/shared/{link.token}", {"page": 99})
+        self.assertEqual(past_the_end.context["page"], 2)
+        for garbage in ("x", "-3", ""):
+            with self.subTest(page=garbage):
+                resp = self.client.get(f"/files/shared/{link.token}", {"page": garbage})
+                self.assertEqual(resp.context["page"], 1)
 
     def test_password_protected_fragment_request_without_a_token_has_no_listing(self):
         """A raw X-Alpine-Request must not bypass the password gate.
@@ -752,6 +775,176 @@ class SharedFolderListingTests(TestCase):
         self.root.refresh_from_db()
         self.assertNotContains(resp, self.root.path)
         self.assertNotContains(resp, "TopSecretParent")
+
+
+class SharedFolderBrowsingTests(TestCase):
+    """What a visitor chooses on a public listing: the presentation, the
+    order and a search in the folder, and what the page tells them."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="browseowner", email="browseowner@example.com", password="pw"
+        )
+        self.root = File.objects.create(
+            owner=self.owner, name="Holiday", node_type=File.NodeType.FOLDER
+        )
+        self.link = FileShareLink.objects.create(file=self.root, created_by=self.owner)
+
+    def add(self, name, parent=None, **fields):
+        return File.objects.create(
+            owner=self.owner,
+            name=name,
+            node_type=File.NodeType.FILE,
+            parent=parent or self.root,
+            **fields,
+        )
+
+    def get(self, **params):
+        return self.client.get(f"/files/shared/{self.link.token}", params)
+
+    def test_a_folder_of_photos_opens_in_the_grid(self):
+        self.add("beach.jpg", category="image")
+        self.add("sunset.jpg", category="image")
+        self.add("dive.mp4", category="video")
+        self.add("notes.txt", category="text")
+
+        resp = self.get()
+
+        self.assertEqual(resp.context["view_mode"], "grid")
+        self.assertContains(resp, "grid-cols-2")
+
+    def test_a_folder_of_documents_opens_in_the_list(self):
+        self.add("beach.jpg", category="image")
+        self.add("report.pdf", category="document")
+        self.add("notes.txt", category="text")
+
+        self.assertEqual(self.get().context["view_mode"], "list")
+
+    def test_the_visitor_choice_wins_over_the_folder(self):
+        self.add("beach.jpg", category="image")
+
+        resp = self.get(view="list")
+
+        self.assertEqual(resp.context["view_mode"], "list")
+
+    def test_a_folder_left_to_itself_hands_no_view_on(self):
+        sub = File.objects.create(
+            owner=self.owner,
+            name="Docs",
+            node_type=File.NodeType.FOLDER,
+            parent=self.root,
+        )
+        self.add("beach.jpg", category="image")
+        self.add("beach2.jpg", category="image")
+
+        resp = self.get()
+
+        entry = next(e for e in resp.context["entries"] if e["uuid"] == sub.uuid)
+        self.assertNotIn("view=", entry["url"])
+
+    def test_an_order_reverses_the_files_and_keeps_the_folders_first(self):
+        sub = File.objects.create(
+            owner=self.owner,
+            name="Zeta",
+            node_type=File.NodeType.FOLDER,
+            parent=self.root,
+        )
+        for name in ("a.txt", "b.txt", "c.txt"):
+            self.add(name)
+
+        resp = self.get(ordering="-name")
+
+        self.assertEqual(
+            [e["name"] for e in resp.context["entries"]],
+            ["Zeta", "c.txt", "b.txt", "a.txt"],
+        )
+        entry = next(e for e in resp.context["entries"] if e["uuid"] == sub.uuid)
+        self.assertIn("ordering=-name", entry["url"])
+        active = [c["label"] for c in resp.context["ordering_choices"] if c["active"]]
+        self.assertEqual(active, ["Name (Z to A)"])
+
+    def test_largest_first(self):
+        self.add("small.bin", size=10)
+        self.add("big.bin", size=1000)
+        self.add("mid.bin", size=100)
+
+        resp = self.get(ordering="-size")
+
+        self.assertEqual(
+            [e["name"] for e in resp.context["entries"]],
+            ["big.bin", "mid.bin", "small.bin"],
+        )
+
+    def test_an_unknown_order_falls_back_to_the_name(self):
+        for name in ("b.txt", "a.txt"):
+            self.add(name)
+
+        resp = self.get(ordering="password")
+
+        self.assertEqual(
+            [e["name"] for e in resp.context["entries"]], ["a.txt", "b.txt"]
+        )
+
+    def test_the_viewer_steps_through_the_files_in_the_order_picked(self):
+        a, b, c = (self.add(name) for name in ("a.txt", "b.txt", "c.txt"))
+
+        resp = self.get(node=str(b.uuid), ordering="-name")
+
+        self.assertIn(f"node={c.uuid}", resp.context["prev_url"])
+        self.assertIn(f"node={a.uuid}", resp.context["next_url"])
+        self.assertIn("ordering=-name", resp.context["next_url"])
+
+    def test_a_search_narrows_the_folder_by_name_ignoring_case_and_accents(self):
+        self.add("Réunion.txt")
+        self.add("Budget.txt")
+        sub = File.objects.create(
+            owner=self.owner,
+            name="Archive",
+            node_type=File.NodeType.FOLDER,
+            parent=self.root,
+        )
+        self.add("reunion-old.txt", parent=sub)
+
+        resp = self.get(q="reunion")
+
+        self.assertEqual([e["name"] for e in resp.context["entries"]], ["Réunion.txt"])
+        self.assertEqual(resp.context["search_query"], "reunion")
+
+    def test_a_search_matching_nothing_says_so(self):
+        self.add("Budget.txt")
+
+        resp = self.get(q="holiday")
+
+        self.assertContains(resp, "No matching items")
+        self.assertContains(resp, 'name="q"')
+
+    def test_the_archive_button_downloads_the_folder_on_screen(self):
+        self.add("beach.jpg")
+
+        resp = self.get()
+
+        self.assertContains(
+            resp,
+            f"/api/v1/files/shared/{self.link.token}/download?file={self.root.uuid}",
+        )
+
+    def test_an_empty_folder_offers_no_archive(self):
+        self.assertNotContains(self.get(), "data-shared-archive")
+
+    def test_the_visitor_sees_when_the_link_expires(self):
+        self.link.expires_at = timezone.now() + timedelta(days=3)
+        self.link.save(update_fields=["expires_at"])
+
+        resp = self.get()
+
+        self.assertContains(resp, "data-shared-expiry")
+        self.assertContains(
+            resp,
+            date_filter(timezone.localtime(self.link.expires_at), "DATETIME_FORMAT"),
+        )
+
+    def test_a_link_without_expiry_names_none(self):
+        self.assertNotContains(self.get(), "data-shared-expiry")
 
 
 class SharedFileSiblingTests(TestCase):

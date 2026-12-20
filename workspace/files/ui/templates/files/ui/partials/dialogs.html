@@ -5,7 +5,7 @@
 <dialog id="create-file-dialog" class="modal">
   <div class="modal-box" x-data="{ fileType: 'txt' }">
     {% translate "Create New File" as create_file_title %}
-    {% include "ui/partials/dialog_header.html" with icon="file-plus" title=create_file_title only %}
+    {% include "ui/partials/dialog_header.html" with icon="file-plus" title=create_file_title close_form=True only %}
     <form
       @submit.prevent="$dispatch('create-file', { name: $refs.fileName.value, fileType, customExt: $refs.customExt ? $refs.customExt.value : '' })"
     >
@@ -14,6 +14,7 @@
           <span>{% translate "File name" %}</span>
         </label>
         <input
+          autofocus
           x-ref="fileName"
           type="text"
           placeholder="{% translate 'notes' %}"

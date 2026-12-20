@@ -318,6 +318,7 @@ class PublicShareLinkAPITests(APITestCase):
                 "allows_read",
                 "allows_upload",
                 "has_password",
+                "expires_at",
                 "created_by_name",
                 "max_file_bytes",
                 "mime_type",

@@ -1,0 +1,28 @@
+{% load i18n %}
+{# Opened by the "Change icon" action (window event open-folder-icon, {uuid}); see folderIconDialog() in files/ui/js/folder_icon_dialog.js. #}
+<dialog
+  id="folder-icon-dialog"
+  class="modal"
+  x-data="folderIconDialog()"
+  @open-folder-icon.window="openFor($event.detail)"
+>
+  <div class="modal-box max-w-md">
+    {% translate "Change icon" as folder_icon_title %}
+    {% include "ui/partials/dialog_header.html" with icon="palette" title=folder_icon_title subtitle_expr="name" close_form=True only %}
+    <div class="flex justify-center mb-4">
+      <div
+        class="w-14 h-14 flex items-center justify-center bg-base-200 rounded-xl"
+        x-ref="previewIcon"
+      ></div>
+    </div>
+    {% include "ui/partials/icon_picker.html" %}
+    <div class="modal-action">
+      <form method="dialog">
+        <button type="submit" class="btn btn-module btn-sm">{% translate "Done" %}</button>
+      </form>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop">
+    <button type="submit">{% translate "close" %}</button>
+  </form>
+</dialog>

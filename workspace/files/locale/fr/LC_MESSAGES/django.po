@@ -2901,3 +2901,70 @@ msgstr "Gardée"
 #: ui/templates/files/ui/partials/storage_dialog.html
 msgid "Move to…"
 msgstr "Déplacer vers…"
+
+#: actions/organize.py ui/templates/files/ui/partials/folder_icon_dialog.html
+msgid "Change icon"
+msgstr "Changer l’icône"
+
+#: ui/templates/files/ui/partials/shared_listing.html
+msgid "Search this folder"
+msgstr "Chercher dans ce dossier"
+
+#: ui/templates/files/ui/partials/shared_listing.html
+msgid "Clear the search"
+msgstr "Effacer la recherche"
+
+#: ui/templates/files/ui/partials/shared_listing.html
+#, python-format
+msgid "Nothing here has \"%(query)s\" in its name."
+msgstr "Aucun nom ici ne contient « %(query)s »."
+
+#: ui/templates/files/ui/partials/shared_listing.html
+msgid "Pages"
+msgstr "Pages"
+
+#: ui/templates/files/ui/partials/shared_listing.html
+#, python-format
+msgid "%(first)s-%(last)s of %(total)s"
+msgstr "%(first)s-%(last)s sur %(total)s"
+
+#: ui/templates/files/ui/partials/viewer_filmstrip.html
+msgid "Filmstrip"
+msgstr "Pellicule"
+
+#: ui/templates/files/ui/shared_page.html
+#, python-format
+msgid "Available until %(date)s"
+msgstr "Disponible jusqu’au %(date)s"
+
+#: ui/templates/files/ui/shared_page.html
+msgid "Download all (ZIP)"
+msgstr "Tout télécharger (ZIP)"
+
+#: ui/views.py
+msgid "Name (A to Z)"
+msgstr "Nom (A à Z)"
+
+#: ui/views.py
+msgid "Name (Z to A)"
+msgstr "Nom (Z à A)"
+
+#: ui/views.py
+msgid "Newest first"
+msgstr "Plus récents d’abord"
+
+#: ui/views.py
+msgid "Oldest first"
+msgstr "Plus anciens d’abord"
+
+#: ui/views.py
+msgid "Largest first"
+msgstr "Plus gros d’abord"
+
+#: ui/views.py
+msgid "Smallest first"
+msgstr "Plus petits d’abord"
+
+#: views/files.py
+msgid "Only a folder takes an icon and a color."
+msgstr "Seul un dossier prend une icône et une couleur."

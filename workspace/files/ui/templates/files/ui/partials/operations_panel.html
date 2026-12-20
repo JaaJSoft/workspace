@@ -21,7 +21,7 @@
 {{ operation_item_limit|json_script:"file-operations-item-limit" }}
 <section
   x-data
-  x-init="$store.fileOperations.restore()"
+  x-init="$store.fileOperations.restore(); window.AppAlert.reserveCorner($el)"
   x-show="$store.uploads.items.length || $store.fileOperations.rows.length"
   x-cloak
   x-transition:enter="transition ease-out duration-200"

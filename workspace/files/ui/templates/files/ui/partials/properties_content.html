@@ -191,7 +191,7 @@ Context:
       </div>
     {% endif %}
 
-    {% if file.node_type == "folder" and is_owner %}
+    {% if can_customize_icon %}
       <!-- Customize Icon -->
       <div class="divider my-0 text-xs text-base-content/40">{% translate "Customize Icon" %}</div>
 

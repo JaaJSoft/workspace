@@ -116,12 +116,23 @@
         <!-- Save -->
         <button
           type="button"
-          class="btn btn-ghost btn-xs"
+          class="btn btn-module btn-xs"
           :disabled="!isDirty || saveStatus === 'saving' || staleConflict"
           @click="save()"
           title="{% translate 'Save (Ctrl+S)' %}"
         >
-          <i data-lucide="save" class="w-3.5 h-3.5"></i>
+          <span
+            x-show="saveStatus === 'saving'"
+            class="loading loading-spinner loading-xs"
+          ></span>
+          <span
+            x-show="saveStatus !== 'saving'"
+            class="inline-flex"
+          ><i
+            data-lucide="save"
+            class="w-3.5 h-3.5"
+          ></i></span>
+          {% translate "Save" %}
         </button>
       </div>
     {% endif %}

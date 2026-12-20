@@ -13,6 +13,8 @@
 const SLIDESHOW_INTERVALS = [3, 5, 10];
 const SLIDESHOW_DEFAULT_INTERVAL = 5;
 const SLIDESHOW_STORAGE_KEY = 'files.slideshowInterval';
+// The viewers (data-viewer of a row) of the files a slideshow is offered on.
+const SLIDESHOW_VIEWERS = ['image', 'video'];
 // The pointer at rest this long hides the controls and the cursor.
 const SLIDESHOW_IDLE_MS = 2500;
 
@@ -40,8 +42,17 @@ window.viewerSlideshowMixin = function viewerSlideshowMixin() {
     _slideshowAtEnd: false,
     _slideshowFullscreen: false,
 
+    // Offered on a photo or a video only: a note or a PDF in the same
+    // folder is something to read, not to watch go by.
     canSlideshow() {
-      return this.slideshowEnabled && this.open && !this.panelEditing && this._totalViewable() > 1;
+      return this.slideshowEnabled && this.open && !this.panelEditing &&
+        this._totalViewable() > 1 && SLIDESHOW_VIEWERS.includes(this._shownViewer());
+    },
+
+    _shownViewer() {
+      const current = this.fileUuid;
+      const item = this._getViewableFiles().find((entry) => entry.uuid === current);
+      return item ? item.viewer : '';
     },
 
     toggleSlideshow() {

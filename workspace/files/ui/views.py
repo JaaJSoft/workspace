@@ -1,10 +1,11 @@
 import json
+from dataclasses import dataclass
 from urllib.parse import quote, urlencode
 
 from csp.decorators import csp
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
-from django.db.models import Exists, OuterRef
+from django.db.models import Case, Count, Exists, OuterRef, Q, Value, When
 from django.db.models.functions import Lower
 from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import redirect, render
@@ -19,6 +20,7 @@ from django.views.decorators.http import require_GET
 from workspace.common.charts import donut_chart
 from workspace.common.prefetch import prefetchable
 from workspace.common.uuids import parse_uuid_or_none
+from workspace.files.actions import ActionRegistry
 from workspace.files.properties_sections import render_properties_sections
 from workspace.files.queries import (
     FilePermission,
@@ -96,6 +98,21 @@ MAX_EVENTS_LIMIT = 200
 # A public share link has no authentication behind it, so an unbounded
 # listing would let anyone turn one link into a folder-dump DoS.
 SHARED_FOLDER_PAGE_SIZE = 200
+# The orders the public listing offers, folders first in each; the last
+# field makes the order total, so a page never repeats or skips a row.
+SHARED_ORDERINGS = {
+    "name": (Lower("name"), "pk"),
+    "-name": (Lower("name").desc(), "-pk"),
+    "modified": ("updated_at", "pk"),
+    "-modified": ("-updated_at", "-pk"),
+    "size": ("size", Lower("name"), "pk"),
+    "-size": ("-size", Lower("name"), "pk"),
+}
+SHARED_DEFAULT_ORDERING = "name"
+SHARED_SEARCH_MAX_LENGTH = 100
+# The kinds of file (File.category) a public folder opens in the grid for,
+# when most of its files are of them.
+SHARED_GRID_CATEGORIES = ("image", "video")
 # How many nodes one ?nodes= request of a listing may name. Past it the whole
 # listing is re-rendered instead, and the list has to fit in a request line.
 LISTING_NODES_LIMIT = 50
@@ -810,6 +827,9 @@ def properties(request, uuid):
             "file": file_obj,
             "file_path": visible_path(file_obj, perm),
             "is_owner": is_owner,
+            "can_customize_icon": ActionRegistry.is_action_available(
+                "customize_icon", request.user, file_obj, permission=perm
+            ),
             "is_favorite": is_favorite,
             "is_pinned": is_pinned,
             "children_count": children_count,
@@ -1271,25 +1291,46 @@ def file_card(request, uuid):
     )
 
 
-def _shared_view_mode(request):
-    """The public listing's presentation: 'list' unless ?view=grid asks otherwise.
+@dataclass(frozen=True)
+class _SharedBrowse:
+    """What the visitor chose on a public listing, which every link the page
+    builds carries on: the presentation they picked (None leaves each
+    folder to its own, see ``_shared_folder_view``) and the order.
 
-    Any other value - including missing or malformed input - falls back to
-    'list' rather than erroring, matching the query-parameter parsing rule
-    for a value that only ever toggles a display preference.
+    A value that names nothing on offer falls back to the default rather
+    than erroring: both only ever change how the page looks.
     """
-    return "grid" if request.GET.get("view") == "grid" else "list"
+
+    view: str | None = None
+    ordering: str = SHARED_DEFAULT_ORDERING
+
+    @classmethod
+    def from_request(cls, request):
+        view = request.GET.get("view")
+        ordering = request.GET.get("ordering")
+        return cls(
+            view=view if view in ("list", "grid") else None,
+            ordering=(
+                ordering if ordering in SHARED_ORDERINGS else SHARED_DEFAULT_ORDERING
+            ),
+        )
+
+    def query(self, **params):
+        query = {key: value for key, value in params.items() if value}
+        if self.view:
+            query["view"] = self.view
+        if self.ordering != SHARED_DEFAULT_ORDERING:
+            query["ordering"] = self.ordering
+        return query
 
 
-def _shared_page_url(path, view_mode=None, **params):
-    """A link back to *path* (the share page itself).
+def _shared_page_url(path, browse, **params):
+    """A link back to *path* (the share page itself), carrying *browse*.
 
-    Used for folder navigation, breadcrumbs and the view-mode toggle, so
-    choosing grid or list survives following any link the page builds.
+    Used for folder navigation, breadcrumbs, the view toggle and the sort
+    menu, so a presentation and an order chosen once survive every link.
     """
-    query = dict(params)
-    if view_mode:
-        query["view"] = view_mode
+    query = browse.query(**params)
     return f"{path}?{urlencode(query)}" if query else path
 
 
@@ -1299,7 +1340,7 @@ def _shared_action_url(token, suffix, **params):
     return f"/api/v1/files/shared/{token}{suffix}" + (f"?{qs}" if qs else "")
 
 
-def _shared_breadcrumbs(root, node, path, view_mode):
+def _shared_breadcrumbs(root, node, path, browse):
     """Trail from the link's own root down to *node* - never above it."""
     trail = []
     current = node
@@ -1312,7 +1353,7 @@ def _shared_breadcrumbs(root, node, path, view_mode):
     crumbs = [
         {
             "label": n.name,
-            "url": _shared_page_url(path, view_mode, node=n.uuid),
+            "url": _shared_page_url(path, browse, node=n.uuid),
         }
         for n in trail[:-1]
     ]
@@ -1320,7 +1361,27 @@ def _shared_breadcrumbs(root, node, path, view_mode):
     return crumbs
 
 
-def _shared_file_siblings(link, target, path, view_mode):
+def _shared_children(link, folder, ordering=SHARED_DEFAULT_ORDERING):
+    """What the public listing shows of *folder*, in *ordering*.
+
+    The same namespace predicate resolve_within uses, so a row can never be
+    listed and then 404 when the visitor opens it.
+    """
+    return (
+        File.objects.filter(
+            tree_q(link.file.owner_id, link.file.group_id),
+            parent=folder,
+            deleted_at__isnull=True,
+        )
+        .exclude(node_type=File.NodeType.SHORTCUT)
+        .order_by(
+            Case(When(node_type=File.NodeType.FOLDER, then=Value(0)), default=Value(1)),
+            *SHARED_ORDERINGS[ordering],
+        )
+    )
+
+
+def _shared_file_siblings(link, target, path, browse):
     """Previous and next file around *target* in its folder's listing order.
 
     Files only, folders are never a neighbour, and only inside the share:
@@ -1331,13 +1392,8 @@ def _shared_file_siblings(link, target, path, view_mode):
     if target.node_type == File.NodeType.FOLDER or target.pk == link.file.pk:
         return "", "", 0, 0
     uuids = list(
-        File.objects.filter(
-            tree_q(link.file.owner_id, link.file.group_id),
-            parent_id=target.parent_id,
-            node_type=File.NodeType.FILE,
-            deleted_at__isnull=True,
-        )
-        .name_ordered()
+        _shared_children(link, target.parent_id, browse.ordering)
+        .filter(node_type=File.NodeType.FILE)
         .values_list("uuid", flat=True)
     )
     try:
@@ -1348,7 +1404,7 @@ def _shared_file_siblings(link, target, path, view_mode):
     def url_for(i):
         if not 0 <= i < len(uuids):
             return ""
-        return _shared_page_url(path, view_mode, node=uuids[i])
+        return _shared_page_url(path, browse, node=uuids[i])
 
     return url_for(index - 1), url_for(index + 1), index + 1, len(uuids)
 
@@ -1371,8 +1427,42 @@ def _resolve_shared_target(link, request):
     return node
 
 
-def _shared_folder_listing_context(link, current, request, view_mode):
-    """Children of *current*, capped at ``SHARED_FOLDER_PAGE_SIZE``.
+def _shared_folder_view(link, folder):
+    """The presentation *folder* opens in when the visitor picked none: the
+    grid when most of its files are photos or videos, the list otherwise."""
+    counts = _shared_children(link, folder).aggregate(
+        files=Count("pk", filter=Q(node_type=File.NodeType.FILE)),
+        media=Count(
+            "pk",
+            filter=Q(node_type=File.NodeType.FILE, category__in=SHARED_GRID_CATEGORIES),
+        ),
+    )
+    return "grid" if counts["media"] * 2 > counts["files"] else "list"
+
+
+def _shared_ordering_labels():
+    """What the sort menu of the public listing calls each order."""
+    return {
+        "name": _("Name (A to Z)"),
+        "-name": _("Name (Z to A)"),
+        "-modified": _("Newest first"),
+        "modified": _("Oldest first"),
+        "-size": _("Largest first"),
+        "size": _("Smallest first"),
+    }
+
+
+def _shared_page_number(request):
+    """The listing page ``?page=`` asks for; 1 for anything but a number."""
+    try:
+        return max(1, int(request.GET.get("page", 1)))
+    except ValueError:
+        return 1
+
+
+def _shared_folder_listing_context(link, current, request, browse):
+    """One page of *current*'s children, ``SHARED_FOLDER_PAGE_SIZE`` long,
+    in the visitor's order and narrowed to the names holding ``?q=``.
 
     Every entry's ``url`` reopens the share page at that node through
     ``?node=`` - a folder to browse into or a file to view, both handled by
@@ -1382,22 +1472,31 @@ def _shared_folder_listing_context(link, current, request, view_mode):
     browser only ever see those, never the File model itself.
     """
     token = link.token
-    # Same namespace predicate resolve_within uses, so a row can never be listed
-    # and then 404 when the visitor clicks it. with_scan avoids a query per
-    # row when is_quarantined() below reads the scan verdict.
+    path = request.path
+    query = request.GET.get("q", "").strip()[:SHARED_SEARCH_MAX_LENGTH]
+    rows = _shared_children(link, current, browse.ordering)
+    if query:
+        rows = rows.filter(name__ficontains=query)
+    total = rows.count()
+    page_count = max(1, -(-total // SHARED_FOLDER_PAGE_SIZE))
+    page = min(_shared_page_number(request), page_count)
+    offset = (page - 1) * SHARED_FOLDER_PAGE_SIZE
+    # with_scan avoids a query per row when is_quarantined() below reads the
+    # scan verdict.
     children = list(
-        with_scan(
-            with_sensitivity(
-                File.objects.filter(
-                    tree_q(link.file.owner_id, link.file.group_id),
-                    parent=current,
-                    deleted_at__isnull=True,
-                ).exclude(node_type=File.NodeType.SHORTCUT)
-            ).name_ordered("-node_type")
-        )[: SHARED_FOLDER_PAGE_SIZE + 1]
+        with_scan(with_sensitivity(rows))[offset : offset + SHARED_FOLDER_PAGE_SIZE]
     )
-    has_more = len(children) > SHARED_FOLDER_PAGE_SIZE
-    children = children[:SHARED_FOLDER_PAGE_SIZE]
+
+    def page_url(number):
+        if not 1 <= number <= page_count:
+            return ""
+        return _shared_page_url(
+            path,
+            browse,
+            node=current.uuid,
+            q=query,
+            page=number if number > 1 else None,
+        )
 
     entries = []
     for node in children:
@@ -1420,7 +1519,7 @@ def _shared_folder_listing_context(link, current, request, view_mode):
                 "modified": node.updated_at,
                 "is_quarantined": False if is_dir else node.is_quarantined(),
                 "sensitive_level": node.sensitive_level or 0,
-                "url": _shared_page_url(request.path, view_mode, node=node.uuid),
+                "url": _shared_page_url(path, browse, node=node.uuid),
                 "download_url": (
                     None
                     if is_dir
@@ -1437,9 +1536,38 @@ def _shared_folder_listing_context(link, current, request, view_mode):
             }
         )
 
+    in_folder = {"node": current.uuid, "q": query}
     return {
         "entries": entries,
-        "has_more": has_more,
+        "view_mode": browse.view or _shared_folder_view(link, current),
+        "search_query": query,
+        "total": total,
+        "page": page,
+        "page_count": page_count,
+        "first_index": offset + 1,
+        "last_index": offset + len(entries),
+        "prev_page_url": page_url(page - 1),
+        "next_page_url": page_url(page + 1),
+        "ordering_choices": [
+            {
+                "label": label,
+                "url": _shared_page_url(
+                    path, _SharedBrowse(browse.view, key), **in_folder
+                ),
+                "active": key == browse.ordering,
+            }
+            for key, label in _shared_ordering_labels().items()
+        ],
+        "clear_search_url": _shared_page_url(path, browse, node=current.uuid),
+        "list_view_url": _shared_page_url(
+            path, _SharedBrowse("list", browse.ordering), **in_folder
+        ),
+        "grid_view_url": _shared_page_url(
+            path, _SharedBrowse("grid", browse.ordering), **in_folder
+        ),
+        "archive_url": _shared_action_url(token, "/download", file=current.uuid),
+        # What the search form sends back besides the text.
+        "search_params": browse.query(node=current.uuid),
     }
 
 
@@ -1474,7 +1602,7 @@ def shared_file_view(request, token):
         link, presented_access_token(request, link)
     )
     unlocked = not link.has_password or password_verified
-    view_mode = _shared_view_mode(request)
+    browse = _SharedBrowse.from_request(request)
 
     # Every gate the full page enforces (read allowed, password satisfied)
     # must hold before ?node= is even looked at: mode drop never resolves
@@ -1543,7 +1671,7 @@ def shared_file_view(request, token):
     # ?node=) shows the trail down from the root.
     breadcrumbs = None
     if show_content and not (target.pk == link.file.pk and not is_folder):
-        breadcrumbs = _shared_breadcrumbs(link.file, target, request.path, view_mode)
+        breadcrumbs = _shared_breadcrumbs(link.file, target, request.path, browse)
 
     parent_url = ""
     if breadcrumbs and len(breadcrumbs) >= 2:
@@ -1553,7 +1681,7 @@ def shared_file_view(request, token):
     sibling_position = sibling_total = 0
     if show_viewer:
         prev_url, next_url, sibling_position, sibling_total = _shared_file_siblings(
-            link, target, request.path, view_mode
+            link, target, request.path, browse
         )
 
     context = {
@@ -1578,23 +1706,13 @@ def shared_file_view(request, token):
         "expired": False,
         "download_url": download_url,
         "new_tab_url": new_tab_url,
-        "view_mode": view_mode,
     }
     if show_dropzone:
         ceiling = settings.FILES_DROP_MAX_FILE_BYTES
         context["max_file_bytes"] = min(link.max_file_bytes or ceiling, ceiling)
 
     if show_listing:
-        context.update(_shared_folder_listing_context(link, target, request, view_mode))
-        # Both toggle links stay on the current folder, only flipping the
-        # presentation - the target's own uuid works whether it is the
-        # link's root or a node reached through ?node=.
-        context["list_view_url"] = _shared_page_url(
-            request.path, "list", node=target.uuid
-        )
-        context["grid_view_url"] = _shared_page_url(
-            request.path, "grid", node=target.uuid
-        )
+        context.update(_shared_folder_listing_context(link, target, request, browse))
 
     # A listing is entirely server-rendered here, so this is the only place
     # that would ever count it. A viewer target must not record here too:

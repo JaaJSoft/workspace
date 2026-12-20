@@ -137,7 +137,7 @@ class FileListView(ListCreateAPIView):
     patch=extend_schema(
         summary="Update a file or a folder",
         description=(
-            "Rename it, change its icon or its color, or mark it sensitive. "
+            "Rename it, change a folder's icon or its color, or mark it sensitive. "
             "Needs edit rights. Its bytes are replaced with a `PUT` on its "
             "`/content`, and it moves through `/api/v1/files/operations`."
         ),
@@ -173,6 +173,13 @@ class FileDetailView(RetrieveUpdateDestroyAPIView):
             )
         ):
             raise PermissionDenied(_("This file cannot be marked sensitive."))
+        if {
+            "icon",
+            "color",
+        } & serializer.validated_data.keys() and not ActionRegistry.is_action_available(
+            "customize_icon", user, node, permission=permission
+        ):
+            raise PermissionDenied(_("Only a folder takes an icon and a color."))
         # The only check a write without content gets against a stale page.
         expected = precondition_hash(self.request)
         if expected is not None and node.content_hash != expected:

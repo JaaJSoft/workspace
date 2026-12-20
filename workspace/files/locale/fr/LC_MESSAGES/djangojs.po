@@ -979,3 +979,7 @@ msgstr[1] ""
 msgstr[2] ""
 "%(count)s copies (%(size)s) vont à la corbeille ; celle que vous gardez "
 "reste en place. La place est libérée une fois la corbeille vidée."
+
+#: ui/static/files/ui/js/folder_icon_dialog.js
+msgid "Could not open this folder."
+msgstr "Impossible d’ouvrir ce dossier."

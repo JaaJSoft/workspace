@@ -63,6 +63,7 @@ class ActionRegistryTests(TestCase):
             "copy_link",
             "toggle_favorite",
             "toggle_pin",
+            "customize_icon",
             "toggle_sensitive",
             "manage_tags",
             "share",
@@ -340,6 +341,33 @@ class IsActionAvailableTests(TestCase):
                 permission=MANAGE,
             )
         )
+
+
+class CustomizeIconActionTests(TestCase):
+    """Who may change the icon and the color a folder is drawn with."""
+
+    def setUp(self):
+        self.user = User(pk=1)
+
+    def available(self, node, permission):
+        return ActionRegistry.is_action_available(
+            "customize_icon", self.user, node, permission=permission
+        )
+
+    def test_an_editor_of_a_folder_may(self):
+        self.assertTrue(self.available(_make_folder(self.user), EDIT))
+        self.assertTrue(self.available(_make_folder(self.user), MANAGE))
+
+    def test_who_only_reads_or_writes_into_it_may_not(self):
+        self.assertFalse(self.available(_make_folder(self.user), WRITE))
+        self.assertFalse(self.available(_make_folder(self.user), VIEW))
+
+    def test_a_file_is_drawn_with_its_type_icon(self):
+        self.assertFalse(self.available(_make_file(self.user), MANAGE))
+
+    def test_a_trashed_folder_may_not(self):
+        folder = _make_folder(self.user, deleted_at=timezone.now())
+        self.assertFalse(self.available(folder, MANAGE))
 
 
 class SerializerIntegrationTests(APITestCase):

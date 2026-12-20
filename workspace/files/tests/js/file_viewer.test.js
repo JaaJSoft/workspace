@@ -986,3 +986,57 @@ test('a lock let go loads even such a panel again: opened read-only, it can now 
 
   assert.equal(loads.length, 2);
 });
+
+function galleryRow(attrs, dataset) {
+  return { getAttribute: (name) => (name in attrs ? attrs[name] : null), dataset };
+}
+
+test('a filmstrip item reads its thumbnail, icon and sensitivity off its row', () => {
+  const { shell } = makeShell();
+  const filesRow = galleryRow(
+    { 'data-uuid': 'a', 'data-display-name': 'notes.md', 'data-file-type': 'markdown' },
+    { viewer: 'markdown', thumbnail: '', icon: 'file-text', sensitiveLevel: '0' },
+  );
+  const tile = galleryRow(
+    { 'data-uuid': 'b', 'data-display-name': 'beach.jpg', 'data-file-type': 'jpeg' },
+    { viewer: 'image', thumbnail: '/t/b?size=128', sensitive: '2' },
+  );
+  const video = galleryRow(
+    { 'data-uuid': 'c', 'data-display-name': 'clip.mp4', 'data-file-type': 'mp4' },
+    { viewer: 'video', thumbnail: '' },
+  );
+
+  const fromRow = shell._item(filesRow);
+  assert.deepStrictEqual(
+    [fromRow.thumbnail, fromRow.icon, fromRow.sensitive],
+    ['', 'file-text', 0],
+  );
+  const fromTile = shell._item(tile);
+  assert.deepStrictEqual(
+    [fromTile.thumbnail, fromTile.icon, fromTile.sensitive],
+    ['/t/b?size=128', 'image', 2],
+  );
+  assert.equal(shell._item(video).icon, 'video');
+});
+
+test('the filmstrip shows the files around the one on screen, none for a lone file', () => {
+  const { shell } = makeShell();
+  const uuids = Array.from({ length: 40 }, (_, i) => `f${i}`);
+  shell._getViewableFiles = () => uuids.map((uuid) => ({ uuid }));
+
+  shell.fileUuid = 'f20';
+  const around = Array.from(shell.filmstripItems(), (item) => item.uuid);
+  assert.equal(around.length, 25);
+  assert.equal(around[0], 'f8');
+  assert.equal(around[24], 'f32');
+
+  shell.fileUuid = 'f1';
+  assert.equal(shell.filmstripItems()[0].uuid, 'f0');
+
+  shell.fileUuid = 'elsewhere';
+  assert.equal(shell.filmstripItems().length, 0);
+
+  shell._getViewableFiles = () => [{ uuid: 'f0' }];
+  shell.fileUuid = 'f0';
+  assert.equal(shell.filmstripItems().length, 0);
+});

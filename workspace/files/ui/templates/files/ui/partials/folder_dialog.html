@@ -3,7 +3,7 @@
 <dialog id="create-folder-dialog" class="modal">
   <div class="modal-box" x-data="{ folderName: '' }">
     {% translate "Create New Folder" as create_folder_title %}
-    {% include "ui/partials/dialog_header.html" with icon="folder-plus" title=create_folder_title only %}
+    {% include "ui/partials/dialog_header.html" with icon="folder-plus" title=create_folder_title close_form=True only %}
     <form
       @submit.prevent="window.dispatchEvent(new CustomEvent('create-folder', { detail: { name: folderName } }))"
     >
@@ -12,6 +12,7 @@
           <span>{% translate "Folder name" %}</span>
         </label>
         <input
+          autofocus
           x-model="folderName"
           type="text"
           placeholder="{% translate 'New folder' %}"

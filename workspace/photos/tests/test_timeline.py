@@ -1029,32 +1029,66 @@ class CaptureOrderTests(TimelineTestCase):
             ["aug3.jpg", "aug2.jpg"],
         )
 
-    def test_a_span(self):
+    def test_a_span_reads_the_index_between_its_two_ends(self):
+        # Bounded at one end only, the index is read from there to the end
+        # of the library: every span would cost the photos above or below
+        # it. Between its ends, SQLite reads the stretch backward, in order,
+        # or forward and then sorts it: which one changes with its version
+        # and with how many conditions the view adds, and costs the span
+        # either way.
         first = parse_cursor(encode_cursor(File.objects.get(name="jul14-12.jpg")))
         last = parse_cursor(encode_cursor(self.jul13))
+        spans = []
 
-        self._unsorted(
-            lambda: timeline_span(self._files(), first, last, UTC, self._tiles),
-            ["jul14-12.jpg", "jul14-9.jpg", "jul13.jpg"],
+        ran = plans(
+            lambda: spans.append(
+                timeline_span(self._files(), first, last, UTC, self._tiles)
+            )
         )
 
-    def test_a_span_bounds_what_the_index_reads_at_both_ends(self):
-        # Bounded at one end only, the index is read from there to the end
-        # of the library: every span costs the photos above or below it.
-        first = parse_cursor(encode_cursor(File.objects.get(name="jul14-12.jpg")))
-        last = parse_cursor(encode_cursor(self.jul13))
-
+        self.assertEqual(
+            [photo.name for photo in spans[0].photos],
+            ["jul14-12.jpg", "jul14-9.jpg", "jul13.jpg"],
+        )
         reads = [
-            step
-            for _sql, plan in plans(
-                lambda: timeline_span(self._files(), first, last, UTC, self._tiles)
-            )
+            (sql, step)
+            for sql, plan in ran
             for step in plan
             if "media_item_personal_idx" in step
         ]
-
         self.assertTrue(reads)
-        for step in reads:
+        for sql, step in reads:
+            self.assertIn("taken_at>? AND taken_at<?", step)
+            # The lower bound is the span's end: "is dated" is one too, the
+            # oldest photo there is, and the plan would read the same.
+            self.assertNotIn('"taken_at" IS NOT NULL', sql)
+
+    def test_a_span_into_the_undated_bucket_stops_before_the_undated_photos(self):
+        undated = self._undated("scan.jpg", _at(2025, 1, 1))
+        first = parse_cursor(encode_cursor(self.jul13))
+        last = parse_cursor(
+            encode_cursor(File.objects.select_related("media_item").get(pk=undated.pk))
+        )
+        spans = []
+
+        ran = plans(
+            lambda: spans.append(
+                timeline_span(self._files(), first, last, UTC, self._tiles)
+            )
+        )
+
+        self.assertEqual(
+            [photo.name for photo in spans[0].photos],
+            ["jul13.jpg", "jul12.jpg", "scan.jpg"],
+        )
+        dated = [
+            step
+            for _sql, plan in ran
+            for step in plan
+            if "media_item_personal_idx" in step and "taken_at=?" not in step
+        ]
+        self.assertTrue(dated)
+        for step in dated:
             self.assertIn("taken_at>? AND taken_at<?", step)
 
     def test_a_cursor_bounds_what_the_index_reads(self):

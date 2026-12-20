@@ -517,10 +517,14 @@ def timeline_span(files_qs, first, last, tz, tiles, *, follows=None):
     """
     keys = []
     if not first.undated:
-        dated = files_qs.filter(
-            _from("media_item__taken_at", first), media_item__taken_at__isnull=False
-        )
-        if not last.undated:
+        dated = files_qs.filter(_from("media_item__taken_at", first))
+        if last.undated:
+            # Every dated photo from there on: none of the undated ones.
+            dated = dated.filter(media_item__taken_at__isnull=False)
+        else:
+            # The two ends are all that bounds the dates: named next to them,
+            # "is dated" would be a second lower bound for SQLite to read
+            # the index from, and that one is the oldest photo there is.
             dated = dated.filter(_up_to("media_item__taken_at", last))
         dated = dated.order_by("-media_item__taken_at", "-media_item__file_id")
         keys = list(dated.values_list("pk", "media_item__taken_at")[: SPAN_SIZE + 1])

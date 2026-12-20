@@ -48,6 +48,7 @@ from django.db.models import (
 from django.db.models.functions import Lower, RowNumber, StrIndex
 from django.db.models.lookups import Exact
 
+from workspace.common.index_order import in_index_order
 from workspace.files.models import File, FileTag, Tag
 from workspace.files.queries import (
     accessible_file_ids,
@@ -225,12 +226,18 @@ def in_capture_order(user, scope, files):
     Not for a library narrowed to a few photos (favorites, a tag, a person):
     those are found from what narrows them, and SQLite, offered this index,
     walks it past every other photo.
+
+    The index is joined by key to the files, the one shape an older SQLite
+    may read whole and sort at some of its estimates: ``in_index_order``
+    keeps it to the index's order.
     """
     if scope == MINE:
-        return files.filter(media_item__owner=user, media_item__group__isnull=True)
-    if scope in (SHARED, ALL):
+        files = files.filter(media_item__owner=user, media_item__group__isnull=True)
+    elif scope in (SHARED, ALL):
         return files
-    return files.filter(media_item__group=scope)
+    else:
+        files = files.filter(media_item__group=scope)
+    return in_index_order(files, "media_item__pk")
 
 
 def _named_media(uuids):

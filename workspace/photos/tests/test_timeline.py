@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4
@@ -1057,6 +1058,32 @@ class CaptureOrderTests(TimelineTestCase):
             lambda: newer_page(self._files(), position, UTC, self._tiles, page_size=2),
             self.JUL14,
         )
+
+    def test_a_page_keeps_to_the_index_at_every_estimate(self):
+        # SQLite before 3.47 leaves the ORDER BY out of its plan at one row
+        # estimate, and reads the index whole to sort it. Each condition a
+        # view adds moves the estimate a notch: eight of them walk it across
+        # that value, for the page below a cursor and for the one above.
+        below = parse_cursor(self._page(page_size=2).next_cursor)
+        above = parse_cursor(encode_cursor(self.jul13))
+
+        def read(listed, pages):
+            pages.append(timeline_page(listed, below, UTC, self._tiles, page_size=2))
+            pages.append(newer_page(listed, above, UTC, self._tiles, page_size=2))
+
+        files = library_files(self.user)
+        for notch in range(8):
+            listed = in_capture_order(self.user, MINE, files)
+            pages = []
+
+            sorts = _sorts(partial(read, listed, pages))
+
+            self.assertEqual(sorts, 0, f"{notch} more conditions")
+            self.assertEqual(
+                [[photo.name for photo in page.photos] for page in pages],
+                [["jul13.jpg", "jul12.jpg"], self.JUL14],
+            )
+            files = files.exclude(media_item__width=notch)
 
     def test_a_group_s_library(self):
         family = Group.objects.create(name="Family")

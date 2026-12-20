@@ -4,7 +4,7 @@
   written in the reader's language so the result column matches it.
   Parameters:
     math - also list the $$...$$ block, for an editor that renders LaTeX
-    diagrams - also list the mermaid block, for a page that draws it
+    diagrams - the language of the code block a page draws as a diagram, to list it too
 {% endcomment %}
 {% translate "bold" as bold %}
 {% translate "italic" as italic %}
@@ -51,7 +51,7 @@
     {% endif %}
     {% if diagrams %}
       <tr>
-        <td><code>```mermaid</code></td>
+        <td><code>```{{ diagrams }}</code></td>
         <td>{% translate "Diagram (Mermaid)" %}</td>
       </tr>
     {% endif %}

@@ -4,6 +4,7 @@ import orjson
 from django import template
 
 from workspace.chat.services.calls import call_duration_label
+from workspace.chat.services.rendering import DIAGRAM_LANGUAGE
 from workspace.chat.services.system_messages import (
     MEMBER_ADDED,
     MEMBER_LEFT,
@@ -30,6 +31,12 @@ def call_duration(tool_data):
     if not isinstance(tool_data, dict):
         return ""
     return call_duration_label(tool_data)
+
+
+@register.simple_tag
+def diagram_language():
+    """The language of a code block the chat draws as a diagram."""
+    return DIAGRAM_LANGUAGE
 
 
 @register.simple_tag

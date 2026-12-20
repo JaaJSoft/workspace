@@ -26,6 +26,9 @@ editor. Everything is off until the administrator sets `AI_API_KEY`.
 - **Images, videos and voice**: bots with vision see attached images and
   frames of attached videos. Voice messages you send are transcribed when
   the instance has speech recognition.
+- **Diagrams**: a bot answers with a drawn diagram when one says it better
+  than a paragraph: a flow, an exchange between parties, a schedule, a
+  breakdown in shares. Ask for one, or for a change to the one it drew.
 - **Suggested answers**: when a bot asks a question with a few likely
   answers, it shows them as buttons. Tapping one sends it as your reply.
 - **Titles**: the conversation is titled automatically. *Regenerate title*,

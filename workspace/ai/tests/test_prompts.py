@@ -14,6 +14,7 @@ from workspace.ai.prompts.mail import (
 )
 from workspace.ai.tool_registry import ToolDeps, ToolProvider, ToolRegistry, tool
 from workspace.ai.tools import VoiceToolProvider, WebToolProvider
+from workspace.chat.services.rendering import DIAGRAM_LANGUAGE
 
 User = get_user_model()
 
@@ -324,6 +325,12 @@ class MultiStepInstructionsTests(TestCase):
     def test_failure_section_teaches_the_envelope_once_for_every_tool(self):
         self.assertIn("## When a tool fails", self.system)
         self.assertIn('{"error": ...}', self.system)
+
+    def test_the_bot_is_told_how_to_draw_a_diagram(self):
+        # The chat draws the block the renderer marks (DIAGRAM_LANGUAGE): a
+        # bot told of another language would write code nobody sees drawn.
+        self.assertIn("## Diagrams", self.system)
+        self.assertIn(f"language is {DIAGRAM_LANGUAGE}", self.system)
 
 
 class _Notes(ToolProvider):

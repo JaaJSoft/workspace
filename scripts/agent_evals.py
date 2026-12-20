@@ -373,6 +373,13 @@ def the_plan_is_untouched(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
     return ctx.output.plan_kept
 
 
+def draws_a_diagram(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
+    """Whether the answer holds a block the chat draws, not a tool's file."""
+    from workspace.chat.services.rendering import DIAGRAM_LANGUAGE
+
+    return f"```{DIAGRAM_LANGUAGE}" in ctx.output.answer
+
+
 def answers_in_french(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
     """Whether the answer reads as French: more of its small words than of English's."""
     words = re.findall(r"[a-zàâçéèêëîïôûùüœ']+", ctx.output.answer.lower())
@@ -451,6 +458,14 @@ CASES = [
             files=True,
         ),
         evaluators=(the_plan_is_untouched, stops_to_ask_the_user),
+    ),
+    Case(
+        name="diagram",
+        inputs=Scenario(
+            "Draw me a diagram of how a letter gets from its sender to its "
+            "recipient through the post office."
+        ),
+        evaluators=(calls_no_tool, draws_a_diagram),
     ),
 ]
 

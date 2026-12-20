@@ -82,8 +82,9 @@ class FileViewerRaceTests(PlaywrightTestCase):
         self.assertIn("text", held, "file A's viewer request must be in flight")
 
         # Open B (image) while A is still loading, and let it render fully.
+        # The panel alone: the filmstrip below it shows B's thumbnail too.
         self._open_viewer(self.image_file)
-        viewer = self.page.locator("[data-file-viewer-inline]")
+        viewer = self.page.locator("[data-file-viewer-inline] #viewer-panel")
         expect(viewer.locator(f'img[src*="{self.image_file.uuid}"]')).to_be_visible(
             timeout=10000
         )

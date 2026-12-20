@@ -942,7 +942,7 @@ class ConcurrentWriteTests(APITestCase):
 
         Both pre-write checks read the row before the rival locks it, so they
         pass; what decides the outcome is whether the save that follows writes
-        the colour it was asked for or the whole row it remembers.
+        the type it was asked for or the whole row it remembers.
         """
 
         def guards_pass_then_the_rival_locks(user, target):
@@ -952,11 +952,13 @@ class ConcurrentWriteTests(APITestCase):
             "workspace.files.serializers.ensure_unlocked",
             guards_pass_then_the_rival_locks,
         ):
-            resp = self.client.patch(self._url(), {"color": "red"}, format="json")
+            resp = self.client.patch(
+                self._url(), {"mime_type": "text/plain"}, format="json"
+            )
 
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.file.refresh_from_db()
-        self.assertEqual(self.file.color, "red")
+        self.assertEqual(self.file.mime_type, "text/plain")
         self.assertEqual(self.file.locked_by_id, self.rival.pk)
 
     def test_an_upload_replacing_a_same_name_file_meets_the_lock(self):

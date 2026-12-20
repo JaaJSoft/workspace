@@ -7,7 +7,7 @@
     @group-folders-changed.window="selectedGroup = ''"
   >
     {% translate "Create Group Folder" as create_group_folder_title %}
-    {% include "ui/partials/dialog_header.html" with icon="users" title=create_group_folder_title only %}
+    {% include "ui/partials/dialog_header.html" with icon="users" title=create_group_folder_title close_form=True only %}
     {% include "files/ui/partials/group_folder_choices.html" %}
   </div>
   <form method="dialog" class="modal-backdrop">

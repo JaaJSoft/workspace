@@ -7,7 +7,7 @@
     @open-rename.window="uuid = $event.detail.uuid; name = $event.detail.name"
   >
     {% translate "Rename" as rename_title %}
-    {% include "ui/partials/dialog_header.html" with icon="pencil" title=rename_title only %}
+    {% include "ui/partials/dialog_header.html" with icon="pencil" title=rename_title close_form=True only %}
     <form
       @submit.prevent="window.dispatchEvent(new CustomEvent('rename-item', { detail: { uuid: uuid, name: name } }))"
     >
@@ -15,7 +15,7 @@
         <label class="fieldset-legend">
           <span>{% translate "New name" %}</span>
         </label>
-        <input x-model="name" type="text" class="input w-full" required />
+        <input autofocus x-model="name" type="text" class="input w-full" required />
       </div>
       <div class="modal-action">
         <button

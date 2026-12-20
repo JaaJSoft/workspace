@@ -126,7 +126,29 @@
                   {% endif %}
                 {% endif %}
               </p>
+              {% if link.expires_at %}
+                <p
+                  class="flex items-center gap-1 text-xs text-base-content/50 mt-0.5"
+                  data-shared-expiry
+                >
+                  <i data-lucide="clock" class="w-3 h-3 shrink-0"></i>
+                  {% blocktranslate trimmed with date=link.expires_at|date:"DATETIME_FORMAT" %}
+                    Available until {{ date }}
+                  {% endblocktranslate %}
+                </p>
+              {% endif %}
             </div>
+            {% if show_listing and total or show_listing and search_query %}
+              <a
+                href="{{ archive_url }}"
+                class="btn btn-sm btn-module gap-1"
+                title="{% translate 'Download all (ZIP)' %}"
+                data-shared-archive
+              >
+                <i data-lucide="folder-down" class="w-4 h-4"></i>
+                <span class="max-sm:hidden">{% translate "Download all (ZIP)" %}</span>
+              </a>
+            {% endif %}
             {% if new_tab_url %}
               <a
                 href="{{ new_tab_url }}"
@@ -200,28 +222,6 @@
             <div class="flex-1 min-w-0 overflow-x-auto">
               {% include "ui/partials/breadcrumbs.html" with breadcrumbs=breadcrumbs x_target="shared-content" x_target_history="push" %}
             </div>
-            {% if show_listing and entries %}
-              <div class="flex shrink-0 gap-1">
-                <a
-                  href="{{ list_view_url }}"
-                  x-target.push="shared-content"
-                  class="btn btn-ghost btn-sm btn-square {% if view_mode != 'grid' %}bg-module/15 hover:bg-module/25 text-module{% endif %}"
-                  title="{% translate 'List view' %}"
-                  aria-label="{% translate 'List view' %}"
-                >
-                  <i data-lucide="list" class="w-4 h-4"></i>
-                </a>
-                <a
-                  href="{{ grid_view_url }}"
-                  x-target.push="shared-content"
-                  class="btn btn-ghost btn-sm btn-square {% if view_mode == 'grid' %}bg-module/15 hover:bg-module/25 text-module{% endif %}"
-                  title="{% translate 'Grid view' %}"
-                  aria-label="{% translate 'Grid view' %}"
-                >
-                  <i data-lucide="grid-2x2" class="w-4 h-4"></i>
-                </a>
-              </div>
-            {% endif %}
           </div>
         {% endif %}
 

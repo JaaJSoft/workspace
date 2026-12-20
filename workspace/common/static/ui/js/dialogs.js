@@ -48,8 +48,10 @@ const AppDialog = {
       };
 
       const onKeydown = (e) => {
-        // Enter on the focused Cancel button must cancel: leave it to the button.
-        if (e.key === 'Enter' && e.target !== cancelBtn) {
+        // Enter on a focused button other than OK (Cancel, the header's
+        // close) must do what that button does: leave it to the button.
+        const onOtherButton = e.target !== okBtn && !!e.target.closest('button');
+        if (e.key === 'Enter' && !onOtherButton) {
           e.preventDefault();
           e.stopPropagation();
           onOk();

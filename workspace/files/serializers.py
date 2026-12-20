@@ -2136,7 +2136,10 @@ class FileGraphSerializer(serializers.Serializer):
 class SharedLinkQuerySerializer(serializers.Serializer):
     file = serializers.UUIDField(
         required=False,
-        help_text="A file below the folder the link opens; the link's own node without it.",
+        help_text=(
+            "A file below the folder the link opens, or for a download a "
+            "folder; the link's own node without it."
+        ),
     )
 
 
@@ -2153,6 +2156,9 @@ class SharedLinkSerializer(serializers.Serializer):
     allows_read = serializers.BooleanField()
     allows_upload = serializers.BooleanField()
     has_password = serializers.BooleanField()
+    expires_at = InstantField(
+        allow_null=True, help_text="When the link stops opening; null when never."
+    )
     created_by_name = serializers.CharField()
     max_file_bytes = serializers.IntegerField(
         allow_null=True, help_text="The largest file it takes; null when it takes none."

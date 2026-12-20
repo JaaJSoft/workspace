@@ -698,19 +698,20 @@ window.mailFoldersMixin = function mailFoldersMixin() {
 
     },
 
-    onFolderIconSaved(icon, color) {
-      // Update the folder in local state
+    // `uuid` is the folder the choice was made on, which the dialog may
+    // have left for another one by the time the save lands.
+    onFolderIconSaved(icon, color, uuid) {
       for (const accountUuid of Object.keys(this.folders)) {
         const flds = this.folders[accountUuid];
         if (!flds) continue;
-        const folder = flds.find(f => f.uuid === this.folderIconEdit.uuid);
+        const folder = flds.find(f => f.uuid === uuid);
         if (folder) {
           folder.icon = icon;
           folder.color = color;
           break;
         }
       }
-      if (this.selectedFolder?.uuid === this.folderIconEdit.uuid) {
+      if (this.selectedFolder?.uuid === uuid) {
         this.selectedFolder.icon = icon;
         this.selectedFolder.color = color;
       }

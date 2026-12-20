@@ -141,6 +141,11 @@ window.shareModal = function shareModal() {
         this.$nextTick(() => {
           const dlg = this.$refs.shareDialog;
           if (dlg && !dlg.open) dlg.showModal();
+          // The header's close button comes first: the focus goes to the
+          // first field shown, the search for someone to share with.
+          const field = dlg && Array.from(dlg.querySelectorAll('input[type="text"], input[type="search"]'))
+            .find((input) => input.offsetParent !== null);
+          if (field) field.focus();
         });
       });
 

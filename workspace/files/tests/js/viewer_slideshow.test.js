@@ -342,6 +342,19 @@ test('the slideshow does not start on a gallery of one, nor while an image is ed
   assert.equal(editing.slideshowPlaying, false);
 });
 
+test('the slideshow is offered on a photo or a video, not on a note or a PDF beside them', () => {
+  const { host } = makeHost();
+  host.viewers = { a: 'markdown', b: 'video', c: 'pdf' };
+  assert.equal(host.canSlideshow(), false);
+  host.startSlideshow();
+  assert.equal(host.slideshowPlaying, false);
+
+  host.fileUuid = 'b';
+  assert.equal(host.canSlideshow(), true);
+  host.fileUuid = 'c';
+  assert.equal(host.canSlideshow(), false);
+});
+
 test('Space plays and pauses, Escape stops, a focused control keeps its keys', () => {
   const { host } = makeHost();
   const key = (k, target = { closest: () => null }) => {

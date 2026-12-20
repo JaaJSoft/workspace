@@ -84,6 +84,7 @@ class FakeNode {
  * and a capturing setTimeout so durations are assertable.
  */
 function makeEnv({ djangoMessages = null, readyState = 'complete' } = {}) {
+  const observers = [];
   const defined = {};
   const timers = [];
   const byId = {};
@@ -126,10 +127,22 @@ function makeEnv({ djangoMessages = null, readyState = 'complete' } = {}) {
       customElements: { get: () => undefined, define: (name, cls) => { defined[name] = cls; } },
       document: documentStub,
       setTimeout: (fn, ms) => timers.push({ fn, ms }),
+      ResizeObserver: class {
+        constructor(callback) {
+          this.callback = callback;
+          this.observed = new Set();
+          observers.push(this);
+        }
+        observe(el) { this.observed.add(el); }
+        unobserve(el) { this.observed.delete(el); }
+      },
     },
   );
 
-  return { ctx, AppAlert: ctx.AppAlert, container, timers, document: documentStub, messagesScript };
+  // What the browser does once an observed element changed size.
+  const resized = () => observers.forEach((o) => o.callback([]));
+
+  return { ctx, AppAlert: ctx.AppAlert, container, timers, document: documentStub, messagesScript, resized };
 }
 
 // The one assertion helper that knows how a toast encodes its type.
@@ -384,4 +397,42 @@ test('django messages wait for DOMContentLoaded while the page is loading', () =
 test('a page without the django messages payload loads cleanly', () => {
   const { timers } = makeEnv();
   assert.equal(timers.length, 0);
+});
+
+// A panel fixed bottom-right, its height what the browser lays it out at.
+function fixedPanel(height) {
+  return { isConnected: true, height, getBoundingClientRect() { return { height: this.height }; } };
+}
+
+test('toasts stack above a panel reserving the bottom-right corner while it shows', () => {
+  const { AppAlert, container, resized } = makeEnv();
+  const panel = fixedPanel(120);
+  AppAlert.reserveCorner(panel);
+  resized();
+  AppAlert.show({ message: 'Saved' });
+  assert.equal(container.style.bottom, 'calc(1rem + 128px)');
+
+  panel.height = 0;
+  resized();
+  assert.equal(container.style.bottom, '');
+});
+
+test('a toast in another corner ignores the reserved room', () => {
+  const { AppAlert, container, resized } = makeEnv();
+  AppAlert.reserveCorner(fixedPanel(120));
+  resized();
+  AppAlert.show({ message: 'Saved', position: 'bottom-left' });
+  assert.equal(container.style.bottom, '');
+  assert.ok(container.className.includes('bottom-4 left-4'));
+});
+
+test('a panel taken off the page keeps no room', () => {
+  const { AppAlert, container, resized } = makeEnv();
+  const panel = fixedPanel(120);
+  AppAlert.reserveCorner(panel);
+  resized();
+  panel.isConnected = false;
+  resized();
+  AppAlert.show({ message: 'Saved' });
+  assert.equal(container.style.bottom, '');
 });

@@ -11,7 +11,7 @@
   <div class="modal-box max-w-sm">
     {% with tags_js=tags_title|escapejs %}
       {% with title_js="tagPickerName || '"|add:tags_js|add:"'" %}
-        {% include "ui/partials/dialog_header.html" with icon="tag" title_expr=title_js class="mb-3" only %}
+        {% include "ui/partials/dialog_header.html" with icon="tag" title_expr=title_js class="mb-3" close_form=True only %}
       {% endwith %}
     {% endwith %}
     <div class="max-h-72 overflow-y-auto space-y-0.5">

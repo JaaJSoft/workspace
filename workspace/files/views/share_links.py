@@ -4,8 +4,9 @@ from django.conf import settings
 from django.contrib.auth.hashers import check_password
 from django.core.files.storage import default_storage
 from django.db.models import F
-from django.http import FileResponse
+from django.http import FileResponse, StreamingHttpResponse
 from django.utils import timezone
+from django.utils.http import content_disposition_header
 from django.utils.translation import gettext as _
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
@@ -27,7 +28,11 @@ from workspace.files.serializers import (
     SharedUploadSerializer,
     ThumbnailQuerySerializer,
 )
-from workspace.files.services.downloads import signed_redirect
+from workspace.files.services.downloads import (
+    folder_entries,
+    signed_redirect,
+    zip_stream,
+)
 from workspace.files.services.public_links import (
     access_token_opens,
     grant_access,
@@ -138,8 +143,9 @@ class _LinkReadView(APIView):
             keep_private(response)
         return response
 
-    def readable_file(self, request, token, *, with_thumbnail=False):
-        """The file ``?file=`` names in the link, as ``(file, error_response)``.
+    def readable_file(self, request, token, *, with_thumbnail=False, folders=False):
+        """The file ``?file=`` names in the link, as ``(file, error_response)``;
+        with *folders*, a folder too.
 
         Every gate - expiry, read mode, password, subtree, quarantine - runs
         before the access is counted.
@@ -157,6 +163,9 @@ class _LinkReadView(APIView):
         f, err = _target_node(link, request)
         if err:
             return None, err
+        if folders and f.node_type == File.NodeType.FOLDER:
+            _record_access(link)
+            return f, None
         if f.node_type != File.NodeType.FILE or (
             with_thumbnail and not f.has_thumbnail
         ):
@@ -254,6 +263,7 @@ class SharedFileMetaView(APIView):
             "allows_read": link.allows_read,
             "allows_upload": link.allows_upload,
             "has_password": link.has_password,
+            "expires_at": link.expires_at,
             "created_by_name": link.created_by.get_full_name()
             or link.created_by.username,
             "max_file_bytes": None,
@@ -337,7 +347,9 @@ class _SharedFileBytesView(_LinkReadView):
         f, err = self.readable_file(request, token)
         if err:
             return err
+        return self.serve(request, f)
 
+    def serve(self, request, f):
         if not f.content:
             return Response(
                 {"detail": _("File has no content.")},
@@ -380,12 +392,35 @@ class SharedFileContentView(_SharedFileBytesView):
 
 
 @extend_schema(
-    tags=["Files - Shared Links"], summary="Download a file through a public link"
+    tags=["Files - Shared Links"],
+    summary="Download a file, or a folder as an archive, through a public link",
 )
 class SharedFileDownloadView(_SharedFileBytesView):
-    """The bytes, as an attachment."""
+    """The bytes, as an attachment. A folder as a ZIP of every file below it."""
 
     attachment = True
+
+    @extend_schema(
+        parameters=[SharedLinkQuerySerializer],
+        responses={
+            (200, "*/*"): OpenApiTypes.BINARY,
+            (206, "*/*"): OpenApiTypes.BINARY,
+        },
+    )
+    def get(self, request, token):
+        node, err = self.readable_file(request, token, folders=True)
+        if err:
+            return err
+        if node.node_type != File.NodeType.FOLDER:
+            return self.serve(request, node)
+        response = StreamingHttpResponse(
+            zip_stream(folder_entries(node)), content_type="application/zip"
+        )
+        response["Content-Disposition"] = content_disposition_header(
+            True, f"{node.name}.zip"
+        )
+        response["Cache-Control"] = PRIVATE
+        return response
 
 
 @extend_schema(tags=["Files - Shared Links"])

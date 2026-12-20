@@ -8,7 +8,7 @@
  * @param {string} initialIcon - Current icon name (default: 'folder')
  * @param {string} initialColor- Current color class (default: 'text-warning')
  * @param {string} apiEndpoint - PATCH endpoint, e.g. '/api/v1/files/' or '/api/v1/mail/folders/'
- * @param {function} onSaved   - Optional callback(icon, color) after successful save
+ * @param {function} onSaved   - Optional callback(icon, color, uuid) after successful save
  */
 window.ICON_PICKER_ICONS = [
   'folder', 'folder-open', 'briefcase', 'archive', 'box',
@@ -45,6 +45,8 @@ window.iconPicker = function iconPicker(uuid, initialIcon, initialColor, apiEndp
     saving: false,
     saved: false,
     saveTimeout: null,
+    // The choice the timer will send: {uuid, icon, color}.
+    _pendingSave: null,
 
     init() {},
 
@@ -79,38 +81,48 @@ window.iconPicker = function iconPicker(uuid, initialIcon, initialColor, apiEndp
 
     },
 
-    async save() {
-      if (this.saveTimeout) clearTimeout(this.saveTimeout);
+    // A choice is sent 300 ms after the last one, for the item it was made
+    // on: a picker that moved to another item in the meantime (a dialog
+    // reopened on another folder) sends it there, not to the new one.
+    save() {
+      const target = { uuid: this.uuid, icon: this.selectedIcon, color: this.selectedColor };
+      if (this.saveTimeout) {
+        clearTimeout(this.saveTimeout);
+        if (this._pendingSave && this._pendingSave.uuid !== target.uuid) this._send(this._pendingSave);
+      }
       this.saved = false;
-
-      this.saveTimeout = setTimeout(async () => {
-        this.saving = true;
-        try {
-          const response = await fetch(`${apiEndpoint}${this.uuid}`, {
-            method: 'PATCH',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-CSRFToken': getCSRFToken()
-            },
-            body: JSON.stringify({
-              icon: this.selectedIcon,
-              color: this.selectedColor
-            })
-          });
-
-          if (response.ok) {
-            this.saved = true;
-            if (typeof onSaved === 'function') {
-              onSaved(this.selectedIcon, this.selectedColor);
-            }
-            setTimeout(() => { this.saved = false; }, 2000);
-          }
-        } catch (error) {
-          console.error('Failed to save icon:', error);
-        } finally {
-          this.saving = false;
-        }
+      this._pendingSave = target;
+      this.saveTimeout = setTimeout(() => {
+        this.saveTimeout = null;
+        this._pendingSave = null;
+        this._send(target);
       }, 300);
+    },
+
+    async _send(target) {
+      this.saving = true;
+      try {
+        const response = await fetch(`${apiEndpoint}${target.uuid}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': getCSRFToken()
+          },
+          body: JSON.stringify({ icon: target.icon, color: target.color })
+        });
+
+        if (response.ok) {
+          this.saved = true;
+          if (typeof onSaved === 'function') {
+            onSaved(target.icon, target.color, target.uuid);
+          }
+          setTimeout(() => { this.saved = false; }, 2000);
+        }
+      } catch (error) {
+        console.error('Failed to save icon:', error);
+      } finally {
+        this.saving = false;
+      }
     },
 
   };

@@ -272,6 +272,14 @@
           x-text="options.message || defaultMessage"
         ></p>
       </div>
+      <button
+        type="button"
+        class="btn btn-ghost btn-sm btn-square shrink-0"
+        aria-label="{% translate 'Close' %}"
+        @click="cancel()"
+      >
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
     </div>
 
     <!-- Space selector (personal / group folders) - only when the user has group folders -->
@@ -298,6 +306,7 @@
           class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40 z-10"
         ></i>
         <input
+          autofocus
           type="text"
           class="input input-sm w-full pl-9"
           placeholder="{% translate 'Search files...' %}"

@@ -21,8 +21,8 @@ view.
   Folder* in the *New* menu keeps the folder structure.
 - **Right-click menu** on any item or selection: open, download (a folder or
   a selection downloads as a ZIP), rename, cut, copy, paste, share, create a
-  shortcut, tags, favorite, pin to the sidebar, extract a ZIP archive,
-  properties, delete. The menu only offers what the user is allowed to do.
+  shortcut, tags, favorite, pin to the sidebar, change a folder's icon and
+  color, extract a ZIP archive, properties, delete. The menu only offers what the user is allowed to do.
 - **Name clashes** on an upload, a copy or a move ask *Replace*, *Keep both* or
   *Skip*, once for all the remaining ones if wanted; the Preferences can make
   the choice for good.
@@ -64,12 +64,13 @@ can pause the queue, cancel or retry a file, and settle duplicates in bulk.
 
 ## Viewing and editing
 
-A file opens in place of the listing, with the folder path above it and
-arrows (or a swipe) to the previous and next file.
+A file opens in place of the listing, with the folder path above it, arrows
+(or a swipe) to the previous and next file, and a filmstrip of the files
+around it below.
 
 | Type | What the viewer does |
 |---|---|
-| Images | Zoom, slideshow. HEIC and camera RAW photos, and JPEG XL in a browser that does not show it, are decoded in the browser. **Crop & rotate** never rewrites the file and can be reverted at any time. **AI Edit** when the instance has an image model ([AI](../ai/README.md)). |
+| Images | Zoom, slideshow (offered on a photo or a video). HEIC and camera RAW photos, and JPEG XL in a browser that does not show it, are decoded in the browser. **Crop & rotate** never rewrites the file and can be reverted at any time. **AI Edit** when the instance has an image model ([AI](../ai/README.md)). |
 | PDF | The browser's own PDF viewer. |
 | Markdown | Rendered and editable in a WYSIWYG editor. |
 | Text and code | Editable with syntax highlighting. Files over 5 MB open as raw text in a new tab. |
@@ -117,8 +118,11 @@ dimensions.
   generated and shown in clear) and expiry. A folder link is *Read only*,
   *Upload only* (visitors drop files without an account and without seeing
   what is there) or *Read and upload*, with a per-file size cap and a maximum
-  number of uploads. The owner is notified once per batch of uploads. Each
-  link can be shown as a QR code, to scan from a phone, put on a screen or
+  number of uploads. The owner is notified once per batch of uploads. A
+  visitor of a readable folder link browses it page by page, sorts it by
+  name, date or size, searches it by name and downloads it whole as a ZIP; a
+  folder of mostly photos and videos opens as a grid. The page says when the
+  link expires. Each link can be shown as a QR code, to scan from a phone, put on a screen or
   download as a PNG and print. The code holds the link's address and never
   its password.
 - **Group folders** are shared spaces, one per group, created by any member

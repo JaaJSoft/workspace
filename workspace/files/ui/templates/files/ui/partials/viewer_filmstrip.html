@@ -1,0 +1,46 @@
+{% load i18n %}
+{% comment %}
+  The files around the one on screen, under the viewer; a click opens one.
+  Include it inside a component spreading fileViewerShellMixin(): it reads
+  filmstripItems(). Hidden below md, where a swipe steps through the
+  gallery and the height goes to the file, and while a slideshow plays.
+{% endcomment %}
+<div
+  class="max-md:hidden shrink-0 relative flex items-center justify-center-safe gap-1.5 overflow-x-auto px-3 py-2 border-t border-base-300 bg-base-100 [scrollbar-width:thin]"
+  x-show="!slideshowPlaying && !panelEditing && filmstripItems().length > 1"
+  x-cloak
+  x-effect="void fileUuid; $nextTick(() => centerFilmstrip($el))"
+  role="list"
+  aria-label="{% translate 'Filmstrip' %}"
+  data-viewer-filmstrip
+>
+  <template x-for="item in filmstripItems()" :key="item.uuid">
+    <div role="listitem" class="shrink-0">
+      <button
+        type="button"
+        class="relative shrink-0 w-14 h-14 rounded-md overflow-hidden bg-base-200 flex items-center justify-center transition-opacity"
+        :class="item.uuid === fileUuid ? 'ring-2 ring-module ring-offset-2 ring-offset-base-100 opacity-100' : 'opacity-60 hover:opacity-100 focus-visible:opacity-100'"
+        :title="item.name"
+        :aria-label="item.name"
+        :aria-current="item.uuid === fileUuid ? 'true' : null"
+        :data-filmstrip-active="item.uuid === fileUuid ? '' : null"
+        :data-sensitive="item.sensitive || null"
+        @click="item.uuid !== fileUuid && openFile(item.uuid, item.name, item.fileType, true, item.at)"
+      >
+        <template x-if="item.thumbnail">
+          <img
+            :src="item.thumbnail"
+            alt=""
+            class="w-full h-full object-cover"
+            loading="lazy"
+            decoding="async"
+            draggable="false"
+          />
+        </template>
+        <template x-if="!item.thumbnail">
+          <i :data-lucide="item.icon" class="w-6 h-6 text-base-content/50"></i>
+        </template>
+      </button>
+    </div>
+  </template>
+</div>

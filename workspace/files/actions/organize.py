@@ -69,6 +69,26 @@ class TogglePinAction(BaseFileAction):
 
 
 @ActionRegistry.register
+class CustomizeIconAction(BaseFileAction):
+    """Change the icon and the color a folder is drawn with.
+
+    Gates every write of a node's ``icon`` or ``color`` (FileDetailView),
+    not only the menu: only a folder is drawn with them.
+    """
+
+    id = "customize_icon"
+    label = gettext_lazy("Change icon")
+    icon = "palette"
+    category = ActionCategory.ORGANIZE
+    node_types = ("folder",)
+
+    def is_available(self, user, file_obj, *, permission, journal_folder=UNRESOLVED):
+        if file_obj.deleted_at is not None:
+            return False
+        return permission is not None and permission >= FilePermission.EDIT
+
+
+@ActionRegistry.register
 class ToggleSensitiveAction(BaseFileAction):
     """Blur a photo for everyone who can open it, or stop blurring it.
 

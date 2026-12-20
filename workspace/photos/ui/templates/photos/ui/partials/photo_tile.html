@@ -68,6 +68,7 @@
   data-width="{{ file.media_item.width|default_if_none:'' }}"
   data-height="{{ file.media_item.height|default_if_none:'' }}"
   data-sensitive="{{ file.media_item.sensitive_level }}"
+  data-thumbnail="{% if file.has_thumbnail %}{% firstof file.album_urls.thumbnail file|thumbnail_url as tile_thumbnail %}{{ tile_thumbnail|smallest_thumbnail }}{% endif %}"
   data-favorite="{{ file.is_favorite|yesno:'1,0' }}"
   data-can-favorite="{{ file.can_favorite|yesno:'1,0' }}"
   data-can-edit-details="{{ file.can_edit_details|yesno:'1,0' }}"

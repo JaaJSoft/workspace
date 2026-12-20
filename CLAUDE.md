@@ -48,7 +48,7 @@ uv run celery -A workspace beat -l info
 
 # Vendored frontend assets - Alpine bundle, Lucide icons, Milkdown editor
 # bundle + theme CSS, chat composer editor, Monaco editor + workers + CSS, emoji picker + data,
-# force-graph, foliate-js e-book renderer, FullCalendar and Cropper builds,
+# force-graph, Mermaid diagram renderer, foliate-js e-book renderer, FullCalendar and Cropper builds,
 # vault crypto bundles, password strength estimator, Tailwind stylesheet
 # (rebuild after bumping any dependency in scripts/frontend/package.json;
 # templates load the built artifacts, never a CDN - core.tests.test_asset_origins

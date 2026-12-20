@@ -28,6 +28,17 @@
   const CARD_PADDING = 16;
   // More than any layout gives: what the container keeps of it is its room.
   const ALL_THE_ROOM = '100000px';
+  // A drawing wider than its room shrinks to fit, down to this share of its
+  // size: past it the labels are too small to read, and the card scrolls.
+  const SMALLEST_SCALE = 0.75;
+  // What a drawing takes from the theme, by the name the renderer knows it by.
+  const THEME_COLOURS = {
+    ink: 'var(--color-base-content)',
+    primary: 'var(--color-primary)',
+    secondary: 'var(--color-secondary)',
+    warning: 'var(--color-warning)',
+    error: 'var(--color-error)',
+  };
 
   let bundle = null;
   function loadBundle() {
@@ -45,8 +56,32 @@
     return node;
   }
 
-  function pageIsDark() {
-    return getComputedStyle(document.documentElement).colorScheme.includes('dark');
+  let pixel = null;
+  // Any colour the browser computed (an oklch(), a color-mix()), as #rrggbb:
+  // the renderer does its own sums on colours and reads no other form.
+  function hex(colour) {
+    pixel = pixel || document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    pixel.clearRect(0, 0, 1, 1);
+    pixel.fillStyle = '#000';
+    pixel.fillStyle = colour;
+    pixel.fillRect(0, 0, 1, 1);
+    const [r, g, b] = pixel.getImageData(0, 0, 1, 1).data;
+    return '#' + [r, g, b].map((channel) => channel.toString(16).padStart(2, '0')).join('');
+  }
+
+  // The colours of the theme around `card`, which a nested [data-theme] may
+  // change from the page's: read where the drawing will sit.
+  function coloursAround(card) {
+    const probe = document.createElement('span');
+    probe.hidden = true;
+    card.appendChild(probe);
+    const colours = { surface: hex(getComputedStyle(card).backgroundColor) };
+    for (const [name, value] of Object.entries(THEME_COLOURS)) {
+      probe.style.color = value;
+      colours[name] = hex(getComputedStyle(probe).color);
+    }
+    probe.remove();
+    return colours;
   }
 
   const drawn = new Set();
@@ -89,10 +124,12 @@
       try {
         const { renderDiagram } = await loadBundle();
         const card = this._card || this._buildCard();
+        const style = getComputedStyle(card);
         result = await renderDiagram(this._source, {
-          dark: pageIsDark(),
+          colors: coloursAround(card),
+          dark: style.colorScheme.includes('dark'),
+          font: style.fontFamily,
           width: this._room(),
-          background: getComputedStyle(card).backgroundColor,
         });
       } catch (error) {
         if (generation === this._generation) this._refuse(error);
@@ -103,6 +140,7 @@
       this._image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(result.svg);
       this._image.width = Math.round(result.width);
       this._image.height = Math.round(result.height);
+      this._image.style.minWidth = Math.round(result.width * SMALLEST_SCALE) + 'px';
       this._show(this._showsSource ? 'source' : 'drawing');
     }
 
@@ -153,15 +191,22 @@
       this._block.hidden = false;
       this.removeAttribute('data-drawn');
       if (!this._reason) {
-        this._reason = el('p', 'text-xs text-error mt-1');
+        // The words in the ink of the page, which reads on any bubble; only
+        // the icon wears the colour of an error.
+        this._reason = el('p', 'flex items-start gap-1 mt-1 text-xs text-base-content/70');
         this.appendChild(this._reason);
       }
       // Mermaid words what is wrong with the text (a line, a column); a
       // download that failed has no words worth showing.
       const detail = error && error.code ? String(error.message || '').split('\n')[0] : '';
-      this._reason.textContent = detail
+      const icon = el('i', 'w-3.5 h-3.5 shrink-0 mt-px text-error');
+      icon.setAttribute('data-lucide', 'triangle-alert');
+      const words = el('span');
+      words.textContent = detail
         ? interpolate(gettext('This diagram could not be drawn: %(reason)s'), { reason: detail }, true)
         : gettext('This diagram could not be drawn.');
+      this._reason.replaceChildren(icon, words);
+      if (window.LucideUtils) window.LucideUtils.draw(this._reason);
     }
   }
 

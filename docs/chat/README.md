@@ -37,6 +37,11 @@ files.
   strikethrough, lists and links, from the toolbar or the usual shortcuts.
   One click switches to plain Markdown, and the choice is remembered. Code
   blocks get syntax highlighting. `Shift+Enter` starts a new line.
+- **Diagrams**: a code block whose language is `mermaid` is drawn as a
+  diagram, in the colours of your theme: a flowchart, a sequence, a schedule,
+  a pie chart and every other type [Mermaid](https://mermaid.js.org) knows.
+  The button in its corner shows the source again. A block that is not a
+  valid diagram stays a code block, with what is wrong under it.
 - **Drafts** are kept per conversation in the browser.
 - **@mentions** suggest members as you type and notify the person mentioned.
   In a group, `@everyone` notifies all members.

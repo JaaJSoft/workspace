@@ -29,6 +29,7 @@ from django.core.exceptions import FullResultSet
 from django.db.models import F
 from django.db.models.constants import LOOKUP_SEP
 from django.db.models.lookups import Exact
+from django.db.models.sql.constants import LOUTER
 
 # The first SQLite whose planner keeps the ORDER BY at every estimate.
 ORDER_KEPT_FROM = (3, 47, 0)
@@ -57,6 +58,10 @@ class _NeverByTheEstimate(Exact):
             # Django reads the key of a row a foreign key points to off the
             # foreign key itself, which is the queryset's own table.
             raise ValueError(f"{self.column!r} is not read from the related table")
+        if query.alias_map[found.alias].join_type == LOUTER:
+            # Null too where the other side has no row: the row would go on
+            # the one database that is sent the condition.
+            raise ValueError(f"{self.column!r} is read through an outer join")
         return resolved
 
     def as_sql(self, compiler, connection):
@@ -76,10 +81,11 @@ def in_index_order(queryset, column="pk"):
 
     *column* names a column of the table that index is on, one that is never
     null: its key, reached through a relation when the table is not the
-    queryset's own (``"media_item__pk"``). The planner takes that table to
-    give next to no row, which also makes reading it first look best: named
-    on a table the page looks up by key instead, that one would be read
-    first, all of it.
+    queryset's own (``"media_item__pk"``). The queryset must already keep to
+    the rows that have one there (an inner join), or the condition would
+    leave the others out. The planner takes that table to give next to no
+    row, which also makes reading it first look best: named on a table the
+    page looks up by key instead, that one would be read first, all of it.
 
     For a listing whose index holds the whole order and whose every page
     would otherwise cost the rows before it. A query that sorts anyway gains

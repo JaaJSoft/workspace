@@ -70,6 +70,13 @@ class HintTests(TestCase):
         with self.assertRaisesMessage(ValueError, "not read from the related table"):
             in_index_order(Permission.objects.all(), "content_type__pk")
 
+    def test_a_key_read_through_an_outer_join_is_refused(self):
+        # A content type without a permission has no row on the other side:
+        # the condition would be null there and take the content type out,
+        # on the one database that is sent it.
+        with self.assertRaisesMessage(ValueError, "outer join"):
+            in_index_order(ContentType.objects.all(), "permission__pk")
+
     def test_a_column_that_can_be_null_is_refused(self):
         with self.assertRaisesMessage(ValueError, "can be null"):
             in_index_order(get_user_model().objects.all(), "last_login")

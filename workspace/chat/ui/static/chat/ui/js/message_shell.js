@@ -424,7 +424,10 @@
 
     _singleMedia(item) {
       const interactive = !this._pending && safeUuid(item.uuid);
-      const wrap = el('div', 'relative group/att inline-block');
+      // self-start: the attachment column would otherwise stretch the
+      // wrapper to a bubble its text made wider than the image, and the save
+      // button pinned to its corner would float off the image.
+      const wrap = el('div', 'relative group/att inline-block self-start');
       if (interactive) {
         this._stampAttachment(wrap, item);
         const preview = this._preview(item, { bare: '' });

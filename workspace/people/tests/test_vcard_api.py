@@ -191,6 +191,15 @@ class ExportApiTests(APITestCase):
         self.assertEqual(text.count("BEGIN:VCARD"), 1)
         self.assertIn("EMAIL;TYPE=work:jane@example.com", text)
 
+    def test_a_contact_named_outside_latin_1_keeps_its_name(self):
+        anna = create_person(owner=self.alice, display_name="Анна")
+        response = self.client.get(f"/api/v1/people/{anna.uuid}/download")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response["Content-Disposition"],
+            "attachment; filename*=utf-8''%D0%90%D0%BD%D0%BD%D0%B0.vcf",
+        )
+
     def test_download_list_with_members(self):
         response = self.client.get(f"/api/v1/people/lists/{self.friends.uuid}/download")
         self.assertEqual(response.status_code, 200)

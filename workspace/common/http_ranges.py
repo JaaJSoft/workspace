@@ -27,6 +27,8 @@ Typical usage:
 
 import re
 
+from django.utils.http import content_disposition_header
+
 from .stored_content import is_active_content, protect_stored_content
 
 # bytes=start-end, bytes=start-, bytes=-N. Multi-range is rejected.
@@ -87,20 +89,6 @@ def stream_range(file_handle, start, end, block_size=65536):
         file_handle.close()
 
 
-def safe_filename(name):
-    """Sanitize a filename for inclusion in a Content-Disposition header.
-
-    Strips CR/LF (header-injection vector) and backslash-escapes double
-    quotes so the value cannot terminate the quoted-string parameter.
-    """
-    return (
-        name.replace("\\", "\\\\")
-        .replace('"', '\\"')
-        .replace("\r", "")
-        .replace("\n", "")
-    )
-
-
 def serve_inline(response, filename):
     """Mark *response* as a file to view in the page, not to download.
 
@@ -109,7 +97,7 @@ def serve_inline(response, filename):
     other origins still may not. Everything else keeps the project-wide
     ``X-Frame-Options: DENY``.
     """
-    response["Content-Disposition"] = f'inline; filename="{safe_filename(filename)}"'
+    response["Content-Disposition"] = content_disposition_header(False, filename)
     response["X-Frame-Options"] = "SAMEORIGIN"
     return response
 
@@ -174,11 +162,7 @@ def serve_with_ranges(
         response["Content-Length"] = str(end - start + 1)
         response["Accept-Ranges"] = "bytes"
         if as_attachment:
-            response["Content-Disposition"] = (
-                f'attachment; filename="{safe_filename(filename)}"'
-                if filename
-                else "attachment"
-            )
+            response["Content-Disposition"] = content_disposition_header(True, filename)
         elif inline_filename:
             serve_inline(response, inline_filename)
         protect_stored_content(response, content_type)

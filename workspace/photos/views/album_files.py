@@ -12,13 +12,14 @@ The helpers at the top are shared with the public link endpoints
 from django.core.files.storage import default_storage
 from django.db.models import F
 from django.http import FileResponse, Http404, StreamingHttpResponse
+from django.utils.http import content_disposition_header
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
 
-from workspace.common.http_ranges import safe_filename, serve_with_ranges
+from workspace.common.http_ranges import serve_with_ranges
 from workspace.common.views import rows_in_order
 from workspace.files.serializers import (
     FileSelectionSerializer,
@@ -164,8 +165,8 @@ def archive_response(files, title):
     )
     stream = zip_stream(_arcnames(ordered.iterator()))
     response = StreamingHttpResponse(stream, content_type="application/zip")
-    response["Content-Disposition"] = (
-        f'attachment; filename="{safe_filename(title or "album")}.zip"'
+    response["Content-Disposition"] = content_disposition_header(
+        True, f"{title or 'album'}.zip"
     )
     return response
 

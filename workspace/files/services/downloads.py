@@ -2,8 +2,8 @@
 an archive written as it is read, an image as its edit shows it."""
 
 from django.http import HttpResponse, HttpResponseRedirect
+from django.utils.http import content_disposition_header
 
-from workspace.common.http_ranges import safe_filename
 from workspace.common.stored_content import is_active_content
 
 from ..metrics import FILES_DOWNLOAD_BYTES
@@ -100,7 +100,7 @@ def edited_download_response(file_obj):
         return None
     data, content_type, name = rendered
     response = HttpResponse(data, content_type=content_type)
-    response["Content-Disposition"] = f'attachment; filename="{safe_filename(name)}"'
+    response["Content-Disposition"] = content_disposition_header(True, name)
     response["Cache-Control"] = "private, no-cache"
     FILES_DOWNLOAD_BYTES.inc(len(data))
     return response

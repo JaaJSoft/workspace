@@ -639,6 +639,54 @@ msgid "Archive (E)"
 msgstr "Archiver (E)"
 
 #: ui/templates/mail/ui/partials/help_dialog.html
+msgid ""
+"<em>All folders</em> searches every folder of every account but Spam, Trash "
+"and the hidden folders. Operators narrow a search, alone or with words; "
+"quote a value holding spaces: <code>from:\"Alice Martin\"</code>."
+msgstr ""
+"<em>Tous les dossiers</em> cherche dans tous les dossiers de tous les "
+"comptes, sauf Indésirables, Corbeille et les dossiers masqués. Les "
+"opérateurs affinent une recherche, seuls ou avec des mots ; mettez entre "
+"guillemets une valeur qui contient des espaces : <code>from:\"Alice "
+"Martin\"</code>."
+
+#: ui/templates/mail/ui/partials/help_dialog.html
+msgid "Sent by an address or a name containing the text"
+msgstr "Envoyés par une adresse ou un nom contenant le texte"
+
+#: ui/templates/mail/ui/partials/help_dialog.html
+msgid "Sent to, or copied to, an address or a name containing the text"
+msgstr "Envoyés ou copiés à une adresse ou un nom contenant le texte"
+
+#: ui/templates/mail/ui/partials/help_dialog.html
+msgid "With an attachment"
+msgstr "Avec une pièce jointe"
+
+#: ui/templates/mail/ui/partials/help_dialog.html
+msgid "Not read yet"
+msgstr "Pas encore lus"
+
+#: ui/templates/mail/ui/partials/help_dialog.html
+msgid "Dated that day or later, in your timezone"
+msgstr "Datés de ce jour ou après, dans votre fuseau horaire"
+
+#: ui/templates/mail/ui/partials/help_dialog.html
+msgid "Dated that day or earlier, in your timezone"
+msgstr "Datés de ce jour ou avant, dans votre fuseau horaire"
+
+#: ui/templates/mail/ui/partials/help_dialog.html
+msgid "Holding that label"
+msgstr "Portant ce libellé"
+
+#: ui/templates/mail/ui/partials/help_dialog.html
+msgid ""
+"In a folder, by its name or its kind (inbox, sent, drafts, archive, spam, "
+"trash), Spam and Trash included"
+msgstr ""
+"Dans un dossier, par son nom ou son type (inbox, sent, drafts, archive, spam, "
+"trash), Indésirables et Corbeille compris"
+
+#: ui/templates/mail/ui/partials/help_dialog.html
 msgid "Mail Features"
 msgstr "Fonctionnalités de la messagerie"
 
@@ -670,11 +718,16 @@ msgstr ""
 "téléchargez les pièces jointes des messages reçus."
 
 #: ui/templates/mail/ui/partials/help_dialog.html
-msgid "<strong>Search &amp; filters</strong>: Search messages by subject, snippet or sender. Filter by unread, starred, or with attachments."
+msgid ""
+"<strong>Search &amp; filters</strong>: Search the open folder, or every "
+"folder with <em>All folders</em>, by subject, sender or text, with operators "
+"such as <code>from:</code> or <code>has:attachment</code>. Filter by unread, "
+"starred, or with attachments."
 msgstr ""
-"<strong>Recherche et filtres</strong> : recherchez des messages par "
-"objet, extrait ou expéditeur. Filtrez par non lus, suivis ou avec pièces "
-"jointes."
+"<strong>Recherche et filtres</strong> : cherchez dans le dossier ouvert, ou "
+"dans tous avec <em>Tous les dossiers</em>, par objet, expéditeur ou texte, "
+"avec des opérateurs comme <code>from:</code> ou <code>has:attachment</code>. "
+"Filtrez par non lus, suivis ou avec pièces jointes."
 
 #: ui/templates/mail/ui/partials/help_dialog.html
 msgid "<strong>Batch actions</strong>: Select multiple messages to mark read/unread, star, archive, report as spam, move or delete in bulk."
@@ -838,12 +891,31 @@ msgid "Unknown"
 msgstr "Inconnu"
 
 #: ui/templates/mail/ui/partials/message_list.html
+msgid "All folders"
+msgstr "Tous les dossiers"
+
+#: ui/templates/mail/ui/partials/message_list.html
 msgid "Classify with AI"
 msgstr "Classer avec l’IA"
 
 #: ui/templates/mail/ui/partials/message_list.html
 msgid "Search messages..."
 msgstr "Rechercher des messages..."
+
+#: ui/templates/mail/ui/partials/message_list.html
+msgid ""
+"Operators: from:, to:, has:attachment, is:unread, is:starred, after:, "
+"before:, label:, in:. Press ? for the details."
+msgstr ""
+"Opérateurs : from:, to:, has:attachment, is:unread, is:starred, after:, "
+"before:, label:, in:. Appuyez sur ? pour le détail."
+
+#: ui/templates/mail/ui/partials/message_list.html
+msgid ""
+"Search every folder of every account, except Spam, Trash and hidden folders"
+msgstr ""
+"Chercher dans tous les dossiers de tous les comptes, sauf Indésirables, "
+"Corbeille et dossiers masqués"
 
 #: ui/templates/mail/ui/partials/message_list.html
 msgctxt "mail filter"
@@ -1345,6 +1417,16 @@ msgstr "Le parent est un dossier d’un autre compte."
 #: services/folder_changes.py
 msgid "A folder cannot be moved into itself."
 msgstr "Un dossier ne peut pas être déplacé dans lui-même."
+
+#: services/search_query.py
+#, python-format
+msgid "%(operator)s takes a day, such as %(operator)s2026-12-31."
+msgstr "%(operator)s attend un jour, par exemple %(operator)s2026-12-31."
+
+#: services/search_query.py
+#, python-format
+msgid "%(operator)s takes one of: %(values)s."
+msgstr "%(operator)s attend l’une de ces valeurs : %(values)s."
 
 #: views/messages.py
 msgid "Failed to move the message"

@@ -170,6 +170,19 @@ def folder_group_ids(folder):
     ]
 
 
+def merged_group_ids(folders):
+    """UUIDs of the merge groups *folders* belong to, whichever member each is.
+
+    Ids rather than a condition on the joined folder table, which no index
+    of the messages can serve.
+    """
+    roots = {folder.alias_of_id or folder.pk for folder in folders}
+    merged = MailFolder.objects.filter(alias_of__in=roots).values_list(
+        "uuid", flat=True
+    )
+    return [*roots, *merged]
+
+
 def special_folder(account, folder_type):
     """The account's canonical folder of that type, or None.
 

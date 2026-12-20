@@ -73,6 +73,53 @@
     </tbody>
   </table>
   ---
+  search | {% translate "Search" %}
+  <p class="mt-0 mb-2">
+    {% blocktranslate trimmed %}
+      <em>All folders</em> searches every folder of every account but Spam, Trash and the hidden folders. Operators narrow a search, alone or with words; quote a value holding spaces: <code>from:"Alice Martin"</code>.
+    {% endblocktranslate %}
+  </p>
+  <table class="table table-sm">
+    <tbody>
+      <tr>
+        <td><code>from:alice</code></td>
+        <td>{% translate "Sent by an address or a name containing the text" %}</td>
+      </tr>
+      <tr>
+        <td><code>to:bob@example.com</code></td>
+        <td>{% translate "Sent to, or copied to, an address or a name containing the text" %}</td>
+      </tr>
+      <tr>
+        <td><code>has:attachment</code></td>
+        <td>{% translate "With an attachment" %}</td>
+      </tr>
+      <tr>
+        <td><code>is:unread</code></td>
+        <td>{% translate "Not read yet" %}</td>
+      </tr>
+      <tr>
+        <td><code>is:starred</code></td>
+        <td>{% translate "Starred" context "mail filter" %}</td>
+      </tr>
+      <tr>
+        <td><code>after:2026-01-31</code></td>
+        <td>{% translate "Dated that day or later, in your timezone" %}</td>
+      </tr>
+      <tr>
+        <td><code>before:2026-12-31</code></td>
+        <td>{% translate "Dated that day or earlier, in your timezone" %}</td>
+      </tr>
+      <tr>
+        <td><code>label:work</code></td>
+        <td>{% translate "Holding that label" %}</td>
+      </tr>
+      <tr>
+        <td><code>in:sent</code></td>
+        <td>{% translate "In a folder, by its name or its kind (inbox, sent, drafts, archive, spam, trash), Spam and Trash included" %}</td>
+      </tr>
+    </tbody>
+  </table>
+  ---
   mail | {% translate "Mail Features" %}
   <ul>
     <li>
@@ -97,7 +144,7 @@
     </li>
     <li>
       {% blocktranslate trimmed %}
-        <strong>Search &amp; filters</strong>: Search messages by subject, snippet or sender. Filter by unread, starred, or with attachments.
+        <strong>Search &amp; filters</strong>: Search the open folder, or every folder with <em>All folders</em>, by subject, sender or text, with operators such as <code>from:</code> or <code>has:attachment</code>. Filter by unread, starred, or with attachments.
       {% endblocktranslate %}
     </li>
     <li>

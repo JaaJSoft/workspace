@@ -67,7 +67,11 @@ function mailApp() {
       unread: false,
       starred: false,
       attachments: false,
+      // Every folder of every account rather than the open one.
+      everywhere: false,
     },
+    // Why the server refused the search, '' when it did not.
+    searchError: '',
     _searchTimer: null,
 
     // Account context menu
@@ -418,8 +422,11 @@ function mailApp() {
       return _cleanName(raw);
     },
 
+    // The words of the search, without its operators (`from:alice`), which
+    // the server matches against fields rather than text.
     highlightSearch(text) {
-      return highlightMatch(text, this.filters.search?.trim());
+      const words = (this.filters.search || '').replace(/\w+:("[^"]*"|\S+)/g, ' ');
+      return highlightMatch(text, words.replace(/\s+/g, ' ').trim());
     },
 
     _closeDrawerOnMobile() {

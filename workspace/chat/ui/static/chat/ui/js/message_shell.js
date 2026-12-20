@@ -266,7 +266,7 @@
 
       // Focusable so that a tap on a touch screen, which has no hover, can
       // still reveal the action toolbar (message_group.html) through focus.
-      const wrap = el('div', 'relative group/msg hover:z-20 focus-within:z-20 outline-none max-w-full');
+      const wrap = el('div', 'msg-item relative group/msg hover:z-20 focus-within:z-20 outline-none max-w-full');
       wrap.tabIndex = -1;
       wrap.appendChild(bubble);
       for (const node of afterBubble) wrap.appendChild(node);
@@ -277,7 +277,7 @@
     // ── Pending (optimistic) message ─────────────────────────
 
     _pendingMessage() {
-      const wrap = el('div', 'relative group/msg hover:z-20 max-w-full');
+      const wrap = el('div', 'msg-item relative group/msg hover:z-20 max-w-full');
       const bubble = el('div', 'msg-bubble rounded-2xl text-sm bg-module/15 text-base-content opacity-70');
       bubble.setAttribute(':class', COMPACT_BUBBLE_PAD);
 

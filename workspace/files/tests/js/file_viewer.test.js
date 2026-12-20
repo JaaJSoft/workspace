@@ -482,8 +482,9 @@ function makeModal(options = {}, { items = {}, more = {}, location = 'http://x/c
 // element standing for them, as a Photos timeline does with the rows far
 // from the screen: its load() puts them back in its place. `counted: false`
 // makes it one that cannot tell how many items it stands for; `empty` one
-// whose read brings nothing.
-function letGo({ lists, row }, id, from, to, { counted = true, empty = false } = {}) {
+// whose read brings nothing; `perRead` one whose read brings that many, its
+// first ones, and leaves it standing for the rest.
+function letGo({ lists, row }, id, from, to, { counted = true, empty = false, perRead = Infinity } = {}) {
   const rows = lists[id];
   const uuidOf = (el) => el.getAttribute('data-attachment-uuid');
   const start = rows.findIndex((el) => uuidOf(el) === from);
@@ -497,7 +498,9 @@ function letGo({ lists, row }, id, from, to, { counted = true, empty = false } =
     async load() {
       stub.loads += 1;
       if (empty) return;
-      rows.splice(rows.indexOf(stub), 1, ...gone.map((el) => row({ uuid: uuidOf(el), name: `${uuidOf(el)}.png` })));
+      const back = gone.splice(0, perRead).map((el) => row({ uuid: uuidOf(el), name: `${uuidOf(el)}.png` }));
+      rows.splice(rows.indexOf(stub), gone.length ? 0 : 1, ...back);
+      if (counted) stub.dataset.galleryCount = String(gone.length);
     },
   };
   rows.splice(start, gone.length, stub);
@@ -723,6 +726,32 @@ test('items let go whose read brings nothing leave the viewer on its file', asyn
     assert.equal(made.modal.fileUuid, from, step);
     assert.equal(stub.loads, 1, step);
   }
+});
+
+test('going back, items that come a few at a time are read until the nearest is in', async () => {
+  // One read brings the first items an element stands for, and the step
+  // back wants its last: the element is read again while it gives some.
+  const made = makeModal({ event: 'open', gallery: 'timeline' }, { items: { timeline: LETTERS } });
+  const stub = letGo(made, 'timeline', 'b', 'd', { perRead: 1 });
+  made.opener({ uuid: 'e', name: 'e.png' });
+
+  await made.modal.navigatePrev();
+
+  assert.equal(made.modal.fileUuid, 'd');
+  assert.equal(stub.loads, 3);
+});
+
+test('each read the viewer waited on is one more for the pager to follow', async () => {
+  // The pager reads the page, which tells Alpine nothing: a read that
+  // took an element away, bringing no item, still has to redraw it.
+  const made = makeModal({ event: 'open', gallery: 'timeline' }, { items: { timeline: LETTERS } });
+  letGo(made, 'timeline', 'b', 'd', { empty: true });
+  made.opener({ uuid: 'e', name: 'e.png' });
+  assert.equal(made.modal._galleryReads, 0);
+
+  await made.modal.navigatePrev();
+
+  assert.equal(made.modal._galleryReads, 1);
 });
 
 test('items still to load before the first one are stepped into, and leave the count open', async () => {

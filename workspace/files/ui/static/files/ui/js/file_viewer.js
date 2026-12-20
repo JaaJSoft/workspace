@@ -81,6 +81,11 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
     // The detail of the last open event. Its URLs and isFile hold for its
     // uuid, and back then forward reopens it when no row names it.
     _opener: null,
+    // How many reads of the gallery the viewer has waited on. The gallery
+    // is read off the page, which tells Alpine nothing: whatever counts or
+    // steps through it reads this too, so the pager follows a read that
+    // changed it.
+    _galleryReads: 0,
 
     // The window event that opens the viewer.
     _openEvent: 'open-file-viewer',
@@ -138,6 +143,7 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
     // how many items the element says it stands for (data-gallery-count),
     // 0 when it cannot tell.
     _galleryEntries() {
+      void this._galleryReads;
       const root = this._galleryRoot();
       if (!root) return [];
       const gallery = this._gallery;
@@ -200,6 +206,7 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
       if (this.panelEditing) return;
       const from = this.fileUuid;
       let read = null;
+      let left = 0;
       for (;;) {
         const to = this._neighbour(direction);
         if (!to) return;
@@ -207,9 +214,14 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
           this.openFile(to.uuid, to.name, to.fileType, true, to.at);
           return;
         }
-        if (to.more === read) return;
+        // Still there once read: the read brought nothing, unless the
+        // element stands for fewer items than it did. One read only brings
+        // so many, and going back they come in from its far end.
+        if (to.more === read && to.count >= left) return;
         read = to.more;
+        left = to.count;
         await window.Alpine.$data(read).load();
+        this._galleryReads += 1;
         if (this.fileUuid !== from || this.panelEditing) return;
       }
     },

@@ -1,7 +1,7 @@
 // The Files viewer's slideshow: plays the gallery the viewer steps through,
 // in full screen when the browser allows it. Spread into fileViewerInline();
 // a page turns it on with `slideshow: true`. It drives the shell's gallery
-// (navigateNext, _getViewableFiles) and is told by _onShown() when a file has
+// (navigateNext, _hasNext) and is told by _onShown() when a file has
 // merged into the panel, which is where each file's timer starts: a manual
 // step therefore restarts the countdown rather than fighting it.
 //
@@ -34,8 +34,9 @@ window.viewerSlideshowMixin = function viewerSlideshowMixin() {
     _slideshowTimer: null,
     _slideshowIdleTimer: null,
     _slideshowMediaOff: null,
-    // Set once the last loaded item has waited a turn for the listing's
-    // infinite scroll: the next page may still be on its way.
+    // Set once the file on screen has waited a turn with nothing to show
+    // after it: the last of the gallery, whose next page may still be on
+    // its way, or one whose step could not read what follows.
     _slideshowAtEnd: false,
     _slideshowFullscreen: false,
 
@@ -174,26 +175,32 @@ window.viewerSlideshowMixin = function viewerSlideshowMixin() {
       if (!this.slideshowPlaying || !this.open) return;
       // Picked up again by the visibilitychange listener.
       if (document.hidden) return;
-      const files = this._getViewableFiles();
-      const idx = files.findIndex((f) => f.uuid === this.fileUuid);
-      if (idx >= 0 && idx < files.length - 1) {
-        this._slideshowAtEnd = false;
-        const from = this.fileUuid;
-        // The step may have to read items the page does not hold (the shell's
-        // _step). When that brings nothing, nothing is shown and no turn
-        // starts: this file takes another, then the step is tried again.
-        Promise.resolve(this.navigateNext()).then(() => {
-          const stalled = this.fileUuid === from && this._slideshowTimer === null;
-          if (stalled && this.slideshowPlaying && this.open) this._scheduleSlideshowStep();
-        });
+      if (!this._hasNext()) {
+        this._slideshowWaitOrStop();
         return;
       }
-      if (idx >= 0 && !this._slideshowAtEnd) {
-        this._slideshowAtEnd = true;
-        this._scheduleSlideshowStep();
+      const from = this.fileUuid;
+      // What follows may be items the page does not hold, which the step
+      // reads first (the shell's _step). When that brings nothing, nothing
+      // is shown and no turn starts.
+      Promise.resolve(this.navigateNext()).then(() => {
+        if (this.fileUuid !== from) {
+          this._slideshowAtEnd = false;
+          return;
+        }
+        if (this._slideshowTimer === null && this.slideshowPlaying && this.open) this._slideshowWaitOrStop();
+      });
+    },
+
+    // Nothing came after the file on screen. It takes one more turn, then
+    // the slideshow stops unless that turn found something to show.
+    _slideshowWaitOrStop() {
+      if (this._slideshowAtEnd || this._currentIndex() < 0) {
+        this.stopSlideshow();
         return;
       }
-      this.stopSlideshow();
+      this._slideshowAtEnd = true;
+      this._scheduleSlideshowStep();
     },
 
     // The cover only shows while the page blurs sensitive previews and the

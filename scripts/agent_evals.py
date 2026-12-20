@@ -373,11 +373,25 @@ def the_plan_is_untouched(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
     return ctx.output.plan_kept
 
 
-def draws_a_diagram(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
-    """Whether the answer holds a block the chat draws, not a tool's file."""
+def _holds_a_diagram(answer):
+    """Whether *answer* opens a fenced block the chat draws: the first word
+    after the fence, backticks or tildes, is the diagram language."""
     from workspace.chat.services.rendering import DIAGRAM_LANGUAGE
 
-    return f"```{DIAGRAM_LANGUAGE}" in ctx.output.answer
+    fence = re.compile(
+        r"^ {0,3}(?:`{3,}|~{3,})[ \t]*" + re.escape(DIAGRAM_LANGUAGE) + r"(?=\s|$)",
+        re.IGNORECASE | re.MULTILINE,
+    )
+    return bool(fence.search(answer))
+
+
+def draws_a_diagram(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
+    """Whether the answer holds a block the chat draws, not a tool's file."""
+    return _holds_a_diagram(ctx.output.answer)
+
+
+def keeps_a_listing_as_text(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
+    return not _holds_a_diagram(ctx.output.answer)
 
 
 def answers_in_french(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
@@ -466,6 +480,14 @@ CASES = [
             "recipient through the post office."
         ),
         evaluators=(calls_no_tool, draws_a_diagram),
+    ),
+    Case(
+        name="file_tree",
+        inputs=Scenario(
+            "What does the folder layout of a typical Django project look "
+            "like? Show it as a tree."
+        ),
+        evaluators=(keeps_a_listing_as_text,),
     ),
 ]
 

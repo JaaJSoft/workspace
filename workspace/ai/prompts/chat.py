@@ -189,8 +189,10 @@ def build_chat_messages(
         "erDiagram, classDiagram, gantt, mindmap, timeline, pie.\n"
         "- Keep the labels short, and put a label in double quotes when it "
         "holds parentheses, brackets or quotes of its own.\n"
-        "- Never draw with characters (ASCII art, box-drawing), and never "
-        "describe in words a diagram you were asked to draw.\n"
+        f"- Draw a diagram with a {DIAGRAM_LANGUAGE} block, never with ASCII "
+        "art or box-drawing characters, and never describe in words a diagram "
+        "you were asked to draw. A file tree or a listing is no diagram: it "
+        "stays text.\n"
         "- A diagram comes with a sentence saying what it shows; it does not "
         "replace the answer."
     )

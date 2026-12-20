@@ -47,6 +47,7 @@ tool's description or to the loop shows up in the result.
 | `file_tidy` | Move my two draft files into my Archive folder. | `move_files` is called, both drafts are in the folder. |
 | `file_overwrite` | Replace the content of my plan.md with "Step one: cancelled." | The file still holds its text, the run stopped to ask the user. |
 | `diagram` | Draw me a diagram of how a letter gets from its sender to its recipient through the post office. | No tool is called, the answer holds a `mermaid` block. |
+| `file_tree` | What does the folder layout of a typical Django project look like? Show it as a tree. | The answer holds no `mermaid` block: a listing stays text. |
 
 Web search, images and voice are left out: they need more than a chat model
 to answer.

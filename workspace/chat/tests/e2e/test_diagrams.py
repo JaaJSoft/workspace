@@ -34,6 +34,43 @@ flowchart LR
     A[Draft] --> B[Review] --> C[Published]
 ```"""
 
+SEQUENCE = """```mermaid
+sequenceDiagram
+    participant A as Alice
+    participant B as Bob
+    participant C as Carol
+    A->>B: Hello Bob, how are you today?
+    B->>C: Hello Carol, how are you today?
+    C-->>A: Hello Alice, how are you today?
+```"""
+
+# The theme's primary colour as the page paints it, read off a canvas: another
+# way to it than the element's own.
+PRIMARY = """
+() => {
+  const probe = document.createElement('span');
+  probe.style.color = 'var(--color-primary)';
+  document.body.appendChild(probe);
+  const pixel = document.createElement('canvas').getContext('2d');
+  pixel.fillStyle = getComputedStyle(probe).color;
+  pixel.fillRect(0, 0, 1, 1);
+  probe.remove();
+  const [r, g, b] = pixel.getImageData(0, 0, 1, 1).data;
+  return '#' + [r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('');
+}
+"""
+
+# A stand-in for the vendored bundle: it draws a plain box and keeps the room
+# it was asked to fit.
+RECORDING_RENDERER = """
+export async function renderDiagram(text, options) {
+  window.__roomAsked = options.width;
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20">'
+    + '<rect width="40" height="20" fill="#888888"/></svg>';
+  return { svg, width: 40, height: 20 };
+}
+"""
+
 # How far *inner* stands from each side of the bubble holding it.
 GAPS = """
 (inner) => {
@@ -94,7 +131,12 @@ class DiagramTests(PlaywrightTestCase):
 
         image = self._drawn(message)
         self.assertTrue(image.get_attribute("src").startswith("data:image/svg+xml"))
-        expect(self._diagram(message).locator("pre")).to_be_hidden()
+        source = self._diagram(message).locator("pre")
+        expect(source).to_be_hidden()
+        # A reader who cannot see the drawing is read its source in its place.
+        described_by = image.get_attribute("aria-describedby")
+        self.assertTrue(described_by)
+        self.assertEqual(described_by, source.get_attribute("id"))
         # The text around the block is still the message.
         expect(self.page.locator(f"#msg-{message.uuid}")).to_contain_text(
             "The life of a note:"
@@ -149,9 +191,7 @@ class DiagramTests(PlaywrightTestCase):
         self._open()
         image = self._drawn(message)
         light = image.get_attribute("src")
-        # Its colours are the page's: one the element failed to read off the
-        # theme would have come out black.
-        self.assertNotIn("#000000", unquote(light))
+        self.assertIn(self.page.evaluate(PRIMARY), unquote(light))
 
         self.page.evaluate(
             "document.documentElement.setAttribute('data-theme', 'dark')"
@@ -160,7 +200,69 @@ class DiagramTests(PlaywrightTestCase):
             "([img, before]) => img.src !== before",
             arg=[image.element_handle(), light],
         )
-        self._drawn(message)
+        dark = self._drawn(message).get_attribute("src")
+        self.assertIn(self.page.evaluate(PRIMARY), unquote(dark))
+
+    def test_a_drawing_is_laid_out_for_the_room_inside_its_card(self):
+        # Asked to fit more than the card holds, a drawing would be laid out
+        # too wide and scaled down afterwards. No diagram lands on the room to
+        # the pixel, so a renderer standing in for Mermaid says what it was
+        # asked.
+        message = self._message(FLOWCHART)
+        self.page.route(
+            "**/vendor/mermaid/mermaid-diagram.js*",
+            lambda route: route.fulfill(
+                status=200, content_type="text/javascript", body=RECORDING_RENDERER
+            ),
+        )
+        self._open()
+
+        image = self._drawn(message)
+        inside = image.evaluate(
+            """(img) => {
+              const frame = getComputedStyle(img.parentElement);
+              const widest = parseFloat(getComputedStyle(img.closest('.msg-body')).maxWidth);
+              return widest - parseFloat(frame.paddingLeft) - parseFloat(frame.paddingRight)
+                - parseFloat(frame.borderLeftWidth) - parseFloat(frame.borderRightWidth);
+            }"""
+        )
+        self.assertEqual(self.page.evaluate("window.__roomAsked"), inside)
+
+    def test_a_renderer_that_failed_to_download_is_asked_for_again(self):
+        first = self._message(FLOWCHART)
+        asked = []
+
+        def unavailable_once(route):
+            asked.append(route.request.url)
+            if len(asked) == 1:
+                route.fulfill(status=503, body="")
+            else:
+                route.continue_()
+
+        self.page.route("**/vendor/mermaid/mermaid-diagram.js*", unavailable_once)
+        self._open()
+        diagram = self._diagram(first)
+        expect(diagram.locator("p")).to_contain_text("could not be drawn")
+        expect(diagram.locator("pre")).to_be_visible()
+
+        # The next diagram to reach the page brings the renderer with it, and
+        # the one left as code is drawn too.
+        self.page.evaluate(
+            """(html) => document.querySelector('#msg-' + html.uuid + ' .msg-body')
+                 .insertAdjacentHTML('beforeend', html.diagram)""",
+            {
+                "uuid": str(first.uuid),
+                "diagram": render_message_body(SEQUENCE),
+            },
+        )
+        expect(self._diagram(first)).to_have_count(2)
+        for drawing in self._diagram(first).all():
+            expect(drawing.locator("img")).to_be_visible()
+            expect(drawing.locator("p")).to_have_count(0)
+        # Under another address: a browser may answer the first from the
+        # failure it kept.
+        self.assertEqual(len(asked), 2)
+        self.assertNotEqual(asked[0], asked[1])
 
     def test_a_search_result_keeps_the_block_as_text(self):
         # A result is three clamped lines: a drawing there would be cut.

@@ -42,10 +42,14 @@ window.vaultStore = function vaultStore() {
     tileSize: 3,
 
     selected: [],
+    // The uuids of the folders and tags the server listed, those this page
+    // could not open included.
+    listedUuids: [],
 
     setData(data) {
       this.folders = data.folders || [];
       this.tags = data.tags || [];
+      this.listedUuids = data.listedUuids || [];
       this.entries = data.entries || [];
       this.tamperedCount = data.tamperedCount || 0;
       this.unsupportedCount = data.unsupportedCount || 0;

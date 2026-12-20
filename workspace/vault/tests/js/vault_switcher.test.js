@@ -79,7 +79,12 @@ function switcher(overrides = {}) {
       busy: false,
       error: '',
       loaded: 0,
-      load: async function () { this.loaded += 1; },
+      load: async function () { this.loaded += 1; return true; },
+      // vaultBrowser's, as the mixin finds it on the host.
+      landedAfterReload: async function (landed) {
+        if (!(await this.load())) return null;
+        return landed();
+      },
       flushDeferredReload: async function () {},
       confirm: async () => true,
       goToVault: function (uuid) { this.vaultUuid = uuid; },
@@ -497,4 +502,144 @@ test('every vault write runs a held reload first and signs the row it brought ba
   component.vaults = [VAULT, OTHER];
   await component.favouriteAfterCreate(VAULT);
   assert.deepStrictEqual(signedFrom, ['reload', fresh, 'reload', fresh, 'reload', fresh]);
+});
+
+// --- writes that never answer -----------------------------------------------
+
+function unanswered() {
+  const err = new Error('the vault did not answer');
+  err.name = 'VaultApiError';
+  err.status = 0;
+  err.unanswered = true;
+  return err;
+}
+
+// The vaults the next reload lists, as the server holds them after the write.
+function reloadingTo(vaults) {
+  return {
+    load: async function () { this.loaded += 1; this.vaults = vaults; return true; },
+  };
+}
+
+test('an unanswered deletion of the open vault that landed moves on like an answered one', async () => {
+  const { component } = switcher({
+    api: { deleteVault: async () => { throw unanswered(); } },
+    component: reloadingTo([OTHER]),
+  });
+  await component.loadVaultActions();
+  await component.runVaultAction(ACTION.delete, VAULT);
+  assert.equal(component.vaultUuid, null);
+  assert.equal(component.error, '');
+  assert.equal(component.loaded, 2, 'reloaded once to look, once to land elsewhere');
+});
+
+test('an unanswered deletion of a vault still listed leaves its outcome open', async () => {
+  const { component } = switcher({
+    api: { deleteVault: async () => { throw unanswered(); } },
+    component: reloadingTo([VAULT, OTHER]),
+  });
+  await component.loadVaultActions();
+  await component.runVaultAction(ACTION.delete, VAULT);
+  assert.equal(component.vaultUuid, 'v-1');
+  assert.match(component.error, /whether the vault was deleted is not known yet/);
+});
+
+test('an unanswered deletion whose reload fails says the outcome is unknown', async () => {
+  const { component } = switcher({
+    api: { deleteVault: async () => { throw unanswered(); } },
+    component: { load: async function () { this.loaded += 1; return false; } },
+  });
+  await component.loadVaultActions();
+  await component.runVaultAction(ACTION.delete, VAULT);
+  assert.match(component.error, /whether the vault was deleted is not known/);
+});
+
+test('an unanswered favourite that landed is found by its signature', async () => {
+  const h = switcher({
+    api: { updateVault: async () => { throw unanswered(); } },
+    component: reloadingTo([{ ...VAULT, is_favorite: true, metadata_sig: 'sig-new' }, OTHER]),
+  });
+  h.ctx.buildVaultUpdateRequest = async (session, vault, changes) => ({ ...changes, metadata_sig: 'sig-new' });
+  await h.component.loadVaultActions();
+  await h.component.runVaultAction(ACTION.favorite, VAULT);
+  assert.equal(h.component.error, '');
+});
+
+test('an unanswered dialog save that landed closes the dialog', async () => {
+  const h = switcher({
+    api: { updateVault: async () => { throw unanswered(); } },
+    component: reloadingTo([{ ...VAULT, name: 'Renamed', metadata_sig: 'sig-new' }, OTHER]),
+  });
+  h.ctx.buildVaultUpdateRequest = async (session, vault, changes) => ({ ...changes, metadata_sig: 'sig-new' });
+  await h.component.loadVaultActions();
+  await h.component.runVaultAction(ACTION.rename, VAULT);
+  h.component.vaultDialog.name = 'Renamed';
+  await h.component.saveVaultDialog();
+  assert.equal(h.component.vaultDialog, null);
+  assert.equal(h.component.error, '');
+});
+
+test('an unanswered dialog save not found keeps the dialog, its outcome open', async () => {
+  const h = switcher({
+    api: { updateVault: async () => { throw unanswered(); } },
+    component: reloadingTo([VAULT, OTHER]),
+  });
+  h.ctx.buildVaultUpdateRequest = async (session, vault, changes) => ({ ...changes, metadata_sig: 'sig-new' });
+  await h.component.loadVaultActions();
+  await h.component.runVaultAction(ACTION.rename, VAULT);
+  h.component.vaultDialog.name = 'Renamed';
+  await h.component.saveVaultDialog();
+  assert.notEqual(h.component.vaultDialog, null);
+  assert.match(h.component.error, /whether the change was saved is not known yet/);
+});
+
+test('an unanswered creation that landed is opened like any other', async () => {
+  const { component } = switcher({
+    api: { createVault: async () => { throw unanswered(); } },
+    component: reloadingTo([VAULT, OTHER, { uuid: 'v-new', name: 'Cards' }]),
+  });
+  component.openCreateDialog();
+  component.newVault.name = 'Cards';
+  await component.createVault();
+  assert.equal(component.newVault, null);
+  assert.equal(component.vaultUuid, 'v-new');
+  assert.equal(component.error, '');
+});
+
+test('an unanswered creation whose listing cannot be read keeps the draft, its outcome open', async () => {
+  const { component } = switcher({
+    api: { createVault: async () => { throw unanswered(); } },
+    component: { load: async function () { this.loaded += 1; return false; } },
+  });
+  component.openCreateDialog();
+  component.newVault.name = 'Cards';
+  await component.createVault();
+  assert.notEqual(component.newVault, null);
+  assert.equal(component.pendingVaultUuid, 'v-new', 'a retry sends the same vault');
+  assert.match(component.error, /could not tell whether the vault was created/);
+});
+
+test('a 409 whose listing cannot be read is not called a refusal', async () => {
+  const { component } = switcher({
+    api: { createVault: async () => { throw Object.assign(new Error('taken'), { status: 409 }); } },
+    component: { load: async function () { this.loaded += 1; return false; } },
+  });
+  component.openCreateDialog();
+  component.newVault.name = 'Cards';
+  await component.createVault();
+  assert.match(component.error, /could not tell whether the vault was created/);
+});
+
+test('a creation recovered after no answer is still made a favourite when asked', async () => {
+  const h = switcher({
+    api: { createVault: async () => { throw unanswered(); } },
+    component: reloadingTo([VAULT, OTHER, { uuid: 'v-new', name: 'Cards', is_favorite: false }]),
+  });
+  h.component.openCreateDialog();
+  h.component.newVault.name = 'Cards';
+  h.component.newVault.favorite = true;
+  await h.component.createVault();
+  assert.deepStrictEqual(Array.from(h.calls), ['put:v-new']);
+  assert.equal(h.bodies[0].is_favorite, true);
+  assert.equal(h.component.vaultUuid, 'v-new');
 });

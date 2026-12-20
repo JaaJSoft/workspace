@@ -29,6 +29,9 @@ function component(extra = {}) {
     // builder that would otherwise have used it.
     vaultCrypto: { uuidV7: () => 'first-vault-uuid' },
     ...extra,
+    // api.js hands the page's own requests their deadline; a test that stubs
+    // the client keeps that part of it.
+    vaultApi: { deadline: () => 'deadline', ...(extra.vaultApi || {}) },
   });
   return ctx.vaultOnboarding();
 }
@@ -270,7 +273,8 @@ test('a retry after a lost finalize shows the key rather than stranding it', asy
 
   await app.generateAndSeal();
   assert.equal(app.step, 1, 'the first attempt cannot know yet');
-  assert.match(app.error, /Nothing was saved/);
+  assert.match(app.error, /could not confirm from here whether your vault was set up/);
+  assert.doesNotMatch(app.error, /Nothing was saved/);
   const secret = app.secretText;
 
   online = true;
@@ -341,7 +345,9 @@ test('a lost finalize response still shows the key when the account is active', 
   assert.ok(app.accountKexPublic);
 });
 
-test('a lost finalize response with nothing committed says so', async () => {
+test('a lost finalize response over an account still pending keeps the page open', async () => {
+  // The read says nothing landed yet, not that nothing will: the finalize
+  // may still be on its way, and only this page holds the recovery key.
   const { app } = sealing({
     responses: {
       'POST /api/v1/vault/account': INIT_OK,
@@ -356,7 +362,7 @@ test('a lost finalize response with nothing committed says so', async () => {
   });
   await app.generateAndSeal();
   assert.equal(app.step, 1);
-  assert.match(app.error, /Nothing was saved/);
+  assert.match(app.error, /could not confirm from here whether your vault was set up/);
 });
 
 test('a retry that finds the account active never claims nothing was saved', async () => {
@@ -716,4 +722,33 @@ test('a storage failure does not block the no-signer path from reaching the vaul
   assert.equal(attempted, false);
   assert.deepEqual(navigated, ['/vault/']);
   assert.equal(app.error, '');
+});
+
+test('the page\'s own requests carry the vault client\'s deadline', async () => {
+  // A finalize a proxy holds open would otherwise keep the page busy for good;
+  // past the deadline it lands in the catch that asks the server what it kept.
+  const signals = [];
+  const onboarding = component({
+    fetch: async (url, init) => {
+      signals.push(init.signal);
+      return { ok: false, status: 500, json: async () => ({}) };
+    },
+  });
+  onboarding.password = 'orbit-lantern-pebble-quartz-71';
+  await onboarding.generateAndSeal();
+  assert.ok(signals.length > 0);
+  assert.ok(signals.every((signal) => signal === 'deadline'));
+});
+
+test('an account that cannot be read back is not taken for one never set up', async () => {
+  const { app } = sealing({
+    responses: {
+      'POST /api/v1/vault/account': INIT_OK,
+      'POST /api/v1/vault/account/finalize': { ok: false, status: 500 },
+      'GET /api/v1/vault/account': { ok: false, status: 503 },
+    },
+  });
+  await app.generateAndSeal();
+  assert.equal(app.step, 1);
+  assert.match(app.error, /could not confirm from here whether your vault was set up/);
 });

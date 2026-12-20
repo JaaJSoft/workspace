@@ -19,7 +19,9 @@ function answer(body, options = {}) {
 }
 
 // `reply(url, options, index)` answers each request; a bare array by default.
-function withFetch(reply) {
+// A reply that is a promise is handed back as it is, so a test can keep one
+// pending or reject it the way a dropped connection does.
+function withFetch(reply, abortSignal = AbortSignal) {
   const calls = [];
   const fetchStub = (url, options) => {
     calls.push({ url, options });
@@ -28,8 +30,39 @@ function withFetch(reply) {
   const ctx = loadScript('workspace/vault/ui/static/vault/ui/js/api.js', {
     fetch: fetchStub,
     getCSRFToken: () => 'token',
+    AbortSignal: abortSignal,
   });
   return { ctx, calls, api: ctx.vaultApi };
+}
+
+// A fetch that settles only once its signal aborts, as the browser's does.
+function heldUntilAborted(url, options) {
+  return new Promise((resolve, reject) => {
+    const { signal } = options;
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener('abort', () => reject(signal.reason));
+  });
+}
+
+// AbortSignal with a deadline the test fires itself, and the delays it was
+// asked for.
+function controlledDeadline() {
+  const controllers = [];
+  const delays = [];
+  return {
+    delays,
+    expire: () => controllers.forEach((controller) => controller.abort(
+      new DOMException('signal timed out', 'TimeoutError'),
+    )),
+    AbortSignal: {
+      timeout: (ms) => {
+        delays.push(ms);
+        const controller = new AbortController();
+        controllers.push(controller);
+        return controller.signal;
+      },
+    },
+  };
 }
 
 const sent = (call) => JSON.parse(call.options.body);
@@ -380,4 +413,87 @@ test('a refusal with no readable body still carries its status', async () => {
     assert.equal(err.body, null);
     return true;
   });
+});
+
+// ---- requests that never answer -------------------------------------------
+
+test('every request carries a deadline', async () => {
+  const clock = controlledDeadline();
+  const { api, calls } = withFetch(null, clock.AbortSignal);
+
+  await api.listVaults();
+  await api.rotateEnvelope({ kdf_algo: 'argon2id' });
+
+  assert.equal(calls.length, 2);
+  calls.forEach((call) => assert.ok(call.options.signal, 'no signal on ' + call.url));
+  assert.deepStrictEqual(clock.delays, [30000, 30000]);
+});
+
+test('a request held past its deadline rejects as unanswered', async () => {
+  // A proxy that accepts the connection and stays silent: without the
+  // deadline the unlock form would spin for as long as the browser waits.
+  const clock = controlledDeadline();
+  const { api } = withFetch(heldUntilAborted, clock.AbortSignal);
+
+  const pending = api.fetchEnvelope();
+  clock.expire();
+
+  await assert.rejects(pending, (err) => {
+    assert.equal(err.name, 'VaultApiError');
+    assert.equal(err.unanswered, true);
+    assert.equal(err.status, 0);
+    assert.equal(err.cause.name, 'TimeoutError');
+    return true;
+  });
+});
+
+test('a body that never arrives is unanswered too', async () => {
+  // The headers came, the write may well have been applied, and the answer
+  // that would say so never finished: that is not a refusal.
+  const clock = controlledDeadline();
+  const { api } = withFetch((url, options) => ({
+    ok: true,
+    status: 201,
+    headers: { get: () => null },
+    json: () => heldUntilAborted(url, options),
+  }), clock.AbortSignal);
+
+  const pending = api.createEntry({});
+  clock.expire();
+
+  await assert.rejects(pending, (err) => err.unanswered === true);
+});
+
+test('a dropped connection is unanswered, not refused', async () => {
+  const { api } = withFetch(() => Promise.reject(new TypeError('Failed to fetch')));
+
+  await assert.rejects(api.patchEntry(ENTRY, {}), (err) => {
+    assert.equal(err.unanswered, true);
+    assert.equal(err.body, null);
+    return true;
+  });
+});
+
+test('a refusal is never unanswered', async () => {
+  const { api } = withFetch(() => answer({ detail: 'x' }, { status: 409 }));
+
+  await assert.rejects(api.createEntry({}), (err) => err.status === 409 && err.unanswered === false);
+});
+
+test('a paged list held past its deadline rejects as unanswered', async () => {
+  const clock = controlledDeadline();
+  const { api } = withFetch(heldUntilAborted, clock.AbortSignal);
+
+  const pending = api.listEntries(VAULT);
+  clock.expire();
+
+  await assert.rejects(pending, (err) => err.unanswered === true);
+});
+
+test('the deadline is the one a request outside the client can use', () => {
+  const clock = controlledDeadline();
+  const { api } = withFetch(null, clock.AbortSignal);
+
+  assert.ok(api.deadline());
+  assert.deepStrictEqual(clock.delays, [30000]);
 });

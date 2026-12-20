@@ -164,6 +164,8 @@ window.vaultOnboarding = function vaultOnboarding() {
       // attempt that means somewhere else sealed it; on a retry it means our
       // own finalize landed after all, and the reply was what went missing.
       let conflict = false;
+      // A finalize that got no answer may have been committed, or may still be.
+      let finalizeUnanswered = false;
       // Declared out here because the catch below reads them: they are the
       // difference between an attempt that drew the keys and a retry that got
       // a 409 before generating anything, and only the first can hand vault
@@ -272,10 +274,13 @@ window.vaultOnboarding = function vaultOnboarding() {
         // Kept beyond this attempt: it is how a later failure can tell our
         // own envelope from one another tab sealed.
         this.sentKexPublic = kexPublic;
-        const finalized = await this.post(
-          '/api/v1/vault/account/finalize',
-          body
-        );
+        let finalized;
+        try {
+          finalized = await this.post('/api/v1/vault/account/finalize', body);
+        } catch (err) {
+          finalizeUnanswered = true;
+          throw err;
+        }
         if (finalized.status !== 204) {
           throw new Error('the server refused the account envelope');
         }
@@ -317,6 +322,11 @@ window.vaultOnboarding = function vaultOnboarding() {
           // walks them off the only screen that can still show the key.
           this.error =
             gettext('Your vault is already set up, but we could not confirm from here whether this page holds its recovery key. Do not close this page - try again.');
+        } else if (landed === 'unknown' || finalizeUnanswered) {
+          // Not "nothing was saved": the finalize may have landed, or may
+          // still, and this page holds the only copy of the recovery key.
+          this.error =
+            gettext('We could not confirm from here whether your vault was set up. Do not close this page - try again.');
         } else {
           this.error =
             gettext('Your vault could not be created. Nothing was saved; try again.');
@@ -326,21 +336,22 @@ window.vaultOnboarding = function vaultOnboarding() {
       }
     },
 
-    // Three answers, not two - and anything it cannot establish reads as
-    // 'no': showing a recovery key that opens nothing is worse than asking
-    // for a retry that costs a click.
+    // 'ours', 'elsewhere', 'no', or 'unknown' when the account could not be
+    // read. Only 'ours' shows the recovery key: showing one that opens
+    // nothing is worse than asking for a retry that costs a click.
     async sealedByThisPage() {
       if (!this.sentKexPublic) return 'no';
       try {
         const response = await fetch('/api/v1/vault/account', {
           headers: { Accept: 'application/json' },
+          signal: window.vaultApi.deadline(),
         });
-        if (!response.ok) return 'no';
+        if (!response.ok) return response.status === 404 ? 'no' : 'unknown';
         const envelope = await response.json();
         if (envelope.state !== 'active') return 'no';
         return envelope.kex_public === this.sentKexPublic ? 'ours' : 'elsewhere';
       } catch (err) {
-        return 'no';
+        return 'unknown';
       }
     },
 
@@ -359,6 +370,9 @@ window.vaultOnboarding = function vaultOnboarding() {
           'X-CSRFToken': getCSRFToken(),
         },
         body: JSON.stringify(body || {}),
+        // A finalize past it lands in the catch like a dropped connection,
+        // and sealedByThisPage() asks the server what it kept.
+        signal: window.vaultApi.deadline(),
       });
     },
   };

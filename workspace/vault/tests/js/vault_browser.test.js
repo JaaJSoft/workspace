@@ -3570,3 +3570,306 @@ test('storage the browser refuses costs the device preferences, never the page',
   assert.equal(component.viewMode, 'mosaic');
   assert.equal(component.tileSize, 5);
 });
+
+// --- writes that never answer -------------------------------------------------
+//
+// A write the deadline cut short may still have been applied. The listing is
+// read again and the write looked for in it, so the user is never told a save
+// failed that landed, nor asked to repeat one the server already holds.
+
+function unanswered() {
+  const err = new Error('the vault did not answer');
+  err.name = 'VaultApiError';
+  err.status = 0;
+  err.unanswered = true;
+  return err;
+}
+
+// A server whose entries the test edits, and which applies a write before its
+// answer is lost when `lands` says so.
+function unansweredEntryServer({ lands, rows = [] }) {
+  const stored = rows.slice();
+  const write = async (body) => {
+    if (lands) {
+      const at = stored.findIndex((row) => row.uuid === body.uuid);
+      const row = entryWith(body.uuid, { metadata_sig: body.metadata_sig });
+      if (at === -1) stored.push(row); else stored[at] = row;
+    }
+    throw unanswered();
+  };
+  return {
+    listEntries: async () => stored.slice(),
+    createEntry: write,
+    updateEntry: async (uuid, body) => write({ ...body, uuid }),
+  };
+}
+
+async function unansweredNewEntry(api) {
+  const { component, ctx } = typed({ api });
+  ctx.buildEntryWriteRequest = async (session, vault, draft) => ({ uuid: draft.uuid, metadata_sig: 'sig-new' });
+  component.init();
+  await component.load();
+  component.newEntry('login');
+  component.draft.name = 'Fresh';
+  await component.saveEntry();
+  return component;
+}
+
+test('a new entry left unanswered that landed closes like a save', async () => {
+  const component = await unansweredNewEntry(unansweredEntryServer({ lands: true }));
+  assert.equal(component.draft, null);
+  assert.equal(component.error, '');
+  assert.equal(component.busy, false);
+});
+
+test('a new entry left unanswered and not found keeps the form, its outcome open', async () => {
+  // Not found on the read is not "not saved": the request may still land.
+  const component = await unansweredNewEntry(unansweredEntryServer({ lands: false }));
+  assert.notEqual(component.draft, null);
+  assert.equal(component.draft.name, 'Fresh');
+  assert.match(component.error, /whether the entry was saved is not known yet/);
+  assert.equal(component.busy, false);
+});
+
+test('an edit left unanswered is found by the signature it sent', async () => {
+  const { component, ctx } = typed({
+    api: unansweredEntryServer({ lands: true, rows: [entryWith('e-1')] }),
+  });
+  ctx.buildEntryWriteRequest = async (session, vault, draft) => ({ uuid: draft.uuid, metadata_sig: 'sig-new' });
+  component.init();
+  await component.load();
+  await component.editEntry(component.entries[0]);
+  component.draft.name = 'Renamed';
+  await component.saveEntry();
+  assert.equal(component.draft, null);
+  assert.equal(component.error, '');
+});
+
+test('an unanswered save whose listing cannot be read either says the outcome is unknown', async () => {
+  let reads = 0;
+  const component = await unansweredNewEntry({
+    listEntries: async () => {
+      reads += 1;
+      if (reads > 1) throw unanswered();
+      return [];
+    },
+    createEntry: async () => { throw unanswered(); },
+  });
+  assert.notEqual(component.draft, null);
+  assert.match(component.error, /whether the entry was saved is not known/);
+});
+
+test('a refused save is still a refusal, with no reload', async () => {
+  let reads = 0;
+  const component = await unansweredNewEntry({
+    listEntries: async () => { reads += 1; return []; },
+    createEntry: async () => { const err = new Error('refused'); err.status = 400; throw err; },
+  });
+  assert.equal(component.error, 'That entry could not be saved. Try again.');
+  assert.equal(reads, 1);
+});
+
+function tagServer({ lands }) {
+  let tags = [
+    { uuid: 't-1', vault: VAULT_UUID, encrypted_name: 'ct', color: '#3b82f6', metadata_sig: 'sig' },
+  ];
+  return {
+    listTags: async () => tags.slice(),
+    deleteTags: async () => {
+      if (lands) tags = [];
+      throw unanswered();
+    },
+    createTag: async (body) => {
+      if (lands) tags.push({ ...body, color: body.color });
+      throw unanswered();
+    },
+  };
+}
+
+async function unansweredTagDeletion(api) {
+  const { component } = browser({ api });
+  component.init();
+  await component.load();
+  component.confirm = async () => true;
+  await component.deleteTag(component.tags[0]);
+  return component;
+}
+
+test('an unanswered tag removal that landed reports nothing wrong', async () => {
+  const component = await unansweredTagDeletion(tagServer({ lands: true }));
+  assert.equal(component.tags.length, 0);
+  assert.equal(component.error, '');
+});
+
+test('an unanswered tag removal still listed leaves its outcome open', async () => {
+  const component = await unansweredTagDeletion(tagServer({ lands: false }));
+  assert.equal(component.tags.length, 1);
+  assert.match(component.error, /whether the tag was removed is not known yet/);
+});
+
+test('an unanswered tag removal that cannot be checked says so', async () => {
+  let reads = 0;
+  const component = await unansweredTagDeletion({
+    ...tagServer({ lands: false }),
+    listTags: async () => {
+      reads += 1;
+      if (reads > 1) throw unanswered();
+      return [{ uuid: 't-1', vault: VAULT_UUID, encrypted_name: 'ct', color: '#3b82f6', metadata_sig: 'sig' }];
+    },
+  });
+  assert.match(component.error, /whether the tag was removed is not known/);
+});
+
+test('an unanswered tag creation that landed closes the dialog', async () => {
+  const { component } = browser({ api: tagServer({ lands: true }) });
+  component.init();
+  await component.load();
+  component.newTag();
+  component.tagDraft.name = 'Banking';
+  await component.saveTag();
+  assert.equal(component.tagDraft, null);
+  assert.equal(component.error, '');
+});
+
+function folderServer({ lands }) {
+  let folders = [
+    { uuid: 'f-1', vault: VAULT_UUID, parent: null, position: 0, encrypted_name: 'ct', metadata_sig: 'sig' },
+  ];
+  return {
+    listFolders: async () => folders.slice(),
+    updateFolder: async (uuid, body) => {
+      if (lands) folders = folders.map((folder) => (folder.uuid === uuid
+        ? { ...folder, metadata_sig: body.metadata_sig, updated_at: 'later' }
+        : folder));
+      throw unanswered();
+    },
+    deleteFolders: async () => {
+      if (lands) folders = [];
+      throw unanswered();
+    },
+  };
+}
+
+test('an unanswered folder rename that landed closes the dialog', async () => {
+  const { component, ctx } = browser({ api: folderServer({ lands: true }) });
+  ctx.buildFolderWriteRequest = async () => ({ encrypted_name: 'ct2', metadata_sig: 'sig-new' });
+  component.init();
+  await component.load();
+  component.renameFolder(component.folders[0]);
+  component.folderDraft.name = 'Travel';
+  await component.saveFolder();
+  assert.equal(component.folderDraft, null);
+  assert.equal(component.error, '');
+});
+
+test('an unanswered folder rename not found keeps the dialog', async () => {
+  const { component, ctx } = browser({ api: folderServer({ lands: false }) });
+  ctx.buildFolderWriteRequest = async () => ({ encrypted_name: 'ct2', metadata_sig: 'sig-new' });
+  component.init();
+  await component.load();
+  component.renameFolder(component.folders[0]);
+  component.folderDraft.name = 'Travel';
+  await component.saveFolder();
+  assert.notEqual(component.folderDraft, null);
+  assert.match(component.error, /whether the folder was saved is not known yet/);
+});
+
+test('an unanswered folder deletion that landed reports nothing wrong', async () => {
+  const { component } = browser({ api: folderServer({ lands: true }) });
+  component.init();
+  await component.load();
+  component.confirm = async () => true;
+  await component.deleteFolder(component.folders[0]);
+  assert.equal(component.folders.length, 0);
+  assert.equal(component.error, '');
+});
+
+test('an unanswered folder deletion still listed leaves its outcome open', async () => {
+  const { component } = browser({ api: folderServer({ lands: false }) });
+  component.init();
+  await component.load();
+  component.confirm = async () => true;
+  await component.deleteFolder(component.folders[0]);
+  assert.match(component.error, /whether the folder was deleted is not known yet/);
+});
+
+test('an unanswered trash batch says what changed is not known yet', async () => {
+  const { component } = browser({
+    api: {
+      listEntries: async () => [entryWith('e-1')],
+      batchEntries: async () => { throw unanswered(); },
+    },
+  });
+  component.init();
+  await component.load();
+  await component.applyTo('trash', [component.rowFor('e-1')]);
+  assert.match(component.error, /which entries changed is not known yet/);
+});
+
+test('opening a dialog drops an error an earlier action left', async () => {
+  // The dialogs show the page's error line, and one about another action
+  // would read as being about the dialog just opened.
+  const { component } = typed();
+  component.init();
+  await component.load();
+  for (const open of [() => component.newEntry('login'), () => component.newTag(), () => component.newFolder()]) {
+    component.error = 'That tag could not be created. Try again.';
+    open();
+    assert.equal(component.error, '');
+  }
+});
+
+test('a tag the server still lists is not taken for removed because it no longer opens', async () => {
+  // A row this page cannot read is left out of the opened listing: judged
+  // there, a removal that never landed would read as done.
+  let reloads = 0;
+  const { component } = browser({
+    api: {
+      ...tagServer({ lands: false }),
+      deleteTags: async () => { throw unanswered(); },
+    },
+    session: {
+      verifyRecord: async () => {
+        if (reloads > 0) throw new Error('no longer verifies');
+      },
+    },
+  });
+  component.init();
+  await component.load();
+  reloads += 1;
+  component.confirm = async () => true;
+  await component.deleteTag(component.tags[0]);
+  assert.equal(component.tags.length, 0, 'the row no longer opens');
+  assert.match(component.error, /whether the tag was removed is not known yet/);
+});
+
+test('a tag an earlier attempt created is not taken for an edited draft', async () => {
+  // The first attempt landed as "Bank"; the draft was renamed and sent again.
+  let sent = 0;
+  const { component, ctx } = browser({ api: tagServer({ lands: true }) });
+  ctx.buildTagWriteRequest = async (session, vault, draft) => {
+    sent += 1;
+    return { uuid: draft.uuid, vault: VAULT_UUID, encrypted_name: 'ct', color: draft.color, metadata_sig: 'sig-' + sent };
+  };
+  component.init();
+  await component.load();
+  component.newTag();
+  component.tagDraft.name = 'Bank';
+  component.tagDraft.uuid = 't-2';
+  const api = ctx.vaultApi;
+  const created = api.createTag;
+  let first = true;
+  api.createTag = async (body) => {
+    if (first) { first = false; return created(body); }
+    throw unanswered();
+  };
+  await component.saveTag();
+  assert.equal(component.tagDraft, null, 'the first attempt is found by its own signature');
+
+  component.newTag();
+  component.tagDraft.uuid = 't-2';
+  component.tagDraft.name = 'Banking';
+  await component.saveTag();
+  assert.notEqual(component.tagDraft, null);
+  assert.match(component.error, /whether the tag was created is not known yet/);
+});

@@ -542,3 +542,85 @@ test('the envelope is read only once the unlock has written it back', async () =
   assert.equal(fetched, 1);
   assert.equal(h.posts.length, 1);
 });
+
+// ---- requests that never answer -------------------------------------------
+
+function unanswered() {
+  const err = new Error('the vault did not answer');
+  err.name = 'VaultApiError';
+  err.status = 0;
+  err.unanswered = true;
+  return err;
+}
+
+// A rotation that times out, then the envelope the check reads back.
+function rotationLeftUnanswered(readBack) {
+  const h = harness({ rotateEnvelope: async () => { throw unanswered(); } });
+  let reads = 0;
+  h.ctx.vaultApi.fetchEnvelope = async () => {
+    reads += 1;
+    // The first read is the one the change starts from.
+    if (reads === 1) return ENVELOPE;
+    return readBack();
+  };
+  return h;
+}
+
+test('an unanswered rotation that landed is a change, told and locked', async () => {
+  const h = rotationLeftUnanswered(() => ({ ...ENVELOPE, wrapped_kex_priv: 'new-kex' }));
+  ready(h.component);
+  await h.component.submit();
+  assert.equal(h.component.error, '');
+  assert.deepStrictEqual(h.events, ['vault-password-changed']);
+  assert.equal(h.session.locks, 1);
+});
+
+test('an unanswered rotation over an envelope still in place is not called a failure', async () => {
+  // A copy held on its way can still be committed: the envelope it names is
+  // in place, and no read rules that out.
+  const h = rotationLeftUnanswered(() => ENVELOPE);
+  ready(h.component);
+  await h.component.submit();
+  assert.match(h.component.error, /could not check whether your password was changed/);
+  assert.deepStrictEqual(h.events, []);
+  assert.equal(h.session.locks, 0);
+  assert.equal(h.component.busy, false);
+});
+
+test('an unanswered rotation overtaken by another tab blames the other tab', async () => {
+  const h = rotationLeftUnanswered(() => ({ ...ENVELOPE, wrapped_kex_priv: 'other-kex' }));
+  ready(h.component);
+  await h.component.submit();
+  assert.equal(h.component.error, 'Your account changed in another tab. Reload and try again.');
+  assert.equal(h.session.locks, 0);
+});
+
+test('an unanswered rotation that cannot be checked says the outcome is unknown', async () => {
+  // Neither "changed" nor "not changed" would be true: the user is told the
+  // one thing that holds either way.
+  const h = rotationLeftUnanswered(() => { throw unanswered(); });
+  ready(h.component);
+  await h.component.submit();
+  assert.match(h.component.error, /could not check whether your password was changed/);
+  assert.deepStrictEqual(h.events, []);
+  assert.equal(h.session.locks, 0);
+  assert.equal(h.component.busy, false);
+});
+
+test('an envelope that never arrives says the vault could not be reached', async () => {
+  const h = harness();
+  h.ctx.vaultApi.fetchEnvelope = async () => { throw unanswered(); };
+  ready(h.component);
+  await h.component.submit();
+  assert.equal(h.component.error, 'The vault could not be reached. Check your connection and try again.');
+  assert.equal(h.posts.length, 0);
+  assert.equal(h.component.busy, false);
+});
+
+test('an unanswered confirm stops before the rotation and says why', async () => {
+  const h = harness({ envelope: WITH_PREVIOUS, confirmEnvelope: async () => { throw unanswered(); } });
+  ready(h.component);
+  await h.component.submit();
+  assert.equal(h.posts.length, 0);
+  assert.equal(h.component.error, 'The vault could not be reached. Check your connection and try again.');
+});

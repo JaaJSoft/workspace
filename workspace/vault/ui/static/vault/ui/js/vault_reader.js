@@ -123,6 +123,7 @@ window.vaultReader = (function () {
     return {
       uuid: row.uuid,
       color: row.color,
+      metadata_sig: row.metadata_sig,
       name: await openText(V, key, row.encrypted_name, V.AD.tagFieldAd(row.uuid, NAME_FIELD)),
     };
   }
@@ -246,6 +247,8 @@ window.vaultReader = (function () {
       const rows = liveRows.concat(trashedRows);
       return {
         rows: rows,
+        // Every folder and tag the server listed, opened or not.
+        listedUuids: folderRows.concat(tagRows).map(function (row) { return row.uuid; }),
         folders: await reader.readFolders(session, vault, folderRows),
         tags: await reader.readTags(session, vault, tagRows),
         entries: await reader.readEntries(session, vault, rows),

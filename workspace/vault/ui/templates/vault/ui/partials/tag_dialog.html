@@ -11,6 +11,10 @@
   <div class="modal modal-open">
     <div class="modal-box max-w-sm">
       {% include "ui/partials/dialog_header.html" with icon="tag" title=_("New tag") close_expr="closeTagDialog()" only %}
+
+      <inline-alert type="error" x-show="error" x-cloak class="mb-4">
+      <span x-text="error"></span>
+      </inline-alert>
       <form @submit.prevent="saveTag()">
         <input
           type="text"

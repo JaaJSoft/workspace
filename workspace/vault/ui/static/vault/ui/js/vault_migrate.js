@@ -139,7 +139,7 @@ window.vaultMigration = (function () {
     } catch (err) {
       // A row that will not open or reseal is this vault's problem: the
       // others still migrate. A lock or a failed request stops the pass.
-      if ((err && err.reason === 'locked') || (err && err.status)) throw err;
+      if (err && (err.reason === 'locked' || err.status || err.unanswered)) throw err;
       return { status: 'abandoned', wrote: false };
     }
     let wrote = false;
@@ -160,7 +160,9 @@ window.vaultMigration = (function () {
           return { status: next.status, wrote: wrote || next.wrote };
         }
         if (status === 400 || status === 404) return { status: 'abandoned', wrote: wrote };
-        return { status: 'stop', wrote: wrote };
+        // A batch left unanswered may have landed: the page reloads as if it
+        // did, and the next pass lists whatever is still to migrate.
+        return { status: 'stop', wrote: wrote || !!(err && err.unanswered) };
       }
     }
     return { status: 'done', wrote: wrote };

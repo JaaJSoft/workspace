@@ -201,6 +201,10 @@ window.vaultSwitcherMixin = function vaultSwitcherMixin() {
           await this.load();
         } catch (err) {
           if (err && err.reason === 'locked') return;
+          if (err && err.unanswered) {
+            await this.settleUnansweredDeletion(vault);
+            return;
+          }
           this.error = gettext('The vault could not be deleted. Try again.');
         }
         return;
@@ -217,8 +221,9 @@ window.vaultSwitcherMixin = function vaultSwitcherMixin() {
       }[action.id];
       if (!changes) return;
 
+      let body = null;
       try {
-        const body = await window.buildVaultUpdateRequest(
+        body = await window.buildVaultUpdateRequest(
           window.vaultSession, await this.reloadedVault(vault), changes
         );
         await window.vaultApi.updateVault(vault.uuid, body);
@@ -229,8 +234,41 @@ window.vaultSwitcherMixin = function vaultSwitcherMixin() {
           this.error = gettext('This vault could not be verified. It was left untouched.');
           return;
         }
+        if (err && err.unanswered) {
+          await this.settleUnansweredUpdate(vault, body);
+          return;
+        }
         this.error = gettext('That change could not be saved. Try again.');
       }
+    },
+
+    // The signature is stored as it was sent: a vault carrying it after the
+    // reload is the update landing. Resolves to whether it did.
+    settleUnansweredUpdate: async function (vault, body) {
+      const saved = await this.landedAfterReload(() => {
+        const row = this.vaults.find((item) => String(item.uuid) === String(vault.uuid));
+        return !!row && row.metadata_sig === body.metadata_sig;
+      });
+      if (saved || !window.vaultSession.isUnlocked()) return saved;
+      this.error = gettext('The vault did not answer, so whether the change was saved is not known yet. Reload the page in a moment to check.');
+      return false;
+    },
+
+    settleUnansweredDeletion: async function (vault) {
+      const gone = await this.landedAfterReload(() => !this.vaults.some(
+        (item) => String(item.uuid) === String(vault.uuid)
+      ));
+      if (!window.vaultSession.isUnlocked()) return;
+      if (gone) {
+        // Standing in it: the reload just read it as out of reach. Cleared,
+        // the next one lands where a deletion that answered would have.
+        if (String(vault.uuid) === String(this.vaultUuid)) {
+          this.vaultUuid = null;
+          await this.load();
+        }
+        return;
+      }
+      this.error = gettext('No answer came back, so whether the vault was deleted is not known yet. Reload the page in a moment to check.');
     },
 
     // Every vault write re-signs the row, so a reload held back by a
@@ -253,6 +291,7 @@ window.vaultSwitcherMixin = function vaultSwitcherMixin() {
 
     openVaultDialog: function (mode, vault) {
       this.closeVaultMenu();
+      this.error = '';
       this.vaultDialog = {
         vault: vault, mode: mode, name: vault.name, description: vault.description || '',
       };
@@ -284,6 +323,7 @@ window.vaultSwitcherMixin = function vaultSwitcherMixin() {
       // A vault with no name is one the user cannot tell from another.
       if (!name) return;
       this.busy = true;
+      let body = null;
       try {
         const vault = await this.reloadedVault(dialog.vault);
         // Reloaded for the signature a migration pass may have left. Edited
@@ -307,7 +347,7 @@ window.vaultSwitcherMixin = function vaultSwitcherMixin() {
         if (dialog.mode === 'rename' && dialog.description !== opened) {
           changes.description = (dialog.description || '').trim();
         }
-        const body = await window.buildVaultUpdateRequest(window.vaultSession, vault, changes);
+        body = await window.buildVaultUpdateRequest(window.vaultSession, vault, changes);
         await window.vaultApi.updateVault(dialog.vault.uuid, body);
         this.closeVaultDialog();
         await this.load();
@@ -315,6 +355,10 @@ window.vaultSwitcherMixin = function vaultSwitcherMixin() {
         if (err && err.reason === 'locked') return;
         if (err && err.name === 'VaultResignBlocked') {
           this.error = gettext('This vault could not be verified. It was left untouched.');
+          return;
+        }
+        if (err && err.unanswered) {
+          if (await this.settleUnansweredUpdate(dialog.vault, body)) this.closeVaultDialog();
           return;
         }
         this.error = gettext('That change could not be saved. Try again.');
@@ -379,20 +423,30 @@ window.vaultSwitcherMixin = function vaultSwitcherMixin() {
         // could not be created would be false, and the reload that follows the
         // next unlock is where it turns up.
         if (err && err.reason === 'locked') return;
-        if (err.status === 409) {
+        // A request left unanswered may have written the vault, as the one
+        // whose answer a 409 says was lost did: the same reload tells.
+        if (err.status === 409 || err.unanswered) {
           // The 409 says the UUID is taken, not that it is taken by us: it
           // comes from a globally unique primary key, so a row on another
           // account answers the same. Reading the reload back is what turns
           // the assumption that this is the vault a lost answer already wrote
           // into something checked.
           try {
-            await this.load();
+            const read = await this.load();
             if (!window.vaultSession.isUnlocked()) return;
             const pending = this.pendingVaultUuid;
-            if (!this.vaults.some(function (v) { return v.uuid === pending; })) {
-              this.error = gettext('The vault could not be created. Try again.');
+            const created = read
+              ? this.vaults.find(function (v) { return v.uuid === pending; })
+              : null;
+            if (!created) {
+              // Only a 409 checked against a fresh listing is a refusal. A
+              // request nobody answered may still land after the read.
+              this.error = err.status === 409 && read
+                ? gettext('The vault could not be created. Try again.')
+                : gettext('This page could not tell whether the vault was created. Reload the page in a moment to check.');
               return;
             }
+            if (draft.favorite && !created.is_favorite) await this.favouriteAfterCreate(created);
             this.closeCreateDialog();
             // Opened like one created cleanly. Confirming a vault exists and
             // then leaving the user where they were is the same puzzle by

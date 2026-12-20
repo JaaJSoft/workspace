@@ -4,11 +4,17 @@
 //
 // `body` is what the server answered the refusal with, parsed, or null. Its
 // text is in the reader's language: a caller branches on `status`, never on it.
-function VaultApiError(message, status, body) {
+//
+// `unanswered` is a request that got no answer: the connection failed, or the
+// deadline passed first. A write in that state may still have been applied,
+// so a caller never reads it as a refusal: it looks at what the server holds
+// before it says what happened.
+function VaultApiError(message, status, body, unanswered) {
   const error = new Error(message);
   error.name = 'VaultApiError';
   error.status = status;
   error.body = body === undefined ? null : body;
+  error.unanswered = !!unanswered;
   return error;
 }
 
@@ -18,8 +24,26 @@ window.vaultApi = (function () {
   const PAGE_SIZE = 1000;
   // How many times a list is read again after it moved under the read.
   const READ_ATTEMPTS = 3;
+  // How long a request may go unanswered, body included. A connection a proxy
+  // holds open, or a network that drops packets without closing it, would
+  // otherwise keep the caller's busy state for as long as the browser waits.
+  // Long enough for the largest write: a migration batch, a folder deleted
+  // with every entry it held re-signed.
+  const DEADLINE_MS = 30 * 1000;
 
-  async function send(url, options) {
+  function deadline() {
+    return AbortSignal.timeout(DEADLINE_MS);
+  }
+
+  function unanswered(cause) {
+    const error = VaultApiError('the vault did not answer', 0, null, true);
+    error.cause = cause;
+    return error;
+  }
+
+  // `read` turns the response into the result. It runs under the same
+  // deadline as the request: the headers can arrive and the body never.
+  async function send(url, options, read) {
     const settings = options || {};
     const method = settings.method || 'GET';
     // The token goes on every unsafe method, not on every request with a
@@ -27,26 +51,32 @@ window.vaultApi = (function () {
     const headers = { Accept: 'application/json' };
     if (method !== 'GET') headers['X-CSRFToken'] = getCSRFToken();
     if (settings.body) headers['Content-Type'] = 'application/json';
-    const response = await fetch(url, {
-      method: method,
-      headers: headers,
-      body: settings.body ? JSON.stringify(settings.body) : undefined,
-    });
-    if (!response.ok) {
-      let refusal = null;
-      try {
-        refusal = await response.json();
-      } catch (err) {
-        // A proxy's error page is not JSON; the status still says enough.
-      }
-      throw VaultApiError('the vault API refused the request', response.status, refusal);
+    const signal = deadline();
+    let response;
+    try {
+      response = await fetch(url, {
+        method: method,
+        headers: headers,
+        body: settings.body ? JSON.stringify(settings.body) : undefined,
+        signal: signal,
+      });
+      if (response.ok) return await read(response);
+    } catch (err) {
+      throw unanswered(err);
     }
-    return response;
+    let refusal = null;
+    try {
+      refusal = await response.json();
+    } catch (err) {
+      // A proxy's error page is not JSON; the status still says enough.
+    }
+    throw VaultApiError('the vault API refused the request', response.status, refusal);
   }
 
-  async function request(url, options) {
-    const response = await send(url, options);
-    return response.status === 204 ? null : response.json();
+  function request(url, options) {
+    return send(url, options, function (response) {
+      return response.status === 204 ? null : response.json();
+    });
   }
 
   // One pass over a paged list of rows that carry a uuid, or null when the
@@ -62,10 +92,11 @@ window.vaultApi = (function () {
     const separator = url.includes('?') ? '&' : '?';
     const rows = [];
     for (let offset = 0; ; offset = rows.length - 1) {
-      const response = await send(
-        url + separator + 'limit=' + PAGE_SIZE + '&offset=' + offset
+      const { response, page } = await send(
+        url + separator + 'limit=' + PAGE_SIZE + '&offset=' + offset,
+        null,
+        async function (answer) { return { response: answer, page: await answer.json() }; }
       );
-      const page = await response.json();
       if (rows.length) {
         const overlap = page.shift();
         if (!overlap || overlap.uuid !== rows[rows.length - 1].uuid) return null;
@@ -101,6 +132,9 @@ window.vaultApi = (function () {
 
   return {
     Error: VaultApiError,
+    // The signal a request outside this client (the onboarding's own calls)
+    // passes to fetch, so every vault request has the same deadline.
+    deadline: deadline,
     fetchEnvelope: function () {
       return request(ROOT + '/account');
     },

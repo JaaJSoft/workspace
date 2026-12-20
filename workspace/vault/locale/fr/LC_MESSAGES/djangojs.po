@@ -697,3 +697,52 @@ msgstr "Oublier la clé sur cet appareil"
 #: ui/static/vault/ui/js/vault_unlock.js
 msgid "Forget it"
 msgstr "L’oublier"
+
+
+#: ui/static/vault/ui/js/vault_password.js
+msgid "This page could not check whether your password was changed. Your current password still opens your vault - try the change again."
+msgstr "Cette page n’a pas pu vérifier si votre mot de passe a été changé. Votre mot de passe actuel ouvre toujours votre coffre-fort - réessayez le changement."
+
+#: ui/static/vault/ui/js/vault_switcher.js
+msgid "No answer came back, so whether the vault was deleted is not known yet. Reload the page in a moment to check."
+msgstr "Aucune réponse n’est arrivée : on ne sait pas encore si le coffre-fort a été supprimé. Rechargez la page dans un instant pour vérifier."
+
+#: ui/static/vault/ui/js/vault_switcher.js
+msgid "The vault did not answer, so whether the change was saved is not known yet. Reload the page in a moment to check."
+msgstr "Le coffre-fort n’a pas répondu : on ne sait pas encore si la modification a été enregistrée. Rechargez la page dans un instant pour vérifier."
+
+#: ui/static/vault/ui/js/vault_switcher.js
+msgid "This page could not tell whether the vault was created. Reload the page in a moment to check."
+msgstr "Cette page n’a pas pu savoir si le coffre-fort a été créé. Rechargez la page dans un instant pour vérifier."
+
+#: ui/static/vault/ui/js/vault_browser.js
+msgid "The vault did not answer, so whether the entry was saved is not known yet. Reload the page in a moment to check before saving again."
+msgstr "Le coffre-fort n’a pas répondu : on ne sait pas encore si l’entrée a été enregistrée. Rechargez la page dans un instant pour vérifier avant de l’enregistrer à nouveau."
+
+#: ui/static/vault/ui/js/vault_browser.js
+msgid "The vault did not answer, so whether the folder was deleted is not known yet. Reload the page in a moment to check."
+msgstr "Le coffre-fort n’a pas répondu : on ne sait pas encore si le dossier a été supprimé. Rechargez la page dans un instant pour vérifier."
+
+#: ui/static/vault/ui/js/vault_browser.js
+msgid "The vault did not answer, so whether the folder was saved is not known yet. Reload the page in a moment to check before trying again."
+msgstr "Le coffre-fort n’a pas répondu : on ne sait pas encore si le dossier a été enregistré. Rechargez la page dans un instant pour vérifier avant de réessayer."
+
+#: ui/static/vault/ui/js/vault_browser.js
+msgid "The vault did not answer, so whether the tag was created is not known yet. Reload the page in a moment to check before trying again."
+msgstr "Le coffre-fort n’a pas répondu : on ne sait pas encore si l’étiquette a été créée. Rechargez la page dans un instant pour vérifier avant de réessayer."
+
+#: ui/static/vault/ui/js/vault_browser.js
+msgid "The vault did not answer, so whether the tag was removed is not known yet. Reload the page in a moment to check."
+msgstr "Le coffre-fort n’a pas répondu : on ne sait pas encore si l’étiquette a été supprimée. Rechargez la page dans un instant pour vérifier."
+
+#: ui/static/vault/ui/js/vault_browser.js
+msgid "The vault did not answer, so whether the trash was emptied is not known yet. Reload the page in a moment to check."
+msgstr "Le coffre-fort n’a pas répondu : on ne sait pas encore si la corbeille a été vidée. Rechargez la page dans un instant pour vérifier."
+
+#: ui/static/vault/ui/js/vault_browser.js
+msgid "The vault did not answer, so which entries changed is not known yet. Reload the page in a moment to check."
+msgstr "Le coffre-fort n’a pas répondu : on ne sait pas encore quelles entrées ont changé. Rechargez la page dans un instant pour vérifier."
+
+#: ui/static/vault/ui/js/onboarding.js
+msgid "We could not confirm from here whether your vault was set up. Do not close this page - try again."
+msgstr "Impossible de confirmer d’ici si votre coffre-fort a été configuré. Ne fermez pas cette page - réessayez."

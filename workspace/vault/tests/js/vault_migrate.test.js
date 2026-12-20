@@ -371,3 +371,42 @@ test('an entry in the trash is rewritten with the others', async () => {
   await ctx.vaultMigration.run(session);
   assert.deepStrictEqual(sent, ['e1', 't1']);
 });
+
+// ---- requests that never answer -------------------------------------------
+
+const unanswered = () => Object.assign(new Error('the vault did not answer'), {
+  name: 'VaultApiError', status: 0, unanswered: true,
+});
+
+test('a batch left unanswered stops the run and reloads as if it had landed', async () => {
+  // It may well have been applied: a page that does not reload would go on
+  // showing rows signed under the superseded algorithm.
+  const base = harness().globals;
+  const { ctx, session } = harness({
+    vaultApi: { ...base.vaultApi, migrateVault: async () => { throw unanswered(); } },
+  });
+  const result = await ctx.vaultMigration.run(session);
+  assert.equal(result.outcome, 'failed');
+  assert.equal(result.wrote, true);
+});
+
+test('a listing left unanswered while building stops the run, not just the vault', async () => {
+  const base = harness().globals;
+  const two = { vault: 'v', has_stale_metadata: false, has_stale_wrap: false, folders: [], tags: [], entries: ['e1'] };
+  let listed = 0;
+  const { ctx, calls, session } = harness({
+    vaultApi: {
+      ...base.vaultApi,
+      listMigrations: async () => [two, { ...two, vault: 'w' }],
+      listVaults: async () => [
+        { uuid: 'v', wrapped_key: 'w', hpke_suite: {}, metadata_sig: 'AQ' },
+        { uuid: 'w', wrapped_key: 'w', hpke_suite: {}, metadata_sig: 'AQ' },
+      ],
+      listEntries: async () => { listed += 1; throw unanswered(); },
+    },
+  });
+  const result = await ctx.vaultMigration.run(session);
+  assert.equal(result.outcome, 'failed');
+  assert.equal(listed, 1);
+  assert.deepStrictEqual(calls, []);
+});

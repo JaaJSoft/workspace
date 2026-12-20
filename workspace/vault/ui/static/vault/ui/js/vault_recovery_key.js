@@ -18,43 +18,6 @@
 // Never name the root mixin after a secret, for the reason vault_password.js
 // gives for its own: CodeQL would flag every localStorage write of the page.
 
-// What a failed attempt at a rotation proves: 'landed' when the envelope in
-// place is the one it sealed, 'absent' when it was never applied, and
-// otherwise 'unknown' or 'superseded'. Calling either of those a failure
-// would have the key's owner throw away what may open the account.
-//
-// Never applied means that no copy is unanswered: none left, or the server
-// itself refused the only one. A copy that got no answer, or a gateway's, may
-// be committed for as long as the envelope it names is in place - no read
-// rules that out, and no delay either, since nothing bounds how long a
-// request is held on its way. That is 'unknown', and only the server's answer
-// to the rotation settles it.
-//
-// With a third envelope in place the rotation can no longer be committed: it
-// is conditional on the envelope it read, which never comes back. Whether it
-// was, before that envelope arrived, is beyond telling - a password change
-// made since with the new key seals a third envelope that this key opens.
-// That is 'superseded': over, and nothing may be said of the key.
-window.vaultRecoveryKeyOutcome = async function vaultRecoveryKeyOutcome(pending, err, inDoubt) {
-  const sent = !!(err && err.rotationSent);
-  if (!sent && !inDoubt) return 'absent';
-  const status = err && err.status;
-  // The server itself refused the only copy there is.
-  const refused = !inDoubt && sent && status >= 400 && status < 500;
-  let envelope;
-  try {
-    envelope = await window.vaultApi.fetchEnvelope();
-  } catch (readError) {
-    // A conflict is the one refusal that speaks of the envelope: it is no
-    // longer the one named, and may be this rotation's own, applied by a copy
-    // the transport sent twice. Every other refusal stands without the read.
-    return refused && status !== 409 ? 'absent' : 'unknown';
-  }
-  if (envelope.wrapped_kex_priv === pending.sealed.wrapped_kex_priv) return 'landed';
-  if (refused) return 'absent';
-  return envelope.wrapped_kex_priv === pending.expected ? 'unknown' : 'superseded';
-};
-
 // Whether the page was unlocked, since `began` was read, through an envelope
 // from after this rotation: neither the one it replaces nor its own. The key
 // was then replaced again from elsewhere while an answer was out. Nothing may
@@ -154,7 +117,7 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
     },
 
     // What the dialog knows of the rotation it sent: 'sending' from the
-    // moment the request leaves, then what vaultRecoveryKeyOutcome made of
+    // moment the request leaves, then what vaultEnvelopeRotation.outcome made of
     // its answer. Heard on the window, because a lock may have taken the
     // dialog while the request was out and a detached element reaches
     // nothing else.
@@ -283,7 +246,7 @@ window.vaultRecoveryKeyDialogMixin = function vaultRecoveryKeyDialogMixin() {
             await window.vaultEnvelopeRotation.commit(rotation, function () { return false; });
             outcome = 'landed';
           } catch (err) {
-            outcome = await window.vaultRecoveryKeyOutcome(rotation, err, true);
+            outcome = await window.vaultEnvelopeRotation.outcome(rotation, err, true);
           }
         }
       } catch (err) {
@@ -535,7 +498,7 @@ window.vaultRecoveryKeyChange = function vaultRecoveryKeyChange() {
             return;
           }
         } catch (err) {
-          const outcome = await window.vaultRecoveryKeyOutcome(pending, err, inDoubt);
+          const outcome = await window.vaultEnvelopeRotation.outcome(pending, err, inDoubt);
           if (outcome !== 'landed') {
             this.tellPage(outcome, pending);
             if (gone()) return;

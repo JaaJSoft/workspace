@@ -17,7 +17,8 @@
     <img
       src="{{ file.shared_thumbnail_url }}"
       srcset="{{ file.shared_thumbnail_url|tile_srcset:file }}"
-      sizes="auto, (min-width: 640px) 160px,
+      sizes="auto,
+             (min-width: 640px) 160px,
              calc((100vw - 56px) / 3)"
       alt="{{ file.name }}"
       class="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"

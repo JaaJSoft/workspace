@@ -3,6 +3,7 @@
   tile_template): the thumbnail, through the link, opening the photo on the
   page in place. Nothing else: a visitor has no selection and no menu.
   shared_thumbnail_url and shared_view_url come from ui.views._shared_tiles.
+  data-cursor is the photo's place in the album's order, as on photo_tile.html.
 {% endcomment %}
 {% load photos_filters %}
 <a
@@ -12,6 +13,7 @@
   title="{{ file.name }}"
   data-shared-photo="{{ file.uuid }}"
   data-sensitive="{{ file.media_item.sensitive_level }}"
+  {% if file.cursor %}data-cursor="{{ file.cursor }}"{% endif %}
 >
   {% if file.has_thumbnail %}
     <img

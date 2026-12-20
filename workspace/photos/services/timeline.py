@@ -26,6 +26,11 @@ so it has no Undated bucket.
 An album sorted by hand is paged the same way on another key, its items'
 ``position`` (see ``manual_page``): no dates, no groups, one flat run of
 tiles in the order the album holds them.
+
+A page that scrolled far off screen leaves the grid, and is read again when
+it comes back into reach: every photo carries its own cursor, and a span
+(``timeline_span``, ``recent_span``, ``manual_span``) is the photos between
+two of them, both included, as the pages laid them out.
 """
 
 import re
@@ -64,6 +69,8 @@ from workspace.photos.services.capture_details import can_edit_capture_details
 
 PAGE_SIZE = 60
 DAY_OVERFLOW = 500
+# The most photos one read of a span answers: what the largest page holds.
+SPAN_SIZE = PAGE_SIZE + DAY_OVERFLOW
 
 UNDATED = "undated"
 
@@ -250,6 +257,22 @@ def _oldest_first(files_qs, field, position):
     return files_qs.filter(_ahead(field, position)).order_by(field, _tie_break(field))
 
 
+def _from(field, first):
+    """The rows from the photo at *first* on, itself included, in
+    newest-first order: ``_after`` with its photo."""
+    return Q(**{f"{field}__lte": first.before}) & (
+        Q(**{f"{field}__lt": first.before}) | Q(uuid__lte=first.after_uuid)
+    )
+
+
+def _up_to(field, last):
+    """The rows down to the photo at *last*, itself included, in
+    newest-first order."""
+    return Q(**{f"{field}__gte": last.before}) & (
+        Q(**{f"{field}__gt": last.before}) | Q(uuid__gte=last.after_uuid)
+    )
+
+
 def _newer(files_qs, position):
     """The photos ahead of *position* in timeline order, nearest first, as
     two querysets: the newer undated ones when it is in the Undated bucket,
@@ -372,6 +395,24 @@ class TimelinePage:
     photos: list
     # The page above this one (``newer_page``), on a timeline opened on a date.
     previous_cursor: str | None = None
+    # On a span cut at ``SPAN_SIZE``, the cursor of the first photo left out.
+    rest: str | None = None
+
+
+def _with_cursors(photos, encode):
+    """*photos*, each carrying in ``cursor`` its own place in the order
+    *encode* writes: what a span is asked by, once its tile has left the grid."""
+    for photo in photos:
+        photo.cursor = encode(photo)
+    return photos
+
+
+def _cut(photos, keys, encode):
+    """*photos*, read for *keys*, without the one past ``SPAN_SIZE`` that
+    says a span holds more, and the cursor of that photo, or None."""
+    if len(keys) <= SPAN_SIZE or not photos or photos[-1].pk != keys[-1][0]:
+        return photos, None
+    return photos[:-1], encode(photos[-1])
 
 
 def timeline_page(files_qs, position, tz, tiles, *, page_size=None):
@@ -391,7 +432,7 @@ def timeline_page(files_qs, position, tz, tiles, *, page_size=None):
     if len(keys) < page_size:
         undated = _undated(files_qs, position).values_list("pk", "media_item__taken_at")
         keys += list(undated[: page_size - len(keys)])
-    photos = _rows(files_qs, keys, tiles)
+    photos = _with_cursors(_rows(files_qs, keys, tiles), encode_cursor)
 
     next_cursor = None
     if photos and _has_more(files_qs, position_after(photos[-1])):
@@ -423,7 +464,7 @@ def newer_page(files_qs, position, tz, tiles, *, page_size=None):
     keys = list(undated.values_list("pk", "media_item__taken_at")[:page_size])
     if len(keys) < page_size:
         keys += _to_end_of_day(dated, "media_item__taken_at", page_size - len(keys), tz)
-    photos = _rows(files_qs, keys, tiles)
+    photos = _with_cursors(_rows(files_qs, keys, tiles), encode_cursor)
     photos.reverse()
     previous_cursor = None
     if photos and _has_newer(files_qs, position_after(photos[0])):
@@ -446,7 +487,9 @@ def recent_page(files_qs, position, tz, tiles, *, page_size=None):
     page_size = page_size or PAGE_SIZE
     ordered = _newest_first(files_qs, "created_at", position)
     keys = _to_end_of_day(ordered, "created_at", page_size, tz)
-    photos = _rows(files_qs, keys, tiles, instant_of=_uploaded_at)
+    photos = _with_cursors(
+        _rows(files_qs, keys, tiles, instant_of=_uploaded_at), encode_recent_cursor
+    )
     next_cursor = None
     if (
         photos
@@ -457,6 +500,68 @@ def recent_page(files_qs, position, tz, tiles, *, page_size=None):
         entries=_entries(photos, position, tz, instant_of=_uploaded_at),
         next_cursor=next_cursor,
         photos=photos,
+    )
+
+
+def timeline_span(files_qs, first, last, tz, tiles, *, follows=None):
+    """The photos of *files_qs* from the one at *first* to the one at *last*,
+    both included: a stretch of the timeline the page let go, read again.
+
+    *first* and *last* are the cursors of its two end photos
+    (``parse_cursor``), which need not be there any more. Its headers are
+    decided against *follows*, the cursor of the photo right before it on
+    the page, and are its own without one, as a page opened on a date has
+    them. Past ``SPAN_SIZE`` photos the span is cut, and ``rest`` is where
+    to ask the remainder from. *files_qs* and *tiles* are those of
+    ``timeline_page``.
+    """
+    keys = []
+    if not first.undated:
+        dated = files_qs.filter(
+            _from("media_item__taken_at", first), media_item__taken_at__isnull=False
+        )
+        if not last.undated:
+            dated = dated.filter(_up_to("media_item__taken_at", last))
+        dated = dated.order_by("-media_item__taken_at", "-media_item__file_id")
+        keys = list(dated.values_list("pk", "media_item__taken_at")[: SPAN_SIZE + 1])
+    if last.undated and len(keys) <= SPAN_SIZE:
+        undated = files_qs.filter(
+            _up_to("created_at", last), media_item__taken_at__isnull=True
+        )
+        if first.undated:
+            undated = undated.filter(_from("created_at", first))
+        undated = undated.order_by("-created_at", "-uuid")
+        keys += list(
+            undated.values_list("pk", "media_item__taken_at")[
+                : SPAN_SIZE + 1 - len(keys)
+            ]
+        )
+    photos, rest = _cut(_rows(files_qs, keys, tiles), keys, encode_cursor)
+    return TimelinePage(
+        entries=_entries(photos, follows or START, tz),
+        next_cursor=None,
+        photos=_with_cursors(photos, encode_cursor),
+        rest=rest,
+    )
+
+
+def recent_span(files_qs, first, last, tz, tiles, *, follows=None):
+    """``timeline_span`` for Recently added: the photos between two cursors
+    of ``parse_recent_cursor``, by upload date."""
+    ordered = files_qs.filter(
+        _from("created_at", first), _up_to("created_at", last)
+    ).order_by("-created_at", "-uuid")
+    keys = list(ordered.values_list("pk", "created_at")[: SPAN_SIZE + 1])
+    photos, rest = _cut(
+        _rows(files_qs, keys, tiles, instant_of=_uploaded_at),
+        keys,
+        encode_recent_cursor,
+    )
+    return TimelinePage(
+        entries=_entries(photos, follows or START, tz, instant_of=_uploaded_at),
+        next_cursor=None,
+        photos=_with_cursors(photos, encode_recent_cursor),
+        rest=rest,
     )
 
 
@@ -690,13 +795,56 @@ def manual_page(files_qs, after=None, *, page_size=None):
             | Q(album_position=position, uuid__gt=after_uuid)
         )
     rows = list(ordered[: page_size + 1])
-    photos = rows[:page_size]
+    photos = _with_cursors(rows[:page_size], _manual_cursor)
     next_cursor = None
     if len(rows) > page_size:
-        last = photos[-1]
-        next_cursor = f"m{last.album_position}.{last.uuid}"
+        next_cursor = photos[-1].cursor
     return TimelinePage(
         entries=[{"kind": "photo", "file": photo} for photo in photos],
         next_cursor=next_cursor,
         photos=photos,
+    )
+
+
+def _manual_cursor(photo):
+    return f"m{photo.album_position}.{photo.uuid}"
+
+
+def manual_bound(files_qs, raw):
+    """Decode a ``manual_page`` cursor as an end of a span: the photo it
+    names, where the album holds it now.
+
+    A move renumbers the album once it runs out of room between two items,
+    so the position a cursor was written with may name another place by the
+    time it is read. The photo is looked up among *files_qs*, the one of
+    ``manual_page``: one the viewer cannot see, or that left the album, is
+    no photo to them, and the cursor's own position stands for it.
+    ValueError when *raw* is not such a cursor.
+    """
+    position, file_uuid = parse_manual_cursor(raw)
+    current = (
+        files_qs.filter(pk=file_uuid).values_list("album_position", flat=True).first()
+    )
+    return (position if current is None else current), file_uuid
+
+
+def manual_span(files_qs, first, last):
+    """The photos of *files_qs* in album order from *first* to *last*, both
+    included: ``timeline_span`` for an album sorted by hand.
+
+    *first* and *last* are ends decoded by ``manual_bound``; *files_qs* is
+    the one of ``manual_page``.
+    """
+    (low, low_uuid), (high, high_uuid) = first, last
+    ordered = files_qs.order_by("album_position", "uuid").filter(
+        Q(album_position__gt=low) | Q(album_position=low, uuid__gte=low_uuid),
+        Q(album_position__lt=high) | Q(album_position=high, uuid__lte=high_uuid),
+    )
+    rows = list(ordered[: SPAN_SIZE + 1])
+    photos = _with_cursors(rows[:SPAN_SIZE], _manual_cursor)
+    return TimelinePage(
+        entries=[{"kind": "photo", "file": photo} for photo in photos],
+        next_cursor=None,
+        photos=photos,
+        rest=_manual_cursor(rows[SPAN_SIZE]) if len(rows) > SPAN_SIZE else None,
     )

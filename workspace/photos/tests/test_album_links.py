@@ -548,6 +548,36 @@ class PublicPageTests(LinkTestCase):
         self.assertEqual(page.status_code, 200)
         self.assertIn("data-shared-photo", page.content.decode())
 
+    def test_a_span_the_grid_let_go_is_read_through_the_link(self):
+        page = self.client.get(self.page).content.decode()
+        cursors = re.findall(r'data-cursor="([^"]+)"', page)
+        self.assertEqual(len(cursors), 3)
+        self.assertIn(f'data-span-url="{self.page}/timeline"', page)
+
+        span = self.client.get(
+            f"{self.page}/timeline", {"first": cursors[1], "last": cursors[2]}
+        )
+
+        self.assertEqual(span.status_code, 200)
+        html = span.content.decode()
+        self.assertIn('id="timeline-span"', html)
+        self.assertEqual(re.findall(r'data-cursor="([^"]+)"', html), cursors[1:])
+        self.assertEqual(html.count("data-shared-photo"), 2)
+
+    def test_a_span_wants_the_password_too(self):
+        cursors = re.findall(
+            r'data-cursor="([^"]+)"', self.client.get(self.page).content.decode()
+        )
+        self.link.password = make_password("s3cret")
+        self.link.save(update_fields=["password"])
+        url = f"{self.page}/timeline"
+        span = {"first": cursors[0], "last": cursors[1]}
+
+        self.assertEqual(self.client.get(url, span).status_code, 404)
+        unlock(self.client, self.link)
+        self.assertEqual(self.client.get(url, span).status_code, 200)
+        self.assertEqual(self.client.get(url, {"last": "nope"}).status_code, 400)
+
     def test_the_next_page_wants_the_password_too(self):
         self.link.password = make_password("s3cret")
         self.link.save(update_fields=["password"])

@@ -1,5 +1,7 @@
 // Photos: the module shell (sidebar, viewer hand-off, selection, albums).
-// The sentinel paging the timeline is timeline_sentinel.js.
+// The sentinel paging the timeline is timeline_sentinel.js; timeline_window.js
+// keeps its grid to the rows around the screen, and names its rows
+// (timelineRows) and the photos it let go.
 
 // The swap targets of this page. A response that lacks one (a login page once
 // the session expired) must leave the live element alone: alpine-ajax's
@@ -8,15 +10,6 @@ const PHOTOS_SWAP_TARGETS = [
   'photos-nav', 'photos-content', 'photos-header', 'timeline-grid', 'timeline-more',
   'timeline-newer', 'timeline-less', 'map-photos',
 ];
-
-// The headers and day groups of #timeline-grid in reading order. The pages
-// put on top of a timeline opened on a date sit in #timeline-newer, a
-// display: contents box at the head of the grid, so they flow in its rows.
-function timelineRows(grid) {
-  return Array.from(grid.children).flatMap((child) => (
-    child.id === 'timeline-newer' ? Array.from(child.children) : [child]
-  ));
-}
 
 // The file actions a photo's context menu offers, out of everything the files
 // registry may return for it. The registry still decides which of these the
@@ -429,7 +422,12 @@ window.photosApp = function photosApp() {
     // gone, the People cards picked to merge too, and the album on screen
     // may have changed.
     onMerged(event) {
-      const id = event.target && event.target.id;
+      const id = (event.target && event.target.id) || '';
+      // Rows the grid had let go, read back in place of their stub
+      // (timeline_window.js): under headers of their own when they open
+      // what the grid holds, as a page put on top is.
+      const restored = id.startsWith('timeline-stub-');
+      const grown = restored || id === 'timeline-grid' || id === 'timeline-newer';
       if (id === 'photos-content') {
         this.contentLoading = false;
         this.clearSelection();
@@ -438,9 +436,12 @@ window.photosApp = function photosApp() {
         this.syncHiddenView();
       }
       if (id === 'photos-content' || id === 'photos-header') this.syncAlbum();
-      if (id === 'timeline-newer') this._mendNewerSeam();
-      if (id === 'timeline-grid' || id === 'timeline-newer') this._removeEmptyHeaders();
-      if (['photos-content', 'timeline-grid', 'timeline-newer'].includes(id)) this._applyTileSizes();
+      if (restored || id === 'timeline-newer') this._mendNewerSeam();
+      if (grown) {
+        this._removeEmptyHeaders();
+        this._showSelection();
+      }
+      if (grown || id === 'photos-content') this._applyTileSizes();
     },
 
     closeDrawer() {
@@ -600,7 +601,18 @@ window.photosApp = function photosApp() {
     },
 
     // The album's play button: the slideshow from the first tile shown.
+    // Scrolled far down, the grid has let the album's first rows go: they
+    // are read back first, at the top, where the viewer will look for them.
     playSlideshow() {
+      const grid = this._grid();
+      const head = grid ? timelineRows(grid)[0] : null;
+      if (!head || !timelineIsStub(head)) return this._playFromFirst();
+      const scroller = document.getElementById('photos-content');
+      if (scroller) scroller.scrollTo({ top: 0, behavior: 'instant' });
+      return window.Alpine.$data(head).load().then(() => this._playFromFirst());
+    },
+
+    _playFromFirst() {
       const tiles = document.querySelectorAll('#photos-content [data-uuid][data-node-type="file"][data-viewable="1"]');
       const first = Array.from(tiles).find((tile) => tile.offsetParent !== null);
       if (first) this.openPhoto(first, true);
@@ -644,22 +656,38 @@ window.photosApp = function photosApp() {
       });
     },
 
+    _grid() {
+      return document.getElementById('timeline-grid');
+    },
+
     _tile(uuid) {
       return document.querySelector(`#timeline-grid [data-uuid="${uuid}"]`);
+    },
+
+    // What its tile says of a photo, or said before the grid let its row go
+    // (timeline_window.js): a selection outlives its tiles. Nothing for a
+    // photo the page never showed.
+    _photoData(uuid) {
+      const tile = this._tile(uuid);
+      return tile ? tile.dataset : timelineLetGoPhoto(uuid) || {};
+    },
+
+    // Whether the listing has nothing left to show: no tile, and no photo
+    // in a row the grid let go.
+    _emptied() {
+      return !this._tileUuids().length;
     },
 
     // A photo of a shared album the viewer cannot open in Files: the album
     // serves it, and no file action applies to it (see photo_tile.html).
     _albumScoped(uuid) {
-      const tile = this._tile(uuid);
-      return !!tile && tile.dataset.albumScoped === '1';
+      return this._photoData(uuid).albumScoped === '1';
     },
 
     // Whether the viewer may take the photo out of the album on screen: the
     // tile says so for the album's photos, and only the album has any.
     _removable(uuid) {
-      const tile = this._tile(uuid);
-      return !!tile && tile.dataset.removable === '1';
+      return this._photoData(uuid).removable === '1';
     },
 
     // ── Properties ──────────────────────────────────────
@@ -954,9 +982,8 @@ window.photosApp = function photosApp() {
         // Emptied: the whole listing, for its empty state. The Map page has
         // no header: its counts and points come back with the content, at the
         // view its address keeps.
-        const emptied = !document.querySelector('#timeline-grid [data-uuid]');
         const onMap = !!document.getElementById('library-map-page');
-        this._refresh(['photos-nav', emptied || onMap ? 'photos-content' : 'photos-header']);
+        this._refresh(['photos-nav', this._emptied() || onMap ? 'photos-content' : 'photos-header']);
       }
       return !refused;
     },
@@ -1026,9 +1053,13 @@ window.photosApp = function photosApp() {
       this._removeTiles([uuid]);
     },
 
+    // The photos left the listing: their tiles go, and the rows the grid
+    // let go stop counting the ones they held.
     _removeTiles(uuids) {
       const gone = new Set(uuids);
       this.selection = this.selection.filter((uuid) => !gone.has(uuid));
+      const grid = this._grid();
+      if (grid) timelineForget(grid, uuids);
       for (const uuid of uuids) {
         const tile = this._tile(uuid);
         if (!tile) continue;
@@ -1113,17 +1144,33 @@ window.photosApp = function photosApp() {
 
     // ── Selection ───────────────────────────────────────
 
+    // Every photo the page has shown so far, in page order: the tiles of
+    // the grid, and the photos of the rows it let go.
     _tileUuids() {
-      return Array.from(document.querySelectorAll('#timeline-grid [data-uuid]'))
-        .map((tile) => tile.dataset.uuid);
+      const grid = this._grid();
+      return grid ? timelineUuids(grid) : [];
     },
 
     _markSelected(uuid, selected) {
       const tile = this._tile(uuid);
-      if (!tile) return;
+      if (tile) this._markTile(tile, selected);
+    },
+
+    _markTile(tile, selected) {
       tile.dataset.selected = selected ? '1' : '0';
       const box = tile.querySelector && tile.querySelector('[data-select]');
       if (box) box.checked = selected;
+    },
+
+    // Tiles come in unmarked, and a row the grid had let go comes back with
+    // the selected photos it held: the grid is bounded, the selection is not,
+    // so the tiles are checked against it rather than it against them.
+    _showSelection() {
+      if (!this.selection.length) return;
+      const selected = new Set(this.selection);
+      document.querySelectorAll('#timeline-grid [data-photo-tile][data-selected="0"]').forEach((tile) => {
+        if (selected.has(tile.dataset.uuid)) this._markTile(tile, true);
+      });
     },
 
     isSelected(uuid) {
@@ -1164,7 +1211,7 @@ window.photosApp = function photosApp() {
       this.selectionMenu.open = false;
     },
 
-    // Every tile loaded so far, in page order: the timeline pages in as it
+    // Every photo shown so far, in page order: the timeline pages in as it
     // scrolls, and what has not been rendered cannot be seen being picked.
     selectAll() {
       const uuids = this._tileUuids();
@@ -1519,8 +1566,7 @@ window.photosApp = function photosApp() {
       this.clearSelection();
       if (!done.length) return;
       // Emptied: the whole listing, for its empty state.
-      const emptied = !document.querySelector('#timeline-grid [data-uuid]');
-      this._refresh(['photos-nav', emptied ? 'photos-content' : 'photos-header']);
+      this._refresh(['photos-nav', this._emptied() ? 'photos-content' : 'photos-header']);
     },
 
     startLongPress(tile) {
@@ -1780,8 +1826,7 @@ window.photosApp = function photosApp() {
         'Removed %(count)s photo from the album', 'Removed %(count)s photos from the album', files.length,
       ), { count: files.length }, true), { duration: 2000 });
       // Emptied: the whole listing, for its empty state.
-      const emptied = !document.querySelector('#timeline-grid [data-uuid]');
-      this._refresh(['photos-nav', emptied ? 'photos-content' : 'photos-header']);
+      this._refresh(['photos-nav', this._emptied() ? 'photos-content' : 'photos-header']);
     },
 
     async setAlbumCover(fileUuid) {
@@ -1971,7 +2016,13 @@ window.photosApp = function photosApp() {
       } catch (err) {
         window.AppAlert.error(err.reason || gettext('Failed to reorder the album'));
       }
-      const moved = done.map((u) => this._tile(u)).filter(Boolean);
+      // A selection carries the photos of rows the grid let go, which have
+      // no tile to move: the album is read again, in its new order.
+      if (done.some((u) => !this._tile(u))) {
+        this._refresh(['photos-nav', 'photos-content']);
+        return;
+      }
+      const moved = done.map((u) => this._tile(u));
       if (side === 'before') {
         moved.forEach((el) => tile.before(el));
       } else {

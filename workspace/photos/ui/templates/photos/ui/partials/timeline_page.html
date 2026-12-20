@@ -16,6 +16,12 @@
 
   tile_template swaps the tile: a public album link draws its own, with
   nothing but the picture and the way to open it.
+
+  The grid keeps only the rows around the screen (timelineWindow(), in
+  timeline_window.js): the ones far above or below leave it for a stub of
+  their height, which reads them again from span_url (timeline_span.html)
+  as it comes back into reach. A listing with no span_url (a ranking, which
+  is one page) keeps every row.
 {% endcomment %}
 {% if previous_url %}
   <div id="timeline-less">
@@ -26,6 +32,7 @@
   id="timeline-grid"
   x-merge="append"
   class="flex flex-wrap items-start gap-1"
+  {% if span_url %}x-data="timelineWindow()" data-span-url="{{ span_url }}"{% endif %}
 >
   {% if previous_url %}
     <div id="timeline-newer" class="contents" x-merge="prepend"></div>

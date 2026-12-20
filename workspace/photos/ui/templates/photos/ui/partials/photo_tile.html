@@ -35,6 +35,10 @@
   data-width and data-height are the photo's size before any rotation or
   crop, which a tile edited in place reshapes itself from (_showTileEdit).
 
+  data-cursor is the photo's place in the listing's order (timeline.py), by
+  which the grid reads its row again once it has let it go
+  (timeline_window.js). A ranking has none: it is one page, kept whole.
+
   On a ranked page (similar photos, search by description) a video shows
   the moment that matched: its key frame's picture (file.match_frame_url)
   in place of the poster, its time (file.match_at) in the badge, and data-at,
@@ -71,6 +75,7 @@
   {% if file.album_urls %} data-album-scoped="1" data-viewer-url="{{ file.album_urls.viewer }}" data-content-url="{{ file.album_urls.content }}" data-download-url="{{ file.album_urls.download }}" {% endif %}
   {% if file.album_uuid %} data-removable="{{ file.removable|yesno:'1,0' }}" {% endif %}
   {% if file.match_at %} data-at="{{ file.match_at|stringformat:'.3f' }}" {% endif %}
+  {% if file.cursor %} data-cursor="{{ file.cursor }}" {% endif %}
   data-selected="0"
   data-photo-tile
   draggable="{{ manual_order|yesno:'true,false' }}"

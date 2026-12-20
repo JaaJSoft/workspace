@@ -9,10 +9,21 @@
 // inside the grid, would lose the page the one above was fetching.
 let timelineLoads = Promise.resolve();
 
+// What scrolls a part of the timeline: #photos-content, or a panel of the
+// page scrolling on its own (data-scroll-root, the Map page's grid). A page
+// without one (a public album link) scrolls the viewport: null.
+function timelineScrollRoot(el) {
+  return el.closest('[data-scroll-root]') || el.closest('#photos-content');
+}
+
 // Each page ends with its own sentinel, which the next page replaces: the
 // observer lives and dies with the element it watches, so there is never
 // more than one, and never one watching a page that is already loaded.
 window.timelineSentinel = function timelineSentinel(url, newer = false) {
+  // The load under way, for whoever asks while it runs. Off the component:
+  // nothing renders from it.
+  let underWay = null;
+
   return {
     loading: false,
     _observer: null,
@@ -22,10 +33,8 @@ window.timelineSentinel = function timelineSentinel(url, newer = false) {
       if (!('IntersectionObserver' in window)) return;
       // Observed against the scroll container, not the viewport: the margin
       // only reaches ahead of the fold relative to the root, and the
-      // viewport never scrolls on the Photos pages. That is #photos-content,
-      // or a panel of the page scrolling on its own (data-scroll-root, the
-      // Map page's grid). A page without one (a public album link) scrolls
-      // the viewport, the root null stands for.
+      // viewport never scrolls on the Photos pages. A null root stands for
+      // the viewport.
       const root = this._scrollRoot();
       this._observer = new IntersectionObserver(
         (entries) => {
@@ -42,11 +51,22 @@ window.timelineSentinel = function timelineSentinel(url, newer = false) {
     },
 
     _scrollRoot() {
-      return this.$el.closest('[data-scroll-root]') || this.$el.closest('#photos-content');
+      return timelineScrollRoot(this.$el);
     },
 
-    async load() {
-      if (this.loading) return;
+    // Resolves once the page is in, or the load failed. The viewer waits on
+    // it to step past the last photo loaded (file_viewer.js): asked while a
+    // load runs, it answers with that load.
+    load() {
+      if (!underWay) {
+        underWay = this._load().finally(() => {
+          underWay = null;
+        });
+      }
+      return underWay;
+    },
+
+    async _load() {
       this.loading = true;
       // A load waiting its turn is dropped once its sentinel is gone: the
       // listing it was for has been swapped for another.

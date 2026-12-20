@@ -27,7 +27,9 @@ from workspace.photos.services.timeline import (
     parse_date_position,
     parse_recent_cursor,
     recent_page,
+    recent_span,
     timeline_page,
+    timeline_span,
     with_timeline_fields,
 )
 
@@ -654,6 +656,226 @@ class RecentPageTests(TimelineTestCase):
         self.assertIsNone(page.next_cursor)
 
 
+class SpanTests(TimelineTestCase):
+    """A span is the photos between two photos of the timeline, both
+    included: what a row that left the screen held, read again."""
+
+    def setUp(self):
+        super().setUp()
+        self.aug = make_photo(self.user, "aug.jpg", _at(2024, 8, 1, 12))
+        self.jul14 = [
+            make_photo(self.user, f"jul14-{hour}.jpg", _at(2024, 7, 14, hour))
+            for hour in (15, 12, 9)
+        ]
+        self.jul02 = make_photo(self.user, "jul02.jpg", _at(2024, 7, 2, 12))
+        self.jun = make_photo(self.user, "jun.jpg", _at(2024, 6, 30, 12))
+        self.newer_upload = self._undated("u-new.jpg", _at(2025, 6, 1))
+        self.older_upload = self._undated("u-old.jpg", _at(2025, 1, 1))
+
+    def _cursor(self, photo):
+        # As its tile carried it: read from the row, whose upload date a
+        # fixture may have moved since.
+        row = File.objects.select_related("media_item").get(pk=photo.pk)
+        return parse_cursor(encode_cursor(row))
+
+    def _span(self, first, last, follows=None, tz=UTC):
+        return timeline_span(
+            self._files(),
+            self._cursor(first),
+            self._cursor(last),
+            tz,
+            self._tiles,
+            follows=self._cursor(follows) if follows else None,
+        )
+
+    def test_every_photo_of_a_page_carries_its_cursor(self):
+        down = self._page(page_size=2)
+        up = newer_page(
+            self._files(), self._cursor(self.jun), UTC, self._tiles, page_size=2
+        )
+        recent = recent_page(self._files(), START, UTC, self._tiles, page_size=2)
+
+        for page, encode in (
+            (down, encode_cursor),
+            (up, encode_cursor),
+            (recent, encode_recent_cursor),
+        ):
+            self.assertTrue(page.photos)
+            self.assertEqual(
+                [photo.cursor for photo in page.photos],
+                [encode(photo) for photo in page.photos],
+            )
+
+    def test_the_photos_between_its_two_ends_under_headers_of_its_own(self):
+        span = self._span(self.jul14[1], self.jul02)
+
+        self.assertEqual(
+            _shape(span.entries),
+            [
+                "#2024-07",
+                "2024-07-14",
+                "jul14-12.jpg",
+                "jul14-9.jpg",
+                "2024-07-02",
+                "jul02.jpg",
+            ],
+        )
+        self.assertEqual(
+            [photo.cursor for photo in span.photos],
+            [encode_cursor(photo) for photo in span.photos],
+        )
+        self.assertIsNone(span.next_cursor)
+        self.assertIsNone(span.previous_cursor)
+        self.assertIsNone(span.rest)
+
+    def test_one_photo_is_a_span(self):
+        span = self._span(self.jul02, self.jul02)
+
+        self.assertEqual([photo.name for photo in span.photos], ["jul02.jpg"])
+
+    def test_headers_are_decided_against_the_photo_it_follows(self):
+        # The day goes on from the photo before it: no month, no day title.
+        same_day = self._span(self.jul14[1], self.jul02, follows=self.jul14[0])
+        other_month = self._span(self.jul14[0], self.jul14[0], follows=self.aug)
+
+        self.assertEqual(
+            _shape(same_day.entries),
+            ["+2024-07-14", "jul14-12.jpg", "jul14-9.jpg", "2024-07-02", "jul02.jpg"],
+        )
+        self.assertEqual(
+            _shape(other_month.entries), ["#2024-07", "2024-07-14", "jul14-15.jpg"]
+        )
+
+    def test_the_day_it_follows_is_the_viewers(self):
+        # 21:30 and 22:30 UTC on the 14th: one day in UTC, two in Paris,
+        # where the second is already the 15th.
+        evening = make_photo(self.user, "evening.jpg", _at(2024, 9, 14, 21, 30))
+        night = make_photo(self.user, "night.jpg", _at(2024, 9, 14, 22, 30))
+
+        in_utc = self._span(evening, evening, follows=night)
+        in_paris = self._span(evening, evening, follows=night, tz=PARIS)
+
+        self.assertEqual(_shape(in_utc.entries), ["+2024-09-14", "evening.jpg"])
+        self.assertEqual(_shape(in_paris.entries), ["2024-09-14", "evening.jpg"])
+
+    def test_it_runs_on_into_the_undated_bucket(self):
+        span = self._span(self.jun, self.newer_upload, follows=self.jul02)
+
+        self.assertEqual(
+            _shape(span.entries),
+            ["#2024-06", "2024-06-30", "jun.jpg", "U", "u-new.jpg"],
+        )
+
+    def test_inside_the_undated_bucket_the_header_is_not_repeated(self):
+        following = self._span(
+            self.older_upload, self.older_upload, follows=self.newer_upload
+        )
+        opening = self._span(self.newer_upload, self.older_upload)
+
+        self.assertEqual(_shape(following.entries), ["u-old.jpg"])
+        self.assertEqual(_shape(opening.entries), ["U", "u-new.jpg", "u-old.jpg"])
+
+    def test_ends_taken_at_the_same_instant_are_cut_on_the_photo(self):
+        burst = [
+            make_photo(self.user, f"burst{i}.jpg", _at(2024, 5, 1, 12))
+            for i in range(5)
+        ]
+        in_order = sorted(burst, key=lambda f: f.uuid, reverse=True)
+
+        span = self._span(in_order[1], in_order[3])
+
+        self.assertEqual(
+            [photo.name for photo in span.photos], [f.name for f in in_order[1:4]]
+        )
+
+    def test_an_end_that_left_the_library_still_bounds_it(self):
+        first, last = self._cursor(self.jul14[1]), self._cursor(self.jul02)
+        File.objects.filter(pk__in=[self.jul14[1].pk, self.jul02.pk]).update(
+            deleted_at=_at(2026, 12, 1)
+        )
+
+        span = timeline_span(self._files(), first, last, UTC, self._tiles)
+
+        self.assertEqual([photo.name for photo in span.photos], ["jul14-9.jpg"])
+
+    @patch("workspace.photos.services.timeline.SPAN_SIZE", 2)
+    def test_past_what_one_answer_holds_it_is_cut_and_names_its_rest(self):
+        last = self._cursor(self.older_upload)
+        first = self._cursor(self.aug)
+        seen = []
+        while first is not None:
+            span = timeline_span(self._files(), first, last, UTC, self._tiles)
+            self.assertLessEqual(len(span.photos), 2)
+            seen += [photo.name for photo in span.photos]
+            first = parse_cursor(span.rest) if span.rest else None
+
+        self.assertEqual(
+            seen,
+            [
+                "aug.jpg",
+                "jul14-15.jpg",
+                "jul14-12.jpg",
+                "jul14-9.jpg",
+                "jul02.jpg",
+                "jun.jpg",
+                "u-new.jpg",
+                "u-old.jpg",
+            ],
+        )
+
+    @patch("workspace.photos.services.timeline.SPAN_SIZE", 2)
+    def test_a_span_of_exactly_one_answer_has_no_rest(self):
+        span = self._span(self.aug, self.jul14[0])
+
+        self.assertEqual(len(span.photos), 2)
+        self.assertIsNone(span.rest)
+
+
+class RecentSpanTests(TimelineTestCase):
+    def setUp(self):
+        super().setUp()
+        self.photos = []
+        for day in (3, 2, 1):
+            photo = make_photo(self.user, f"up{day}.jpg", _at(2020, 1, 1, 12))
+            File.objects.filter(pk=photo.pk).update(created_at=_at(2025, 3, day, 12))
+            self.photos.append(File.objects.get(pk=photo.pk))
+
+    def _cursor(self, photo):
+        return parse_recent_cursor(encode_recent_cursor(photo))
+
+    def test_the_photos_between_two_uploads_by_upload_day(self):
+        span = recent_span(
+            self._files(),
+            self._cursor(self.photos[1]),
+            self._cursor(self.photos[2]),
+            UTC,
+            self._tiles,
+            follows=self._cursor(self.photos[0]),
+        )
+
+        self.assertEqual(
+            _shape(span.entries),
+            ["2025-03-02", "up2.jpg", "2025-03-01", "up1.jpg"],
+        )
+        self.assertEqual(
+            [photo.cursor for photo in span.photos],
+            [encode_recent_cursor(photo) for photo in span.photos],
+        )
+
+    @patch("workspace.photos.services.timeline.SPAN_SIZE", 1)
+    def test_a_cut_span_names_its_rest_in_upload_order(self):
+        span = recent_span(
+            self._files(),
+            self._cursor(self.photos[0]),
+            self._cursor(self.photos[2]),
+            UTC,
+            self._tiles,
+        )
+
+        self.assertEqual([photo.name for photo in span.photos], ["up3.jpg"])
+        self.assertEqual(span.rest, encode_recent_cursor(self.photos[1]))
+
+
 class ChangedBetweenReadsTests(TimelineTestCase):
     """A page reads its keys, then its rows by key: a photo can change in
     between. That page leaves it out and ends at the photo before it."""
@@ -806,6 +1028,34 @@ class CaptureOrderTests(TimelineTestCase):
             lambda: timeline_page(files, START, UTC, self._tiles, page_size=2),
             ["aug3.jpg", "aug2.jpg"],
         )
+
+    def test_a_span(self):
+        first = parse_cursor(encode_cursor(File.objects.get(name="jul14-12.jpg")))
+        last = parse_cursor(encode_cursor(self.jul13))
+
+        self._unsorted(
+            lambda: timeline_span(self._files(), first, last, UTC, self._tiles),
+            ["jul14-12.jpg", "jul14-9.jpg", "jul13.jpg"],
+        )
+
+    def test_a_span_bounds_what_the_index_reads_at_both_ends(self):
+        # Bounded at one end only, the index is read from there to the end
+        # of the library: every span costs the photos above or below it.
+        first = parse_cursor(encode_cursor(File.objects.get(name="jul14-12.jpg")))
+        last = parse_cursor(encode_cursor(self.jul13))
+
+        reads = [
+            step
+            for _sql, plan in plans(
+                lambda: timeline_span(self._files(), first, last, UTC, self._tiles)
+            )
+            for step in plan
+            if "media_item_personal_idx" in step
+        ]
+
+        self.assertTrue(reads)
+        for step in reads:
+            self.assertIn("taken_at>? AND taken_at<?", step)
 
     def test_a_cursor_bounds_what_the_index_reads(self):
         # Unbounded, the index is read from the newest photo down to the

@@ -15,6 +15,7 @@ from workspace.photos.queries import (
     ALL,
     MINE,
     library_files,
+    library_hits,
     named_face_clusters,
     user_albums,
 )
@@ -140,9 +141,9 @@ def _search_media(query, user, limit, *, mine=False):
     tz = get_user_timezone(user)
     group_ids = set(user.groups.values_list("pk", flat=True))
     qs = apply_fulltext(
-        library_files(user, MINE if mine else ALL).select_related(
-            "media_item", "parent"
-        ),
+        library_hits(user, mine=mine)
+        .select_related("media_item")
+        .prefetch_related("parent"),
         query,
         index=FILES_FTS,
     ).order_by("-search_rank", "-updated_at")[:limit]

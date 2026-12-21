@@ -3,7 +3,7 @@ from django.utils.translation import gettext as _
 from workspace.common.search import apply_fulltext
 from workspace.core.module_registry import SearchResult, SearchScope, SearchTag
 from workspace.files.models import File
-from workspace.files.queries import accessible_file_ids, user_files_qs
+from workspace.files.queries import reachable_among, reachable_hits
 from workspace.files.services.scanning.policy import exclude_blocked
 from workspace.files.services.search_index import FILES_FTS, match_type_for
 
@@ -18,11 +18,7 @@ def reachable_parent_ids(user, nodes):
     parent_ids = {n.parent_id for n in nodes if n.parent_id}
     if not parent_ids:
         return set()
-    return set(
-        File.objects.filter(pk__in=parent_ids)
-        .filter(pk__in=accessible_file_ids(user, include_deleted=False))
-        .values_list("pk", flat=True)
-    )
+    return {parent.pk for parent in reachable_among(user, parent_ids)}
 
 
 def in_browsable_tree(f, user, reachable_parents):
@@ -33,16 +29,13 @@ def in_browsable_tree(f, user, reachable_parents):
 
 
 def search_files(query, user, limit, scope=SearchScope.ALL):
-    if scope == SearchScope.MINE:
-        files = user_files_qs(user)
-    else:
-        files = File.objects.filter(
-            pk__in=accessible_file_ids(user, include_deleted=False)
-        )
+    files = reachable_hits(user, mine=scope == SearchScope.MINE)
     # A hit lands on the node it names, and a shortcut has nothing to show.
     files = files.exclude(node_type=File.NodeType.SHORTCUT)
+    # Prefetched, not joined: a join reads the parent of every match before
+    # the sort keeps the first few.
     qs = apply_fulltext(
-        exclude_blocked(files.select_related("parent")),
+        exclude_blocked(files.prefetch_related("parent")),
         query,
         index=FILES_FTS,
     ).order_by("-search_rank", "-updated_at")[:limit]

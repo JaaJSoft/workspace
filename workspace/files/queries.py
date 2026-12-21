@@ -237,6 +237,23 @@ def reachable_files(user):
     return File.objects.filter(pk__in=accessible_file_ids(user, include_deleted=False))
 
 
+def reachable_hits(user, *, mine=False, **narrowed):
+    """``reachable_files`` for a full-text search, or ``user_files_qs`` with
+    *mine*: the same nodes, access asked of each match by its key.
+
+    A search is left with the few nodes its words match, so listing all that
+    the user can open to keep those would cost their whole library. What else
+    narrows the nodes on an indexed column (``mime_type``) goes in *narrowed*:
+    on the queryset itself, SQLite without statistics starts from that index
+    rather than from the matches, and reads every such node of the instance.
+    """
+    if mine:
+        nodes = user_files_qs(user)
+    else:
+        nodes = File.objects.filter(accessible_files_q(user), deleted_at__isnull=True)
+    return File.objects.filter(Exists(nodes.filter(pk=OuterRef("pk"), **narrowed)))
+
+
 def reachable_among(user, uuids):
     """The live nodes among *uuids* that *user* can open, in no order."""
     nodes = _live_among(File.objects.filter(pk__in=uuids))

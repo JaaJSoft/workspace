@@ -9,6 +9,8 @@ from workspace.files.services.detection import (
     get_all_labels,
     has_extension,
     label_from_name,
+    labels_from_name,
+    reads_as_text,
 )
 from workspace.files.services.ebooks import EBOOK_LABELS
 
@@ -147,7 +149,10 @@ def _extension_hints(label: str, name: str) -> tuple[str, str, bool]:
     ext_group = ""
     file_has_extension = has_extension(name) if name else True
     if name:
-        candidate = label_from_name(name)
+        # Content Magika could not place (``unknown``) is taken for binary:
+        # a ".ts" it cannot read is the MPEG stream, not TypeScript.
+        text = reads_as_text(label) if label else None
+        candidate = label_from_name(name, text=text)
         if candidate and candidate != "unknown" and candidate != label:
             ext_label = candidate
             ext_group = _normalize_group(candidate)
@@ -227,7 +232,7 @@ def _viewable_extensions(_state) -> dict:
             name = f"file.{extension}"
             # A label lists extensions other formats claim too (.tsv under
             # an MPEG stream): an extension counts where it names the label.
-            if label_from_name(name) != label:
+            if label not in labels_from_name(name):
                 continue
             viewer = get_viewer(label, name)
             if viewer is not None:

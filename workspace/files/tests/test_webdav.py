@@ -1577,6 +1577,28 @@ class WebDAVIntegrationTests(TestCase):
         f = File.objects.get(owner=self.user, name="hello.txt")
         self.assertEqual(f.size, 6)
 
+    def test_a_typescript_source_put_is_typescript(self):
+        code, _, _ = self._request(
+            "PUT",
+            f"{HOME}/app.ts",
+            body=b"export function greet(name: string): string {\n  return name;\n}\n",
+        )
+
+        self.assertEqual(code, 201)
+        self.assertEqual(
+            File.objects.get(owner=self.user, name="app.ts").type, "typescript"
+        )
+
+    def test_a_binary_put_named_ts_is_the_mpeg_stream(self):
+        # The 0x47 sync byte every 188 bytes, around bytes no text holds.
+        packet = b"\x47\x40\x00\x10" + bytes(range(184))
+        code, _, _ = self._request("PUT", f"{HOME}/clip.ts", body=packet * 40)
+
+        self.assertEqual(code, 201)
+        self.assertEqual(
+            File.objects.get(owner=self.user, name="clip.ts").type, "mpegts"
+        )
+
     def test_get_returns_content(self):
         content = ContentFile(b"file data here", name="data.txt")
         tree.create_file(self.user, "data.txt", content=content, mime_type="text/plain")

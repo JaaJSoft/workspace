@@ -72,18 +72,22 @@ def _load_kb():
 
 
 def _build_extension_map(kb):
+    """``{".ext": (label, ...)}``: every label listing the extension, in KB order.
+
+    An extension that is a label's own name is that label's alone: .tsv is
+    tab-separated values, not the MPEG stream that lists it too.
+    """
     mapping = {}
     for label, info in kb.items():
         for ext in info.get("extensions", []):
-            dot_ext = f".{ext}" if not ext.startswith(".") else ext
-            mapping.setdefault(dot_ext.lower(), label)
-    # An extension that is a label's own name is that label's, whichever
-    # label lists it first: .tsv is tab-separated values, not the MPEG
-    # stream that lists it too.
+            dot_ext = (f".{ext}" if not ext.startswith(".") else ext).lower()
+            labels = mapping.setdefault(dot_ext, [])
+            if label not in labels:
+                labels.append(label)
     for label, info in kb.items():
         if label in info.get("extensions", []):
-            mapping[f".{label}"] = label
-    return mapping
+            mapping[f".{label}"] = [label]
+    return {ext: tuple(labels) for ext, labels in mapping.items()}
 
 
 _KB = _load_kb()
@@ -108,7 +112,7 @@ for _label, (_mime_type, _extensions, _description) in EBOOK_FORMATS.items():
         "extensions": _extensions,
         "is_text": False,
     }
-_EXT_TO_LABEL = _build_extension_map(_KB)
+_EXT_TO_LABELS = _build_extension_map(_KB)
 
 # MP4, QuickTime, HEIF and AVIF share the ISO base media container, and Magika
 # reads a HEIC photo straight off an iPhone as mp4. The major brand of the
@@ -246,17 +250,44 @@ def detect_from_stream(stream, filename: str = "") -> DetectionResult:
     return _ebook(result, stream, filename) if seekable else result
 
 
-def label_from_name(filename: str) -> str:
+def labels_from_name(filename: str) -> tuple:
+    """Every Magika label a filename's extension may stand for, () for none."""
+    if not filename:
+        return ()
+    _, ext = os.path.splitext(filename)
+    return _EXT_TO_LABELS.get(ext.lower(), ())
+
+
+def reads_as_text(label: str) -> bool:
+    """Whether content of *label* is text a person edits; an empty file is."""
+    return label == "empty" or bool(_KB.get(label, {}).get("is_text"))
+
+
+def text_decides(filename: str) -> bool:
+    """Whether the extension names a text format and a binary one (``.ts``)."""
+    return len({reads_as_text(label) for label in labels_from_name(filename)}) > 1
+
+
+def label_from_name(filename: str, text: bool | None = None) -> str:
     """Return the Magika label implied by a filename's extension, or 'unknown'.
 
     Extension-only lookup, no content inspection. Used as a supplementary hint
     when content detection yields a generic label (e.g. ``txt`` for a sparse
     Markdown file whose ``.md`` extension reveals the real intent).
+
+    An extension two formats share (``.ts``: an MPEG stream and TypeScript)
+    names the one whose content is text when *text* is True, the binary one
+    when it is False. With *text* None, nothing is known of the content and
+    the first one the knowledge base lists wins.
     """
-    if not filename:
+    candidates = labels_from_name(filename)
+    if not candidates:
         return "unknown"
-    _, ext = os.path.splitext(filename)
-    return _EXT_TO_LABEL.get(ext.lower(), "unknown")
+    if text is not None:
+        for label in candidates:
+            if reads_as_text(label) == text:
+                return label
+    return candidates[0]
 
 
 # Labels Magika emits when the content alone is inconclusive. For these, the
@@ -275,12 +306,17 @@ def refine_with_name(label: str, filename: str) -> str:
     """
     if label not in _GENERIC_CONTENT_LABELS:
         return label
-    ext_label = label_from_name(filename)
+    ext_label = label_from_name(filename, text=True)
     if ext_label in _GENERIC_CONTENT_LABELS or ext_label == label:
         return label
-    if _KB.get(ext_label, {}).get("group") != "text":
-        return label
-    return ext_label
+    # Text, or nothing yet: any text format the extension names, code
+    # included (a short ".ts" reads as txt). Content Magika could not place
+    # may be binary: only a text-group label is safe to give it.
+    if label in ("txt", "empty"):
+        refined = reads_as_text(ext_label)
+    else:
+        refined = _KB.get(ext_label, {}).get("group") == "text"
+    return ext_label if refined else label
 
 
 def has_extension(filename: str) -> bool:
@@ -295,14 +331,18 @@ def has_extension(filename: str) -> bool:
     return bool(os.path.splitext(filename)[1])
 
 
-def detect_from_name(filename: str) -> DetectionResult:
-    """Guess file type from filename extension when content is unavailable."""
+def detect_from_name(filename: str, text: bool | None = None) -> DetectionResult:
+    """Guess file type from filename extension when content is unavailable.
+
+    *text* says the content will be text (a file created empty, one an AI
+    writes), which settles an extension two formats share: see label_from_name.
+    """
     if not filename:
         return DetectionResult(
             label="unknown", mime_type="application/octet-stream", group="", score=0.0
         )
 
-    label = label_from_name(filename)
+    label = label_from_name(filename, text)
     info = _KB.get(label, {})
     return DetectionResult(
         label=label,

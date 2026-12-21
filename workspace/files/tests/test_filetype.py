@@ -529,3 +529,20 @@ class ViewableFormatsTest(TestCase):
             self.assertNotIn("office", self._families())
         with override_settings(WOPI_DISCOVERY_URL="https://editor/hosting/discovery"):
             self.assertIn("DOCX", self._families()["office"]["extensions"])
+
+
+class SharedExtensionViewerTest(TestCase):
+    def test_a_ts_video_magika_cannot_read_plays(self):
+        self.assertEqual(get_viewer("unknown", "clip.ts"), VideoViewer)
+
+    def test_a_short_ts_source_opens_as_text(self):
+        self.assertEqual(get_viewer("txt", "app.ts"), TextViewer)
+        self.assertEqual(get_viewer("typescript", "app.ts"), TextViewer)
+
+    def test_the_help_lists_ts_under_video_and_code(self):
+        from workspace.files.templatetags.file_filters import viewable_formats
+
+        families = {row["slug"]: row["extensions"] for row in viewable_formats()}
+
+        self.assertIn("TS", families["video"])
+        self.assertIn("TS", families["text"])

@@ -624,7 +624,7 @@ Only text: this cannot produce a PDF, an office document or an image."""
         from workspace.files.services.refusals import Refused, refusals
 
         name = _valid_name(args.name)
-        named = detection.detect_from_name(name)
+        named = detection.detect_from_name(name, text=True)
         if not _holds_text(named.label, named.group or "unknown"):
             raise ToolError(
                 f'"{name}" is not a text file. Only text files can be written: '

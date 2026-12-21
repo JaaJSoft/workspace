@@ -390,6 +390,7 @@ class TextViewer(BaseViewer):
         "html",
         "css",
         "js",
+        "ts",
         "py",
         "sh",
         "sql",

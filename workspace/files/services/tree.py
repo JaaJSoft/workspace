@@ -139,7 +139,8 @@ def create_file(
         detected = detection.detect_from_stream(content, name)
         content_hash = upload_hash(content)
     else:
-        detected = detection.detect_from_name(name)
+        # Created empty: whatever it will hold is typed in, so it is text.
+        detected = detection.detect_from_name(name, text=True)
         content_hash = ""
 
     # Magika reads a sparse ".md" as txt; honour the extension for the

@@ -28,7 +28,7 @@ from workspace.files.models import (
     files_storage,
 )
 from workspace.files.queries import FilePermission, can_create_in, get_permission
-from workspace.files.services import quota, tree
+from workspace.files.services import detection, quota, tree
 from workspace.files.services.content_hash import new_hasher
 from workspace.files.services.content_writes import replace_content_storage
 from workspace.files.services.locking import (
@@ -109,6 +109,10 @@ def _refuse_overlong_names(method):
     return wrapper
 
 
+# How much of a PUT's start is kept to tell text from binary.
+_HEAD_BYTES = 64 * 1024
+
+
 class _StreamingWriteBuffer:
     """Write buffer that streams data straight into a staged storage write.
 
@@ -135,6 +139,8 @@ class _StreamingWriteBuffer:
         self._membuf = bytearray()
         self._total_size = 0
         self._hasher = new_hasher()
+        # The start of the file, kept to tell text from binary once it is in.
+        self._head = bytearray()
 
     def write(self, data):
         # Per chunk, not at the end: this buffer writes straight to storage, so
@@ -147,6 +153,8 @@ class _StreamingWriteBuffer:
         ):
             raise DAVError(HTTP_INSUFFICIENT_STORAGE, "Storage quota exceeded")
         self._membuf.extend(data)
+        if len(self._head) < _HEAD_BYTES:
+            self._head.extend(data[: _HEAD_BYTES - len(self._head)])
         self._total_size += len(data)
         self._hasher.update(data)
         if len(self._membuf) >= self._flush_size:
@@ -173,6 +181,13 @@ class _StreamingWriteBuffer:
     @property
     def content_hash(self):
         return self._hasher.hexdigest()
+
+    def reads_as_text(self):
+        """Whether the bytes are text, read from their start; None for none."""
+        if not self._head:
+            return None
+        detected = detection.detect_from_stream(io.BytesIO(bytes(self._head)))
+        return detection.reads_as_text(detected.label)
 
     def finalize(self):
         """Flush remaining data and publish the blob in one step.
@@ -642,6 +657,8 @@ class FileResource(_LockKeyed, DAVNonCollection):
         # end_write(with_errors=True) during our (slow) upload.  If so,
         # recreate it so the file on disk is not orphaned.
         refusal = None
+        # Read only where it decides something: a Magika pass per PUT costs.
+        text = buf.reads_as_text() if detection.text_decides(self._file.name) else None
         with transaction.atomic():
             try:
                 try:
@@ -675,6 +692,7 @@ class FileResource(_LockKeyed, DAVNonCollection):
                     content_hash=buf.content_hash,
                     acting_user=self._user,
                     expected_hash=getattr(self, "_expected_hash", None),
+                    text=text,
                 )
             except (LockConflict, StaleContent, Relocated) as exc:
                 buf.abort()

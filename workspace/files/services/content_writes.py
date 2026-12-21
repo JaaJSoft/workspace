@@ -445,6 +445,7 @@ def move_content_from(target, source, *, acting_user=None):
                 size=source.size,
                 content_hash=source.content_hash,
                 viewer=source.viewer,
+                text=detection.reads_as_text(source.type or ""),
                 acting_user=acting_user,
             )
             if storage.exists(storage_path):
@@ -480,7 +481,7 @@ def _take_blob_of(target, source, acting_user):
         held = (
             File.objects.select_for_update()
             .filter(pk=source.pk)
-            .values("content", "size", "content_hash", "viewer")
+            .values("content", "size", "content_hash", "viewer", "type")
             .first()
         )
         if held is None or not held["content"]:
@@ -491,6 +492,7 @@ def _take_blob_of(target, source, acting_user):
             size=held["size"],
             content_hash=held["content_hash"],
             viewer=held["viewer"],
+            text=detection.reads_as_text(held["type"] or ""),
             acting_user=acting_user,
         )
         # The blob is the target's now: the source's row must not take it
@@ -510,6 +512,7 @@ def replace_content_storage(
     viewer="",
     acting_user=None,
     expected_hash=None,
+    text=None,
 ):
     """Point *file_obj* at content already written to *storage_path*.
 
@@ -533,8 +536,10 @@ def replace_content_storage(
 
     *viewer* is the pin the new bytes carry, empty to derive it from their
     type: a pin chosen for the previous content does not describe them.
+    *text* is whether the caller saw text in them, which settles an
+    extension two formats share (a ``.ts``): see detection.label_from_name.
     """
-    detected = detection.detect_from_name(file_obj.name)
+    detected = detection.detect_from_name(file_obj.name, text)
     fields = _content_fields(
         content=storage_path,
         content_hash=content_hash,

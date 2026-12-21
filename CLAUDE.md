@@ -143,7 +143,7 @@ An agent working unattended has no one looking over its shoulder: the reviewer s
 **How to produce them** (all steps run locally, no external tool):
 
 1. Boot the app on a free port with seeded data - the `seeding-demo-data` and `running-the-app` skills cover both (`demo` / `demo1234`, never port 8000).
-2. Drive headless Chromium with Playwright, already in the `dev` dependency group (`uv run playwright install chromium` once). Log in through `/login`, navigate to the changed page, wait for the network to settle, then `page.screenshot(path=..., full_page=False)`. `scripts/screenshots.py` (`capture()`, `_dismiss_overlays()`, `CONTEXT_OPTIONS`) is the reference implementation to crib from - it pins the viewport, locale and timezone so captures don't depend on the host machine.
+2. Drive headless Chromium with Playwright, already in the `dev` dependency group (`uv run playwright install chromium` once). Log in through `/login`, navigate to the changed page, wait for the `load` event plus a short settle time (as `capture()` does; an open page holds its event stream, so do not count on the network going idle), then `page.screenshot(path=..., full_page=False)`. `scripts/screenshots.py` (`capture()`, `_dismiss_overlays()`, `CONTEXT_OPTIONS`) is the reference implementation to crib from - it pins the viewport, locale and timezone so captures don't depend on the host machine.
 3. **Look at each capture before attaching it.** A screenshot of a blank page, an error toast, or a modal that never opened proves the opposite of what the PR claims - and it is exactly what a naive script produces when a selector was wrong. Open the PNG (Read tool) and check it shows the feature working.
 
 **How to attach them** - GitHub offers no CLI upload for PR-body images, and committing PNGs into the PR pollutes the tree forever, so every screenshot goes on the shared orphan branch **`pr-assets`** (never merged). It holds exactly one directory per pull request, named after the PR number - `pr-702/`, `pr-703/`, ... - nothing else: no issue numbers, no branch names, no free-form slugs. A flat, monotonically growing list is what makes it trivial to find a PR's captures a year later and to prune everything below a given number. That means the PR exists **before** the captures are pushed: open it first (`gh pr create` prints the URL, so the number is known), push the images under `pr-<n>/`, then add the links with `gh pr edit <n> --body-file`, keeping the rest of the body intact.
@@ -151,13 +151,13 @@ An agent working unattended has no one looking over its shoulder: the reviewer s
 Add to the branch through a temporary worktree - never `git checkout pr-assets` in your working copy, and never `git checkout --orphan` there either (cleaning that up wipes `.venv`, `db.sqlite3` and `.env`):
 
 ```bash
-shots=/tmp/pr-shots            # write the captures here, outside the repo, so they never show up in git status
 n=<pr number>
-git fetch -q origin pr-assets && git worktree add -q /tmp/pr-assets-wt origin/pr-assets
-mkdir -p /tmp/pr-assets-wt/pr-$n && cp "$shots"/*.png /tmp/pr-assets-wt/pr-$n/
-git -C /tmp/pr-assets-wt add . && git -C /tmp/pr-assets-wt commit -qm "chore(assets): screenshots for #$n"
-git -C /tmp/pr-assets-wt push -q origin HEAD:pr-assets || { git -C /tmp/pr-assets-wt pull -q --rebase origin pr-assets && git -C /tmp/pr-assets-wt push -q origin HEAD:pr-assets; }
-git worktree remove --force /tmp/pr-assets-wt
+shots=/tmp/pr-shots-$n wt=/tmp/pr-assets-wt-$n   # one of each per PR: parallel sessions share /tmp. Write the captures in $shots, outside the repo
+git fetch -q origin pr-assets && git worktree add -q "$wt" origin/pr-assets
+mkdir -p "$wt/pr-$n" && cp "$shots"/*.png "$wt/pr-$n/"
+git -C "$wt" add . && git -C "$wt" commit -qm "chore(assets): screenshots for #$n"
+git -C "$wt" push -q origin HEAD:pr-assets || { git -C "$wt" pull -q --rebase origin pr-assets && git -C "$wt" push -q origin HEAD:pr-assets; }
+git worktree remove --force "$wt"
 ```
 
 The `|| pull --rebase` handles another agent having pushed to `pr-assets` in the meantime - directories never overlap, so the rebase is always clean. Reference each image in the PR body as `https://raw.githubusercontent.com/<owner>/<repo>/pr-assets/pr-<n>/<file>.png` (with `![caption](url)`, or `<img src=... width=...>` for side-by-side mobile shots). Never commit the PNGs to the feature branch itself, and never link to a path under `docs/` or `.github/` on a feature-branch commit - the link dies when the branch is deleted after merge, and the file lands in `main` for nothing.
@@ -166,7 +166,7 @@ The `|| pull --rebase` handles another agent having pushed to `pr-assets` in the
 
 By default, do not preserve backward compatibility. In doubt, ask the user.
 
-Rationale: APIs, data formats, query parameters, and behavior are not semver'd internally - no callers outside this project depend on stable contracts. Shipping a breaking change (renamed field, removed endpoint, modified response shape, stricter validation) is the right call if it simplifies the code or model: update all call sites and remove the old path - no legacy aliases, shims, deprecated parameters, or dual code paths kept around "just in case". Only preserve compatibility when:
+Rationale: APIs, data formats, query parameters, and behavior are not semver'd internally - API clients are promised no stable contract. Shipping a breaking change (renamed field, redesigned endpoint, modified response shape, stricter validation) is the right call if it simplifies the code or model: update all call sites and remove the old path - no legacy aliases, shims, deprecated parameters, or dual code paths kept around "just in case". This never covers dropping a capability from the REST API: it stays reachable after the change (see *API* below). Only preserve compatibility when:
 
 - The change would require a migration strategy (data export/re-import, user-facing schema changes).
 - A production system or external integration actively depends on the old interface.
@@ -219,14 +219,15 @@ Comment only when it helps someone understand the code when re-reading it cold i
 
 **Structure of a release entry:**
 
-1. `## <version> - <title>` heading. The title is a short thematic label (2-4 words) summarizing the release theme: *Performance & Reliability*, *Calendar Overhaul*, *Profile & Rich Media*. It shows up next to the version number in the in-app "What's new" modal. Em-dash (`-`), en-dash (`-`), hyphen (`-`), and colon (`:`) are all accepted as separators; the title is optional but recommended for non-patch releases.
+1. `## <version> - <title>` heading. The title is a short thematic label (2-4 words) summarizing the release theme: *Performance & Reliability*, *Calendar Overhaul*, *Profile & Rich Media*. It shows up next to the version number in the in-app "What's new" modal. Separate the version from the title with ` - ` or `: `; the title is optional but recommended for non-patch releases.
 2. `### Highlights` - 1-2 punchy sentences selling the release: what users will notice, phrased to make the update feel worth installing, without overselling. Keep it short relative to the sections below (those carry the detail). No bullet list here.
-3. Then one `###` section per user-facing area (module name or feature theme: *Chat*, *Files & Notes*, *Calendar*, *WebDAV*, *Profile & UI*, *Performance*, *API Tokens*, *Fixes*, …).
+3. Then one `###` section per user-facing area (module name or feature theme: *Chat*, *Files & Notes*, *Calendar*, *WebDAV*, *Profile & UI*, *Performance*, *Fixes*, …).
 
-**What to include:** new features, visible improvements, behavior changes, user-visible bug fixes, performance gains phrased as *"faster X"* / *"quicker Y"*, new integrations or endpoints that users can call.
+**What to include:** new features, visible improvements, behavior changes, user-visible bug fixes, performance gains phrased as *"faster X"* / *"quicker Y"*, new integrations the user connects from the interface.
 
 **What to exclude (do not write these in the changelog):**
 - Refactors with no visible effect (`services.py` → `services/` package, extracting helpers, centralizing logic, moving code between modules)
+- The API: endpoints, parameters, response shapes, tokens. A change that also shows in the interface is described by what the interface now does
 - Internal test additions, coverage thresholds, CI changes
 - Documentation-only changes (including CLAUDE.md updates)
 - Dependency bumps, unless they bring a user-visible feature or fix
@@ -299,7 +300,7 @@ assert.equal(ctx.isValidUuid('...'), true);
 
 ### Settings
 
-Project settings live in the `workspace/settings/` **package**, one module per topic (`base`, `security`, `apps`, `middleware`, `templates`, `db`, `cache`, `api`, `monitoring`, `storage`, `files`, `imports`, `chat`, `mail`, `notifications`, `ai`, `celery`, `debug_toolbar`). `__init__.py` only star-imports those modules - that is the mechanism Django uses to read settings as attributes of `workspace.settings`, and the one sanctioned exception to the no-re-export rule.
+Project settings live in the `workspace/settings/` **package**, one module per topic (`base`, `security`, `db`, `files`, `mail`, `oidc`, ...; `__init__.py` lists them all). `__init__.py` only star-imports those modules - that is the mechanism Django uses to read settings as attributes of `workspace.settings`, and the one sanctioned exception to the no-re-export rule.
 
 - Add a new setting to the module that owns its topic, **never** to `__init__.py`. A new module must be added to the star-import list; `workspace/core/tests/test_settings_layout.py` fails if it isn't.
 - Each setting is assigned in exactly one module (the same test enforces it), so import order carries no meaning - a module needing a value from another one imports it explicitly (`from .base import DEBUG`).
@@ -550,7 +551,7 @@ workspace/<module>/
 └── ...
 ```
 
-Examples in the codebase: `files/services/{tree,trash,content_writes,names,sharing,events}.py`, `chat/services/{conversations,notifications,rendering,avatar,posting,link_preview}.py`, `mail/services/{imap_connection,imap_folders,imap_mailbox,imap_messages,imap_parse,imap_sync,label_counts,smtp,oauth2}.py`.
+Examples in the codebase: `files/services/{tree,trash,content_writes,names,sharing,events}.py`, `chat/services/{conversations,notifications,rendering,avatar,posting,link_preview}.py`, `mail/services/{imap_connection,imap_folders,imap_mailbox,imap_messages,imap_parse,imap_sync,counts,smtp,oauth2}.py`.
 
 #### Naming rules
 
@@ -582,9 +583,8 @@ Examples in the codebase: `files/services/{tree,trash,content_writes,names,shari
 
 A module starts with a flat `views.py`. The moment it needs a second view module, it becomes a
 `views/` **package** with an empty `__init__.py` - never a sprawl of `views_<topic>.py` siblings at
-the module root. `chat`, `mail`, `files`, `core`, `projects`, `calendar`, `people`, `photos` and `vault` are already
-there; `users`, `ai`, `imports`, `notifications`, `dashboard` and `common` still hold a single
-`views.py`, which is the right shape until they need a second.
+the module root. Most modules are already there; one that still holds a single `views.py` has the
+right shape until it needs a second.
 
 ```
 workspace/<module>/
@@ -605,10 +605,10 @@ workspace/<module>/
   becomes `from ..models import X`, including the lazy ones inside function bodies. Cross-app imports
   that were `from ..common.x import y` become absolute `from workspace.common.x import y` rather than
   growing a third dot.
-- Sibling views import each other by their real module (`from .conversations import _trigger_bot_response`).
+- Sibling views import each other by their real module (`from .context import ConversationMixin`).
   `from ..views import ...` would resolve to the empty `__init__.py` and fail.
-- The same applies to `@patch` targets: `workspace.chat.views.conversations._trigger_bot_response`,
-  never `workspace.chat.views._trigger_bot_response`. The latter raises `AttributeError` against the
+- The same applies to `@patch` targets: `workspace.people.views.persons.update_person`,
+  never `workspace.people.views.update_person`. The latter raises `AttributeError` against the
   empty package, so a stale patch string fails loudly rather than silently - but only if a test
   exercises it.
 
@@ -945,7 +945,7 @@ Event.objects.filter(start__lt=local_end, end__gt=local_start)  # ❌ yesterday'
 ```
 
 - **Reading:** an all-day value is shown as its UTC date - `EventSerializer` sends it date-only (`"2026-08-05"`), the frontend formats date-only values in `'UTC'`, Python reads `.astimezone(UTC).date()`. Never `localtime()`, `|date` or `astimezone(user_tz)` on it.
-- **Comparing with someone's day:** match the label of their local date (`all_day_label(today)`), not the instants of their local day. Timed and all-day rows take two separate conditions; `get_upcoming_for_user`, `get_upcoming_page` and `check_availability` are the worked examples.
+- **Comparing with someone's day:** match the label of their local date (`all_day_label(today)`), not the instants of their local day. Timed and all-day rows take two separate conditions; `get_upcoming_for_user` and `check_availability` are the worked examples.
 - **Writing:** a date typed or extracted for an all-day event is anchored on **its own date** (`all_day_label(value.date())`), never through `normalize_all_day`, which takes the UTC date - local midnight east of UTC is the previous UTC day.
 - **Ordering:** an all-day event sorts at the start of its day *in the reader's zone*, not at its storage instant, or a west-of-UTC reader sees tomorrow's all-day event among tonight's.
 - A bare-date `UNTIL` (bounded all-day series) stays a `date` end to end; it is not midnight UTC.
@@ -1632,7 +1632,7 @@ Available `$ajax` options: `method` (default `'GET'`), `target` (id of the eleme
 
 #### Lifecycle events
 
-`ajax:before`, `ajax:send`, `ajax:success`, `ajax:error`, `ajax:after` bubble up the DOM. Listen on the component root with `@ajax:error="showAlert('error', 'Failed')"` instead of wrapping the call in a `try/catch`.
+`ajax:before`, `ajax:send`, `ajax:success`, `ajax:error`, `ajax:after` bubble up the DOM. Listen on the component root with `@ajax:error="AppAlert.error('Failed')"` instead of wrapping the call in a `try/catch`.
 
 #### Server side
 
@@ -1710,7 +1710,7 @@ Attributes and children are read once, when the element first connects - author 
 
 #### Dialogs
 
-Use the `dialogs` partial for modal dialogs instead of inline modal HTML.
+A confirmation, a prompt or a message goes through `AppDialog` (`common/static/ui/js/dialogs.js`, its markup already in `base.html`). A module's own dialog is a `<dialog class="modal">` whose `modal-box` starts with `ui/partials/dialog_header.html`, included with `only`.
 
 #### Other Available Partials
 

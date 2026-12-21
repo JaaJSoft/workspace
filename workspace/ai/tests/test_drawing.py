@@ -38,13 +38,24 @@ class PrepareDrawingTests(SimpleTestCase):
         self.assertEqual(self._corner_of_stored(drawing), (255, 255, 255, 255))
 
     def test_its_own_stylesheet_cannot_take_the_paper_away(self):
-        drawing = prepare_drawing(
-            f'<svg {NS} viewBox="0 0 100 50">'
-            "<style>rect { fill: none; stroke: black; opacity: 0.2 }</style>"
-            f"{SQUARE}</svg>"
-        )
+        for importance in ("", " !important"):
+            rule = "; ".join(
+                f"{declaration}{importance}"
+                for declaration in (
+                    "fill: none",
+                    "fill-opacity: 0",
+                    "opacity: 0.2",
+                    "visibility: hidden",
+                    "display: none",
+                )
+            )
+            drawing = prepare_drawing(
+                f'<svg {NS} viewBox="0 0 100 50"><style>rect {{ {rule} }}</style>'
+                f'<circle cx="50" cy="25" r="9" fill="navy"/></svg>'
+            )
 
-        self.assertEqual(self._corner_of_stored(drawing), (255, 255, 255, 255))
+            with self.subTest(importance=importance or "normal"):
+                self.assertEqual(self._corner_of_stored(drawing), (255, 255, 255, 255))
 
     def test_it_declares_a_display_size_in_its_proportions(self):
         # Shown at its own size by an <img>: a 24-unit icon would be 24 pixels.

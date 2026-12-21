@@ -29,6 +29,20 @@ DISPLAY_SIDE = 1024
 # How the attachment is described: label, MIME type, category, extension.
 DRAWING_MEDIA = ("svg", SVG_MIME_TYPE, "image", ".svg")
 
+# Inline and important: only that outranks a rule of the drawing's own
+# stylesheet matching every rect, !important included (rect { fill: none }).
+_PAPER = ";".join(
+    f"{name}:{value} !important"
+    for name, value in (
+        ("fill", "#ffffff"),
+        ("fill-opacity", "1"),
+        ("stroke", "none"),
+        ("opacity", "1"),
+        ("visibility", "visible"),
+        ("display", "inline"),
+    )
+)
+
 _FENCE = re.compile(r"^```[\w-]*\s*\n(.*?)\n?```$", re.DOTALL)
 # The start tag of the root, quoted values holding a ">" included.
 _ROOT_TAG = re.compile(r"""<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>""")
@@ -132,12 +146,9 @@ def prepare_drawing(source):
             )
         box = (0.0, 0.0, width, height)
 
-    # Styled inline: a rule of the drawing's own stylesheet that matches every
-    # rect (rect { fill: none }) would otherwise take the paper away.
     backdrop = (
         f'<rect x="{_number(box[0])}" y="{_number(box[1])}" '
-        f'width="{_number(box[2])}" height="{_number(box[3])}" '
-        'style="fill:#ffffff;stroke:none;opacity:1"/>'
+        f'width="{_number(box[2])}" height="{_number(box[3])}" style="{_PAPER}"/>'
     )
     svg = (_sized(tag, box) + backdrop + body).encode()
     try:

@@ -1,5 +1,6 @@
 import io
 
+import cairosvg
 from django.test import SimpleTestCase
 from PIL import Image
 
@@ -26,15 +27,24 @@ class PrepareDrawingTests(SimpleTestCase):
         self.assertIn(SQUARE.encode(), drawing.svg)
         self.assertTrue(drawing.svg.endswith(b"</svg>"))
 
+    def _corner_of_stored(self, drawing):
+        """The top left pixel of the stored SVG drawn on nothing, as RGBA."""
+        png = cairosvg.svg2png(bytestring=drawing.svg, output_width=50)
+        return Image.open(io.BytesIO(png)).convert("RGBA").getpixel((0, 0))
+
     def test_it_is_drawn_on_white_paper(self):
         drawing = prepare_drawing(f'<svg {NS} viewBox="-10 -5 100 50">{SQUARE}</svg>')
 
-        backdrop = _root(drawing)[0]
-        self.assertEqual(backdrop.tag, "{http://www.w3.org/2000/svg}rect")
-        self.assertEqual(
-            {k: backdrop.get(k) for k in ("x", "y", "width", "height", "fill")},
-            {"x": "-10", "y": "-5", "width": "100", "height": "50", "fill": "#ffffff"},
+        self.assertEqual(self._corner_of_stored(drawing), (255, 255, 255, 255))
+
+    def test_its_own_stylesheet_cannot_take_the_paper_away(self):
+        drawing = prepare_drawing(
+            f'<svg {NS} viewBox="0 0 100 50">'
+            "<style>rect { fill: none; stroke: black; opacity: 0.2 }</style>"
+            f"{SQUARE}</svg>"
         )
+
+        self.assertEqual(self._corner_of_stored(drawing), (255, 255, 255, 255))
 
     def test_it_declares_a_display_size_in_its_proportions(self):
         # Shown at its own size by an <img>: a 24-unit icon would be 24 pixels.
@@ -58,6 +68,19 @@ class PrepareDrawingTests(SimpleTestCase):
         )
 
         self.assertEqual(view_box(_root(drawing)), (0.0, 0.0, 200.0, 100.0))
+
+    def test_sizes_no_number_can_hold_are_refused(self):
+        for size in ('width="1e309" height="10"', 'viewBox="0 0 nan 10"'):
+            with self.subTest(size), self.assertRaisesRegex(DrawingError, "viewBox"):
+                prepare_drawing(f"<svg {NS} {size}>{SQUARE}</svg>")
+
+    def test_a_view_box_too_small_to_draw_is_refused(self):
+        # The display size holds (fit_size); cairo refuses to scale that far.
+        with self.assertRaisesRegex(DrawingError, "cannot be drawn"):
+            prepare_drawing(
+                f'<svg {NS} viewBox="0 0 1e-320 2e-320"><rect width="1e-320" '
+                'height="2e-320"/></svg>'
+            )
 
     def test_without_a_view_box_or_a_size_it_is_refused(self):
         with self.assertRaisesRegex(DrawingError, "viewBox"):

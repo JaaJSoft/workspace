@@ -13,6 +13,7 @@ from workspace.common.svg import (
     SVG_MIME_TYPE,
     SVG_NAMESPACE,
     SvgError,
+    fit_size,
     parse_svg,
     plain_length,
     rasterize_svg,
@@ -71,15 +72,11 @@ def _declare_namespaces(tag, text):
 
 def _sized(tag, box):
     """*tag* declaring the viewBox *box* and a display size in its proportions."""
-    _, _, width, height = box
-    scale = DISPLAY_SIDE / max(width, height)
+    width, height = fit_size(box[2], box[3], DISPLAY_SIDE)
     tag = _SIZE_ATTRIBUTE.sub("", tag)
     if not re.search(r"\sviewBox\s*=", tag):
         tag = f'{tag[:-1]} viewBox="{" ".join(_number(v) for v in box)}">'
-    return (
-        f'{tag[:-1]} width="{max(1, round(width * scale))}" '
-        f'height="{max(1, round(height * scale))}">'
-    )
+    return f'{tag[:-1]} width="{width}" height="{height}">'
 
 
 def _parsed(text):
@@ -135,9 +132,12 @@ def prepare_drawing(source):
             )
         box = (0.0, 0.0, width, height)
 
+    # Styled inline: a rule of the drawing's own stylesheet that matches every
+    # rect (rect { fill: none }) would otherwise take the paper away.
     backdrop = (
         f'<rect x="{_number(box[0])}" y="{_number(box[1])}" '
-        f'width="{_number(box[2])}" height="{_number(box[3])}" fill="#ffffff"/>'
+        f'width="{_number(box[2])}" height="{_number(box[3])}" '
+        'style="fill:#ffffff;stroke:none;opacity:1"/>'
     )
     svg = (_sized(tag, box) + backdrop + body).encode()
     try:

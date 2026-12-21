@@ -441,16 +441,19 @@ jobs:
       # a file .dockerignore lets through rebuilds the image with that file in it.
       # Trivy's 2 GB database shipped that way. Failing here leaves the pushed
       # digest without a tag, since the publish job needs this one.
+      # Depending on its image store, Docker names the image it loaded after its
+      # config or after its manifest: the pushed one is known by both.
       - name: Check the pushed image is the tested one
         env:
           TESTED: ${{ steps.build.outputs.imageid }}
-          PUSHED: ${{ steps.push.outputs.imageid }}
+          PUSHED_CONFIG: ${{ steps.push.outputs.imageid }}
+          PUSHED_MANIFEST: ${{ steps.push.outputs.digest }}
         run: |
           echo "tested: $TESTED"
-          echo "pushed: $PUSHED"
-          if [ -z "$TESTED" ] || [ "$TESTED" != "$PUSHED" ]; then
+          echo "pushed: config $PUSHED_CONFIG, manifest $PUSHED_MANIFEST"
+          if [ -z "$TESTED" ] || { [ "$TESTED" != "$PUSHED_CONFIG" ] && [ "$TESTED" != "$PUSHED_MANIFEST" ]; }; then
             echo "The image to push is not the one that was tested." >&2
-            echo "Files the job left in the checkout, to add to .dockerignore:" >&2
+            echo "Files the job left in the checkout, one of them missing from .dockerignore:" >&2
             git status --short --ignored >&2
             exit 1
           fi

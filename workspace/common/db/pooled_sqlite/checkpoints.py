@@ -51,6 +51,7 @@ def _copy(path):
         finally:
             raw.close()
     except sqlite3.Error:
+        # The WAL is still long: the next request asks again.
         pass
     finally:
         _copying.discard(path)

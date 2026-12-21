@@ -16,13 +16,6 @@
 {% block drawer_content_class %}h-full overflow-x-clip{% endblock %}
 {% block main_class %}p-0 flex h-full overflow-x-clip{% endblock %}
 
-{% block extra_head %}
-  <link
-    rel="stylesheet"
-    href="{% static 'users/ui/css/vendor/cropper/cropper.css' %}"
-  />
-{% endblock %}
-
 {% block drawer_attrs %}
   {% translate "Could not load that contact." as load_failed %}
   x-data="peopleApp({
@@ -357,6 +350,7 @@
 {% block extra_scripts %}
   {# The panel is a fragment and cannot load scripts of its own: Cropper comes from the shell. #}
   <script src="{% static 'users/ui/js/vendor/cropper/cropper.js' %}"></script>
+  <script src="{% static 'users/ui/js/avatar_cropper.js' %}"></script>
   <script src="{% static 'ui/js/bottom_sheet.js' %}"></script>
   <script src="{% static 'people/ui/js/people.js' %}"></script>
 {% endblock %}

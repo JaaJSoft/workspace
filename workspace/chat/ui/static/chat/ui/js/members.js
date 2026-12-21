@@ -375,27 +375,26 @@ window.chatMembersMixin = function chatMembersMixin() {
       this._cropFile = file;
 
       const reader = new FileReader();
-      reader.onload = (e) => {
+      reader.onload = async (e) => {
+        if (this._cropper) {
+          this._cropper.destroy();
+          this._cropper = null;
+        }
         this.$refs.cropperImage.src = e.target.result;
         this.$refs.cropperDialog.showModal();
 
-        this.$nextTick(() => {
-          if (this._cropper) {
-            this._cropper.destroy();
+        try {
+          const cropper = await window.avatarCropper.create(this.$refs.cropperImage);
+          // Cancelled, or another file picked, while the picture was decoding.
+          if (this._cropFile !== file) {
+            cropper.destroy();
+            return;
           }
-          this._cropper = new Cropper(this.$refs.cropperImage, {
-            aspectRatio: 1,
-            viewMode: 1,
-            movable: true,
-            zoomable: true,
-            rotatable: false,
-            scalable: false,
-            guides: true,
-            center: true,
-            highlight: false,
-            background: true,
-          });
-        });
+          this._cropper = cropper;
+        } catch (err) {
+          console.error('Failed to read the group avatar picture', err);
+          if (this._cropFile === file) this.cancelAvatarCrop();
+        }
       };
       reader.readAsDataURL(file);
       fileInput.value = '';
@@ -405,7 +404,7 @@ window.chatMembersMixin = function chatMembersMixin() {
       if (!this._cropper || !this._cropFile || !this.activeConversation) return;
       this._cropUploading = true;
 
-      const data = this._cropper.getData(true);
+      const data = window.avatarCropper.crop(this._cropper);
       const formData = new FormData();
       formData.append('file', this._cropFile);
       formData.append('crop_x', data.x);

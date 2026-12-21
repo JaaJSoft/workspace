@@ -789,24 +789,26 @@ window.personPanel = function personPanel() {
       if (!file) return;
       this.selectedFile = file;
       const reader = new FileReader();
-      reader.onload = (e) => {
+      reader.onload = async (e) => {
+        if (this.cropper) {
+          this.cropper.destroy();
+          this.cropper = null;
+        }
         this.$refs.cropImage.src = e.target.result;
         this.$refs.cropDialog.showModal();
-        this.$nextTick(() => {
-          if (this.cropper) this.cropper.destroy();
-          this.cropper = new Cropper(this.$refs.cropImage, {
-            aspectRatio: 1,
-            viewMode: 1,
-            movable: true,
-            zoomable: true,
-            rotatable: false,
-            scalable: false,
-            guides: true,
-            center: true,
-            highlight: false,
-            background: true,
-          });
-        });
+        try {
+          const cropper = await window.avatarCropper.create(this.$refs.cropImage);
+          // Cancelled, or another file picked, while the picture was decoding.
+          if (this.selectedFile !== file) {
+            cropper.destroy();
+            return;
+          }
+          this.cropper = cropper;
+        } catch {
+          if (this.selectedFile !== file) return;
+          this.cancelCrop();
+          AppAlert.show({ type: 'error', message: gettext('Upload failed.') });
+        }
       };
       reader.readAsDataURL(file);
       event.target.value = '';
@@ -824,7 +826,7 @@ window.personPanel = function personPanel() {
     async confirmCrop() {
       if (!this.cropper || !this.selectedFile) return;
       this.uploading = true;
-      const data = this.cropper.getData(true);
+      const data = window.avatarCropper.crop(this.cropper);
       const formData = new FormData();
       formData.append('file', this.selectedFile);
       formData.append('crop_x', data.x);

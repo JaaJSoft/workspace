@@ -425,7 +425,7 @@
       <div class="modal-box">
         {% translate "Crop the photo" as crop_title %}
         {% include "ui/partials/dialog_header.html" with icon="camera" title=crop_title subtitle_expr="person.display_name" close_expr="cancelCrop()" only %}
-        <div class="max-h-96 overflow-hidden">
+        <div class="w-full overflow-hidden" style="max-height: 400px">
           <img x-ref="cropImage" alt="" class="max-w-full block" />
         </div>
         <div class="modal-action">

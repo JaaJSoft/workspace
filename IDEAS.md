@@ -668,6 +668,6 @@ Personal videos stay in Photos and Files, where the work is making them play eve
   - #1188.
 
   Close #103: the Vault supersedes it.
-- [ ] **Pending dependency updates** - cropperjs 2 (#1499, a major), FullCalendar 6.1.22 (#1500, #1501), luxon (#976), prosemirror-view (#1219)
+- [ ] **Pending dependency updates** - FullCalendar 6.1.22 (#1500, #1501), luxon (#976), prosemirror-view (#1219)
 - [ ] **Leftovers of #554** - #1546 (Vault), the admin labels and the API messages
 - [ ] **Keep this file honest** - re-audit it against the codebase when preparing each release

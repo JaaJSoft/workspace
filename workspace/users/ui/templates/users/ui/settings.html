@@ -9,13 +9,6 @@
 {% block main_layout_class %}{% endblock %}
 {% block main_class %}container mx-auto p-4 max-w-6xl{% endblock %}
 
-{% block extra_head %}
-  <link
-    rel="stylesheet"
-    href="{% static 'users/ui/css/vendor/cropper/cropper.css' %}"
-  />
-{% endblock %}
-
 {% block content %}
   <div class="py-6" x-data="settingsPage()">
     <!-- Page header -->
@@ -112,6 +105,7 @@
 
 {% block extra_scripts %}
   <script src="{% static 'users/ui/js/vendor/cropper/cropper.js' %}"></script>
+  <script src="{% static 'users/ui/js/avatar_cropper.js' %}"></script>
   <script src="{% static 'ui/js/password_strength.js' %}"></script>
   <script>
     function settingsPage() {

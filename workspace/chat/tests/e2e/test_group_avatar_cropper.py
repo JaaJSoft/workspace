@@ -47,3 +47,11 @@ class GroupAvatarCropperTests(PlaywrightTestCase):
             has=self.page.get_by_role("heading", name="Crop your photo")
         )
         expect(dialog.get_by_role("button", name="Confirm")).to_be_visible()
+        expect(dialog.locator("cropper-selection")).to_be_visible()
+
+        with self.page.expect_response(
+            lambda r: r.request.method == "PUT" and r.url.endswith("/avatar")
+        ) as response:
+            dialog.get_by_role("button", name="Confirm").click()
+        self.assertTrue(response.value.ok, response.value.text())
+        expect(dialog).to_have_count(0)

@@ -44,10 +44,6 @@ const SETS = {
       'node_modules/cropperjs/dist/cropper.min.js',
       `${WORKSPACE}/users/ui/static/users/ui/js/vendor/cropper/cropper.js`,
     ],
-    [
-      'node_modules/cropperjs/dist/cropper.min.css',
-      `${WORKSPACE}/users/ui/static/users/ui/css/vendor/cropper/cropper.css`,
-    ],
   ],
   // HEIC decoder (libheif in WASM) for browsers that cannot show HEIC photos.
   heic: [

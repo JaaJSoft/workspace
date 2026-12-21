@@ -11,9 +11,11 @@ before it ends, with every request it was serving.
 So when gevent has patched the process, a connection about to write first
 waits for its turn among the writers of its process, the way a greenlet
 waits: the others keep running meanwhile, the holder among them. A turn is
-held from the statement that takes the lock until the transaction ends. A
-writer of another process is still waited for inside SQLite: it runs on its
-own, and releases the lock without this process's help.
+held from the statement that takes the lock until the transaction ends.
+
+A writer of another process (a mail sync in a Celery child, the next web
+worker) takes no turn. The connection whose turn it is asks SQLite for the lock
+without waiting, and sleeps the way a greenlet does between two tries.
 
 Without gevent nothing is taken: a thread waiting inside sqlite3 releases
 the GIL, and the thread holding the lock carries on.
@@ -22,12 +24,20 @@ the GIL, and the thread holding the lock carries on.
 import os
 import sqlite3
 import sys
+import time
 
 from django.db.backends.sqlite3.base import SQLiteCursorWrapper
 
 # Statements that never take the write lock. Anything else waits for a turn,
 # PRAGMAs included: one that writes nothing only takes it for that statement.
 _READS = ("SELECT", "EXPLAIN")
+
+# Between two tries at a lock another process holds.
+_RETRY_SECONDS = 0.005
+
+# What waiting can end. SQLITE_BUSY_SNAPSHOT is not: the connection still reads
+# from before another's commit, and is refused for as long as it does.
+_LOCKED = ("SQLITE_BUSY", "SQLITE_BUSY_RECOVERY")
 
 _turns = {}
 
@@ -57,13 +67,13 @@ class WriteTurn:
 
     def __init__(self, turns, timeout):
         self._turns = turns
-        self._timeout = timeout
+        self.timeout = timeout
         self.held = False
 
     def take(self):
         if self.held:
             return
-        if not self._turns.acquire(timeout=self._timeout):
+        if not self._turns.acquire(timeout=self.timeout):
             # What SQLite itself raises once its busy timeout runs out.
             raise sqlite3.OperationalError("database is locked")
         self.held = True
@@ -106,10 +116,33 @@ class TurnTakingCursor(SQLiteCursorWrapper):
             return super().execute(query, params)
         turn.take()
         try:
-            return super().execute(query, params)
+            return self._execute_once_unlocked(query, params)
         finally:
             turn.settle(self.connection)
 
+    def _execute_once_unlocked(self, query, params):
+        """Run a statement outside any transaction, asking again while another
+        process holds the lock. A statement refused for it did nothing."""
+        from gevent import sleep
+
+        timeout = self.turn.timeout
+        deadline = time.monotonic() + timeout
+        raw = self.connection
+        raw.execute("PRAGMA busy_timeout = 0")
+        try:
+            while True:
+                try:
+                    return super().execute(query, params)
+                except sqlite3.OperationalError as exc:
+                    locked = exc.sqlite_errorname in _LOCKED
+                    if not locked or time.monotonic() > deadline:
+                        raise
+                sleep(_RETRY_SECONDS)
+        finally:
+            raw.execute(f"PRAGMA busy_timeout = {int(timeout * 1000)}")
+
+    # Left to wait inside SQLite: outside a transaction each row is a write of
+    # its own, and a batch refused halfway could not run again.
     def executemany(self, query, param_list):
         turn = self.turn
         if turn is None or turn.held or not may_write(query):

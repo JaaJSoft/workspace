@@ -713,7 +713,8 @@ An occurrence changed on its own is a row with its own invitees: `EventListing` 
 ```python
 from workspace.files.queries import (
     accessible_files_q, can_access, get_permission, owned_files_qs, owned_share_links,
-    reachable_files, restorable_files_qs, tree_files_qs, user_files_qs, user_group_files_qs,
+    reachable_files, reachable_hits, restorable_files_qs, tree_files_qs, user_files_qs,
+    user_group_files_qs,
 )
 
 # All accessible files (owned + group + shared) - returns Q filter, does NOT filter deleted_at:
@@ -721,6 +722,9 @@ q = accessible_files_q(user)
 
 # The live nodes the user can open, as a queryset: what the API lists and reads one from.
 qs = reachable_files(user)
+
+# The same nodes for a full-text search (mine=True: user_files_qs), access asked of each match:
+qs = apply_fulltext(reachable_hits(user, mime_type="text/markdown"), query, index=FILES_FTS)
 
 # Personal files only (owned, non-deleted, no group):
 qs = user_files_qs(user)
@@ -774,7 +778,7 @@ Task-level queries filter with `project_id__in=user_project_ids(user)` - see `as
 ```python
 from workspace.photos.queries import (
     ALL, MINE, SHARED, contributable_among, has_shared_photos, hidden_entries, hideable_among,
-    library_among, library_files, library_groups, library_tags, media_among,
+    library_among, library_files, library_groups, library_hits, library_tags, media_among,
 )
 
 files = library_files(user)          # the user's personal analyzed photos and videos, as live File rows
@@ -784,6 +788,7 @@ files = library_files(user, group)   # one group's folder; empty for a group the
 tags = library_tags(user, scope)     # the user's tags carried by a photo in scope, with photo_count
 groups = library_groups(user)        # the user's groups whose folder holds a photo
 shared = has_shared_photos(user)     # whether the Shared with me tab has anything to show
+hits = library_hits(user)            # library_files(user, ALL) for a full-text search (mine=True: the personal ones)
 hidden = hidden_entries(user)        # the photos, videos and folders the user hid and can still open, as HiddenFile rows
 
 # A request about the files it names checks those rows alone, never the whole library:
@@ -1050,6 +1055,7 @@ File.objects.filter(pk__in=_live_shares(shares).values("file_id"))
 
 - Start from what is the user's - their shares, albums, groups, tree - and reach the files by key: a correlated `Exists(files.filter(pk=OuterRef("file_id")))`, or one question per row with `OuterRef("pk")` (`photos.queries.library_groups` asks group by group). Narrowing the list first (`pk__in=` an album's items) does not change the plan.
 - Test the trash where it cannot drive the plan: inside each arm of a UNION, next to the owner or the group (`accessible_file_ids(user, include_deleted=False)`, never `deleted_at__isnull=True` on the outer query); through an expression on rows read from another table (`files.queries._live_shares`); in Python on rows a request named by key (`_live_among`, `photos.queries._opened`).
+- A full-text search starts from its matches, and any equality on an indexed column of the searched table (`mime_type`, the owner, `deleted_at`) looks like a better start to SQLite without statistics. Those conditions go inside `reachable_hits(user, **narrowed)` or `library_hits(user)`, which ask them of each match by its key, never on the queryset handed to `apply_fulltext`; the parent of a hit is prefetched, not joined. `core/tests/test_search_plans.py` reads the plan of every provider of the palette.
 - Reach for the access helpers first (`shared_files_qs`, `accessible_file_ids`, `user_files_qs`, `user_group_files_qs`): they already avoid it.
 - A query that reads files is tested on its plan, not on a query count or a timing. `instance_walks(run)` from `workspace/files/tests/plans.py` runs the call, explains every `SELECT` it made and returns the steps that scan `files_file` or read it from the `deleted_at` index: assert it returns nothing. Keep a control test next to it that runs the old shape and sees the walk, so the assertion is known to bite (`photos/tests/test_library_plans.py`, `files/tests/test_request_cost.py::SharedFilesPlanTests`). The test database has no statistics, which is the case that breaks.
 

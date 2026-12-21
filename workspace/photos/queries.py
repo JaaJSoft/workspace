@@ -52,6 +52,7 @@ from workspace.files.models import File, FileTag, Tag
 from workspace.files.queries import (
     accessible_file_ids,
     get_permissions_bulk,
+    reachable_hits,
     reads_full_path,
     shared_files_qs,
     user_files_qs,
@@ -210,6 +211,14 @@ def library_files(user, scope=MINE, *, hidden=False, blurred=None):
         _scoped_media(user, scope, hidden).filter(media_item__isnull=False),
         blurred,
     )
+
+
+def library_hits(user, *, mine=False):
+    """``library_files(user, ALL)`` for a full-text search, or the personal
+    library with *mine*: access is asked of each match (``reachable_hits``)
+    instead of listing everything the user can open."""
+    media = _media(reachable_hits(user, mine=mine))
+    return _visibility(user, media, hidden=False).filter(media_item__isnull=False)
 
 
 def in_capture_order(user, scope, files):

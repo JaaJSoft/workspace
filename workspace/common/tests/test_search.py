@@ -280,6 +280,17 @@ class SqliteFtsBranchTests(TestCase):
         for line in reads:
             self.assertNotIn("=", line.rpartition(":")[2], plan)
 
+    def test_the_matches_are_scored_once(self):
+        # Scoring reads the whole doclist of every word: filtering on the rank
+        # did it a second time, for the same rows.
+        qs = fts.apply_fulltext(User.objects.all(), "resume", index=USER_NAME_FTS)
+        sql, params = qs.query.sql_with_params()
+        with connection.cursor() as c:
+            c.execute("EXPLAIN QUERY PLAN " + sql, params)
+            plan = [row[-1] for row in c.fetchall()]
+
+        self.assertEqual(plan.count("MATERIALIZE auth_user_fts_hits"), 1, plan)
+
 
 class SqliteFtsUnindexedRowTests(TestCase):
     """A row whose FTS key is NULL has never been indexed and matches nothing."""

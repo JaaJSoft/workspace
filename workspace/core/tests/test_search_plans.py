@@ -1,0 +1,109 @@
+"""A search reads the rows its words match, never everything the user can open.
+
+The palette asks every provider on every pause in the typing, so a provider
+that walks the user's library, or every row of the instance, costs that much
+for a word nothing holds. The plan is what tells: the test database is too
+small for a timing, and has no statistics, the case where SQLite takes any
+equality on an indexed column for a better start than the matches.
+"""
+
+import re
+from unittest import skipUnless
+
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from django.db import connection
+from django.test import TestCase
+
+from workspace.common.search import apply_fulltext, fts5_available
+from workspace.core.module_registry import SearchScope, registry
+from workspace.files.models import File
+from workspace.files.services.search_index import FILES_FTS
+from workspace.projects.services.projects import create_project
+
+User = get_user_model()
+
+# `projects` is searched too, among the user's own projects, read by their
+# keys: they are few, and nothing else is.
+PROVIDERS = {
+    "calendar",
+    "chat-messages",
+    "files",
+    "mail",
+    "notes",
+    "photos",
+    "project-tasks",
+}
+
+_SEARCHED = re.compile(r'"(\w+)_fts" MATCH')
+_BY_MATCH = re.compile(r"[( ](fts_)?rowid=\?\)")
+
+
+def _reads_of_the_searched_table(run):
+    """How each full-text query *run* makes reads the table it searches: the
+    step of its plan, subqueries left out."""
+    statements = []
+
+    def record(execute, sql, params, many, context):
+        if _SEARCHED.search(sql):
+            statements.append((sql, params))
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(record):
+        run()
+
+    reads = []
+    for sql, params in statements:
+        table = _SEARCHED.search(sql)[1]
+        with connection.cursor() as cursor:
+            cursor.execute(f"EXPLAIN QUERY PLAN {sql}", params)
+            steps = cursor.fetchall()
+        reads += [
+            detail
+            for _id, parent, _unused, detail in steps
+            if parent == 0 and detail.split()[1] == table
+        ]
+    return reads
+
+
+@skipUnless(
+    connection.vendor == "sqlite" and fts5_available(), "SQLite full-text plans"
+)
+class SearchReadsTheMatchesTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="alice", password="pw")
+        self.user.groups.add(Group.objects.create(name="Team"))
+        # Without a project to look in, the tasks are not searched at all.
+        create_project(self.user, name="Website")
+
+    def test_every_fulltext_provider(self):
+        for provider in registry.search_providers():
+            if provider.slug not in PROVIDERS:
+                continue
+            for scope in SearchScope.CHOICES if provider.scoped else (None,):
+                options = {"scope": scope} if scope else {}
+                with self.subTest(provider=provider.slug, scope=scope):
+                    [read] = _reads_of_the_searched_table(
+                        lambda search=provider.search_fn, options=options: search(
+                            "treasurer", self.user, 10, **options
+                        )
+                    )
+                    self.assertRegex(read, _BY_MATCH)
+
+    def test_no_fulltext_provider_is_left_out(self):
+        searching = {
+            provider.slug
+            for provider in registry.search_providers()
+            if _reads_of_the_searched_table(
+                lambda search=provider.search_fn: search("treasurer", self.user, 10)
+            )
+        }
+        self.assertEqual(searching, PROVIDERS | {"projects"})
+
+    def test_an_indexed_condition_on_the_files_is_a_worse_start(self):
+        # The control: what the notes search must not do, seen by the same check.
+        notes = File.objects.filter(mime_type="text/markdown")
+        [read] = _reads_of_the_searched_table(
+            lambda: list(apply_fulltext(notes, "treasurer", index=FILES_FTS))
+        )
+        self.assertNotRegex(read, _BY_MATCH)

@@ -33,6 +33,23 @@ class FoldTextTests(SimpleTestCase):
     def test_none_is_empty(self):
         self.assertEqual(fold_text(None), "")
 
+    def test_folding_by_character_gives_what_the_whole_text_does(self):
+        # Marks in either order, a composed letter followed by one more mark,
+        # Hangul, which decomposes by rule, and marks on nothing.
+        for text in (
+            "e\u0323\u0302 e\u0302\u0323",
+            "\u1ec7\u0301",
+            "한국어 각",
+            "\u0301a\u0345",
+        ):
+            with self.subTest(text=ascii(text)):
+                whole = "".join(
+                    c
+                    for c in unicodedata.normalize("NFKD", text)
+                    if not unicodedata.combining(c)
+                ).casefold()
+                self.assertEqual(fold_text(text), whole)
+
     def test_ascii_folds_as_the_full_unicode_path_does(self):
         every_ascii = "".join(map(chr, range(128)))
         decomposed = unicodedata.normalize("NFKD", every_ascii)

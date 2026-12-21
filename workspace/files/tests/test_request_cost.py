@@ -21,10 +21,15 @@ from workspace.files.models import File, FileShare
 from workspace.files.queries import (
     accessible_file_ids,
     reachable_among,
+    reachable_files,
+    reachable_hits,
     shared_files_qs,
     tree_folders,
+    user_files_qs,
 )
-from workspace.files.services import tree
+from workspace.files.search import search_files
+from workspace.files.services import trash, tree
+from workspace.files.services.search_index import index_file
 from workspace.files.services.sharing import share_file
 from workspace.files.webdav.namespace import shared_file, shared_listing
 
@@ -162,6 +167,83 @@ class NarrowRequestsTests(APITestCase):
             lambda: self.client.get("/api/v1/files", {"scope": "groups"})
         )
         self.assertEqual([row["name"] for row in groups.json()], ["Team"])
+
+
+class ReachableHitsTests(TestCase):
+    """Access asked of each match opens the nodes the lists do, no other."""
+
+    def setUp(self):
+        self.alice = User.objects.create_user(username="alice", password="pw")
+        self.bob = User.objects.create_user(username="bob", password="pw")
+        self.team = Group.objects.create(name="Team")
+        self.left = Group.objects.create(name="Left")
+        self.alice.groups.add(self.team)
+        docs = tree.create_folder(self.alice, "Docs")
+        self._file(self.alice, "mine.md", docs)
+        trash.trash_subtree(self._file(self.alice, "trashed.md", docs))
+        for group in (self.team, self.left):
+            root = tree.create_folder(self.bob, group.name, group=group)
+            self._file(self.bob, f"{group.name} bob.md", root)
+            self._file(self.alice, f"{group.name} alice.md", root)
+        private = tree.create_folder(self.bob, "Private")
+        self._file(self.bob, "unshared.md", private)
+        # Shared twice: listed once all the same.
+        self._share(self._file(self.bob, "shared.md", private), target_user=self.alice)
+        self._share(File.objects.get(name="shared.md"), target_group=self.team)
+        binned = self._file(self.bob, "binned.md", private)
+        self._share(binned, target_user=self.alice)
+        trash.trash_subtree(binned)
+
+    def _file(self, owner, name, parent):
+        return tree.create_file(
+            owner,
+            name,
+            parent=parent,
+            content=ContentFile(b"x", name=name),
+            mime_type="text/markdown",
+        )
+
+    def _share(self, file_obj, **target):
+        share_file(
+            file_obj,
+            permission=FileShare.Permission.READ_ONLY,
+            acting_user=self.bob,
+            **target,
+        )
+
+    @staticmethod
+    def _names(files):
+        return sorted(files.values_list("name", flat=True))
+
+    def test_the_nodes_the_user_can_open(self):
+        found = self._names(reachable_hits(self.alice))
+        self.assertEqual(found, self._names(reachable_files(self.alice)))
+        self.assertEqual(
+            found,
+            ["Docs", "Team", "Team alice.md", "Team bob.md", "mine.md", "shared.md"],
+        )
+
+    def test_their_personal_tree(self):
+        found = self._names(reachable_hits(self.alice, mine=True))
+        self.assertEqual(found, self._names(user_files_qs(self.alice)))
+        self.assertEqual(found, ["Docs", "mine.md"])
+
+    def test_narrowed_to_a_type(self):
+        self.assertEqual(
+            self._names(reachable_hits(self.alice, mime_type="text/markdown")),
+            ["Team alice.md", "Team bob.md", "mine.md", "shared.md"],
+        )
+
+    def test_a_search_does_not_list_the_library(self):
+        note = File.objects.get(name="mine.md")
+        index_file(note)
+        with patch(
+            f"{QUERIES}.accessible_file_ids", wraps=accessible_file_ids
+        ) as listed:
+            hits = search_files("mine", self.alice, 10)
+
+        self.assertEqual([hit.uuid for hit in hits], [str(note.pk)])
+        listed.assert_not_called()
 
 
 class NarrowListsStayWithinReachTests(APITestCase):

@@ -28,6 +28,7 @@ from workspace.ai.services.conversation_history import (
 )
 from workspace.ai.tests.agents import tool_results
 from workspace.chat.models import Conversation, Message, MessageAttachment
+from workspace.common.svg import SvgError
 
 User = get_user_model()
 
@@ -356,6 +357,23 @@ class VisualWindowTests(TestCase):
         history = self._history()
 
         self.assertEqual(turns_with_pixels(history), [])
+        self.assertIn("[image: plan.svg - A floor plan.]", text_sent(history))
+
+    def test_an_svg_that_cannot_be_shown_is_not_drawn_again_next_turn(self):
+        # Drawing may take its whole time limit: each turn would wait again.
+        m = Message.objects.create(
+            conversation=self.conv, author=self.user, body="look"
+        )
+        attach_svg(m, ai_description="A floor plan.")
+
+        with patch(
+            "workspace.ai.services.vision.rasterize_svg",
+            side_effect=SvgError("drawing it takes more than 10 seconds"),
+        ) as draw:
+            self._history()
+            history = self._history()
+
+        draw.assert_called_once()
         self.assertIn("[image: plan.svg - A floor plan.]", text_sent(history))
 
     def test_unreadable_in_window_image_degrades_to_caption(self):

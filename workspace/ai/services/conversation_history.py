@@ -4,6 +4,7 @@ from itertools import pairwise, takewhile
 from typing import NamedTuple
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db.models import Prefetch
 from django.utils import timezone
 from django.utils.text import Truncator
@@ -366,13 +367,24 @@ def _replay_results(td_round, budget):
 
 
 def _image_pixel_part(att):
-    """An image attachment as the model is shown it, or None if unreadable."""
+    """An image attachment as the model is shown it, or None if unreadable.
+
+    One a model cannot be shown (an SVG that cannot be drawn, or not within
+    the time allowed) is remembered for a day: the history is built again on
+    every turn, and would wait on the same document each time.
+    """
+    unshown = f"ai:unshown-image:{att.uuid}"
+    if cache.get(unshown):
+        return None
     try:
         data = att.file.read()
     except Exception:
         logger.warning("Could not read attachment %s", scrub(str(att.uuid)))
         return None
-    return image_part(data, att.mime_type)
+    part = image_part(data, att.mime_type)
+    if part is None:
+        cache.set(unshown, True, timeout=24 * 3600)
+    return part
 
 
 def _image_note(att):

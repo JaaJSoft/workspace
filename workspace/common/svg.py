@@ -23,8 +23,20 @@ _DRAW_SCRIPT = Path(__file__).with_name("svg_draw.py")
 # Each character can only be read one way: a pattern that splits a run of
 # digits or spaces between two quantifiers takes seconds on 20 000 of them.
 _NUMBER = re.compile(
-    r"^\s*((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*(?:px\s*)?$"
+    r"^\s*((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:e[+-]?[0-9]+)?)"
+    r"\s*(?:(px|in|cm|mm|pt|pc)\s*)?$",
+    re.IGNORECASE,
 )
+# CSS pixels per absolute unit.
+_UNITS = {
+    "": 1,
+    "px": 1,
+    "in": 96,
+    "cm": 96 / 2.54,
+    "mm": 96 / 25.4,
+    "pt": 4 / 3,
+    "pc": 16,
+}
 
 
 class SvgError(ValueError):
@@ -60,10 +72,13 @@ def parse_svg(data):
 
 
 def plain_length(value):
-    """*value*, a length attribute, as a number when it is a plain one (``120``,
-    ``120px``), else None: a percentage or a unit depends on where it is shown."""
+    """*value*, a length attribute, in CSS pixels when it is an absolute one
+    (``120``, ``120px``, ``2in``, ``5cm``), else None: a percentage or an
+    ``em`` depends on where the document is shown."""
     match = _NUMBER.match(value or "")
-    number = float(match.group(1)) if match else math.nan
+    if match is None:
+        return None
+    number = float(match.group(1)) * _UNITS[(match.group(2) or "").lower()]
     return number if math.isfinite(number) else None
 
 

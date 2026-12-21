@@ -81,6 +81,10 @@ class LengthTests(SimpleTestCase):
             self.assertIsNone(plain_length(value))
             self.assertLess(time.monotonic() - started, 1)
 
+    def test_an_absolute_length_is_in_css_pixels(self):
+        for value in ("1in", "2.54cm", "25.4mm", "72pt", "6pc", " 1 IN "):
+            self.assertAlmostEqual(plain_length(value), 96.0, msg=value)
+
     def test_a_relative_length_is_none(self):
         for value in ("100%", "3em", "", None, "auto"):
             self.assertIsNone(plain_length(value), value)
@@ -116,6 +120,13 @@ class RasterizeSvgTests(SimpleTestCase):
         image = _image(rasterize_svg(svg.encode(), max_side=300))
 
         self.assertEqual(image.size, (300, 150))
+
+    def test_a_size_in_inches_keeps_its_proportions(self):
+        svg = f'<svg {NS} width="2in" height="1in"><rect width="5" height="5"/></svg>'
+
+        image = _image(rasterize_svg(svg.encode(), max_side=200))
+
+        self.assertEqual(image.size, (200, 100))
 
     def test_the_size_the_document_declares_is_never_drawn(self):
         svg = (

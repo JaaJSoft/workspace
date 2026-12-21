@@ -93,6 +93,11 @@ class PrepareDrawingTests(SimpleTestCase):
                 'height="2e-320"/></svg>'
             )
 
+    def test_a_view_box_is_made_from_a_size_in_inches(self):
+        drawing = prepare_drawing(f'<svg {NS} width="2in" height="1in">{SQUARE}</svg>')
+
+        self.assertEqual(view_box(_root(drawing)), (0.0, 0.0, 192.0, 96.0))
+
     def test_without_a_view_box_or_a_size_it_is_refused(self):
         with self.assertRaisesRegex(DrawingError, "viewBox"):
             prepare_drawing(f"<svg {NS}>{SQUARE}</svg>")

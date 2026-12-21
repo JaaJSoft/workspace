@@ -1599,6 +1599,19 @@ class WebDAVIntegrationTests(TestCase):
             File.objects.get(owner=self.user, name="clip.ts").type, "mpegts"
         )
 
+    def test_a_put_whose_content_detection_fails_is_still_written(self):
+        """The sniff only picks between the formats a name allows: when it
+        fails, the name decides and the upload lands."""
+        with patch(
+            "workspace.files.services.detection.detect_from_stream",
+            side_effect=RuntimeError("model unavailable"),
+        ):
+            code, _, _ = self._request("PUT", f"{HOME}/app.ts", body=b"let x = 1;\n")
+
+        self.assertEqual(code, 201)
+        f = File.objects.get(owner=self.user, name="app.ts")
+        self.assertEqual((f.size, f.type), (11, "mpegts"))
+
     def test_get_returns_content(self):
         content = ContentFile(b"file data here", name="data.txt")
         tree.create_file(self.user, "data.txt", content=content, mime_type="text/plain")

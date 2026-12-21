@@ -462,6 +462,8 @@ window.fileBrowser = function fileBrowser() {
           target = await ensureFolder(dir);
         } catch (error) {
           window.AppAlert.error(error.message || gettext('Failed to create folder'));
+          // The folders created before it are there: show them.
+          if (folderIds.size > 1) this.refreshFolderBrowser();
           return;
         }
         if (files.length) await this.uploadFiles(files, target);

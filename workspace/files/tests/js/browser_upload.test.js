@@ -442,3 +442,27 @@ test('a dropped folder lands where it was dropped, even if the user moves on whi
   assert.deepEqual(created, ['folder-a/Trip']);
   assert.deepEqual(sent.map((xhr) => `${xhr.form.parent}/${xhr.form.name}`), ['Trip-uuid/a.jpg']);
 });
+
+test('folders created before one that fails show in the listing', async () => {
+  const created = [];
+  const fetch = async (url, options = {}) => {
+    if (options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      if (body.name === 'Second') return { ok: false, status: 500, json: async () => ({}) };
+      created.push(body.name);
+      return { ok: true, json: async () => ({ uuid: `${body.name}-uuid` }) };
+    }
+    return listPage([]);
+  };
+  const { browser, alerts } = makePage({ folder: 'folder-a', fetch });
+  Object.defineProperty(browser, 'canUpload', { get: () => true });
+  let refreshes = 0;
+  browser.refreshFolderBrowser = () => { refreshes += 1; };
+
+  await browser.onFileDrop(dropOf([droppedEntry('First', {}), droppedEntry('Second', {})]));
+  await settle();
+
+  assert.deepEqual(created, ['First']);
+  assert.equal(alerts.length, 1);
+  assert.equal(refreshes, 1);
+});

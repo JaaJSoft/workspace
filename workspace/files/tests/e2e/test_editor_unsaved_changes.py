@@ -199,3 +199,34 @@ class EditorUnsavedChangesTests(PlaywrightTestCase):
             viewer.locator(".monaco-editor textarea").first.focus()
             self.page.keyboard.press("Control+s")
         self.assertEqual(self._blob(file_obj), b"eggs buy milk\n")
+
+    def test_no_markdown_retry_writes_while_the_close_asks(self):
+        """The safety interval keeps retrying a failed save: while the close
+        asks whether to discard, it must not write what may be let go."""
+        self.page.clock.install()
+        file_obj, viewer = self._open("draft.md", b"# Draft\n\nText\n", "text/markdown")
+        puts = []
+
+        def fail_first_save(route):
+            if route.request.method != "PUT":
+                route.continue_()
+                return
+            puts.append(route.request.url)
+            if len(puts) == 1:
+                route.fulfill(status=500, body="")
+            else:
+                route.continue_()
+
+        self.page.route("**/content", fail_first_save)
+        self._type_in_markdown(viewer, " more")
+        self.page.keyboard.press("Escape")
+        confirm = self.page.locator(CONFIRM)
+        expect(confirm).to_be_visible()
+
+        self.page.clock.run_for(65_000)
+        self.page.wait_for_timeout(500)
+
+        self.assertEqual(len(puts), 1)
+        confirm.get_by_role("button", name="Discard changes").click()
+        expect(viewer.locator(".ProseMirror")).to_have_count(0)
+        self.assertEqual(self._blob(file_obj), b"# Draft\n\nText\n")

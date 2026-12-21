@@ -183,10 +183,17 @@ class _StreamingWriteBuffer:
         return self._hasher.hexdigest()
 
     def reads_as_text(self):
-        """Whether the bytes are text, read from their start; None for none."""
+        """Whether the bytes are text, read from their start; None for none,
+        and for a detection that failed: the name alone decides then."""
         if not self._head:
             return None
-        detected = detection.detect_from_stream(io.BytesIO(bytes(self._head)))
+        try:
+            detected = detection.detect_from_stream(io.BytesIO(bytes(self._head)))
+        except Exception:
+            logger.warning(
+                "Content detection failed for a WebDAV upload", exc_info=True
+            )
+            return None
         return detection.reads_as_text(detected.label)
 
     def finalize(self):

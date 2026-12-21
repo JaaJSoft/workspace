@@ -21,7 +21,7 @@ from workspace.ai.metrics import AI_HISTORY_TOOL_CHARS
 from workspace.ai.prompts.base import sanitize_prompt_line, send
 from workspace.ai.services.reply_text import truncate_middle
 from workspace.ai.services.video import extract_video_frames
-from workspace.ai.services.vision import image_part
+from workspace.ai.services.vision import image_part, is_drawn_for_models
 from workspace.common.logging import scrub
 
 logger = logging.getLogger(__name__)
@@ -373,8 +373,10 @@ def _image_pixel_part(att):
     the time allowed) is remembered for a day: the history is built again on
     every turn, and would wait on the same document each time.
     """
+    # Only an image drawn for the model can fail that way: a raster reads no cache.
+    drawn = is_drawn_for_models(att.mime_type)
     unshown = f"ai:unshown-image:{att.uuid}"
-    if cache.get(unshown):
+    if drawn and cache.get(unshown):
         return None
     try:
         data = att.file.read()
@@ -382,7 +384,7 @@ def _image_pixel_part(att):
         logger.warning("Could not read attachment %s", scrub(str(att.uuid)))
         return None
     part = image_part(data, att.mime_type)
-    if part is None:
+    if part is None and drawn:
         cache.set(unshown, True, timeout=24 * 3600)
     return part
 

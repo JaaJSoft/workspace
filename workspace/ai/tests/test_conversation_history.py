@@ -376,6 +376,19 @@ class VisualWindowTests(TestCase):
         draw.assert_called_once()
         self.assertIn("[image: plan.svg - A floor plan.]", text_sent(history))
 
+    def test_a_raster_is_shown_without_reading_the_cache(self):
+        m = Message.objects.create(
+            conversation=self.conv, author=self.user, body="look"
+        )
+        attach_image(m)
+
+        with patch("workspace.ai.services.conversation_history.cache") as broken_cache:
+            broken_cache.get.side_effect = ConnectionError("cache down")
+            history = self._history()
+
+        self.assertEqual(len(turns_with_pixels(history)), 1)
+        broken_cache.get.assert_not_called()
+
     def test_unreadable_in_window_image_degrades_to_caption(self):
         m = Message.objects.create(
             conversation=self.conv, author=self.user, body="look"

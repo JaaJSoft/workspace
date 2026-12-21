@@ -15,6 +15,11 @@ SVG_MAX_BYTES = 1_000_000
 RASTER_SIDE = 1024
 
 
+def is_drawn_for_models(mime_type):
+    """Whether an image of *mime_type* reaches a model as a PNG drawn of it."""
+    return (mime_type or "").split(";", 1)[0].strip().lower() == SVG_MIME_TYPE
+
+
 def seen_image(data, mime_type):
     """``(bytes, mime type)`` of the image a vision backend is sent for *data*,
     or None when it cannot be shown.
@@ -22,7 +27,7 @@ def seen_image(data, mime_type):
     Backends decode rasters only, and fail the whole request on anything else,
     so an SVG goes out as a PNG of itself.
     """
-    if (mime_type or "").split(";", 1)[0].strip().lower() != SVG_MIME_TYPE:
+    if not is_drawn_for_models(mime_type):
         return data, mime_type
     if len(data) > SVG_MAX_BYTES:
         return None

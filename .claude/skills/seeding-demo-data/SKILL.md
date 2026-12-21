@@ -7,11 +7,11 @@ description: Use when a populated local database is needed - testing through the
 
 ## Overview
 
-`scripts/seed_demo.py` fills the database with realistic demo data (users, file trees, chat, calendars, kanban projects with tasks, avatars) and always creates a deterministic login on top of the faker users.
+`scripts/seed_demo.py` fills the database with realistic demo data (users, file trees, chat, calendars, kanban projects with tasks, an address book, avatars) and always creates a deterministic login on top of the faker users.
 
 **Credentials: username `demo`, password `demo1234`, at `/login`.**
 
-The login form authenticates by USERNAME, never by email (stock Django `ModelBackend`, no custom backend). Typing `demo@demo.local` fails; type `demo`.
+The login form authenticates by USERNAME, never by email (Django's `ModelBackend`; an OIDC backend is added only when OIDC is configured). Typing `demo@demo.local` fails; type `demo`.
 
 ## Quick start (uses the dev DB `db.sqlite3` at repo root)
 
@@ -85,8 +85,9 @@ Env vars do not persist across shell tool calls: chain migrate/seed/runserver in
 | `--seed 42` | Reproducible run |
 | `--users N` | N faker users (the `demo` user is always added on top) |
 | `--purge --yes` | Wipe all `@demo.local` users + their data/blobs first |
-| `--no-files` / `--no-chat` / `--no-calendar` / `--no-projects` / `--no-vault` | Skip a generator |
+| `--no-files` / `--no-chat` / `--no-calendar` / `--no-projects` / `--no-vault` / `--no-people` | Skip a generator |
 | `--min-tasks N` / `--max-tasks N` | Tasks per shared project (defaults 6 / 30) |
+| `--min-persons N` / `--max-persons N` | Address book size per user (defaults 15 / 25) |
 | `--no-avatars` | Faster, skips Pillow avatar generation |
 | `--keep-intro-modals` | Leave the onboarding tour + changelog popup pending (they are pre-dismissed by default) |
 | `--history-days N` | Spread activity over the last N days (default 180) |

@@ -26,6 +26,7 @@ Drop these before you group anything:
 - **Preview modules.** Any module registered with `preview=True` (`grep -l "preview=True" workspace/*/apps.py`). Users aren't told about it until it leaves preview. That means no section, no bullet, and no mention in Highlights or the title, even when most of the release went into it.
 - `chore(deps)`, `ci`, `test`, `docs`, `refactor` and `style` commits with no visible effect. Read a `refactor` before dropping it: some change behaviour (a back button that now works).
 - Admin and ops topics: logs, metrics, settings, migrations, worker counts, background housekeeping tasks.
+- API changes: endpoints, parameters, response shapes, tokens. When the same PR also changes the interface, keep that half and describe what the user sees.
 
 ## 3. Read the PRs, not the titles
 
@@ -50,4 +51,4 @@ The Highlights follow the same rule: "more secure, with stricter permissions", n
 - No em-dash or en-dash anywhere in the entry (`grep -n "[—–]" CHANGELOG.md`).
 - No preview module named, including in the Highlights.
 - No implementation detail left: file names, endpoints, `snake_case` identifiers, library names.
-- Don't commit unless asked. If a commit is wanted and the current branch is `main`, create a branch first.
+- Commit the entry on a branch, never on `main`: create one first if needed.

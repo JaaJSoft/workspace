@@ -16,63 +16,18 @@ Systematic review of Django ORM usage to catch N+1 queries, missing prefetch opt
 - Adding a new model relationship (ForeignKey, ManyToMany)
 - Debugging slow pages or high query counts
 
-## Review Process
-
-```dot
-digraph review_flow {
-    rankdir=TB;
-    node [shape=box];
-
-    start [label="Identify all querysets\nin the diff/module" shape=doublecircle];
-    trace [label="Trace each queryset to\nits consumption point"];
-    check_rel [label="Related fields accessed\nin loop/serializer/template?" shape=diamond];
-    prefetched [label="select_related or\nprefetch_related present?" shape=diamond];
-    flag_n1 [label="FLAG: N+1 query" style=filled fillcolor="#ffcccc"];
-    check_bounds [label="Queryset bounded?\n(slice, limit, paginator)" shape=diamond];
-    flag_unbound [label="FLAG: unbounded queryset" style=filled fillcolor="#ffcccc"];
-    check_eval [label="Queryset evaluated\nmultiple times?" shape=diamond];
-    flag_multi [label="FLAG: redundant evaluation" style=filled fillcolor="#ffcccc"];
-    check_model [label="Run model-level checks\n(indexes, annotations, bulk)"];
-    done [label="Report findings" shape=doublecircle];
-
-    start -> trace;
-    trace -> check_rel;
-    check_rel -> prefetched [label="yes"];
-    check_rel -> check_bounds [label="no"];
-    prefetched -> check_bounds [label="yes"];
-    prefetched -> flag_n1 [label="no"];
-    flag_n1 -> check_bounds;
-    check_bounds -> check_eval [label="yes"];
-    check_bounds -> flag_unbound [label="no"];
-    flag_unbound -> check_eval;
-    check_eval -> check_model [label="no"];
-    check_eval -> flag_multi [label="yes"];
-    flag_multi -> check_model;
-    check_model -> done;
-}
-```
-
 ## Checklist
 
 ### 1. N+1 Query Detection
 
 Trace every loop, serializer method field, and template `{% for %}` that touches a queryset. For each related field accessed inside the loop body, verify the queryset was prepared with the right prefetch.
 
-| Access pattern | Required optimization |
-|---|---|
-| `obj.foreign_key_field` (single object) | `select_related('field')` on the queryset |
-| `obj.foreign_key_field.nested_fk` | `select_related('field__nested_fk')` |
-| `obj.many_to_many.all()` | `prefetch_related('m2m_field')` on the queryset |
-| `obj.reverse_fk_set.all()` | `prefetch_related('reverse_fk_set')` on the queryset |
-| `obj.reverse_fk_set.filter(...)` | `Prefetch('reverse_fk_set', queryset=...)` with the filter baked in |
-| Annotation-dependent property | Annotation must be on the queryset, not computed per-row |
-
 **Where to look:**
 - `SerializerMethodField` implementations (`get_*` methods) - each one can hide a query
 - Template `{{ obj.related.field }}` and `{% for x in obj.related_set.all %}`
 - List comprehensions and generator expressions over querysets
 - Service functions called per-item in a loop
-- Signal handlers triggered per-save in a `bulk_create` (signals fire per object)
+- Signal handlers that query, when rows are saved or deleted one by one (`bulk_create`, `bulk_update` and `update()` send no save signals)
 
 **Serializer-specific pattern (good):**
 ```python
@@ -87,7 +42,7 @@ def get_member_count(self, obj):
 
 Any queryset that could return thousands of rows must be bounded. Check:
 
-- **Views returning lists:** must paginate or slice (`[:limit]`)
+- **Views returning lists:** paginated by `ListPagination`, unless the collection is small by nature and declares `pagination_class = None`
 - **Prefetches on large reverse relations:** consider adding `.order_by(...)[:N]` inside the `Prefetch` queryset
 - **Admin/management commands:** acceptable to be unbounded if one-shot
 - **Celery tasks processing "all" rows:** must chunk with `iterator(chunk_size=...)` or explicit batching
@@ -107,45 +62,19 @@ if items:
     ...
 ```
 
-```python
-# BAD - evaluates twice (len + iteration)
-total = len(qs)
-for item in qs:
-    ...
-
-# GOOD - evaluate once
-items = list(qs)
-total = len(items)
-```
-
 Also check: `qs.count()` when only checking emptiness (use `.exists()` instead).
 
-### 4. Python-Level Filtering
-
-Filtering in Python after fetching all rows wastes bandwidth and memory:
-
-```python
-# BAD - fetches all, filters in Python
-all_messages = Message.objects.all()
-unread = [m for m in all_messages if not m.is_read]
-
-# GOOD - filter at DB level
-unread = Message.objects.filter(is_read=False)
-```
-
-Same applies to: sorting in Python (`sorted(qs, key=...)` instead of `.order_by()`), aggregating in Python (`sum(obj.amount for obj in qs)` instead of `.aggregate(Sum('amount'))`).
-
-### 5. Model-Level Checks
+### 4. Model-Level Checks
 
 **Indexes:**
-- Every field used in `.filter()`, `.exclude()`, `.order_by()`, or `Q()` in a hot path should have `db_index=True` or be part of a composite `Meta.indexes`
+- A field filtered or sorted on in a hot path needs an index the query can start from the user's rows with, usually a composite one (`owner`, `deleted_at`). A single-column index on a column most rows share (`deleted_at`) can make SQLite read the whole instance (see *The trash column* in CLAUDE.md)
 - ForeignKey fields get an index automatically - no need to add one
 - Fields used only in rare admin queries don't need indexes
 
 **Bulk operations:**
 - Creating N related objects in a loop? Use `bulk_create`
 - Updating a field on N objects? Use `bulk_update` or `qs.update()`
-- Deleting N objects? Use `qs.delete()` instead of per-object `.delete()` (but beware: `qs.delete()` skips per-object signal handlers)
+- Deleting N objects? Use `qs.delete()` instead of per-object `.delete()` (it still sends `pre_delete` and `post_delete` for each object; what it skips is a model's own `delete()` method)
 
 **`only()` / `defer()` / `values()`:**
 - If a model has large `TextField` or `BinaryField` columns and the view only needs a few fields, use `.only('field1', 'field2')` or `.defer('large_field')`
@@ -155,7 +84,7 @@ Same applies to: sorting in Python (`sorted(qs, key=...)` instead of `.order_by(
 - If a property does a subquery or aggregation, replace it with an annotation on the queryset
 - Annotations run once at DB level; properties run per-row in Python
 
-### 6. Query Patterns to Flag
+### 5. Query Patterns to Flag
 
 | Pattern | Issue | Fix |
 |---|---|---|

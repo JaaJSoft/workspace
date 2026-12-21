@@ -23,9 +23,11 @@ and an ANALYZE run elsewhere rewrites them without changing the schema
 version: a pooled connection plans with what it read when it opened until the
 schema changes. Whatever refreshes them changes the schema afterwards.
 
-Under gevent, the greenlets of a process also take turns at the write lock
-(``write_turns``): a connection never waits for it inside SQLite while
-another greenlet of its process holds it.
+Under gevent, nothing a request does with the write lock or the WAL may hold
+the other requests of its worker still. The greenlets of a process take turns
+at the lock, and wait for another process's outside SQLite (``write_turns``).
+The WAL is copied into the database by a thread, not by the commit of a
+request (``checkpoints``).
 """
 
 import os
@@ -35,6 +37,7 @@ from collections import deque
 
 from django.db.backends.sqlite3 import base
 
+from .checkpoints import INLINE_PAGES, checkpointer
 from .write_turns import TurnTakingCursor, write_turn
 
 _pools = {}
@@ -99,6 +102,7 @@ class DatabaseWrapper(base.DatabaseWrapper):
     pool_size = 0
     _pool = None
     _write_turn = None
+    _checkpointer = None
 
     def get_connection_params(self):
         params = super().get_connection_params()
@@ -113,6 +117,8 @@ class DatabaseWrapper(base.DatabaseWrapper):
                 # A connection dropped without being closed hands its turn on
                 # once collected, as SQLite releases its lock then.
                 weakref.finalize(self, self._write_turn.release)
+                if not self.is_in_memory_db():
+                    self._checkpointer = checkpointer(conn_params)
         self._pool = None
         if self.pool_size and not self.is_in_memory_db():
             key = repr((sorted(conn_params.items()), self.init_commands))
@@ -120,7 +126,10 @@ class DatabaseWrapper(base.DatabaseWrapper):
         raw = self._pool.take() if self._pool else None
         self.reused_from_pool = raw is not None
         if raw is None:
-            return super().get_new_connection(conn_params)
+            raw = super().get_new_connection(conn_params)
+            if self._checkpointer is not None:
+                raw.execute(f"PRAGMA wal_autocheckpoint = {INLINE_PAGES}")
+            return raw
         # Whatever ran on it before may have changed a PRAGMA (a schema
         # editor turns foreign keys off): set it up again like a new one.
         raw.execute("PRAGMA foreign_keys = ON")
@@ -154,12 +163,25 @@ class DatabaseWrapper(base.DatabaseWrapper):
 
     def _close(self):
         try:
-            if self.connection is not None and self._hand_back(self.connection):
-                return
+            if self.connection is not None:
+                self._checkpoint_after_write(self.connection)
+                if self._hand_back(self.connection):
+                    return
             super()._close()
         finally:
             if self._write_turn is not None:
                 self._write_turn.release()
+
+    def _checkpoint_after_write(self, raw):
+        if self._checkpointer is None or not self._write_turn.taken:
+            return
+        self._write_turn.taken = False
+        try:
+            if not raw.in_transaction:
+                self._checkpointer.after_write(raw)
+        except sqlite3.Error:
+            # Closing must go on: the next request that writes asks again.
+            pass
 
     def _hand_back(self, raw):
         """Give the connection to the pool, if it can serve another request as is."""

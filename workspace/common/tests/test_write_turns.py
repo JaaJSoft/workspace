@@ -21,8 +21,11 @@ ROOT = Path(pooled.__file__).resolve().parents[4]
 # transaction is over the first one waits again, the rest of its request,
 # before closing its connection. A third greenlet ticks the way gunicorn's
 # worker heartbeat does.
+# In the "outside" scenarios the lock is held through a bare sqlite3
+# connection, which takes no turn: a writer of another process.
 WORKER = r"""
 import json
+import sqlite3
 import sys
 import time
 
@@ -34,7 +37,7 @@ import django
 import gevent
 from django.conf import settings
 
-scenario, path = sys.argv[1], sys.argv[2]
+scenario, path, timeout = sys.argv[1], sys.argv[2], float(sys.argv[3])
 settings.configure(
     DATABASES={
         "default": {
@@ -43,7 +46,7 @@ settings.configure(
             "OPTIONS": {
                 # As workspace/settings/db.py sets them, with a busy timeout
                 # short enough for a stuck process to fail the case quickly.
-                "timeout": 3,
+                "timeout": timeout,
                 "transaction_mode": "IMMEDIATE",
                 "init_command": "PRAGMA journal_mode=WAL",
                 "pool_size": 2,
@@ -69,6 +72,7 @@ connection.close()
 errors = []
 events = []
 gaps = []
+busy_timeouts = []
 done = False
 
 
@@ -94,9 +98,20 @@ def holder():
     connection.close()
 
 
+def outside_holder():
+    raw = sqlite3.connect(path, isolation_level=None)
+    raw.execute("BEGIN IMMEDIATE")
+    raw.execute("INSERT INTO t VALUES ('holder')")
+    gevent.sleep(0.6)
+    raw.execute("COMMIT")
+    raw.close()
+    gevent.sleep(0.3)
+    events.append("holder done")
+
+
 def other():
     try:
-        if scenario == "autocommit":
+        if scenario.endswith("autocommit"):
             write("other")
         else:
             with transaction.atomic():
@@ -105,6 +120,8 @@ def other():
     except Exception as exc:
         errors.append(f"other: {exc}")
     finally:
+        raw = connection.connection
+        busy_timeouts.append(raw.execute("PRAGMA busy_timeout").fetchone()[0])
         connection.close()
 
 
@@ -118,7 +135,7 @@ def heartbeat():
 
 
 beat = gevent.spawn(heartbeat)
-first = gevent.spawn(holder)
+first = gevent.spawn(outside_holder if scenario.startswith("outside") else holder)
 gevent.sleep(0.05)
 second = gevent.spawn(other)
 gevent.joinall([first, second])
@@ -129,17 +146,30 @@ with connection.cursor() as cursor:
     rows = [row[0] for row in cursor.execute("SELECT writer FROM t ORDER BY rowid")]
 print(
     json.dumps(
-        {"errors": errors, "events": events, "rows": rows, "longest_gap": max(gaps)}
+        {
+            "errors": errors,
+            "events": events,
+            "rows": rows,
+            "longest_gap": max(gaps),
+            "busy_timeout": busy_timeouts[0],
+        }
     )
 )
 """
 
 
 class WriteTurnTests(unittest.TestCase):
-    def run_worker(self, scenario):
+    def run_worker(self, scenario, timeout=3):
         with tempfile.TemporaryDirectory() as tmp:
             result = subprocess.run(
-                [sys.executable, "-c", WORKER, scenario, str(Path(tmp) / "db.sqlite3")],
+                [
+                    sys.executable,
+                    "-c",
+                    WORKER,
+                    scenario,
+                    str(Path(tmp) / "db.sqlite3"),
+                    str(timeout),
+                ],
                 cwd=ROOT,
                 capture_output=True,
                 text=True,
@@ -179,3 +209,23 @@ class WriteTurnTests(unittest.TestCase):
 
         self.assertWorkerKeptRunning(outcome)
         self.assertEqual(outcome["rows"], ["other"])
+
+    def test_a_writer_waits_for_another_process_without_stopping_its_own(self):
+        outcome = self.run_worker("outside")
+
+        self.assertWorkerKeptRunning(outcome)
+        self.assertEqual(outcome["rows"], ["holder", "other"])
+        self.assertEqual(outcome["busy_timeout"], 3000)
+
+    def test_a_write_outside_a_transaction_waits_for_another_process_too(self):
+        outcome = self.run_worker("outside autocommit")
+
+        self.assertWorkerKeptRunning(outcome)
+        self.assertEqual(outcome["rows"], ["holder", "other"])
+
+    def test_the_wait_for_another_process_ends_with_the_busy_timeout(self):
+        outcome = self.run_worker("outside", timeout=0.3)
+
+        self.assertEqual(outcome["errors"], ["other: database is locked"])
+        self.assertEqual(outcome["rows"], ["holder"])
+        self.assertEqual(outcome["busy_timeout"], 300)

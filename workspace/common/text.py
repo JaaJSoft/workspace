@@ -3,6 +3,20 @@
 import unicodedata
 
 
+class _WithoutAccents(dict):
+    """What ``str.translate`` puts in place of each character, worked out the
+    first time the character is met: its NFKD form without combining marks."""
+
+    def __missing__(self, code):
+        decomposed = unicodedata.normalize("NFKD", chr(code))
+        kept = "".join(c for c in decomposed if not unicodedata.combining(c))
+        self[code] = kept
+        return kept
+
+
+_WITHOUT_ACCENTS = _WithoutAccents()
+
+
 def fold_text(text):
     """*text* without accents and case: ``"Hélène"`` and ``"HELENE"`` both give
     ``"helene"``.
@@ -15,11 +29,12 @@ def fold_text(text):
     """
     text = text or ""
     # SQLite calls this for every row a search scans. On ASCII, NFKD and the
-    # combining filter change nothing and casefold is lower: skip the loop.
+    # combining filter change nothing and casefold is lower. Elsewhere, one
+    # character at a time gives what normalizing the whole text does: NFKD
+    # only reorders combining marks, and none is kept.
     if text.isascii():
         return text.lower()
-    decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+    return text.translate(_WITHOUT_ACCENTS).casefold()
 
 
 def caseless(text):

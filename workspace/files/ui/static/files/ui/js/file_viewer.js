@@ -240,6 +240,8 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
         const to = this._neighbour(direction);
         if (!to) return;
         if (!to.more) {
+          if (this.viewerPanelHolds().length
+              && (!await this.viewerPanelMayLeave() || this.fileUuid !== from)) return;
           this.openFile(to.uuid, to.name, to.fileType, true, to.at);
           return;
         }
@@ -467,7 +469,33 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
       }));
     },
 
+    // Runs `go` once the editor in the panel lets its file go: at once
+    // when nothing would be lost, else after it saved or the user agreed,
+    // provided the viewer still shows the same file. Resolves to whether
+    // the file was let go.
+    _leaveThen(go) {
+      if (!this.viewerPanelHolds().length) {
+        go();
+        return Promise.resolve(true);
+      }
+      const uuid = this.fileUuid;
+      return this.viewerPanelMayLeave().then((leave) => {
+        if (leave && this.fileUuid === uuid) go();
+        return leave;
+      });
+    },
+
+    // Another file of the gallery, picked on the filmstrip.
+    showFile(uuid, name, fileType, at) {
+      if (uuid === this.fileUuid) return Promise.resolve(false);
+      return this._leaveThen(() => this.openFile(uuid, name, fileType, true, at));
+    },
+
     close() {
+      return this._leaveThen(() => this._close());
+    },
+
+    _close() {
       this._dismiss();
       if (!this._history) return;
 
@@ -561,12 +589,16 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
           this.openFile(this.fileUuid, this.fileName, this.fileType, false);
         }
       };
+      // An editor holding unsaved changes is not reloaded over: what it
+      // holds would be lost, and its save tells a newer write apart.
       this._on(window, 'sse:files.file.updated', (e) => {
-        if (!this.panelLive) reloadCurrent(e);
+        if (!this.panelLive && !this.viewerPanelHolds().length) reloadCurrent(e);
       });
       // A live panel too: one opened read-only under someone's lock only
       // becomes editable by loading again.
-      this._on(window, 'sse:files.lock.released', reloadCurrent);
+      this._on(window, 'sse:files.lock.released', (e) => {
+        if (!this.viewerPanelHolds().length) reloadCurrent(e);
+      });
 
       this._listeners.push(window.attachSwipeNavigation(swipeEl, {
         onPrev: () => this.navigatePrev(),
@@ -579,11 +611,16 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
         const urlParams = new URLSearchParams(window.location.search);
         const fileUuid = urlParams.get('open');
 
-        if (fileUuid && fileUuid !== this.fileUuid) {
-          await this._openFileFromUuid(fileUuid);
-        } else if (!fileUuid && this.open) {
-          this._dismiss();
+        if (fileUuid === this.fileUuid || (!fileUuid && !this.open)) return;
+        if (this.open && this.viewerPanelHolds().length && !await this.viewerPanelMayLeave()) {
+          // Staying: the entry left behind becomes the file's again.
+          const url = new URL(window.location);
+          url.searchParams.set('open', this.fileUuid);
+          window.navHistory.push(url);
+          return;
         }
+        if (fileUuid) await this._openFileFromUuid(fileUuid);
+        else this._dismiss();
       });
     },
 
@@ -632,6 +669,8 @@ window.fileViewerInline = function fileViewerInline(options) {
     _propertiesEnabled: !!(options && options.properties),
     // How far down the kept element pushes the viewer, in px.
     keptHeight: 0,
+    // A navigation the editor agreed to is on its way again.
+    _navigationApproved: false,
 
     _covered() {
       return coversId ? document.getElementById(coversId) : null;
@@ -721,6 +760,27 @@ window.fileViewerInline = function fileViewerInline(options) {
       return !!document.querySelector('dialog[open]');
     },
 
+    // A link or a form that takes the page elsewhere (x-target.push or
+    // .replace, a sidebar entry, the kept breadcrumb) waits for the editor
+    // in the panel to save or be let go, then is followed again.
+    _holdNavigation(event) {
+      const el = event.target;
+      if (!this.open || this._navigationApproved || !el || !el.attributes) return;
+      if (!Array.from(el.attributes).some((a) => /^x-target\.(push|replace)\b/.test(a.name))) return;
+      if (!this.viewerPanelHolds().length) return;
+      event.preventDefault();
+      this.viewerPanelMayLeave().then((leave) => {
+        if (!leave || !this.open) return;
+        this._navigationApproved = true;
+        try {
+          if (el.tagName === 'FORM') el.requestSubmit();
+          else el.click();
+        } finally {
+          this._navigationApproved = false;
+        }
+      });
+    },
+
     // Kept in view behind the viewer: closing lands on it, and the
     // listing's infinite scroll loads what the gallery steps into next.
     _onOpened(uuid) {
@@ -740,6 +800,11 @@ window.fileViewerInline = function fileViewerInline(options) {
           this._dismiss();
         }
       });
+      // Caught before it is sent, which the swap and the nav:change above
+      // come after: by then the editor is gone.
+      const holdNavigation = (e) => this._holdNavigation(e);
+      document.addEventListener('ajax:before', holdNavigation, true);
+      this._listeners.push(() => document.removeEventListener('ajax:before', holdNavigation, true));
       // A refresh swapped the covered listing under the open viewer: the new
       // markup comes in live, and its header is a new element to measure.
       this._on(document, 'ajax:merged', (e) => {
@@ -818,10 +883,16 @@ window.fileViewerModal = function fileViewerModal(options) {
       this._onClosed();
     },
 
-    // The dialog closes itself on Escape and from the backdrop. Its close
-    // event lands a task later, after a reopen when one came in between.
+    // Escape and the backdrop go through close(), which asks the editor
+    // first (the template cancels the dialog's own). A close the browser
+    // forces anyway (a second Escape) lands here a task later, after a
+    // reopen when one came in between: an editor that keeps the file shows
+    // the dialog again.
     _onDialogClose() {
-      if (this.open && !this.$refs.dialog.open) this.close();
+      if (!this.open || this.$refs.dialog.open) return;
+      this._leaveThen(() => this._close()).then((left) => {
+        if (!left && this.open && !this.$refs.dialog.open) this.$refs.dialog.showModal();
+      });
     },
 
     // A dialog opened from the panel (a prompt) sits above the modal.

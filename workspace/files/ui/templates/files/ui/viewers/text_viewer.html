@@ -22,6 +22,7 @@
   x-data="textViewerMonaco()"
   x-init="initEditor()"
   @viewer-cleanup.window="if (!$event.detail || $el.closest('#' + $event.detail.panel)) dispose()"
+  @viewer-leaving.window="if ($el.closest('#' + $event.detail.panel)) holdLeave($event.detail.holds)"
 >
   {{ editor_prefs|json_script:"text-viewer-editor-prefs" }}
 
@@ -294,6 +295,10 @@
 {% translate "Unknown error" as unknown_error_message %}
 {% translate "Explanation" as explanation_title %}
 {% translate "Summary" as summary_title %}
+{% translate "Unsaved changes" as unsaved_title %}
+{% translate "Your changes to this file are not saved. Close it anyway and lose them?" as unsaved_message %}
+{% translate "Discard changes" as discard_label %}
+{% translate "Keep editing" as keep_editing_label %}
 <script>
   window.textViewerMonaco = function() {
     // Keep complex objects OUT of Alpine's reactive scope
@@ -304,6 +309,7 @@
     let _prefsSaveTimer = null;
     let _lock = null;
     let _aiPollTimer = null;
+    let _beforeUnloadHandler = null;
 
     const PREFS_URL = '/api/v1/settings/files/editor';
     const MONACO_URL = '{% static "files/ui/js/vendor/monaco/monaco-editor.js" %}';
@@ -462,6 +468,12 @@
 
           if (self.canEdit && !self.lockOwner) {
             _attachEditHandlers(self);
+          }
+          if (self.canEdit) {
+            _beforeUnloadHandler = function(e) {
+              if (self._hasUnsaved()) e.preventDefault();
+            };
+            window.addEventListener('beforeunload', _beforeUnloadHandler);
           }
 
           _themeObserver = new MutationObserver(function() {
@@ -631,6 +643,28 @@
         }
       },
 
+      // The buffer differs from what was loaded or last saved.
+      _hasUnsaved() {
+        return !!_editor && this.canEdit && _editor.getValue() !== this.originalContent;
+      },
+
+      // Answers the viewer shell's viewer-leaving: nothing to save is no
+      // question, changes are kept unless the user lets them go. A save is
+      // the user's call here (Ctrl+S): the file is code, a half-typed line
+      // written on close could break whatever reads it.
+      holdLeave(holds) {
+        if (!this._hasUnsaved()) return;
+        holds.push(() => AppDialog.confirm({
+          title: '{{ unsaved_title|escapejs }}',
+          message: '{{ unsaved_message|escapejs }}',
+          okLabel: '{{ discard_label|escapejs }}',
+          cancelLabel: '{{ keep_editing_label|escapejs }}',
+          okClass: 'btn-error',
+          icon: 'triangle-alert',
+          iconClass: 'bg-warning/15 text-warning',
+        }));
+      },
+
       _getEditorContent() {
         if (!_editor) return null;
         const selection = _editor.getSelection();
@@ -771,6 +805,10 @@
 
       dispose() {
         if (_lock) _lock.dispose();
+        if (_beforeUnloadHandler) {
+          window.removeEventListener('beforeunload', _beforeUnloadHandler);
+          _beforeUnloadHandler = null;
+        }
         clearTimeout(_prefsSaveTimer);
         clearInterval(_aiPollTimer);
         if (_themeObserver) {

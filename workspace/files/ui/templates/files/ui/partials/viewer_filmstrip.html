@@ -25,7 +25,7 @@
         :aria-current="item.uuid === fileUuid ? 'true' : null"
         :data-filmstrip-active="item.uuid === fileUuid ? '' : null"
         :data-sensitive="item.sensitive || null"
-        @click="item.uuid !== fileUuid && openFile(item.uuid, item.name, item.fileType, true, item.at)"
+        @click="showFile(item.uuid, item.name, item.fileType, item.at)"
       >
         <template x-if="item.thumbnail">
           <img

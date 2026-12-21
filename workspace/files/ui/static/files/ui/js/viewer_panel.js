@@ -10,6 +10,9 @@
 // earlier response can neither paint its markup nor execute its scripts.
 // Viewer <script> elements execute in place inside the merged panel (fragment
 // parsing keeps them live, unlike innerHTML) and leave with the next swap.
+//
+// An editor in the panel is asked before it goes (viewerPanelMayLeave):
+// the host calls it on every path the user takes away from the file.
 window.viewerPanelMixin = function viewerPanelMixin() {
   return {
     viewerLoading: false,
@@ -24,7 +27,40 @@ window.viewerPanelMixin = function viewerPanelMixin() {
     _viewerStateSeq: 0,
     _viewerActiveSeq: 0,
 
+    // A question about leaving is on screen: another close waits for it.
+    _viewerLeaveAsked: false,
+
     _viewerPanelId() { return 'viewer-panel'; },
+
+    // What the viewer in the panel needs done before it goes: an editor
+    // holding unsaved changes answers viewer-leaving by pushing into
+    // detail.holds a function that saves or asks, and resolves to whether
+    // the viewer may go. Empty when nothing would be lost.
+    viewerPanelHolds() {
+      const holds = [];
+      window.dispatchEvent(new CustomEvent('viewer-leaving', {
+        detail: { panel: this._viewerPanelId(), holds },
+      }));
+      return holds;
+    },
+
+    // Whether the panel may be closed or replaced now. Every path the user
+    // takes away from an editor asks it first: clearViewerPanel() disposes
+    // what is on screen and cannot ask anything.
+    async viewerPanelMayLeave() {
+      if (this._viewerLeaveAsked) return false;
+      const holds = this.viewerPanelHolds();
+      if (!holds.length) return true;
+      this._viewerLeaveAsked = true;
+      try {
+        for (const hold of holds) {
+          if (!await hold()) return false;
+        }
+        return true;
+      } finally {
+        this._viewerLeaveAsked = false;
+      }
+    },
 
     // Empty the panel after letting the mounted viewer dispose (Monaco and
     // Crepe listen for viewer-cleanup). The panel element itself stays in

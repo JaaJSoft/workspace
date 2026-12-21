@@ -2,17 +2,31 @@
 external reference, drawn to a bounded number of pixels."""
 
 import re
+import subprocess
+import sys
 
 from defusedxml import DefusedXmlException
 from defusedxml.ElementTree import ParseError, fromstring
 
 SVG_NAMESPACE = "http://www.w3.org/2000/svg"
 SVG_MIME_TYPE = "image/svg+xml"
-# A drawing a person makes holds hundreds of elements, a detailed map thousands.
-MAX_DRAWN_ELEMENTS = 20_000
+# Seconds: a drawing takes well under one, a detailed map a few.
+RASTER_TIMEOUT = 10
 
-_USE = f"{{{SVG_NAMESPACE}}}use"
-_XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
+# The PNG of the document read on stdin, at the size given in arguments.
+_DRAW = """
+import sys
+import cairosvg
+width, height = (int(value) for value in sys.argv[1:3])
+sys.stdout.buffer.write(
+    cairosvg.svg2png(
+        bytestring=sys.stdin.buffer.read(),
+        output_width=width,
+        output_height=height,
+        background_color="white",
+    )
+)
+"""
 
 _NUMBER = re.compile(r"^\s*([0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?)\s*(?:px)?\s*$")
 
@@ -73,81 +87,37 @@ def _proportions(root):
     return (box[2], box[3]) if box else (1.0, 1.0)
 
 
-def _referenced(element, by_id):
-    if element.tag != _USE:
-        return None
-    target = element.get("href") or element.get(_XLINK_HREF) or ""
-    return by_id.get(target[1:]) if target.startswith("#") else None
-
-
-def check_drawing_cost(root):
-    """Refuse *root* when drawing it goes through more than
-    ``MAX_DRAWN_ELEMENTS`` elements, each ``<use>`` counting as all it copies.
-
-    A few ``<use>`` copying each other level by level make a document of a
-    few hundred bytes that cairosvg draws until its own limit of 100 000
-    copies, some 20 seconds later. This refuses it before drawing anything.
-    Each element is counted once, so the count stays linear in the document
-    even when the drawing is not.
-    """
-    by_id = {}
-    for element in root.iter():
-        if element.get("id"):
-            by_id.setdefault(element.get("id"), element)
-        link = element.get("href") or element.get(_XLINK_HREF) or ""
-        # Drawn by a renderer of its own, outside this count.
-        if link.strip().lower().startswith("data:image/svg"):
-            raise SvgError("it embeds another SVG document as an image")
-
-    drawn = {}
-    on_path = set()
-    stack = [(root, False)]
-    while stack:
-        element, counted_below = stack.pop()
-        if counted_below:
-            on_path.discard(element)
-            target = _referenced(element, by_id)
-            total = 1 + sum(drawn[child] for child in element)
-            total += drawn[target] if target is not None else 0
-            if total > MAX_DRAWN_ELEMENTS:
-                raise SvgError(
-                    f"drawing it takes more than {MAX_DRAWN_ELEMENTS} elements, "
-                    "copies made by <use> included"
-                )
-            drawn[element] = total
-        elif element in on_path:
-            raise SvgError("a <use> copies an element that contains it")
-        elif element not in drawn:
-            on_path.add(element)
-            stack.append((element, True))
-            stack.extend((child, False) for child in element)
-            target = _referenced(element, by_id)
-            if target is not None:
-                stack.append((target, False))
-
-
-def rasterize_svg(data, *, max_side=1024):
+def rasterize_svg(data, *, max_side=1024, timeout=RASTER_TIMEOUT):
     """A PNG of *data* on white, its longest side *max_side* pixels.
 
     The size is fixed here and never read from the document, so a drawing
-    declaring itself 100000 pixels wide costs what any other does, and one
-    that draws too many elements is refused (``check_drawing_cost``). Nothing
+    declaring itself 100000 pixels wide costs what any other does. Nothing
     outside the document is fetched: cairosvg's safe mode reads data URLs only.
-    """
-    import cairosvg
 
+    It is drawn in a process of its own, stopped after *timeout* seconds: a
+    few hundred bytes of ``<use>`` copying each other, a marker on each of a
+    path's thousand vertices or a pattern filling a pattern keep cairosvg busy
+    for minutes, and only a clock bounds every way of doing it. A crash of
+    cairo on a malformed document ends that process, not the caller.
+    """
     root = parse_svg(data)
-    check_drawing_cost(root)
     width, height = _proportions(root)
     scale = max_side / max(width, height)
+    size = (str(max(1, round(width * scale))), str(max(1, round(height * scale))))
     try:
-        return cairosvg.svg2png(
-            bytestring=data,
-            output_width=max(1, round(width * scale)),
-            output_height=max(1, round(height * scale)),
-            background_color="white",
+        drawn = subprocess.run(
+            [sys.executable, "-I", "-c", _DRAW, *size],
+            input=data,
+            capture_output=True,
+            timeout=timeout,
+            check=False,
         )
-    except Exception as exc:
+    except subprocess.TimeoutExpired:
+        raise SvgError(f"drawing it takes more than {timeout} seconds") from None
+    if drawn.returncode != 0:
         # cairosvg reports a document it cannot draw with whatever its code
-        # happened to raise (KeyError, ZeroDivisionError, cairo.Error...).
-        raise SvgError(f"it could not be drawn ({type(exc).__name__}: {exc})") from None
+        # happened to raise: the last line of the traceback says what.
+        lines = drawn.stderr.decode(errors="replace").strip().splitlines()
+        reason = lines[-1][:200] if lines else f"exit status {drawn.returncode}"
+        raise SvgError(f"it could not be drawn ({reason})")
+    return drawn.stdout

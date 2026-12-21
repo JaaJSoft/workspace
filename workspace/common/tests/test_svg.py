@@ -1,5 +1,6 @@
 import io
 import tempfile
+import time
 from pathlib import Path
 
 from django.test import SimpleTestCase
@@ -125,31 +126,18 @@ def _uses(target, count, level):
 
 
 class DrawingCostTests(SimpleTestCase):
-    def test_copies_of_copies_are_refused_before_drawing(self):
+    def test_copies_of_copies_are_stopped_by_the_clock(self):
         # Ten levels of ten copies: under 2 KB, ten billion shapes to draw.
         levels = ['<g id="l0"><rect width="1" height="1"/></g>']
         levels += [_uses(f"l{i - 1}", 10, f"l{i}") for i in range(1, 11)]
         svg = f'<svg {NS} viewBox="0 0 10 10"><defs>{"".join(levels)}</defs>'
         svg += '<use href="#l10"/></svg>'
 
-        with self.assertRaisesRegex(SvgError, "more than 20000 elements"):
-            rasterize_svg(svg.encode(), max_side=10)
+        started = time.monotonic()
+        with self.assertRaisesRegex(SvgError, "more than 2 seconds"):
+            rasterize_svg(svg.encode(), max_side=10, timeout=2)
 
-    def test_a_copy_of_its_own_container_is_refused(self):
-        svg = f'<svg {NS} viewBox="0 0 10 10"><g id="a"><use href="#a"/></g></svg>'
-
-        with self.assertRaisesRegex(SvgError, "contains it"):
-            rasterize_svg(svg.encode(), max_side=10)
-
-    def test_an_svg_inside_an_image_is_refused(self):
-        svg = (
-            f'<svg {NS} viewBox="0 0 10 10">'
-            '<image href="data:image/svg+xml;base64,PHN2Zy8+" width="5" height="5"/>'
-            "</svg>"
-        )
-
-        with self.assertRaisesRegex(SvgError, "embeds another SVG"):
-            rasterize_svg(svg.encode(), max_side=10)
+        self.assertLess(time.monotonic() - started, 10)
 
     def test_a_shape_reused_many_times_is_drawn(self):
         dots = "".join(
@@ -163,3 +151,9 @@ class DrawingCostTests(SimpleTestCase):
         image = _image(rasterize_svg(svg.encode(), max_side=20))
 
         self.assertEqual(image.getpixel((0, 0)), (0, 0, 0))
+
+    def test_a_document_cairosvg_refuses_says_why(self):
+        svg = f'<svg {NS} viewBox="0 0 10 10"><g id="a"><use href="#a"/></g></svg>'
+
+        with self.assertRaisesRegex(SvgError, "could not be drawn"):
+            rasterize_svg(svg.encode(), max_side=10)

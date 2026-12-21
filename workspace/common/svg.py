@@ -13,10 +13,19 @@ SVG_NAMESPACE = "http://www.w3.org/2000/svg"
 SVG_MIME_TYPE = "image/svg+xml"
 # Seconds: a drawing takes well under one, a detailed map a few.
 RASTER_TIMEOUT = 10
+# Bytes of data the drawing process may hold: a drawing peaks around 40 MB,
+# while an SVG nested gzipped in a data URL inflates past 1.9 GB in 4 seconds.
+RASTER_MEMORY = 256 * 1024 * 1024
 
-# The PNG of the document read on stdin, at the size given in arguments.
+# The PNG of the document read on stdin, at the size given in arguments, the
+# memory capped before cairo loads (where the platform has rlimits).
 _DRAW = """
 import sys
+try:
+    import resource
+    resource.setrlimit(resource.RLIMIT_DATA, (int(sys.argv[3]),) * 2)
+except (ImportError, ValueError, OSError):
+    pass
 import cairosvg
 width, height = (int(value) for value in sys.argv[1:3])
 sys.stdout.buffer.write(
@@ -29,7 +38,11 @@ sys.stdout.buffer.write(
 )
 """
 
-_NUMBER = re.compile(r"^\s*([0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?)\s*(?:px)?\s*$")
+# Each character can only be read one way: a pattern that splits a run of
+# digits or spaces between two quantifiers takes seconds on 20 000 of them.
+_NUMBER = re.compile(
+    r"^\s*((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*(?:px\s*)?$"
+)
 
 
 class SvgError(ValueError):
@@ -114,17 +127,19 @@ def rasterize_svg(data, *, max_side=1024, timeout=RASTER_TIMEOUT):
     declaring itself 100000 pixels wide costs what any other does. Nothing
     outside the document is fetched: cairosvg's safe mode reads data URLs only.
 
-    It is drawn in a process of its own, stopped after *timeout* seconds: a
-    few hundred bytes of ``<use>`` copying each other, a marker on each of a
-    path's thousand vertices or a pattern filling a pattern keep cairosvg busy
-    for minutes, and only a clock bounds every way of doing it. A crash of
-    cairo on a malformed document ends that process, not the caller.
+    It is drawn in a process of its own, stopped after *timeout* seconds and
+    held to ``RASTER_MEMORY``: a few hundred bytes of ``<use>`` copying each
+    other, a marker on each of a path's thousand vertices or a pattern filling
+    a pattern keep cairosvg busy for minutes, a gzipped SVG nested in a data
+    URL inflates to gigabytes, and only a clock and a cap bound every way of
+    doing it. A crash of cairo on a malformed document ends that process, not
+    the caller.
     """
     root = parse_svg(data)
     size = [str(pixels) for pixels in fit_size(*_proportions(root), max_side)]
     try:
         drawn = subprocess.run(
-            [sys.executable, "-I", "-c", _DRAW, *size],
+            [sys.executable, "-I", "-c", _DRAW, *size, str(RASTER_MEMORY)],
             input=data,
             capture_output=True,
             timeout=timeout,

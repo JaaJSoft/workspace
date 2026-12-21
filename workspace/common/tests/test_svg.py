@@ -1,7 +1,11 @@
+import base64
+import importlib.util
 import io
 import tempfile
 import time
+import zlib
 from pathlib import Path
+from unittest import skipUnless
 
 from django.test import SimpleTestCase
 from PIL import Image
@@ -16,6 +20,7 @@ from workspace.common.svg import (
 )
 
 NS = 'xmlns="http://www.w3.org/2000/svg"'
+_HAS_RLIMITS = importlib.util.find_spec("resource") is not None
 
 
 def _image(png):
@@ -66,6 +71,15 @@ class LengthTests(SimpleTestCase):
     def test_a_plain_length_is_a_number(self):
         self.assertEqual(plain_length("120"), 120.0)
         self.assertEqual(plain_length(" 12.5px "), 12.5)
+        self.assertEqual(plain_length(".5"), 0.5)
+        self.assertEqual(plain_length("1e3"), 1000.0)
+
+    def test_a_long_run_that_is_no_length_is_refused_at_once(self):
+        # Read before the drawing process and its clock start.
+        for value in ("1" * 200_000 + "x", "1" + " " * 200_000 + "x"):
+            started = time.monotonic()
+            self.assertIsNone(plain_length(value))
+            self.assertLess(time.monotonic() - started, 1)
 
     def test_a_relative_length_is_none(self):
         for value in ("100%", "3em", "", None, "auto"):
@@ -165,6 +179,22 @@ class DrawingCostTests(SimpleTestCase):
             rasterize_svg(svg.encode(), max_side=10, timeout=2)
 
         self.assertLess(time.monotonic() - started, 10)
+
+    @skipUnless(_HAS_RLIMITS, "memory caps need POSIX rlimits")
+    def test_a_nested_gzip_bomb_is_stopped_by_the_memory_cap(self):
+        # 300 MB of spaces, gzipped inside a data URL: cairosvg inflates it whole.
+        packer = zlib.compressobj(9, zlib.DEFLATED, 31)
+        inner = [packer.compress(f"<svg {NS} width='1' height='1'>".encode())]
+        inner += [packer.compress(b" " * (1 << 20)) for _ in range(300)]
+        inner += [packer.compress(b"</svg>"), packer.flush()]
+        url = "data:image/svg+xml;base64," + base64.b64encode(b"".join(inner)).decode()
+        svg = (
+            f'<svg {NS} viewBox="0 0 10 10">'
+            f'<image width="10" height="10" href="{url}"/></svg>'
+        )
+
+        with self.assertRaisesRegex(SvgError, "MemoryError"):
+            rasterize_svg(svg.encode(), max_side=10)
 
     def test_a_shape_reused_many_times_is_drawn(self):
         dots = "".join(

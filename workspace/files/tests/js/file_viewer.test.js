@@ -31,6 +31,10 @@ function makeShell({ properties = false, favoriteOk = true, favoriteRefusal = 'T
         const url = this.newTab;
         return { getAttribute: (name) => (name === 'data-viewer-new-tab' ? url : null) };
       }
+      if (selector === '[data-viewer-format]' && this.format) {
+        const format = this.format;
+        return { getAttribute: (name) => (name === 'data-viewer-format' ? format : null) };
+      }
       if (selector === '[data-viewer-location]' && this.location) {
         const attrs = this.location;
         return { getAttribute: (name) => (name in attrs ? attrs[name] : null) };
@@ -1172,4 +1176,18 @@ test('news of the file is not loaded over an editor holding unsaved changes', ()
   listeners['sse:files.lock.released']({ detail: { file: 'a' } });
 
   assert.equal(loads.length, 1);
+});
+
+test('the header names the format the panel gives, the type until then', async () => {
+  const { shell, loads, panel } = makeShell();
+  panel.format = 'LOG';
+
+  const opening = shell.openFile('a', 'timeline.log', 'csv', false);
+  assert.equal(shell.fileFormat, 'csv');
+  loads[0].resolve([{}]);
+  await opening;
+  assert.equal(shell.fileFormat, 'LOG');
+
+  shell._onClosed();
+  assert.equal(shell.fileFormat, '');
 });

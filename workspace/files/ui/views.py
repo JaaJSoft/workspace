@@ -39,7 +39,12 @@ from workspace.files.sensitivity import (
     with_sensitivity,
 )
 from workspace.files.services import listing as listing_service
-from workspace.files.services.filetype import get_color, get_icon, get_viewer_by_slug
+from workspace.files.services.filetype import (
+    format_name,
+    get_color,
+    get_icon,
+    get_viewer_by_slug,
+)
 from workspace.files.services.listing import (
     PAGE_SIZE,
     InvalidListing,
@@ -1178,8 +1183,19 @@ def view_file(request, uuid):
 
     return HttpResponse(
         render_viewer_panel(
-            _viewer_location_marker(request.user, file_obj, perm) + html, request
+            _viewer_format_marker(file_obj)
+            + _viewer_location_marker(request.user, file_obj, perm)
+            + html,
+            request,
         )
+    )
+
+
+def _viewer_format_marker(file_obj):
+    """The hidden element the viewer header reads the file's format from (``LOG``)."""
+    return format_html(
+        '<div hidden data-viewer-format="{}"></div>',
+        format_name(file_obj.type or "", file_obj.name),
     )
 
 

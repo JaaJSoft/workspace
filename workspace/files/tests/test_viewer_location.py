@@ -106,3 +106,18 @@ class ViewerLocationTests(TestCase):
         trash.soft_delete(self.file, acting_user=self.owner)
 
         self.assertIsNone(self._location(self.owner, self.file))
+
+
+class ViewerFormatTests(TestCase):
+    def test_the_panel_names_the_format_by_the_extension(self):
+        owner = User.objects.create_user(username="carol", password="pass")
+        log = tree.create_file(
+            owner,
+            "timeline.log",
+            content=ContentFile(b"a,b,c\n1,2,3\n4,5,6\n", name="timeline.log"),
+        )
+        self.client.force_login(owner)
+
+        resp = self.client.get(f"/files/view/{log.uuid}", HTTP_X_ALPINE_REQUEST="true")
+
+        self.assertContains(resp, 'data-viewer-format="LOG"')

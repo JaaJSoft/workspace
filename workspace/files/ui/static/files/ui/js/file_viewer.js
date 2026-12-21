@@ -42,6 +42,10 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
     fileUuid: null,
     fileName: '',
     fileType: '',
+    // What the header calls the file's format (LOG, JSON), read off the
+    // panel's [data-viewer-format] marker; the type until it merges, and
+    // for an item whose endpoint names none.
+    fileFormat: '',
     // The folder the file sits in, {labels, url, space}, read off the
     // panel's [data-viewer-location] marker; null until it merges, and for
     // an item the Files viewer endpoint does not serve.
@@ -305,6 +309,7 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
       this.fileUuid = uuid;
       this.fileName = name || gettext('File');
       this.fileType = fileType || '';
+      this.fileFormat = this.fileType;
       this.fileLocation = null;
       this.downloadUrl = urls.download;
       this.filesItem = opener && 'isFile' in opener ? !!opener.isFile : this._filesItems;
@@ -341,6 +346,8 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
       this.viewerBlocked = !!(panel && panel.querySelector('[data-viewer-blocked]'));
       this.panelLive = !!(panel && panel.querySelector('[data-viewer-live]'));
       this.fileLocation = this._readLocation(panel);
+      const format = panel && panel.querySelector('[data-viewer-format]');
+      if (format) this.fileFormat = format.getAttribute('data-viewer-format') || '';
       this.newTabUrl = this._readNewTab(panel);
       const video = at != null && panel ? panel.querySelector('video') : null;
       // Before the metadata has loaded, this sets where playback starts.
@@ -357,6 +364,7 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
       this.fileUuid = null;
       this.fileName = '';
       this.fileType = '';
+      this.fileFormat = '';
       this.fileLocation = null;
       this.downloadUrl = '';
       this.filesItem = false;

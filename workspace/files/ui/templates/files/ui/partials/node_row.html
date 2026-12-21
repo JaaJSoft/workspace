@@ -104,7 +104,7 @@
   </td>
   {% if not is_trash_view %}
     <td
-      class="hidden sm:table-cell text-center text-base-content/60"
+      class="hidden @md:table-cell text-center text-base-content/60"
       data-stop-row-click
       data-col="favorite"
     >
@@ -135,7 +135,7 @@
       {% endif %}
     </td>
   {% endif %}
-  <td class="hidden lg:table-cell" data-col="tags">
+  <td class="hidden @min-[60rem]:table-cell" data-col="tags">
     {# One line whatever the count: past two tags the chips drop to their icon. #}
     {% with row_tags=node.file_tags.all %}
       <div class="flex flex-nowrap items-center gap-1 overflow-hidden">
@@ -154,7 +154,7 @@
     {% endwith %}
   </td>
   <td
-    class="hidden sm:table-cell text-sm text-base-content/70"
+    class="hidden @md:table-cell text-sm text-base-content/70"
     data-col="size"
   >
     {% if node.node_type == "file" %}
@@ -164,13 +164,13 @@
     {% endif %}
   </td>
   <td
-    class="hidden md:table-cell text-sm text-base-content/70"
+    class="hidden @4xl:table-cell text-sm text-base-content/70"
     data-col="created"
   >
     {{ node.created_at|localtime_tag:"date" }}
   </td>
   <td
-    class="hidden md:table-cell text-sm text-base-content/70"
+    class="hidden @2xl:table-cell text-sm text-base-content/70"
     data-col="modified"
   >
     {% if is_trash_view %}

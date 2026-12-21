@@ -114,7 +114,9 @@ Context:
           {% with format=file|format_name %}
             <span title="{{ file.type }}">
               {% if format %}
-                {% blocktranslate trimmed %}{{ format }} file{% endblocktranslate %}
+                {% blocktranslate trimmed %}
+                  {{ format }} file
+                {% endblocktranslate %}
               {% else %}
                 -
               {% endif %}

@@ -621,7 +621,9 @@
         if (_lock) {
           const lock = _lock;
           _lock = null;
-          if (flush) flush.finally(function() { lock.dispose(); });
+          if (flush) flush.finally(function() {
+            lock.dispose();
+          });
           else lock.dispose();
         }
         if (_container) {

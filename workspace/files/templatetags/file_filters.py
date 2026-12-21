@@ -74,7 +74,16 @@ def codec_name(codec):
 
 # The help lists the families in this order, and names every extension of a
 # family up to that many.
-_HELP_FAMILY_ORDER = ("image", "video", "audio", "pdf", "office", "ebook", "markdown", "text")
+_HELP_FAMILY_ORDER = (
+    "image",
+    "video",
+    "audio",
+    "pdf",
+    "office",
+    "ebook",
+    "markdown",
+    "text",
+)
 _HELP_EXTENSION_LIMIT = 24
 
 

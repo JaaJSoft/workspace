@@ -16,8 +16,8 @@ msgid "Cut"
 msgstr "Couper"
 
 #: actions/edit.py
-msgid "Paste here"
-msgstr "Coller ici"
+msgid "Paste into folder"
+msgstr "Coller dans le dossier"
 
 #: actions/edit.py
 msgid "Crop & rotate"
@@ -463,15 +463,15 @@ msgstr "Une limite doit être un nombre positif."
 msgid "A cap is larger than this server can store."
 msgstr "Une limite dépasse ce que ce serveur peut stocker."
 
-#: services/storage_analysis.py ui/templates/files/ui/partials/dialogs.html
+#: services/storage_analysis.py ui/viewers.py
 msgid "Images"
 msgstr "Images"
 
-#: services/storage_analysis.py
+#: services/details.py services/storage_analysis.py ui/viewers.py
 msgid "Audio"
 msgstr "Audio"
 
-#: services/storage_analysis.py ui/templates/files/ui/partials/dialogs.html
+#: services/storage_analysis.py
 msgid "Documents"
 msgstr "Documents"
 
@@ -1038,11 +1038,11 @@ msgstr "Gestion des fichiers"
 
 #: ui/templates/files/ui/partials/dialogs.html
 msgid ""
-"<strong>Drag and drop</strong>: Drop files anywhere on the page to upload "
-"them to the current folder."
+"<strong>Drag and drop</strong>: Drop files or folders anywhere on the page to "
+"upload them to the current folder."
 msgstr ""
-"<strong>Glisser-déposer</strong> : déposez des fichiers n’importe où sur la "
-"page pour les téléverser dans le dossier actuel."
+"<strong>Glisser-déposer</strong> : déposez des fichiers ou des dossiers "
+"n’importe où sur la page pour les téléverser dans le dossier actuel."
 
 #: ui/templates/files/ui/partials/dialogs.html
 msgid ""
@@ -1071,10 +1071,13 @@ msgstr ""
 #: ui/templates/files/ui/partials/dialogs.html
 msgid ""
 "<strong>Right-click menu</strong>: Right-click any item for options like "
-"rename, move, download, and more."
+"rename, cut, copy, download, and more. Cut or copy items, then paste them "
+"into the folder on screen or into a folder of the list."
 msgstr ""
 "<strong>Menu contextuel</strong> : faites un clic droit sur un élément pour "
-"accéder à des options comme renommer, déplacer, télécharger, etc."
+"accéder à des options comme renommer, couper, copier, télécharger, etc. "
+"Coupez ou copiez des éléments, puis collez-les dans le dossier affiché ou "
+"dans un dossier de la liste."
 
 #: ui/templates/files/ui/partials/dialogs.html
 msgid "Supported File Types"
@@ -1087,20 +1090,12 @@ msgstr ""
 "le navigateur :"
 
 #: ui/templates/files/ui/partials/dialogs.html
-msgid "PDF, Markdown (rendered)"
-msgstr "PDF, Markdown (rendu)"
-
-#: ui/templates/files/ui/partials/dialogs.html
-msgid ""
-"<strong>Text &amp; Code</strong>: Plain text, JSON, XML, YAML, HTML, CSS, "
-"JavaScript, Python, and many more (with syntax highlighting)"
-msgstr ""
-"<strong>Texte et code</strong> : texte brut, JSON, XML, YAML, HTML, CSS, "
-"JavaScript, Python et bien d’autres (avec coloration syntaxique)"
-
-#: ui/templates/files/ui/partials/dialogs.html
-msgid "<strong>Media</strong>: Audio (MP3, WAV, OGG) and Video (MP4, WebM)"
-msgstr "<strong>Médias</strong> : audio (MP3, WAV, OGG) et vidéo (MP4, WebM)"
+#, python-format
+msgid "and %(more)s more"
+msgid_plural "and %(more)s more"
+msgstr[0] "et %(more)s autre"
+msgstr[1] "et %(more)s autres"
+msgstr[2] "et %(more)s autres"
 
 #: ui/templates/files/ui/partials/dialogs.html
 msgid "All other file types can be downloaded."
@@ -2968,3 +2963,79 @@ msgstr "Plus petits d’abord"
 #: views/files.py
 msgid "Only a folder takes an icon and a color."
 msgstr "Seul un dossier prend une icône et une couleur."
+
+#: services/details.py
+msgid "Document"
+msgstr "Document"
+
+#: ui/viewers.py
+msgid "Text & code"
+msgstr "Texte et code"
+
+#: ui/viewers.py
+msgid "Markdown"
+msgstr "Markdown"
+
+#: ui/viewers.py
+msgid "PDF"
+msgstr "PDF"
+
+#: ui/viewers.py
+msgid "E-books"
+msgstr "Livres numériques"
+
+#: ui/viewers.py
+msgid "Video"
+msgstr "Vidéo"
+
+#: ui/viewers.py
+msgid "Office documents"
+msgstr "Documents bureautiques"
+
+#: ui/views.py
+msgid "This is a folder, not a file."
+msgstr "Ceci est un dossier, pas un fichier."
+
+#: ui/views.py
+#, python-format
+msgid "No viewer available for %(name)s"
+msgstr "Aucune visionneuse disponible pour %(name)s"
+
+#: ui/templates/files/ui/partials/properties_content.html
+#, python-format
+msgid "%(format)s file"
+msgstr "Fichier %(format)s"
+
+#: ui/templates/files/ui/viewers/markdown_viewer.html
+#: ui/templates/files/ui/viewers/text_viewer.html
+msgid "Unsaved changes"
+msgstr "Modifications non enregistrées"
+
+#: ui/templates/files/ui/viewers/text_viewer.html
+msgid ""
+"Your changes to this file are not saved. Close it anyway and lose them?"
+msgstr ""
+"Vos modifications de ce fichier ne sont pas enregistrées. Le fermer quand "
+"même et les perdre ?"
+
+#: ui/templates/files/ui/viewers/markdown_viewer.html
+#: ui/templates/files/ui/viewers/text_viewer.html
+msgid "Discard changes"
+msgstr "Abandonner"
+
+#: ui/templates/files/ui/viewers/markdown_viewer.html
+#: ui/templates/files/ui/viewers/text_viewer.html
+msgid "Keep editing"
+msgstr "Continuer"
+
+#: ui/templates/files/ui/viewers/markdown_viewer.html
+msgid ""
+"Your latest changes could not be saved. Close the file anyway and lose them?"
+msgstr ""
+"Vos dernières modifications n’ont pas pu être enregistrées. Fermer le "
+"fichier quand même et les perdre ?"
+
+#: ui/templates/files/ui/viewers/markdown_viewer.html
+#, python-format
+msgid "Your latest changes to %(name)s could not be saved."
+msgstr "Vos dernières modifications de %(name)s n’ont pas pu être enregistrées."

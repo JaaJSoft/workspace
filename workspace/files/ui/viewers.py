@@ -381,7 +381,20 @@ class TextViewer(BaseViewer):
     weight = 100
     slug = "text"
     format_family = _("Text & code")
-    format_examples = ("txt", "csv", "json", "xml", "yaml", "html", "css", "js", "py", "sh", "sql", "log")
+    format_examples = (
+        "txt",
+        "csv",
+        "json",
+        "xml",
+        "yaml",
+        "html",
+        "css",
+        "js",
+        "py",
+        "sh",
+        "sql",
+        "log",
+    )
 
     def render(self, request) -> str:
         """Render Monaco Editor for text files."""
@@ -458,7 +471,21 @@ class ImageViewer(BaseViewer):
     weight = 100
     slug = "image"
     format_family = _("Images")
-    format_examples = ("jpg", "png", "gif", "webp", "svg", "heic", "avif", "jxl", "tiff", "bmp", "dng", "cr2", "nef")
+    format_examples = (
+        "jpg",
+        "png",
+        "gif",
+        "webp",
+        "svg",
+        "heic",
+        "avif",
+        "jxl",
+        "tiff",
+        "bmp",
+        "dng",
+        "cr2",
+        "nef",
+    )
     preview_template = "files/ui/viewers/previews/image.html"
 
     def get_context(self, request) -> dict:

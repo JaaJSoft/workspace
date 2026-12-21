@@ -17,6 +17,44 @@ window.coalesceCalls = function coalesceCalls(fn, { wait, maxWait }) {
   };
 };
 
+// The files below the entries of a drop (FileSystemEntry), each as
+// { file, dir }, dir being the '/'-separated path of its folder from the
+// drop: a dropped folder is the first segment of its files' dir. A folder's
+// reader hands its children over in batches until one comes back empty. A
+// file the system will not read is left out and counted in `unread`.
+async function readDroppedTree(roots) {
+  const entries = [];
+  let unread = 0;
+  const fileOf = (entry) => new Promise((resolve, reject) => entry.file(resolve, reject));
+  const batchOf = (reader) => new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+  const walk = async (entry, dir) => {
+    if (entry.isFile) {
+      try {
+        entries.push({ file: await fileOf(entry), dir });
+      } catch (_) {
+        unread += 1;
+      }
+      return;
+    }
+    if (!entry.isDirectory) return;
+    const path = dir ? `${dir}/${entry.name}` : entry.name;
+    const reader = entry.createReader();
+    for (;;) {
+      let batch;
+      try {
+        batch = await batchOf(reader);
+      } catch (_) {
+        unread += 1;
+        return;
+      }
+      if (!batch.length) return;
+      for (const child of batch) await walk(child, path);
+    }
+  };
+  for (const root of roots) await walk(root, '');
+  return { entries, unread };
+}
+
 window.fileBrowser = function fileBrowser() {
   const tags = window.tagsMixin();
 
@@ -644,13 +682,32 @@ window.fileBrowser = function fileBrowser() {
       }
     },
 
+    // A dropped folder goes up whole, as the folder picker sends one. Its
+    // entries are taken while the drop lasts: the browser empties the
+    // dataTransfer once the event returns.
     async onFileDrop(e) {
       e.preventDefault();
       this._dropCounter = 0;
       this.dropZoneActive = false;
-      const files = e.dataTransfer.files;
-      if (!files.length || !this.canUpload) return;
-      await this.uploadFiles(files);
+      if (!this.canUpload) return;
+      const roots = Array.from(e.dataTransfer.items || [])
+        .filter((item) => item.kind === 'file' && item.webkitGetAsEntry)
+        .map((item) => item.webkitGetAsEntry())
+        .filter(Boolean);
+      const files = Array.from(e.dataTransfer.files);
+      if (!roots.some((entry) => entry.isDirectory)) {
+        if (files.length) await this.uploadFiles(files);
+        return;
+      }
+      const { entries, unread } = await readDroppedTree(roots);
+      if (unread) {
+        window.AppAlert.warning(interpolate(ngettext(
+          '%(count)s item of the dropped folder could not be read.',
+          '%(count)s items of the dropped folder could not be read.',
+          unread,
+        ), { count: unread }, true));
+      }
+      if (entries.length) await this.uploadTree(entries);
     },
 
     async renameItem(uuid, newName) {

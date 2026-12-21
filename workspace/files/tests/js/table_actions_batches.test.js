@@ -7,7 +7,7 @@ const { loadScripts } = require('../../../common/tests/js/loader');
 // A long listing asks for its actions in slices, so the first rows get
 // their context menu, favourite toggle and bulk bar before the last ones
 // are answered.
-function makeTable(fetchCalls, { deferred = false, failing = [] } = {}) {
+function makeTable(fetchCalls, { deferred = false, failing = [], alerts = [] } = {}) {
   const ctx = loadScripts([
     'workspace/files/ui/static/files/ui/js/file_actions.js',
     'workspace/files/ui/static/files/ui/js/table.js',
@@ -15,6 +15,7 @@ function makeTable(fetchCalls, { deferred = false, failing = [] } = {}) {
     _filePrefsCache: {},
     document: { createDocumentFragment: () => ({ appendChild() {} }), getElementById: () => null },
     getCSRFToken: () => 'token',
+    AppAlert: { error: (message) => alerts.push(message) },
     fetch: (url, options) => {
       const { uuids } = JSON.parse(options.body);
       const call = { url, uuids };
@@ -100,6 +101,26 @@ test('a slice lost to the network does not cost the other slices their answers',
   assert.equal(table.actionsMap['uuid-200'], undefined);
   assert.ok(table.actionsMap['uuid-449']);
   assert.equal(table.actionsLoading, false);
+});
+
+test('actions that could not be loaded are reported, once', async () => {
+  const alerts = [];
+  const table = makeTable([], { failing: [0, 1], alerts });
+  hold(table, uuids(450));
+
+  await table.fetchActions();
+
+  assert.deepEqual(alerts, ['Could not load what can be done with some items. Refresh to try again.']);
+});
+
+test('actions that all came in report nothing', async () => {
+  const alerts = [];
+  const table = makeTable([], { alerts });
+  hold(table, uuids(10));
+
+  await table.fetchActions();
+
+  assert.deepEqual(alerts, []);
 });
 
 test('fetchActions still sends one request for a small listing', async () => {

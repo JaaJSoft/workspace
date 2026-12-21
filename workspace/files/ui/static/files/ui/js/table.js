@@ -1164,9 +1164,16 @@ window.fileTableControls = function fileTableControls() {
         }
         // allSettled: a slice lost to the network must not end the wait for
         // the ones still in flight, nor drop the loading state early.
+        let lost = false;
         await Promise.allSettled(slices.map(async (slice) => {
-          const part = await window.fileActions.fetchActions(slice);
-          if (!part) return;
+          let part = null;
+          try {
+            part = await window.fileActions.fetchActions(slice);
+          } catch (_) {}
+          if (!part) {
+            lost = true;
+            return;
+          }
           // Merged as each slice lands: an item only needs its own entry, so
           // the first ones are usable while the rest are still answered.
           Object.assign(this.actionsMap, part);
@@ -1175,8 +1182,10 @@ window.fileTableControls = function fileTableControls() {
           if (!this.wholeListing) this._computeBulkActions();
           if (window.fileDragMove) window.fileDragMove.rememberActions(part);
         }));
-      } catch (e) {
-        // silent
+        // Their menus would open empty, their buttons stay disabled.
+        if (lost && window.AppAlert) {
+          window.AppAlert.error(gettext('Could not load what can be done with some items. Refresh to try again.'));
+        }
       } finally {
         this.actionsLoading = false;
       }

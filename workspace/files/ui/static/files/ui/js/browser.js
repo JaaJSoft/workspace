@@ -1282,21 +1282,27 @@ window.fileBrowser = function fileBrowser() {
       });
     },
 
+    // A folder the sync does not reach (a group's, one shared with the
+    // user) is refused with a 4xx and only refreshed: that is no failure.
+    // A server or a network that fails is one, and is said.
     async syncAndRefreshFolderBrowser() {
+      const folderId = this.currentFolder;
+      const syncUrl = folderId
+        ? `/api/v1/files/${folderId}/sync`
+        : '/api/v1/files/sync';
+      const failed = gettext('Could not sync the folder with its storage');
       try {
-        const folderId = this.currentFolder;
-        const syncUrl = folderId
-          ? `/api/v1/files/${folderId}/sync`
-          : '/api/v1/files/sync';
-
-        await fetch(syncUrl, {
+        const response = await fetch(syncUrl, {
           method: 'POST',
           headers: {
             'X-CSRFToken': getCSRFToken(),
           },
         });
+        if (response.status >= 500) {
+          window.AppAlert.error(await window.apiErrorFrom(response, failed));
+        }
       } catch (error) {
-        console.warn('Folder sync failed:', error);
+        window.AppAlert.error(await window.apiErrorFrom(null, failed));
       }
 
       // Asked for by the user: the whole browser, under its loading veil.

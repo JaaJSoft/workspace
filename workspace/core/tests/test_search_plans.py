@@ -8,7 +8,8 @@ equality on an indexed column for a better start than the matches.
 """
 
 import re
-from unittest import skipUnless
+from sqlite3 import sqlite_version_info
+from unittest import skipIf, skipUnless
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
@@ -104,9 +105,11 @@ class SearchReadsTheMatchesTests(TestCase):
         }
         self.assertEqual(searching, PROVIDERS | {"projects"})
 
-    def test_a_search_in_one_conversation_folder_or_account(self):
-        # Only the index of that column alone holds the rowid next to it. The
-        # wider ones that start with it read the whole conversation or folder.
+    # Only the index of the conversation, the folder or the account alone holds
+    # the rowid next to it: the wider ones that start with the same column read
+    # the whole of it.
+
+    def _read_of_a_mail_search(self, place):
         account = MailAccount.objects.create(
             owner=self.user,
             email="alice@example.com",
@@ -119,21 +122,34 @@ class SearchReadsTheMatchesTests(TestCase):
         )
         client = APIClient()
         client.force_authenticate(self.user)
-        searches = {
-            "conversation_id": lambda: list(
+        places = {"account": account.pk, "folder": folder.pk}
+        query = {"q": "treasurer", place: places[place]}
+        [read] = _reads_of_the_searched_table(
+            lambda: client.get("/api/v1/mail/messages", query)
+        )
+        return read
+
+    def test_a_search_in_one_conversation(self):
+        [read] = _reads_of_the_searched_table(
+            lambda: list(
                 search_messages_qs(self.user, "treasurer", conversation_id=uuid4())
-            ),
-            "folder_id": lambda: client.get(
-                "/api/v1/mail/messages", {"q": "treasurer", "folder": folder.pk}
-            ),
-            "account_id": lambda: client.get(
-                "/api/v1/mail/messages", {"q": "treasurer", "account": account.pk}
-            ),
-        }
-        for column, search in searches.items():
-            with self.subTest(column=column):
-                [read] = _reads_of_the_searched_table(search)
-                self.assertIn(f"({column}=? AND rowid=?)", read)
+            )
+        )
+        self.assertIn("(conversation_id=? AND rowid=?)", read)
+
+    def test_a_search_in_one_folder(self):
+        self.assertIn(
+            "(folder_id=? AND rowid=?)", self._read_of_a_mail_search("folder")
+        )
+
+    @skipIf(
+        sqlite_version_info < (3, 49),
+        "SQLite before 3.49 reads the whole account, whatever its indexes",
+    )
+    def test_a_search_in_one_account(self):
+        self.assertIn(
+            "(account_id=? AND rowid=?)", self._read_of_a_mail_search("account")
+        )
 
     def test_an_indexed_condition_on_the_files_is_a_worse_start(self):
         # The control: what the notes search must not do, seen by the same check.

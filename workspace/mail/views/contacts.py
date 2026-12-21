@@ -1,4 +1,3 @@
-from django.db.models import Q
 from drf_spectacular.utils import extend_schema
 from rest_framework.generics import ListAPIView
 from rest_framework.permissions import IsAuthenticated
@@ -9,7 +8,7 @@ from workspace.common.mixins import CacheControlMixin
 
 from ..filters import CorrespondentFilter
 from ..models import MailCorrespondent
-from ..queries import user_account_ids, user_correspondents
+from ..queries import user_correspondents
 from ..serializers import (
     MailCorrespondentSerializer,
     RecipientQuerySerializer,
@@ -30,7 +29,8 @@ class RecipientListView(CacheControlMixin, APIView):
             "The persons of the address book, every email of each, then the "
             "workspace accounts, then the correspondents of past messages, "
             "the most frequent first. An address appears once, under the "
-            "first of the three that has it."
+            "first of the three that has it. Correspondents are recounted in "
+            "the background, so a new one can take a minute to be suggested."
         ),
         parameters=[RecipientQuerySerializer],
         responses=RecipientSerializer(many=True),
@@ -38,10 +38,14 @@ class RecipientListView(CacheControlMixin, APIView):
     def get(self, request):
         query = RecipientQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
-        history = Q(account_id__in=user_account_ids(request.user))
+        correspondents = user_correspondents(request.user)
         if "account" in query.validated_data:
-            history &= Q(account_id=query.validated_data["account"])
-        found = recipient_suggestions(request.user, query.validated_data["q"], history)
+            correspondents = correspondents.filter(
+                account_id=query.validated_data["account"]
+            )
+        found = recipient_suggestions(
+            request.user, query.validated_data["q"], correspondents
+        )
         return Response(
             RecipientSerializer(found, many=True, context={"request": request}).data
         )

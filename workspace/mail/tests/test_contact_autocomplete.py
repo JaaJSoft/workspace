@@ -1,8 +1,15 @@
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from workspace.mail.models import MailAccount, MailFolder, MailMessage
+from workspace.mail.search import search_contacts
+from workspace.mail.services.correspondents import count_correspondents
 
 User = get_user_model()
 
@@ -87,12 +94,14 @@ class AutocompleteTestMixin:
             "subject": "Test",
         }
         defaults.update(kwargs)
-        return MailMessage.objects.create(
+        message = MailMessage.objects.create(
             account=account,
             folder=folder,
             imap_uid=imap_uid,
             **defaults,
         )
+        count_correspondents(account)
+        return message
 
 
 class AuthenticationTests(AutocompleteTestMixin, APITestCase):
@@ -405,8 +414,6 @@ class DeletedMessageTests(AutocompleteTestMixin, APITestCase):
         self.client.force_authenticate(self.user)
 
     def test_deleted_messages_excluded(self):
-        from django.utils import timezone
-
         self._create_message(
             from_name="Deleted",
             from_email="deleted@example.com",
@@ -414,6 +421,97 @@ class DeletedMessageTests(AutocompleteTestMixin, APITestCase):
         )
         resp = self.client.get(URL, {"q": "deleted"})
         self.assertEqual(resp.json(), [])
+
+
+class CorrespondentsTableTests(AutocompleteTestMixin, APITestCase):
+    """The history comes from the correspondents, counted ahead of time."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_authenticate(self.user)
+
+    def _suggested(self, query, **params):
+        data = self.client.get(URL, {"q": query, **params}).json()
+        return [(row["name"], _email(row), row["count"]) for row in data]
+
+    def test_no_message_is_read(self):
+        self._create_message(from_name="Alice", from_email="alice@example.com")
+        for place, search in (
+            ("composer", lambda word: self.client.get(URL, {"q": word})),
+            ("palette", lambda word: search_contacts(word, self.user, 10)),
+        ):
+            for word in ("alice", "treasurer"):
+                with (
+                    self.subTest(place=place, word=word),
+                    CaptureQueriesContext(connection) as queries,
+                ):
+                    search(word)
+                self.assertTrue(
+                    any("mail_mailcorrespondent" in q["sql"] for q in queries)
+                )
+                self.assertEqual(
+                    [q["sql"] for q in queries if "mail_mailmessage" in q["sql"]], []
+                )
+
+    def test_an_address_of_two_accounts_adds_up_under_its_most_used_name(self):
+        for uid in (1, 2):
+            self._create_message(
+                imap_uid=uid, from_name="Bob Martin", from_email="bob@x.com"
+            )
+        self._create_message(
+            self.inbox2, self.account2, from_name="Bobby", from_email="bob@x.com"
+        )
+        self.assertEqual(self._suggested("bob"), [("Bob Martin", "bob@x.com", 3)])
+        self.assertEqual(
+            self._suggested("bob", account=str(self.account2.uuid)),
+            [("Bobby", "bob@x.com", 1)],
+        )
+
+    def test_an_account_without_a_name_for_the_address_leaves_the_others(self):
+        for uid in (1, 2):
+            self._create_message(imap_uid=uid, from_name="", from_email="bob@x.com")
+        self._create_message(
+            self.inbox2, self.account2, from_name="Bobby", from_email="bob@x.com"
+        )
+        self.assertEqual(self._suggested("bob"), [("Bobby", "bob@x.com", 3)])
+
+    def test_as_many_messages_puts_the_latest_first(self):
+        now = timezone.now()
+        for uid, (email, date) in enumerate(
+            (
+                ("undated@tie.com", None),
+                ("old@tie.com", now - timedelta(days=9)),
+                ("recent@tie.com", now),
+            )
+        ):
+            self._create_message(
+                imap_uid=uid, from_name="", from_email=email, date=date
+            )
+        self.assertEqual(
+            [email for _name, email, _count in self._suggested("tie.com")],
+            ["recent@tie.com", "old@tie.com", "undated@tie.com"],
+        )
+
+    def test_addresses_listed_above_take_no_room_from_the_history(self):
+        from workspace.people.services.persons import create_person
+
+        for i in range(16):
+            for uid in (1, 2) if i == 0 else (1,):
+                MailMessage.objects.create(
+                    account=self.account,
+                    folder=self.inbox,
+                    imap_uid=i * 10 + uid,
+                    from_email=f"user{i}@room.com",
+                )
+        count_correspondents(self.account)
+        create_person(
+            owner=self.user,
+            display_name="Known",
+            emails=[{"value": "user0@room.com", "type": "work"}],
+        )
+        data = self.client.get(URL, {"q": "room.com"}).json()
+        self.assertEqual([row["type"] for row in data], ["person"] + ["history"] * 15)
+        self.assertEqual(len({_email(row) for row in data}), 16)
 
 
 class MultipleFieldMatchTests(AutocompleteTestMixin, APITestCase):

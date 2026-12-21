@@ -1,7 +1,6 @@
 import hashlib
 from urllib.parse import quote
 
-from django.db.models import Q
 from django.utils.translation import gettext as _
 
 from workspace.common.search import apply_fulltext
@@ -9,7 +8,7 @@ from workspace.common.search.schema import Col, FulltextIndex
 from workspace.core.module_registry import SearchResult, SearchTag
 
 from .models import MailMessage
-from .queries import canonical_folder, user_account_ids
+from .queries import canonical_folder, user_account_ids, user_correspondents
 from .services.recipients import history_suggestions
 
 # Column order is frozen into the applied bm25 config
@@ -92,9 +91,8 @@ def _format_date(dt, tz):
 
 
 def search_contacts(query, user, limit):
-    account_filter = Q(account_id__in=user_account_ids(user))
     results = []
-    for contact in history_suggestions(account_filter, query)[:limit]:
+    for contact in history_suggestions(user_correspondents(user), query, limit):
         name, email = contact["name"], contact["emails"][0]["value"]
         display = f"{name} <{email}>" if name else email
         uid = hashlib.md5(email.encode()).hexdigest()

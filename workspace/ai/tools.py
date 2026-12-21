@@ -837,8 +837,8 @@ To change a drawing you sent, call draw_svg again with the whole corrected docum
             return_value=(
                 f"{sent} Here it is as the user sees it. If a label overlaps "
                 "another, text is cut off or a part is missing, call draw_svg "
-                "again with the same title and the corrected document: it "
-                "replaces this one."
+                f'again with the title "{title}" and the corrected document: '
+                "under that title it replaces this one."
             ),
             content=[BinaryContent(data=drawing.png, media_type="image/png")],
         )

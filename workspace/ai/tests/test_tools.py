@@ -551,7 +551,7 @@ class DrawSvgTests(TestCase):
         (image,) = result.content
         self.assertEqual(image.media_type, "image/png")
         self.assertTrue(image.data.startswith(b"\x89PNG"))
-        self.assertIn("same title", result.return_value)
+        self.assertIn('with the title "A house"', result.return_value)
 
     def test_a_bot_without_vision_is_told_it_is_sent(self):
         BotProfile.objects.create(user=self.bot_user, supports_vision=False)

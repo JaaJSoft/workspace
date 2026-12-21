@@ -5,6 +5,8 @@ like the ones other modules contribute. A video's section belongs to photos,
 which knows its dimensions.
 """
 
+from django.utils.translation import gettext_lazy
+
 from ..models import DocumentInfo, MediaInfo
 from ..properties_sections import PropertiesSection, properties_section_registry
 from .document_info import DOCUMENT_LABELS
@@ -71,7 +73,7 @@ def register_properties_sections():
     properties_section_registry.register(
         PropertiesSection(
             slug="document",
-            label="Document",
+            label=gettext_lazy("Document"),
             template="files/ui/partials/properties_document_section.html",
             is_visible=is_document_section_visible,
             get_context=document_section_context,
@@ -80,7 +82,7 @@ def register_properties_sections():
     properties_section_registry.register(
         PropertiesSection(
             slug="audio",
-            label="Audio",
+            label=gettext_lazy("Audio"),
             template="files/ui/partials/properties_audio_section.html",
             is_visible=is_audio_section_visible,
             get_context=audio_section_context,

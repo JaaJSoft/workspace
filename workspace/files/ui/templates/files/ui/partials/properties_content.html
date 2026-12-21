@@ -244,11 +244,7 @@ Context:
                   {% else %}
                     <user-avatar class="flex-1" user-id="{{ share.shared_with.id }}" username="{{ share.shared_with.username }}" size="xs" presence card name name-class="text-sm font-medium"></user-avatar>
                   {% endif %}
-                  <span
-                    class="badge badge-xs {% if share.permission == 'rw' %}badge-module{% else %}badge-ghost{% endif %}"
-                  >
-                    {% if share.permission == "rw" %}rw{% else %}r{% endif %}
-                  </span>
+                  {% include "files/ui/partials/share_permission_badge.html" with permission=share.permission %}
                 </li>
               {% endfor %}
             </ul>

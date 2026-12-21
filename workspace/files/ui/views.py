@@ -1119,7 +1119,10 @@ def view_file(request, uuid):
     if file_obj.node_type != File.NodeType.FILE:
         return HttpResponse(
             render_viewer_panel(
-                '<div class="p-8 text-center text-error">This is a folder, not a file.</div>',
+                format_html(
+                    '<div class="p-8 text-center text-error">{}</div>',
+                    _("This is a folder, not a file."),
+                ),
                 request,
             ),
             status=400,
@@ -1129,7 +1132,10 @@ def view_file(request, uuid):
     if not file_obj.is_viewable():
         return HttpResponse(
             render_viewer_panel(
-                f'<div class="p-8 text-center text-error">No viewer available for {escape(file_obj.name)}</div>',
+                format_html(
+                    '<div class="p-8 text-center text-error">{}</div>',
+                    _("No viewer available for %(name)s") % {"name": file_obj.name},
+                ),
                 request,
             ),
             status=400,
@@ -1140,7 +1146,10 @@ def view_file(request, uuid):
     if not ViewerClass:
         return HttpResponse(
             render_viewer_panel(
-                f'<div class="p-8 text-center text-error">No viewer available for {escape(file_obj.name)}</div>',
+                format_html(
+                    '<div class="p-8 text-center text-error">{}</div>',
+                    _("No viewer available for %(name)s") % {"name": file_obj.name},
+                ),
                 request,
             ),
             status=400,

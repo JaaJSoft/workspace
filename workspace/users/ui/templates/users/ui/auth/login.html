@@ -40,7 +40,8 @@
                 Sign in with {{ provider }}
               {% endblocktranslate %}
             </a>
-            <div class="divider my-0 text-xs text-base-content/50">{% translate "OR" %}</div>
+            {# -mb-2 offsets the top padding of the first field's legend #}
+            <div class="divider mt-0 -mb-2 text-xs text-base-content/50">{% translate "OR" %}</div>
           {% endif %}
 
           <form

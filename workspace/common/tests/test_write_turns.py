@@ -109,9 +109,23 @@ def outside_holder():
     events.append("holder done")
 
 
+def write_after_an_outside_commit():
+    with connection.cursor() as reading, connection.cursor() as cursor:
+        cursor.execute("INSERT INTO t VALUES ('one'), ('two')")
+        # Left unfinished: the connection keeps reading what it saw here.
+        reading.execute("SELECT writer FROM t")
+        raw = sqlite3.connect(path)
+        with raw:
+            raw.execute("DELETE FROM t")
+        raw.close()
+        cursor.execute("INSERT INTO t VALUES ('other')")
+
+
 def other():
     try:
-        if scenario.endswith("autocommit"):
+        if scenario == "stale snapshot":
+            write_after_an_outside_commit()
+        elif scenario.endswith("autocommit"):
             write("other")
         else:
             with transaction.atomic():
@@ -135,10 +149,17 @@ def heartbeat():
 
 
 beat = gevent.spawn(heartbeat)
-first = gevent.spawn(outside_holder if scenario.startswith("outside") else holder)
-gevent.sleep(0.05)
-second = gevent.spawn(other)
-gevent.joinall([first, second])
+if scenario == "stale snapshot":
+    writers = [other]
+else:
+    writers = [outside_holder if scenario.startswith("outside") else holder, other]
+running = []
+for writer in writers:
+    running.append(gevent.spawn(writer))
+    gevent.sleep(0.05)
+started = time.monotonic()
+gevent.joinall(running)
+waited = time.monotonic() - started
 done = True
 beat.join()
 
@@ -152,6 +173,7 @@ print(
             "rows": rows,
             "longest_gap": max(gaps),
             "busy_timeout": busy_timeouts[0],
+            "waited": waited,
         }
     )
 )
@@ -229,3 +251,9 @@ class WriteTurnTests(unittest.TestCase):
         self.assertEqual(outcome["errors"], ["other: database is locked"])
         self.assertEqual(outcome["rows"], ["holder"])
         self.assertEqual(outcome["busy_timeout"], 300)
+
+    def test_a_write_no_wait_can_help_is_refused_at_once(self):
+        outcome = self.run_worker("stale snapshot")
+
+        self.assertEqual(outcome["errors"], ["other: database is locked"])
+        self.assertLess(outcome["waited"], 1)

@@ -35,6 +35,10 @@ _READS = ("SELECT", "EXPLAIN")
 # Between two tries at a lock another process holds.
 _RETRY_SECONDS = 0.005
 
+# What waiting can end. SQLITE_BUSY_SNAPSHOT is not: the connection still reads
+# from before another's commit, and is refused for as long as it does.
+_LOCKED = ("SQLITE_BUSY", "SQLITE_BUSY_RECOVERY")
+
 _turns = {}
 
 
@@ -130,7 +134,7 @@ class TurnTakingCursor(SQLiteCursorWrapper):
                 try:
                     return super().execute(query, params)
                 except sqlite3.OperationalError as exc:
-                    locked = exc.sqlite_errorname.startswith("SQLITE_BUSY")
+                    locked = exc.sqlite_errorname in _LOCKED
                     if not locked or time.monotonic() > deadline:
                         raise
                 sleep(_RETRY_SECONDS)

@@ -34,12 +34,12 @@ def checkpoint_if_due(raw):
     if path not in _copying:
         from gevent import get_hub
 
-        _copying.add(path)
         get_hub().threadpool.spawn(_copy, path)
 
 
 def _copy(path):
     # Outside gevent: nothing here may log or take a lock gevent patched.
+    _copying.add(path)
     try:
         raw = sqlite3.connect(path, timeout=0)
         try:

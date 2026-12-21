@@ -14,6 +14,7 @@ never in the plan. So an index leaves after both were compared, with the
 statistics of ``ANALYZE`` and without.
 """
 
+from collections import Counter
 from unittest import skipUnless
 
 from django.apps import apps
@@ -122,6 +123,20 @@ SMALL = {
     "vault_vaultkeywrap": {"recipient_id", "vault_id"},
 }
 
+# Small tables again, where a foreign key has its own index and a declared one on
+# the same column: one of the two serves nothing.
+COPIES = {
+    "files_filelink": {"target_id"},
+    "mail_mailmessagelabel": {"label_id"},
+    "photos_album": {"group_id"},
+    "photos_albumshare": {
+        "shared_with_group_id",
+        "shared_with_id",
+        "shared_with_project_id",
+    },
+    "vault_vaultkeywrap": {"recipient_id"},
+}
+
 
 def _is_start_of(columns, others):
     """Whether *others* starts with *columns*, a b-tree reading both ways."""
@@ -130,13 +145,14 @@ def _is_start_of(columns, others):
 
 
 def _redundant(indexes):
-    """The columns of each of *indexes* that another one starts with.
+    """The columns of each of *indexes* that another one starts with, once per
+    index: a second copy of one that is listed is one more.
 
     A unique index is a rule on the rows and a partial one is smaller than any
     whole one, so neither is there twice, and a partial one stands in for none.
     """
     whole = {name: index for name, index in indexes.items() if not index["partial"]}
-    return {
+    return [
         ", ".join(column for column, _desc in index["columns"])
         for name, index in whole.items()
         if not index["unique"]
@@ -146,7 +162,7 @@ def _redundant(indexes):
             for other_name, other in whole.items()
             if other_name != name
         )
-    }
+    ]
 
 
 def _indexes(table):
@@ -172,33 +188,38 @@ def _indexes(table):
 
 def _own_models():
     """The models whose indexes are the project's to choose: not Django's, nor
-    the tables of a ``ManyToManyField``."""
+    the tables of a ``ManyToManyField``. A proxy has no table of its own."""
     return [
         model
         for model in apps.get_models()
         if model._meta.app_config.name.startswith("workspace.")
+        and not model._meta.proxy
     ]
 
 
 @skipUnless(connection.vendor == "sqlite", "Reads the indexes SQLite holds")
 class IndexTests(TestCase):
     def test_no_index_is_the_start_of_another_one(self):
-        found, listed = set(), set()
+        found, listed = Counter(), Counter()
         for model in _own_models():
             table = model._meta.db_table
-            found |= {f"{table} ({columns})" for columns in _redundant(_indexes(table))}
-        for tables in (NEEDED, SMALL):
+            found.update(
+                f"{table} ({columns})" for columns in _redundant(_indexes(table))
+            )
+        for tables in (NEEDED, SMALL, COPIES):
             for table, kept in tables.items():
-                listed |= {f"{table} ({columns})" for columns in kept}
+                listed.update(f"{table} ({columns})" for columns in kept)
 
         self.assertEqual(
             found - listed,
-            set(),
+            Counter(),
             "Another index starts with these columns. Pass db_index=False to "
             "the foreign key, or list the index above with what needs it.",
         )
         self.assertEqual(
-            listed - found, set(), "Gone, or alone now: take them off the lists."
+            listed - found,
+            Counter(),
+            "Gone, or alone now: take them off the lists.",
         )
 
     def test_a_foreign_key_without_its_index_is_served_by_another_one(self):
@@ -236,21 +257,24 @@ class RedundancyTests(SimpleTestCase):
         )
 
     def test_the_start_of_a_wider_index(self):
-        self.assertEqual(self._found({"columns": [("a", True), ("b", True)]}), {"a"})
+        self.assertEqual(self._found({"columns": [("a", True), ("b", True)]}), ["a"])
+
+    def test_two_copies_count_twice(self):
+        self.assertEqual(self._found({"columns": [("a", False)]}), ["a", "a"])
 
     def test_a_column_further_down_is_no_start(self):
-        self.assertEqual(self._found({"columns": [("b", False), ("a", False)]}), set())
+        self.assertEqual(self._found({"columns": [("b", False), ("a", False)]}), [])
 
     def test_a_partial_index_stands_in_for_nothing(self):
         wider = {"columns": [("a", False), ("b", False)], "partial": True}
-        self.assertEqual(self._found(wider), set())
+        self.assertEqual(self._found(wider), [])
 
     def test_a_unique_index_stands_in_and_is_never_redundant(self):
         pair = {"columns": [("a", False), ("b", False)], "unique": True}
         triple = {"columns": [("a", False), ("b", False), ("c", False)]}
-        self.assertEqual(self._found(pair, triple), {"a"})
+        self.assertEqual(self._found(pair, triple), ["a"])
 
     def test_two_columns_read_in_opposite_ways(self):
         pair = {"columns": [("a", False), ("b", False)]}
         mixed = {"columns": [("a", False), ("b", True), ("c", False)]}
-        self.assertEqual(self._found(pair, mixed), {"a"})
+        self.assertEqual(self._found(pair, mixed), ["a"])

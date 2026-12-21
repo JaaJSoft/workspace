@@ -117,3 +117,49 @@ class RasterizeSvgTests(SimpleTestCase):
     def test_a_document_that_cannot_be_drawn_says_so(self):
         with self.assertRaises(SvgError):
             rasterize_svg(b"not an svg")
+
+
+def _uses(target, count, level):
+    copies = "".join(f'<use href="#{target}"/>' for _ in range(count))
+    return f'<g id="{level}">{copies}</g>'
+
+
+class DrawingCostTests(SimpleTestCase):
+    def test_copies_of_copies_are_refused_before_drawing(self):
+        # Ten levels of ten copies: under 2 KB, ten billion shapes to draw.
+        levels = ['<g id="l0"><rect width="1" height="1"/></g>']
+        levels += [_uses(f"l{i - 1}", 10, f"l{i}") for i in range(1, 11)]
+        svg = f'<svg {NS} viewBox="0 0 10 10"><defs>{"".join(levels)}</defs>'
+        svg += '<use href="#l10"/></svg>'
+
+        with self.assertRaisesRegex(SvgError, "more than 20000 elements"):
+            rasterize_svg(svg.encode(), max_side=10)
+
+    def test_a_copy_of_its_own_container_is_refused(self):
+        svg = f'<svg {NS} viewBox="0 0 10 10"><g id="a"><use href="#a"/></g></svg>'
+
+        with self.assertRaisesRegex(SvgError, "contains it"):
+            rasterize_svg(svg.encode(), max_side=10)
+
+    def test_an_svg_inside_an_image_is_refused(self):
+        svg = (
+            f'<svg {NS} viewBox="0 0 10 10">'
+            '<image href="data:image/svg+xml;base64,PHN2Zy8+" width="5" height="5"/>'
+            "</svg>"
+        )
+
+        with self.assertRaisesRegex(SvgError, "embeds another SVG"):
+            rasterize_svg(svg.encode(), max_side=10)
+
+    def test_a_shape_reused_many_times_is_drawn(self):
+        dots = "".join(
+            f'<use xlink:href="#dot" x="{i % 10}" y="{i // 10}"/>' for i in range(100)
+        )
+        svg = (
+            f'<svg {NS} xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 10 10">'
+            f'<defs><rect id="dot" width="0.5" height="0.5"/></defs>{dots}</svg>'
+        )
+
+        image = _image(rasterize_svg(svg.encode(), max_side=20))
+
+        self.assertEqual(image.getpixel((0, 0)), (0, 0, 0))

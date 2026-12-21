@@ -8,6 +8,11 @@ from defusedxml.ElementTree import ParseError, fromstring
 
 SVG_NAMESPACE = "http://www.w3.org/2000/svg"
 SVG_MIME_TYPE = "image/svg+xml"
+# A drawing a person makes holds hundreds of elements, a detailed map thousands.
+MAX_DRAWN_ELEMENTS = 20_000
+
+_USE = f"{{{SVG_NAMESPACE}}}use"
+_XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
 
 _NUMBER = re.compile(r"^\s*([0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?)\s*(?:px)?\s*$")
 
@@ -68,16 +73,72 @@ def _proportions(root):
     return (box[2], box[3]) if box else (1.0, 1.0)
 
 
+def _referenced(element, by_id):
+    if element.tag != _USE:
+        return None
+    target = element.get("href") or element.get(_XLINK_HREF) or ""
+    return by_id.get(target[1:]) if target.startswith("#") else None
+
+
+def check_drawing_cost(root):
+    """Refuse *root* when drawing it goes through more than
+    ``MAX_DRAWN_ELEMENTS`` elements, each ``<use>`` counting as all it copies.
+
+    A few ``<use>`` copying each other level by level make a document of a
+    few hundred bytes that cairosvg draws until its own limit of 100 000
+    copies, some 20 seconds later. This refuses it before drawing anything.
+    Each element is counted once, so the count stays linear in the document
+    even when the drawing is not.
+    """
+    by_id = {}
+    for element in root.iter():
+        if element.get("id"):
+            by_id.setdefault(element.get("id"), element)
+        link = element.get("href") or element.get(_XLINK_HREF) or ""
+        # Drawn by a renderer of its own, outside this count.
+        if link.strip().lower().startswith("data:image/svg"):
+            raise SvgError("it embeds another SVG document as an image")
+
+    drawn = {}
+    on_path = set()
+    stack = [(root, False)]
+    while stack:
+        element, counted_below = stack.pop()
+        if counted_below:
+            on_path.discard(element)
+            target = _referenced(element, by_id)
+            total = 1 + sum(drawn[child] for child in element)
+            total += drawn[target] if target is not None else 0
+            if total > MAX_DRAWN_ELEMENTS:
+                raise SvgError(
+                    f"drawing it takes more than {MAX_DRAWN_ELEMENTS} elements, "
+                    "copies made by <use> included"
+                )
+            drawn[element] = total
+        elif element in on_path:
+            raise SvgError("a <use> copies an element that contains it")
+        elif element not in drawn:
+            on_path.add(element)
+            stack.append((element, True))
+            stack.extend((child, False) for child in element)
+            target = _referenced(element, by_id)
+            if target is not None:
+                stack.append((target, False))
+
+
 def rasterize_svg(data, *, max_side=1024):
     """A PNG of *data* on white, its longest side *max_side* pixels.
 
     The size is fixed here and never read from the document, so a drawing
-    declaring itself 100000 pixels wide costs what any other does. Nothing
+    declaring itself 100000 pixels wide costs what any other does, and one
+    that draws too many elements is refused (``check_drawing_cost``). Nothing
     outside the document is fetched: cairosvg's safe mode reads data URLs only.
     """
     import cairosvg
 
-    width, height = _proportions(parse_svg(data))
+    root = parse_svg(data)
+    check_drawing_cost(root)
+    width, height = _proportions(root)
     scale = max_side / max(width, height)
     try:
         return cairosvg.svg2png(

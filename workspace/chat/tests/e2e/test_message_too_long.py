@@ -135,6 +135,9 @@ class MessageTooLongTests(PlaywrightTestCase):
         expect(composer).to_be_focused()
         self.page.keyboard.press("ArrowUp")
         expect(composer).to_have_value("short")
+        # The caret is placed a tick after the text shows: landing inside fill(),
+        # it drops the selection and the new text is appended to the old one.
+        self.page.evaluate("() => Alpine.nextTick()")
         composer.fill(self.long_body)
 
         expect(self.page.get_by_text("13 characters too many")).to_be_visible()

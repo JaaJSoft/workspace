@@ -803,7 +803,9 @@ window.fileViewerInline = function fileViewerInline(options) {
       if (this._initialized) return;
       this._listen(this.$refs.frame);
       if (this.slideshowEnabled) this._listenSlideshow();
+      // A back still asking the editor is settled by nav:restore, once answered.
       this._on(window, 'nav:change', () => {
+        if (this._viewerLeaveAsked) return;
         if (this.open && !new URLSearchParams(window.location.search).has('open')) {
           this._dismiss();
         }

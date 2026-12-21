@@ -19,7 +19,8 @@ window.coalesceCalls = function coalesceCalls(fn, { wait, maxWait }) {
 
 // The files below the entries of a drop (FileSystemEntry), each as
 // { file, dir }, dir being the '/'-separated path of its folder from the
-// drop: a dropped folder is the first segment of its files' dir. A folder's
+// drop: a dropped folder is the first segment of its files' dir. Every folder
+// also comes as { dir } alone, so an empty one is created too. A folder's
 // reader hands its children over in batches until one comes back empty. A
 // file the system will not read is left out and counted in `unread`.
 async function readDroppedTree(roots) {
@@ -38,6 +39,7 @@ async function readDroppedTree(roots) {
     }
     if (!entry.isDirectory) return;
     const path = dir ? `${dir}/${entry.name}` : entry.name;
+    entries.push({ dir: path });
     const reader = entry.createReader();
     for (;;) {
       let batch;
@@ -425,15 +427,15 @@ window.fileBrowser = function fileBrowser() {
     },
 
     // Uploads *entries* ({ file, dir }, dir being the '/'-separated folder
-    // path of the file below *folderId*), recreating every folder of the tree
-    // first. A folder that already exists under the same name is reused, so
+    // path of the file below *folderId*; { dir } alone for a folder to create
+    // even if empty), recreating every folder of the tree first. A folder that already exists under the same name is reused, so
     // uploading a folder again merges into it and the file collisions are
     // decided as usual, folder by folder.
     async uploadTree(entries, folderId = this.currentFolder || null) {
       const byDir = new Map();
       for (const entry of entries) {
         if (!byDir.has(entry.dir)) byDir.set(entry.dir, []);
-        byDir.get(entry.dir).push(entry.file);
+        if (entry.file) byDir.get(entry.dir).push(entry.file);
       }
       const folderIds = new Map([['', folderId]]);
       const childFolders = new Map();
@@ -462,7 +464,7 @@ window.fileBrowser = function fileBrowser() {
           window.AppAlert.error(error.message || gettext('Failed to create folder'));
           return;
         }
-        await this.uploadFiles(files, target);
+        if (files.length) await this.uploadFiles(files, target);
       }
       // The files show as they go up; the new folders show now.
       this.refreshFolderBrowser();
@@ -699,6 +701,8 @@ window.fileBrowser = function fileBrowser() {
         if (files.length) await this.uploadFiles(files);
         return;
       }
+      // Navigating while the tree is read must not move where it lands.
+      const destination = this.currentFolder || null;
       const { entries, unread } = await readDroppedTree(roots);
       if (unread) {
         window.AppAlert.warning(interpolate(ngettext(
@@ -707,7 +711,7 @@ window.fileBrowser = function fileBrowser() {
           unread,
         ), { count: unread }, true));
       }
-      if (entries.length) await this.uploadTree(entries);
+      if (entries.length) await this.uploadTree(entries, destination);
     },
 
     async renameItem(uuid, newName) {

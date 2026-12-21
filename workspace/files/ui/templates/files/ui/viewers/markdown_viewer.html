@@ -217,6 +217,8 @@
     let _noteLinkOut = null;
     // The save under way, which a later one waits for: it moves baseHash.
     let _pendingSave = null;
+    // What the user chose to lose when the close asked: never written after.
+    let _discardedContent = null;
 
     // The eight personal files an autocomplete offers: the best matches of
     // a query, the most recently changed ones before any.
@@ -501,6 +503,7 @@
       },
 
       save(opts) {
+        if (_pendingSave) return _pendingSave;
         const run = this._save(opts);
         _pendingSave = run;
         return run.finally(function() {
@@ -530,7 +533,7 @@
           await this.save();
           if (!this._hasUnsaved()) return true;
         }
-        return AppDialog.confirm({
+        const discard = await AppDialog.confirm({
           title: '{{ unsaved_title|escapejs }}',
           message: '{{ unsaved_message|escapejs }}',
           okLabel: '{{ discard_label|escapejs }}',
@@ -539,6 +542,8 @@
           icon: 'triangle-alert',
           iconClass: 'bg-warning/15 text-warning',
         });
+        if (discard && _crepe) _discardedContent = _crepe.getMarkdown();
+        return discard;
       },
 
       // A close that did not ask first (the notes page switching notes)
@@ -548,6 +553,7 @@
         if (!this._hasUnsaved() || this.staleConflict || this.lockOwner) return null;
         const self = this;
         const content = _crepe.getMarkdown();
+        if (content === _discardedContent) return null;
         return (_pendingSave || Promise.resolve()).then(function() {
           if (content === self.originalContent) return;
           return window.fileActions.saveContent(self.fileUuid, content, 'text/markdown', self.baseHash)

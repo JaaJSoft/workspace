@@ -393,3 +393,52 @@ test('dropped files without a folder go up as before', async () => {
 
   assert.deepEqual(sent.map((xhr) => `${xhr.form.parent}/${xhr.form.name}`), ['folder-a/one.txt', 'folder-a/two.txt']);
 });
+
+test('an empty folder dropped from the system is created, and so is an empty subfolder', async () => {
+  const created = [];
+  const fetch = async (url, options = {}) => {
+    if (options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      created.push(`${body.parent}/${body.name}`);
+      return { ok: true, json: async () => ({ uuid: `${body.name}-uuid` }) };
+    }
+    return listPage([]);
+  };
+  const { browser, sent } = makePage({ folder: 'folder-a', fetch });
+  Object.defineProperty(browser, 'canUpload', { get: () => true });
+  browser.refreshFolderBrowser = () => {};
+
+  await browser.onFileDrop(dropOf([droppedEntry('Empty', {}), droppedEntry('Trip', { 'a.jpg': undefined, later: {} })]));
+  sent.forEach((xhr, i) => xhr.respond(201, { uuid: `u${i}`, name: xhr.form.name }));
+  await settle();
+
+  assert.deepEqual(created, ['folder-a/Empty', 'folder-a/Trip', 'Trip-uuid/later']);
+  assert.deepEqual(sent.map((xhr) => `${xhr.form.parent}/${xhr.form.name}`), ['Trip-uuid/a.jpg']);
+});
+
+test('a dropped folder lands where it was dropped, even if the user moves on while it is read', async () => {
+  const created = [];
+  const fetch = async (url, options = {}) => {
+    if (options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      created.push(`${body.parent}/${body.name}`);
+      return { ok: true, json: async () => ({ uuid: `${body.name}-uuid` }) };
+    }
+    return listPage([]);
+  };
+  const { browser, sent, state } = makePage({ folder: 'folder-a', fetch });
+  Object.defineProperty(browser, 'canUpload', { get: () => true });
+  browser.refreshFolderBrowser = () => {};
+  const trip = droppedEntry('Trip', { 'a.jpg': undefined });
+  const createReader = trip.createReader;
+  trip.createReader = () => {
+    state.folder = 'folder-b';
+    return createReader();
+  };
+
+  await browser.onFileDrop(dropOf([trip]));
+  await settle();
+
+  assert.deepEqual(created, ['folder-a/Trip']);
+  assert.deepEqual(sent.map((xhr) => `${xhr.form.parent}/${xhr.form.name}`), ['Trip-uuid/a.jpg']);
+});

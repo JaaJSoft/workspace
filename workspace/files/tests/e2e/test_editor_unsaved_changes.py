@@ -108,3 +108,94 @@ class EditorUnsavedChangesTests(PlaywrightTestCase):
         expect(viewer.locator(".ProseMirror")).to_have_count(0)
         expect(self.page.locator(CONFIRM)).to_be_hidden()
         self.assertIn(b"Text more", self._blob(file_obj))
+
+    def _type_in_markdown(self, viewer, text):
+        editor = viewer.locator(".ProseMirror").first
+        expect(editor).to_be_visible(timeout=20000)
+        editor.click()
+        self.page.keyboard.press("Control+End")
+        self.page.keyboard.type(text)
+
+    def test_closing_markdown_during_a_save_waits_for_it(self):
+        """A second Ctrl+S while the first is under way must not make the
+        close forget the first and report the changes as lost."""
+        file_obj, viewer = self._open("draft.md", b"# Draft\n\nText\n", "text/markdown")
+        held = []
+
+        def hold_first_save(route):
+            if route.request.method == "PUT" and not held:
+                held.append(route)
+            else:
+                route.continue_()
+
+        self.page.route("**/content", hold_first_save)
+        self._type_in_markdown(viewer, " more")
+        with self.page.expect_request(lambda r: r.method == "PUT"):
+            self.page.keyboard.press("Control+s")
+        self.page.keyboard.press("Control+s")
+        self.page.keyboard.press("Escape")
+        self.page.wait_for_timeout(300)
+        held[0].continue_()
+
+        expect(viewer.locator(".ProseMirror")).to_have_count(0)
+        expect(self.page.locator(CONFIRM)).to_be_hidden()
+        self.assertIn(b"Text more", self._blob(file_obj))
+
+    def test_markdown_changes_discarded_on_close_are_not_saved_after(self):
+        file_obj, viewer = self._open("draft.md", b"# Draft\n\nText\n", "text/markdown")
+        puts = []
+
+        def fail_first_save(route):
+            if route.request.method != "PUT":
+                route.continue_()
+                return
+            puts.append(route.request.url)
+            if len(puts) == 1:
+                route.fulfill(status=500, body="")
+            else:
+                route.continue_()
+
+        self.page.route("**/content", fail_first_save)
+        self._type_in_markdown(viewer, " more")
+        self.page.keyboard.press("Escape")
+        confirm = self.page.locator(CONFIRM)
+        expect(confirm).to_be_visible()
+        confirm.get_by_role("button", name="Discard changes").click()
+
+        expect(viewer.locator(".ProseMirror")).to_have_count(0)
+        self.page.wait_for_timeout(1000)
+        self.assertEqual(len(puts), 1)
+        self.assertEqual(self._blob(file_obj), b"# Draft\n\nText\n")
+
+    def test_back_over_unsaved_text_keeps_the_editor_until_answered(self):
+        file_obj = tree.create_file(
+            self.owner,
+            "todo.txt",
+            content=ContentFile(b"buy milk\n", name="todo.txt"),
+            mime_type="text/plain",
+        )
+        self.page.goto(f"{self.live_server_url}/files")
+        self.page.evaluate("document.getElementById('djDebugRoot')?.remove()")
+        self.page.locator(
+            f'#listing-items [data-uuid="{file_obj.uuid}"] span[title="todo.txt"]'
+        ).first.click()
+        viewer = self.page.locator(VIEWER)
+        expect(viewer.locator("h3")).to_have_text("todo.txt")
+        self._type_in_text_editor(viewer, "eggs ")
+
+        self.page.go_back()
+        confirm = self.page.locator(CONFIRM)
+        expect(confirm).to_be_visible()
+        # Still on screen while the question is open.
+        expect(viewer.locator(".monaco-editor").first).to_be_visible()
+        confirm.get_by_role("button", name="Keep editing").click()
+
+        expect(confirm).to_be_hidden()
+        expect(viewer.locator(".monaco-editor").first).to_be_visible()
+        self.assertIn(f"open={file_obj.uuid}", self.page.url)
+        with self.page.expect_response(
+            lambda r: r.request.method == "PUT" and r.url.endswith("/content")
+        ):
+            viewer.locator(".monaco-editor textarea").first.focus()
+            self.page.keyboard.press("Control+s")
+        self.assertEqual(self._blob(file_obj), b"eggs buy milk\n")

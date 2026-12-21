@@ -9,16 +9,20 @@ equality on an indexed column for a better start than the matches.
 
 import re
 from unittest import skipUnless
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.db import connection
 from django.test import TestCase
+from rest_framework.test import APIClient
 
+from workspace.chat.services.message_search import search_messages_qs
 from workspace.common.search import apply_fulltext, fts5_available
 from workspace.core.module_registry import SearchScope, registry
 from workspace.files.models import File
 from workspace.files.services.search_index import FILES_FTS
+from workspace.mail.models import MailAccount, MailFolder
 from workspace.projects.services.projects import create_project
 
 User = get_user_model()
@@ -99,6 +103,37 @@ class SearchReadsTheMatchesTests(TestCase):
             )
         }
         self.assertEqual(searching, PROVIDERS | {"projects"})
+
+    def test_a_search_in_one_conversation_folder_or_account(self):
+        # Only the index of that column alone holds the rowid next to it. The
+        # wider ones that start with it read the whole conversation or folder.
+        account = MailAccount.objects.create(
+            owner=self.user,
+            email="alice@example.com",
+            imap_host="imap.example.com",
+            smtp_host="smtp.example.com",
+            username="alice@example.com",
+        )
+        folder = MailFolder.objects.create(
+            account=account, name="INBOX", display_name="Inbox"
+        )
+        client = APIClient()
+        client.force_authenticate(self.user)
+        searches = {
+            "conversation_id": lambda: list(
+                search_messages_qs(self.user, "treasurer", conversation_id=uuid4())
+            ),
+            "folder_id": lambda: client.get(
+                "/api/v1/mail/messages", {"q": "treasurer", "folder": folder.pk}
+            ),
+            "account_id": lambda: client.get(
+                "/api/v1/mail/messages", {"q": "treasurer", "account": account.pk}
+            ),
+        }
+        for column, search in searches.items():
+            with self.subTest(column=column):
+                [read] = _reads_of_the_searched_table(search)
+                self.assertIn(f"({column}=? AND rowid=?)", read)
 
     def test_an_indexed_condition_on_the_files_is_a_worse_start(self):
         # The control: what the notes search must not do, seen by the same check.

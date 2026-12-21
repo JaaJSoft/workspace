@@ -1059,6 +1059,20 @@ File.objects.filter(pk__in=_live_shares(shares).values("file_id"))
 - Reach for the access helpers first (`shared_files_qs`, `accessible_file_ids`, `user_files_qs`, `user_group_files_qs`): they already avoid it.
 - A query that reads files is tested on its plan, not on a query count or a timing. `instance_walks(run)` from `workspace/files/tests/plans.py` runs the call, explains every `SELECT` it made and returns the steps that scan `files_file` or read it from the `deleted_at` index: assert it returns nothing. Keep a control test next to it that runs the old shape and sees the walk, so the assertion is known to bite (`photos/tests/test_library_plans.py`, `files/tests/test_request_cost.py::SharedFilesPlanTests`). The test database has no statistics, which is the case that breaks.
 
+### Indexes - one that starts another is a copy to write, not always one to drop
+
+A foreign key brings its own index, and an index on `(file, -created_at)` starts with the same column: every insert then writes both, about one page of WAL each. When a new index starts with a foreign key's column, the foreign key takes `db_index=False`. `core/tests/test_redundant_indexes.py` fails on an index that is the start of another one and is not on its lists, and on a foreign key without an index that nothing else serves.
+
+Dropping one that has been there is another matter, because on SQLite `(a)` is more than the start of `(a, b)`. Every index ends with the rowid, so it is really `(a, rowid)`:
+
+- A full-text search in one conversation, folder or account looks each match up by `a=? AND rowid=?`. Only the narrow index can: without it the search reads the whole folder (3,000 steps became 518,000).
+- It reads the rows in the order the table stores them. `(a, b)` does too when `b` grows with the insertions (`created_at`), and jumps around the table when it does not (`size`, `updated_at`): the same plan, the same steps, four times the pages.
+
+**Rules:**
+
+- Compare the plans **and the pages read**, on a large database, with the statistics of `ANALYZE` and without: SQLite chooses differently in each. The queries the tests make are not enough, combine the filters of the lists that read the table.
+- Drop the index alone: `RunSQL("DROP INDEX ...")` in a `SeparateDatabaseAndState` whose state operation is the `AlterField` (`files/migrations/0087_drop_fileevent_file_index.py`). A plain `AlterField` has SQLite rebuild the table, which takes its full-text triggers away, and PostgreSQL create the foreign key again.
+
 ### Prefetch - a page view opts in with `@prefetchable`, never by default
 
 `base.html` renders Speculation Rules (`{% speculation_rules %}`): hovering a link to a prefetchable page downloads it ahead of the click. The view therefore runs for someone who may never open the page, so only views marked `@prefetchable` (`workspace/common/prefetch.py`) take part. The decorator is the only list: the rules name the paths of the marked routes without a parameter (walked from the resolver, reversed with `reverse()`), and `PrefetchGateMiddleware` refuses a speculative request (`Sec-Purpose: prefetch`) for any other view with a 403, before it runs. Never mirror the list on links or in a template.

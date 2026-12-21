@@ -477,6 +477,10 @@ window.fileTableControls = function fileTableControls() {
     // browser's own menu.
     openBackgroundContextMenu(event) {
       if (event.target.closest('button, a, input, select, textarea')) return;
+      // A view gathering items from elsewhere (Recent, Shared with me, the
+      // trash) has no folder to create in or paste into, nor a New menu:
+      // it keeps the browser's own menu.
+      if (!document.getElementById('file-upload-input')) return;
 
       event.preventDefault();
       // Dispatch event for background context menu

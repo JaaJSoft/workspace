@@ -21,7 +21,7 @@ function finished(kind, counts, errors = []) {
   };
 }
 
-function makeBrowser({ currentFolder = '', clipboard = {}, report, refusal = null, prefs = { nameCollision: 'keep_both' } }) {
+function makeBrowser({ currentFolder = '', clipboard = {}, report, refusal = null, prefs = { nameCollision: 'keep_both' }, folderView = true }) {
   const alerts = [];
   const requests = [];
   const events = [];
@@ -36,8 +36,12 @@ function makeBrowser({ currentFolder = '', clipboard = {}, report, refusal = nul
     propertiesPanelMixin: () => ({}),
     document: {
       addEventListener: () => {},
-      getElementById: (id) =>
-        id === 'folder-browser' ? { dataset: { folder: currentFolder } } : null,
+      getElementById: (id) => {
+        if (id === 'folder-browser') return { dataset: { folder: currentFolder } };
+        // The New menu's input, there in a view that is a folder.
+        if (id === 'file-upload-input') return folderView ? {} : null;
+        return null;
+      },
       querySelector: () => null,
     },
     CSS: { escape: String },
@@ -367,4 +371,17 @@ test('pasting into a folder of the listing moves the items there, not into the f
     items: [{ uuid: 'a', on_conflict: 'rename' }],
     target: 'picked',
   }]]);
+});
+
+test('Ctrl+V in a view that is no folder (Recent, Shared with me) pastes nothing', async () => {
+  const items = [{ uuid: 'a', name: 'report.pdf', nodeType: 'file', sourceFolder: 'src' }];
+  const { browser, posted } = makeBrowser({
+    folderView: false,
+    clipboard: { getItems: () => items, isCopy: () => false },
+    report: finished('move', { done: 1 }),
+  });
+
+  await browser.pasteFromClipboard();
+
+  assert.deepEqual(posted(), []);
 });

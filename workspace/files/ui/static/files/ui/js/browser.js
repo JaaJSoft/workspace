@@ -1107,7 +1107,8 @@ window.fileBrowser = function fileBrowser() {
       });
     },
 
-    // Into the folder named, the one on screen when none is.
+    // Into the folder named, the one on screen when none is: never into a
+    // view that is no folder (Recent, Shared with me), which takes nothing.
     async pasteFromClipboard(targetFolder) {
       const items = window.fileClipboard.getItems();
       const listing = window.fileClipboard.getListing();
@@ -1115,6 +1116,7 @@ window.fileBrowser = function fileBrowser() {
         window.AppAlert.warning(gettext('Clipboard is empty'));
         return;
       }
+      if (!targetFolder && !this.canUpload) return;
 
       const isCopy = window.fileClipboard.isCopy();
       const target = targetFolder || this.currentFolder || null;

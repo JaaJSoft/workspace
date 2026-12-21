@@ -10,6 +10,21 @@ from django.test import SimpleTestCase
 # This test closes the loop: every such literal found in the services must
 # resolve to an actual rule in the built CSS.
 _CLASS_RE = re.compile(r"\b(?:fill|stroke)-[a-z][a-z0-9-]*(?:/\d+)?\b")
+# SVG properties with the same prefix, which a service writing SVG names
+# (ai/services/drawing.py): Tailwind has no class of these names.
+_SVG_PROPERTIES = frozenset(
+    {
+        "fill-opacity",
+        "fill-rule",
+        "stroke-dasharray",
+        "stroke-dashoffset",
+        "stroke-linecap",
+        "stroke-linejoin",
+        "stroke-miterlimit",
+        "stroke-opacity",
+        "stroke-width",
+    }
+)
 
 
 def _chart_service_files():
@@ -27,7 +42,8 @@ class ChartClassesCompiledTests(SimpleTestCase):
         for path in _chart_service_files():
             if not path.is_file():
                 continue
-            classes.update(_CLASS_RE.findall(path.read_text(encoding="utf-8")))
+            found = _CLASS_RE.findall(path.read_text(encoding="utf-8"))
+            classes.update(set(found) - _SVG_PROPERTIES)
 
         self.assertTrue(classes, "expected at least one fill-/stroke- class literal")
         missing = [

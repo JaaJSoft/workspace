@@ -332,6 +332,17 @@ class MultiStepInstructionsTests(TestCase):
         self.assertIn("## Diagrams", self.system)
         self.assertIn(f"language is {DIAGRAM_LANGUAGE}", self.system)
 
+    def test_the_bot_is_shown_the_fence_a_diagram_opens_with(self):
+        # Next to the SVG tool, gemma4 wrote <mermaid> tags 3 times in 5 until
+        # the fence was spelled out.
+        self.assertIn(f"opens with ```{DIAGRAM_LANGUAGE} on a line", self.system)
+
+    def test_a_picture_no_diagram_covers_goes_to_a_tool_that_exists(self):
+        from workspace.ai.tool_registry import tool_registry
+
+        self.assertIn("with the draw_svg tool", self.system)
+        self.assertIn("draw_svg", [t.name for t in tool_registry.get_all()])
+
 
 class _Notes(ToolProvider):
     instructions = "## Notes\nWrite a note for anything worth keeping."

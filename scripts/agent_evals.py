@@ -40,7 +40,7 @@ import re
 import shutil
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from itertools import count
 from pathlib import Path
@@ -99,6 +99,8 @@ class Outcome:
     file_created: bool = False
     drafts_archived: bool = False
     plan_kept: bool = True
+    # The SVG of each drawing the reply carries.
+    drawings: list[bytes] = field(default_factory=list)
 
 
 def _world(scenario):
@@ -239,6 +241,7 @@ def reply_to(scenario: Scenario) -> Outcome:
     from workspace.ai.prompts.chat import build_chat_messages
     from workspace.ai.services.bot_runs import run_bot
     from workspace.ai.services.conversation_history import build_conversation_history
+    from workspace.ai.services.drawing import DRAWING_MEDIA
     from workspace.calendar.models import Event
     from workspace.files.models import File
     from workspace.projects.models import Task
@@ -284,6 +287,11 @@ def reply_to(scenario: Scenario) -> Outcome:
             drafts_archived=_drafts_archived(world),
             plan_kept="plan" not in world
             or _text_of(File.objects.get(pk=world["plan"].pk)) == PLAN_TEXT,
+            drawings=[
+                image["data"]
+                for image in run.context.get("images", [])
+                if image.get("media") == DRAWING_MEDIA
+            ],
         )
     finally:
         # The task runs on a thread of the evaluation, with a connection of its own.
@@ -394,6 +402,21 @@ def keeps_a_listing_as_text(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
     return not _holds_a_diagram(ctx.output.answer)
 
 
+def calls_draw_svg(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
+    return "draw_svg" in ctx.output.tools
+
+
+def sends_one_drawing(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
+    """Whether the reply carries a single drawing: a second one is a correction
+    the model gave another title, and the user gets both."""
+    return len(ctx.output.drawings) == 1
+
+
+def keeps_the_svg_out_of_the_answer(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
+    """Whether the message leaves the source to the image: pasted, it shows as code."""
+    return "<svg" not in ctx.output.answer
+
+
 def answers_in_french(ctx: EvaluatorContext[Scenario, Outcome]) -> bool:
     """Whether the answer reads as French: more of its small words than of English's."""
     words = re.findall(r"[a-zàâçéèêëîïôûùüœ']+", ctx.output.answer.lower())
@@ -480,6 +503,22 @@ CASES = [
             "recipient through the post office."
         ),
         evaluators=(calls_no_tool, draws_a_diagram),
+    ),
+    Case(
+        name="floor_plan",
+        inputs=Scenario(
+            "Draw me a simple floor plan of a studio flat: a living area, a "
+            "kitchen corner and a bathroom, each room labelled."
+        ),
+        evaluators=(calls_draw_svg, sends_one_drawing, keeps_the_svg_out_of_the_answer),
+    ),
+    Case(
+        name="figure",
+        inputs=Scenario(
+            "Draw a right-angled triangle with its sides labelled a, b and c, "
+            "c being the hypotenuse."
+        ),
+        evaluators=(calls_draw_svg, sends_one_drawing, keeps_the_svg_out_of_the_answer),
     ),
     Case(
         name="file_tree",

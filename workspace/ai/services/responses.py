@@ -131,7 +131,11 @@ def post_bot_message(conversation, bot_user, run, ai_task, *, body=None):
     created_attachments = []
     for i, img in enumerate(pending):
         data = img["data"]
-        label, mime_type, category, extension = _describe_image(data)
+        # A tool that wrote the bytes itself knows their type: a short SVG
+        # read by Magika may pass for XML.
+        label, mime_type, category, extension = img.get("media") or _describe_image(
+            data
+        )
         slug = img.get("prompt", "image")[:60].strip().replace(" ", "_")
         slug = "".join(c for c in slug if c.isalnum() or c in "_-")
         suffix = f"_{i + 1}" if len(pending) > 1 else ""

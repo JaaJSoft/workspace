@@ -44,6 +44,8 @@ dependencies = [
     # is GPL-3.0. Its wheels carry many other codecs, all permissive.
     "imagecodecs>=2026.11.11",
     "cairosvg>=2.9.1",
+    # SVG a bot or a user wrote, parsed with no entity and no external reference
+    "defusedxml>=0.7.1",
     # mail
     # IMAP client (pure Python): parsed responses, modified UTF-7 folder names
     "imapclient>=4.3.0",

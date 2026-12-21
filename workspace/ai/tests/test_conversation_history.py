@@ -159,6 +159,27 @@ def attach_image(message, name="pic.png", ai_description=""):
     return att
 
 
+SVG_BYTES = (
+    b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10">'
+    b'<rect width="10" height="10" fill="red"/></svg>'
+)
+
+
+def attach_svg(message, name="plan.svg", data=SVG_BYTES, ai_description=""):
+    att = MessageAttachment(
+        message=message,
+        original_name=name,
+        mime_type="image/svg+xml",
+        type="svg",
+        category="image",
+        size=len(data),
+        ai_description=ai_description,
+    )
+    att.file.save(name, ContentFile(data), save=False)
+    att.save()
+    return att
+
+
 def image_parts(content):
     if not isinstance(content, list):
         return []
@@ -312,6 +333,30 @@ class VisualWindowTests(TestCase):
         user_flat = text_sent(history, "user")
         self.assertIn("[image: generated.png - A blue circle.]", user_flat)
         self.assertIn("[Images sent by the assistant in the message above]", user_flat)
+
+    def test_an_svg_is_shown_as_a_picture_of_it(self):
+        # A backend decodes rasters only: sent as it is, an SVG fails the request.
+        m = Message.objects.create(
+            conversation=self.conv, author=self.user, body="look"
+        )
+        attach_svg(m)
+
+        ((_, content),) = turns_with_pixels(self._history())
+
+        (image,) = image_parts(content)
+        self.assertEqual(image.media_type, "image/png")
+        self.assertTrue(image.data.startswith(b"\x89PNG"))
+
+    def test_an_svg_that_cannot_be_drawn_is_described_instead(self):
+        m = Message.objects.create(
+            conversation=self.conv, author=self.user, body="look"
+        )
+        attach_svg(m, data=b"<svg>broken", ai_description="A floor plan.")
+
+        history = self._history()
+
+        self.assertEqual(turns_with_pixels(history), [])
+        self.assertIn("[image: plan.svg - A floor plan.]", text_sent(history))
 
     def test_unreadable_in_window_image_degrades_to_caption(self):
         m = Message.objects.create(

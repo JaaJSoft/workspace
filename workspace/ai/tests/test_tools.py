@@ -417,6 +417,30 @@ class EditImageSameTurnTests(TestCase):
         self.assertIn("Image edited successfully", result)
         self.assertEqual(context["images"][-1]["data"], b"EDITED")
 
+    def test_a_drawing_is_edited_from_a_picture_of_it(self):
+        # An image model decodes rasters only: sent as SVG, the edit fails.
+        from workspace.ai.services.drawing import DRAWING_MEDIA, prepare_drawing
+        from workspace.ai.tools import EditImageParams
+
+        drawing = prepare_drawing(_svg())
+        context = {
+            "images": [{"data": drawing.svg, "prompt": "house", "media": DRAWING_MEDIA}]
+        }
+        with patch(
+            "workspace.ai.services.image.ai_edit_image", return_value=b"EDITED"
+        ) as mock_edit:
+            ImageToolProvider().edit_image(
+                tool_context(
+                    user=self.user,
+                    bot=self.bot_user,
+                    conversation_id=str(self.conv.pk),
+                    context=context,
+                ),
+                EditImageParams(prompt="paint it red"),
+            )
+
+        self.assertTrue(mock_edit.call_args[0][0].startswith(b"\x89PNG"))
+
 
 def _fake_image_client(b64):
     response = SimpleNamespace(data=[SimpleNamespace(b64_json=b64)])
@@ -482,6 +506,97 @@ class GenerateImageVisionTests(TestCase):
         self.assertEqual(result, "Image generated successfully for: a cat")
 
 
+SVG_NS = 'xmlns="http://www.w3.org/2000/svg"'
+
+
+def _svg(shapes='<rect x="5" y="5" width="20" height="20" fill="navy"/>'):
+    return f'<svg {SVG_NS} viewBox="0 0 100 50">{shapes}</svg>'
+
+
+class DrawSvgTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="drawu", password="pw")
+        self.bot_user = User.objects.create_user(username="drawbot", password="pw")
+        self.conv = Conversation.objects.create(
+            kind=Conversation.Kind.DM, created_by=self.user
+        )
+
+    def _draw(self, context, title="A house", svg=None, conversation=True):
+        return run_tool(
+            "draw_svg",
+            {"title": title, "svg": svg or _svg()},
+            user=self.user,
+            bot=self.bot_user,
+            conversation_id=str(self.conv.pk) if conversation else None,
+            context=context,
+        )
+
+    def test_the_drawing_is_attached_to_the_reply_as_svg(self):
+        context = {}
+
+        self._draw(context)
+
+        (image,) = context["images"]
+        self.assertEqual(image["prompt"], "A house")
+        self.assertEqual(image["media"][1], "image/svg+xml")
+        self.assertTrue(image["data"].startswith(b"<svg "))
+        self.assertEqual(image["call_id"], "call_test")
+
+    def test_a_vision_bot_sees_what_it_drew(self):
+        BotProfile.objects.create(user=self.bot_user, supports_vision=True)
+
+        result = self._draw({})
+
+        self.assertIsInstance(result, ToolReturn)
+        (image,) = result.content
+        self.assertEqual(image.media_type, "image/png")
+        self.assertTrue(image.data.startswith(b"\x89PNG"))
+        self.assertIn("same title", result.return_value)
+
+    def test_a_bot_without_vision_is_told_it_is_sent(self):
+        BotProfile.objects.create(user=self.bot_user, supports_vision=False)
+
+        result = self._draw({})
+
+        self.assertTrue(
+            result.startswith('The drawing "A house" is attached to your reply')
+        )
+        self.assertIn("without writing its SVG", result)
+
+    def test_redrawn_under_the_same_title_it_replaces_the_first(self):
+        context = {}
+        self._draw(context, title="A house")
+        self._draw(context, title="A tree")
+
+        self._draw(
+            context, title="a  HOUSE", svg=_svg('<circle cx="50" cy="25" r="9"/>')
+        )
+
+        self.assertEqual(
+            [i["prompt"] for i in context["images"]], ["A tree", "a HOUSE"]
+        )
+        self.assertIn(b"<circle", context["images"][-1]["data"])
+
+    def test_a_generated_image_of_the_same_name_is_kept(self):
+        context = {"images": [{"data": b"PNG", "prompt": "A house"}]}
+
+        self._draw(context, title="A house")
+
+        self.assertEqual(len(context["images"]), 2)
+
+    def test_a_drawing_that_cannot_be_sent_tells_what_to_fix(self):
+        context = {}
+
+        with self.assertRaisesRegex(ToolError, "viewBox"):
+            self._draw(context, svg=f"<svg {SVG_NS}><rect width='5' height='5'/></svg>")
+
+        self.assertNotIn("images", context)
+
+    def test_outside_a_conversation_nothing_is_drawn(self):
+        with self.assertRaisesRegex(ToolError, "no conversation"):
+            self._draw({}, conversation=False)
+
+
 class ConcurrentToolFlagTests(TestCase):
     """Which tools the loop is allowed to run alongside each other."""
 
@@ -497,6 +612,7 @@ class ConcurrentToolFlagTests(TestCase):
         "save_memory",
         "delete_memory",
         "edit_image",
+        "draw_svg",
         "create_agent_goal",
         "update_agent_goal",
         "complete_agent_goal",

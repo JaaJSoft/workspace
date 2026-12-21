@@ -1,0 +1,119 @@
+import io
+import tempfile
+from pathlib import Path
+
+from django.test import SimpleTestCase
+from PIL import Image
+
+from workspace.common.svg import (
+    SvgError,
+    parse_svg,
+    plain_length,
+    rasterize_svg,
+    view_box,
+)
+
+NS = 'xmlns="http://www.w3.org/2000/svg"'
+
+
+def _image(png):
+    return Image.open(io.BytesIO(png)).convert("RGB")
+
+
+class ParseSvgTests(SimpleTestCase):
+    def test_reads_an_svg_document(self):
+        root = parse_svg(f'<svg {NS} viewBox="0 0 10 20"/>'.encode())
+
+        self.assertEqual(root.get("viewBox"), "0 0 10 20")
+
+    def test_refuses_what_is_not_xml(self):
+        with self.assertRaisesRegex(SvgError, "not well-formed"):
+            parse_svg(b"<svg><rect></svg>")
+
+    def test_refuses_an_entity_declaration(self):
+        laughs = (
+            '<!DOCTYPE svg [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;">]>'
+            f"<svg {NS}><text>&b;</text></svg>"
+        )
+
+        with self.assertRaisesRegex(SvgError, "entities"):
+            parse_svg(laughs.encode())
+
+    def test_refuses_an_external_entity(self):
+        external = (
+            '<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]>'
+            f"<svg {NS}><text>&x;</text></svg>"
+        )
+
+        with self.assertRaises(SvgError):
+            parse_svg(external.encode())
+
+    def test_refuses_a_root_outside_the_svg_namespace(self):
+        # A browser draws nothing of it through an <img>.
+        with self.assertRaisesRegex(SvgError, "namespace"):
+            parse_svg(b'<svg viewBox="0 0 10 10"/>')
+
+
+class LengthTests(SimpleTestCase):
+    def test_a_plain_length_is_a_number(self):
+        self.assertEqual(plain_length("120"), 120.0)
+        self.assertEqual(plain_length(" 12.5px "), 12.5)
+
+    def test_a_relative_length_is_none(self):
+        for value in ("100%", "3em", "", None, "auto"):
+            self.assertIsNone(plain_length(value), value)
+
+    def test_view_box_takes_spaces_and_commas(self):
+        root = parse_svg(f'<svg {NS} viewBox="-5,0 40 20"/>'.encode())
+
+        self.assertEqual(view_box(root), (-5.0, 0.0, 40.0, 20.0))
+
+    def test_a_view_box_that_draws_nothing_is_none(self):
+        for box in ("0 0 0 10", "0 0 10", "a b c d", ""):
+            root = parse_svg(f'<svg {NS} viewBox="{box}"/>'.encode())
+            self.assertIsNone(view_box(root), box)
+
+
+class RasterizeSvgTests(SimpleTestCase):
+    def test_the_longest_side_is_the_size_asked_for(self):
+        svg = f'<svg {NS} viewBox="0 0 200 100"><rect width="200" height="100"/></svg>'
+
+        image = _image(rasterize_svg(svg.encode(), max_side=300))
+
+        self.assertEqual(image.size, (300, 150))
+
+    def test_the_size_the_document_declares_is_never_drawn(self):
+        svg = (
+            f'<svg {NS} width="100000" height="50000" viewBox="0 0 2 1">'
+            '<rect width="2" height="1"/></svg>'
+        )
+
+        image = _image(rasterize_svg(svg.encode(), max_side=64))
+
+        self.assertEqual(image.size, (64, 32))
+
+    def test_transparency_comes_out_white(self):
+        svg = f'<svg {NS} viewBox="0 0 10 10"><rect width="5" height="10"/></svg>'
+
+        image = _image(rasterize_svg(svg.encode(), max_side=10))
+
+        self.assertEqual(image.getpixel((8, 5)), (255, 255, 255))
+        self.assertEqual(image.getpixel((2, 5)), (0, 0, 0))
+
+    def test_a_file_on_the_server_is_not_read(self):
+        with tempfile.TemporaryDirectory() as folder:
+            red = Path(folder) / "red.png"
+            Image.new("RGB", (10, 10), (255, 0, 0)).save(red)
+            svg = (
+                f'<svg {NS} xmlns:xlink="http://www.w3.org/1999/xlink" '
+                f'viewBox="0 0 10 10"><image xlink:href="{red.as_uri()}" '
+                'width="10" height="10"/></svg>'
+            )
+
+            image = _image(rasterize_svg(svg.encode(), max_side=10))
+
+        self.assertNotEqual(image.getpixel((5, 5)), (255, 0, 0))
+
+    def test_a_document_that_cannot_be_drawn_says_so(self):
+        with self.assertRaises(SvgError):
+            rasterize_svg(b"not an svg")

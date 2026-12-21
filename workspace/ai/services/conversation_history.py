@@ -8,7 +8,6 @@ from django.db.models import Prefetch
 from django.utils import timezone
 from django.utils.text import Truncator
 from pydantic_ai.messages import (
-    BinaryContent,
     ModelResponse,
     SystemPromptPart,
     TextPart,
@@ -21,6 +20,7 @@ from workspace.ai.metrics import AI_HISTORY_TOOL_CHARS
 from workspace.ai.prompts.base import sanitize_prompt_line, send
 from workspace.ai.services.reply_text import truncate_middle
 from workspace.ai.services.video import extract_video_frames
+from workspace.ai.services.vision import image_part
 from workspace.common.logging import scrub
 
 logger = logging.getLogger(__name__)
@@ -372,7 +372,7 @@ def _image_pixel_part(att):
     except Exception:
         logger.warning("Could not read attachment %s", scrub(str(att.uuid)))
         return None
-    return BinaryContent(data=data, media_type=att.mime_type)
+    return image_part(data, att.mime_type)
 
 
 def _image_note(att):

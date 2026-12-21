@@ -10,8 +10,8 @@ import logging
 from celery import shared_task
 from django.conf import settings
 from django.core.cache import cache
-from pydantic_ai.messages import BinaryContent
 
+from workspace.ai.services.vision import image_part
 from workspace.common.logging import scrub
 from workspace.common.task_priority import LOW_PRIORITY
 
@@ -44,7 +44,9 @@ def generate_attachment_caption(attachment_uuid):
             "Caption: could not read attachment %s", scrub(str(attachment_uuid))
         )
         return
-    image = BinaryContent(data=data, media_type=att.mime_type)
+    image = image_part(data, att.mime_type)
+    if image is None:
+        return
     try:
         # No cap of its own: a reasoning model spends its tokens thinking
         # first, and one sized for two sentences leaves none for them.

@@ -19,6 +19,7 @@ from workspace.common.logging import scrub
 
 from .models import UserMemory
 from .services.agent_goals import close_goal, update_open_goal
+from .services.drawing import MAX_SOURCE_CHARS
 from .tool_registry import ToolDeps, ToolError, ToolProvider, tool
 
 logger = logging.getLogger(__name__)
@@ -151,6 +152,24 @@ class GenerateImageParams(BaseModel):
     size: str = Field(
         default="1024x1024",
         description="Image size: 1024x1024, 1792x1024, or 1024x1792.",
+    )
+
+
+class DrawSvgParams(BaseModel):
+    title: str = Field(
+        description="What the drawing shows, in a few words and in the language "
+        "you are answering in. It names the image."
+    )
+    svg: str = Field(
+        description=(
+            "The whole SVG document, from <svg to </svg>, with a viewBox (such as "
+            'viewBox="0 0 800 600") that holds every shape. It is shown on a '
+            "white background: draw in colours that read on white. Everything "
+            "comes from the document itself, with no script and no linked image, "
+            "font or stylesheet; write text in a generic font family (sans-serif, "
+            f"serif, monospace). At most {MAX_SOURCE_CHARS} characters: a few "
+            "clear shapes rather than fine detail."
+        )
     )
 
 
@@ -765,6 +784,66 @@ Returns temperature, feels-like, humidity, wind, and a description of the condit
         return json.dumps(weather, ensure_ascii=False)
 
 
+class DrawingToolProvider(ToolProvider):
+    """Drawings the chat model writes itself, in SVG: no other model needed."""
+
+    @tool(
+        badge_icon="🖍️",
+        badge_label="Made a drawing",
+        badge_running_label="Drawing",
+        detail_key="title",
+    )
+    def draw_svg(
+        self, ctx: RunContext[ToolDeps], args: DrawSvgParams
+    ) -> str | ToolReturn:
+        """Draw a picture yourself, written in SVG, and send it to the user as an image attached to your reply. \
+Use it for what is clearer shown than told and that no diagram covers: a labelled sketch, a simple illustration, an icon, a floor plan, a geometric figure. \
+Not for a flow, an exchange, a structure, a schedule or shares of a whole: write a diagram code block in your message for those. \
+The user sees the image under your message: say in a sentence what it shows, and never write its SVG in the message. \
+To change a drawing you sent, call draw_svg again with the whole corrected document."""
+        from .services.drawing import DRAWING_MEDIA, DrawingError, prepare_drawing
+
+        if not ctx.deps.conversation_id:
+            raise ToolError("no conversation context")
+        title = " ".join(args.title.split()) or "Drawing"
+        try:
+            drawing = prepare_drawing(args.svg)
+        except DrawingError as exc:
+            raise ToolError(str(exc)) from None
+
+        images = ctx.deps.context.setdefault("images", [])
+        # Redrawn under the same title within a reply: the correction replaces it.
+        images[:] = [
+            image
+            for image in images
+            if image.get("media") != DRAWING_MEDIA
+            or image["prompt"].casefold() != title.casefold()
+        ]
+        images.append(
+            {
+                "data": drawing.svg,
+                "prompt": title,
+                "media": DRAWING_MEDIA,
+                "call_id": ctx.tool_call_id,
+            }
+        )
+        sent = (
+            f'The drawing "{title}" is attached to your reply: say in a sentence '
+            "what it shows, without writing its SVG in your message."
+        )
+        if not _bot_supports_vision(ctx.deps.bot):
+            return sent
+        return ToolReturn(
+            return_value=(
+                f"{sent} Here it is as the user sees it. If a label overlaps "
+                "another, text is cut off or a part is missing, call draw_svg "
+                "again with the same title and the corrected document: it "
+                "replaces this one."
+            ),
+            content=[BinaryContent(data=drawing.png, media_type="image/png")],
+        )
+
+
 class ImageToolProvider(ToolProvider):
     """Registered only when AI_IMAGE_MODEL is configured."""
 
@@ -775,6 +854,10 @@ class ImageToolProvider(ToolProvider):
         "modify, change, or edit an existing image, ALWAYS call the edit_image "
         "tool immediately. Do not describe the image in text instead - actually "
         "generate or edit it.\n"
+        "The one exception is a picture whose shapes and words must come out "
+        "exact - a labelled sketch, an icon, a floor plan, a geometric figure: "
+        "draw it with draw_svg, and change a drawing you made by calling "
+        "draw_svg again rather than edit_image.\n"
         "When generating images that include yourself (selfies, scenes with "
         "you, etc.), you MUST include your complete physical description from "
         "your prompt in the generate_image prompt. Copy every detail: "
@@ -803,7 +886,8 @@ class ImageToolProvider(ToolProvider):
     ) -> str | ToolReturn:
         """Generate a brand-new image from a text description. \
 Call this when the user asks you to create, draw, generate, make an image from scratch, send a picture or a photo of itself, or any other image-related request. \
-Do NOT use this to modify an existing image — use edit_image instead."""
+Do NOT use this to modify an existing image — use edit_image instead. \
+A labelled sketch, an icon, a floor plan or a geometric figure is drawn with draw_svg."""
         bot, conversation_id, context = (
             ctx.deps.bot,
             ctx.deps.conversation_id,
@@ -883,6 +967,7 @@ Do NOT use this to create an image from scratch — use generate_image instead."
         turn_images = context.get("images") or []
         if turn_images:
             source_data = turn_images[-1]["data"]
+            source_type = (turn_images[-1].get("media") or ("", ""))[1]
         else:
             from workspace.chat.models import MessageAttachment
 
@@ -905,11 +990,19 @@ Do NOT use this to create an image from scratch — use generate_image instead."
                     scrub(str(attachment.uuid)),
                 )
                 raise ToolError("could not read the source image") from None
+            source_type = attachment.mime_type
+
+        from .services.vision import seen_image
+
+        # An image model decodes rasters only, like a vision one.
+        seen = seen_image(source_data, source_type)
+        if seen is None:
+            raise ToolError("could not read the source image")
 
         size = normalize_size(args.size)
 
         try:
-            image_data = ai_edit_image(source_data, prompt, size)
+            image_data = ai_edit_image(seen[0], prompt, size)
         except ImageGenerationError as exc:
             raise _image_failure("edit_image", prompt, exc, context) from None
         except (ValueError, RuntimeError) as exc:

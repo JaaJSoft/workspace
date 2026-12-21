@@ -8,6 +8,7 @@ from PIL import Image
 
 from workspace.common.svg import (
     SvgError,
+    fit_size,
     parse_svg,
     plain_length,
     rasterize_svg,
@@ -49,6 +50,12 @@ class ParseSvgTests(SimpleTestCase):
         with self.assertRaises(SvgError):
             parse_svg(external.encode())
 
+    def test_an_encoding_expat_cannot_read_is_refused(self):
+        for encoding in ("UTF-32", "x-unknown-charset"):
+            svg = f'<?xml version="1.0" encoding="{encoding}"?><svg {NS}/>'
+            with self.subTest(encoding), self.assertRaisesRegex(SvgError, "encoding"):
+                parse_svg(svg.encode())
+
     def test_refuses_a_root_outside_the_svg_namespace(self):
         # A browser draws nothing of it through an <img>.
         with self.assertRaisesRegex(SvgError, "namespace"):
@@ -63,6 +70,19 @@ class LengthTests(SimpleTestCase):
     def test_a_relative_length_is_none(self):
         for value in ("100%", "3em", "", None, "auto"):
             self.assertIsNone(plain_length(value), value)
+
+    def test_a_length_no_number_can_hold_is_none(self):
+        self.assertIsNone(plain_length("1e309"))
+
+    def test_a_view_box_no_number_can_hold_is_none(self):
+        for box in ("0 0 1e309 10", "0 0 nan 10", "-inf 0 10 10"):
+            root = parse_svg(f'<svg {NS} viewBox="{box}"/>'.encode())
+            self.assertIsNone(view_box(root), box)
+
+    def test_a_fitted_size_holds_at_any_scale(self):
+        self.assertEqual(fit_size(1e-320, 2e-320, 1024), (512, 1024))
+        self.assertEqual(fit_size(1e308, 1e-308, 100), (100, 1))
+        self.assertEqual(fit_size(300, 100, 90), (90, 30))
 
     def test_view_box_takes_spaces_and_commas(self):
         root = parse_svg(f'<svg {NS} viewBox="-5,0 40 20"/>'.encode())
@@ -114,6 +134,13 @@ class RasterizeSvgTests(SimpleTestCase):
             image = _image(rasterize_svg(svg.encode(), max_side=10))
 
         self.assertNotEqual(image.getpixel((5, 5)), (255, 0, 0))
+
+    def test_a_size_no_number_can_hold_is_refused_like_any_other_fault(self):
+        # Its callers fall back on an SvgError: an arithmetic error got past them.
+        svg = f'<svg {NS} width="1e309" height="10"><rect width="5" height="5"/></svg>'
+
+        with self.assertRaises(SvgError):
+            rasterize_svg(svg.encode(), max_side=16)
 
     def test_a_document_that_cannot_be_drawn_says_so(self):
         with self.assertRaises(SvgError):

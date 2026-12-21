@@ -1,6 +1,7 @@
 """SVG documents read without trusting them: parsed with no entity and no
 external reference, drawn to a bounded number of pixels."""
 
+import math
 import re
 import subprocess
 import sys
@@ -52,6 +53,10 @@ def parse_svg(data):
         ) from None
     except DefusedXmlException:
         raise SvgError("it declares entities, which are not allowed") from None
+    except (LookupError, ValueError) as exc:
+        # An encoding the declaration names and expat cannot read (UTF-32, or
+        # one Python does not know).
+        raise SvgError(f"its encoding cannot be read ({exc})") from None
     if root.tag != f"{{{SVG_NAMESPACE}}}svg":
         raise SvgError(
             f'its root is not an <svg> element in the namespace "{SVG_NAMESPACE}"'
@@ -63,7 +68,8 @@ def plain_length(value):
     """*value*, a length attribute, as a number when it is a plain one (``120``,
     ``120px``), else None: a percentage or a unit depends on where it is shown."""
     match = _NUMBER.match(value or "")
-    return float(match.group(1)) if match else None
+    number = float(match.group(1)) if match else math.nan
+    return number if math.isfinite(number) else None
 
 
 def view_box(root):
@@ -74,9 +80,23 @@ def view_box(root):
         box = tuple(float(part) for part in parts)
     except ValueError:
         return None
-    if len(box) != 4 or box[2] <= 0 or box[3] <= 0:
+    if len(box) != 4 or not all(map(math.isfinite, box)):
+        return None
+    if box[2] <= 0 or box[3] <= 0:
         return None
     return box
+
+
+def fit_size(width, height, side):
+    """``(width, height)`` in whole pixels, in the proportions of *width* by
+    *height* (both positive), the longer of the two *side*.
+
+    Scaled by the ratio of the shorter to the longer, never above 1: the
+    inverse overflows to infinity for a length of 1e-320.
+    """
+    if width >= height:
+        return side, max(1, round(side * (height / width)))
+    return max(1, round(side * (width / height))), side
 
 
 def _proportions(root):
@@ -101,9 +121,7 @@ def rasterize_svg(data, *, max_side=1024, timeout=RASTER_TIMEOUT):
     cairo on a malformed document ends that process, not the caller.
     """
     root = parse_svg(data)
-    width, height = _proportions(root)
-    scale = max_side / max(width, height)
-    size = (str(max(1, round(width * scale))), str(max(1, round(height * scale))))
+    size = [str(pixels) for pixels in fit_size(*_proportions(root), max_side)]
     try:
         drawn = subprocess.run(
             [sys.executable, "-I", "-c", _DRAW, *size],

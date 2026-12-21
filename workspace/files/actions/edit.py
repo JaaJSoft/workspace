@@ -79,11 +79,10 @@ class CopyAction(BaseFileAction):
 @ActionRegistry.register
 class PasteIntoAction(BaseFileAction):
     id = "paste_into"
-    label = _("Paste here")
+    label = _("Paste into folder")
     icon = "clipboard-paste"
     category = ActionCategory.EDIT
     node_types = ("folder",)
-    keyboard_shortcut = "Ctrl+V"
 
     def is_available(self, user, file_obj, *, permission, journal_folder=UNRESOLVED):
         if file_obj.deleted_at is not None:

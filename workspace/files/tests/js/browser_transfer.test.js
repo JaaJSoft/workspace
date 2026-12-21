@@ -25,6 +25,7 @@ function makeBrowser({ currentFolder = '', clipboard = {}, report, refusal = nul
   const alerts = [];
   const requests = [];
   const events = [];
+  const listeners = {};
   const ctx = loadScripts([
     ...API_ERROR_SCRIPTS,
     'workspace/files/ui/static/files/ui/js/file_operations.js',
@@ -44,7 +45,7 @@ function makeBrowser({ currentFolder = '', clipboard = {}, report, refusal = nul
     getCSRFToken: () => 'token',
     // Collisions are resolved without asking, so no sibling listing is fetched.
     getFilePrefs: () => prefs,
-    addEventListener: () => {},
+    addEventListener: (type, handler) => { listeners[type] = handler; },
     dispatchEvent: (event) => { events.push(event.type); return true; },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
   });
@@ -69,7 +70,7 @@ function makeBrowser({ currentFolder = '', clipboard = {}, report, refusal = nul
   };
   const browser = ctx.fileBrowser();
   const posted = () => requests.filter(([method]) => method === 'POST').map(([, url, body]) => [url, body]);
-  return { ctx, browser, alerts, posted, events };
+  return { ctx, browser, alerts, posted, events, listeners };
 }
 
 test('pasting cut items moves them all in one operation into the current folder', async () => {
@@ -347,4 +348,23 @@ test('a drop the server refuses keeps the listing selected', async () => {
   await browser.moveItemsTo([], 'dest', { query: LISTING, count: 1200, sourceFolder: 'src' });
 
   assert.ok(!events.includes('clear-file-selection'));
+});
+
+test('pasting into a folder of the listing moves the items there, not into the folder on screen', async () => {
+  const items = [{ uuid: 'a', name: 'report.pdf', nodeType: 'file', sourceFolder: 'src' }];
+  const { browser, posted, listeners } = makeBrowser({
+    currentFolder: 'on-screen',
+    clipboard: { getItems: () => items, isCopy: () => false },
+    report: finished('move', { done: 1 }),
+  });
+  browser._initFileActions();
+
+  listeners['file-action']({ detail: { action: 'paste_into', uuid: 'picked', name: 'Picked', nodeType: 'folder' } });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  assert.deepEqual(posted(), [[OPERATIONS, {
+    kind: 'move',
+    items: [{ uuid: 'a', on_conflict: 'rename' }],
+    target: 'picked',
+  }]]);
 });

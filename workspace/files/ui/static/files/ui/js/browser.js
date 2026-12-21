@@ -104,7 +104,7 @@ window.fileBrowser = function fileBrowser() {
             this.copyToClipboard([{ uuid, name, nodeType }]);
             break;
           case 'paste_into':
-            this.pasteFromClipboard();
+            this.pasteFromClipboard(uuid);
             break;
           case 'extract':
             this.extractArchive(uuid, name);
@@ -1050,7 +1050,8 @@ window.fileBrowser = function fileBrowser() {
       });
     },
 
-    async pasteFromClipboard() {
+    // Into the folder named, the one on screen when none is.
+    async pasteFromClipboard(targetFolder) {
       const items = window.fileClipboard.getItems();
       const listing = window.fileClipboard.getListing();
       if (!listing && (!items || items.length === 0)) {
@@ -1059,7 +1060,7 @@ window.fileBrowser = function fileBrowser() {
       }
 
       const isCopy = window.fileClipboard.isCopy();
-      const target = this.currentFolder || null;
+      const target = targetFolder || this.currentFolder || null;
       if (listing) {
         // Kept on the clipboard when nothing started.
         if (!await this._transferListing(listing, target, { isCopy })) return;

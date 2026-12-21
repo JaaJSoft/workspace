@@ -114,7 +114,7 @@ DB_POOL_MAX_SIZE × GUNICORN_WORKERS × web containers
 
 On SQLite, a new connection is cheap to open, but its first statement parses the whole schema, a few milliseconds that cost more than the queries of most requests. So every process keeps the connections its requests are done with, up to `SQLITE_POOL_SIZE` of them (`8` by default), and hands them to the next requests already set up. A request that finds none idle opens one, and past the limit a connection is closed when its request ends. Each idle connection holds about 2 MB. `SQLITE_POOL_SIZE=0` closes every connection at the end of its request.
 
-SQLite writes to a log first (`db.sqlite3-wal`) and copies it into the database once a thousand pages wait in it. On an SD card that copy takes from a few tenths of a second to several seconds. A web worker makes it in a thread of its own, so the requests it serves meanwhile do not wait for the disk. It also waits for a write of another process, a mail sync for instance, without holding its other requests. The log is usually a few megabytes, and can reach 64 MB while something writes without a pause.
+SQLite writes to a log first (`db.sqlite3-wal`) and copies it into the database once a thousand pages wait in it. On an SD card that copy takes from a few tenths of a second to several seconds. A web worker makes it in a thread of its own, so the requests it serves meanwhile do not wait for the disk. It also waits for a write of another process, a mail sync for instance, without holding its other requests. The log usually stays under ten megabytes.
 
 ### Memory allocator
 

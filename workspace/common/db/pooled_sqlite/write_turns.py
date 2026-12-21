@@ -14,10 +14,8 @@ waits: the others keep running meanwhile, the holder among them. A turn is
 held from the statement that takes the lock until the transaction ends.
 
 A writer of another process (a mail sync in a Celery child, the next web
-worker) releases the lock without this process's help, but waiting for it
-inside SQLite would hold every other request still all the same. So the one
-connection whose turn it is asks for the lock without waiting, and sleeps the
-way a greenlet does between two tries.
+worker) takes no turn. The connection whose turn it is asks SQLite for the lock
+without waiting, and sleeps the way a greenlet does between two tries.
 
 Without gevent nothing is taken: a thread waiting inside sqlite3 releases
 the GIL, and the thread holding the lock carries on.
@@ -27,7 +25,6 @@ import os
 import sqlite3
 import sys
 import time
-from itertools import chain, repeat
 
 from django.db.backends.sqlite3.base import SQLiteCursorWrapper
 
@@ -35,14 +32,13 @@ from django.db.backends.sqlite3.base import SQLiteCursorWrapper
 # PRAGMAs included: one that writes nothing only takes it for that statement.
 _READS = ("SELECT", "EXPLAIN")
 
-# Seconds between two tries at a lock another process holds, the last one
-# repeated: close together first, since most transactions last milliseconds.
-_PAUSES = (0.001, 0.002, 0.005, 0.01, 0.02)
+# Between two tries at a lock another process holds.
+_RETRY_SECONDS = 0.005
 
 _turns = {}
 
 
-def gevent_patched():
+def _gevent_patched():
     monkey = sys.modules.get("gevent.monkey")
     return monkey is not None and monkey.is_module_patched("socket")
 
@@ -69,8 +65,6 @@ class WriteTurn:
         self._turns = turns
         self.timeout = timeout
         self.held = False
-        # Whether the connection took a turn since it was opened.
-        self.taken = False
 
     def take(self):
         if self.held:
@@ -78,7 +72,7 @@ class WriteTurn:
         if not self._turns.acquire(timeout=self.timeout):
             # What SQLite itself raises once its busy timeout runs out.
             raise sqlite3.OperationalError("database is locked")
-        self.held = self.taken = True
+        self.held = True
 
     def settle(self, raw):
         """Hand the turn on, unless *raw* is still in a transaction."""
@@ -100,7 +94,7 @@ class WriteTurn:
 
 def write_turn(conn_params):
     """A turn for a new connection, None when the process does not need one."""
-    if not gevent_patched():
+    if not _gevent_patched():
         return None
     return WriteTurn(
         _turns_for(conn_params["database"]), conn_params.get("timeout", 5.0)
@@ -123,27 +117,23 @@ class TurnTakingCursor(SQLiteCursorWrapper):
             turn.settle(self.connection)
 
     def _execute_once_unlocked(self, query, params):
-        """Run a statement outside any transaction, waiting for the write lock
-        without holding the process still.
-
-        A statement refused for the lock did nothing, so it can run again.
-        """
+        """Run a statement outside any transaction, asking again while another
+        process holds the lock. A statement refused for it did nothing."""
         from gevent import sleep
 
-        raw = self.connection
         timeout = self.turn.timeout
         deadline = time.monotonic() + timeout
+        raw = self.connection
         raw.execute("PRAGMA busy_timeout = 0")
         try:
-            for pause in chain(_PAUSES, repeat(_PAUSES[-1])):
+            while True:
                 try:
                     return super().execute(query, params)
                 except sqlite3.OperationalError as exc:
-                    # The low byte: BUSY has more precise variants above it.
-                    locked = exc.sqlite_errorcode & 0xFF == sqlite3.SQLITE_BUSY
-                    if not locked or time.monotonic() + pause > deadline:
+                    locked = exc.sqlite_errorname.startswith("SQLITE_BUSY")
+                    if not locked or time.monotonic() > deadline:
                         raise
-                sleep(pause)
+                sleep(_RETRY_SECONDS)
         finally:
             raw.execute(f"PRAGMA busy_timeout = {int(timeout * 1000)}")
 

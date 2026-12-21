@@ -37,7 +37,7 @@ from collections import deque
 
 from django.db.backends.sqlite3 import base
 
-from .checkpoints import INLINE_PAGES, checkpointer
+from .checkpoints import CAN_COUNT, FALLBACK_PAGES, checkpoint_if_due
 from .write_turns import TurnTakingCursor, write_turn
 
 _pools = {}
@@ -102,7 +102,6 @@ class DatabaseWrapper(base.DatabaseWrapper):
     pool_size = 0
     _pool = None
     _write_turn = None
-    _checkpointer = None
 
     def get_connection_params(self):
         params = super().get_connection_params()
@@ -117,8 +116,6 @@ class DatabaseWrapper(base.DatabaseWrapper):
                 # A connection dropped without being closed hands its turn on
                 # once collected, as SQLite releases its lock then.
                 weakref.finalize(self, self._write_turn.release)
-                if not self.is_in_memory_db():
-                    self._checkpointer = checkpointer(conn_params)
         self._pool = None
         if self.pool_size and not self.is_in_memory_db():
             key = repr((sorted(conn_params.items()), self.init_commands))
@@ -127,8 +124,8 @@ class DatabaseWrapper(base.DatabaseWrapper):
         self.reused_from_pool = raw is not None
         if raw is None:
             raw = super().get_new_connection(conn_params)
-            if self._checkpointer is not None:
-                raw.execute(f"PRAGMA wal_autocheckpoint = {INLINE_PAGES}")
+            if self._checkpoints_in_a_thread():
+                raw.execute(f"PRAGMA wal_autocheckpoint = {FALLBACK_PAGES}")
             return raw
         # Whatever ran on it before may have changed a PRAGMA (a schema
         # editor turns foreign keys off): set it up again like a new one.
@@ -164,7 +161,8 @@ class DatabaseWrapper(base.DatabaseWrapper):
     def _close(self):
         try:
             if self.connection is not None:
-                self._checkpoint_after_write(self.connection)
+                if self._checkpoints_in_a_thread():
+                    checkpoint_if_due(self.connection)
                 if self._hand_back(self.connection):
                     return
             super()._close()
@@ -172,16 +170,8 @@ class DatabaseWrapper(base.DatabaseWrapper):
             if self._write_turn is not None:
                 self._write_turn.release()
 
-    def _checkpoint_after_write(self, raw):
-        if self._checkpointer is None or not self._write_turn.taken:
-            return
-        self._write_turn.taken = False
-        try:
-            if not raw.in_transaction:
-                self._checkpointer.after_write(raw)
-        except sqlite3.Error:
-            # Closing must go on: the next request that writes asks again.
-            pass
+    def _checkpoints_in_a_thread(self):
+        return CAN_COUNT and self._write_turn is not None
 
     def _hand_back(self, raw):
         """Give the connection to the pool, if it can serve another request as is."""

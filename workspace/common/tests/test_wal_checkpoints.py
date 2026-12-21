@@ -1,12 +1,15 @@
 """The WAL copied into the database off a gevent worker's event loop."""
 
 import json
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from functools import partial
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import patch
 
 from workspace.common.db.pooled_sqlite import checkpoints
 
@@ -51,17 +54,17 @@ from django.db import connection, transaction
 
 from workspace.common.db.pooled_sqlite import checkpoints
 
-original = checkpoints.checkpoint
+original = checkpoints._copy
 threads = []
 
 
-def slow_checkpoint(raw):
+def slow_copy(path):
     threads.append(threading.get_native_id())
     sleep_in_thread(0.5)
-    original(raw)
+    original(path)
 
 
-checkpoints.checkpoint = slow_checkpoint
+checkpoints._copy = slow_copy
 
 
 def write(pages):
@@ -94,6 +97,9 @@ for _ in range(100):
     last = now
     if len(threads) and counts()[0] == counts()[1]:
         break
+copied = counts()
+connection.close()
+gevent.sleep(0.1)
 print(
     json.dumps(
         {
@@ -101,7 +107,7 @@ print(
             "waiting": waiting,
             "off_the_loop": [thread != main_thread for thread in threads],
             "longest_gap": max(gaps),
-            "counts": counts(),
+            "copied": copied,
         }
     )
 )
@@ -128,39 +134,76 @@ class CheckpointThreadTests(unittest.TestCase):
         pages, copied = outcome["waiting"]
         self.assertGreater(pages, 1000)
         self.assertEqual(copied, 0)
+        # Once: the last request found nothing left to copy.
         self.assertEqual(outcome["off_the_loop"], [True])
         self.assertLess(outcome["longest_gap"], 0.3)
-        self.assertEqual(outcome["counts"][0], outcome["counts"][1])
+        self.assertEqual(outcome["copied"][0], outcome["copied"][1])
 
 
-class CheckpointPassesTests(unittest.TestCase):
-    def passes(self, *rows):
-        """The modes asked for when each checkpoint answers the next
-        (busy, pages, copied) row."""
-        raw = Mock()
-        raw.execute.return_value.fetchone.side_effect = rows
-        checkpoints.checkpoint(raw)
-        return [
-            call.args[0].removeprefix("PRAGMA wal_checkpoint(").rstrip(")")
-            for call in raw.execute.call_args_list
-        ]
+@unittest.skipUnless(checkpoints.CAN_COUNT, "SQLite before 3.51 checkpoints by itself")
+class CopyTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = str(Path(tmp.name) / "db.sqlite3")
+        self.writer = self.connect()
+        self.writer.execute("PRAGMA journal_mode=WAL")
+        self.writer.execute("CREATE TABLE t (body BLOB)")
+        self.write()
 
-    def test_a_long_wal_ends_with_a_pass_no_writer_can_outrun(self):
-        self.assertEqual(
-            self.passes((0, 5000, 4800), (0, 5020, 5000), (0, 5020, 5020)),
-            ["PASSIVE", "PASSIVE", "FULL"],
-        )
+    def connect(self):
+        raw = sqlite3.connect(self.path, isolation_level=None, timeout=0)
+        self.addCleanup(raw.close)
+        return raw
 
-    def test_a_short_wal_never_takes_the_write_lock(self):
-        self.assertEqual(self.passes((0, 1200, 1100)), ["PASSIVE"])
+    def write(self):
+        self.writer.execute("INSERT INTO t VALUES (zeroblob(40960))")
 
-    def test_a_copy_that_left_nothing_is_the_last(self):
-        self.assertEqual(self.passes((0, 5000, 5000)), ["PASSIVE"])
+    def pages(self):
+        return self.writer.execute("PRAGMA wal_checkpoint(NOOP)").fetchone()[1]
 
-    def test_an_open_reader_is_not_waited_for(self):
-        self.assertEqual(
-            self.passes((0, 5000, 10), (0, 5000, 10)), ["PASSIVE", "PASSIVE"]
-        )
+    def test_the_wal_starts_over_even_if_a_writer_commits_during_the_copy(self):
+        test = self
 
-    def test_a_checkpoint_of_another_process_is_left_alone(self):
-        self.assertEqual(self.passes((1, 5000, 10)), ["PASSIVE"])
+        class Copier(sqlite3.Connection):
+            def execute(self, sql):
+                result = super().execute(sql)
+                if "PASSIVE" in sql:
+                    test.write()
+                return result
+
+        before = self.pages()
+        connect = partial(sqlite3.connect, factory=Copier)
+        with patch.object(checkpoints.sqlite3, "connect", connect):
+            checkpoints._copy(self.path)
+        self.write()
+
+        self.assertLessEqual(self.pages(), before)
+
+    def test_an_open_reader_holds_up_neither_the_copy_nor_a_writer(self):
+        reader = self.connect()
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM t").fetchone()
+        self.write()
+        started = time.monotonic()
+
+        checkpoints._copy(self.path)
+        self.write()
+
+        self.assertLess(time.monotonic() - started, 1)
+
+    def test_a_writer_in_a_transaction_is_not_disturbed(self):
+        self.writer.execute("BEGIN IMMEDIATE")
+
+        checkpoints._copy(self.path)
+        self.write()
+        self.writer.execute("COMMIT")
+
+        self.assertEqual(self.writer.execute("SELECT count(*) FROM t").fetchone(), (2,))
+
+    def test_a_connection_in_a_transaction_or_closed_is_left_alone(self):
+        self.writer.execute("BEGIN IMMEDIATE")
+        checkpoints.checkpoint_if_due(self.writer)
+        self.writer.execute("COMMIT")
+        self.writer.close()
+        checkpoints.checkpoint_if_due(self.writer)

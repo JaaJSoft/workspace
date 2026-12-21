@@ -317,6 +317,25 @@ class PostBotMessageImageTypingTests(TestCase):
         ]
         self.assertEqual(names, ["first_1.png", "second_2.jpg"])
 
+    def test_a_drawing_is_stored_as_the_svg_it_is(self):
+        from workspace.ai.services.drawing import DRAWING_MEDIA
+
+        # Short enough for Magika to take it for something else.
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>'
+
+        _, msg = self._post(
+            [{"data": svg, "prompt": "Floor plan", "media": DRAWING_MEDIA}]
+        )
+
+        att = MessageAttachment.objects.get(message=msg)
+        self.assertEqual(
+            (att.type, att.category, att.mime_type, att.original_name),
+            ("svg", "image", "image/svg+xml", "Floor_plan.svg"),
+        )
+        self.assertTrue(att.is_image)
+        with att.file.open("rb") as stored:
+            self.assertEqual(stored.read(), svg)
+
     def test_undetectable_bytes_keep_the_png_fallback(self):
         _, msg = self._post([{"data": b"", "prompt": "broken"}])
 

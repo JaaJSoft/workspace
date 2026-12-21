@@ -4,11 +4,11 @@ from itertools import pairwise, takewhile
 from typing import NamedTuple
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db.models import Prefetch
 from django.utils import timezone
 from django.utils.text import Truncator
 from pydantic_ai.messages import (
-    BinaryContent,
     ModelResponse,
     SystemPromptPart,
     TextPart,
@@ -21,6 +21,7 @@ from workspace.ai.metrics import AI_HISTORY_TOOL_CHARS
 from workspace.ai.prompts.base import sanitize_prompt_line, send
 from workspace.ai.services.reply_text import truncate_middle
 from workspace.ai.services.video import extract_video_frames
+from workspace.ai.services.vision import image_part, is_drawn_for_models
 from workspace.common.logging import scrub
 
 logger = logging.getLogger(__name__)
@@ -366,13 +367,26 @@ def _replay_results(td_round, budget):
 
 
 def _image_pixel_part(att):
-    """An image attachment as the model is shown it, or None if unreadable."""
+    """An image attachment as the model is shown it, or None if unreadable.
+
+    One a model cannot be shown (an SVG that cannot be drawn, or not within
+    the time allowed) is remembered for a day: the history is built again on
+    every turn, and would wait on the same document each time.
+    """
+    # Only an image drawn for the model can fail that way: a raster reads no cache.
+    drawn = is_drawn_for_models(att.mime_type)
+    unshown = f"ai:unshown-image:{att.uuid}"
+    if drawn and cache.get(unshown):
+        return None
     try:
         data = att.file.read()
     except Exception:
         logger.warning("Could not read attachment %s", scrub(str(att.uuid)))
         return None
-    return BinaryContent(data=data, media_type=att.mime_type)
+    part = image_part(data, att.mime_type)
+    if part is None and drawn:
+        cache.set(unshown, True, timeout=24 * 3600)
+    return part
 
 
 def _image_note(att):

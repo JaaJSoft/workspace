@@ -22,8 +22,9 @@ from django.core.files.base import ContentFile
 from django.db.models import F
 from pydantic import BaseModel, Field
 from pydantic_ai import RunContext
-from pydantic_ai.messages import BinaryContent, ToolReturn
+from pydantic_ai.messages import ToolReturn
 
+from workspace.ai.services.vision import image_part
 from workspace.ai.tool_registry import ToolDeps, ToolError, ToolProvider, tool
 from workspace.files.models import File
 
@@ -431,11 +432,11 @@ A long text is cut and says so. A text file shown whole comes with its version, 
             raise ToolError("File is quarantined.")
         # Try image first
         raw, mime = read_image_content(file_obj)
-        if raw is not None:
-            return ToolReturn(
-                return_value="Here is the image:",
-                content=[BinaryContent(data=raw, media_type=mime)],
-            )
+        # An image no model can be shown (an SVG that cannot be drawn) goes on to
+        # the text readers, rather than failing the whole request to the backend.
+        image = image_part(raw, mime) if raw is not None else None
+        if image is not None:
+            return ToolReturn(return_value="Here is the image:", content=[image])
 
         # Fall back to text
         text = read_text_content(file_obj, max_bytes=READ_MAX_CHARS)

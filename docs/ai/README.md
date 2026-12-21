@@ -29,6 +29,10 @@ editor. Everything is off until the administrator sets `AI_API_KEY`.
 - **Diagrams**: a bot answers with a drawn diagram when one says it better
   than a paragraph: a flow, an exchange between parties, a schedule, a
   breakdown in shares. Ask for one, or for a change to the one it drew.
+- **Drawings**: what no diagram covers, a labelled sketch, an icon, a floor
+  plan or a geometric figure, a bot draws itself, as an image under its
+  reply. It needs no image model. A bot with vision is shown what it drew
+  and can fix it before you see it, and a later message can ask for a change.
 - **Suggested answers**: when a bot asks a question with a few likely
   answers, it shows them as buttons. Tapping one sends it as your reply.
 - **Titles**: the conversation is titled automatically. *Regenerate title*,
@@ -65,6 +69,7 @@ have its tools turned off entirely.
 | Web | `web_search`, `read_webpage` | Search with filters (time range, category, site) and read pages, PDFs and news feeds. Needs SearXNG. |
 | Weather | `get_weather` | Current weather anywhere, from Open-Meteo. |
 | Images | `generate_image`, `edit_image` | Create a picture, or change the last one in the conversation. Needs an image model. |
+| Drawings | `draw_svg` | Draw a sketch, an icon, a plan or a figure as an SVG image, written by the chat model itself. |
 | Voice | `send_voice_message` | Reply out loud as a voice message. Needs a speech model. |
 | Memory | `save_memory`, `delete_memory` | Remember or forget a fact about you. |
 | Schedules | `schedule_message`, `list_schedules`, `cancel_schedule` | Messages sent later or on a schedule. |
@@ -193,6 +198,9 @@ which writes each request for the backend it talks to:
   needs an `AI_MAX_TOKENS` with room for both.
 - An image a tool returns reaches the model as an image in a message of its
   own, not inside the tool result, which OpenAI refuses.
+- An SVG reaches a model as a PNG of itself, a drawing a bot made as well as
+  one a user attached or keeps in Files: backends decode rasters only, and
+  fail the whole request on an SVG.
 - A model has to call tools natively. One that writes its calls out as JSON
   in its answer is not understood.
 

@@ -196,6 +196,24 @@ class ReadFileToolTests(TestCase):
             caught.exception.reason, 'Cannot read "scan.pdf": unsupported file type.'
         )
 
+    def test_an_svg_is_handed_over_as_a_picture_of_it(self):
+        # A backend decodes rasters only: sent as it is, an SVG fails the request.
+        result = self._read(
+            "plan.svg",
+            "image/svg+xml",
+            b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+            b'<rect width="5" height="5"/></svg>',
+        )
+
+        (image,) = result.content
+        self.assertEqual(image.media_type, "image/png")
+
+    def test_an_svg_that_cannot_be_drawn_is_a_failure_of_the_call_alone(self):
+        with self.assertRaises(ToolError) as caught:
+            self._read("plan.svg", "image/svg+xml", b"<svg><text>kitchen</sv>")
+
+        self.assertIn("unsupported file type", caught.exception.reason)
+
     def _read_uuid(self, file_uuid):
         return FilesToolProvider().read_file(
             tool_context(user=self.user), ReadFileParams(uuid=file_uuid)

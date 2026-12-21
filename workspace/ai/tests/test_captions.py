@@ -5,6 +5,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.test import TestCase, override_settings
+from pydantic_ai.messages import BinaryContent
 
 from workspace.ai.services import llm
 from workspace.ai.tasks.captions import (
@@ -108,6 +109,46 @@ class CaptionTaskTests(TestCase):
 
     def test_missing_attachment_does_not_raise(self):
         generate_attachment_caption("00000000-0000-0000-0000-000000000000")
+
+    def _svg_attachment(self, data):
+        att = MessageAttachment(
+            message=self.msg,
+            original_name="plan.svg",
+            mime_type="image/svg+xml",
+            type="svg",
+            category="image",
+            size=len(data),
+        )
+        att.file.save("plan.svg", ContentFile(data), save=False)
+        att.save()
+        return att
+
+    def test_an_svg_is_captioned_from_a_picture_of_it(self):
+        # A backend decodes rasters only: sent as it is, an SVG fails the request.
+        att = self._svg_attachment(
+            b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+            b'<rect width="5" height="5"/></svg>'
+        )
+
+        script, _ = self._caption(att)
+
+        (messages, _tools) = script.requests[0]
+        images = [
+            item
+            for message in messages
+            for part in message.parts
+            if isinstance(part.content, list)
+            for item in part.content
+            if isinstance(item, BinaryContent)
+        ]
+        self.assertEqual([image.media_type for image in images], ["image/png"])
+
+    def test_an_svg_that_cannot_be_drawn_is_not_sent(self):
+        att = self._svg_attachment(b"<svg>broken")
+
+        script, _ = self._caption(att)
+
+        self.assertEqual(script.requests, [])
 
 
 class EnqueueHelperTests(TestCase):

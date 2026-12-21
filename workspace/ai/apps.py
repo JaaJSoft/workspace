@@ -59,6 +59,10 @@ class AIConfig(AppConfig):
 
         tool_registry.register_provider(SearchToolProvider())
 
+        from workspace.ai.tools import DrawingToolProvider
+
+        tool_registry.register_provider(DrawingToolProvider())
+
         from django.conf import settings
 
         if getattr(settings, "AI_IMAGE_MODEL", ""):

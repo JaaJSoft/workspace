@@ -17,6 +17,46 @@ window.coalesceCalls = function coalesceCalls(fn, { wait, maxWait }) {
   };
 };
 
+// The files below the entries of a drop (FileSystemEntry), each as
+// { file, dir }, dir being the '/'-separated path of its folder from the
+// drop: a dropped folder is the first segment of its files' dir. Every folder
+// also comes as { dir } alone, so an empty one is created too. A folder's
+// reader hands its children over in batches until one comes back empty. A
+// file the system will not read is left out and counted in `unread`.
+async function readDroppedTree(roots) {
+  const entries = [];
+  let unread = 0;
+  const fileOf = (entry) => new Promise((resolve, reject) => entry.file(resolve, reject));
+  const batchOf = (reader) => new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+  const walk = async (entry, dir) => {
+    if (entry.isFile) {
+      try {
+        entries.push({ file: await fileOf(entry), dir });
+      } catch (_) {
+        unread += 1;
+      }
+      return;
+    }
+    if (!entry.isDirectory) return;
+    const path = dir ? `${dir}/${entry.name}` : entry.name;
+    entries.push({ dir: path });
+    const reader = entry.createReader();
+    for (;;) {
+      let batch;
+      try {
+        batch = await batchOf(reader);
+      } catch (_) {
+        unread += 1;
+        return;
+      }
+      if (!batch.length) return;
+      for (const child of batch) await walk(child, path);
+    }
+  };
+  for (const root of roots) await walk(root, '');
+  return { entries, unread };
+}
+
 window.fileBrowser = function fileBrowser() {
   const tags = window.tagsMixin();
 
@@ -104,7 +144,7 @@ window.fileBrowser = function fileBrowser() {
             this.copyToClipboard([{ uuid, name, nodeType }]);
             break;
           case 'paste_into':
-            this.pasteFromClipboard();
+            this.pasteFromClipboard(uuid);
             break;
           case 'extract':
             this.extractArchive(uuid, name);
@@ -387,15 +427,15 @@ window.fileBrowser = function fileBrowser() {
     },
 
     // Uploads *entries* ({ file, dir }, dir being the '/'-separated folder
-    // path of the file below *folderId*), recreating every folder of the tree
-    // first. A folder that already exists under the same name is reused, so
+    // path of the file below *folderId*; { dir } alone for a folder to create
+    // even if empty), recreating every folder of the tree first. A folder that already exists under the same name is reused, so
     // uploading a folder again merges into it and the file collisions are
     // decided as usual, folder by folder.
     async uploadTree(entries, folderId = this.currentFolder || null) {
       const byDir = new Map();
       for (const entry of entries) {
         if (!byDir.has(entry.dir)) byDir.set(entry.dir, []);
-        byDir.get(entry.dir).push(entry.file);
+        if (entry.file) byDir.get(entry.dir).push(entry.file);
       }
       const folderIds = new Map([['', folderId]]);
       const childFolders = new Map();
@@ -422,9 +462,11 @@ window.fileBrowser = function fileBrowser() {
           target = await ensureFolder(dir);
         } catch (error) {
           window.AppAlert.error(error.message || gettext('Failed to create folder'));
+          // The folders created before it are there: show them.
+          if (folderIds.size > 1) this.refreshFolderBrowser();
           return;
         }
-        await this.uploadFiles(files, target);
+        if (files.length) await this.uploadFiles(files, target);
       }
       // The files show as they go up; the new folders show now.
       this.refreshFolderBrowser();
@@ -644,13 +686,34 @@ window.fileBrowser = function fileBrowser() {
       }
     },
 
+    // A dropped folder goes up whole, as the folder picker sends one. Its
+    // entries are taken while the drop lasts: the browser empties the
+    // dataTransfer once the event returns.
     async onFileDrop(e) {
       e.preventDefault();
       this._dropCounter = 0;
       this.dropZoneActive = false;
-      const files = e.dataTransfer.files;
-      if (!files.length || !this.canUpload) return;
-      await this.uploadFiles(files);
+      if (!this.canUpload) return;
+      const roots = Array.from(e.dataTransfer.items || [])
+        .filter((item) => item.kind === 'file' && item.webkitGetAsEntry)
+        .map((item) => item.webkitGetAsEntry())
+        .filter(Boolean);
+      const files = Array.from(e.dataTransfer.files);
+      if (!roots.some((entry) => entry.isDirectory)) {
+        if (files.length) await this.uploadFiles(files);
+        return;
+      }
+      // Navigating while the tree is read must not move where it lands.
+      const destination = this.currentFolder || null;
+      const { entries, unread } = await readDroppedTree(roots);
+      if (unread) {
+        window.AppAlert.warning(interpolate(ngettext(
+          '%(count)s item of the dropped folder could not be read.',
+          '%(count)s items of the dropped folder could not be read.',
+          unread,
+        ), { count: unread }, true));
+      }
+      if (entries.length) await this.uploadTree(entries, destination);
     },
 
     async renameItem(uuid, newName) {
@@ -1050,16 +1113,19 @@ window.fileBrowser = function fileBrowser() {
       });
     },
 
-    async pasteFromClipboard() {
+    // Into the folder named, the one on screen when none is: never into a
+    // view that is no folder (Recent, Shared with me), which takes nothing.
+    async pasteFromClipboard(targetFolder) {
       const items = window.fileClipboard.getItems();
       const listing = window.fileClipboard.getListing();
       if (!listing && (!items || items.length === 0)) {
         window.AppAlert.warning(gettext('Clipboard is empty'));
         return;
       }
+      if (!targetFolder && !this.canUpload) return;
 
       const isCopy = window.fileClipboard.isCopy();
-      const target = this.currentFolder || null;
+      const target = targetFolder || this.currentFolder || null;
       if (listing) {
         // Kept on the clipboard when nothing started.
         if (!await this._transferListing(listing, target, { isCopy })) return;
@@ -1222,21 +1288,27 @@ window.fileBrowser = function fileBrowser() {
       });
     },
 
+    // A folder the sync does not reach (a group's, one shared with the
+    // user) is refused with a 4xx and only refreshed: that is no failure.
+    // A server or a network that fails is one, and is said.
     async syncAndRefreshFolderBrowser() {
+      const folderId = this.currentFolder;
+      const syncUrl = folderId
+        ? `/api/v1/files/${folderId}/sync`
+        : '/api/v1/files/sync';
+      const failed = gettext('Could not sync the folder with its storage');
       try {
-        const folderId = this.currentFolder;
-        const syncUrl = folderId
-          ? `/api/v1/files/${folderId}/sync`
-          : '/api/v1/files/sync';
-
-        await fetch(syncUrl, {
+        const response = await fetch(syncUrl, {
           method: 'POST',
           headers: {
             'X-CSRFToken': getCSRFToken(),
           },
         });
+        if (response.status >= 500) {
+          window.AppAlert.error(await window.apiErrorFrom(response, failed));
+        }
       } catch (error) {
-        console.warn('Folder sync failed:', error);
+        window.AppAlert.error(await window.apiErrorFrom(null, failed));
       }
 
       // Asked for by the user: the whole browser, under its loading veil.

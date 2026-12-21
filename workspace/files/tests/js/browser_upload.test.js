@@ -318,3 +318,151 @@ test('an uploaded folder recreates its subfolders and reuses one that exists', a
     ['trip-uuid/a.jpg', 'day1-uuid/b.jpg', 'raw-uuid/c.jpg'],
   );
 });
+
+// A FileSystemEntry tree as a drop hands it over: { name: children } for a
+// folder, a name for a file. A folder's reader gives its children two at a
+// time, then an empty batch.
+function droppedEntry(name, children) {
+  if (children === undefined) {
+    return { isFile: true, isDirectory: false, name, file: (resolve) => resolve({ name, size: 1 }) };
+  }
+  const kids = Object.entries(children).map(([child, sub]) => droppedEntry(child, sub));
+  return {
+    isFile: false,
+    isDirectory: true,
+    name,
+    createReader() {
+      let given = 0;
+      return {
+        readEntries(resolve) {
+          resolve(kids.slice(given, given + 2));
+          given += 2;
+        },
+      };
+    },
+  };
+}
+
+function dropOf(entries) {
+  return {
+    preventDefault() {},
+    dataTransfer: {
+      items: entries.map((entry) => ({ kind: 'file', webkitGetAsEntry: () => entry })),
+      files: entries.filter((entry) => entry.isFile).map((entry) => ({ name: entry.name, size: 1 })),
+    },
+  };
+}
+
+test('a folder dropped from the system goes up whole, with its subfolders', async () => {
+  const created = [];
+  const fetch = async (url, options = {}) => {
+    if (options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      created.push(`${body.parent}/${body.name}`);
+      return { ok: true, json: async () => ({ uuid: `${body.name}-uuid` }) };
+    }
+    return listPage([]);
+  };
+  const { browser, sent } = makePage({ folder: 'folder-a', fetch });
+  Object.defineProperty(browser, 'canUpload', { get: () => true });
+  browser.refreshFolderBrowser = () => {};
+
+  await browser.onFileDrop(dropOf([
+    droppedEntry('Trip', { 'a.jpg': undefined, 'b.jpg': undefined, 'c.jpg': undefined, day1: { 'd.jpg': undefined } }),
+    droppedEntry('loose.txt'),
+  ]));
+  // The queue sends three at a time: each answer lets the next one go.
+  for (let i = 0; i < sent.length; i += 1) {
+    sent[i].respond(201, { uuid: `u${i}`, name: sent[i].form.name });
+    await settle();
+  }
+
+  assert.deepEqual(created, ['folder-a/Trip', 'Trip-uuid/day1']);
+  assert.deepEqual(
+    sent.map((xhr) => `${xhr.form.parent}/${xhr.form.name}`).sort(),
+    ['Trip-uuid/a.jpg', 'Trip-uuid/b.jpg', 'Trip-uuid/c.jpg', 'day1-uuid/d.jpg', 'folder-a/loose.txt'].sort(),
+  );
+});
+
+test('dropped files without a folder go up as before', async () => {
+  const { browser, sent } = makePage({ folder: 'folder-a' });
+  Object.defineProperty(browser, 'canUpload', { get: () => true });
+
+  await browser.onFileDrop(dropOf([droppedEntry('one.txt'), droppedEntry('two.txt')]));
+  await settle();
+
+  assert.deepEqual(sent.map((xhr) => `${xhr.form.parent}/${xhr.form.name}`), ['folder-a/one.txt', 'folder-a/two.txt']);
+});
+
+test('an empty folder dropped from the system is created, and so is an empty subfolder', async () => {
+  const created = [];
+  const fetch = async (url, options = {}) => {
+    if (options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      created.push(`${body.parent}/${body.name}`);
+      return { ok: true, json: async () => ({ uuid: `${body.name}-uuid` }) };
+    }
+    return listPage([]);
+  };
+  const { browser, sent } = makePage({ folder: 'folder-a', fetch });
+  Object.defineProperty(browser, 'canUpload', { get: () => true });
+  browser.refreshFolderBrowser = () => {};
+
+  await browser.onFileDrop(dropOf([droppedEntry('Empty', {}), droppedEntry('Trip', { 'a.jpg': undefined, later: {} })]));
+  sent.forEach((xhr, i) => xhr.respond(201, { uuid: `u${i}`, name: xhr.form.name }));
+  await settle();
+
+  assert.deepEqual(created, ['folder-a/Empty', 'folder-a/Trip', 'Trip-uuid/later']);
+  assert.deepEqual(sent.map((xhr) => `${xhr.form.parent}/${xhr.form.name}`), ['Trip-uuid/a.jpg']);
+});
+
+test('a dropped folder lands where it was dropped, even if the user moves on while it is read', async () => {
+  const created = [];
+  const fetch = async (url, options = {}) => {
+    if (options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      created.push(`${body.parent}/${body.name}`);
+      return { ok: true, json: async () => ({ uuid: `${body.name}-uuid` }) };
+    }
+    return listPage([]);
+  };
+  const { browser, sent, state } = makePage({ folder: 'folder-a', fetch });
+  Object.defineProperty(browser, 'canUpload', { get: () => true });
+  browser.refreshFolderBrowser = () => {};
+  const trip = droppedEntry('Trip', { 'a.jpg': undefined });
+  const createReader = trip.createReader;
+  trip.createReader = () => {
+    state.folder = 'folder-b';
+    return createReader();
+  };
+
+  await browser.onFileDrop(dropOf([trip]));
+  await settle();
+
+  assert.deepEqual(created, ['folder-a/Trip']);
+  assert.deepEqual(sent.map((xhr) => `${xhr.form.parent}/${xhr.form.name}`), ['Trip-uuid/a.jpg']);
+});
+
+test('folders created before one that fails show in the listing', async () => {
+  const created = [];
+  const fetch = async (url, options = {}) => {
+    if (options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      if (body.name === 'Second') return { ok: false, status: 500, json: async () => ({}) };
+      created.push(body.name);
+      return { ok: true, json: async () => ({ uuid: `${body.name}-uuid` }) };
+    }
+    return listPage([]);
+  };
+  const { browser, alerts } = makePage({ folder: 'folder-a', fetch });
+  Object.defineProperty(browser, 'canUpload', { get: () => true });
+  let refreshes = 0;
+  browser.refreshFolderBrowser = () => { refreshes += 1; };
+
+  await browser.onFileDrop(dropOf([droppedEntry('First', {}), droppedEntry('Second', {})]));
+  await settle();
+
+  assert.deepEqual(created, ['First']);
+  assert.equal(alerts.length, 1);
+  assert.equal(refreshes, 1);
+});

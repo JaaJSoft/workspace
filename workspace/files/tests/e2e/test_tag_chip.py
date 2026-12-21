@@ -44,7 +44,8 @@ class TagChipRenderingTests(PlaywrightTestCase):
             str(file.uuid),
         )
 
-        chip = self.page.locator("tag-chip", has_text="urgent").first
+        # The listing's Tags column folds away while the panel takes the room.
+        chip = self.page.locator("#properties-content tag-chip", has_text="urgent")
         expect(chip).to_be_visible()
 
         # Upgraded: the element applied the pill geometry to itself.

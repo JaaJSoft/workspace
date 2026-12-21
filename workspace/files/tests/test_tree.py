@@ -539,6 +539,40 @@ class TestReplaceContentStorage(TestCase):
         f.refresh_from_db()
         self.assertEqual(f.viewer, "")
 
+    @tree_layout_only
+    def test_a_move_onto_a_file_takes_what_the_source_holds_now(self):
+        """The caller loaded the source before a write changed its bytes:
+        the target describes the bytes it gets, not the copy loaded."""
+        folder = tree.create_folder(self.user, "Docs")
+        target = tree.create_file(
+            self.user,
+            "app.ts",
+            parent=folder,
+            content=ContentFile(b"old", name="app.ts"),
+        )
+        source = tree.create_file(
+            self.user, "app.ts", content=ContentFile(b"", name="app.ts")
+        )
+        loaded = File.objects.get(pk=source.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            update_content(
+                source,
+                ContentFile(b"\x47\x40\x00\x10" + bytes(range(184)), name="app.ts"),
+            )
+        source.refresh_from_db()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            move_content_from(target, loaded)
+
+        target.refresh_from_db()
+        self.assertEqual(loaded.type, "typescript")
+        self.assertEqual(
+            (target.size, target.content_hash, target.type),
+            (source.size, source.content_hash, "mpegts"),
+        )
+        with target.content.open("rb") as handle:
+            self.assertEqual(len(handle.read()), 188)
+
     def test_a_move_onto_a_file_brings_the_pin_of_the_moved_bytes(self):
         folder = tree.create_folder(self.user, "Docs")
         target = tree.create_file(

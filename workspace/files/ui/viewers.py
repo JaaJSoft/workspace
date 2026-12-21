@@ -10,6 +10,7 @@ from abc import ABC, abstractmethod
 
 from django.conf import settings
 from django.utils.html import escape
+from django.utils.translation import gettext_lazy as _
 
 from workspace.files.services.ebooks import EBOOK_LABELS
 from workspace.users.services.settings import get_setting
@@ -228,6 +229,10 @@ class BaseViewer(ABC):
     # Stable identifier persisted by the `viewer` override columns. Survives a
     # class rename, unlike __name__.
     slug: str = ""
+    # What the help calls the formats it opens, and the ones it names when
+    # they are too many to list.
+    format_family = ""
+    format_examples: tuple = ()
 
     def __init__(self, file_obj):
         """
@@ -375,6 +380,22 @@ class TextViewer(BaseViewer):
     handles_groups = frozenset({"code", "text"})
     weight = 100
     slug = "text"
+    format_family = _("Text & code")
+    format_examples = (
+        "txt",
+        "csv",
+        "json",
+        "xml",
+        "yaml",
+        "html",
+        "css",
+        "js",
+        "ts",
+        "py",
+        "sh",
+        "sql",
+        "log",
+    )
 
     def render(self, request) -> str:
         """Render Monaco Editor for text files."""
@@ -450,6 +471,22 @@ class ImageViewer(BaseViewer):
     handles_groups = frozenset({"image"})
     weight = 100
     slug = "image"
+    format_family = _("Images")
+    format_examples = (
+        "jpg",
+        "png",
+        "gif",
+        "webp",
+        "svg",
+        "heic",
+        "avif",
+        "jxl",
+        "tiff",
+        "bmp",
+        "dng",
+        "cr2",
+        "nef",
+    )
     preview_template = "files/ui/viewers/previews/image.html"
 
     def get_context(self, request) -> dict:
@@ -530,6 +567,7 @@ class MarkdownViewer(BaseViewer):
     requires_extension = True
     weight = 50
     slug = "markdown"
+    format_family = _("Markdown")
 
     def render(self, request) -> str:
         """Render Milkdown Crepe WYSIWYG editor for Markdown files."""
@@ -565,6 +603,7 @@ class PDFViewer(BaseViewer):
     handles_labels = frozenset({"pdf"})
     weight = 50
     slug = "pdf"
+    format_family = _("PDF")
 
     def new_tab_url(self, content_url) -> str | None:
         return content_url
@@ -592,6 +631,7 @@ class EbookViewer(BaseViewer):
     handles_labels = EBOOK_LABELS
     weight = 50
     slug = "ebook"
+    format_family = _("E-books")
 
     def new_tab_url(self, content_url) -> str | None:
         from urllib.parse import urlencode
@@ -652,6 +692,7 @@ class AudioViewer(BaseViewer):
     handles_groups = frozenset({"audio"})
     weight = 100
     slug = "audio"
+    format_family = _("Audio")
     preview_template = "files/ui/viewers/previews/audio.html"
 
     def new_tab_url(self, content_url) -> str | None:
@@ -667,6 +708,7 @@ class VideoViewer(BaseViewer):
     handles_groups = frozenset({"video"})
     weight = 100
     slug = "video"
+    format_family = _("Video")
     preview_template = "files/ui/viewers/previews/video.html"
 
     def new_tab_url(self, content_url) -> str | None:
@@ -698,6 +740,7 @@ class OfficeViewer(BaseViewer):
     _never_claimed = frozenset({"pdf"}) | EBOOK_LABELS
     weight = 50
     slug = "office"
+    format_family = _("Office documents")
 
     @classmethod
     def is_enabled(cls) -> bool:

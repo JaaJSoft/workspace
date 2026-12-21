@@ -572,6 +572,13 @@ class CreateFileTests(FileToolFixtures, TestCase):
                 )
         self.assertFalse(File.objects.exists())
 
+    def test_typescript_is_text_though_an_mpeg_stream_shares_its_extension(self):
+        created = self.payload(
+            "create_file", {"name": "app.ts", "content": "export const x = 1;\n"}
+        )
+
+        self.assertEqual(File.objects.get(pk=created["uuid"]).type, "typescript")
+
     def test_a_name_without_a_known_extension_is_taken_for_text(self):
         created = self.payload("create_file", {"name": "Makefile", "content": "all:\n"})
         self.assertEqual(self.text_of(File.objects.get(pk=created["uuid"])), "all:\n")

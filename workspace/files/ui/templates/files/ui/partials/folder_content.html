@@ -420,9 +420,11 @@
       hover and drag on an item is handled here and finds its item through
       data-uuid. A large folder otherwise costs a dozen bindings per item
       to initialise.
+      The columns of the list come and go with its own width, not the
+      window's: the properties panel takes 320 px of it.
     {% endcomment %}
     <div
-      class="overflow-auto flex-1 min-h-0"
+      class="@container overflow-auto flex-1 min-h-0"
       data-listing-scroll
       @click="onListingClick($event, {{ is_trash_view|yesno:'true,false' }})"
       @contextmenu="onListingContextMenu($event, {{ is_trash_view|yesno:'true,false' }})"

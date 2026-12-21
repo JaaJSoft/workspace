@@ -278,3 +278,49 @@ class DetectionModelThreadsTest(SimpleTestCase):
         self.assertEqual(
             seen, {"label": "python", "started_threads": 0, "child_exit": 0}
         )
+
+
+class ExtensionNamedAfterALabelTest(TestCase):
+    def test_a_label_named_like_the_extension_takes_it(self):
+        from workspace.files.services.detection import label_from_name
+
+        # The MPEG transport stream lists .tsv among its extensions first.
+        self.assertEqual(label_from_name("table.tsv"), "tsv")
+
+
+class ExtensionTwoFormatsShareTest(TestCase):
+    """.ts is an MPEG transport stream and TypeScript: the content decides."""
+
+    def test_the_extension_names_both(self):
+        from workspace.files.services.detection import labels_from_name, text_decides
+
+        self.assertEqual(labels_from_name("app.ts"), ("mpegts", "typescript"))
+        self.assertTrue(text_decides("app.ts"))
+        self.assertFalse(text_decides("notes.md"))
+
+    def test_text_content_names_typescript_and_binary_the_stream(self):
+        from workspace.files.services.detection import label_from_name
+
+        self.assertEqual(label_from_name("app.ts", text=True), "typescript")
+        self.assertEqual(label_from_name("clip.ts", text=False), "mpegts")
+        self.assertEqual(label_from_name("clip.ts"), "mpegts")
+
+    def test_short_or_empty_source_is_refined_to_typescript(self):
+        from workspace.files.services.detection import refine_with_name
+
+        self.assertEqual(refine_with_name("txt", "app.ts"), "typescript")
+        self.assertEqual(refine_with_name("empty", "app.ts"), "typescript")
+
+    def test_content_magika_cannot_place_is_not_taken_for_code(self):
+        from workspace.files.services.detection import refine_with_name
+
+        self.assertEqual(refine_with_name("unknown", "clip.ts"), "unknown")
+
+    def test_a_file_created_empty_is_typescript(self):
+        from django.contrib.auth import get_user_model
+
+        from workspace.files.services import tree
+
+        user = get_user_model().objects.create_user(username="dev", password="x")
+
+        self.assertEqual(tree.create_file(user, "app.ts").type, "typescript")

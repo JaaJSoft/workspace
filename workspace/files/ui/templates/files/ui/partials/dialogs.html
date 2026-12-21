@@ -1,4 +1,4 @@
-{% load i18n %}
+{% load i18n file_filters %}
 {% include "files/ui/partials/folder_dialog.html" %}
 
 <!-- Create File Dialog -->
@@ -224,7 +224,7 @@
   <ul>
     <li>
       {% blocktranslate trimmed %}
-        <strong>Drag and drop</strong>: Drop files anywhere on the page to upload them to the current folder.
+        <strong>Drag and drop</strong>: Drop files or folders anywhere on the page to upload them to the current folder.
       {% endblocktranslate %}
     </li>
     <li>
@@ -244,26 +244,27 @@
     </li>
     <li>
       {% blocktranslate trimmed %}
-        <strong>Right-click menu</strong>: Right-click any item for options like rename, move, download, and more.
+        <strong>Right-click menu</strong>: Right-click any item for options like rename, cut, copy, download, and more. Cut or copy items, then paste them into the folder on screen or into a folder of the list.
       {% endblocktranslate %}
     </li>
   </ul>
   ---
   file-type | {% translate "Supported File Types" %}
   <p>{% translate "The following file types can be previewed directly in the browser:" %}</p>
+  {% viewable_formats as formats %}
   <ul>
-    <li><strong>{% translate "Images" %}</strong>: JPEG, PNG, GIF, SVG, WebP, BMP, ICO</li>
-    <li><strong>{% translate "Documents" %}</strong>: {% translate "PDF, Markdown (rendered)" %}</li>
-    <li>
-      {% blocktranslate trimmed %}
-        <strong>Text &amp; Code</strong>: Plain text, JSON, XML, YAML, HTML, CSS, JavaScript, Python, and many more (with syntax highlighting)
-      {% endblocktranslate %}
-    </li>
-    <li>
-      {% blocktranslate trimmed %}
-        <strong>Media</strong>: Audio (MP3, WAV, OGG) and Video (MP4, WebM)
-      {% endblocktranslate %}
-    </li>
+    {% for format in formats %}
+      <li>
+        <strong>{{ format.family }}</strong>: {{ format.extensions|join:", " }}
+        {% if format.more %}
+          {% blocktranslate trimmed count more=format.more %}
+            and {{ more }} more
+          {% plural %}
+            and {{ more }} more
+          {% endblocktranslate %}
+        {% endif %}
+      </li>
+    {% endfor %}
   </ul>
   <p>{% translate "All other file types can be downloaded." %}</p>
   ---

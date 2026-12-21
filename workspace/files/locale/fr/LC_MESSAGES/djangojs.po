@@ -983,3 +983,30 @@ msgstr[2] ""
 #: ui/static/files/ui/js/folder_icon_dialog.js
 msgid "Could not open this folder."
 msgstr "Impossible d’ouvrir ce dossier."
+
+#: ui/static/files/ui/js/browser.js
+#, javascript-format
+msgid "%(count)s item of the dropped folder could not be read."
+msgid_plural "%(count)s items of the dropped folder could not be read."
+msgstr[0] "%(count)s élément du dossier déposé n’a pas pu être lu."
+msgstr[1] "%(count)s d’éléments du dossier déposé n’ont pas pu être lus."
+msgstr[2] "%(count)s éléments du dossier déposé n’ont pas pu être lus."
+
+#: ui/static/files/ui/js/browser.js
+msgid "Could not sync the folder with its storage"
+msgstr "Impossible de synchroniser le dossier avec son stockage"
+
+#: ui/static/files/ui/js/pinned.js
+msgid "Failed to reorder pinned folders"
+msgstr "Impossible de réordonner les dossiers épinglés"
+
+#: ui/static/files/ui/js/pinned.js
+msgid "Could not load the actions of this folder"
+msgstr "Impossible de charger les actions de ce dossier"
+
+#: ui/static/files/ui/js/table.js
+msgid ""
+"Could not load what can be done with some items. Refresh to try again."
+msgstr ""
+"Impossible de charger les actions de certains éléments. Actualisez la page "
+"pour réessayer."

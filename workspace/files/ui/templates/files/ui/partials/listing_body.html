@@ -50,12 +50,12 @@
           <th class="w-12" data-col="icon"><span class="sr-only">{% translate "Type" %}</span></th>
           <th data-col="name">{% translate "Name" %}</th>
           {% if not is_trash_view %}
-            <th class="hidden sm:table-cell w-10 text-center" data-col="favorite">{% translate "Fav" %}</th>
+            <th class="hidden @md:table-cell w-10 text-center" data-col="favorite">{% translate "Fav" %}</th>
           {% endif %}
-          <th class="hidden lg:table-cell w-48" data-col="tags">{% translate "Tags" %}</th>
-          <th class="hidden sm:table-cell w-24" data-col="size">{% translate "Size" %}</th>
-          <th class="hidden md:table-cell w-36" data-col="created">{% translate "Created" context "file date" %}</th>
-          <th class="hidden md:table-cell w-36" data-col="modified">
+          <th class="hidden @min-[60rem]:table-cell w-48" data-col="tags">{% translate "Tags" %}</th>
+          <th class="hidden @md:table-cell w-24" data-col="size">{% translate "Size" %}</th>
+          <th class="hidden @4xl:table-cell w-36" data-col="created">{% translate "Created" context "file date" %}</th>
+          <th class="hidden @2xl:table-cell w-36" data-col="modified">
             {% if is_trash_view %}
               {% translate "Deleted" %}
             {% else %}

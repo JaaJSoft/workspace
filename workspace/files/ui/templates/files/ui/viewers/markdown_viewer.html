@@ -50,6 +50,7 @@
   x-data="markdownViewerCrepe()"
   x-init="initEditor()"
   @viewer-cleanup.window="if (!$event.detail || $el.closest('#' + $event.detail.panel)) dispose()"
+  @viewer-leaving.window="if ($el.closest('#' + $event.detail.panel)) holdLeave($event.detail.holds)"
 >
 
   <!-- Toolbar -->
@@ -195,6 +196,11 @@
 
 {% translate "Your changes could not be saved: another user locked the file." as locked_unsaved_message %}
 {% translate "Failed to load editor" as editor_load_failed_message %}
+{% translate "Unsaved changes" as unsaved_title %}
+{% translate "Your latest changes could not be saved. Close the file anyway and lose them?" as unsaved_message %}
+{% translate "Discard changes" as discard_label %}
+{% translate "Keep editing" as keep_editing_label %}
+{% translate "Your latest changes to %(name)s could not be saved." as closed_unsaved_message %}
 <script>
   window.markdownViewerCrepe = function() {
     // Keep complex objects OUT of Alpine's reactive scope
@@ -209,6 +215,13 @@
     let _beforeUnloadHandler = null;
     let _noteLinkOver = null;
     let _noteLinkOut = null;
+    // The save under way, which a later one waits for: it moves baseHash.
+    let _pendingSave = null;
+    // What the user chose to lose when the close asked: never written after.
+    let _discardedContent = null;
+    // While the close asks whether to discard, no autosave may start: the
+    // editor's update events still arrive, debounced, after the last key.
+    let _askingToLeave = false;
 
     // The eight personal files an autocomplete offers: the best matches of
     // a query, the most recently changed ones before any.
@@ -268,7 +281,7 @@
     function _scheduleAutosave(self) {
       // A stale buffer has nowhere to go: save() refuses it, so re-arming the
       // timers on every keystroke would only spin. The banner is the way out.
-      if (self.staleConflict) return;
+      if (self.staleConflict || _askingToLeave) return;
 
       // Debounce: reset 2s timer on every change
       if (_debounceTimer) clearTimeout(_debounceTimer);
@@ -324,6 +337,7 @@
       error: null,
       originalContent: '{{ content|escapejs }}',
       fileUuid: '{{ file.uuid }}',
+      fileName: '{{ file.name|escapejs }}',
       // The hash of the blob this buffer was loaded from. Sent with every
       // save so a write built on a version someone else has already replaced
       // is refused (412) instead of overwriting them.
@@ -491,7 +505,83 @@
         });
       },
 
-      async save(opts) {
+      save(opts) {
+        if (_pendingSave) return _pendingSave;
+        const run = this._save(opts);
+        _pendingSave = run;
+        return run.finally(function() {
+          if (_pendingSave === run) _pendingSave = null;
+        });
+      },
+
+      // The editor holds what was neither loaded nor saved. Read from the
+      // editor: isDirty follows it through a debounced listener.
+      _hasUnsaved() {
+        return !!_crepe && this.canEdit && !this.loading && _crepe.getMarkdown() !== this.originalContent;
+      },
+
+      // Answers the viewer shell's viewer-leaving: what the autosave has not
+      // written yet is written before the file goes, and only a save that
+      // cannot land asks whether to let the changes go.
+      holdLeave(holds) {
+        if (!this._hasUnsaved()) return;
+        holds.push(() => this._saveBeforeLeaving());
+      },
+
+      async _saveBeforeLeaving() {
+        if (_pendingSave) await _pendingSave;
+        if (!this._hasUnsaved()) return true;
+        if (!this.staleConflict && !this.lockOwner) {
+          this.isDirty = true;
+          await this.save();
+          if (!this._hasUnsaved()) return true;
+        }
+        _askingToLeave = true;
+        _clearAutosave();
+        let discard;
+        try {
+          discard = await AppDialog.confirm({
+            title: '{{ unsaved_title|escapejs }}',
+            message: '{{ unsaved_message|escapejs }}',
+            okLabel: '{{ discard_label|escapejs }}',
+            cancelLabel: '{{ keep_editing_label|escapejs }}',
+            okClass: 'btn-error',
+            icon: 'triangle-alert',
+            iconClass: 'bg-warning/15 text-warning',
+          });
+        } finally {
+          _askingToLeave = false;
+        }
+        if (discard && _crepe) _discardedContent = _crepe.getMarkdown();
+        else if (this.isDirty) _scheduleAutosave(this);
+        return discard;
+      },
+
+      // A close that did not ask first (the notes page switching notes)
+      // still writes what the autosave was waiting to: the content is read
+      // before the editor goes, and the lock is handed back once it landed.
+      _flushOnDispose() {
+        if (!this._hasUnsaved() || this.staleConflict || this.lockOwner) return null;
+        const self = this;
+        const content = _crepe.getMarkdown();
+        if (content === _discardedContent) return null;
+        return (_pendingSave || Promise.resolve()).then(function() {
+          if (content === self.originalContent) return;
+          return window.fileActions.saveContent(self.fileUuid, content, 'text/markdown', self.baseHash)
+            .then(function(response) {
+              if (!response.ok) throw new Error(String(response.status));
+            });
+        }).catch(function(error) {
+          console.error('Failed to save on close:', error);
+          if (window.AppAlert) {
+            window.AppAlert.error(interpolate('{{ closed_unsaved_message|escapejs }}', {
+              name: self.fileName
+            }, true));
+          }
+        });
+      },
+
+      async _save(opts) {
         const force = opts && opts.force;
         if (!_crepe || this.saveStatus === 'saving' || !this.isDirty) return;
         if (!force && this.lockOwner) return;
@@ -534,6 +624,7 @@
       },
 
       dispose() {
+        const flush = this._flushOnDispose();
         if (_savedFadeTimer) {
           clearTimeout(_savedFadeTimer);
           _savedFadeTimer = null;
@@ -544,7 +635,14 @@
           window.removeEventListener('beforeunload', _beforeUnloadHandler);
           _beforeUnloadHandler = null;
         }
-        if (_lock) _lock.dispose();
+        if (_lock) {
+          const lock = _lock;
+          _lock = null;
+          if (flush) flush.finally(function() {
+            lock.dispose();
+          });
+          else lock.dispose();
+        }
         if (_container) {
           if (_noteLinkOver) _container.removeEventListener('mouseover', _noteLinkOver);
           if (_noteLinkOut) _container.removeEventListener('mouseout', _noteLinkOut);

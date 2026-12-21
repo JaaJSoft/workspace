@@ -122,8 +122,11 @@ window.pinnedFoldersSection = function pinnedFoldersSection() {
         const actionsMap = await window.fileActions.fetchActions([nodeData.uuid]);
         nodeData.actions = actionsMap ? actionsMap[nodeData.uuid] || [] : [];
       } catch (e) {
-        // Fallback to empty actions
         nodeData.actions = [];
+      }
+      if (!nodeData.actions.length) {
+        window.AppAlert.error(gettext('Could not load the actions of this folder'));
+        return;
       }
 
       window.dispatchEvent(new CustomEvent('open-context-menu', {
@@ -196,12 +199,12 @@ window.pinnedFoldersSection = function pinnedFoldersSection() {
           body: JSON.stringify({ uuids })
         });
         if (!response.ok) {
-          // Revert on error - refresh from server
           this.refreshPinnedSection();
+          window.AppAlert.error(await window.apiErrorFrom(response, gettext('Failed to reorder pinned folders')));
         }
       } catch (error) {
-        // Revert on error - refresh from server
         this.refreshPinnedSection();
+        window.AppAlert.error(await window.apiErrorFrom(null, gettext('Failed to reorder pinned folders')));
       }
     }
   };

@@ -72,6 +72,51 @@ def codec_name(codec):
     return _CODEC_NAMES.get(codec, str(codec or "").upper())
 
 
+# The help lists the families in this order, and names every extension of a
+# family up to that many.
+_HELP_FAMILY_ORDER = (
+    "image",
+    "video",
+    "audio",
+    "pdf",
+    "office",
+    "ebook",
+    "markdown",
+    "text",
+)
+_HELP_EXTENSION_LIMIT = 24
+
+
+@register.simple_tag
+def viewable_formats():
+    """What the help says opens in the browser, family by family."""
+    from workspace.files.services.filetype import viewable_extensions
+
+    rows = []
+    for viewer, extensions in viewable_extensions().items():
+        shown = extensions
+        if len(extensions) > _HELP_EXTENSION_LIMIT:
+            shown = [e for e in viewer.format_examples if e in extensions]
+        rows.append(
+            {
+                "slug": viewer.slug,
+                "family": viewer.format_family,
+                "extensions": [e.upper() for e in shown],
+                "more": len(extensions) - len(shown),
+            }
+        )
+    order = {slug: index for index, slug in enumerate(_HELP_FAMILY_ORDER)}
+    return sorted(rows, key=lambda row: order.get(row["slug"], len(order)))
+
+
+@register.filter
+def format_name(file_obj):
+    """The file's format as a person names it (``JSON``), see filetype.format_name."""
+    from workspace.files.services.filetype import format_name as name_of
+
+    return name_of(getattr(file_obj, "type", "") or "", getattr(file_obj, "name", ""))
+
+
 @register.filter
 def type_to_icon(file_type):
     from workspace.files.services.filetype import get_icon

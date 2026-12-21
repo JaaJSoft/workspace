@@ -10,7 +10,7 @@ from django.db.models.functions import Lower
 from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.utils.html import escape, format_html
+from django.utils.html import format_html
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
 from django.views.decorators.clickjacking import xframe_options_sameorigin
@@ -39,7 +39,12 @@ from workspace.files.sensitivity import (
     with_sensitivity,
 )
 from workspace.files.services import listing as listing_service
-from workspace.files.services.filetype import get_color, get_icon, get_viewer_by_slug
+from workspace.files.services.filetype import (
+    format_name,
+    get_color,
+    get_icon,
+    get_viewer_by_slug,
+)
 from workspace.files.services.listing import (
     PAGE_SIZE,
     InvalidListing,
@@ -1119,7 +1124,10 @@ def view_file(request, uuid):
     if file_obj.node_type != File.NodeType.FILE:
         return HttpResponse(
             render_viewer_panel(
-                '<div class="p-8 text-center text-error">This is a folder, not a file.</div>',
+                format_html(
+                    '<div class="p-8 text-center text-error">{}</div>',
+                    _("This is a folder, not a file."),
+                ),
                 request,
             ),
             status=400,
@@ -1129,7 +1137,10 @@ def view_file(request, uuid):
     if not file_obj.is_viewable():
         return HttpResponse(
             render_viewer_panel(
-                f'<div class="p-8 text-center text-error">No viewer available for {escape(file_obj.name)}</div>',
+                format_html(
+                    '<div class="p-8 text-center text-error">{}</div>',
+                    _("No viewer available for %(name)s") % {"name": file_obj.name},
+                ),
                 request,
             ),
             status=400,
@@ -1140,7 +1151,10 @@ def view_file(request, uuid):
     if not ViewerClass:
         return HttpResponse(
             render_viewer_panel(
-                f'<div class="p-8 text-center text-error">No viewer available for {escape(file_obj.name)}</div>',
+                format_html(
+                    '<div class="p-8 text-center text-error">{}</div>',
+                    _("No viewer available for %(name)s") % {"name": file_obj.name},
+                ),
                 request,
             ),
             status=400,
@@ -1169,8 +1183,19 @@ def view_file(request, uuid):
 
     return HttpResponse(
         render_viewer_panel(
-            _viewer_location_marker(request.user, file_obj, perm) + html, request
+            _viewer_format_marker(file_obj)
+            + _viewer_location_marker(request.user, file_obj, perm)
+            + html,
+            request,
         )
+    )
+
+
+def _viewer_format_marker(file_obj):
+    """The hidden element the viewer header reads the file's format from (``LOG``)."""
+    return format_html(
+        '<div hidden data-viewer-format="{}"></div>',
+        format_name(file_obj.type or "", file_obj.name),
     )
 
 

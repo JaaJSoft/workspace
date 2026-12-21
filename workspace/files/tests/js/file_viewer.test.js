@@ -31,6 +31,10 @@ function makeShell({ properties = false, favoriteOk = true, favoriteRefusal = 'T
         const url = this.newTab;
         return { getAttribute: (name) => (name === 'data-viewer-new-tab' ? url : null) };
       }
+      if (selector === '[data-viewer-format]' && this.format) {
+        const format = this.format;
+        return { getAttribute: (name) => (name === 'data-viewer-format' ? format : null) };
+      }
       if (selector === '[data-viewer-location]' && this.location) {
         const attrs = this.location;
         return { getAttribute: (name) => (name in attrs ? attrs[name] : null) };
@@ -418,6 +422,9 @@ function makeModal(options = {}, { items = {}, more = {}, location = 'http://x/c
     };
   }
   const win = { href: location };
+  // The editor in the panel: `hold` is what it pushes into viewer-leaving
+  // while it holds unsaved changes, null when it holds none.
+  const editor = { hold: null };
   const ctx = loadScripts(
     [
       'workspace/files/ui/static/files/ui/js/viewer_panel.js',
@@ -430,7 +437,9 @@ function makeModal(options = {}, { items = {}, more = {}, location = 'http://x/c
           this.detail = opts && opts.detail;
         }
       },
-      dispatchEvent() {},
+      dispatchEvent(event) {
+        if (event.type === 'viewer-leaving' && editor.hold) event.detail.holds.push(editor.hold);
+      },
       addEventListener(type, handler) {
         listeners[type] = handler;
       },
@@ -475,7 +484,7 @@ function makeModal(options = {}, { items = {}, more = {}, location = 'http://x/c
   modal.init();
   const opener = (detail) => listeners[options.event]({ detail });
   const restore = (href) => { win.href = href; return listeners['nav:restore'](); };
-  return { modal, dialog, loads, loadsMore, actionCalls, history, opener, restore, listeners, lists, row };
+  return { modal, dialog, loads, loadsMore, actionCalls, history, opener, restore, listeners, lists, row, editor };
 }
 
 // Takes the items from `from` to `to` out of a gallery's page and leaves one
@@ -1039,4 +1048,146 @@ test('the filmstrip shows the files around the one on screen, none for a lone fi
   shell._getViewableFiles = () => [{ uuid: 'f0' }];
   shell.fileUuid = 'f0';
   assert.equal(shell.filmstripItems().length, 0);
+});
+
+// An editor holding unsaved changes: each question it asks is answered by
+// the test, through the deferred it leaves in `asked`.
+function unsavedEditor(editor) {
+  const asked = [];
+  editor.hold = () => {
+    const answer = deferred();
+    asked.push(answer);
+    return answer.promise;
+  };
+  return asked;
+}
+
+test('closing over unsaved changes asks the editor, and staying keeps the file open', async () => {
+  const { modal, dialog, history, opener, editor } = makeModal({ event: 'open', history: true });
+  opener({ uuid: 'a', name: 'a.txt' });
+  const asked = unsavedEditor(editor);
+
+  const closing = modal.close();
+  assert.equal(asked.length, 1);
+  assert.equal(modal.open, true);
+  asked[0].resolve(false);
+
+  assert.equal(await closing, false);
+  assert.equal(modal.open, true);
+  assert.equal(dialog.open, true);
+  assert.deepEqual(history.map((entry) => entry[0]), ['push']);
+});
+
+test('the viewer closes once the editor lets its changes go', async () => {
+  const { modal, history, opener, editor } = makeModal({ event: 'open', history: true });
+  opener({ uuid: 'a', name: 'a.txt' });
+  const asked = unsavedEditor(editor);
+
+  const closing = modal.close();
+  asked[0].resolve(true);
+
+  assert.equal(await closing, true);
+  assert.equal(modal.open, false);
+  assert.deepEqual(Array.from(history.at(-1)), ['returnTo', 'http://x/chat/c']);
+});
+
+test('a second close while the editor asks asks nothing more', async () => {
+  const { modal, opener, editor } = makeModal({ event: 'open' });
+  opener({ uuid: 'a', name: 'a.txt' });
+  const asked = unsavedEditor(editor);
+
+  const first = modal.close();
+  const second = modal.close();
+  assert.equal(await second, false);
+  assert.equal(asked.length, 1);
+  asked[0].resolve(true);
+  await first;
+
+  assert.equal(modal.open, false);
+});
+
+test('stepping to the next file waits for the editor, and staying stays', async () => {
+  const { modal, opener, editor } = makeModal(
+    { event: 'open', gallery: 'messages' },
+    { items: { messages: LETTERS } },
+  );
+  opener({ uuid: 'a', name: 'a.png' });
+  const asked = unsavedEditor(editor);
+
+  const staying = modal.navigateNext();
+  asked[0].resolve(false);
+  await staying;
+  assert.equal(modal.fileUuid, 'a');
+
+  const going = modal.navigateNext();
+  asked[1].resolve(true);
+  await going;
+  assert.equal(modal.fileUuid, 'b');
+});
+
+test('a filmstrip pick waits for the editor too', async () => {
+  const { modal, opener, editor } = makeModal(
+    { event: 'open', gallery: 'messages' },
+    { items: { messages: LETTERS } },
+  );
+  opener({ uuid: 'a', name: 'a.png' });
+  const asked = unsavedEditor(editor);
+
+  const picking = modal.showFile('c', 'c.png', 'image');
+  asked[0].resolve(false);
+  await picking;
+
+  assert.equal(modal.fileUuid, 'a');
+});
+
+test('back over unsaved changes the editor keeps puts the file back in the address', async () => {
+  const { modal, history, opener, restore, editor } = makeModal({ event: 'open', history: true });
+  opener({ uuid: 'a', name: 'a.txt' });
+  const asked = unsavedEditor(editor);
+
+  const back = restore('http://x/chat/c');
+  asked[0].resolve(false);
+  await back;
+
+  assert.equal(modal.open, true);
+  assert.deepEqual(Array.from(history.at(-1)), ['push', 'http://x/chat/c?open=a']);
+});
+
+test('the dialog the browser closed anyway comes back when the editor keeps its file', async () => {
+  const { modal, dialog, opener, editor } = makeModal({ event: 'open' });
+  opener({ uuid: 'a', name: 'a.txt' });
+  const asked = unsavedEditor(editor);
+
+  dialog.close();
+  modal._onDialogClose();
+  asked[0].resolve(false);
+  await flush();
+
+  assert.equal(modal.open, true);
+  assert.equal(dialog.open, true);
+});
+
+test('news of the file is not loaded over an editor holding unsaved changes', () => {
+  const { loads, opener, listeners, editor } = makeModal({ event: 'open' });
+  opener({ uuid: 'a', name: 'a.txt', type: 'text' });
+  unsavedEditor(editor);
+
+  listeners['sse:files.file.updated']({ detail: { uuid: 'a' } });
+  listeners['sse:files.lock.released']({ detail: { file: 'a' } });
+
+  assert.equal(loads.length, 1);
+});
+
+test('the header names the format the panel gives, the type until then', async () => {
+  const { shell, loads, panel } = makeShell();
+  panel.format = 'LOG';
+
+  const opening = shell.openFile('a', 'timeline.log', 'csv', false);
+  assert.equal(shell.fileFormat, 'csv');
+  loads[0].resolve([{}]);
+  await opening;
+  assert.equal(shell.fileFormat, 'LOG');
+
+  shell._onClosed();
+  assert.equal(shell.fileFormat, '');
 });

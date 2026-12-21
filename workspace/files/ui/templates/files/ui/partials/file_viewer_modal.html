@@ -27,6 +27,7 @@
     x-ref="dialog"
     class="modal"
     aria-label="{% translate 'File viewer' %}"
+    @cancel.prevent
     @close="_onDialogClose()"
   >
     {# Opening focuses the frame rather than the first button, whose focus ring would show after a click. #}
@@ -50,7 +51,7 @@
           <p
             class="text-sm text-base-content/60 shrink-0"
             :class="{ 'max-sm:hidden': fileLocation }"
-            x-text="fileType"
+            x-text="fileFormat"
           ></p>
           {% include "files/ui/partials/viewer_pager.html" %}
         </div>
@@ -128,7 +129,7 @@
       </button>
     </div>
 
-    <form method="dialog" class="modal-backdrop">
+    <form method="dialog" class="modal-backdrop" @submit.prevent="close()">
       <button type="submit">{% translate "close" %}</button>
     </form>
   </dialog>

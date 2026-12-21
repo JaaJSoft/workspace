@@ -1,0 +1,7 @@
+{% load i18n %}
+{# What a share lets its holder do. Param: permission, "rw" or "ro". #}
+{% if permission == "rw" %}
+  <span class="badge badge-xs badge-module whitespace-nowrap">{% translate "Read & write" %}</span>
+{% else %}
+  <span class="badge badge-xs badge-ghost whitespace-nowrap">{% translate "Read only" %}</span>
+{% endif %}

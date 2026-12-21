@@ -428,7 +428,6 @@ def move_content_from(target, source, *, acting_user=None):
         return
     storage = target.content.storage
     storage_path = live_path(target)
-    source_path = source.content.name
     # A rollback restores rows, not blobs: whatever sat at storage_path is
     # set aside until the commit, so a failure can put both blobs back. A
     # short name of its own: the target's name plus a suffix can pass the
@@ -437,14 +436,20 @@ def move_content_from(target, source, *, acting_user=None):
         posixpath.dirname(storage_path), f".{uuid.uuid4().hex}.bak"
     )
     backed_up = moved = False
+    source_path = source.content.name
     try:
         with transaction.atomic():
+            # What the source holds now: a write that landed since the
+            # caller loaded it changed the bytes at its path and their row.
+            held = _held_content(source)
+            source_path = held["content"]
             replace_content_storage(
                 target,
                 storage_path=storage_path,
-                size=source.size,
-                content_hash=source.content_hash,
-                viewer=source.viewer,
+                size=held["size"],
+                content_hash=held["content_hash"],
+                viewer=held["viewer"],
+                text=detection.reads_as_text(held["type"] or ""),
                 acting_user=acting_user,
             )
             if storage.exists(storage_path):
@@ -467,6 +472,20 @@ def move_content_from(target, source, *, acting_user=None):
             logger.warning("Could not remove replaced blob %s", scrub(backup_path))
 
 
+def _held_content(source):
+    """The content columns of *source*'s row, locked until the transaction
+    ends; StaleContent when the row or its blob is gone."""
+    held = (
+        File.objects.select_for_update()
+        .filter(pk=source.pk)
+        .values("content", "size", "content_hash", "viewer", "type")
+        .first()
+    )
+    if held is None or not held["content"]:
+        raise locking.StaleContent("")
+    return held
+
+
 def _take_blob_of(target, source, acting_user):
     """Point *target* at *source*'s blob, then drop *source*.
 
@@ -477,20 +496,14 @@ def _take_blob_of(target, source, acting_user):
         # What the source holds now, held until its row is gone. A write
         # that landed since the caller loaded it stored its bytes under
         # another key and dropped the one that copy names.
-        held = (
-            File.objects.select_for_update()
-            .filter(pk=source.pk)
-            .values("content", "size", "content_hash", "viewer")
-            .first()
-        )
-        if held is None or not held["content"]:
-            raise locking.StaleContent("")
+        held = _held_content(source)
         replace_content_storage(
             target,
             storage_path=held["content"],
             size=held["size"],
             content_hash=held["content_hash"],
             viewer=held["viewer"],
+            text=detection.reads_as_text(held["type"] or ""),
             acting_user=acting_user,
         )
         # The blob is the target's now: the source's row must not take it
@@ -510,6 +523,7 @@ def replace_content_storage(
     viewer="",
     acting_user=None,
     expected_hash=None,
+    text=None,
 ):
     """Point *file_obj* at content already written to *storage_path*.
 
@@ -533,8 +547,10 @@ def replace_content_storage(
 
     *viewer* is the pin the new bytes carry, empty to derive it from their
     type: a pin chosen for the previous content does not describe them.
+    *text* is whether the caller saw text in them, which settles an
+    extension two formats share (a ``.ts``): see detection.label_from_name.
     """
-    detected = detection.detect_from_name(file_obj.name)
+    detected = detection.detect_from_name(file_obj.name, text)
     fields = _content_fields(
         content=storage_path,
         content_hash=content_hash,

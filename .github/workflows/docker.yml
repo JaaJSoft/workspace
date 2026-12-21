@@ -142,6 +142,7 @@ jobs:
           fi
 
       - name: Build image
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -418,9 +419,9 @@ jobs:
       # carry a name. Every layer is already in the builder's local cache from
       # the smoke-tested build above, so nothing is rebuilt here - the step
       # exports those same layers to the registry, which is all a push is.
+      # A pull request exports them without pushing, for the check below.
       - name: Push image by digest
         id: push
-        if: env.SHOULD_PUSH == 'true'
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -433,8 +434,29 @@ jobs:
           # image, and `imagetools create` folds it into the list as an entry with
           # no platform. Disabled so the manifest list holds exactly two images.
           provenance: false
-          outputs: type=image,name=${{ steps.image.outputs.name }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ steps.image.outputs.name }},push-by-digest=true,name-canonical=true,push=${{ env.SHOULD_PUSH }}
           cache-from: type=gha,scope=${{ matrix.arch }}
+
+      # The steps in between write into the checkout, which is the build context:
+      # a file .dockerignore lets through rebuilds the image with that file in it.
+      # Trivy's 2 GB database shipped that way. Failing here leaves the pushed
+      # digest without a tag, since the publish job needs this one.
+      # Depending on its image store, Docker names the image it loaded after its
+      # config or after its manifest: the pushed one is known by both.
+      - name: Check the pushed image is the tested one
+        env:
+          TESTED: ${{ steps.build.outputs.imageid }}
+          PUSHED_CONFIG: ${{ steps.push.outputs.imageid }}
+          PUSHED_MANIFEST: ${{ steps.push.outputs.digest }}
+        run: |
+          echo "tested: $TESTED"
+          echo "pushed: config $PUSHED_CONFIG, manifest $PUSHED_MANIFEST"
+          if [ -z "$TESTED" ] || { [ "$TESTED" != "$PUSHED_CONFIG" ] && [ "$TESTED" != "$PUSHED_MANIFEST" ]; }; then
+            echo "The image to push is not the one that was tested." >&2
+            echo "Files the job left in the checkout, one of them missing from .dockerignore:" >&2
+            git status --short --ignored >&2
+            exit 1
+          fi
 
       # The digest is carried as a filename, so the publish job needs no other
       # state to reference the image this leg just pushed.

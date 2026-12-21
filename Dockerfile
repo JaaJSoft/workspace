@@ -52,14 +52,31 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # a Debian's life.
 # Its pip goes: the image installs nothing once built, and pip's vendored
 # copies of other packages trip image scanners on code nothing runs.
+# So does what only a desktop or a compiler uses: Tk and the tools built on it,
+# the headers, and libpython, a second copy of the interpreter for programs
+# that embed one. The terminal descriptions are Debian's.
 RUN uv python install 3.14 --no-bin \
-    && rm -rf /python/*/lib/python3.14/site-packages/pip* /python/*/bin/pip*
+    && rm -rf /python/*/lib/python3.14/site-packages/pip* /python/*/bin/pip* \
+    && cd /python/cpython-3.14.*/ \
+    && rm -rf include share bin/idle* lib/libpython* \
+        lib/tcl* lib/tk* lib/itcl* lib/thread* lib/libtcl* lib/libtk* \
+        lib/python3.14/tkinter lib/python3.14/lib-dynload/_tkinter* \
+        lib/python3.14/idlelib lib/python3.14/turtle* lib/python3.14/ensurepip
 
 WORKDIR /app
 
 # Install Python dependencies (--no-install-project to skip building the project itself)
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
+
+# The packages' own test suites, and the description of every AWS service but
+# S3 and the ones botocore gets credentials from. Building each client proves
+# that none it needs is gone.
+RUN find .venv -type d -name tests -prune -exec rm -rf {} + \
+    && find .venv/lib/python3.14/site-packages/botocore/data -mindepth 1 -maxdepth 1 -type d \
+        ! -name s3 ! -name sts ! -name sso ! -name sso-oidc ! -name signin \
+        -exec rm -rf {} + \
+    && .venv/bin/python -c "import boto3; [boto3.client(name, region_name='us-east-1') for name in ('s3', 'sts', 'sso', 'sso-oidc', 'signin')]"
 
 # Stage 3 (optional content): face detection weights
 # Empty unless FACE_MODELS names backends, e.g.
@@ -108,13 +125,21 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # base image to be rebuilt with them. APT_REFRESH busts the layer cache (CI passes
 # the current date): without it a cached layer replays forever and the upgrade
 # never sees newly published patches.
+#
+# ffmpeg's display output drags in Mesa's 3D drivers and the LLVM they compile
+# shaders with (190 MB). They are only loaded to open a window, which a server
+# never does, so dpkg is told to leave them out. Running both tools proves that
+# nothing links to them directly.
 ARG APT_REFRESH=0
 RUN echo "apt refresh: ${APT_REFRESH}" \
+    && printf 'path-exclude=/usr/lib/*/%s\n' 'libLLVM*' 'libgallium*' 'libz3.so*' \
+        > /etc/dpkg/dpkg.cfg.d/no-gpu-drivers \
     && apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     ca-certificates tzdata netbase \
     libcairo2 libpango-1.0-0 libpangocairo-1.0-0 libgdk-pixbuf-2.0-0 \
     ffmpeg \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && ffmpeg -version > /dev/null && ffprobe -version > /dev/null
 
 # The interpreter, where the venv expects it.
 COPY --from=builder /python /python

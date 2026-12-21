@@ -2,11 +2,11 @@
 .git/
 .gitignore
 
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
+# Python - a pattern without **/ only matches at the root of the context
+**/__pycache__/
+**/*.py[cod]
+**/*$py.class
+**/*.so
 .Python
 *.egg-info/
 
@@ -50,6 +50,11 @@ htmlcov/
 .tox/
 
 workspace/**/tests
+
+# What the CI jobs and the app write into a checkout
+/.cache/
+/tmp/
+/trivy-results.sarif
 
 # Documentation
 *.md

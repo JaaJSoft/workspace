@@ -2529,12 +2529,12 @@ wheels = [
 ]
 
 [[package]]
-name = "phonenumbers"
+name = "phonenumberslite"
 version = "9.0.45"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/94/92/a6abb78a4dc88b5d25d5f98876b0fd703c551d639060e8a2662942081c6e/phonenumbers-9.0.45.tar.gz", hash = "sha256:965de6fdf10f5f6f2278154ad461713204f75e197f9fa8244710c52808a48794", size = 2315914, upload-time = "2026-12-04T11:24:15.651Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f7/79/66807677123972e224318a0c066e99e68dc5f18f1361a8dbbae5b9bbc55a/phonenumberslite-9.0.45.tar.gz", hash = "sha256:7c0267f7481ed8af4ad211b1678c82473559c6e0655e0f1522baac7e59a99af9", size = 296681, upload-time = "2026-12-04T11:24:02.947Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/92/f4/a5e4b654e532aeeb559f75d1a48b42c13e7aba211895b60751f30176bcdb/phonenumbers-9.0.45-py2.py3-none-any.whl", hash = "sha256:2bfce602d4256317daedaf54749d09c37dca6013f2d35b6c640b763206f93b80", size = 2596396, upload-time = "2026-12-04T11:24:12.584Z" },
+    { url = "https://files.pythonhosted.org/packages/45/9f/a182e5fcfebb276dc2d000715dfae69e3773714a69780202df4c9cc8ae75/phonenumberslite-9.0.45-py2.py3-none-any.whl", hash = "sha256:b65896dbd569cfe26aebec652a25b922746a2da7e211567c5bc678f26e4a113e", size = 473832, upload-time = "2026-12-04T11:24:01.502Z" },
 ]
 
 [[package]]
@@ -3876,7 +3876,7 @@ dependencies = [
     { name = "numpy" },
     { name = "onnxruntime" },
     { name = "openai" },
-    { name = "phonenumbers" },
+    { name = "phonenumberslite" },
     { name = "pi-heif-decoder" },
     { name = "pillow" },
     { name = "psycopg", extra = ["binary", "pool"] },
@@ -3962,7 +3962,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "onnxruntime", specifier = ">=1.32.0" },
     { name = "openai", specifier = ">=3.72.0" },
-    { name = "phonenumbers", specifier = ">=9.0.45" },
+    { name = "phonenumberslite", specifier = ">=9.0.45" },
     { name = "pi-heif-decoder", specifier = ">=1.9.0.post1" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.3.10" },

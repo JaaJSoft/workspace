@@ -108,13 +108,21 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # base image to be rebuilt with them. APT_REFRESH busts the layer cache (CI passes
 # the current date): without it a cached layer replays forever and the upgrade
 # never sees newly published patches.
+#
+# ffmpeg's display output drags in Mesa's 3D drivers and the LLVM they compile
+# shaders with (190 MB). They are only loaded to open a window, which a server
+# never does, so dpkg is told to leave them out. Running both tools proves that
+# nothing links to them directly.
 ARG APT_REFRESH=0
 RUN echo "apt refresh: ${APT_REFRESH}" \
+    && printf 'path-exclude=/usr/lib/*/%s\n' 'libLLVM*' 'libgallium*' 'libz3.so*' \
+        > /etc/dpkg/dpkg.cfg.d/no-gpu-drivers \
     && apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     ca-certificates tzdata netbase \
     libcairo2 libpango-1.0-0 libpangocairo-1.0-0 libgdk-pixbuf-2.0-0 \
     ffmpeg \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && ffmpeg -version > /dev/null && ffprobe -version > /dev/null
 
 # The interpreter, where the venv expects it.
 COPY --from=builder /python /python

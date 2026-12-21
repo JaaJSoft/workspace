@@ -111,7 +111,15 @@ Context:
         </div>
         <div class="flex items-center gap-2 text-base-content/60">
           <i data-lucide="file-type" class="w-3.5 h-3.5 shrink-0"></i>
-          <span class="font-mono text-xs">{{ file.type|default:"-" }}</span>
+          {% with format=file|format_name %}
+            <span title="{{ file.type }}">
+              {% if format %}
+                {% blocktranslate trimmed %}{{ format }} file{% endblocktranslate %}
+              {% else %}
+                -
+              {% endif %}
+            </span>
+          {% endwith %}
         </div>
       {% endif %}
       {% if file.node_type == "folder" %}

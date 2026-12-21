@@ -77,6 +77,12 @@ def _build_extension_map(kb):
         for ext in info.get("extensions", []):
             dot_ext = f".{ext}" if not ext.startswith(".") else ext
             mapping.setdefault(dot_ext.lower(), label)
+    # An extension that is a label's own name is that label's, whichever
+    # label lists it first: .tsv is tab-separated values, not the MPEG
+    # stream that lists it too.
+    for label, info in kb.items():
+        if label in info.get("extensions", []):
+            mapping[f".{label}"] = label
     return mapping
 
 

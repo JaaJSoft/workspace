@@ -1,5 +1,8 @@
 """File type registry - maps content labels to display properties and viewers."""
 
+import functools
+import posixpath
+from collections import defaultdict
 from dataclasses import dataclass
 
 from workspace.files.services.detection import (
@@ -187,6 +190,51 @@ def get_info(label: str, name: str = "") -> FileTypeInfo:
 
 # Display lookups skip get_info: ranking the viewers is the expensive part of
 # it, and a listing asks for an icon and a colour on every row.
+def format_name(label: str, name: str = "") -> str:
+    """What a person calls the file's format: its extension, else its label.
+
+    The label is the detector's verdict on the content, which a person did not
+    pick: a ``.json`` holding one object per line is ``jsonl`` to it.
+    """
+    extension = posixpath.splitext(name or "")[1][1:]
+    if extension:
+        return extension.upper()
+    if not label or label == "unknown":
+        return ""
+    return _resolve_label(label).upper()
+
+
+def viewable_extensions() -> dict:
+    """``{viewer class: sorted extensions}`` of what opens in the browser now.
+
+    Follows the viewers' state: an office editor turned on adds its formats.
+    """
+    from workspace.files.ui.viewers import BaseViewer
+
+    state = tuple(
+        (viewer, viewer.claimed_labels())
+        for viewer in BaseViewer.__subclasses__()
+        if viewer.is_enabled()
+    )
+    return _viewable_extensions(state)
+
+
+@functools.cache
+def _viewable_extensions(_state) -> dict:
+    found = defaultdict(set)
+    for label, info in _KB.items():
+        for extension in info.get("extensions") or ():
+            name = f"file.{extension}"
+            # A label lists extensions other formats claim too (.tsv under
+            # an MPEG stream): an extension counts where it names the label.
+            if label_from_name(name) != label:
+                continue
+            viewer = get_viewer(label, name)
+            if viewer is not None:
+                found[viewer].add(extension.lower())
+    return {viewer: sorted(extensions) for viewer, extensions in found.items()}
+
+
 def get_icon(label: str) -> str:
     return _display(_resolve_label(label))[0]
 

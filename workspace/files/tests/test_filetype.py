@@ -482,3 +482,50 @@ class ViewerSlugAndPinningTest(TestCase):
     def test_no_pin_for_ogg(self):
         """The KB already groups ogg as audio, so it needs no pin."""
         self.assertEqual(pin_viewer_for_upload("ogg", "audio/ogg"), "")
+
+
+class FormatNameTest(TestCase):
+    def test_the_extension_names_the_format_over_the_content_label(self):
+        from workspace.files.services.filetype import format_name
+
+        self.assertEqual(format_name("jsonl", "events.json"), "JSON")
+        self.assertEqual(format_name("csv", "timeline.log"), "LOG")
+
+    def test_without_an_extension_the_label_names_it(self):
+        from workspace.files.services.filetype import format_name
+
+        self.assertEqual(format_name("python", "Makefile"), "PYTHON")
+        self.assertEqual(format_name("unknown", "blob"), "")
+
+
+class ViewableFormatsTest(TestCase):
+    def _families(self):
+        from workspace.files.templatetags.file_filters import viewable_formats
+
+        return {row["slug"]: row for row in viewable_formats()}
+
+    def test_the_help_lists_what_the_viewers_open(self):
+        families = self._families()
+
+        self.assertIn("EPUB", families["ebook"]["extensions"])
+        self.assertIn("HEIC", families["image"]["extensions"])
+        self.assertIn("JXL", families["image"]["extensions"])
+        self.assertIn("DNG", families["image"]["extensions"])
+        self.assertEqual(families["pdf"]["extensions"], ["PDF"])
+
+    def test_an_extension_another_format_owns_is_left_to_it(self):
+        families = self._families()
+
+        self.assertNotIn("TSV", families["video"]["extensions"])
+
+    def test_a_long_family_names_its_examples_and_counts_the_rest(self):
+        text = self._families()["text"]
+
+        self.assertIn("JSON", text["extensions"])
+        self.assertGreater(text["more"], 50)
+
+    def test_office_formats_follow_the_editor(self):
+        with override_settings(WOPI_DISCOVERY_URL=""):
+            self.assertNotIn("office", self._families())
+        with override_settings(WOPI_DISCOVERY_URL="https://editor/hosting/discovery"):
+            self.assertIn("DOCX", self._families()["office"]["extensions"])

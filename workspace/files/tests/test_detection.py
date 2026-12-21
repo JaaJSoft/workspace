@@ -278,3 +278,11 @@ class DetectionModelThreadsTest(SimpleTestCase):
         self.assertEqual(
             seen, {"label": "python", "started_threads": 0, "child_exit": 0}
         )
+
+
+class ExtensionNamedAfterALabelTest(TestCase):
+    def test_a_label_named_like_the_extension_takes_it(self):
+        from workspace.files.services.detection import label_from_name
+
+        # The MPEG transport stream lists .tsv among its extensions first.
+        self.assertEqual(label_from_name("table.tsv"), "tsv")

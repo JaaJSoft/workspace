@@ -5,6 +5,7 @@ import math
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 from defusedxml import DefusedXmlException
 from defusedxml.ElementTree import ParseError, fromstring
@@ -17,26 +18,7 @@ RASTER_TIMEOUT = 10
 # while an SVG nested gzipped in a data URL inflates past 1.9 GB in 4 seconds.
 RASTER_MEMORY = 256 * 1024 * 1024
 
-# The PNG of the document read on stdin, at the size given in arguments, the
-# memory capped before cairo loads (where the platform has rlimits).
-_DRAW = """
-import sys
-try:
-    import resource
-    resource.setrlimit(resource.RLIMIT_DATA, (int(sys.argv[3]),) * 2)
-except (ImportError, ValueError, OSError):
-    pass
-import cairosvg
-width, height = (int(value) for value in sys.argv[1:3])
-sys.stdout.buffer.write(
-    cairosvg.svg2png(
-        bytestring=sys.stdin.buffer.read(),
-        output_width=width,
-        output_height=height,
-        background_color="white",
-    )
-)
-"""
+_DRAW_SCRIPT = Path(__file__).with_name("svg_draw.py")
 
 # Each character can only be read one way: a pattern that splits a run of
 # digits or spaces between two quantifiers takes seconds on 20 000 of them.
@@ -139,7 +121,7 @@ def rasterize_svg(data, *, max_side=1024, timeout=RASTER_TIMEOUT):
     size = [str(pixels) for pixels in fit_size(*_proportions(root), max_side)]
     try:
         drawn = subprocess.run(
-            [sys.executable, "-I", "-c", _DRAW, *size, str(RASTER_MEMORY)],
+            [sys.executable, "-I", str(_DRAW_SCRIPT), *size, str(RASTER_MEMORY)],
             input=data,
             capture_output=True,
             timeout=timeout,

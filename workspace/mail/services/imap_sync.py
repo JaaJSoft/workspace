@@ -11,6 +11,7 @@ from django.utils.dateparse import parse_datetime
 from imapclient.exceptions import IMAPClientError
 
 from workspace.common.logging import scrub
+from workspace.mail.services.correspondents import queue_count_after_change
 from workspace.mail.services.counts import refresh_folder_counts
 from workspace.mail.services.imap_connection import ConnectionLost, imap_session
 from workspace.mail.services.imap_mailbox import (
@@ -464,7 +465,7 @@ def _after_import(account, folder, new_message_uuids, was_initial_sync):
             logger.exception("rules engine failed for %s", scrub(folder.name))
 
     if new_message_uuids:
-        _recount_correspondents(account, folder)
+        queue_count_after_change(account, folder)
 
     # After rules, not before: notify_new_messages re-queries is_read and
     # deleted_at, so a rule that marks read/deletes a message here also
@@ -564,21 +565,6 @@ def _after_import(account, folder, new_message_uuids, was_initial_sync):
             process_calendar_emails(cal_messages)
 
 
-def _recount_correspondents(account, folder):
-    """Queue a recount of who *account* exchanges messages with, after
-    messages arrived in or left *folder*. Never breaks the sync."""
-    from .correspondents import UNEXCHANGED_FOLDER_TYPES, queue_correspondent_count
-
-    if folder.folder_type in UNEXCHANGED_FOLDER_TYPES:
-        return
-    try:
-        queue_correspondent_count(account)
-    except Exception:
-        logger.exception(
-            "Failed to queue a correspondent count for %s", scrub(folder.name)
-        )
-
-
 def _reconcile_folder(client, folder, local_uids, remote_uids, changed_since=None):
     """Remove local messages whose UIDs no longer exist on the IMAP server.
 
@@ -624,7 +610,7 @@ def _reconcile_folder(client, folder, local_uids, remote_uids, changed_since=Non
             )
 
             settle_message_notifications(folder.account.owner, gone_pks)
-            _recount_correspondents(folder.account, folder)
+            queue_count_after_change(folder.account, folder)
 
     # Update flags for remaining messages
     present = local_uids & remote_uids

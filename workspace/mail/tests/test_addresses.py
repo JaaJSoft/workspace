@@ -16,7 +16,7 @@ from workspace.ai.tests.agents import tool_context
 from workspace.mail.ai_tools import MailToolProvider, SearchEmailsParams
 from workspace.mail.models import MailAccount, MailFolder, MailMessage
 from workspace.mail.queries import message_rows
-from workspace.mail.search import search_contacts, search_mail
+from workspace.mail.search import search_mail
 from workspace.mail.serializers import MailMessageSerializer
 from workspace.mail.services.addresses import (
     derive_recipients_text,
@@ -203,47 +203,3 @@ class SenderSearchUsesFlatColumnsTests(MailFixtureMixin, APITestCase):
         )
         self.assertIn(str(self.msg.uuid), out)
         self.assertIn("Alice Wonder", json.loads(out)[0]["from"])
-
-    def test_recipient_suggestions_match_sender(self):
-        resp = self.client.get("/api/v1/mail/recipients", {"q": "alice"})
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(
-            [(c["type"], c["name"], c["emails"]) for c in resp.json()],
-            [
-                (
-                    "history",
-                    "Alice Wonder",
-                    [{"value": "alice@example.com", "type": ""}],
-                )
-            ],
-        )
-
-    def test_search_contacts_matches_sender(self):
-        results = search_contacts("wonder", self.user, 10)
-        self.assertEqual(len(results), 1)
-        self.assertIn("alice@example.com", results[0].matched_value)
-
-
-class RecipientSearchUsesFlatColumnTests(MailFixtureMixin, APITestCase):
-    """The recipient prefilter must read recipients_text, not the JSON.
-
-    We blank recipients_text through queryset.update() (bypasses save(), so
-    the JSON keeps the recipient): a query matching only the JSON must no
-    longer return the contact once the WHERE clause reads the flat column.
-    """
-
-    def setUp(self):
-        super().setUp()
-        self.msg = self._create_message(
-            to_addresses=[{"name": "Bob Builder", "email": "bob@example.com"}]
-        )
-        MailMessage.objects.filter(pk=self.msg.pk).update(recipients_text="")
-        self.client.force_authenticate(user=self.user)
-
-    def test_recipients_prefilter_reads_recipients_text(self):
-        resp = self.client.get("/api/v1/mail/recipients", {"q": "bob"})
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.data, [])
-
-    def test_search_contacts_prefilter_reads_recipients_text(self):
-        self.assertEqual(search_contacts("bob", self.user, 10), [])

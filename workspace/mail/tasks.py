@@ -297,10 +297,18 @@ def count_account_correspondents(account_uuid):
 )
 def count_all_correspondents():
     """Recount every active account: what no sync queued a recount for (a
-    folder deleted on the server, the accounts synced before counts existed)."""
-    from workspace.mail.models import MailAccount
+    folder deleted on the server, the accounts synced before counts existed).
 
-    accounts = MailAccount.objects.filter(is_active=True).values_list("uuid", flat=True)
+    An inactive one keeps its messages and gets no new ones: it is only
+    recounted while it has no counts at all."""
+    from django.db.models import Exists, OuterRef, Q
+
+    from workspace.mail.models import MailAccount, MailCorrespondent
+
+    counted = Exists(MailCorrespondent.objects.filter(account=OuterRef("pk")))
+    accounts = MailAccount.objects.filter(Q(is_active=True) | ~counted).values_list(
+        "uuid", flat=True
+    )
     for account_uuid in accounts:
         count_account_correspondents.apply_async(
             args=[str(account_uuid)], priority=BACKGROUND_PRIORITY

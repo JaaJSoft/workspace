@@ -4,20 +4,24 @@ The counts live in ``MailCorrespondent``, recounted from the stored messages
 whole rather than kept up by every path that adds, moves or drops a message:
 a message travels between folders, comes back under a new UID and lands in
 several folders at once (a Gmail label), and only a recount sees each one
-once. The sync queues a recount when messages arrive or leave, and a nightly
-pass catches what slipped past it.
+once. The sync and the deletions made here queue a recount when messages
+arrive or leave, and a nightly pass catches what slipped past them.
 """
 
+import logging
 from collections import Counter, defaultdict
 
 from django.core.cache import cache
 from django.db import transaction
 
+from workspace.common.logging import scrub
 from workspace.common.task_locks import task_lock
 
 from ..models import MailCorrespondent, MailFolder, MailMessage
 from ..queries import user_correspondents
 from .addresses import FROM_EMAIL_MAX_LENGTH, FROM_NAME_MAX_LENGTH
+
+logger = logging.getLogger(__name__)
 
 # Neither holds a message exchanged with anyone: spam is what the server
 # rejected, a draft was never sent.
@@ -138,6 +142,19 @@ def queue_correspondent_count(account):
             args=[str(account.pk)], countdown=RECOUNT_DELAY
         )
     )
+
+
+def queue_count_after_change(account, folder):
+    """Queue a recount of *account* after messages arrived in or left its
+    *folder*. Never breaks the change it follows."""
+    if folder.folder_type in UNEXCHANGED_FOLDER_TYPES:
+        return
+    try:
+        queue_correspondent_count(account)
+    except Exception:
+        logger.exception(
+            "Failed to queue a correspondent count for %s", scrub(folder.name)
+        )
 
 
 def correspondent_counts(user, addresses):

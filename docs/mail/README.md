@@ -92,8 +92,9 @@ labels show in the list and whether deleting asks first.
 
 - **Recipient suggestions** in To, Cc and Bcc list the user's contacts first,
   each of their addresses on its own line, then workspace accounts, then
-  addresses from their mail history. The person icon beside one adds it to
-  the address book.
+  addresses their accounts exchanged messages with, the most frequent first
+  (spam and drafts do not count, and a new address can take a minute to
+  appear). The person icon beside one adds it to the address book.
 - **Drafts** are saved automatically to the account's Drafts folder and
   restored when the message is reopened.
 - **Attachments** are uploaded from the device or picked *From Workspace*

@@ -23,6 +23,7 @@ from workspace.common.logging import scrub
 
 from ..models import MailFolder
 from ..queries import canonical_folder_id, special_folder
+from .correspondents import queue_count_after_change
 from .counts import (
     refresh_folder_counts,
     refresh_folders_counts_bulk,
@@ -414,6 +415,8 @@ def trash_message(message, refresh=True, expunge=True, folders=None):
         delete_message(message.account, message)
     except Exception as e:
         logger.warning("IMAP delete failed for message %s: %s", message.uuid, scrub(e))
+    # The sync no longer looks for a retired row, so it will not queue this.
+    queue_count_after_change(message.account, message.folder)
     return EXPUNGED
 
 

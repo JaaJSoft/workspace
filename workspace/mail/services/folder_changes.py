@@ -11,6 +11,7 @@ from django.utils.translation import gettext_lazy
 from workspace.common.logging import scrub
 
 from ..models import MailFolder
+from .correspondents import queue_count_after_change
 from .folder_merge import (
     MergeError,
     check_merge,
@@ -196,3 +197,4 @@ def remove_folder(folder):
     # still visible, no mail lost, and the retry succeeds.
     promote_alias(folder)
     _on_server(_("Failed to delete folder"), folder.account, delete_folder, folder)
+    queue_count_after_change(folder.account, folder)

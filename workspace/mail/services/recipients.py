@@ -1,26 +1,21 @@
 """Suggestions for the composer's recipient fields.
 
 Three sources, in this order: the persons of the user's address book, the
-workspace accounts, then the correspondents derived from message history.
+workspace accounts, then the addresses the mail accounts exchanged messages
+with (``services/correspondents.py``).
 An address shows up once, under the first source that has it.
 """
 
-from collections import Counter, defaultdict
-
 from django.contrib.auth import get_user_model
-from django.db.models import Q
+from django.db.models import Count, F, Max, Q, Sum
 
 from workspace.common.text import fold_text
 from workspace.people.queries import user_persons
 from workspace.users.queries import search_people
 
-from ..models import MailMessage
-
 PERSON_LIMIT = 8
 ACCOUNT_LIMIT = 5
 HISTORY_LIMIT = 15
-# Messages scanned for correspondents, most recent first.
-HISTORY_SCAN = 500
 
 TYPE_PERSON = "person"
 TYPE_ACCOUNT = "account"
@@ -92,55 +87,42 @@ def account_suggestions(user, query):
     ]
 
 
-def history_suggestions(account_filter, query):
-    """Correspondents of the messages ``account_filter`` selects, most frequent first."""
-    needle = fold_text(query)
-    rows = (
-        MailMessage.objects.filter(account_filter, deleted_at__isnull=True)
-        .filter(
-            Q(from_email__ficontains=query)
-            | Q(from_name__ficontains=query)
-            | Q(recipients_text__ficontains=query)
+def history_suggestions(correspondents, query, limit):
+    """The *limit* rows of ``correspondents`` holding *query* with the most
+    messages, an address of several accounts once and equals latest first."""
+    # Accounts can name an address differently: one match is enough to find
+    # it, and its count and name are those of all its rows.
+    matches = Q(email__ficontains=query) | Q(name__ficontains=query)
+    counts = dict(
+        correspondents.values("email")
+        .annotate(
+            count=Sum("message_count"),
+            last=Max("last_message_at"),
+            matching=Count("pk", filter=matches),
         )
-        .order_by("-date")
-        .values("from_email", "from_name", "to_addresses", "cc_addresses")[
-            :HISTORY_SCAN
-        ]
+        .filter(matching__gt=0)
+        .order_by("-count", F("last").desc(nulls_last=True), "email")
+        .values_list("email", "count")[:limit]
     )
-
-    email_count = Counter()
-    email_names = defaultdict(Counter)
-    for row in rows:
-        addresses = []
-        if row["from_email"]:
-            addresses.append({"name": row["from_name"], "email": row["from_email"]})
-        for field in (row["to_addresses"], row["cc_addresses"]):
-            if isinstance(field, list):
-                addresses.extend(
-                    a for a in field if isinstance(a, dict) and a.get("email")
-                )
-
-        for addr in addresses:
-            email = addr["email"].strip().lower()
-            name = (addr.get("name") or "").strip()
-            # The message matched, but each of its addresses must match too.
-            if needle not in fold_text(email) and needle not in fold_text(name):
-                continue
-            email_count[email] += 1
-            if name:
-                email_names[email][name] += 1
-
-    results = []
-    for email, count in email_count.most_common():
-        name_counter = email_names.get(email)
-        name = name_counter.most_common(1)[0][0] if name_counter else ""
-        results.append(
-            _suggestion(TYPE_HISTORY, name, [{"value": email, "type": ""}], count=count)
+    # Ascending, so the account with the most messages names the address.
+    names = dict(
+        correspondents.filter(email__in=list(counts))
+        .exclude(name="")
+        .order_by("message_count", "uuid")
+        .values_list("email", "name")
+    )
+    return [
+        _suggestion(
+            TYPE_HISTORY,
+            names.get(email, ""),
+            [{"value": email, "type": ""}],
+            count=count,
         )
-    return results
+        for email, count in counts.items()
+    ]
 
 
-def recipient_suggestions(user, query, account_filter):
+def recipient_suggestions(user, query, correspondents):
     needle = query.lower()
     persons = person_suggestions(user, needle)
     taken = {e["value"].lower() for p in persons for e in p["emails"]}
@@ -156,7 +138,7 @@ def recipient_suggestions(user, query, account_filter):
     ]
     taken.update(address(a) for a in accounts)
 
-    history = [
-        h for h in history_suggestions(account_filter, query) if address(h) not in taken
-    ]
-    return [*persons, *accounts, *history[:HISTORY_LIMIT]]
+    history = history_suggestions(
+        correspondents.exclude(email__in=taken), query, HISTORY_LIMIT
+    )
+    return [*persons, *accounts, *history]

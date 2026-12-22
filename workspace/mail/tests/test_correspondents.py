@@ -244,17 +244,23 @@ class QueueCorrespondentCountTests(CorrespondentsMixin, TestCase):
         self.assertEqual(self._counts(), {})
         queued.assert_called_once()
 
-    def test_the_nightly_pass_queues_every_active_account(self):
-        idle = _account(self.user, "idle@example.com")
-        idle.is_active = False
-        idle.save(update_fields=["is_active"])
+    def test_the_nightly_pass_queues_active_accounts_and_the_never_counted(self):
+        counted, uncounted = (
+            _account(self.user, email)
+            for email in ("counted@example.com", "uncounted@example.com")
+        )
+        MailAccount.objects.filter(pk__in=[counted.pk, uncounted.pk]).update(
+            is_active=False
+        )
+        self._message(self._folder("INBOX", "inbox", counted), ("bob@x.com", ""))
+        count_correspondents(counted)
         with patch.object(
             mail_tasks.count_account_correspondents, "apply_async"
         ) as queued:
             mail_tasks.count_all_correspondents()
-        self.assertEqual(
+        self.assertCountEqual(
             [call.kwargs["args"] for call in queued.call_args_list],
-            [[str(self.account.pk)]],
+            [[str(self.account.pk)], [str(uncounted.pk)]],
         )
 
 
@@ -290,6 +296,54 @@ class SyncQueuesRecountTests(CorrespondentsMixin, TestCase):
             server.deliver(junk.name)
             sync_folder_messages(self.account, junk)
         queue.assert_not_called()
+
+
+@patch("workspace.mail.services.correspondents.queue_correspondent_count")
+class DeletionQueuesRecountTests(CorrespondentsMixin, APITestCase):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.user)
+        self.trash = self._folder("Trash", "trash")
+
+    def _stored(self, server, folder):
+        uid = server.deliver(folder.name)
+        return MailMessage.objects.create(
+            account=self.account, folder=folder, imap_uid=uid, from_email="bob@x.com"
+        )
+
+    def test_a_message_deleted_for_good_queues_a_recount(self, queue):
+        with fake_imap() as server:
+            message = self._stored(server, self.trash)
+            response = self.client.delete(f"/api/v1/mail/messages/{message.uuid}")
+        self.assertEqual(response.status_code, 204, response.content)
+        queue.assert_called_once_with(self.account)
+
+    def test_messages_deleted_for_good_together_queue_a_recount(self, queue):
+        with fake_imap() as server:
+            messages = [self._stored(server, self.trash) for _ in range(2)]
+            response = self.client.post(
+                "/api/v1/mail/messages/batch",
+                {"action": "delete", "uuids": [str(m.uuid) for m in messages]},
+                format="json",
+            )
+        self.assertEqual(response.status_code, 200, response.content)
+        queue.assert_called_with(self.account)
+
+    def test_a_message_moved_to_the_trash_still_counts(self, queue):
+        with fake_imap() as server:
+            server.mailbox(self.trash.name)
+            message = self._stored(server, self.inbox)
+            response = self.client.delete(f"/api/v1/mail/messages/{message.uuid}")
+        self.assertEqual(response.status_code, 204, response.content)
+        queue.assert_not_called()
+
+    def test_a_deleted_folder_queues_a_recount(self, queue):
+        folder = self._folder("Clients", "other")
+        with fake_imap() as server:
+            self._stored(server, folder)
+            response = self.client.delete(f"/api/v1/mail/folders/{folder.uuid}")
+        self.assertEqual(response.status_code, 204, response.content)
+        queue.assert_called_once_with(self.account)
 
 
 class CorrespondentApiTests(CorrespondentsMixin, APITestCase):

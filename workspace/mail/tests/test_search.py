@@ -8,6 +8,7 @@ from django.utils import translation
 
 from workspace.mail.models import MailAccount, MailFolder, MailMessage
 from workspace.mail.search import search_contacts, search_mail
+from workspace.mail.services.correspondents import count_correspondents
 from workspace.users.services.settings import set_setting
 
 User = get_user_model()
@@ -110,6 +111,7 @@ class SearchContactsAccentTests(TestCase):
             from_email="f.dupre@example.com",
             to_addresses=[{"name": "Hélène Côté", "email": "hc@example.com"}],
         )
+        count_correspondents(self.account)
 
     def _emails(self, query):
         return [r.matched_value for r in search_contacts(query, self.user, 10)]
@@ -122,6 +124,7 @@ class SearchContactsAccentTests(TestCase):
             from_name="Plus Tag",
             from_email="plus+tag@example.com",
         )
+        count_correspondents(self.account)
         (result,) = search_contacts("plus", self.user, 10)
         self.assertEqual(result.url, "/mail?compose=plus%2Btag%40example.com")
 

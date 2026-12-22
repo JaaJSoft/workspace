@@ -122,12 +122,14 @@ def send_message(
     uploads=(),
     picked_files=(),
     duration=None,
+    reasoning_effort=None,
 ):
     """Post *author*'s message in *conversation* and set off what follows it:
     the assistant's answer, link previews, image captions.
 
     *uploads* are the files sent with the request, *picked_files* rows of the
-    files module to copy in. Raises ``MessageRefused``.
+    files module to copy in, *reasoning_effort* how long the assistant may
+    think before it answers. Raises ``MessageRefused``.
     """
     from workspace.files.services.detection import detect_from_stream
     from workspace.files.services.filetype import pin_viewer_for_upload
@@ -189,7 +191,9 @@ def send_message(
         for attachment in attachments:
             enqueue_caption_if_image(attachment)
 
-    bot_replies.trigger_bot_response(conversation.pk, message, author)
+    bot_replies.trigger_bot_response(
+        conversation.pk, message, author, reasoning_effort=reasoning_effort
+    )
 
     if body:
         from ..tasks import fetch_link_previews

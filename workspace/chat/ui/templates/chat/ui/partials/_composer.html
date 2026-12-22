@@ -151,6 +151,7 @@
     x-cloak
   >
     {% include "ui/partials/attachment_menu.html" with menu_class="dropdown-top shrink-0" button_class="btn btn-ghost btn-square w-9.5 h-9.5 min-h-0" icon_class="w-5 h-5" %}
+    {% include "chat/ui/partials/_reasoning_menu.html" with menu_class="dropdown-top shrink-0" button_class="btn btn-ghost btn-square w-9.5 h-9.5 min-h-0" icon_class="w-5 h-5" %}
     <div
       class="flex-1 flex items-center border border-base-300 rounded-field transition-colors focus-within:border-module/50 min-h-9.5"
     >
@@ -405,6 +406,8 @@
       </div>
 
       <div class="flex-1"></div>
+
+      {% include "chat/ui/partials/_reasoning_menu.html" with menu_class="dropdown-top dropdown-end" button_class="btn btn-ghost btn-xs gap-1 px-1.5 font-normal" icon_class="w-3.5 h-3.5" with_label=True %}
 
       <!-- Emoji picker -->
       <button

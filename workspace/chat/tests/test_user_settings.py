@@ -7,6 +7,7 @@ PAGE_PREFERENCES = {
     "showThreadRepliesInline": False,
     "messageAnimation": "slide",
     "composerMode": "rendered",
+    "reasoningEffort": "auto",
 }
 
 
@@ -16,7 +17,11 @@ class ChatSettingsTests(SettingsApiTestCase):
     def test_the_preferences_the_page_sends_are_stored_whole(self):
         self.assertAccepts(
             "preferences",
-            [PAGE_PREFERENCES, {**PAGE_PREFERENCES, "composerMode": "markdown"}],
+            [
+                PAGE_PREFERENCES,
+                {**PAGE_PREFERENCES, "composerMode": "markdown"},
+                {**PAGE_PREFERENCES, "reasoningEffort": "xhigh"},
+            ],
         )
 
     def test_a_preference_takes_the_values_its_control_offers(self):
@@ -25,6 +30,7 @@ class ChatSettingsTests(SettingsApiTestCase):
             [
                 {"messageAnimation": "explode"},
                 {"composerMode": "wysiwyg"},
+                {"reasoningEffort": "maximum"},
                 {"compactMessageView": "a bit"},
                 "compact",
             ],

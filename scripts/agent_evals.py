@@ -42,6 +42,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
 from itertools import count
 from pathlib import Path
 
@@ -232,7 +233,7 @@ def _local_storages(settings):
     return storages
 
 
-def reply_to(scenario: Scenario) -> Outcome:
+def reply_to(scenario: Scenario, *, effort: str | None = None) -> Outcome:
     """What a chat reply runs, short of posting the message."""
     from django.db import connections
     from pydantic_ai.messages import ModelResponse
@@ -260,7 +261,14 @@ def reply_to(scenario: Scenario) -> Outcome:
             bot=bot,
             summary=history.summary,
         )
-        run = run_bot(world["bot_profile"], user, bot, conversation.pk, messages)
+        run = run_bot(
+            world["bot_profile"],
+            user,
+            bot,
+            conversation.pk,
+            messages,
+            reasoning_effort=effort,
+        )
 
         tools = [
             call["function"]["name"]
@@ -532,12 +540,19 @@ CASES = [
 
 
 def main():
+    from workspace.ai.services.reasoning import ReasoningEffort
+
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--case", action="append", choices=[case.name for case in CASES]
     )
     parser.add_argument("--runs", type=int, default=1, help="runs of each case")
     parser.add_argument("--model", help="override AI_MODEL")
+    parser.add_argument(
+        "--effort",
+        choices=ReasoningEffort.values,
+        help="reasoning effort asked for, left to the model without it",
+    )
     parser.add_argument("--json", type=Path, help="write the report to this file")
     parser.add_argument("--compare", type=Path, help="report of an earlier run")
     args = parser.parse_args()
@@ -569,13 +584,15 @@ def main():
     media.enable()
     try:
         report = dataset.evaluate_sync(
-            reply_to,
+            partial(reply_to, effort=args.effort),
+            task_name=reply_to.__name__,
             name=settings.AI_MODEL,
             repeat=args.runs,
             # One reply at a time: the backend is the same for every case.
             max_concurrency=1,
             metadata={
                 "model": settings.AI_MODEL,
+                "effort": args.effort,
                 "backend": settings.AI_BASE_URL or "api.openai.com",
             },
         )

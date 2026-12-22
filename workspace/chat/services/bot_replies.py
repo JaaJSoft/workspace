@@ -9,11 +9,17 @@ from .conversations import conversation_bot
 logger = logging.getLogger(__name__)
 
 
-def trigger_bot_response(conversation_id, message, sender, *, retry=False):
+def trigger_bot_response(
+    conversation_id, message, sender, *, replaces=None, reasoning_effort=None
+):
     """If the conversation includes a bot, trigger an AI response.
 
-    *retry* says the sender asked for another answer to *message*: the bot
-    then answers even where a reply it already wrote covers the message.
+    Returns whether an answer is on its way.
+
+    *replaces* names the reply the sender wants another one in place of: the
+    bot then writes as if it had never sent it, even where a reply it already
+    wrote covers *message*.
+    *reasoning_effort* is how long it may think, left to its model when None.
     """
     bot = conversation_bot(conversation_id, other_than=sender)
     if bot:
@@ -30,7 +36,12 @@ def trigger_bot_response(conversation_id, message, sender, *, retry=False):
                 input_data={
                     "conversation_id": str(conversation_id),
                     "message_id": str(message.uuid),
-                    **({"retry": True} if retry else {}),
+                    **({"replaces": str(replaces)} if replaces else {}),
+                    **(
+                        {"reasoning_effort": reasoning_effort}
+                        if reasoning_effort
+                        else {}
+                    ),
                 },
             )
         except Exception:
@@ -38,6 +49,9 @@ def trigger_bot_response(conversation_id, message, sender, *, retry=False):
                 "Failed to trigger bot response for conversation=%s",
                 scrub(conversation_id),
             )
+        else:
+            return True
+    return False
 
 
 def cancel_reply(conversation_id):

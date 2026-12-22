@@ -460,7 +460,8 @@ window.chatConversationsMixin = function chatConversationsMixin() {
           // conversation meanwhile, or loaded an older page, is no longer at
           // its end and must not be taken back there.
           if (!this.hasNewerMessages && this._isNearBottom()) this.scrollToBottom();
-          this.getMessageInput()?.focus();
+          // A dropdown opened meanwhile closes when it loses the focus.
+          if (!document.activeElement?.closest('.dropdown')) this.getMessageInput()?.focus();
         });
       });
     },

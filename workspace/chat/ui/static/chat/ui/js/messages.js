@@ -80,7 +80,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     _unfollowBottom: null,
     msgMenu: {
       open: false, x: 0, y: 0, uuid: null, authorName: '', body: '',
-      own: false, deletable: false, pinned: false,
+      own: false, deletable: false, pinned: false, regenerable: false,
     },
 
     // ── Surface hooks ────────────────────────────────────────
@@ -484,6 +484,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
       const tempId = '_optimistic_' + Date.now();
       const hasFiles = files.length > 0 || wsFiles.length > 0;
       const isBotConv = this.isBotConversation(this.activeConversation);
+      const reasoning = isBotConv ? window.chatReasoningFields() : {};
       this._injectOptimisticMessage(tempId, body, replyInfo, hasFiles ? files : null);
       if (isBotConv) {
         this.botTyping = true;
@@ -502,6 +503,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
           const formData = new FormData();
           formData.append('body', body);
           if (replyToUuid) formData.append('reply_to', replyToUuid);
+          for (const [name, value] of Object.entries(reasoning)) formData.append(name, value);
           for (const f of files) {
             formData.append('file', f);
           }
@@ -518,7 +520,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
             }
           );
         } else {
-          const payload = { body };
+          const payload = { body, ...reasoning };
           if (replyToUuid) payload.reply_to = replyToUuid;
           if (wsFiles.length > 0) payload.files = wsFiles.map(f => f.uuid);
           resp = await fetch(
@@ -596,6 +598,9 @@ window.chatMessagesMixin = function chatMessagesMixin() {
       formData.append('file', file);
       formData.append('duration', String(duration));
       if (replyToUuid) formData.append('reply_to', replyToUuid);
+      if (isBotConv) {
+        for (const [name, value] of Object.entries(window.chatReasoningFields())) formData.append(name, value);
+      }
 
       try {
         const resp = await fetch(
@@ -1254,6 +1259,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
         own: 'own' in data,
         deletable: 'deletable' in data,
         pinned: 'pinned' in data,
+        regenerable: this.canRegenerate(bubble),
         x: event.clientX,
         y: event.clientY,
         open: true,
@@ -1296,6 +1302,9 @@ window.chatMessagesMixin = function chatMessagesMixin() {
           break;
         case 'edit':
           this.startEdit(uuid);
+          break;
+        case 'regenerate':
+          this.regenerateReply(uuid);
           break;
         case 'delete':
           this.deleteMessage(uuid);
@@ -1357,7 +1366,7 @@ window.messageInteraction = function messageInteraction() {
             'X-CSRFToken': getCSRFToken(),
           },
           credentials: 'same-origin',
-          body: JSON.stringify({ option_index: optionIndex }),
+          body: JSON.stringify({ option_index: optionIndex, ...window.chatReasoningFields() }),
         });
 
         if (resp.status === 409 || resp.ok) {

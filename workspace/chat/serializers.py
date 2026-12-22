@@ -7,6 +7,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from workspace.ai.models import AgentGoal, ScheduledMessage
+from workspace.ai.services.reasoning import ReasoningEffort
 from workspace.common.serializers import ApiModelSerializer, InstantField, unreachable
 from workspace.projects.serializers import TaskReferencesHtmlField
 from workspace.users.serializers import GroupSummarySerializer, UserSummarySerializer
@@ -402,7 +403,22 @@ def with_message_relations(messages):
     )
 
 
-class MessageCreateSerializer(serializers.Serializer):
+class AsksAssistantSerializer(serializers.Serializer):
+    """What a request that has the assistant answer may say of the answer."""
+
+    reasoning_effort = serializers.ChoiceField(
+        choices=ReasoningEffort.choices,
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "How long the assistant thinks before it answers. Left to its "
+            "model without it, or when the model does not take that level."
+        ),
+    )
+
+
+class MessageCreateSerializer(AsksAssistantSerializer):
     body = serializers.CharField(
         required=False,
         default="",
@@ -455,7 +471,7 @@ class ConversationStatsSerializer(serializers.Serializer):
     messages_per_member = MemberMessageCountSerializer(many=True)
 
 
-class InteractionAnswerSerializer(serializers.Serializer):
+class InteractionAnswerSerializer(AsksAssistantSerializer):
     option_index = serializers.IntegerField(min_value=0)
 
 

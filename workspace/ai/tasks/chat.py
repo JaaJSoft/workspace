@@ -105,10 +105,13 @@ def generate_chat_response(self, ai_task_id: str):
         return {"status": "skipped", "reason": "message_deleted"}
 
     try:
-        history = build_conversation_history(conversation_id, bot_profile, human_user)
+        replaces = ai_task.input_data.get("replaces")
+        history = build_conversation_history(
+            conversation_id, bot_profile, human_user, without=replaces
+        )
 
         # Asked again, the bot answers again, whatever it wrote before.
-        if not ai_task.input_data.get("retry") and answered_by_another_reply(
+        if not replaces and answered_by_another_reply(
             history.window, message_id, bot_user.id
         ):
             _close_unanswered(ai_task)
@@ -144,6 +147,7 @@ def generate_chat_response(self, ai_task_id: str):
             conversation_id,
             messages,
             is_cancelled=cancelled_by_user,
+            reasoning_effort=ai_task.input_data.get("reasoning_effort"),
         )
 
         if run.stop is StopReason.CANCELLED or cancelled_by_user():
@@ -151,6 +155,10 @@ def generate_chat_response(self, ai_task_id: str):
                 "Bot response cancelled: conversation=%s", scrub(conversation_id)
             )
             return {"status": "cancelled"}
+
+        if run.effort_refused:
+            ai_task.input_data = {**ai_task.input_data, "effort_refused": True}
+            ai_task.save(update_fields=["input_data"])
 
         body = None
         if run.stop is StopReason.TIMED_OUT:

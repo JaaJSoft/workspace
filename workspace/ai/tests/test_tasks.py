@@ -9,6 +9,7 @@ from django.db import connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelResponse, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.usage import RequestUsage
@@ -292,6 +293,29 @@ class ReplyAfterTheBotWroteTests(TestCase):
         )
         self.assertNotIn("last message", last[-1].content)
 
+    def test_the_reply_reasons_as_long_as_its_task_says(self):
+        asked = self._post(self.user, "What should I pack?", 60)
+
+        _, script, task = self._run(asked, reply("A coat."), reasoning_effort="high")
+
+        self.assertEqual(script.settings[0]["openai_reasoning_effort"], "high")
+        self.assertNotIn("effort_refused", task.input_data)
+
+    def test_an_effort_the_model_refused_is_kept_with_the_task(self):
+        asked = self._post(self.user, "What should I pack?", 60)
+
+        def refuse(messages, tools):
+            raise ModelHTTPError(400, "scripted", {"message": "unknown level"})
+
+        with self.assertLogs("workspace.ai.services.llm", "WARNING"):
+            result, _, task = self._run(
+                asked, refuse, reply("A coat."), reasoning_effort="xhigh"
+            )
+
+        self.assertEqual(result["status"], "ok")
+        self.assertIs(task.input_data["effort_refused"], True)
+        self.assertEqual(task.chat_message.body, "A coat.")
+
     def test_a_reply_that_ends_on_the_message_it_answers_is_told_nothing(self):
         asked = self._post(self.user, "What should I pack?", 60)
 
@@ -329,11 +353,23 @@ class ReplyAfterTheBotWroteTests(TestCase):
 
     def test_asked_again_the_bot_answers_what_a_reply_had_read(self):
         second = self._two_messages_and_a_reply_that_read_both()
+        gone = str(uuid.uuid4())
 
-        result, _, _ = self._run(second, reply("Still fine!"), retry=True)
+        result, _, _ = self._run(second, reply("Still fine!"), replaces=gone)
 
         self.assertEqual(result["status"], "ok")
         self.assertEqual(Message.objects.filter(author=self.bot_user).count(), 2)
+
+    def test_the_reply_being_replaced_is_not_read_even_before_it_is_gone(self):
+        # The worker may start before the request has removed it.
+        asked = self._post(self.user, "17 times 3?", 60)
+        wrong = self._bot_post("52, obviously.", 20, 25, message_id=str(asked.uuid))
+
+        result, script, _ = self._run(asked, reply("51."), replaces=str(wrong.uuid))
+
+        self.assertEqual(result["status"], "ok")
+        self.assertNotIn("52, obviously.", repr(script.sent))
+        self.assertNotIn("The last message in the conversation", repr(script.sent))
 
     def test_a_message_deleted_before_the_run_starts_gets_no_reply(self):
         self._bot_post("Still there?", 120, 125, schedule_id="s1")

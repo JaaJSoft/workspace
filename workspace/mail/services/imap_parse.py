@@ -15,6 +15,7 @@ from django.db import transaction
 from workspace.common.logging import scrub
 
 from .addresses import sender_columns
+from .html_bounds import bounded_html
 from .html_text import html_to_text
 from .imap_messages import ANSWERED, DRAFT, FLAGGED, SEEN
 from .inline_images import InlineImages
@@ -95,7 +96,7 @@ def sanitize_mail_html(html, attribute_filter=None):
     if not html:
         return ""
     return nh3.clean(
-        html,
+        bounded_html(html, NH3_ALLOWED_TAGS),
         tags=NH3_ALLOWED_TAGS,
         attributes=NH3_ALLOWED_ATTRIBUTES,
         set_tag_attribute_values=NH3_SET_ATTRIBUTES,
@@ -306,7 +307,6 @@ def _invitation(part):
     }
 
 
-@transaction.atomic
 def _parse_message(raw_email, account, folder, uid, flags, known_uids=None):
     """Parse a raw email and save it as a MailMessage.
 
@@ -418,7 +418,7 @@ def _parse_message(raw_email, account, folder, uid, flags, known_uids=None):
     if folder.folder_type in ("sent", "drafts"):
         is_read = True
 
-    mail_msg = MailMessage.objects.create(
+    mail_msg = MailMessage(
         account=account,
         folder=folder,
         message_id=_header(msg, "Message-ID").strip()[:512],
@@ -443,8 +443,11 @@ def _parse_message(raw_email, account, folder, uid, flags, known_uids=None):
         has_calendar_event=bool(invitations),
     )
 
-    for attachment in attachments:
-        attachment.message = mail_msg
-        attachment.save()
+    # Opened last: reading what a stranger wrote is no time to hold a lock.
+    with transaction.atomic():
+        mail_msg.save(force_insert=True)
+        for attachment in attachments:
+            attachment.message = mail_msg
+            attachment.save()
 
     return mail_msg

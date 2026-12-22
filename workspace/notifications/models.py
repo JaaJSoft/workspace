@@ -48,8 +48,12 @@ class Notification(models.Model):
         URGENT = "urgent", "Urgent"
 
     uuid = models.UUIDField(primary_key=True, default=uuid_v7_or_v4, editable=False)
+    # Served by the index on (recipient, -created_at), which starts with it.
     recipient = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notifications"
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="notifications",
+        db_index=False,
     )
     origin = models.CharField(max_length=50)
     icon = models.CharField(max_length=50)

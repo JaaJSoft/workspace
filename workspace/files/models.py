@@ -1190,7 +1190,10 @@ class FileEvent(models.Model):
     }
 
     uuid = models.UUIDField(primary_key=True, default=uuid_v7_or_v4, editable=False)
-    file = models.ForeignKey(File, on_delete=models.CASCADE, related_name="events")
+    # Served by file_event_file_created, which starts with it.
+    file = models.ForeignKey(
+        File, on_delete=models.CASCADE, related_name="events", db_index=False
+    )
     actor = models.ForeignKey(
         User,
         on_delete=models.SET_NULL,
@@ -1316,11 +1319,6 @@ class FileLink(models.Model):
             models.UniqueConstraint(
                 fields=["source", "target"], name="unique_file_link"
             ),
-        ]
-        indexes = [
-            # The unique constraint already serves (source, target) lookups
-            # (outgoing edges); this index serves the reverse query (backlinks).
-            models.Index(fields=["target"], name="file_link_target_idx"),
         ]
 
     def __str__(self):

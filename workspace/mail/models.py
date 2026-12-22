@@ -365,9 +365,6 @@ class MailMessageLabel(models.Model):
                 name="unique_mail_message_label",
             ),
         ]
-        indexes = [
-            models.Index(fields=["label"], name="mail_msglabel_label"),
-        ]
 
     def __str__(self):
         return f"{self.message} / {self.label.name}"

@@ -44,7 +44,7 @@ class PasswordAttempts:
 
     def __init__(self, entry, username, meta):
         self._label = f"{entry}: {username}"
-        network = _network(meta)
+        network = client_network(meta)
         self._anywhere = _key(entry, username)
         self._here = network and _key(entry, username, network)
         self._known = network and _key("known", username, network)
@@ -110,7 +110,7 @@ def _fingerprint(password):
     ).hex()
 
 
-def _network(meta):
+def client_network(meta):
     """The network a request comes from, or None when nothing tells it.
 
     Behind a proxy no ``NUM_PROXIES`` declares, everyone has the proxy's

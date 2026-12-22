@@ -7,7 +7,8 @@ for them a personal API token in the password field is the way in.
 Results are cached for ``AUTH_TTL`` seconds per worker. A sync client sends a
 burst of requests per round, and without the cache each one would pay the
 password hash on its own. The flip side is that a revoked token keeps working
-on a worker that cached it until its entry expires.
+on a worker that cached it until its entry expires. Each network has its own
+entry, so that the limit below knows them all.
 
 Wrong passwords are limited per account (``password_attempts``). A token is
 looked up first and never limited: it cannot be guessed, so whoever tries
@@ -15,6 +16,7 @@ passwords on an account does not stop the clients that sync with one.
 """
 
 import hashlib
+import json
 import os
 import threading
 import time
@@ -23,7 +25,7 @@ from django.contrib.auth import authenticate
 from knox.auth import TokenAuthentication as KnoxTokenAuthentication
 from rest_framework.exceptions import AuthenticationFailed
 
-from workspace.common.password_attempts import PasswordAttempts
+from workspace.common.password_attempts import PasswordAttempts, client_network
 
 AUTH_TTL = 60  # seconds
 
@@ -43,7 +45,7 @@ def authenticate_basic(user_name, password, meta):
     tokens. *meta* is the WSGI environ of the request. Raises
     ``TooManyAttempts`` when the account was tried with too many wrong ones.
     """
-    cache_key = _cache_key(user_name, password)
+    cache_key = _cache_key(user_name, password, client_network(meta))
 
     with _auth_lock:
         entry = _auth_cache.get(cache_key)
@@ -105,7 +107,7 @@ def _api_token_user(user_name, password):
     return user
 
 
-def _cache_key(user_name, password):
+def _cache_key(*credentials):
     """Return a deterministic, non-reversible cache key for the given credentials.
 
     scrypt salted with a process-local random secret: the key cannot be
@@ -115,9 +117,8 @@ def _cache_key(user_name, password):
     can short-circuit anything: about a hundredth of the account password
     check the cache exists to avoid.
     """
-    message = f"{user_name}:{password}".encode()
     return hashlib.scrypt(
-        message,
+        json.dumps(credentials).encode(),
         salt=_CACHE_KEY_SECRET,
         n=_SCRYPT_N,
         r=_SCRYPT_R,

@@ -23,8 +23,8 @@ def _header(value):
 
 class AuthenticateBasicTests(TestCase):
     def setUp(self):
-        # The cache is module-global and keyed on credentials only: without a
-        # reset, a user cached by one test leaks into the next.
+        # The cache is module-global and keyed on what the client sends: without
+        # a reset, a user cached by one test leaks into the next.
         clear_auth_cache()
         self.user = User.objects.create_user(
             username="davdc", email="dc@test.com", password="secret123"
@@ -82,6 +82,22 @@ class AuthenticateBasicTests(TestCase):
             authenticate_basic("davdc", f"wrong-{n}", META)
 
         self.assertEqual(authenticate_basic("davdc", token, META), self.user)
+
+    def test_each_network_the_owner_syncs_from_stays_out_of_the_wider_limit(self):
+        phone = {"REMOTE_ADDR": "198.51.100.1"}
+        for meta in (META, phone):
+            authenticate_basic("davdc", "secret123", meta)
+        with mock.patch("workspace.common.password_attempts.FROM_ANYWHERE", 5):
+            for n in range(5):
+                meta = {"REMOTE_ADDR": f"203.0.113.{n}"}
+                self.assertIsNone(authenticate_basic("davdc", f"wrong-{n}", meta))
+
+            for meta in (META, phone):
+                clear_auth_cache()
+                with self.subTest(meta=meta):
+                    self.assertEqual(
+                        authenticate_basic("davdc", "secret123", meta), self.user
+                    )
 
     def test_api_token_as_password(self):
         _, token = AuthToken.objects.create(self.user)

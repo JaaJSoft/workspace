@@ -7,7 +7,7 @@ An address shows up once, under the first source that has it.
 """
 
 from django.contrib.auth import get_user_model
-from django.db.models import F, Max, Q, Sum
+from django.db.models import Count, F, Max, Q, Sum
 
 from workspace.common.text import fold_text
 from workspace.people.queries import user_persons
@@ -90,18 +90,23 @@ def account_suggestions(user, query):
 def history_suggestions(correspondents, query, limit):
     """The *limit* rows of ``correspondents`` holding *query* with the most
     messages, an address of several accounts once and equals latest first."""
-    found = correspondents.filter(
-        Q(email__ficontains=query) | Q(name__ficontains=query)
-    )
+    # Accounts can name an address differently: one match is enough to find
+    # it, and its count and name are those of all its rows.
+    matches = Q(email__ficontains=query) | Q(name__ficontains=query)
     counts = dict(
-        found.values("email")
-        .annotate(count=Sum("message_count"), last=Max("last_message_at"))
+        correspondents.values("email")
+        .annotate(
+            count=Sum("message_count"),
+            last=Max("last_message_at"),
+            matching=Count("pk", filter=matches),
+        )
+        .filter(matching__gt=0)
         .order_by("-count", F("last").desc(nulls_last=True), "email")
         .values_list("email", "count")[:limit]
     )
     # Ascending, so the account with the most messages names the address.
     names = dict(
-        found.filter(email__in=list(counts))
+        correspondents.filter(email__in=list(counts))
         .exclude(name="")
         .order_by("message_count", "uuid")
         .values_list("email", "name")

@@ -467,6 +467,19 @@ class CorrespondentsTableTests(AutocompleteTestMixin, APITestCase):
             [("Bobby", "bob@x.com", 1)],
         )
 
+    def test_the_name_one_account_uses_finds_the_whole_address(self):
+        for uid in (1, 2):
+            self._create_message(
+                imap_uid=uid, from_name="Bob Martin", from_email="bob@x.com"
+            )
+        self._create_message(
+            folder=self.inbox2,
+            account=self.account2,
+            from_name="Bobby",
+            from_email="bob@x.com",
+        )
+        self.assertEqual(self._suggested("bobby"), [("Bob Martin", "bob@x.com", 3)])
+
     def test_an_account_without_a_name_for_the_address_leaves_the_others(self):
         for uid in (1, 2):
             self._create_message(imap_uid=uid, from_name="", from_email="bob@x.com")

@@ -251,3 +251,18 @@ class LabelsBelongToOwnerMigrationTests(TransactionTestCase):
             ),
             ["Home", "Urgent"],
         )
+
+    def test_reversed_a_person_without_an_account_loses_their_labels(self):
+        self._label(self.work, "Urgent")
+        self._label(self.bobs, "Urgent")
+        self._new()
+        # The new schema's model: the old one would take the labels along.
+        new = MigrationExecutor(connection).loader.project_state(AFTER).apps
+        new.get_model("mail", "MailAccount").objects.filter(pk=self.bobs.pk).delete()
+
+        old = _migrate(BEFORE)
+
+        self.assertEqual(
+            list(old.get_model("mail", "MailLabel").objects.values_list("account_id")),
+            [(self.work.pk,)],
+        )

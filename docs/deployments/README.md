@@ -224,6 +224,19 @@ endpoint can exhaust it deliberately. A refused report is dropped silently at bo
 browser does not retry and nothing is logged - so the effect is that violation reporting stops
 without any symptom to notice. Set `NUM_PROXIES` on any deployment that relies on those reports.
 
+### Wrong passwords
+
+Ten different wrong passwords for one account from one network, or a hundred from anywhere, and that
+account's password is no longer checked for up to 15 minutes: the sign-in pages say so, and `/dav`,
+`/caldav/` and `/carddav/` answer `429`. Sending the same wrong password again does not count, so a
+phone left on an old password shuts nobody out. The sign-in pages and the sync addresses count
+separately, and a network the account signed in from in the last 30 days is out of the wider limit.
+
+Behind a proxy, set `NUM_PROXIES` for this too. Without it every client has the proxy's address, so
+only the wider limit applies, with no exception for the owner's own network: someone who knows a
+username can then keep its owner from signing in by trying passwords on it without a break. Sessions
+already open are not affected, and neither is a sync client that uses an API token.
+
 ### ⚠️ Deploying without a reverse proxy is unsafe
 
 In production (`DEBUG=0`), Workspace sets `SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')`. **This is only safe when a reverse proxy is in front _and_ that proxy strips any incoming `X-Forwarded-Proto` header from the client.** If Gunicorn is exposed directly to the internet, a malicious client can forge `X-Forwarded-Proto: https` and bypass HTTPS-only checks (secure cookies, HSTS, redirects). Always run behind a proxy in production.

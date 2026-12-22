@@ -15,6 +15,7 @@ UNFOLD = {
     "SITE_SYMBOL": "workspaces",
     "ENVIRONMENT": "workspace.core.services.admin_dashboard.environment_callback",
     "DASHBOARD_CALLBACK": "workspace.core.services.admin_dashboard.dashboard_callback",
+    "LOGIN": {"form": "workspace.users.forms.AdminSignInForm"},
     "COMMAND": {
         "search_models": True,
     },

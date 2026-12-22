@@ -21,7 +21,9 @@
         </header>
 
         <div class="flex flex-col gap-4">
-          {% if form.errors %}
+          {% if form.non_field_errors.data.0.code == "too_many_attempts" %}
+            <inline-alert id="login-error" type="error" message="{{ form.non_field_errors.0 }}"></inline-alert>
+          {% elif form.errors %}
             <inline-alert id="login-error" type="error" message="{% translate 'Invalid username or password. Please try again.' %}"></inline-alert>
           {% endif %}
 

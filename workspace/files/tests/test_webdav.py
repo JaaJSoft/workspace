@@ -29,6 +29,7 @@ from wsgidav.dav_error import (
 )
 
 from workspace.common.dav.auth import clear_auth_cache
+from workspace.common.password_attempts import FROM_ONE_NETWORK, WINDOW
 from workspace.common.storage.facade import BlobStorage
 from workspace.common.tests.media import IsolatedMediaRootMixin, local_storage_only
 from workspace.common.tests.wsgi import served_in_test
@@ -1346,6 +1347,7 @@ class WebDAVIntegrationTests(TestCase):
             "SERVER_NAME": "testserver",
             "SERVER_PORT": "80",
             "SERVER_PROTOCOL": "HTTP/1.1",
+            "REMOTE_ADDR": "192.0.2.1",
             "HTTP_HOST": "testserver",
             "wsgi.input": io.BytesIO(body),
             "wsgi.errors": io.BytesIO(),
@@ -1390,6 +1392,18 @@ class WebDAVIntegrationTests(TestCase):
         self.auth = _basic_auth_header("davint", "wrong")
         code, _, _ = self._request("PROPFIND", "/", headers={"Depth": "0"})
         self.assertEqual(code, 401)
+
+    def test_too_many_wrong_passwords_get_a_429(self):
+        right = self.auth
+        for n in range(FROM_ONE_NETWORK):
+            self.auth = _basic_auth_header("davint", f"wrong-{n}")
+            self._request("PROPFIND", "/", headers={"Depth": "0"})
+
+        self.auth = right
+        code, headers, _ = self._request("PROPFIND", "/", headers={"Depth": "0"})
+
+        self.assertEqual(code, 429)
+        self.assertEqual(headers["Retry-After"], str(WINDOW))
 
     # ── PROPFIND ──
 

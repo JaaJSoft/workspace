@@ -24,6 +24,7 @@ from workspace.core.services.activity import (
     get_visible_usage_stats,
 )
 from workspace.users.banner_palettes import BANNER_PALETTES, gradient_from_palette_value
+from workspace.users.forms import SignInForm
 from workspace.users.services import avatar as avatar_service
 from workspace.users.services import presence as presence_service
 from workspace.users.services.settings import get_module_settings
@@ -71,6 +72,7 @@ class WorkspaceLoginView(LoginView):
     """
 
     template_name = "users/ui/auth/login.html"
+    authentication_form = SignInForm
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)

@@ -43,6 +43,11 @@ msgstr "Doré"
 msgid "Lavender"
 msgstr "Lavande"
 
+#: forms.py
+#, python-format
+msgid "Too many wrong passwords. Try again in %(minutes)d minutes."
+msgstr "Trop de mots de passe incorrects. Réessayez dans %(minutes)d minutes."
+
 #: ui/templates/users/ui/auth/login.html
 msgid "Login"
 msgstr "Connexion"

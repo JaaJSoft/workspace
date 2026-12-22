@@ -7,6 +7,7 @@ from django.test import RequestFactory, SimpleTestCase, TestCase
 from workspace.common.dav.auth import clear_auth_cache
 from workspace.common.dav.views import DavView, check_preconditions, depth, etag_matches
 from workspace.common.dav.xml import DavError
+from workspace.common.password_attempts import FROM_ONE_NETWORK, WINDOW
 
 User = get_user_model()
 
@@ -44,6 +45,15 @@ class DavViewTests(TestCase):
     def test_wrong_password_gets_a_challenge(self):
         response = self._call("PROPFIND", Authorization=_auth("alice", "nope"))
         self.assertEqual(response.status_code, 401)
+
+    def test_too_many_wrong_passwords_get_a_429(self):
+        for n in range(FROM_ONE_NETWORK):
+            self._call("PROPFIND", Authorization=_auth("alice", f"wrong-{n}"))
+
+        response = self._call("PROPFIND", Authorization=_auth("alice", "pw-alice-1"))
+
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response["Retry-After"], str(WINDOW))
 
     def test_authenticated_dav_method_reaches_the_handler(self):
         response = self._call("PROPFIND", Authorization=_auth("alice", "pw-alice-1"))

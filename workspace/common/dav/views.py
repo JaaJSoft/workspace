@@ -11,6 +11,7 @@ from django.views import View
 from django.views.decorators.csrf import csrf_exempt
 
 from workspace.common.basic_auth import basic_credentials
+from workspace.common.password_attempts import TooManyAttempts
 
 from .auth import authenticate_basic
 from .xml import DAV, DavError, parse_body, qname, requested_properties
@@ -42,7 +43,16 @@ class DavView(View):
 
     def dispatch(self, request, *args, **kwargs):
         credentials = basic_credentials(request.headers.get("Authorization"))
-        user = authenticate_basic(*credentials) if credentials else None
+        try:
+            user = (
+                authenticate_basic(*credentials, request.META) if credentials else None
+            )
+        except TooManyAttempts as refusal:
+            return HttpResponse(
+                "Too many wrong passwords.",
+                status=429,
+                headers={"Retry-After": str(refusal.retry_after)},
+            )
         if user is None:
             response = HttpResponse("Authentication required.", status=401)
             response["WWW-Authenticate"] = (

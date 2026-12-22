@@ -29,6 +29,7 @@ def large(html):
 
 class HostileHtmlTests(SimpleTestCase):
     def test_no_shape_keeps_the_sanitizer_busy(self):
+        crowd = " ".join(f"a{i:x}" for i in range(60_000))
         for name, html in {
             "blocks left open": "<div>" * 60_000,
             "formatting rebuilt in each paragraph": (
@@ -46,20 +47,28 @@ class HostileHtmlTests(SimpleTestCase):
             "tags with no end": "<a" * 60_000,
             "an attribute, then tags with no end": "<a b" + "<a" * 60_000,
             "tags whose quote never closes": "<a b='\"" * 300_001,
+            "attributes behind a comment": large(f'<!--<a b="--><p {crowd}>">'),
+            "attributes behind a quote": large(f"<p a\"b=' {crowd} '>"),
             "ampersands": "&amp;" * 1_200_000,
             "no-break spaces": "\xa0" * 1_200_000,
+            "no-break spaces in a long text": ("\xa0" + "x" * 50) * 200_000,
+            "no-break spaces in a value": (
+                f"<p><b class='{'\xa0' * 60_000}'>{'<div>x</div>' * 150}"
+            ),
         }.items():
             with self.subTest(shape=name), deadline(SECONDS):
                 sanitize_mail_html(html)
 
     def test_a_tag_left_open_is_not_written_at_every_block(self):
         few, many = f"<b class='{'x' * 100_000}'>", f"<b class='{'x' * 1_000}'>"
+        quotes = f"<b class='{'"' * 60_000}'>"
         for tags, block in (
             (few * 3, "<p>x"),
             (many * 500, "<p>x"),
             (few * 3, "<div>x</div>"),
             (many * 200, "<div>x</div>"),
             (many * 200, "<li>x</li>"),
+            (quotes, "<div>x</div>"),
         ):
             with self.subTest(tags=len(tags), block=block):
                 html = f"<p>{tags}{block * 400}"
@@ -106,13 +115,40 @@ class LargeHtmlTests(SimpleTestCase):
         self.assertIn('<b class="report">', html)
         self.assertEqual(html.count('<a href="https://e.com/1"'), 20_000)
 
+    def test_a_long_text_is_the_same_once_cleaned(self):
+        for text in ("a &amp; b " * 5_000, "x&amp;" * 9_000, "\u00e9" * 20_000):
+            for wrap in (str, large):
+                with self.subTest(text=text[:9], wrap=wrap.__name__):
+                    html = sanitize_mail_html(wrap(f"<p>{text}</p>"))
+
+                    self.assertTrue(html.endswith(f"<p>{text}</p>"))
+
+    def test_a_picture_in_the_body_is_kept_whole(self):
+        src = "https://e.com/" + "QUJD" * 50_000
+        for wrap in (str, large):
+            with self.subTest(wrap=wrap.__name__):
+                html = sanitize_mail_html(wrap(f'<img alt="1 < 2" src="{src}">'))
+
+                self.assertIn(f'src="{src}"', html)
+                self.assertRegex(html, 'alt="1 (<|&lt;) 2"')
+
+    def test_a_long_tag_with_stray_quotes_keeps_its_link(self):
+        url = "https://e.com/?" + "&amp;".join(f"p{i}={i}" for i in range(80))
+        tag = f"""<a style="font-family:"Arial"" class='a "b"' title=x href="{url}">"""
+
+        html = sanitize_mail_html(f"{tag}x</a>")
+
+        self.assertIn(f'href="{url}"', html)
+        self.assertIn('class="a &quot;b&quot;"', html)
+        self.assertIn('title="x"', html)
+
     def test_an_xml_declaration_does_not_lose_the_body(self):
         html = '<?xml version="1.0" encoding="iso-8859-1"?>' + large("<p>été</p>")
 
         self.assertTrue(sanitize_mail_html(html).endswith("<p>été</p>"))
 
     def test_a_body_past_the_limit_is_cut_there(self):
-        with patch.dict(html_bounds._MOST, {"<": 5000}):
+        with patch.object(html_bounds, "MOST_TAGS", 5000):
             html = sanitize_mail_html("<p>kept</p>" * 2000 + "<p>cut</p>" * 2000)
 
         self.assertIn("kept", html)

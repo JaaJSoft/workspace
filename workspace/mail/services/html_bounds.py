@@ -9,6 +9,7 @@ nh3, never trusted.
 """
 
 import re
+from itertools import islice
 
 from lxml import etree
 
@@ -16,32 +17,73 @@ from lxml import etree
 # may repeat all that precedes it. It takes a fifth of a second at worst.
 PLAIN_COST = 30_000_000
 # What a body holds at most, a report of twenty thousand rows: the rest is left
-# out. nh3 escapes "&" and the no-break space in a time that grows as the
-# square of how many follow each other.
-_MOST = {"<": 200_000, "&": 200_000, "\xa0": 200_000}
+# out.
+MOST_TAGS = 200_000
 
-# A start or end tag, delimited the way the HTML standard does. The first form
-# has more than a hundred attributes: both parsers compare each one with the
-# others. The second is there to be stepped over, so nothing is read twice.
-_NAME = r"</?[a-zA-Z][^\t\n\r\f />]*+"
+# The HTML standard's own way to tell a tag, its attributes and the text apart.
 _ATTRIBUTE = r"""
     [\t\n\r\f /]*+
-    [^\t\n\r\f />][^\t\n\r\f /=>]*+
+    ([^\t\n\r\f />][^\t\n\r\f /=>]*+)
     (?:
         [\t\n\r\f ]*+ = [\t\n\r\f ]*+
-        (?: '[^']*+' | "[^"]*+" | (?!['"])[^>\t\n\r\f ]*+ )
+        (?: '([^']*+)' | "([^"]*+)" | (?!['"])([^>\t\n\r\f ]*+) )
     )?+
 """
-_TAG = re.compile(
-    rf"({_NAME}) (?:{_ATTRIBUTE}){{101,}}+ | {_NAME} (?:{_ATTRIBUTE})*+", re.VERBOSE
+_ATTRIBUTES = re.compile(_ATTRIBUTE, re.VERBOSE)
+_ATTRIBUTE_NAME = re.compile(r"[a-zA-Z_:][a-zA-Z0-9_:.-]*")
+MOST_ATTRIBUTES = 40
+# A tag, or a stretch of text that does not end in the middle of an entity.
+_TEXT = 4000
+_PIECE = re.compile(
+    rf"""
+    (</?[a-zA-Z][^\t\n\r\f />]*+) (?:{_ATTRIBUTE})*+
+    | [^<]{{1,{_TEXT}}}+ [^<&;\xa0\t\n\r\f ]*+ ;?+
+    """,
+    re.VERBOSE,
 )
-
 
 # The elements the HTML standard opens again in each block when one ends before
 # they do (its "formatting" category).
 _FORMATTING = frozenset(
     "a b big code em font i nobr s small strike strong tt u".split()
 )
+
+
+def _written(text):
+    """How long *text* is at most once nh3 has escaped it."""
+    return len(text) + 5 * sum(text.count(mark) for mark in '"&\xa0')
+
+
+def _tidy(attributes):
+    """The first *attributes*, written so that both parsers read the same ones."""
+    tidy = []
+    for found in islice(_ATTRIBUTES.finditer(attributes), MOST_ATTRIBUTES):
+        name, *values = found.groups("")
+        if _ATTRIBUTE_NAME.fullmatch(name):
+            value = "".join(values).replace('"', "&quot;")
+            tidy.append(f' {name}="{value}"')
+    return "".join(tidy)
+
+
+def _sober(match):
+    """A piece of the body, without what would make it cost more than its size.
+
+    nh3 reads a text or a value again for each character it escapes in it: a
+    long text is cut by a tag nh3 drops, which makes two of it. Both parsers
+    compare each attribute with the others: a long tag keeps the first ones.
+    No "<" is left inside a tag, since a parser that takes what precedes it for
+    a comment or a style could start another one there, never looked at here.
+    """
+    if match[1] is None:
+        return match[0] + "<wbr>" if len(match[0]) >= _TEXT else match[0]
+    name = "<" + match[1][1:].replace("<", "&lt;")
+    attributes = match[0][len(match[1]) :].replace("<", "&lt;")
+    if len(attributes) > 300:
+        attributes = _tidy(attributes)
+    escaped = attributes.count("&") + attributes.count("\xa0")
+    if escaped * len(attributes) > 10_000_000:
+        return name
+    return name + attributes
 
 
 def _tame_formatting(root):
@@ -55,7 +97,9 @@ def _tame_formatting(root):
         inside = seen - opened.pop()
         if element.tag not in _FORMATTING:
             continue
-        cost = inside * (10 + sum(len(name) + len(v) for name, v in element.items()))
+        cost = inside * (
+            10 + sum(len(name) + _written(value) for name, value in element.items())
+        )
         if cost > left:
             element.tag = "span"
         else:
@@ -63,11 +107,10 @@ def _tame_formatting(root):
 
 
 def bounded_html(html, tags):
-    """*html* as it is, or rewritten with *tags* alone when it is large."""
-    html = _TAG.sub(lambda tag: tag[1] or tag[0], html)
-    for mark, most in _MOST.items():
-        html = mark.join(html.split(mark, most)[:most])
-    if html.count("<") * len(html) <= PLAIN_COST:
+    """*html* nearly as it is, or rewritten with *tags* alone when it is large."""
+    html = "<".join(html.split("<", MOST_TAGS)[:MOST_TAGS])
+    html = _PIECE.sub(_sober, html)
+    if html.count("<") * _written(html) <= PLAIN_COST:
         return html
     try:
         root = etree.fromstring(
@@ -89,4 +132,4 @@ def bounded_html(html, tags):
     if others:
         etree.strip_tags(root, *others)
     _tame_formatting(root)
-    return etree.tostring(root, encoding="unicode", method="html")
+    return _PIECE.sub(_sober, etree.tostring(root, encoding="unicode", method="html"))

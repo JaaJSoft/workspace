@@ -10,6 +10,7 @@ Skipped unless E2E=1 is set.
 from __future__ import annotations
 
 import re
+import time
 from unittest.mock import patch
 
 from playwright.sync_api import expect
@@ -116,6 +117,44 @@ class ReasoningSliderTests(_BotConversationCase):
             get_setting(self.user, "chat", "preferences")["reasoningEffort"], "auto"
         )
 
+    def test_the_menu_stays_open_when_the_conversation_finishes_loading(self):
+        def late(route):
+            time.sleep(0.4)
+            route.continue_()
+
+        # The last thing an opening waits for.
+        pins = re.compile("pinned=true")
+        self.page.route(pins, late)
+        with self.page.expect_response(pins):
+            self._open()
+            self._menu().click()
+        # The composer takes the focus a couple of ticks after the answer.
+        self.page.wait_for_timeout(300)
+
+        expect(self._slider()).to_be_visible()
+        expect(self.page.locator(".ProseMirror")).not_to_be_focused()
+
+    def test_the_top_level_bursts_once_and_leaves_nothing_behind(self):
+        self._open()
+        self.page.evaluate(
+            """() => {
+                window.bursts = 0;
+                document.addEventListener('animationstart', (event) => {
+                    if (event.animationName === 'reasoning-ring') window.bursts += 1;
+                });
+            }"""
+        )
+        self._menu().click()
+
+        self._slider().press("End")
+
+        self.page.wait_for_function("window.bursts === 1")
+        expect(self.page.locator(".reasoning-burst")).to_have_count(0)
+        self._slider().press("End")
+        self._slider().press("ArrowLeft")
+        self.page.wait_for_timeout(200)
+        self.assertEqual(self.page.evaluate("window.bursts"), 1)
+
     def test_a_conversation_between_people_has_no_slider(self):
         self._open(self._conversation_with(self.create_user(username="peer")))
 
@@ -173,7 +212,9 @@ class RegenerateTests(_BotConversationCase):
         self._open()
 
         self._bubble(wrong).hover()
-        self._buttons().click()
+        # The page shows the assistant thinking before the server has answered.
+        with self.page.expect_response("**/retry"):
+            self._buttons().click()
 
         expect(self._bubble(wrong)).to_have_count(0)
         expect(self.page.locator(".ai-thinking-bubble")).to_be_visible()

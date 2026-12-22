@@ -125,3 +125,23 @@ test('a level is saved once, however many events the slider fires for it', () =>
 
   assert.deepStrictEqual(saved, [['reasoningEffort', 'high']]);
 });
+
+test('reaching the top level is celebrated once, and nothing else is', () => {
+  const { app } = buildApp();
+  const pick = (value) => {
+    app.setReasoningEffort(value);
+    app.chatPrefs = { reasoningEffort: value };
+    return app.reasoningBurst;
+  };
+
+  assert.equal(pick('low'), false);
+  assert.equal(pick('high'), true);
+  // A range input fires change, then click, for one gesture.
+  assert.equal(pick('high'), true);
+
+  app.reasoningBurst = false; // the animation ended
+  assert.equal(pick('high'), false);
+  assert.equal(pick('auto'), false);
+  assert.equal(pick('high'), true);
+  assert.equal(pick('low'), false);
+});

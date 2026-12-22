@@ -226,6 +226,8 @@ window.chatBotMixin = function chatBotMixin() {
     // ── Reasoning effort ──────────────────────────────────────
     // Methods, not getters: the mixin is spread (see filteredBotMemories).
     reasoningLevels: window.chatReasoningLevels || [],
+    // Up while the slider celebrates its top level; the animation's end clears it.
+    reasoningBurst: false,
 
     // Where the level sits on the slider, -1 while it is left to the model.
     reasoningIndex() {
@@ -237,7 +239,9 @@ window.chatBotMixin = function chatBotMixin() {
     },
 
     setReasoningEffort(value) {
-      if (value !== this.chatPrefs.reasoningEffort) window.updateChatPref('reasoningEffort', value);
+      if (value === this.chatPrefs.reasoningEffort) return;
+      window.updateChatPref('reasoningEffort', value);
+      this.reasoningBurst = value === this.reasoningLevels.at(-1)?.value;
     },
 
     // ── Another answer ────────────────────────────────────────

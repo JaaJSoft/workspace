@@ -19,7 +19,7 @@ Params:
     type="button"
     tabindex="0"
     class="{{ button_class }}"
-    :class="{ 'text-module': reasoningIndex() >= 0 }"
+    :class="{ 'text-module': reasoningIndex() >= 0, 'reasoning-pop': reasoningBurst }"
     title="{% translate 'Reasoning effort' %}"
     aria-label="{% translate 'Reasoning effort' %}"
     data-testid="reasoning-menu"
@@ -36,24 +36,35 @@ Params:
     <div class="mb-2 flex items-baseline justify-between gap-2">
       <span class="font-semibold">{% translate "Reasoning effort" %}</span>
       <span
-        :class="reasoningIndex() >= 0 ? 'font-medium text-module' : 'text-base-content/60'"
+        :class="[reasoningIndex() >= 0 ? 'font-medium text-module' : 'text-base-content/60', reasoningBurst && 'reasoning-pop']"
         x-text="reasoningLabel() || '{{ auto_label|escapejs }}'"
       ></span>
     </div>
     {# On click too: a thumb left where Auto shows it changes nothing, and picks that level. #}
-    <input
-      type="range"
-      min="0"
-      :max="reasoningLevels.length - 1"
-      step="1"
-      class="range range-xs range-module w-full"
-      :class="{ 'opacity-40': reasoningIndex() < 0 }"
-      :value="reasoningIndex() < 0 ? Math.floor(reasoningLevels.length / 2) : reasoningIndex()"
-      :aria-valuetext="reasoningLabel() || '{{ auto_label|escapejs }}'"
-      aria-label="{% translate 'Reasoning effort' %}"
-      @change="setReasoningEffort(reasoningLevels[$el.value].value)"
-      @click="setReasoningEffort(reasoningLevels[$el.value].value)"
-    />
+    <div class="relative flex">
+      <input
+        type="range"
+        min="0"
+        :max="reasoningLevels.length - 1"
+        step="1"
+        class="range range-xs range-module w-full"
+        :class="{ 'opacity-40': reasoningIndex() < 0 }"
+        :value="reasoningIndex() < 0 ? Math.floor(reasoningLevels.length / 2) : reasoningIndex()"
+        :aria-valuetext="reasoningLabel() || '{{ auto_label|escapejs }}'"
+        aria-label="{% translate 'Reasoning effort' %}"
+        @change="setReasoningEffort(reasoningLevels[$el.value].value)"
+        @click="setReasoningEffort(reasoningLevels[$el.value].value)"
+      />
+      <template x-if="reasoningBurst">
+        <span
+          class="reasoning-burst"
+          aria-hidden="true"
+          @animationend.self="reasoningBurst = false"
+        >
+          {% for spark in "0123456789" %}<span style="--spark: {{ spark }}"></span>{% endfor %}
+        </span>
+      </template>
+    </div>
     <div class="mt-1.5 flex justify-between text-base-content/60">
       <span>{% translate "Faster" %}</span>
       <span>{% translate "More thorough" %}</span>

@@ -37,6 +37,7 @@ from icalendar.prop import vDDDLists, vRecur
 
 from workspace.common.logging import scrub
 
+from .rule_budget import RULE_BUDGET, Budget, meter
 from .timezones import zone_from_tzid
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,11 @@ logger = logging.getLogger(__name__)
 # daily series fires ~365 times a year, so this clears any real calendar while
 # bounding a hostile FREQ=SECONDLY rule to a few milliseconds.
 MAX_ITERATIONS = 10_000
+
+# What parse() takes on. Each rule of a set has a fixed cost no budget covers,
+# and every date of an RDATE is read again at each view of the event.
+MAX_RULES = 5
+MAX_RULE_TEXT = 64 * 1024
 
 _SIMPLE_FREQ = {
     "DAILY": "daily",
@@ -317,6 +323,20 @@ def _has_non_positive_interval(rule_text):
     return False
 
 
+def _refusal(rule_text):
+    """Why *rule_text* is not worth handing to dateutil, or None."""
+    if len(rule_text) > MAX_RULE_TEXT:
+        return "it is too long"
+    if _has_non_positive_interval(rule_text):
+        return "INTERVAL must be a positive integer"
+    names = [
+        parsed[0] for parsed in map(_contentline, _rule_lines(rule_text)) if parsed
+    ]
+    if names.count("RRULE") + names.count("EXRULE") > MAX_RULES:
+        return "it holds too many rules"
+    return None
+
+
 def parse(rule_text, dtstart, tz=None):
     """Return a dateutil rruleset for *rule_text* anchored at *dtstart*.
 
@@ -327,13 +347,17 @@ def parse(rule_text, dtstart, tz=None):
     comparable, so a set that raises does so on the first iteration - far from
     here, inside whatever view happened to expand it. One occurrence is pulled
     under the guard to move that failure back to where it can still degrade.
+
+    The set spends one budget from its first occurrence to its last, and raises
+    ValueError once it is spent: a rule nothing matches has no first one, and
+    would hold its thread for hours.
     """
     if not rule_text:
         return None
-    if _has_non_positive_interval(rule_text):
+    refusal = _refusal(rule_text)
+    if refusal:
         logger.warning(
-            "Unparseable recurrence rule %s: INTERVAL must be a positive integer",
-            scrub(rule_text),
+            "Unparseable recurrence rule %s: %s", scrub(rule_text[:200]), refusal
         )
         return None
     anchor = dtstart.astimezone(tz) if tz else dtstart
@@ -342,8 +366,12 @@ def parse(rule_text, dtstart, tz=None):
         rule = rrulestr(
             _normalize_for_parse(rule_text, zone), dtstart=anchor, forceset=True
         )
+        budget = Budget(RULE_BUDGET)
+        meter(rule, budget)
         next(iter(rule), None)
-    except (ValueError, TypeError, KeyError, OverflowError) as exc:
+        # Whoever walks the set starts again from its first occurrence.
+        budget.left = RULE_BUDGET
+    except (ValueError, TypeError, LookupError, OverflowError) as exc:
         logger.warning(
             "Unparseable recurrence rule %s: %s", scrub(rule_text), scrub(str(exc))
         )
@@ -441,7 +469,7 @@ def last_occurrence_end(rule_text, dtstart, duration=None, tz=None):
             if index >= MAX_ITERATIONS:
                 return _loose_bound(rule_text, duration, zone)
             last = occurrence
-    except (ValueError, TypeError, OverflowError) as exc:
+    except (ValueError, TypeError, LookupError, OverflowError) as exc:
         # No bound is the safe answer: recurrence_until=None never prunes.
         logger.warning(
             "Unwalkable recurrence rule %s: %s", scrub(rule_text), scrub(str(exc))
@@ -703,14 +731,18 @@ def continue_after(rule_text, dtstart, instant, tz=None):
         return rule_text
 
     remaining = 0
-    for index, occurrence in enumerate(rule):
-        # Second guard, in case a rule reads bounded but walks like it is not:
-        # leaving the COUNT alone costs a longer continuation, hanging the
-        # request costs the worker.
-        if index >= MAX_ITERATIONS:
-            return rule_text
-        if occurrence >= instant:
-            remaining += 1
+    try:
+        for index, occurrence in enumerate(rule):
+            # Second guard, in case a rule reads bounded but walks like it is
+            # not: leaving the COUNT alone costs a longer continuation, hanging
+            # the request costs the worker.
+            if index >= MAX_ITERATIONS:
+                return rule_text
+            if occurrence >= instant:
+                remaining += 1
+    except ValueError, TypeError, LookupError, OverflowError:
+        # Too long to walk to its end: the same.
+        return rule_text
     remaining = max(remaining, 1)
 
     out = []

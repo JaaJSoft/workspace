@@ -132,7 +132,7 @@ def _guarded(rule, master):
     """
     try:
         yield from rule
-    except (TypeError, ValueError, OverflowError) as exc:
+    except (TypeError, ValueError, LookupError, OverflowError) as exc:
         logger.warning(
             "Recurrence rule became unwalkable, truncating: %s (%s)",
             scrub(master.recurrence_rule),

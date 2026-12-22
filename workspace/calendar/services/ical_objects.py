@@ -36,6 +36,7 @@ from icalendar.timezone.tzid import tzid_from_tzinfo
 
 from workspace.common.logging import scrub
 
+from .declared_zones import read_vcalendar
 from .ics_builder import add_event_times
 from .timezones import event_timezone, normalize_all_day, zone_from_tzid
 
@@ -457,7 +458,7 @@ def _read(data, default_tz, strict):
 
     raw_blocks = _raw_vevents(_UNFOLD_RE.sub("", data).splitlines(), strict)
     try:
-        calendar = icalendar.Calendar.from_ical(data)
+        calendar = read_vcalendar(data)
     except ValueError, IndexError, KeyError, TypeError:
         raise InvalidObject("The body is not an iCalendar object.") from None
     calendar = _with_declared_zone(calendar)

@@ -122,15 +122,15 @@ class PhotosLoadingOverlayTests(PlaywrightTestCase):
         expect(overlay).to_be_hidden()
 
     def test_a_refresh_after_a_lost_swap_does_not_show_the_veil(self):
-        # The lost request leaves #photos-content marked aria-busy: only the
-        # targets of the request being sent may raise the veil.
+        # The lost request lets go of #photos-content, which the next one does
+        # not target.
         overlay = self._open()
         lost = self._hold("**/photos?scope=*")
         self.page.locator("nav[aria-label='Library'] a", has_text="Family").click()
         self._wait_for(lost)
         lost[0].abort()
         expect(overlay).to_be_hidden()
-        expect(self.page.locator("#photos-content")).to_have_attribute(
+        expect(self.page.locator("#photos-content")).not_to_have_attribute(
             "aria-busy", "true"
         )
 

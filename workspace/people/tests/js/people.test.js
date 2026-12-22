@@ -505,11 +505,14 @@ function restoreEvent(stale) {
   return event;
 }
 
+const BOB = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+const EVE = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c';
+
 test('a restore follows the URL and never writes history', () => {
   const nav = navStub();
-  const location = { search: '?q=al&person=p2' };
+  const location = { search: `?q=al&person=${EVE}` };
   const ctx = load(undefined, { navHistory: nav, location });
-  const app = ctx.peopleApp({ query: 'al', initialPerson: 'p1' });
+  const app = ctx.peopleApp({ query: 'al', initialPerson: BOB });
   const swaps = [];
   app.$ajax = (url, opts) => {
     swaps.push([url, opts.target]);
@@ -518,9 +521,9 @@ test('a restore follows the URL and never writes history', () => {
 
   const toOther = restoreEvent(false);
   app.onRestore(toOther);
-  assert.equal(app.current, 'p2');
+  assert.equal(app.current, EVE);
   assert.equal(app.panelOpen, true);
-  assert.deepEqual(swaps, [['/people/p2/panel', 'person-panel']]);
+  assert.deepEqual(swaps, [[`/people/${EVE}/panel`, 'person-panel']]);
   assert.equal(toOther.prevented, false);
 
   location.search = '?q=al';
@@ -539,9 +542,9 @@ test('a restore follows the URL and never writes history', () => {
 
 test('a stale restore refreshes the list and the panel in place', () => {
   const nav = navStub();
-  const location = { search: '?person=p1' };
+  const location = { search: `?person=${BOB}` };
   const ctx = load(undefined, { navHistory: nav, location });
-  const app = ctx.peopleApp({ initialPerson: 'p1' });
+  const app = ctx.peopleApp({ initialPerson: BOB });
   const swaps = [];
   app.$ajax = (url) => {
     swaps.push(url);
@@ -550,8 +553,22 @@ test('a stale restore refreshes the list and the panel in place', () => {
   const event = restoreEvent(true);
   app.onRestore(event);
   assert.equal(event.prevented, true);
-  assert.deepEqual(swaps, ['/people', '/people/p1/panel']);
+  assert.deepEqual(swaps, ['/people', `/people/${BOB}/panel`]);
   assert.deepEqual(nav.writes, []);
+});
+
+test('a restore loads no panel for a person that is not a uuid', () => {
+  const location = { search: `?person=${encodeURIComponent('../elsewhere?x=')}` };
+  const ctx = load(undefined, { location });
+  const app = ctx.peopleApp({ initialPerson: BOB });
+  const swaps = [];
+  app.$ajax = (url) => {
+    swaps.push(url);
+    return Promise.resolve();
+  };
+  app.onRestore(restoreEvent(false));
+  assert.deepEqual(swaps, []);
+  assert.equal(app.panelOpen, false);
 });
 
 test('a new order rewrites the address bar without a sort to override it', () => {

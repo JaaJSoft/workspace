@@ -1,5 +1,6 @@
 import io
 import os
+import subprocess
 import tempfile
 from unittest.mock import patch
 
@@ -11,6 +12,8 @@ from PIL import Image
 from workspace.common.storage.backend import temporary_copy
 from workspace.common.tests.media import local_storage_only
 from workspace.files.services import ffmpeg, tree
+from workspace.files.services.media_info import MEDIA_INFO_LABELS
+from workspace.files.services.thumbnails.generation import VIDEO_LABELS
 
 from .videos import clip_bytes, requires_ffmpeg
 
@@ -172,6 +175,73 @@ class RealToolsTests(SimpleTestCase):
         )
 
         self.assertEqual(png, b"")
+
+
+@requires_ffmpeg
+class ReadableContainersTests(SimpleTestCase):
+    """What ffmpeg may open: a file's own picture and sound, nothing it names."""
+
+    # How each type the application probes is made here: the muxer, the codecs.
+    MUXERS = {
+        "mp4": ["-f", "mp4", "-c:v", "mpeg4"],
+        "qt": ["-f", "mov", "-c:v", "mpeg4"],
+        "3gp": ["-f", "3gp", "-c:v", "mpeg4"],
+        "webm": ["-f", "webm", "-c:v", "libvpx-vp9"],
+        "mkv": ["-f", "matroska", "-c:v", "mpeg4"],
+        "avi": ["-f", "avi", "-c:v", "mpeg4"],
+        "mp3": ["-f", "mp3"],
+        "ogg": ["-f", "ogg", "-c:a", "flac"],
+        "flac": ["-f", "flac"],
+        "wav": ["-f", "wav"],
+        "wma": ["-f", "asf", "-c:a", "wmav2"],
+        "au": ["-f", "au"],
+    }
+
+    def _make(self, directory, label):
+        path = os.path.join(directory, label)
+        source = (
+            "testsrc=duration=0.2:size=64x48:rate=10"
+            if label in VIDEO_LABELS
+            else "sine=duration=0.2"
+        )
+        subprocess.run(
+            [
+                *[ffmpeg.FFMPEG, "-nostdin", "-v", "error", "-f", "lavfi"],
+                *["-i", source, *self.MUXERS[label], path],
+            ],
+            check=True,
+            capture_output=True,
+        )
+        return path
+
+    def test_every_type_the_application_probes_opens(self):
+        self.assertEqual(set(self.MUXERS), MEDIA_INFO_LABELS)
+        with tempfile.TemporaryDirectory() as directory:
+            for label in self.MUXERS:
+                with self.subTest(label):
+                    report = ffmpeg.probe(self._make(directory, label))
+                    self.assertTrue(report["streams"])
+
+    def test_a_manifest_does_not_open_the_file_it_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with open(os.path.join(directory, "private.webm"), "wb") as private:
+                private.write(clip_bytes("clip.webm"))
+            manifest = os.path.join(directory, "holiday.mp4")
+            with open(manifest, "w", encoding="ascii") as handle:
+                handle.write("ffconcat version 1.0\nfile private.webm\n")
+
+            with self.assertRaises(ffmpeg.MediaToolError):
+                ffmpeg.probe(manifest)
+            with self.assertRaises(ffmpeg.MediaToolError):
+                ffmpeg.extract_frame(manifest, at=0, max_size=(48, 48))
+            with self.assertRaises(ffmpeg.MediaToolError):
+                ffmpeg.sample_frames(
+                    manifest,
+                    lambda index, pixels: None,
+                    size=(48, 27),
+                    interval=1,
+                    max_frames=1,
+                )
 
 
 @requires_ffmpeg

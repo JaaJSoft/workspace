@@ -23,6 +23,8 @@ MIDDLEWARE = [
     # Ahead of every other view hook: a refused prefetch must not reach the
     # view, nor anything that runs on its behalf.
     "workspace.common.middleware.PrefetchGateMiddleware",
+    # Ahead of everything that reads the session: a refused request does nothing.
+    "workspace.core.middleware.ApiFragmentGateMiddleware",
     # A preview module refuses users outside its audience, as an absent URL
     # would: ahead of the CSRF check, which an absent URL never reaches. The
     # session user it reads is set by AuthenticationMiddleware below, whose

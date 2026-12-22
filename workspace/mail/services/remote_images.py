@@ -16,7 +16,7 @@ _CSS_URL = re.compile(r"url\(\s*['\"]?\s*([^)'\"\s]*)", re.IGNORECASE)
 _IMAGE_SET = re.compile(r"image-set\(", re.IGNORECASE)
 # type("image/avif") qualifies a candidate; its string is a media type, not a URL.
 _CSS_TYPE = re.compile(r"type\(\s*['\"][^'\"]*['\"]\s*\)", re.IGNORECASE)
-_CSS_STRING = re.compile(r"['\"]\s*([^'\"]*?)\s*['\"]")
+_CSS_STRING = re.compile(r"['\"]([^'\"]*)['\"]")
 
 
 def _arguments(style, start):
@@ -60,7 +60,7 @@ class _RemoteImageFinder(HTMLParser):
             if name == "src" and tag == "img" and not _is_inline(value):
                 self.found = True
             elif name == "style" and any(
-                url and not _is_inline(url) for url in _css_image_urls(value)
+                url.strip() and not _is_inline(url) for url in _css_image_urls(value)
             ):
                 self.found = True
 

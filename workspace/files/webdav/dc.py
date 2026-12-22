@@ -1,8 +1,10 @@
 """Domain controller for WsgiDAV using Django's auth backend."""
 
+from wsgidav.dav_error import DAVError
 from wsgidav.dc.base_dc import BaseDomainController
 
 from workspace.common.dav.auth import authenticate_basic
+from workspace.common.password_attempts import TooManyAttempts
 
 
 class DjangoBasicDomainController(BaseDomainController):
@@ -25,7 +27,14 @@ class DjangoBasicDomainController(BaseDomainController):
         return False
 
     def basic_auth_user(self, realm, user_name, password, environ):
-        user = authenticate_basic(user_name, password)
+        try:
+            user = authenticate_basic(user_name, password, environ)
+        except TooManyAttempts as refusal:
+            raise DAVError(
+                429,
+                "Too many wrong passwords.",
+                add_headers=[("Retry-After", str(refusal.retry_after))],
+            ) from None
         if user is None:
             return False
         environ["workspace.user"] = user

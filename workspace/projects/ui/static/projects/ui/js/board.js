@@ -1625,11 +1625,11 @@ function projectBoard(config) {
                   ? 'analytics'
                   : 'overview';
       const task = new URL(window.location.href).searchParams.get('task');
-      if (task && task !== this.panelTaskUuid) {
+      if (!window.isValidUuid(task)) {
+        this.panelTaskUuid = null;
+      } else if (task !== this.panelTaskUuid) {
         this.panelTaskUuid = task;
         this._loadPanel(task);
-      } else if (!task) {
-        this.panelTaskUuid = null;
       }
     },
 

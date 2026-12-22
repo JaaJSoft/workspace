@@ -32,7 +32,7 @@ window.storageAnalysis = function storageAnalysis() {
       // reload: reopen the dialog on the same scope the user was looking at.
       const params = new URLSearchParams(window.location.search);
       const scope = params.get('storage');
-      if (scope) {
+      if (scope === 'root' || window.isValidUuid(scope)) {
         const uuid = scope === 'root' ? null : scope;
         this.$nextTick(() => {
           this.scopeName = '';

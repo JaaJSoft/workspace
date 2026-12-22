@@ -148,7 +148,7 @@ function chatApp(currentUserId) {
         // panel the page would show nothing new. `params` was captured before
         // the replace above stripped the query string.
         const threadParam = params.get('thread');
-        if (threadParam && this.activeConversation?.uuid === uuid) {
+        if (window.isValidUuid(threadParam) && this.activeConversation?.uuid === uuid) {
           this.openThread(threadParam);
         }
       }

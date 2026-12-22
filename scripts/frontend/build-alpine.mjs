@@ -14,6 +14,9 @@
  * the build: check whether it frees the replaced target itself, then update
  * the edits or drop them.
  *
+ * The last edit is about what a page renders: alpine-ajax fetches any URL and
+ * merges the answer as markup, another site's included. Only this one's is.
+ *
  * Usage: node build-alpine.mjs
  */
 import { readFile, writeFile } from 'node:fs/promises';
@@ -32,6 +35,15 @@ const ALPINE_AJAX_EDITS = [
     '        return target.remove();\n',
     '        PendingTargets.delete(target);\n' +
       '        return target.remove();\n',
+  ],
+  // `mode` stops a request, or a redirect of one, before it leaves; a `data:`
+  // URL goes through it, and has no origin.
+  [
+    '    pending = fetch(request.action, request).then(async (r) => {\n',
+    '    pending = fetch(request.action, { ...request, mode: "same-origin" }).then(async (r) => {\n' +
+      '      if (new URL(r.url).origin !== window.location.origin) {\n' +
+      '        throw new TypeError("alpine-ajax: refused to render another origin");\n' +
+      '      }\n',
   ],
 ];
 

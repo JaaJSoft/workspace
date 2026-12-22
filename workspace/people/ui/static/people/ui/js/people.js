@@ -202,8 +202,8 @@ window.peopleApp = function peopleApp(config) {
       this.listUuid = listUuid;
       if (event.detail.stale) event.preventDefault();
       if (event.detail.stale || filtersMoved) this.swapList();
-      const uuid = params.get('person') || '';
-      if (!uuid) this._hidePanel();
+      const uuid = params.get('person');
+      if (!window.isValidUuid(uuid)) this._hidePanel();
       else if (event.detail.stale || uuid !== this.current || !this.panelOpen) {
         this._showPerson(uuid);
         this._loadPanel(uuid);

@@ -1713,6 +1713,36 @@ test('onRestore recognizes the timeline view', () => {
   assert.equal(board.currentView, 'timeline');
 });
 
+function restoredAt(query) {
+  ctx.sidebarPreference = sidebarPreferenceStub();
+  ctx.location = {
+    pathname: '/projects/p/board',
+    href: `http://x.test/projects/p/board${query}`,
+  };
+  const board = ctx.projectBoard({
+    apiBase: '/api', taskApi: '/api/tasks',
+    projectBase: '/projects/p',
+    writable: true,
+  });
+  const loads = [];
+  board.$ajax = async (url) => { loads.push(url); };
+  board.onRestore({ detail: { stale: false } });
+  return { board, loads };
+}
+
+test('onRestore reopens the task the URL names', () => {
+  const task = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+  const { board, loads } = restoredAt(`?task=${task}`);
+  assert.equal(board.panelTaskUuid, task);
+  assert.deepEqual(loads, [`/projects/p/tasks/${task}/panel`]);
+});
+
+test('onRestore loads no panel for a task that is not a uuid', () => {
+  const { board, loads } = restoredAt(`?task=${encodeURIComponent('../../elsewhere?x=')}`);
+  assert.equal(board.panelTaskUuid, null);
+  assert.deepEqual(loads, []);
+});
+
 test('refresh targets the timeline partial with scale and group when viewing timeline', () => {
   ctx.sidebarPreference = sidebarPreferenceStub();
   ctx.location = {

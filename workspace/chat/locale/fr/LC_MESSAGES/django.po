@@ -1323,6 +1323,10 @@ msgstr "Aucun message d’utilisateur à relancer."
 msgid "No assistant answers in this conversation."
 msgstr "Aucun assistant ne répond dans cette conversation."
 
+#: views/messages.py
+msgid "The assistant could not be asked for another reply."
+msgstr "Impossible de demander une autre réponse à l’assistant."
+
 #: views/bots.py
 msgid "Only AI conversations support title regeneration."
 msgstr "Seules les conversations avec une IA peuvent régénérer leur titre."

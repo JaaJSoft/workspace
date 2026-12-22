@@ -353,11 +353,23 @@ class ReplyAfterTheBotWroteTests(TestCase):
 
     def test_asked_again_the_bot_answers_what_a_reply_had_read(self):
         second = self._two_messages_and_a_reply_that_read_both()
+        gone = str(uuid.uuid4())
 
-        result, _, _ = self._run(second, reply("Still fine!"), retry=True)
+        result, _, _ = self._run(second, reply("Still fine!"), replaces=gone)
 
         self.assertEqual(result["status"], "ok")
         self.assertEqual(Message.objects.filter(author=self.bot_user).count(), 2)
+
+    def test_the_reply_being_replaced_is_not_read_even_before_it_is_gone(self):
+        # The worker may start before the request has removed it.
+        asked = self._post(self.user, "17 times 3?", 60)
+        wrong = self._bot_post("52, obviously.", 20, 25, message_id=str(asked.uuid))
+
+        result, script, _ = self._run(asked, reply("51."), replaces=str(wrong.uuid))
+
+        self.assertEqual(result["status"], "ok")
+        self.assertNotIn("52, obviously.", repr(script.sent))
+        self.assertNotIn("The last message in the conversation", repr(script.sent))
 
     def test_a_message_deleted_before_the_run_starts_gets_no_reply(self):
         self._bot_post("Still there?", 120, 125, schedule_id="s1")

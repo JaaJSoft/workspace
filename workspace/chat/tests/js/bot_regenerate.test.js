@@ -4,19 +4,22 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { loadScripts } = require('../../../common/tests/js/loader');
 
-// A reply on the page: its bubble, in an item, in a group of `items` messages.
-function onPage({ items = 1, usedTools = false } = {}) {
+// A reply on the page: its bubble, in an item, in a group of `items` messages,
+// its Regenerate button shown while it is the `last` one.
+function onPage({ items = 1, usedTools = false, last = true } = {}) {
   const gone = [];
+  const button = { display: last ? 'inline-flex' : 'none' };
   const group = { remove: () => gone.push('group'), querySelectorAll: () => Array(items) };
   const item = { classList: { add: (name) => gone.push(`item ${name}`) } };
   const bubble = {
     dataset: usedTools ? { usedTools: '' } : {},
     closest: (selector) => (selector === '.msg-group' ? group : item),
+    parentElement: { querySelector: () => button },
   };
-  return { bubble, gone };
+  return { bubble, gone, button };
 }
 
-function buildApp({ page = onPage(), confirms = true, answer = async () => ({ ok: true }) } = {}) {
+function buildApp({ page = onPage(), confirms = true, whileAsking = () => {}, answer = async () => ({ ok: true }) } = {}) {
   const requests = [];
   const errors = [];
   const asked = [];
@@ -27,12 +30,13 @@ function buildApp({ page = onPage(), confirms = true, answer = async () => ({ ok
   ], {
     clearTimeout,
     clearInterval,
+    getComputedStyle: (el) => el,
     getCSRFToken: () => 'csrf',
     gettext: (text) => text,
     chatReasoningLevels: ['none', 'low', 'high'].map((value) => ({ value, label: value.toUpperCase() })),
     chatReasoningFields: () => ({ reasoning_effort: 'high' }),
     AppAlert: { error: (message) => errors.push(message) },
-    AppDialog: { confirm: async (options) => { asked.push(options); return confirms; } },
+    AppDialog: { confirm: async (options) => { asked.push(options); whileAsking(); return confirms; } },
     fetch: async (url, options) => {
       requests.push({ url, body: JSON.parse(options.body) });
       return answer();
@@ -82,6 +86,21 @@ test('a reply that used tools is only written again once that was confirmed', as
   const confirmed = buildApp({ page: onPage({ usedTools: true }) });
   await confirmed.app.regenerateReply('m1');
   assert.equal(confirmed.requests.length, 1);
+});
+
+test('a reply no longer the last one stays, whether the menu or the dialog was open', async () => {
+  const fromMenu = buildApp({ page: onPage({ last: false }) });
+  await fromMenu.app.regenerateReply('m1');
+
+  const page = onPage({ usedTools: true });
+  const fromDialog = buildApp({ page, whileAsking: () => { page.button.display = 'none'; } });
+  await fromDialog.app.regenerateReply('m1');
+
+  for (const { requests, errors, gone } of [fromMenu, fromDialog]) {
+    assert.equal(requests.length, 0);
+    assert.deepStrictEqual(gone, []);
+    assert.deepStrictEqual(errors, ['Only the last reply can be regenerated.']);
+  }
 });
 
 test('a refusal says why and brings the reply back', async () => {

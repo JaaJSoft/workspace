@@ -24,6 +24,10 @@ msgstr ""
 "la nouvelle réponse peut le refaire."
 
 #: ui/static/chat/ui/js/bot.js
+msgid "Only the last reply can be regenerated."
+msgstr "Seule la dernière réponse peut être régénérée."
+
+#: ui/static/chat/ui/js/bot.js
 msgid "Failed to ask for another reply."
 msgstr "Impossible de demander une autre réponse."
 

@@ -9,7 +9,7 @@ from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from workspace.common.exceptions import Conflict
+from workspace.common.exceptions import Conflict, Unavailable
 from workspace.common.mixins import CacheControlMixin
 from workspace.common.serializers import unreachable
 from workspace.common.views import LinkView
@@ -330,8 +330,9 @@ class MessageRetryView(MessageMixin, APIView):
         description=(
             "Removes the assistant's message and asks it to write again: a "
             "new answer to the caller's last message, or a new message of "
-            "its own when that one still has its answer. Refused where no "
-            "assistant is there to write it."
+            "its own when that one still has its answer. Refused, the message "
+            "left in place, where no assistant is there to write it or it "
+            "cannot be asked to."
         ),
         request=AsksAssistantSerializer,
         responses={204: None},
@@ -354,17 +355,18 @@ class MessageRetryView(MessageMixin, APIView):
         if last_own is None:
             raise Conflict(_("No user message found to retry."))
         conversation_id = target.conversation_id
-        # Asked before the message goes: nothing would come in its place.
         if conversation_bot(conversation_id, other_than=request.user) is None:
             raise Conflict(_("No assistant answers in this conversation."))
-        remove_message(target, actor=request.user)
-        bot_replies.trigger_bot_response(
+        # The message goes last: until then, nothing is sure to replace it.
+        if not bot_replies.trigger_bot_response(
             conversation_id,
             last_own,
             request.user,
-            retry=True,
+            replaces=target.uuid,
             reasoning_effort=body.validated_data["reasoning_effort"],
-        )
+        ):
+            raise Unavailable(_("The assistant could not be asked for another reply."))
+        remove_message(target, actor=request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

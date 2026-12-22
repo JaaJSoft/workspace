@@ -577,7 +577,9 @@ def _unread_last(newest_first):
     return [*unread, *latest, *earlier[len(unread) :]]
 
 
-def build_conversation_history(conversation_id, bot_profile, human_user):
+def build_conversation_history(
+    conversation_id, bot_profile, human_user, *, without=None
+):
     """Build the LLM message history for a conversation.
 
     Loads up to ``AI_CHAT_CONTEXT_SIZE`` recent messages, reconstructs
@@ -585,6 +587,9 @@ def build_conversation_history(conversation_id, bot_profile, human_user):
     supports them. Older messages that fall outside the window are
     represented by ``ConversationSummary`` (refreshed by
     ``ai.update_conversation_summary``).
+
+    *without* is the uuid of a message to leave out: the reply being replaced,
+    which the request that asked for another one may not have removed yet.
     """
     from workspace.ai.models import AITask, ConversationSummary
     from workspace.chat.models import Message
@@ -605,9 +610,13 @@ def build_conversation_history(conversation_id, bot_profile, human_user):
             "uuid", "task_type", "input_data", "started_at", "chat_message"
         ),
     )
+    messages = Message.objects.filter(
+        conversation_id=conversation_id, deleted_at__isnull=True
+    )
+    if without:
+        messages = messages.exclude(pk=without)
     all_msgs = list(
-        Message.objects.filter(conversation_id=conversation_id, deleted_at__isnull=True)
-        .select_related(
+        messages.select_related(
             "author",
             "author__bot_profile",
             "reply_to__author",

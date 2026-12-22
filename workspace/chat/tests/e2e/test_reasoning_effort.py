@@ -105,14 +105,15 @@ class ReasoningSliderTests(_BotConversationCase):
         expect(slider).to_have_attribute("aria-valuetext", "Auto")
 
         # Its middle is where the thumb rests while the model decides.
-        slider.click()
+        with self.page.expect_response("**/settings/chat/preferences"):
+            slider.click()
         expect(slider).to_have_attribute("aria-valuetext", "Medium")
 
-        self.page.get_by_role("button", name="Let the model decide").locator(
-            "visible=true"
-        ).click()
+        with self.page.expect_response("**/settings/chat/preferences"):
+            self.page.get_by_role("button", name="Let the model decide").locator(
+                "visible=true"
+            ).click()
         expect(slider).to_have_attribute("aria-valuetext", "Auto")
-        self.page.wait_for_timeout(300)
         self.assertEqual(
             get_setting(self.user, "chat", "preferences")["reasoningEffort"], "auto"
         )
@@ -224,7 +225,7 @@ class RegenerateTests(_BotConversationCase):
             {
                 "conversation_id": str(self.conversation.pk),
                 "message_id": str(asked.pk),
-                "retry": True,
+                "replaces": str(wrong.pk),
                 "reasoning_effort": "high",
             },
         )

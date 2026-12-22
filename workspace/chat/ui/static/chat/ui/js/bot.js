@@ -263,6 +263,11 @@ window.chatBotMixin = function chatBotMixin() {
         });
         if (!ok) return;
       }
+      // Another message may have come while the menu or the dialog was open.
+      if (!Array.from(this._messageEls(uuid)).some((el) => this.canRegenerate(el))) {
+        window.AppAlert.error(gettext('Only the last reply can be regenerated.'));
+        return;
+      }
       await this.retryBotResponse(uuid);
     },
 

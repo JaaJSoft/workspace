@@ -90,6 +90,28 @@ class RenderAiUsageTagTests(TestCase):
         self.assertIsNone(usage["total_tokens"])
         self.assertIsNone(usage["tokens_per_second"])
 
+    def test_the_effort_the_reply_was_asked_for_is_named(self):
+        self._task(input_data={"reasoning_effort": "xhigh"})
+
+        usage = render_ai_usage(self.message)["usage"]
+
+        self.assertEqual(usage["effort"], "Very high")
+        self.assertFalse(usage["effort_refused"])
+
+    def test_a_reply_left_to_its_model_names_no_effort(self):
+        self._task()
+
+        self.assertIsNone(render_ai_usage(self.message)["usage"]["effort"])
+
+    def test_an_effort_the_model_refused_is_said_to_be(self):
+        self._task(input_data={"reasoning_effort": "none", "effort_refused": True})
+
+        html = render_to_string(
+            "chat/ui/partials/_ai_usage.html", render_ai_usage(self.message)
+        )
+
+        self.assertIn("does not take that reasoning effort", html)
+
     def test_partial_renders_compact_figures_with_exact_titles(self):
         self._task()
 
@@ -125,13 +147,14 @@ class ConversationMessagesUsageTests(TestCase):
     def tearDown(self):
         cache.clear()
 
-    def _bot_reply(self, body="hi"):
+    def _bot_reply(self, body="hi", **input_data):
         message = Message.objects.create(
             conversation=self.conv, author=self.bot, body=body, body_html=body
         )
         AITask.objects.create(
             owner=self.user,
             task_type=AITask.TaskType.CHAT,
+            input_data=input_data,
             status=AITask.Status.COMPLETED,
             chat_message=message,
             model_used="gpt-x",
@@ -150,6 +173,16 @@ class ConversationMessagesUsageTests(TestCase):
 
         self.assertIn('data-lucide="info"', html)
         self.assertIn("50 tok/s", html)
+
+    def test_only_an_answer_can_be_written_again(self):
+        """A scheduled message answers nobody: written again, it would be lost."""
+        answer = self._bot_reply(message_id="m1")
+        self._bot_reply(schedule_id="s1")
+
+        html = self.client.get(self.url).content.decode()
+
+        self.assertEqual(html.count("regenerateReply("), 1)
+        self.assertIn(f"regenerateReply('{answer.pk}')".replace("-", "\\u002D"), html)
 
     def test_the_newest_completed_task_is_the_one_shown(self):
         message = self._bot_reply()

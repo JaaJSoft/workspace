@@ -117,6 +117,15 @@ class AnswerEndpointTests(TestCase):
         self.assertEqual(answer.author, self.user)
         self.assertEqual(answer.reply_to, self.msg)
         mock_trigger.assert_called_once()
+        self.assertIsNone(mock_trigger.call_args.kwargs["reasoning_effort"])
+
+    @patch("workspace.chat.services.bot_replies.trigger_bot_response")
+    def test_the_answer_says_how_long_the_next_reply_may_reason(self, mock_trigger):
+        self.client.post(
+            self.url, {"option_index": 0, "reasoning_effort": "low"}, format="json"
+        )
+
+        self.assertEqual(mock_trigger.call_args.kwargs["reasoning_effort"], "low")
 
     @patch("workspace.chat.services.bot_replies.trigger_bot_response")
     def test_409_when_already_answered_by_other(self, mock_trigger):

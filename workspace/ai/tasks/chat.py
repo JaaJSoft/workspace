@@ -144,6 +144,7 @@ def generate_chat_response(self, ai_task_id: str):
             conversation_id,
             messages,
             is_cancelled=cancelled_by_user,
+            reasoning_effort=ai_task.input_data.get("reasoning_effort"),
         )
 
         if run.stop is StopReason.CANCELLED or cancelled_by_user():
@@ -151,6 +152,10 @@ def generate_chat_response(self, ai_task_id: str):
                 "Bot response cancelled: conversation=%s", scrub(conversation_id)
             )
             return {"status": "cancelled"}
+
+        if run.effort_refused:
+            ai_task.input_data = {**ai_task.input_data, "effort_refused": True}
+            ai_task.save(update_fields=["input_data"])
 
         body = None
         if run.stop is StopReason.TIMED_OUT:

@@ -7,6 +7,7 @@ a backend is the model class's business; what is said here is which kind
 of backend the settings describe.
 """
 
+import logging
 import time
 from dataclasses import dataclass, replace
 from urllib.parse import urlsplit
@@ -15,6 +16,7 @@ import pydantic_ai
 from django.conf import settings
 from pydantic_ai import Agent
 from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.exceptions import ModelHTTPError, RetryModelRequest
 from pydantic_ai.messages import (
     ModelMessage,
     ModelMessagesTypeAdapter,
@@ -26,11 +28,15 @@ from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 
 from workspace.ai.metrics import AI_REQUEST_DURATION, AI_TOKENS
+from workspace.ai.services.reasoning import REASONING_TOKENS
 from workspace.ai.services.reply_text import (
     clean_llm_content,
     split_inline_thinking,
     truncate_middle,
 )
+from workspace.common.logging import scrub
+
+logger = logging.getLogger(__name__)
 
 # Printed into the worker's log on the first run of a process otherwise.
 pydantic_ai.BANNER_ENABLED = False
@@ -156,6 +162,52 @@ class RequestMetrics(AbstractCapability):
                 response.usage.output_tokens
             )
         return response
+
+
+@dataclass
+class ReasoningLevel(AbstractCapability):
+    """Has the model reason as long as *effort* says, if it takes the setting.
+
+    A model takes some of the levels and answers 400 to the others, and
+    nothing says which beforehand. The request then goes out again without
+    one, and so does the rest of the run: ``refused`` says so.
+    """
+
+    effort: str | None = None
+    refused: bool = False
+
+    async def prepare_model_request(self, ctx, request_context):
+        if self.effort is None or self.refused:
+            return request_context
+        asked = request_context.model_settings or {}
+        # Under OpenAI's own name: the library's `thinking` is dropped without
+        # a word for every model it does not know to reason.
+        return replace(
+            request_context,
+            model_settings={
+                **asked,
+                "openai_reasoning_effort": self.effort,
+                "max_tokens": asked.get("max_tokens", settings.AI_MAX_TOKENS)
+                + REASONING_TOKENS[self.effort],
+            },
+        )
+
+    async def on_model_request_error(self, ctx, *, request_context, error):
+        if (
+            self.effort is None
+            or self.refused
+            or not isinstance(error, ModelHTTPError)
+            or error.status_code not in (400, 422)
+        ):
+            raise error
+        logger.warning(
+            "Model %s refused the reasoning effort %s: %s",
+            scrub(request_context.model.model_name),
+            scrub(self.effort),
+            scrub(error),
+        )
+        self.refused = True
+        raise RetryModelRequest()
 
 
 def run_prompt(

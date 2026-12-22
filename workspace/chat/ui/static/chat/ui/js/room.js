@@ -55,6 +55,8 @@ function chatRoomApp(currentUserId, conversationId) {
       // on browsers that cannot record.
       this.initRecorder();
 
+      window.addEventListener('chat:preferences-changed', (e) => { this.chatPrefs = { ...e.detail }; });
+
       // Seed the active conversation from server-serialized data so the reused
       // conversation pane (header, info panel) shows the real name and members,
       // not the "Group" fallback. Fall back to a uuid-only stub if missing.

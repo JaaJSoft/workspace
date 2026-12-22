@@ -22,6 +22,7 @@ function rightClick({ selectionTouches }) {
   });
   const app = ctx.chatMessagesMixin();
   app.$nextTick = () => {};
+  app.canRegenerate = () => false;
   const event = {
     shiftKey: false,
     clientX: 10,

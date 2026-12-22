@@ -12,11 +12,15 @@ const { loadScript } = require('../../../common/tests/js/loader');
  * @param {boolean} opts.ok - whether the simulated POST succeeds
  * @returns {{ app: object, counters: { refreshed: number, removed: number } }}
  */
-function buildApp({ ok, duringPost = () => {} }) {
+function buildApp({ ok, duringPost = () => {}, withBot = false }) {
   let app;
+  const bodies = [];
   const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/messages.js', {
     getCSRFToken: () => 'csrf-token',
-    fetch: async () => {
+    chatReasoningFields: () => ({ reasoning_effort: 'high' }),
+    FormData,
+    fetch: async (url, options) => {
+      bodies.push(options.body);
       duringPost(app);
       return {
         ok,
@@ -40,7 +44,7 @@ function buildApp({ ok, duringPost = () => {} }) {
     cancelReply() {},
     _injectOptimisticMessage() {},
     _removeOptimisticMessage() { counters.removed++; },
-    isBotConversation() { return false; },
+    isBotConversation() { return withBot; },
     $nextTick() {},
     scrollToBottom() {},
     async _refreshCurrentMessages() {
@@ -51,7 +55,7 @@ function buildApp({ ok, duringPost = () => {} }) {
       refreshedWith.push(...uuids);
     },
   });
-  return { app, counters, refreshedWith };
+  return { app, counters, refreshedWith, bodies };
 }
 
 test('a successful send refreshes the conversation sidebar row so it bubbles to the top', async () => {
@@ -85,4 +89,43 @@ test('a failed send from the past keeps the past on screen as it was', async () 
   app.hasNewerMessages = true;
   await app.sendMessage();
   assert.equal(app.hasNewerMessages, true, 'the window is still cut off from the present');
+});
+
+test('a message to an assistant says how long it may reason, typed, with a file or spoken', async () => {
+  const { app, bodies } = buildApp({ ok: true, withBot: true });
+  app._showSent = async () => {};
+
+  await app.sendMessage();
+  app.messageBody = 'and this';
+  app.pendingFiles = [new Blob(['x'])];
+  await app.sendMessage();
+  await app.sendVoiceMessage(new Blob(['x']), 2);
+
+  const [typed, withFile, spoken] = bodies;
+  assert.equal(JSON.parse(typed).reasoning_effort, 'high');
+  assert.equal(withFile.get('reasoning_effort'), 'high');
+  assert.equal(spoken.get('reasoning_effort'), 'high');
+});
+
+test('a message to a person says nothing of it', async () => {
+  const { app, bodies } = buildApp({ ok: true });
+
+  await app.sendMessage();
+
+  assert.deepStrictEqual(JSON.parse(bodies[0]), { body: 'hello' });
+});
+
+test('an option picked for an assistant says it too', async () => {
+  const bodies = [];
+  const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/messages.js', {
+    getCSRFToken: () => 'csrf-token',
+    chatReasoningFields: () => ({ reasoning_effort: 'low' }),
+    CustomEvent: class {},
+    dispatchEvent() {},
+    fetch: async (url, options) => { bodies.push(JSON.parse(options.body)); return { ok: true, status: 201 }; },
+  });
+
+  await ctx.messageInteraction().answer('m1', 0, 'Formal');
+
+  assert.deepStrictEqual(bodies, [{ option_index: 0, reasoning_effort: 'low' }]);
 });

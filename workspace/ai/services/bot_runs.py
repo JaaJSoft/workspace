@@ -337,6 +337,8 @@ class BotRun:
     # Seconds the backend took over every reply, and over the last one.
     seconds: float | None = None
     answer_seconds: float | None = None
+    # Whether the model turned down the reasoning effort it was asked for.
+    effort_refused: bool = False
 
     @property
     def thinking(self) -> str:
@@ -373,6 +375,7 @@ def run_bot(
     is_cancelled=None,
     context=None,
     expects_answer=True,
+    reasoning_effort=None,
 ) -> BotRun:
     """Run *bot_profile*'s reply to *messages* in *conversation_id*.
 
@@ -381,6 +384,7 @@ def run_bot(
     check-in, where send_user_message is only valid because the final text
     is discarded). With *expects_answer*, a reply that says nothing and
     leaves no media is sent back to the model once, then fails the run.
+    *reasoning_effort* is a ``ReasoningEffort``; None leaves it to the model.
     """
     deps = ToolDeps(
         user=human_user,
@@ -397,6 +401,7 @@ def run_bot(
         is_cancelled=is_cancelled,
     )
     timer = llm.RequestMetrics()
+    reasoning = llm.ReasoningLevel(reasoning_effort)
     model = llm.get_model(bot_profile.get_model())
     agent = Agent(
         model,
@@ -406,7 +411,7 @@ def run_bot(
         toolsets=[tool_registry.toolset()],
         model_settings=llm.model_settings(),
         retries={"tools": _NO_RETRY_BUDGET, "output": 1},
-        capabilities=[llm.ReplyHygiene(), timer, loop],
+        capabilities=[llm.ReplyHygiene(), timer, reasoning, loop],
     )
 
     @agent.output_validator
@@ -443,6 +448,7 @@ def run_bot(
         usage=usage,
         seconds=timer.seconds,
         answer_seconds=timer.last_seconds,
+        effort_refused=reasoning.refused,
     )
 
 

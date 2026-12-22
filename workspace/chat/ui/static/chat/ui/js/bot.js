@@ -223,30 +223,77 @@ window.chatBotMixin = function chatBotMixin() {
       return this.botStatus?.text || this.botStatus?.thinking || '';
     },
 
-    async retryBotResponse(errorMsgUuid) {
-      if (!this.activeConversation) return;
-      const convId = this.activeConversation.uuid;
+    // ── Reasoning effort ──────────────────────────────────────
+    // Methods, not getters: the mixin is spread (see filteredBotMemories).
+    reasoningLevels: window.chatReasoningLevels || [],
 
-      // Remove the error message from the DOM immediately, in every surface
-      // that renders it: leaving a copy behind shows an error for a response
-      // that is being retried.
-      this._messageEls(errorMsgUuid).forEach((el) => {
-        el.closest('.msg-group')?.remove();
+    // Where the level sits on the slider, -1 while it is left to the model.
+    reasoningIndex() {
+      return this.reasoningLevels.findIndex((level) => level.value === this.chatPrefs.reasoningEffort);
+    },
+
+    reasoningLabel() {
+      return this.reasoningLevels[this.reasoningIndex()]?.label || '';
+    },
+
+    setReasoningEffort(value) {
+      if (value !== this.chatPrefs.reasoningEffort) window.updateChatPref('reasoningEffort', value);
+    },
+
+    // ── Another answer ────────────────────────────────────────
+    // Offered on the reply the conversation ends on, which chat.css finds: an
+    // earlier one written again would answer out of turn.
+    canRegenerate(bubble) {
+      const button = bubble.parentElement?.querySelector('.msg-regenerate');
+      return !!button && getComputedStyle(button).display !== 'none';
+    },
+
+    async regenerateReply(uuid) {
+      // What its tools did stays done, and the new reply may do it again.
+      if (Array.from(this._messageEls(uuid)).some((el) => 'usedTools' in el.dataset)) {
+        const ok = await AppDialog.confirm({
+          title: gettext('Regenerate the reply'),
+          message: gettext('This reply used tools. What they did is not undone, and the new reply may do it a second time.'),
+          okLabel: gettext('Regenerate'),
+          icon: 'refresh-cw',
+        });
+        if (!ok) return;
+      }
+      await this.retryBotResponse(uuid);
+    },
+
+    async retryBotResponse(uuid) {
+      if (!this.activeConversation) return;
+
+      // Off the page at once, in every surface that renders it. A message
+      // that shares its group is only hidden: the group is drawn again when
+      // the stream says the message is gone.
+      this._messageEls(uuid).forEach((el) => {
+        const group = el.closest('.msg-group');
+        if (group?.querySelectorAll('.msg-item').length > 1) el.closest('.msg-item').classList.add('hidden');
+        else group?.remove();
       });
 
       this.botTyping = true;
       this.clearBotStep();
+      let res = null;
       try {
-        const res = await fetch(`/api/v1/chat/messages/${errorMsgUuid}/retry`, {
+        res = await fetch(`/api/v1/chat/messages/${uuid}/retry`, {
           method: 'POST',
-          headers: { 'X-CSRFToken': getCSRFToken() },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': getCSRFToken(),
+          },
+          credentials: 'same-origin',
+          body: JSON.stringify(window.chatReasoningFields()),
         });
-        if (!res.ok) throw new Error('Retry failed');
       } catch (e) {
         console.error('Bot retry failed', e);
-        this.botTyping = false;
-        await this._refreshCurrentMessages();
       }
+      if (res?.ok) return;
+      this.botTyping = false;
+      window.AppAlert.error(await window.apiErrorFrom(res, gettext('Failed to ask for another reply.')));
+      await this._refreshCurrentMessages();
     },
 
     async cancelBotResponse() {

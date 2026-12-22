@@ -12,6 +12,22 @@ msgstr ""
 "1000000 == 0 ? 1 : 2;\n"
 
 #: ui/static/chat/ui/js/bot.js
+msgid "Regenerate the reply"
+msgstr "Régénérer la réponse"
+
+#: ui/static/chat/ui/js/bot.js
+msgid ""
+"This reply used tools. What they did is not undone, and the new reply may "
+"do it a second time."
+msgstr ""
+"Cette réponse a utilisé des outils. Ce qu’ils ont fait n’est pas annulé, et "
+"la nouvelle réponse peut le refaire."
+
+#: ui/static/chat/ui/js/bot.js
+msgid "Failed to ask for another reply."
+msgstr "Impossible de demander une autre réponse."
+
+#: ui/static/chat/ui/js/bot.js
 msgid "Edit memory"
 msgstr "Modifier le souvenir"
 

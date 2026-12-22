@@ -428,7 +428,7 @@ def group_messages(messages, current_user, role=None, *, stretch=False, lead=Non
 
 
 def _ai_usage_prefetch():
-    """The completed AI task behind each bot message, without its JSON payloads."""
+    """The completed AI task behind each bot message, without its result."""
     from workspace.ai.models import AITask
 
     return Prefetch(
@@ -438,6 +438,7 @@ def _ai_usage_prefetch():
             "uuid",
             "chat_message_id",
             "status",
+            "input_data",
             "model_used",
             "prompt_tokens",
             "completion_tokens",

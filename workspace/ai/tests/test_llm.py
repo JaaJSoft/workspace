@@ -6,8 +6,12 @@ from unittest.mock import patch
 import httpx2
 from django.test import SimpleTestCase, override_settings
 from pydantic import BaseModel
-from pydantic_ai import NativeOutput, direct
-from pydantic_ai.exceptions import OutputTokenLimitExceeded, UnexpectedModelBehavior
+from pydantic_ai import Agent, NativeOutput, direct
+from pydantic_ai.exceptions import (
+    ModelHTTPError,
+    OutputTokenLimitExceeded,
+    UnexpectedModelBehavior,
+)
 from pydantic_ai.messages import (
     BinaryContent,
     ModelResponse,
@@ -21,11 +25,14 @@ from pydantic_ai.providers.openai_compatible import OpenAICompatibleProvider
 
 from workspace.ai.prompts.base import prompt, send
 from workspace.ai.services.llm import (
+    ReasoningLevel,
     get_model,
     messages_for_storage,
+    model_settings,
     run_prompt,
     usage_fields,
 )
+from workspace.ai.services.reasoning import REASONING_TOKENS, ReasoningEffort
 
 from .agents import call, reply, scripted
 
@@ -33,9 +40,11 @@ from .agents import call, reply, scripted
 class _Backend:
     """Answers every HTTP request of the OpenAI client, and keeps what it was sent."""
 
-    def __init__(self, message=None, finish_reason="stop"):
+    def __init__(self, message=None, finish_reason="stop", refusal=None):
         self.message = message or {"role": "assistant", "content": "hello"}
         self.finish_reason = finish_reason
+        # The status a body is turned down with, None to answer it.
+        self.refusal = refusal or (lambda body: None)
         self.requests = []
 
     @property
@@ -48,6 +57,10 @@ class _Backend:
         async def answer(transport, request):
             backend.requests.append(request)
             body = json.loads(request.content)
+            if status := backend.refusal(body):
+                return httpx2.Response(
+                    status, request=request, json={"error": {"message": "no"}}
+                )
             return httpx2.Response(
                 200,
                 request=request,
@@ -218,6 +231,76 @@ class BackendRequestTests(SimpleTestCase):
     def test_no_key_is_no_backend(self):
         with self.assertRaisesMessage(RuntimeError, "AI is not configured"):
             run_prompt(prompt("be brief", "hi"))
+
+
+@override_settings(
+    AI_API_KEY="test-key",
+    AI_BASE_URL="http://ollama.test:11434/v1/",
+    AI_MODEL="gemma",
+    AI_MAX_TOKENS=321,
+)
+class ReasoningLevelTests(SimpleTestCase):
+    """The effort a reply is asked for, as the backend gets it."""
+
+    def run_with(self, backend, effort, times=1):
+        level = ReasoningLevel(effort)
+        agent = Agent(
+            get_model(), model_settings=model_settings(), capabilities=[level]
+        )
+        with backend:
+            for _ in range(times):
+                self.assertEqual(agent.run_sync("hi").output, "hello")
+        return level
+
+    def test_the_level_goes_out_with_room_to_reason(self):
+        backend = _Backend()
+
+        level = self.run_with(backend, ReasoningEffort.HIGH)
+
+        (body,) = backend.bodies
+        self.assertEqual(body["reasoning_effort"], "high")
+        self.assertEqual(
+            body["max_tokens"], 321 + REASONING_TOKENS[ReasoningEffort.HIGH]
+        )
+        self.assertFalse(level.refused)
+
+    def test_without_a_level_the_request_says_nothing_of_it(self):
+        backend = _Backend()
+
+        self.run_with(backend, None)
+
+        (body,) = backend.bodies
+        self.assertNotIn("reasoning_effort", body)
+        self.assertEqual(body["max_tokens"], 321)
+
+    def test_a_level_the_model_does_not_take_is_dropped_for_the_whole_run(self):
+        backend = _Backend(
+            refusal=lambda body: 400 if "reasoning_effort" in body else None
+        )
+
+        with self.assertLogs("workspace.ai.services.llm", "WARNING"):
+            level = self.run_with(backend, ReasoningEffort.XHIGH, times=2)
+
+        self.assertTrue(level.refused)
+        asked, *after = backend.bodies
+        self.assertEqual(asked["reasoning_effort"], "xhigh")
+        self.assertEqual(len(after), 2)
+        for body in after:
+            self.assertNotIn("reasoning_effort", body)
+            self.assertEqual(body["max_tokens"], 321)
+
+    def test_a_request_refused_for_something_else_still_fails(self):
+        for status, requests in ((400, 2), (401, 1)):
+            with self.subTest(status=status):
+                backend = _Backend(refusal=lambda body, status=status: status)
+
+                with (
+                    self.assertRaises(ModelHTTPError),
+                    self.settings(AI_MAX_RETRIES=0),
+                ):
+                    self.run_with(backend, ReasoningEffort.LOW)
+
+                self.assertEqual(len(backend.requests), requests)
 
 
 class _Payload(BaseModel):

@@ -11,6 +11,8 @@ function fetchStub() {
   return () => p;
 }
 
+const LEVELS = [{ value: 'none', label: 'None' }, { value: 'low', label: 'Low' }, { value: 'high', label: 'High' }];
+
 function makeDocument(seedValue, prefsSeed) {
   return {
     getElementById(id) {
@@ -20,6 +22,7 @@ function makeDocument(seedValue, prefsSeed) {
       if (id === 'chat-prefs-data' && prefsSeed) {
         return { textContent: JSON.stringify(prefsSeed) };
       }
+      if (id === 'reasoning-efforts-data') return { textContent: JSON.stringify(LEVELS) };
       return null;
     },
   };
@@ -65,4 +68,21 @@ test('saveCallSounds does not throw when the audio engine is absent', () => {
 
   assert.doesNotThrow(() => comp.saveCallSounds(true));
   assert.strictEqual(comp.callSounds, true);
+});
+
+test('a request says how long to reason once a level was picked, and nothing before', () => {
+  const ctx = load(true);
+  assert.deepStrictEqual({ ...ctx.chatReasoningFields() }, {});
+
+  ctx.dispatchEvent = () => {};
+  ctx.CustomEvent = class {};
+  ctx.updateChatPref('reasoningEffort', 'none');
+
+  assert.deepStrictEqual({ ...ctx.chatReasoningFields() }, { reasoning_effort: 'none' });
+});
+
+test('a stored level the server no longer knows is never sent back to it', () => {
+  const ctx = load(true, undefined, { reasoningEffort: 'maximum' });
+
+  assert.deepStrictEqual({ ...ctx.chatReasoningFields() }, {});
 });

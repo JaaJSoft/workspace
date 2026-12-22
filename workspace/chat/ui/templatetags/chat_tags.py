@@ -3,6 +3,7 @@ import json
 import orjson
 from django import template
 
+from workspace.ai.services.reasoning import ReasoningEffort
 from workspace.chat.services.calls import call_duration_label
 from workspace.chat.services.rendering import DIAGRAM_LANGUAGE
 from workspace.chat.services.system_messages import (
@@ -46,6 +47,15 @@ def tool_badges():
     from workspace.ai.tool_registry import tool_registry
 
     return tool_registry.badges()
+
+
+@register.simple_tag
+def reasoning_efforts():
+    """The levels the composer's slider goes through, in order."""
+    return [
+        {"value": value, "label": str(label)}
+        for value, label in ReasoningEffort.choices
+    ]
 
 
 @register.filter
@@ -204,9 +214,12 @@ def render_ai_usage(message):
     speed = None
     if task.answer_tokens is not None and task.answer_seconds:
         speed = round(task.answer_tokens / task.answer_seconds, 1)
+    asked = task.input_data.get("reasoning_effort")
     return {
         "usage": {
             "model": task.model_used,
+            "effort": dict(ReasoningEffort.choices).get(asked),
+            "effort_refused": task.input_data.get("effort_refused", False),
             "prompt_tokens": prompt,
             "completion_tokens": completion,
             "total_tokens": total,
@@ -214,6 +227,17 @@ def render_ai_usage(message):
             "tokens_per_second": speed,
         }
     }
+
+
+@register.filter
+def is_answer(message):
+    """Whether the assistant wrote *message* to answer someone, and could write
+    it again: a scheduled message or a check-in of its own answers nobody.
+
+    Reads ``message.ai_tasks``, as ``render_ai_usage`` does: the task of an
+    answer is the one that names the message it was asked for.
+    """
+    return any("message_id" in task.input_data for task in message.ai_tasks.all())
 
 
 def _failure_reason(stored, result):

@@ -12,6 +12,7 @@ Rows of the message context menu. The panel around them is
   {% include "ui/partials/context_menu_item.html" with show="!msgMenu.pinned" icon="pin" label=_("Pin message") click="messageMenuAction('pin')" only %}
   {% include "ui/partials/context_menu_item.html" with show="msgMenu.pinned" icon="pin-off" label=_("Unpin message") click="messageMenuAction('unpin')" only %}
   {% include "ui/partials/context_menu_item.html" with show="msgMenu.own && msgMenu.body" icon="pencil" label=_("Edit") click="messageMenuAction('edit')" only %}
+  {% include "ui/partials/context_menu_item.html" with show="msgMenu.regenerable" icon="refresh-cw" label=_("Regenerate") click="messageMenuAction('regenerate')" only %}
 
   <hr x-show="msgMenu.deletable" class="my-1 border-base-300" />
   {% include "ui/partials/context_menu_item.html" with show="msgMenu.deletable" icon="trash-2" label=_("Delete") tone="error" click="messageMenuAction('delete')" only %}

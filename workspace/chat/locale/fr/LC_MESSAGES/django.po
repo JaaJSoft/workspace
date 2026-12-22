@@ -292,6 +292,16 @@ msgid "Play"
 msgstr "Lire"
 
 #: ui/templates/chat/ui/partials/_audio_player.html
+#: ui/templates/chat/ui/partials/_ai_usage.html
+msgctxt "AI reasoning effort"
+msgid "Reasoning"
+msgstr "Raisonnement"
+
+#: ui/templates/chat/ui/partials/_ai_usage.html
+msgid "This model does not take that reasoning effort: it used its own."
+msgstr ""
+"Ce modèle n’accepte pas ce niveau de raisonnement : il a utilisé le sien."
+
 #: ui/templates/chat/ui/partials/_composer.html
 msgid "Seek"
 msgstr "Position de lecture"
@@ -453,6 +463,27 @@ msgstr "Tester la connexion d’appel"
 #, python-format
 msgid "You reacted with %(emoji)s"
 msgstr "Vous avez réagi avec %(emoji)s"
+
+#: ui/templates/chat/ui/partials/_reasoning_menu.html
+msgctxt "reasoning effort"
+msgid "Auto"
+msgstr "Auto"
+
+#: ui/templates/chat/ui/partials/_reasoning_menu.html
+msgid "Reasoning effort"
+msgstr "Effort de raisonnement"
+
+#: ui/templates/chat/ui/partials/_reasoning_menu.html
+msgid "Faster"
+msgstr "Plus rapide"
+
+#: ui/templates/chat/ui/partials/_reasoning_menu.html
+msgid "More thorough"
+msgstr "Plus poussé"
+
+#: ui/templates/chat/ui/partials/_reasoning_menu.html
+msgid "Let the model decide"
+msgstr "Laisser le modèle décider"
 
 #: ui/templates/chat/ui/partials/_read_receipt_popover.html
 msgid "Read by"
@@ -1287,6 +1318,10 @@ msgstr "Seuls les messages d’un bot peuvent être relancés."
 #: views/bots.py
 msgid "No user message found to retry."
 msgstr "Aucun message d’utilisateur à relancer."
+
+#: views/messages.py
+msgid "No assistant answers in this conversation."
+msgstr "Aucun assistant ne répond dans cette conversation."
 
 #: views/bots.py
 msgid "Only AI conversations support title regeneration."

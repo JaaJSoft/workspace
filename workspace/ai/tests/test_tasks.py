@@ -9,6 +9,7 @@ from django.db import connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelResponse, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.usage import RequestUsage
@@ -291,6 +292,29 @@ class ReplyAfterTheBotWroteTests(TestCase):
             ["What should I pack?"],
         )
         self.assertNotIn("last message", last[-1].content)
+
+    def test_the_reply_reasons_as_long_as_its_task_says(self):
+        asked = self._post(self.user, "What should I pack?", 60)
+
+        _, script, task = self._run(asked, reply("A coat."), reasoning_effort="high")
+
+        self.assertEqual(script.settings[0]["openai_reasoning_effort"], "high")
+        self.assertNotIn("effort_refused", task.input_data)
+
+    def test_an_effort_the_model_refused_is_kept_with_the_task(self):
+        asked = self._post(self.user, "What should I pack?", 60)
+
+        def refuse(messages, tools):
+            raise ModelHTTPError(400, "scripted", {"message": "unknown level"})
+
+        with self.assertLogs("workspace.ai.services.llm", "WARNING"):
+            result, _, task = self._run(
+                asked, refuse, reply("A coat."), reasoning_effort="xhigh"
+            )
+
+        self.assertEqual(result["status"], "ok")
+        self.assertIs(task.input_data["effort_refused"], True)
+        self.assertEqual(task.chat_message.body, "A coat.")
 
     def test_a_reply_that_ends_on_the_message_it_answers_is_told_nothing(self):
         asked = self._post(self.user, "What should I pack?", 60)

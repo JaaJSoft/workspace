@@ -40,6 +40,31 @@ msgstr "Les actions personnalisées demandent des instructions."
 msgid "Another memory of this assistant already has this key."
 msgstr "Un autre souvenir de cet assistant porte déjà cette clé."
 
+#: services/reasoning.py
+msgctxt "reasoning effort"
+msgid "None"
+msgstr "Aucun"
+
+#: services/reasoning.py
+msgctxt "reasoning effort"
+msgid "Low"
+msgstr "Faible"
+
+#: services/reasoning.py
+msgctxt "reasoning effort"
+msgid "Medium"
+msgstr "Moyen"
+
+#: services/reasoning.py
+msgctxt "reasoning effort"
+msgid "High"
+msgstr "Élevé"
+
+#: services/reasoning.py
+msgctxt "reasoning effort"
+msgid "Very high"
+msgstr "Très élevé"
+
 #: services/responses.py
 msgid "Sorry, I encountered an error generating a response. Please try again."
 msgstr ""

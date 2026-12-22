@@ -42,6 +42,16 @@
   border-bottom-right-radius: 0.25rem;
 }
 
+/* Regenerate belongs to the message the conversation ends on, which changes
+   without the ones above being drawn again. */
+.msg-regenerate {
+  display: none;
+}
+
+#message-list-items > .msg-group:last-child .msg-item:not(:has(~ .msg-item)) .msg-regenerate {
+  display: inline-flex;
+}
+
 /* Smooth ring transition for search-highlight on message bubbles */
 .msg-bubble {
   transition: box-shadow 0.3s ease, outline 0.3s ease;

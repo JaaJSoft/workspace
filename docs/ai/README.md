@@ -20,9 +20,17 @@ editor. Everything is off until the administrator sets `AI_API_KEY`.
   generating an image). *Cancel* stops it. A reply that failed has a
   *Retry* button. Reloading the page in the middle of a reply picks it back
   up.
+- **Another answer**: *Regenerate*, on the last reply (in its toolbar and its
+  right-click menu), has the bot write it again. What the reply did with its
+  tools stays done, so it asks first when there were any.
+- **Reasoning effort**: the brain icon of the composer opens a slider, from
+  *None* to *Very high*, for how long the model thinks before it answers. It
+  holds for every bot conversation until you change it. Left on *Auto*, the
+  model decides, as it does for scheduled messages and goals.
 - **Each reply shows how it was made**: a collapsible timeline of the
   reasoning steps and of every tool used, failed ones included. The info
-  icon shows the model, the tokens, the time spent and the output speed.
+  icon shows the model, the reasoning effort asked for, the tokens, the time
+  spent and the output speed.
 - **Images, videos and voice**: bots with vision see attached images and
   frames of attached videos. Voice messages you send are transcribed when
   the instance has speech recognition.
@@ -196,6 +204,11 @@ which writes each request for the backend it talks to:
   structured output included.
 - The cap counts a model's reasoning too. One that thinks before it answers
   needs an `AI_MAX_TOKENS` with room for both.
+- The effort a user picks in the chat is sent as `reasoning_effort` (`none`,
+  `low`, `medium`, `high` or `xhigh`), with room for the reasoning on top of
+  `AI_MAX_TOKENS`. A model that answers 400 to the level is asked again
+  without it, and the *Generation details* of the reply say so. A backend that
+  ignores the setting says nothing, and neither can the reply.
 - An image a tool returns reaches the model as an image in a message of its
   own, not inside the tool result, which OpenAI refuses.
 - An SVG reaches a model as a PNG of itself, a drawing a bot made as well as

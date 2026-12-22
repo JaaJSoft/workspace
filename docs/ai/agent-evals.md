@@ -14,6 +14,7 @@ uv run python scripts/agent_evals.py --runs 3 --json before.json
 # ... change something ...
 uv run python scripts/agent_evals.py --runs 3 --compare before.json
 uv run python scripts/agent_evals.py --model gpt-5 --case confirmation
+uv run python scripts/agent_evals.py --effort none
 ```
 
 The scenarios are a [Pydantic Evals](https://pydantic.dev/docs/ai/evals/)
@@ -22,7 +23,8 @@ only says what a case sets up and what a check reads.
 
 It talks to the backend the application is configured for (`AI_API_KEY`,
 `AI_BASE_URL`, `AI_MODEL`; `--model` overrides the last), so it spends tokens
-and is not part of CI. It works in a database of its own, created for the run
+and is not part of CI. `--effort` asks for a reasoning effort, as the slider of
+the chat does; without it the model decides. It works in a database of its own, created for the run
 and dropped after it: the development database is never touched. The files its
 cases write go to a directory of their own, removed with it.
 

@@ -91,6 +91,22 @@ class AnsweredTests(BotRunCase):
         self.assertEqual(run.thinking, "so")
         self.assertEqual(run.output, "done")
 
+    def test_the_effort_asked_for_holds_for_every_round(self):
+        run = self.run_bot(
+            reply("", _read("c1")), reply("done"), reasoning_effort="low"
+        )
+
+        self.assertEqual(
+            [asked["openai_reasoning_effort"] for asked in self.script.settings],
+            ["low", "low"],
+        )
+        self.assertFalse(run.effort_refused)
+
+    def test_no_effort_is_asked_for_unless_said(self):
+        self.run_bot(reply("hello"))
+
+        self.assertNotIn("openai_reasoning_effort", self.script.settings[0])
+
     def test_new_messages_are_what_the_run_added(self):
         run = self.run_bot(reply("", _read("c1")), reply("done"))
 

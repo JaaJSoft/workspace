@@ -17,6 +17,7 @@ from workspace.common.views import LinkView
 from ..filters import MessageFilter
 from ..models import Conversation, ConversationMember, Message, MessageInteraction
 from ..serializers import (
+    AsksAssistantSerializer,
     InteractionAnswerSerializer,
     MessageCreateSerializer,
     MessageEditSerializer,
@@ -27,6 +28,7 @@ from ..serializers import (
 from ..services import bot_replies, pins
 from ..services.conversations import (
     can_clear_conversation,
+    conversation_bot,
     get_conversation_role,
     lock_conversation,
 )
@@ -119,6 +121,7 @@ class MessageListView(CacheControlMixin, ConversationMixin, ListCreateAPIView):
                 uploads=request.FILES.getlist("file"),
                 picked_files=picked_files,
                 duration=data["duration"],
+                reasoning_effort=data["reasoning_effort"],
             )
         except MessageRefused as refusal:
             raise ValidationError({refusal.field: [refusal.reason]}) from None
@@ -309,7 +312,10 @@ class MessageAnswerView(MessageMixin, APIView):
         if not posted:
             return Response(MessageSerializer(answer, context=context).data)
         bot_replies.trigger_bot_response(
-            self.message.conversation_id, answer, request.user
+            self.message.conversation_id,
+            answer,
+            request.user,
+            reasoning_effort=body.validated_data["reasoning_effort"],
         )
         return Response(
             MessageSerializer(answer, context=context).data,
@@ -324,12 +330,15 @@ class MessageRetryView(MessageMixin, APIView):
         description=(
             "Removes the assistant's message and asks it to write again: a "
             "new answer to the caller's last message, or a new message of "
-            "its own when that one still has its answer."
+            "its own when that one still has its answer. Refused where no "
+            "assistant is there to write it."
         ),
-        request=None,
+        request=AsksAssistantSerializer,
         responses={204: None},
     )
     def post(self, request, uuid):
+        body = AsksAssistantSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
         target = self.message
         if not hasattr(target.author, "bot_profile"):
             raise wrong_kind(_("Only bot messages can be retried."))
@@ -345,9 +354,16 @@ class MessageRetryView(MessageMixin, APIView):
         if last_own is None:
             raise Conflict(_("No user message found to retry."))
         conversation_id = target.conversation_id
+        # Asked before the message goes: nothing would come in its place.
+        if conversation_bot(conversation_id, other_than=request.user) is None:
+            raise Conflict(_("No assistant answers in this conversation."))
         remove_message(target, actor=request.user)
         bot_replies.trigger_bot_response(
-            conversation_id, last_own, request.user, retry=True
+            conversation_id,
+            last_own,
+            request.user,
+            retry=True,
+            reasoning_effort=body.validated_data["reasoning_effort"],
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 

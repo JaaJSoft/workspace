@@ -5,6 +5,7 @@ from django.core.cache import cache
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from workspace.ai.models import BotProfile
@@ -43,10 +44,12 @@ class BotRetryTests(APITestCase):
         )
         self.client.force_authenticate(self.alice)
 
-    def retry(self):
+    def retry(self, data=None):
         with self.captureOnCommitCallbacks(execute=True):
             return self.client.post(
-                reverse("chat-message-retry", kwargs={"uuid": self.failed.uuid})
+                reverse("chat-message-retry", kwargs={"uuid": self.failed.uuid}),
+                data,
+                format="json",
             )
 
     def test_the_retried_message_is_gone_and_the_bot_runs_again(self, trigger):
@@ -57,7 +60,32 @@ class BotRetryTests(APITestCase):
         self.assertFalse(Message.objects.filter(pk=self.failed.pk).exists())
         trigger.assert_called_once()
         # Marked as asked again: the bot answers even what it had answered.
-        self.assertEqual(trigger.call_args.kwargs, {"retry": True})
+        self.assertEqual(
+            trigger.call_args.kwargs, {"retry": True, "reasoning_effort": None}
+        )
+
+    def test_the_new_answer_reasons_as_long_as_asked(self, trigger):
+        resp = self.retry({"reasoning_effort": "high"})
+
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(trigger.call_args.kwargs["reasoning_effort"], "high")
+
+    def test_an_effort_that_does_not_exist_leaves_the_message(self, trigger):
+        resp = self.retry({"reasoning_effort": "maximum"})
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.data), ["reasoning_effort"])
+        self.assertTrue(Message.objects.filter(pk=self.failed.pk).exists())
+        trigger.assert_not_called()
+
+    def test_with_no_assistant_left_to_answer_the_message_stays(self, trigger):
+        ConversationMember.objects.filter(user=self.bot).update(left_at=timezone.now())
+
+        resp = self.retry()
+
+        self.assertEqual(resp.status_code, 409)
+        self.assertTrue(Message.objects.filter(pk=self.failed.pk).exists())
+        trigger.assert_not_called()
 
     def test_a_message_that_is_not_the_assistant_s_cannot_be_retried(self, trigger):
         own = Message.objects.get(conversation=self.conv, author=self.alice)

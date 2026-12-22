@@ -44,8 +44,8 @@ class BotReplyDispatchTests(APITestCase):
     def tearDown(self):
         cache.clear()
 
-    def _send(self):
-        return self.client.post(self.url, {"body": "hello"}, format="json")
+    def _send(self, **fields):
+        return self.client.post(self.url, {"body": "hello", **fields}, format="json")
 
     def test_the_reply_is_pending_before_the_worker_picks_it_up(
         self, mock_delay, _push
@@ -63,6 +63,27 @@ class BotReplyDispatchTests(APITestCase):
             },
         )
         mock_delay.assert_called_once_with(str(task.uuid))
+
+    def test_the_reply_is_asked_for_with_the_effort_of_the_message(self, _delay, _push):
+        resp = self._send(reasoning_effort="xhigh")
+
+        self.assertEqual(resp.status_code, 201)
+        task = AITask.objects.get(owner=self.bot)
+        self.assertEqual(task.input_data["reasoning_effort"], "xhigh")
+
+    def test_an_effort_left_out_and_a_null_one_are_the_same(self, _delay, _push):
+        self._send()
+        self._send(reasoning_effort=None)
+
+        for task in AITask.objects.filter(owner=self.bot):
+            self.assertNotIn("reasoning_effort", task.input_data)
+
+    def test_an_effort_that_does_not_exist_posts_nothing(self, _delay, _push):
+        resp = self._send(reasoning_effort="maximum")
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.data), ["reasoning_effort"])
+        self.assertFalse(Message.objects.exists())
 
     def test_a_stream_opening_while_the_reply_is_queued_announces_it(
         self, _delay, _push

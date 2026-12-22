@@ -8,6 +8,8 @@ window._chatPrefsDefaults = {
     messageAnimation: 'slide',
     // rendered | markdown - how the desktop composer edits the message.
     composerMode: 'rendered',
+    // auto, or one of chatReasoningLevels - how long an assistant thinks.
+    reasoningEffort: 'auto',
 };
 // Initial prefs are embedded server-side via |json_script (index.html and
 // room.html). Reading them synchronously means the first Alpine paint
@@ -29,6 +31,21 @@ window.updateChatPref = function updateChatPref(key, value) {
     window._chatPrefsCache = { ...window._chatPrefsCache, [key]: value };
     window.saveUserSetting('chat', 'preferences', window._chatPrefsCache).catch(function() {});
     window.dispatchEvent(new CustomEvent('chat:preferences-changed', { detail: window._chatPrefsCache }));
+};
+
+// The levels an assistant can be asked to reason at, in order, as
+// {value, label}.
+window.chatReasoningLevels = JSON.parse(
+    document.getElementById('reasoning-efforts-data')?.textContent || '[]',
+);
+
+// What a request that has an assistant answer says of its reasoning: nothing
+// on `auto`, which leaves it to the model.
+window.chatReasoningFields = function chatReasoningFields() {
+    const effort = window._chatPrefsCache.reasoningEffort;
+    return window.chatReasoningLevels.some((level) => level.value === effort)
+        ? { reasoning_effort: effort }
+        : {};
 };
 
 window.chatPreferences = function chatPreferences() {

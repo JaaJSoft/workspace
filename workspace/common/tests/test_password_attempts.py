@@ -103,6 +103,18 @@ class PasswordAttemptsTests(SimpleTestCase):
             self.guess(1, proxied, start=FROM_ANYWHERE)
             self.assertRefused(proxied)
 
+    def test_without_a_proxy_the_header_is_worth_nothing(self):
+        with patch.object(api_settings, "NUM_PROXIES", 0):
+            for n in range(FROM_ONE_NETWORK):
+                self.guess(1, {**HOME, "HTTP_X_FORWARDED_FOR": f"8.8.8.{n}"}, start=n)
+
+            self.assertRefused()
+
+    def test_a_username_does_not_reach_the_count_of_another(self):
+        self.guess(FROM_ONE_NETWORK, ELSEWHERE, username="alice\x00192.0.2.1")
+
+        self.assertAllowed(HOME)
+
     def test_a_declared_proxy_tells_the_clients_apart(self):
         def through_proxy(address):
             return {"REMOTE_ADDR": "10.0.0.9", "HTTP_X_FORWARDED_FOR": address}

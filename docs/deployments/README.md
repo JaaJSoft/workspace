@@ -235,7 +235,9 @@ separately, and a network the account signed in from in the last 30 days is out 
 Behind a proxy, set `NUM_PROXIES` for this too. Without it every client has the proxy's address, so
 only the wider limit applies, with no exception for the owner's own network: someone who knows a
 username can then keep its owner from signing in by trying passwords on it without a break. Sessions
-already open are not affected, and neither is a sync client that uses an API token.
+already open are not affected, and neither is a sync client that uses an API token. With nothing
+in front of the application, set it to `0`: a client that writes the header itself is then counted
+by its own address.
 
 ### ⚠️ Deploying without a reverse proxy is unsafe
 

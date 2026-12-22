@@ -6,6 +6,7 @@ was set up with is not guessing, and must not shut out the laptop next to it.
 
 import hashlib
 import ipaddress
+import json
 import logging
 
 from django.conf import settings
@@ -92,7 +93,7 @@ def _count(key):
 
 
 def _key(*parts):
-    digest = hashlib.sha256("\0".join(parts).encode("utf-8", "replace")).hexdigest()
+    digest = hashlib.sha256(json.dumps(parts).encode()).hexdigest()
     return f"password_attempts:{digest}"
 
 
@@ -113,6 +114,7 @@ def _network(meta):
 
     Behind a proxy no ``NUM_PROXIES`` declares, everyone has the proxy's
     address: a limit on it would let any visitor shut the account's owner out.
+    A client that writes the header itself gains the wider limit, no more.
     An IPv6 client holds a whole /64 and may take a new address in it at will.
     """
     if api_settings.NUM_PROXIES is None and "HTTP_X_FORWARDED_FOR" in meta:

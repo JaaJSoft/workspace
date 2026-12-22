@@ -1,6 +1,7 @@
 """A message's HTML costs time in proportion to its size, whatever its shape."""
 
 import math
+import re
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -52,6 +53,8 @@ class HostileHtmlTests(SimpleTestCase):
             "ampersands": "&amp;" * 1_200_000,
             "no-break spaces": "\xa0" * 1_200_000,
             "no-break spaces in a long text": ("\xa0" + "x" * 50) * 200_000,
+            "end tags of what is not open": "<div>" * 60_000 + "</p>" * 60_000,
+            "tags no one knows": "".join(f"<x{i}>" for i in range(150_000)),
             "no-break spaces in a value": (
                 f"<p><b class='{'\xa0' * 60_000}'>{'<div>x</div>' * 150}"
             ),
@@ -122,6 +125,48 @@ class LargeHtmlTests(SimpleTestCase):
                     html = sanitize_mail_html(wrap(f"<p>{text}</p>"))
 
                     self.assertTrue(html.endswith(f"<p>{text}</p>"))
+
+    def test_nothing_shows_in_a_text_that_holds_no_tag(self):
+        for tag in ("textarea", "title", "xmp"):
+            with self.subTest(tag=tag):
+                html = sanitize_mail_html(f"<{tag}>{'x' * 5000}</{tag}>")
+
+                self.assertEqual(html, "x" * 5000)
+
+    def test_the_end_of_the_body_is_kept(self):
+        deep = f"{'<div>' * 260}deep{'</div>' * 260}"
+        for name, html in {
+            "nested too deep": deep,
+            "after more unknown tags than a log holds": f"{'<o:p></o:p>' * 200}{deep}",
+            "nested in unknown tags": "<x-y>x" * 300,
+            "a long paragraph": f"<p>{'word ' * 400_000}</p>",
+            "a long text with places to break it": f"<p>{'word<wbr>' * 3000}</p>",
+            "too big": f"<p>{'word ' * 2_100_000}</p>",
+        }.items():
+            with self.subTest(name):
+                html = sanitize_mail_html(large(f"{html}<p>END</p>"))
+
+                self.assertRegex(html, "<p>END</p>(</div>)*$")
+
+    def test_a_long_exchange_keeps_each_reply_with_its_layout(self):
+        reply = (
+            '<div class="quote"><div>Someone wrote:</div><blockquote><div>'
+            "<p>Reply {n}</p><table><tr><td>a</td><td>b</td></tr></table>"
+            '<ul><li><a href="https://e.com/{n}">link</a></li></ul>'
+        )
+        replies = "".join(reply.format(n=n) for n in range(300))
+
+        html = sanitize_mail_html(
+            large(f"{replies}{'</div></blockquote></div>' * 300}<p>Bye</p>")
+        )
+
+        self.assertEqual(
+            re.findall(r"<p>Reply (\d+)</p>", html), [str(n) for n in range(300)]
+        )
+        for tag in ("blockquote", 'div class="quote"', "ul", 'a href="https://e.com/'):
+            with self.subTest(tag=tag):
+                self.assertEqual(html.count(f"<{tag}"), 300)
+        self.assertTrue(html.endswith("<p>Bye</p>"))
 
     def test_a_picture_in_the_body_is_kept_whole(self):
         src = "https://e.com/" + "QUJD" * 50_000

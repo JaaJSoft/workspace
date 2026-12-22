@@ -14,6 +14,7 @@ from workspace.calendar.services.ics_processor import process_calendar_emails
 from workspace.calendar.services.recurrence_rule import (
     MAX_RULE_TEXT,
     MAX_RULES,
+    continue_after,
     last_occurrence_end,
     parse,
 )
@@ -56,6 +57,17 @@ class EndlessRuleTests(SimpleTestCase):
             self.assertIsNone(
                 last_occurrence_end(rule, datetime(1600, 1, 1, 9, tzinfo=UTC))
             )
+
+    def test_a_series_too_long_to_recount_keeps_its_count_once_split(self):
+        rule = "RRULE:FREQ=YEARLY;COUNT=2000"
+
+        self.assertEqual(continue_after(rule, START, START + timedelta(days=800)), rule)
+
+    def test_a_first_occurrence_that_takes_most_of_the_budget_is_shown(self):
+        hours, minutes = ",".join(map(str, range(24))), ",".join(map(str, range(60)))
+        rule = f"RRULE:FREQ=YEARLY;BYHOUR={hours};BYMINUTE={minutes}"
+
+        self.assertEqual(next(iter(parse(rule, START))), START)
 
     def test_the_rules_of_a_set_share_one_budget(self):
         budget = Budget(RULE_BUDGET)

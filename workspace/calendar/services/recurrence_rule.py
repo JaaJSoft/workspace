@@ -366,8 +366,11 @@ def parse(rule_text, dtstart, tz=None):
         rule = rrulestr(
             _normalize_for_parse(rule_text, zone), dtstart=anchor, forceset=True
         )
-        meter(rule, Budget(RULE_BUDGET))
+        budget = Budget(RULE_BUDGET)
+        meter(rule, budget)
         next(iter(rule), None)
+        # Whoever walks the set starts again from its first occurrence.
+        budget.left = RULE_BUDGET
     except (ValueError, TypeError, LookupError, OverflowError) as exc:
         logger.warning(
             "Unparseable recurrence rule %s: %s", scrub(rule_text), scrub(str(exc))
@@ -728,14 +731,18 @@ def continue_after(rule_text, dtstart, instant, tz=None):
         return rule_text
 
     remaining = 0
-    for index, occurrence in enumerate(rule):
-        # Second guard, in case a rule reads bounded but walks like it is not:
-        # leaving the COUNT alone costs a longer continuation, hanging the
-        # request costs the worker.
-        if index >= MAX_ITERATIONS:
-            return rule_text
-        if occurrence >= instant:
-            remaining += 1
+    try:
+        for index, occurrence in enumerate(rule):
+            # Second guard, in case a rule reads bounded but walks like it is
+            # not: leaving the COUNT alone costs a longer continuation, hanging
+            # the request costs the worker.
+            if index >= MAX_ITERATIONS:
+                return rule_text
+            if occurrence >= instant:
+                remaining += 1
+    except ValueError, TypeError, LookupError, OverflowError:
+        # Too long to walk to its end: the same.
+        return rule_text
     remaining = max(remaining, 1)
 
     out = []

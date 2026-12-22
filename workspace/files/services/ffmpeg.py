@@ -32,6 +32,27 @@ FRAME_TIMEOUT = 60
 # can read it; past this size the copy costs more than the result is worth.
 MAX_COPY_BYTES = 2 * 1024**3
 
+# The containers ffmpeg may read: those that hold their own picture and sound.
+# A manifest (HLS, DASH, concat...) names other files instead, and ffmpeg would
+# open them wherever they are on the disk, another user's included.
+DEMUXERS = ",".join(
+    [
+        "mov,mp4,m4a,3gp,3g2,mj2",
+        "matroska,webm",
+        "avi",
+        "mp3",
+        "ogg",
+        "flac",
+        "wav",
+        "asf",
+        "au",
+        "aac",
+        "amr",
+        "aiff",
+        "caf",
+    ]
+)
+
 
 class MediaToolError(Exception):
     """ffprobe or ffmpeg is missing, failed, or could not read the input."""
@@ -54,10 +75,21 @@ def local_path(field_file, *, max_bytes=MAX_COPY_BYTES):
         yield path
 
 
-def _input_args(path):
-    # The file: prefix and the whitelist keep ffmpeg on the local file: a
-    # container cannot make it open a URL or another protocol it references.
-    return ["-protocol_whitelist", "file", "-i", f"file:{path}"]
+def input_args(path):
+    """The arguments naming *path* as the input of ffmpeg or ffprobe.
+
+    Every command goes through here: the bytes are an upload's, and ffmpeg
+    picks the demuxer from what they say, not from the file's name.
+    """
+    # The file: prefix and the protocol list keep it off the network.
+    return [
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        DEMUXERS,
+        "-i",
+        f"file:{path}",
+    ]
 
 
 def probe(path, *, timeout=PROBE_TIMEOUT):
@@ -72,7 +104,7 @@ def probe(path, *, timeout=PROBE_TIMEOUT):
         "json",
         "-show_format",
         "-show_streams",
-        *_input_args(path),
+        *input_args(path),
     ]
     try:
         result = subprocess.run(
@@ -197,7 +229,7 @@ def extract_frame(path, *, at, max_size, timeout=FRAME_TIMEOUT):
         # decoding everything up to it.
         "-ss",
         f"{max(at, 0):.3f}",
-        *_input_args(path),
+        *input_args(path),
         "-frames:v",
         "1",
         "-vf",
@@ -265,7 +297,7 @@ def sample_frames(
         # showinfo reports each frame's time at the info level.
         "-v",
         "info",
-        *_input_args(path),
+        *input_args(path),
         "-an",
         "-sn",
         "-dn",

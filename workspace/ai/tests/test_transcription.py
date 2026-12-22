@@ -10,6 +10,7 @@ from workspace.ai.services.transcription import (
     ai_transcribe_audio,
     is_transcription_enabled,
 )
+from workspace.files.services import ffmpeg
 
 from .test_speech import make_wav
 
@@ -163,6 +164,21 @@ class TranscodingTests(SimpleTestCase):
         # Before -i, so an overlong recording is never decoded in the first
         # place rather than decoded whole and trimmed afterwards.
         self.assertLess(args.index("-t"), args.index("-i"))
+
+    def test_the_recording_is_opened_with_the_shared_input_arguments(self):
+        # They are what keeps a manifest sent as a recording from opening
+        # someone else's file (files/tests/test_ffmpeg.py).
+        with (
+            patch("workspace.files.services.ffmpeg.FFMPEG", "/usr/bin/ffmpeg"),
+            patch.object(transcription.subprocess, "run") as run,
+        ):
+            transcription._to_wav(WEBM)
+
+        args = run.call_args[0][0]
+        source = args[args.index("-i") + 1].removeprefix("file:")
+        shared = ffmpeg.input_args(source)
+        start = args.index(shared[0])
+        self.assertEqual(args[start : start + len(shared)], shared)
 
     @override_settings(CHAT_VOICE_MAX_SECONDS=1)
     def test_a_conversion_that_overruns_its_budget_is_refused(self):

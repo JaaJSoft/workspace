@@ -35,10 +35,6 @@ REMUX_TIMEOUT = 300
 
 RENDITIONS_ROOT = "photos/renditions"
 
-# The demuxers a remux may read with: video containers alone. A playlist
-# demuxer (HLS, concat) would follow the references a crafted upload holds,
-# local files included, and the remux would hand their bytes back.
-DEMUXERS = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi"
 
 # What a remux writes, by the file's type label, as (extension, muxer,
 # content type): fixed here rather than read off the file's own name, which
@@ -112,9 +108,7 @@ def _store_video(file_obj, path, extension, muxer):
                 ffmpeg.FFMPEG,
                 "-v",
                 "error",
-                "-format_whitelist",
-                DEMUXERS,
-                *ffmpeg._input_args(source),
+                *ffmpeg.input_args(source),
                 # Picture and sound only: a phone's timed metadata track
                 # holds the location too.
                 "-map",

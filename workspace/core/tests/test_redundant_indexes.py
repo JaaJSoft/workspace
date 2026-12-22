@@ -63,7 +63,7 @@ SMALL = {
     "chat_threadparticipant": {"root_message_id", "user_id"},
     "files_filecomment": {"file_id"},
     "files_filefavorite": {"owner_id"},
-    "files_filelink": {"source_id", "target_id"},
+    "files_filelink": {"source_id"},
     "files_fileoperation": {"owner_id"},
     "files_filescan": {"status"},
     "files_fileshare": {
@@ -83,20 +83,15 @@ SMALL = {
     "mail_mailextraction": {"mail_message_id", "target_content_type_id"},
     "mail_mailfolder": {"account_id"},
     "mail_maillabel": {"owner_id"},
-    "mail_mailmessagelabel": {"label_id", "message_id"},
+    "mail_mailmessagelabel": {"message_id"},
     "mail_mailrule": {"account_id"},
     "mail_mailrulelog": {"message_id", "rule_id"},
     "mail_mailtrustedsender": {"owner_id"},
     "people_addressbookchange": {"address_book_id"},
     "people_person": {"group_id", "owner_id"},
-    "photos_album": {"group_id", "owner_id"},
+    "photos_album": {"owner_id"},
     "photos_albumitem": {"album_id"},
     "photos_albumlink": {"album_id"},
-    "photos_albumshare": {
-        "shared_with_group_id",
-        "shared_with_id",
-        "shared_with_project_id",
-    },
     "photos_appearance": {"owner_id"},
     "photos_classictagmapping": {"owner_id"},
     "photos_face": {"file_id", "owner_id"},
@@ -120,21 +115,7 @@ SMALL = {
     "vault_vault": {"owner_id"},
     "vault_vaultentry": {"vault_id"},
     "vault_vaultfolder": {"vault_id"},
-    "vault_vaultkeywrap": {"recipient_id", "vault_id"},
-}
-
-# Small tables again, where a foreign key has its own index and a declared one on
-# the same column: one of the two serves nothing.
-COPIES = {
-    "files_filelink": {"target_id"},
-    "mail_mailmessagelabel": {"label_id"},
-    "photos_album": {"group_id"},
-    "photos_albumshare": {
-        "shared_with_group_id",
-        "shared_with_id",
-        "shared_with_project_id",
-    },
-    "vault_vaultkeywrap": {"recipient_id"},
+    "vault_vaultkeywrap": {"vault_id"},
 }
 
 
@@ -206,15 +187,16 @@ class IndexTests(TestCase):
             found.update(
                 f"{table} ({columns})" for columns in _redundant(_indexes(table))
             )
-        for tables in (NEEDED, SMALL, COPIES):
+        for tables in (NEEDED, SMALL):
             for table, kept in tables.items():
                 listed.update(f"{table} ({columns})" for columns in kept)
 
         self.assertEqual(
             found - listed,
             Counter(),
-            "Another index starts with these columns. Pass db_index=False to "
-            "the foreign key, or list the index above with what needs it.",
+            "Another index starts with these columns. Take out the one declared "
+            "on a foreign key alone, pass db_index=False to the foreign key when "
+            "the other one is wider, or list the index above with what needs it.",
         )
         self.assertEqual(
             listed - found,

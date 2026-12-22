@@ -1061,7 +1061,7 @@ File.objects.filter(pk__in=_live_shares(shares).values("file_id"))
 
 ### Indexes - one that starts another is a copy to write, not always one to drop
 
-A foreign key brings its own index, and an index on `(file, -created_at)` starts with the same column: every insert then writes both, about one page of WAL each. When a new index starts with a foreign key's column, the foreign key takes `db_index=False`. `core/tests/test_redundant_indexes.py` fails on an index that is the start of another one and is not on its lists, and on a foreign key without an index that nothing else serves.
+A foreign key brings its own index, and an index on `(file, -created_at)` starts with the same column: every insert then writes both, about one page of WAL each. When a new index starts with a foreign key's column, the foreign key takes `db_index=False`. A `models.Index` on that column alone is the same index a second time: leave it out. `core/tests/test_redundant_indexes.py` fails on an index that is the start of another one and is not on its lists, and on a foreign key without an index that nothing else serves.
 
 Dropping one that has been there is another matter, because on SQLite `(a)` is more than the start of `(a, b)`. Every index ends with the rowid, so it is really `(a, rowid)`:
 

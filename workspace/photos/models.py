@@ -228,7 +228,6 @@ class Album(models.Model):
     class Meta:
         indexes = [
             models.Index(fields=["owner", "group"], name="photo_album_owner_idx"),
-            models.Index(fields=["group"], name="photo_album_group_idx"),
         ]
 
     def __str__(self):
@@ -333,15 +332,6 @@ class AlbumShare(models.Model):
                 fields=["album", "shared_with_project"],
                 condition=models.Q(shared_with_project__isnull=False),
                 name="photo_album_share_unique_project",
-            ),
-        ]
-        indexes = [
-            models.Index(fields=["shared_with"], name="photo_album_share_user_idx"),
-            models.Index(
-                fields=["shared_with_group"], name="photo_album_share_group_idx"
-            ),
-            models.Index(
-                fields=["shared_with_project"], name="photo_album_share_proj_idx"
             ),
         ]
 

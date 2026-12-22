@@ -157,9 +157,6 @@ class VaultKeyWrap(models.Model):
                 name="unique_vault_key_wrap_per_recipient",
             ),
         ]
-        indexes = [
-            models.Index(fields=["recipient"]),
-        ]
 
     def __str__(self):
         return f"Key wrap of {self.vault_id} for {self.recipient_id}"

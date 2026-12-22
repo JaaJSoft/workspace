@@ -1320,11 +1320,6 @@ class FileLink(models.Model):
                 fields=["source", "target"], name="unique_file_link"
             ),
         ]
-        indexes = [
-            # The unique constraint already serves (source, target) lookups
-            # (outgoing edges); this index serves the reverse query (backlinks).
-            models.Index(fields=["target"], name="file_link_target_idx"),
-        ]
 
     def __str__(self):
         return f"{self.source_id} -> {self.target_id}"

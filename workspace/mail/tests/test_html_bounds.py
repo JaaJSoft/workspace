@@ -1,5 +1,6 @@
 """A message's HTML costs time in proportion to its size, whatever its shape."""
 
+import math
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -21,7 +22,9 @@ SECONDS = 5
 
 def large(html):
     """*html* after enough rows for the body to count as a large one."""
-    return f"<table>{'<tr><td>x</td></tr>' * html_bounds.PLAIN_TAGS}</table>{html}"
+    row = "<tr><td>x</td></tr>"
+    rows = row * math.isqrt(html_bounds.PLAIN_COST // len(row))
+    return f"<table>{rows}</table>{html}"
 
 
 class HostileHtmlTests(SimpleTestCase):
@@ -40,11 +43,28 @@ class HostileHtmlTests(SimpleTestCase):
             "an end tag full of attributes": (
                 f"<p>x</p {' '.join(f'a{i:x}' for i in range(200_000))}>"
             ),
+            "tags with no end": "<a" * 60_000,
+            "an attribute, then tags with no end": "<a b" + "<a" * 60_000,
+            "tags whose quote never closes": "<a b='\"" * 300_001,
             "ampersands": "&amp;" * 1_200_000,
             "no-break spaces": "\xa0" * 1_200_000,
         }.items():
             with self.subTest(shape=name), deadline(SECONDS):
                 sanitize_mail_html(html)
+
+    def test_a_tag_left_open_is_not_written_at_every_block(self):
+        few, many = f"<b class='{'x' * 100_000}'>", f"<b class='{'x' * 1_000}'>"
+        for tags, block in (
+            (few * 3, "<p>x"),
+            (many * 500, "<p>x"),
+            (few * 3, "<div>x</div>"),
+            (many * 200, "<div>x</div>"),
+            (many * 200, "<li>x</li>"),
+        ):
+            with self.subTest(tags=len(tags), block=block):
+                html = f"<p>{tags}{block * 400}"
+
+                self.assertLess(len(sanitize_mail_html(html)), 40_000_000)
 
     def test_a_style_full_of_spaces_is_scanned_once(self):
         style = f"background:image-set('{' ' * 2_000}x"
@@ -76,6 +96,15 @@ class LargeHtmlTests(SimpleTestCase):
                 self.assertTrue(
                     sanitize_mail_html(large(html)).endswith(sanitize_mail_html(html))
                 )
+
+    def test_a_report_in_bold_keeps_it_and_its_links(self):
+        row = '<tr><td><a href="https://e.com/1">1</a></td></tr>'
+        html = sanitize_mail_html(
+            f'<b class="report"><table>{row * 20_000}</table></b>'
+        )
+
+        self.assertIn('<b class="report">', html)
+        self.assertEqual(html.count('<a href="https://e.com/1"'), 20_000)
 
     def test_an_xml_declaration_does_not_lose_the_body(self):
         html = '<?xml version="1.0" encoding="iso-8859-1"?>' + large("<p>été</p>")

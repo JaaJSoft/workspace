@@ -14,8 +14,9 @@ from django.core.cache import cache
 from django.http import HttpRequest
 from rest_framework.settings import api_settings
 
+from workspace.common.logging import scrub
+
 from .client_address import client_address
-from .logging import scrub
 
 logger = logging.getLogger(__name__)
 

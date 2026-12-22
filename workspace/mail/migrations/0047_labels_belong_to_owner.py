@@ -39,6 +39,13 @@ def _label_id(value):
         return None
 
 
+def _check_foreign_keys_now(connection):
+    """PostgreSQL refuses to alter a table while the check of a deleted row is
+    still waiting for the commit, and this migration alters it right after."""
+    if connection.vendor == "postgresql":
+        connection.check_constraints()
+
+
 def give_labels_to_owners(apps, schema_editor):
     db = schema_editor.connection.alias
     MailLabel = apps.get_model("mail", "MailLabel")
@@ -107,6 +114,7 @@ def give_labels_to_owners(apps, schema_editor):
         ["owner", "description", "notify_on_apply", "position", "unread_count"],
         batch_size=500,
     )
+    _check_foreign_keys_now(schema_editor.connection)
 
     if not replaced_by:
         return
@@ -138,6 +146,7 @@ def give_labels_back_to_accounts(apps, schema_editor):
     for label in kept:
         label.account_id = first_account[label.owner_id]
     MailLabel.objects.using(db).bulk_update(kept, ["account"], batch_size=500)
+    _check_foreign_keys_now(schema_editor.connection)
 
 
 class Migration(migrations.Migration):

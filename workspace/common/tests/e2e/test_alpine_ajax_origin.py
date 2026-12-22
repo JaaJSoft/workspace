@@ -1,4 +1,5 @@
-"""E2E: alpine-ajax renders this site's pages and nobody else's.
+"""E2E: alpine-ajax renders this site's pages and nobody else's, and gets over a
+request that failed.
 
 It fetches the URL it is given and merges the answer into the page as markup,
 scripts of an ``onerror`` included. The vendored bundle is built so that it
@@ -24,6 +25,7 @@ PAGE = """<!DOCTYPE html>
   <head><script defer src="{alpine}"></script></head>
   <body x-data>
     <button id="own" @click="$ajax('/origin/box', {{ target: 'box' }})">Own</button>
+    <button id="dropped" @click="$ajax('/origin/dropped', {{ target: 'box' }}).catch(() => {{ window.refused = true; }})">Dropped</button>
     <button id="other" @click="$ajax('{elsewhere}', {{ target: 'box' }}).catch(() => {{ window.refused = true; }})">Other</button>
     <button id="data" @click="$ajax('data:text/html,<p id=box>data</p>', {{ target: 'box' }}).catch(() => {{ window.refused = true; }})">Data</button>
     <p id="box">first</p>
@@ -71,3 +73,18 @@ class AlpineAjaxOriginTests(PlaywrightTestCase):
                 self.page.locator(f"#{trigger}").click()
                 self.page.wait_for_function("window.refused")
                 expect(self.page.locator("#box")).to_have_text("first")
+                expect(self.page.locator("#box")).not_to_have_attribute(
+                    "aria-busy", "true"
+                )
+
+    def test_a_request_the_network_dropped_can_be_made_again(self):
+        dropped = f"{self.live_server_url}/origin/dropped"
+        self.context.route(dropped, lambda route: route.abort())
+        self.page.locator("#dropped").click()
+        self.page.wait_for_function("window.refused")
+        self.context.unroute(dropped)
+        self._serve("/origin/dropped", body='<p id="box">at last</p>')
+
+        self.page.locator("#dropped").click()
+
+        expect(self.page.locator("#box")).to_have_text("at last")

@@ -14,6 +14,10 @@
  * the build: check whether it frees the replaced target itself, then update
  * the edits or drop them.
  *
+ * A request that fails before it is answered leaks as well: its targets stay
+ * busy, and its promise in RequestCache fails every later request of its URL.
+ * The next edit lets both go.
+ *
  * The last edit is about what a page renders: alpine-ajax fetches any URL and
  * merges the answer as markup, another site's included. Only this one's is.
  *
@@ -35,6 +39,15 @@ const ALPINE_AJAX_EDITS = [
     '        return target.remove();\n',
     '        PendingTargets.delete(target);\n' +
       '        return target.remove();\n',
+  ],
+  [
+    '    response.headers = r.headers;\n  });\n',
+    '    response.headers = r.headers;\n' +
+      '  }).catch((error) => {\n' +
+      '    RequestCache.delete(request.action);\n' +
+      '    PendingTargets.purge(response);\n' +
+      '    throw error;\n' +
+      '  });\n',
   ],
   // `mode` stops a request, or a redirect of one, before it leaves; a `data:`
   // URL goes through it, and has no origin.

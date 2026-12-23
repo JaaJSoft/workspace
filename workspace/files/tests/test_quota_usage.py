@@ -220,33 +220,31 @@ class GaugeContextTests(TestCase):
 
     def test_the_dashboard_gauge_uses_the_bucket_usage(self):
         response = self.client.get(reverse("dashboard:index"))
-        self.assertEqual(response.context["storage_usage"], 12)
-        self.assertEqual(response.context["storage_quota"], 10 * MB)
-        self.assertEqual(response.context["storage_percent"], 0)
+        self.assertEqual(response.context["storage_gauge"].used, 12)
+        self.assertEqual(response.context["storage_gauge"].quota, 10 * MB)
+        self.assertEqual(response.context["storage_gauge"].percent, 0)
 
     def test_the_settings_gauge_uses_the_bucket_usage(self):
         response = self.client.get(reverse("users_ui:settings"))
-        self.assertEqual(response.context["storage_usage"], 12)
+        self.assertEqual(response.context["storage_gauge"].used, 12)
 
     def test_an_unlimited_user_gets_a_null_quota(self):
         UserStorageQuota.objects.create(user=self.user, quota_bytes=None)
         response = self.client.get(reverse("dashboard:index"))
-        self.assertIsNone(response.context["storage_quota"])
-        self.assertIsNone(response.context["storage_percent"])
-        # A bare `None` embedded in the animation script would be invalid JS
-        # (`const pct = None;`); the |default:"0" filter must catch it.
-        self.assertNotContains(response, "pct = None")
+        self.assertIsNone(response.context["storage_gauge"].quota)
+        self.assertIsNone(response.context["storage_gauge"].percent)
+        self.assertNotContains(response, "data-storage-fill")
 
     def test_the_percent_clamps_at_100_when_usage_exceeds_quota(self):
         UserStorageQuota.objects.create(user=self.user, quota_bytes=5)
         response = self.client.get(reverse("dashboard:index"))
-        self.assertEqual(response.context["storage_percent"], 100)
+        self.assertEqual(response.context["storage_gauge"].percent, 100)
 
     def test_a_zero_quota_renders_as_full_not_unlimited(self):
         UserStorageQuota.objects.create(user=self.user, quota_bytes=0)
         response = self.client.get(reverse("dashboard:index"))
-        self.assertEqual(response.context["storage_quota"], 0)
-        self.assertEqual(response.context["storage_percent"], 100)
+        self.assertEqual(response.context["storage_gauge"].quota, 0)
+        self.assertEqual(response.context["storage_gauge"].percent, 100)
 
 
 @skipUnless(connection.vendor == "sqlite", "SQLite query plans")

@@ -9,7 +9,7 @@ const { loadScript } = require('../../../common/tests/js/loader');
  * animation frames the test drives: `frame(ms)` runs the queued callbacks as
  * if `ms` had gone by since the page loaded.
  */
-function buildPopover({ counts = [], percent = null } = {}) {
+function buildPopover({ counts = [], quota = false } = {}) {
   let queued = [];
   const ctx = loadScript('workspace/dashboard/static/dashboard/js/usage.js', {
     getUserLocale: () => 'en-US',
@@ -17,19 +17,17 @@ function buildPopover({ counts = [], percent = null } = {}) {
     requestAnimationFrame: (callback) => { queued.push(callback); },
   });
   const cells = counts.map((count) => ({ dataset: { usageCount: String(count) }, textContent: '' }));
-  const bar = percent === null
-    ? undefined
-    : { dataset: { storagePercent: String(percent) }, style: { width: '0%' } };
+  const fills = [];
+  const fill = quota ? { animate: (frames) => fills.push(Array.from(frames, (step) => step.width)) } : null;
   const popover = ctx.usagePopover();
-  popover.$root = { querySelectorAll: () => cells };
-  popover.$refs = { storageBar: bar };
+  popover.$root = { querySelectorAll: () => cells, querySelector: () => fill };
   popover.$nextTick = (callback) => callback();
   const frame = (ms) => {
     const due = queued;
     queued = [];
     due.forEach((callback) => callback(ms));
   };
-  return { popover, cells, bar, frame, pending: () => queued.length };
+  return { popover, cells, fills, frame, pending: () => queued.length };
 }
 
 test('opening counts up to each total, in the user locale', () => {
@@ -51,22 +49,20 @@ test('a count of zero is written at once', () => {
   assert.equal(pending(), 0);
 });
 
-test('the storage bar fills to its percentage', () => {
-  const { popover, bar, frame } = buildPopover({ percent: 42 });
+test('the storage bar fills up', () => {
+  const { popover, fills } = buildPopover({ quota: true });
   popover.toggle();
-  assert.equal(bar.style.width, '0%');
-  frame(16);
-  assert.equal(bar.style.width, '42%');
+  assert.deepEqual(fills, [['0%', '100%']]);
 });
 
 test('unlimited storage has no bar to fill', () => {
-  const { popover, pending } = buildPopover();
+  const { popover, fills } = buildPopover();
   popover.toggle();
-  assert.equal(pending(), 0);
+  assert.deepEqual(fills, []);
 });
 
 test('only the first opening animates', () => {
-  const { popover, frame, pending } = buildPopover({ counts: [8], percent: 42 });
+  const { popover, fills, frame, pending } = buildPopover({ counts: [8], quota: true });
   popover.toggle();
   frame(600);
   popover.toggle();
@@ -74,4 +70,5 @@ test('only the first opening animates', () => {
   popover.toggle();
   assert.equal(popover.open, true);
   assert.equal(pending(), 0);
+  assert.equal(fills.length, 1);
 });

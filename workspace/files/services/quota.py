@@ -187,7 +187,7 @@ def remaining_bytes(*, owner, group):
     return None if limit is None else limit - used
 
 
-def usage_percent(used, limit, *, ndigits=None):
+def usage_percent(used, limit):
     """Share of *limit* consumed by *used*, capped at 100.
 
     ``None`` means unlimited. A limit of zero is a valid, fully-consumed
@@ -198,8 +198,7 @@ def usage_percent(used, limit, *, ndigits=None):
         return None
     if limit == 0:
         return 100
-    share = 100 * used / limit
-    return min(100, round(share) if ndigits is None else round(share, ndigits))
+    return min(100, round(100 * used / limit))
 
 
 class QuotaExceeded(APIException):

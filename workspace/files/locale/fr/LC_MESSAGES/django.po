@@ -1782,13 +1782,12 @@ msgstr "Analyser le dossier parent"
 msgid "Live files"
 msgstr "Fichiers actifs"
 
-#: ui/templates/files/ui/partials/storage_analysis.html
-#: ui/templates/files/ui/partials/storage_usage.html
+#: services/storage_gauge.py
 #, python-format
-msgid "%(used)s of %(quota)s used, trash included (%(percent)s%%)"
-msgstr "%(used)s sur %(quota)s utilisés, corbeille comprise (%(percent)s %%)"
+msgid "%(used)s of %(quota)s used (%(percent)s%%)"
+msgstr "%(used)s sur %(quota)s utilisés (%(percent)s %%)"
 
-#: ui/templates/files/ui/partials/storage_usage.html
+#: services/storage_gauge.py
 #, python-format
 msgid ""
 "%(used)s of %(quota)s used, %(trash)s of it in the trash (%(percent)s%%)"
@@ -1796,7 +1795,7 @@ msgstr ""
 "%(used)s sur %(quota)s utilisés, dont %(trash)s dans la corbeille "
 "(%(percent)s %%)"
 
-#: ui/templates/files/ui/partials/storage_usage.html
+#: services/storage_gauge.py
 #, python-format
 msgid "%(size)s used, %(trash)s of it in the trash"
 msgstr "%(size)s utilisés, dont %(trash)s dans la corbeille"

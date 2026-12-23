@@ -1,5 +1,7 @@
 """The Storage entry of the Files sidebar: the personal bucket at a glance."""
 
+import re
+
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.test import SimpleTestCase, TestCase
@@ -8,7 +10,7 @@ from django.urls import reverse
 from workspace.files.models import UserStorageQuota
 from workspace.files.services import trash, tree
 from workspace.files.services.quota import trashed_usage
-from workspace.files.templatetags.file_filters import storage_level
+from workspace.files.services.storage_gauge import StorageGauge
 from workspace.files.tests.plans import instance_walks
 
 User = get_user_model()
@@ -16,10 +18,11 @@ User = get_user_model()
 ALPINE = {"X-Alpine-Request": "true"}
 
 
-class StorageLevelTests(SimpleTestCase):
+class StorageGaugeTests(SimpleTestCase):
     def test_the_level_follows_the_alert_thresholds(self):
         levels = {
-            percent: storage_level(percent) for percent in (0, 79, 80, 94, 95, 100)
+            used: StorageGauge(used=used, trashed=0, quota=100).level
+            for used in (0, 79, 80, 94, 95, 100, 120)
         }
         self.assertEqual(
             levels,
@@ -30,11 +33,27 @@ class StorageLevelTests(SimpleTestCase):
                 94: "warning",
                 95: "critical",
                 100: "critical",
+                120: "critical",
             },
         )
 
-    def test_a_bucket_without_a_quota_has_no_level(self):
-        self.assertEqual(storage_level(None), "")
+    def test_a_bucket_without_a_quota_only_has_a_size(self):
+        gauge = StorageGauge(used=2048, trashed=0, quota=None)
+
+        self.assertEqual(gauge.level, "")
+        self.assertIsNone(gauge.percent)
+        self.assertIsNone(gauge.trashed_percent)
+        self.assertEqual(gauge.figures, "2.0\N{NO-BREAK SPACE}KB used")
+        self.assertEqual(gauge.summary, gauge.figures)
+
+    def test_the_summary_names_the_trash_only_when_it_holds_something(self):
+        clean = StorageGauge(used=1024, trashed=0, quota=4096)
+        littered = StorageGauge(used=2048, trashed=1024, quota=4096)
+
+        self.assertNotIn("trash", clean.summary)
+        self.assertIn("(25%)", clean.summary)
+        self.assertIn("1.0\N{NO-BREAK SPACE}KB of it in the trash", littered.summary)
+        self.assertIn("(50%)", littered.summary)
 
 
 class SidebarStorageUsageTests(TestCase):
@@ -63,10 +82,10 @@ class SidebarStorageUsageTests(TestCase):
 
         response = self.client.get(reverse("files_ui:index"))
 
-        self.assertEqual(response.context["storage_usage"], 2048)
-        self.assertEqual(response.context["storage_quota"], 4096)
+        self.assertEqual(response.context["storage_gauge"].used, 2048)
+        self.assertEqual(response.context["storage_gauge"].quota, 4096)
         self.assertContains(response, 'id="storage-usage"', count=1)
-        self.assertEqual(response.context["storage_percent"], 50)
+        self.assertEqual(response.context["storage_gauge"].percent, 50)
 
     def test_the_bar_tells_the_trash_apart(self):
         self._quota(4096)
@@ -87,8 +106,8 @@ class SidebarStorageUsageTests(TestCase):
 
         response = self.client.get(self.usage_url)
 
-        self.assertEqual(response.context["storage_kept_percent"], 95)
-        self.assertEqual(response.context["storage_trashed_percent"], 5)
+        self.assertEqual(response.context["storage_gauge"].kept_percent, 95)
+        self.assertEqual(response.context["storage_gauge"].trashed_percent, 5)
 
     def test_measuring_the_trash_does_not_walk_the_instance(self):
         self.assertEqual(instance_walks(lambda: trashed_usage(self.user)), [])
@@ -96,7 +115,7 @@ class SidebarStorageUsageTests(TestCase):
     def test_a_folder_navigation_does_not_measure_the_bucket(self):
         response = self.client.get(reverse("files_ui:index"), headers=ALPINE)
 
-        self.assertNotIn("storage_usage", response.context)
+        self.assertNotIn("storage_gauge", response.context)
 
     def test_the_figures_are_read_again_on_their_own(self):
         self._quota(4096)
@@ -124,3 +143,32 @@ class SidebarStorageUsageTests(TestCase):
     def test_signed_out_visitors_are_sent_to_the_login_page(self):
         self.client.logout()
         self.assertEqual(self.client.get(self.usage_url).status_code, 302)
+
+
+class SharedStorageBarTests(TestCase):
+    """Every page showing the personal bucket draws the same bar."""
+
+    def test_the_pages_agree_on_the_bar(self):
+        user = User.objects.create_user(username="gauge", password="pw")
+        UserStorageQuota.objects.create(user=user, quota_bytes=4096)
+        for name, size in (("kept.txt", 2048), ("trashed.txt", 1024)):
+            content = ContentFile(b"x" * size, name=name)
+            node = tree.create_file(user, name, content=content)
+        trash.soft_delete(node)
+        self.client.force_login(user)
+
+        bars = {}
+        for url, headers in (
+            (reverse("files_ui:storage_usage"), ALPINE),
+            (reverse("files_ui:storage"), ALPINE),
+            (reverse("dashboard:index"), {}),
+            (reverse("users_ui:settings"), {}),
+        ):
+            page = self.client.get(url, headers=headers).content.decode()
+            self.assertEqual(page.count("data-storage-fill"), 1, url)
+            end = page.index("data-storage-fill")
+            bars[url] = re.findall(r'(?:class|style)="[^"]*"', page[end:])[:4]
+
+        self.assertEqual(len({tuple(bar) for bar in bars.values()}), 1, bars)
+        self.assertIn('style="width: 50%"', bars[reverse("files_ui:storage_usage")])
+        self.assertIn('style="width: 25%"', bars[reverse("files_ui:storage_usage")])

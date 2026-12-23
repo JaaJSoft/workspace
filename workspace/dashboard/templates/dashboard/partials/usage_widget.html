@@ -1,4 +1,4 @@
-{% load file_filters i18n l10n %}
+{% load i18n l10n %}
 <div class="text-left">
   <div
     class="text-xs font-semibold uppercase tracking-wider text-base-content/50 mb-3"
@@ -16,19 +16,10 @@
         class="w-4 h-4 text-base-content/60 shrink-0"
       ></i>
       <span class="text-sm font-medium flex-1">{% translate "Storage" %}</span>
-      <span class="text-xs text-base-content/60 tabular-nums whitespace-nowrap">
-        {% if storage_quota is not None %}{{ storage_usage|filesizeformat }} / {{ storage_quota|filesizeformat }}{% else %}{% blocktranslate trimmed with size=storage_usage|filesizeformat %}{{ size }} used{% endblocktranslate %}{% endif %}
-      </span>
+      {% include "files/ui/partials/storage_figures.html" with gauge=storage_gauge only %}
     </div>
-    {% if storage_quota is not None %}
-      <div class="w-full bg-base-300 rounded-full h-1.5 mt-2.5 overflow-hidden">
-        <div
-          class="{% if storage_percent|storage_level == 'critical' %}bg-error{% elif storage_percent|storage_level == 'warning' %}bg-warning{% else %}bg-primary{% endif %} h-full rounded-full transition-all duration-700"
-          x-ref="storageBar"
-          data-storage-percent="{{ storage_percent|unlocalize }}"
-          style="width: 0%"
-        ></div>
-      </div>
+    {% if storage_gauge.quota is not None %}
+      <div class="mt-2.5">{% include "files/ui/partials/storage_bar.html" with gauge=storage_gauge only %}</div>
     {% endif %}
   </a>
 

@@ -210,8 +210,8 @@ class SettingsQueryBudgetTests(TestCase):
         cache.clear()
 
     def test_settings_render_stays_within_its_query_budget(self):
-        # 2 of these belong to the storage gauge (usage aggregate + quota row).
-        with self.assertNumQueries(24):
+        # 3 of these belong to the storage gauge (usage, trash, quota row).
+        with self.assertNumQueries(25):
             resp = self.client.get(reverse("users_ui:settings"))
         self.assertEqual(resp.status_code, 200)
 

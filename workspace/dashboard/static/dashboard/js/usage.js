@@ -1,7 +1,7 @@
 /**
  * The workspace usage popover. The first time it opens, every count runs up
  * from zero to its `data-usage-count` and the storage bar, there only when
- * the user has a quota, fills to its `data-storage-percent`.
+ * the user has a quota (files/ui/partials/storage_bar.html), fills up.
  */
 const USAGE_COUNT_DURATION = 600;
 
@@ -41,11 +41,9 @@ window.usagePopover = function usagePopover() {
       requestAnimationFrame(tick);
     },
     _animateStorage() {
-      const bar = this.$refs.storageBar;
-      if (!bar) return;
-      requestAnimationFrame(() => {
-        bar.style.width = bar.dataset.storagePercent + '%';
-      });
+      const fill = this.$root.querySelector('[data-storage-fill]');
+      if (!fill) return;
+      fill.animate([{ width: '0%' }, { width: '100%' }], { duration: 700, easing: 'ease-out' });
     },
   };
 };

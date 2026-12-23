@@ -15,7 +15,7 @@ Context (built by files.ui.views.storage):
 - query_suffix: "?q=..." (url-encoded) when a path search is active, else "" -
   appended to scope links so drilling keeps the search
 - query_param: "&q=..." variant for links that already carry a query string
-- quota_percent: analysis.quota_used share of analysis.quota (root scopes only)
+- gauge: the StorageGauge of the bucket (root scopes only, else None)
 - can_empty_trash: whether the "Empty trash" button applies (personal root)
 - can_free_space: whether the "Free up space" block has a cleanup to offer
 
@@ -70,19 +70,11 @@ change the folder (analysis.can_clean); storage.js runs them.
       </div>
       <div class="stat-title">{% translate "Live files" %}</div>
       <div class="stat-value text-2xl">{{ analysis.total_size|filesizeformat }}</div>
-      {% if analysis.quota is not None %}
+      {% if gauge and gauge.quota is not None %}
         <div class="stat-desc">
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1">
-            <progress
-              class="progress {% if quota_percent|storage_level == 'critical' %}progress-error{% elif quota_percent|storage_level == 'warning' %}progress-warning{% else %}progress-module{% endif %} w-24 h-1.5"
-              value="{{ quota_percent|unlocalize }}"
-              max="100"
-            ></progress>
-            <span>
-              {% blocktranslate trimmed with used=analysis.quota_used|filesizeformat quota=analysis.quota|filesizeformat percent=quota_percent %}
-                {{ used }} of {{ quota }} used, trash included ({{ percent }}%)
-              {% endblocktranslate %}
-            </span>
+            <span class="w-24">{% include "files/ui/partials/storage_bar.html" with gauge=gauge only %}</span>
+            <span>{{ gauge.summary }}</span>
           </div>
         </div>
       {% endif %}

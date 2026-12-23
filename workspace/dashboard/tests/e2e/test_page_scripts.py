@@ -51,8 +51,8 @@ class DashboardPageScriptsTests(PlaywrightTestCase):
         self._open_dashboard()
         expect(self.page.locator("h1")).to_have_text("Bonsoir, Zoé O'Neil.")
 
-    @patch("workspace.dashboard.views.effective_quota", return_value=1000)
-    @patch("workspace.dashboard.views.personal_usage", return_value=420)
+    @patch("workspace.files.services.storage_gauge.effective_quota", return_value=1000)
+    @patch("workspace.files.services.storage_gauge.personal_usage", return_value=420)
     @patch("workspace.core.services.activity.get_usage_stats")
     def test_the_usage_popover_counts_up_and_fills_the_bar(self, stats, *_):
         stats.return_value = {
@@ -61,8 +61,14 @@ class DashboardPageScriptsTests(PlaywrightTestCase):
         self._open_dashboard()
         self.page.get_by_role("button", name="Workspace usage").click()
         expect(self.page.locator('[data-usage-count="1234"]')).to_have_text("1,234")
-        bar = self.page.locator('[x-ref="storageBar"]')
-        self.assertEqual(bar.evaluate("el => el.style.width"), "42%")
+        fill = self.page.locator("[data-storage-fill]")
+        share = """el => Math.round(
+            100 * el.firstElementChild.getBoundingClientRect().width
+            / el.parentElement.getBoundingClientRect().width)"""
+        fill.evaluate(
+            "el => Promise.all(el.getAnimations().map((fill) => fill.finished))"
+        )
+        self.assertEqual(fill.evaluate(share), 42)
 
     def test_a_hidden_app_stays_hidden_after_a_reload(self):
         self._open_dashboard()

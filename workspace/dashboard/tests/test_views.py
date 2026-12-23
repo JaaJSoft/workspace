@@ -105,20 +105,20 @@ class UsagePopoverTests(TestCase):
         self.assertNotIn("notes", [row["slug"] for row in rows])
         self.assertNotIn('href="/notes"', page)
 
-    @patch("workspace.dashboard.views.effective_quota", return_value=2048)
+    @patch("workspace.files.services.storage_gauge.effective_quota", return_value=2048)
     def test_storage_bar_shows_against_a_quota(self, _quota):
         _, page = self._render()
-        self.assertEqual(page.count('x-ref="storageBar"'), 1)
+        self.assertEqual(page.count("data-storage-fill"), 1)
         self.assertIn(f"/ {filesizeformat(2048)}", page)
 
     def test_the_storage_block_opens_the_storage_analysis(self):
         _, page = self._render()
         self.assertIn('href="/files?storage=root"', page)
 
-    @patch("workspace.dashboard.views.effective_quota", return_value=None)
+    @patch("workspace.files.services.storage_gauge.effective_quota", return_value=None)
     def test_unlimited_storage_shows_usage_without_a_bar(self, _quota):
         _, page = self._render()
-        self.assertNotIn('x-ref="storageBar"', page)
+        self.assertNotIn("data-storage-fill", page)
         self.assertIn("used", page)
 
     @patch("workspace.core.services.activity.get_usage_stats")
@@ -242,7 +242,7 @@ class BuildDashboardContextTests(TestCase):
         mock_badges.return_value = {}
 
         context = _build_dashboard_context(self.user)
-        self.assertIn("storage_quota", context)
+        self.assertIn("storage_gauge", context)
 
     @patch("workspace.dashboard.views._get_activity_context")
     @patch("workspace.dashboard.services.modules.get_unread_badges")
@@ -1444,11 +1444,11 @@ class IndexViewQueryBudgetTests(TestCase):
         )
         self.client.login(username="budgetuser", password="pass123")
 
-    def test_index_spends_two_queries_on_the_storage_gauge(self):
-        """One usage aggregate and one quota-row lookup, neither cached.
+    def test_index_spends_three_queries_on_the_storage_gauge(self):
+        """The usage aggregate, the part of the trash and the quota row, none cached.
 
-        Both are per-render costs the gauge added to a landing page, so a
-        third one - a per-module or per-file resolution - must not creep in.
+        They are per-render costs the gauge added to a landing page, so a
+        fourth one - a per-module or per-file resolution - must not creep in.
         """
         with CaptureQueriesContext(connection) as ctx:
             resp = self.client.get("/")
@@ -1460,7 +1460,7 @@ class IndexViewQueryBudgetTests(TestCase):
             if "files_userstoragequota" in q["sql"]
             or ('SUM("files_file"."size")' in q["sql"])
         ]
-        self.assertEqual(len(gauge_queries), 2, gauge_queries)
+        self.assertEqual(len(gauge_queries), 3, gauge_queries)
 
     def test_index_does_not_expand_upcoming_on_critical_path(self):
         with CaptureQueriesContext(connection) as ctx:
@@ -1501,8 +1501,8 @@ class IndexViewTotalQueryBudgetTests(TestCase):
         cache.clear()
 
     def test_index_render_stays_within_its_query_budget(self):
-        # 2 of these belong to the storage gauge (usage aggregate + quota row).
-        with self.assertNumQueries(24):
+        # 3 of these belong to the storage gauge (usage, trash, quota row).
+        with self.assertNumQueries(25):
             self.assertEqual(self.client.get("/").status_code, 200)
 
 

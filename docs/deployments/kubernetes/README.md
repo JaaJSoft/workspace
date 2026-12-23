@@ -149,6 +149,26 @@ A single `PersistentVolumeClaim` (`workspace-data`, 50Gi, `ReadWriteOnce`) is mo
 - The SQLite database (`db.sqlite3`)
 - User-uploaded files
 
+## Upgrading
+
+The `migrate` initContainer runs each time the pod starts, so the database is migrated before the new version serves.
+
+- **On a release tag**: set the new tag on the `migrate`, `web` and `worker` containers of `app.yaml`, then `kubectl apply -f app.yaml`.
+- **On `main`**, the tag the manifest ships with: `kubectl -n workspace rollout restart deployment workspace` pulls the latest build.
+
+A change of the ConfigMap or the Secret also needs that restart: the containers read them when they start. The strategy is `Recreate`, so the app is down until the new pod is ready.
+
+## Backups
+
+Back up the `workspace-data` volume and the `workspace-secrets` Secret: without its `SECRET_KEY`, the stored mail and import credentials cannot be read. Copy the database with `db_snapshot` first, which stays consistent while the app runs, then save the volume (a `VolumeSnapshot` where the storage class supports it):
+
+```bash
+kubectl -n workspace exec deploy/workspace -c web -- rm -f /app/data/backup.sqlite3      # db_snapshot refuses to overwrite a copy
+kubectl -n workspace exec deploy/workspace -c web -- python manage.py db_snapshot /app/data/backup.sqlite3
+```
+
+To restore, put `backup.sqlite3` back as `db.sqlite3` with the app stopped, and remove any `db.sqlite3-wal` and `db.sqlite3-shm` next to it. With PostgreSQL or an S3-compatible bucket, the database and the files are not on the volume: back them up with their own tools.
+
 ## Health Checks
 
 The web container exposes `/health/` with three probes:

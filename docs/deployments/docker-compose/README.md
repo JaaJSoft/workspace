@@ -47,8 +47,6 @@ docker compose up -d
 docker compose exec web python manage.py createsuperuser
 ```
 
-Upgrading is `docker compose pull && docker compose up -d`: `migrate` runs again before the new version starts.
-
 The image is `ghcr.io/jaajsoft/workspace:latest`, the last release. Set `WORKSPACE_IMAGE` to a release tag (`ghcr.io/jaajsoft/workspace:0.45.0`) to upgrade only when you choose, or to an image you built yourself (`docker build -t workspace .` at the repository root, then `WORKSPACE_IMAGE=workspace`).
 
 ## Configuration
@@ -144,6 +142,26 @@ The `workspace-data` volume is mounted at `/app/data` in every app service and c
 - The scheduler's record of when each periodic task last ran (`celerybeat-schedule`)
 
 The `redis-data` volume holds Redis's append-only file, so the tasks still waiting for the worker survive a restart. Losing it costs no data: the cache refills and users sign in again.
+
+## Upgrading
+
+```bash
+docker compose pull
+docker compose up -d        # the migrate service runs again before the new version starts
+```
+
+With `WORKSPACE_IMAGE` set to a release tag, change the tag in `.env` first.
+
+## Backups
+
+Back up the `workspace-data` volume and the `.env` file: without its `SECRET_KEY`, the stored mail and import credentials cannot be read. Copy the database with `db_snapshot` first, which stays consistent while the app runs, then save the volume:
+
+```bash
+docker compose exec web rm -f /app/data/backup.sqlite3      # db_snapshot refuses to overwrite a copy
+docker compose exec web python manage.py db_snapshot /app/data/backup.sqlite3
+```
+
+To restore, put `backup.sqlite3` back as `db.sqlite3` with the app stopped, and remove any `db.sqlite3-wal` and `db.sqlite3-shm` next to it. With PostgreSQL or an S3-compatible bucket, the database and the files are not on the volume: back them up with their own tools.
 
 ## Reverse Proxy
 

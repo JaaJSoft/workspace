@@ -221,21 +221,9 @@ docker compose exec web python manage.py createsuperuser
 
 See [docs/deployments/](docs/deployments/) for the details of each, PostgreSQL, S3-compatible storage and running behind a reverse proxy.
 
-### Upgrading and Backups
+### Upgrading
 
-Both examples migrate the database before the new version starts.
-
-- **Kubernetes**: set the new release tag in `app.yaml` and apply it. The manifest ships with `main`, which `kubectl -n workspace rollout restart deployment workspace` pulls again; the same command applies a change of the ConfigMap or the Secret.
-- **Docker Compose**: `docker compose pull && docker compose up -d`.
-
-Back up the database, the files and `SECRET_KEY`: without the key, the stored mail and import credentials cannot be read. With SQLite and local storage, the first two are on the `workspace-data` volume. Copy the database with `db_snapshot`, which stays consistent while the app runs, then save the volume:
-
-```bash
-# In the web container, through `kubectl exec` or `docker compose exec`. Refuses to overwrite an earlier copy
-python manage.py db_snapshot /app/data/backup.sqlite3
-```
-
-On PostgreSQL or object storage, use the backup tools of the database and of the store.
+Run the new image, and its migrations (`python manage.py migrate`) before it serves requests. The guide of each deployment has the exact steps, and what to back up: [Kubernetes](docs/deployments/kubernetes/README.md#upgrading), [Docker Compose](docs/deployments/docker-compose/README.md#upgrading).
 
 ### Environment Variables
 

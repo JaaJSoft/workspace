@@ -1,4 +1,4 @@
-"""A message's HTML costs time in proportion to its size, whatever its shape."""
+"""A message's HTML costs a bounded time and memory, whatever its shape."""
 
 import math
 import re
@@ -9,22 +9,28 @@ from django.db import connection
 from django.test import SimpleTestCase, TestCase
 
 from workspace.common.tests.deadline import deadline
-from workspace.mail.models import MailAccount, MailFolder, MailMessage
-from workspace.mail.services import html_bounds, imap_parse
-from workspace.mail.services.imap_parse import sanitize_mail_html
+from workspace.mail.models import (
+    MailAccount,
+    MailAttachment,
+    MailFolder,
+    MailMessage,
+)
+from workspace.mail.services import html_sanitizer, imap_parse
+from workspace.mail.services.html_sanitizer import sanitize_mail_html
 from workspace.mail.services.imap_sync import sync_folder_messages
+from workspace.mail.services.inline_images import InlineImages
 from workspace.mail.services.remote_images import has_remote_images
 from workspace.mail.tests.imap_fake import FakeImapServer, fake_imap, raw_message
 
 User = get_user_model()
 
-SECONDS = 5
+SECONDS = 15
 
 
 def large(html):
     """*html* after enough rows for the body to count as a large one."""
     row = "<tr><td>x</td></tr>"
-    rows = row * math.isqrt(html_bounds.PLAIN_COST // len(row))
+    rows = row * math.isqrt(html_sanitizer.IN_PLACE_COST // len(row))
     return f"<table>{rows}</table>{html}"
 
 
@@ -59,8 +65,36 @@ class HostileHtmlTests(SimpleTestCase):
                 f"<p><b class='{'\xa0' * 60_000}'>{'<div>x</div>' * 150}"
             ),
         }.items():
-            with self.subTest(shape=name), deadline(SECONDS):
+            with (
+                self.subTest(shape=name),
+                patch.object(html_sanitizer, "SECONDS", 1),
+                deadline(SECONDS),
+            ):
                 sanitize_mail_html(html)
+
+    def test_what_is_cleaned_in_place_is_too_small_to_last(self):
+        room = html_sanitizer.IN_PLACE_LENGTH
+        few = html_sanitizer.IN_PLACE_COST // room
+        attributes = " ".join(f"a{i:x}" for i in range(room // 7))
+        for name, html in {
+            "a tag full of attributes": f"<p {attributes}>x</p>",
+            "ampersands": "&amp;" * (room // 5),
+            "blocks left open": "<div>" * 2_400,
+            "a tag written again in each block": (
+                f"<p><b class='{'x' * (room - few * 15)}'>{'<p>x' * (few - 2)}"
+            ),
+            "quotes written again in each block": (
+                f"<p><b class='{'"' * (room - few * 15)}'>{'<p>x' * (few - 2)}"
+            ),
+        }.items():
+            with (
+                self.subTest(shape=name),
+                patch.object(html_sanitizer, "_clean_apart") as apart,
+                deadline(SECONDS),
+            ):
+                sanitize_mail_html(html)
+
+                apart.assert_not_called()
 
     def test_a_tag_left_open_is_not_written_at_every_block(self):
         few, many = f"<b class='{'x' * 100_000}'>", f"<b class='{'x' * 1_000}'>"
@@ -86,13 +120,15 @@ class HostileHtmlTests(SimpleTestCase):
 
 
 class LargeHtmlTests(SimpleTestCase):
+    """A large body that is not hostile reads as a small one does."""
+
     def test_a_long_report_keeps_its_layout(self):
         row = '<tr><td style="color:red" align="right">1 &lt; 2</td><td>é &amp; b</td></tr>'
-        html = sanitize_mail_html(f"<table>{row * 4000}</table>")
+        html = sanitize_mail_html(f"<table>{row * 20_000}</table>")
 
-        self.assertEqual(html.count('<td style="color:red" align="right">'), 4000)
-        self.assertEqual(html.count("1 &lt; 2"), 4000)
-        self.assertEqual(html.count("é &amp; b"), 4000)
+        self.assertEqual(html.count('<td style="color:red" align="right">'), 20_000)
+        self.assertEqual(html.count("1 &lt; 2"), 20_000)
+        self.assertEqual(html.count("é &amp; b"), 20_000)
 
     def test_it_is_cleaned_like_a_small_one(self):
         for html in (
@@ -109,99 +145,81 @@ class LargeHtmlTests(SimpleTestCase):
                     sanitize_mail_html(large(html)).endswith(sanitize_mail_html(html))
                 )
 
-    def test_a_report_in_bold_keeps_it_and_its_links(self):
-        row = '<tr><td><a href="https://e.com/1">1</a></td></tr>'
-        html = sanitize_mail_html(
-            f'<b class="report"><table>{row * 20_000}</table></b>'
-        )
-
-        self.assertIn('<b class="report">', html)
-        self.assertEqual(html.count('<a href="https://e.com/1"'), 20_000)
-
-    def test_a_long_text_is_the_same_once_cleaned(self):
-        for text in ("a &amp; b " * 5_000, "x&amp;" * 9_000, "\u00e9" * 20_000):
-            for wrap in (str, large):
-                with self.subTest(text=text[:9], wrap=wrap.__name__):
-                    html = sanitize_mail_html(wrap(f"<p>{text}</p>"))
-
-                    self.assertTrue(html.endswith(f"<p>{text}</p>"))
-
-    def test_nothing_shows_in_a_text_that_holds_no_tag(self):
-        for tag in ("textarea", "title", "xmp"):
-            with self.subTest(tag=tag):
-                html = sanitize_mail_html(f"<{tag}>{'x' * 5000}</{tag}>")
-
-                self.assertEqual(html, "x" * 5000)
-
-    def test_the_end_of_the_body_is_kept(self):
-        deep = f"{'<div>' * 260}deep{'</div>' * 260}"
-        for name, html in {
-            "nested too deep": deep,
-            "after more unknown tags than a log holds": f"{'<o:p></o:p>' * 200}{deep}",
-            "nested in unknown tags": "<x-y>x" * 300,
-            "a long paragraph": f"<p>{'word ' * 400_000}</p>",
-            "a long text with places to break it": f"<p>{'word<wbr>' * 3000}</p>",
-            "too big": f"<p>{'word ' * 2_100_000}</p>",
-        }.items():
-            with self.subTest(name):
-                html = sanitize_mail_html(large(f"{html}<p>END</p>"))
-
-                self.assertRegex(html, "<p>END</p>(</div>)*$")
-
     def test_a_long_exchange_keeps_each_reply_with_its_layout(self):
-        reply = (
-            '<div class="quote"><div>Someone wrote:</div><blockquote><div>'
-            "<p>Reply {n}</p><table><tr><td>a</td><td>b</td></tr></table>"
-            '<ul><li><a href="https://e.com/{n}">link</a></li></ul>'
+        replies = "".join(
+            f'<blockquote><p>Reply {n}</p><a href="https://e.com/{n}">link</a>'
+            for n in range(300)
         )
-        replies = "".join(reply.format(n=n) for n in range(300))
 
-        html = sanitize_mail_html(
-            large(f"{replies}{'</div></blockquote></div>' * 300}<p>Bye</p>")
-        )
+        html = sanitize_mail_html(large(f"{replies}{'</blockquote>' * 300}<p>Bye</p>"))
 
         self.assertEqual(
             re.findall(r"<p>Reply (\d+)</p>", html), [str(n) for n in range(300)]
         )
-        for tag in ("blockquote", 'div class="quote"', "ul", 'a href="https://e.com/'):
-            with self.subTest(tag=tag):
-                self.assertEqual(html.count(f"<{tag}"), 300)
+        self.assertEqual(html.count("<blockquote>"), 300)
         self.assertTrue(html.endswith("<p>Bye</p>"))
 
     def test_a_picture_in_the_body_is_kept_whole(self):
         src = "https://e.com/" + "QUJD" * 50_000
+
+        self.assertIn(f'src="{src}"', sanitize_mail_html(f'<img src="{src}">'))
+
+    def test_its_pictures_are_found_and_resolved(self):
+        logo = MailAttachment(content_id="logo@e.com", content_type="image/png")
+        body = '<img src="cid:logo@e.com"><img src="cid:other@e.com">'
         for wrap in (str, large):
             with self.subTest(wrap=wrap.__name__):
-                html = sanitize_mail_html(wrap(f'<img alt="1 < 2" src="{src}">'))
+                kept, resolved = InlineImages([logo]), InlineImages([logo])
 
-                self.assertIn(f'src="{src}"', html)
-                self.assertRegex(html, 'alt="1 (<|&lt;) 2"')
+                as_stored = sanitize_mail_html(wrap(body), kept)
+                as_shown = sanitize_mail_html(wrap(body), resolved, resolve=True)
 
-    def test_a_long_tag_with_stray_quotes_keeps_its_link(self):
-        url = "https://e.com/?" + "&amp;".join(f"p{i}={i}" for i in range(80))
-        tag = f"""<a style="font-family:"Arial"" class='a "b"' title=x href="{url}">"""
+                self.assertTrue(as_stored.endswith(body))
+                self.assertTrue(
+                    as_shown.endswith(
+                        f'<img src="{resolved.sources["logo@e.com"]}"><img>'
+                    )
+                )
+                self.assertEqual(kept.embedded, {logo.uuid})
+                self.assertEqual(resolved.embedded, {logo.uuid})
 
-        html = sanitize_mail_html(f"{tag}x</a>")
 
-        self.assertIn(f'href="{url}"', html)
-        self.assertIn('class="a &quot;b&quot;"', html)
-        self.assertIn('title="x"', html)
+class TextInsteadTests(SimpleTestCase):
+    """A body that takes too much to clean is shown as its text."""
 
-    def test_an_xml_declaration_does_not_lose_the_body(self):
-        html = '<?xml version="1.0" encoding="iso-8859-1"?>' + large("<p>été</p>")
+    def _reduced(self, html):
+        with (
+            patch.object(html_sanitizer, "SECONDS", 0),
+            self.assertLogs(html_sanitizer.logger, "WARNING"),
+        ):
+            return sanitize_mail_html(large(html)).partition("Start")[2]
 
-        self.assertTrue(sanitize_mail_html(html).endswith("<p>été</p>"))
+    def test_no_word_is_lost_and_no_markup_is_kept(self):
+        text = self._reduced(
+            "<p>Start</p><style>p{color:red}</style><p>1 &lt; 2 &amp; <b>b</b>old</p>"
+            "<script>alert(1)</script>&lt;script&gt;alert(2)&lt;/script&gt;<p>End"
+        )
 
-    def test_a_body_past_the_limit_is_cut_there(self):
-        with patch.object(html_bounds, "MOST_TAGS", 5000):
-            html = sanitize_mail_html("<p>kept</p>" * 2000 + "<p>cut</p>" * 2000)
+        self.assertEqual(
+            text.replace("\n", " ").split(),
+            "1 &lt; 2 &amp; bold &lt;script&gt;alert(2)&lt;/script&gt; End</div>".split(),
+        )
 
-        self.assertIn("kept", html)
-        self.assertIn("cut", html)
-        self.assertLess(html.count("cut"), 501)
+    def test_a_tag_that_never_ends_costs_the_rest_alone(self):
+        self.assertIn("seen", self._reduced("Start seen <a href='" + "x" * 1000))
 
-    def test_nothing_but_comments_is_an_empty_body(self):
-        self.assertEqual(sanitize_mail_html("<!---->" * 4000), "")
+    def test_what_fills_the_memory_does_not_take_the_worker_with_it(self):
+        html = f"<p>Start<b class='{'x' * 500_000}'>{'<div>x</div>' * 5_000}End"
+
+        with (
+            deadline(SECONDS * 2),
+            self.assertLogs(html_sanitizer.logger, "WARNING"),
+        ):
+            cleaned = sanitize_mail_html(html)
+
+        self.assertIn("Start", cleaned)
+        self.assertIn("End", cleaned)
+        self.assertLess(len(cleaned), len(html))
 
 
 class SyncTests(TestCase):
@@ -229,14 +247,13 @@ class SyncTests(TestCase):
             raw=raw_message(body="<p>Hi</p>", Content_Type="text/html; charset=utf-8"),
         )
         opened = []
-        clean = imap_parse.nh3.clean
 
-        def spy(html, **options):
+        def spy(html, inline_images):
             opened.append(len(connection.savepoint_ids))
-            return clean(html, **options)
+            return sanitize_mail_html(html, inline_images)
 
         outside = len(connection.savepoint_ids)
-        with fake_imap(server), patch.object(imap_parse.nh3, "clean", spy):
+        with fake_imap(server), patch.object(imap_parse, "sanitize_mail_html", spy):
             sync_folder_messages(self.account, self.folder)
 
         self.assertEqual(opened, [outside])

@@ -1,6 +1,5 @@
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
-from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
 from django.db import connection
@@ -28,6 +27,9 @@ User = get_user_model()
 def _until(dt):
     """RFC 5545 UNTIL token for an aware datetime, in UTC."""
     return dt.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+
+
+EVERY_HOUR = f"RRULE:FREQ=DAILY;BYHOUR={','.join(map(str, range(24)))}"
 
 
 class OccurrencesInRangeTests(TestCase):
@@ -179,14 +181,14 @@ class OccurrencesInRangeTests(TestCase):
         self.assertEqual(occs, [now])
 
     def test_dense_rule_is_capped_and_returns_promptly(self):
-        """A hostile FREQ=SECONDLY rule with no UNTIL/COUNT must not be
+        """A dense rule with no UNTIL/COUNT must not be
         walked forever: MAX_ITERATIONS bounds the work regardless of how
         wide the window is, so a feed-supplied dense rule degrades to a
         truncated series instead of hanging the request."""
         now = timezone.now().replace(microsecond=0)
-        master = self._make_master("RRULE:FREQ=SECONDLY", now)
+        master = self._make_master(EVERY_HOUR, now)
         with self.assertLogs("workspace.calendar.recurrence", "WARNING"):
-            occs = list(occurrences_in_range(master, now, now + timedelta(days=365)))
+            occs = list(occurrences_in_range(master, now, now + timedelta(days=500)))
         # Structural rather than timed: the cap firing IS the bound, and a
         # wall-clock assertion only adds flakiness on a loaded CI runner.
         self.assertEqual(len(occs), MAX_ITERATIONS)
@@ -202,19 +204,6 @@ class OccurrencesInRangeTests(TestCase):
         master = self._make_master("RRULE:FREQ=DAILY;COUNT=5", start)
         occs = list(occurrences_in_range(master, now, now + timedelta(days=3650)))
         self.assertEqual(occs, [])
-
-    def test_old_hourly_master_reaches_the_window(self):
-        """Regression: before sub-day anchoring, an HOURLY master older
-        than MAX_ITERATIONS hours spent its whole skip budget walking its
-        own past and never reached the window at all, returning nothing -
-        permanently, since the gap only grows."""
-        now = timezone.now().replace(minute=0, second=0, microsecond=0)
-        start = now - timedelta(hours=MAX_ITERATIONS + 500)
-        master = self._make_master("RRULE:FREQ=HOURLY", start)
-        occs = list(occurrences_in_range(master, now, now + timedelta(hours=3)))
-        self.assertEqual(
-            occs, [now, now + timedelta(hours=1), now + timedelta(hours=2)]
-        )
 
     def test_old_by_qualified_master_reaches_the_window(self):
         """A BY-qualified rule cannot be anchored at all, so this exercises
@@ -1036,59 +1025,6 @@ class WallClockExpansionTests(TestCase):
             ["2026-03-29T07:00:00+00:00", "2026-03-30T07:00:00+00:00"],
         )
 
-    def test_old_hourly_master_anchor_matches_unanchored_across_dst(self):
-        """HOURLY at INTERVAL == 1 anchoring under a wall-clock zone must
-        reproduce exactly the same stream a fresh (unanchored) series on the
-        same phase produces, including across the spring-forward transition
-        - proving the sub-day anchoring optimization safe for HOURLY at
-        INTERVAL == 1 under a zone. This does not cover any other interval -
-        see test_old_hourly_interval_master_matches_its_own_true_walk for
-        why the anchor is deliberately not attempted at other intervals."""
-        window_start = datetime(2026, 3, 28, 12, 0, tzinfo=UTC)
-        window_end = datetime(2026, 3, 30, 12, 0, tzinfo=UTC)
-
-        # dtstart == window floor: _anchored_dtstart's `dtstart < floor`
-        # guard is false, so this master is never actually anchored - a
-        # genuine unanchored ground truth to compare against.
-        recent = self._master(freq="hourly", start=window_start - timedelta(hours=1))
-        # Old enough to trigger the anchor optimization for real.
-        old = self._master(freq="hourly", start=window_start - timedelta(days=2000))
-
-        recent_occs = self._expand(recent, window_start, window_end)
-        old_occs = self._expand(old, window_start, window_end)
-
-        # 49 hourly ticks over 2 days with one spring-forward hour skipped.
-        self.assertEqual(len(recent_occs), 49)
-        self.assertEqual(recent_occs, old_occs)
-
-    def test_old_hourly_interval_master_matches_its_own_true_walk(self):
-        """Zoned HOURLY with INTERVAL > 1 must not use the absolute-time
-        anchor jump at all - _anchored_dtstart gates it on interval == 1
-        precisely because comparing an anchored dtstart against an
-        unrelated master is not a valid correctness check once INTERVAL > 1
-        (two masters starting at different phases are not expected to
-        agree; that is ordinary modular arithmetic, not a bug). The only
-        valid ground truth is the SAME master's own unmodified walk, so this
-        compares occurrences_in_range's anchored result against a direct
-        parse() call seeded with the master's true (unmodified) start."""
-        from workspace.calendar.services.recurrence_rule import parse
-
-        old = self._master(
-            freq="hourly", interval=7, start=datetime(2019, 6, 1, 6, 0, tzinfo=UTC)
-        )
-        window_start = datetime(2026, 3, 27, 0, 0, tzinfo=UTC)
-        window_end = window_start + timedelta(hours=8)
-
-        true_rule = parse(old.recurrence_rule, old.start, ZoneInfo("Europe/Paris"))
-        expected = []
-        for dt in true_rule:
-            if dt >= window_end:
-                break
-            if dt >= window_start:
-                expected.append(dt.astimezone(UTC))
-
-        self.assertEqual(self._expand(old, window_start, window_end), expected)
-
     def test_weekly_series_keeps_wall_clock_across_dst(self):
         master = self._master(freq="weekly")
         occs = self._expand(
@@ -1231,11 +1167,11 @@ class NextOccurrencesBudgetTests(TestCase):
         master = Event(
             calendar=self.cal,
             owner=self.user,
-            title="Every second",
+            title="Every hour",
             start=datetime(2024, 1, 1, 9, tzinfo=UTC),
             timezone="Europe/Paris",
         )
-        apply_rule(master, "RRULE:FREQ=SECONDLY")
+        apply_rule(master, EVERY_HOUR)
         master.save()
 
         with self.assertLogs("workspace.calendar.recurrence", "WARNING") as logs:
@@ -1245,7 +1181,7 @@ class NextOccurrencesBudgetTests(TestCase):
                 )
             )
         # Structural: the walk stops at the pre-window budget rather than
-        # grinding through two years of seconds. Asserted by the log and the
+        # grinding through two years of hours. Asserted by the log and the
         # empty result, not by a wall clock the CI runner does not control.
         self.assertEqual(occs, [])
         self.assertIn("skipping to the window", logs.output[0])

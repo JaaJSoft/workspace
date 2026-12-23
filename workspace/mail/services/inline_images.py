@@ -5,28 +5,14 @@ message is read, against that message's attachments only: an id that names
 none of them is dropped, so a body can never point at another message's part.
 """
 
-from urllib.parse import unquote
-
 from django.urls import reverse
-
-
-def _content_id(reference):
-    """The Content-ID a ``cid:`` URL names: percent-decoded, no brackets."""
-    return unquote(reference[4:]).strip().strip("<>").strip()
-
-
-def is_cid(value):
-    return value[:4].lower() == "cid:"
 
 
 class InlineImages:
     """Maps the ``cid:`` references of one message to its stored attachments.
 
-    ``resolve`` is an nh3 ``attribute_filter``. An image source becomes the
-    attachment's download URL, and any other ``cid:`` reference (an unknown
-    id, a link) is dropped. The attachments it resolved end up in
-    ``embedded``, by UUID. ``note`` fills ``embedded`` the same way and leaves
-    every reference as it is.
+    ``sources`` is the address of each part a body may show, by Content-ID.
+    The attachments the body does show end up in ``embedded``, by UUID.
     """
 
     def __init__(self, attachments):
@@ -39,17 +25,19 @@ class InlineImages:
                 self._by_content_id.setdefault(content_id, attachment)
         self.embedded = set()
 
-    def resolve(self, tag, attr, value):
-        if not is_cid(value):
-            return value
-        if tag != "img" or attr != "src":
-            return None
-        attachment = self._by_content_id.get(_content_id(value))
-        if attachment is None:
-            return None
-        self.embedded.add(attachment.uuid)
-        return reverse("mail-attachment-content", kwargs={"uuid": attachment.uuid})
+    @property
+    def sources(self):
+        return {
+            content_id: reverse(
+                "mail-attachment-content", kwargs={"uuid": attachment.uuid}
+            )
+            for content_id, attachment in self._by_content_id.items()
+        }
 
-    def note(self, tag, attr, value):
-        self.resolve(tag, attr, value)
-        return value
+    def mark(self, content_ids):
+        """Take note of the *content_ids* a body shows."""
+        self.embedded.update(
+            self._by_content_id[content_id].uuid
+            for content_id in content_ids
+            if content_id in self._by_content_id
+        )

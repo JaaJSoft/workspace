@@ -1,6 +1,6 @@
 """The body of a message, as it is shown."""
 
-from .imap_parse import sanitize_mail_html
+from .html_sanitizer import sanitize_mail_html
 from .inline_images import InlineImages
 from .remote_images import has_remote_images
 
@@ -13,7 +13,7 @@ def rendered_body(message):
     today's rules; its ``cid:`` pictures point at the parts that hold them.
     """
     inline_images = InlineImages(message.attachments.all())
-    html = sanitize_mail_html(message.body_html, attribute_filter=inline_images.resolve)
+    html = sanitize_mail_html(message.body_html, inline_images, resolve=True)
     return {
         "text": message.body_text,
         "html": html,

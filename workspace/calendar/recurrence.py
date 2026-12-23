@@ -13,103 +13,34 @@ from .services.timezones import event_timezone
 
 logger = logging.getLogger(__name__)
 
-_FIXED_STEP = {
-    "daily": timedelta(days=1),
-    "weekly": timedelta(weeks=1),
-    "hourly": timedelta(hours=1),
-    "minutely": timedelta(minutes=1),
-    "secondly": timedelta(seconds=1),
-}
-
-# DAILY/WEEKLY under a zone step whole local calendar days (see
-# _anchored_dtstart) - the only frequencies where that math applies.
-_FIXED_STEP_DAYS = {
-    "daily": 1,
-    "weekly": 7,
-}
-
-# Sub-day frequency proven safe to anchor by plain (absolute) timedelta
-# arithmetic even under a wall-clock zone - and ONLY at INTERVAL == 1 (see
-# the interval == 1 check at the call site below). Proof: swept every hour
-# across both a spring-forward and a fall-back Europe/Paris transition, at
-# several minute offsets, and the anchored stream matched a fresh series on
-# the same phase in every case (672 combinations, zero mismatches) - see
-# test_old_hourly_master_anchor_matches_unanchored_across_dst. No interval
-# other than 1 has an equivalent proof, so HOURLY at any other interval,
-# MINUTELY at any interval, and SECONDLY at any interval all fall back to
-# the true start under a zone and rely on the skip budget in
-# occurrences_in_range instead - see
-# test_old_hourly_interval_master_matches_its_own_true_walk for why that
-# fallback, not a wider anchor, is the correct default absent a proof. All
-# of them still anchor under UTC (tz is None), where there is no DST to get
-# wrong.
-_ABSOLUTE_STEP_UNDER_TZ = {"hourly"}
-
-
-def _anchored_dtstart(master, floor, tz, frequency, interval):
-    """Return the series dtstart advanced to the last in-phase occurrence
-    at or before *floor*.
-
-    Iterating an rrule walks the series occurrence by occurrence from dtstart,
-    so a years-old daily master costs hundreds of discarded iterations per
-    expansion. Re-anchoring dtstart keeps the exact same occurrence stream
-    while skipping the pre-window walk.
-
-    Without *tz* (legacy UTC series) every fixed-step frequency anchors by
-    plain timedelta arithmetic - there is no DST to get wrong. With *tz*,
-    DAILY/WEEKLY anchor by stepping whole local calendar days and
-    reattaching the original local time (a fixed timedelta would drift
-    across DST transitions); HOURLY at INTERVAL == 1 anchors the same way as
-    the tz-less case (proven equivalent for exactly that one combination,
-    see ``_ABSOLUTE_STEP_UNDER_TZ``). Every other zoned combination - HOURLY
-    at any other interval, MINUTELY at any interval, SECONDLY at any
-    interval, and everything ``is_simple_stepping`` rejects (monthly,
-    yearly, BY- and COUNT-qualified rules) - keeps the true start instead.
-    """
-    if tz is None:
-        dtstart = master.start
-        fixed_step = _FIXED_STEP.get(frequency)
-        if fixed_step and dtstart < floor:
-            step = fixed_step * interval
-            dtstart += ((floor - dtstart) // step) * step
-        return dtstart
-
-    dtstart = master.start.astimezone(tz)
-
-    step_days = _FIXED_STEP_DAYS.get(frequency)
-    if step_days and dtstart < floor:
-        step = step_days * interval
-        days = (floor.astimezone(tz).date() - dtstart.date()).days
-        if days > 0:
-            anchored_date = dtstart.date() + timedelta(days=(days // step) * step)
-            dtstart = datetime.combine(anchored_date, dtstart.time(), tzinfo=tz)
-        return dtstart
-
-    if frequency in _ABSOLUTE_STEP_UNDER_TZ and interval == 1 and dtstart < floor:
-        step = _FIXED_STEP[frequency] * interval
-        dtstart += ((floor - dtstart) // step) * step
-    return dtstart
+_STEP_DAYS = {"daily": 1, "weekly": 7}
 
 
 def _anchor(master, floor, tz):
-    """Series dtstart, advanced to just before *floor* when that is safe.
+    """Series dtstart, advanced to about *floor* when that is safe.
 
-    Walking an rrule from a years-old dtstart costs hundreds of discarded
-    iterations per expansion, so re-anchoring is worth keeping. The algebra
-    assumes a fixed timedelta step, which only holds for DAILY, WEEKLY,
-    HOURLY, MINUTELY and SECONDLY rules with no BY parts and no COUNT (COUNT
+    Iterating an rrule walks the series occurrence by occurrence from dtstart,
+    so a years-old daily master costs hundreds of discarded iterations per
+    expansion. Moving dtstart by a whole number of steps gives the exact same
+    stream without the pre-window walk.
+
+    That holds for DAILY and WEEKLY rules with no BY parts and no COUNT (COUNT
     is measured from dtstart, so moving it forward would fabricate
-    occurrences past the real end of the series) - everything else keeps the
-    true start and is bounded by calendar stepping, or the skip budget in
-    ``occurrences_in_range``, anyway.
+    occurrences past the real end of the series). They step whole local
+    calendar days at the original local time, since a fixed timedelta would
+    drift across DST transitions. Everything else keeps the true start and is
+    bounded by the skip budget in ``occurrences_in_range``.
     """
     if not is_simple_stepping(master.recurrence_rule):
         return master.start
-    components = simple_stepping_frequency(master.recurrence_rule)
-    if components is None:
-        return master.start
-    frequency, interval = components
-    return _anchored_dtstart(master, floor, tz, frequency, interval)
+    frequency, interval = simple_stepping_frequency(master.recurrence_rule)
+    dtstart = master.start.astimezone(tz or UTC)
+    step = _STEP_DAYS[frequency] * interval
+    days = (floor.astimezone(dtstart.tzinfo).date() - dtstart.date()).days
+    if days <= 0:
+        return dtstart
+    anchored_date = dtstart.date() + timedelta(days=(days // step) * step)
+    return datetime.combine(anchored_date, dtstart.time(), tzinfo=dtstart.tzinfo)
 
 
 def _iteration_cap_warning(master, phase):
@@ -146,14 +77,11 @@ def occurrences_in_range(master, range_start, range_end):
     Two independent MAX_ITERATIONS budgets guard the walk: one for
     candidates before the window floor, one for candidates at or after it.
     Splitting them matters - a series the anchor could not reach
-    (BY-qualified, monthly, yearly, or a fixed-step rule anchoring does not
-    cover) still pays for walking its own history, and that walk must not
+    (BY-qualified, monthly, yearly) still pays for walking its own history, and that walk must not
     steal budget from the in-window occurrences the caller actually wants.
     Only a series genuinely too dense to reach the window even after
     anchoring trips the first budget; only a series genuinely too dense
-    inside the window trips the second - a hostile feed-supplied
-    FREQ=SECONDLY with no UNTIL/COUNT is the case that really does trip the
-    second one.
+    inside the window trips the second.
     """
     duration = (master.end - master.start) if master.end else None
     # An occurrence starting before the window can still spill into it.
@@ -197,10 +125,8 @@ def next_occurrences_after(master, after, limit=None):
 
     Two MAX_ITERATIONS budgets, for the same reason ``occurrences_in_range``
     has two. Delegating the skip to ``rule.xafter`` looks cheaper and is the
-    trap: dateutil's own walk to *after* is unbounded, so a dense series the
-    anchor cannot reach (zoned SECONDLY, MINUTELY, HOURLY at INTERVAL > 1)
-    burns seconds per day of series age before the first yield - and a budget
-    counting yielded items never fires, because nothing is ever yielded.
+    trap: dateutil's own walk to *after* is unbounded, and a budget counting
+    yielded items never fires while nothing is yielded.
     """
     tz = event_timezone(master)
     rule = parse(master.recurrence_rule, _anchor(master, after, tz), tz)

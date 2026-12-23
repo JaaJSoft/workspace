@@ -8,101 +8,18 @@ from datetime import UTC, datetime
 from email.parser import BytesHeaderParser
 from email.utils import getaddresses, parsedate_to_datetime
 
-import nh3
 from django.core.files.base import ContentFile
 from django.db import transaction
 
 from workspace.common.logging import scrub
 
 from .addresses import sender_columns
-from .html_bounds import bounded_html
+from .html_sanitizer import sanitize_mail_html
 from .html_text import html_to_text
 from .imap_messages import ANSWERED, DRAFT, FLAGGED, SEEN
 from .inline_images import InlineImages
 
 logger = logging.getLogger(__name__)
-
-# HTML sanitisation whitelist
-NH3_ALLOWED_TAGS = {
-    "a",
-    "abbr",
-    "b",
-    "blockquote",
-    "br",
-    "code",
-    "dd",
-    "del",
-    "div",
-    "dl",
-    "dt",
-    "em",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "hr",
-    "i",
-    "img",
-    "li",
-    "ol",
-    "p",
-    "pre",
-    "q",
-    "s",
-    "span",
-    "strong",
-    "sub",
-    "sup",
-    "table",
-    "tbody",
-    "td",
-    "tfoot",
-    "th",
-    "thead",
-    "tr",
-    "u",
-    "ul",
-}
-
-# class and style stay: the body is rendered in a frame of its own, which the
-# app's stylesheets do not reach and out of which no style can draw.
-NH3_ALLOWED_ATTRIBUTES = {
-    "*": {"class", "style", "dir", "lang"},
-    "a": {"href", "title"},
-    "img": {"src", "alt", "width", "height", "title"},
-    "td": {"colspan", "rowspan", "align", "valign"},
-    "th": {"colspan", "rowspan", "align", "valign"},
-    "table": {"border", "cellpadding", "cellspacing", "width"},
-}
-
-# Every link leaves the message's frame for a new tab: a target naming the
-# frame itself would load the linked page in the middle of the app.
-NH3_SET_ATTRIBUTES = {"a": {"target": "_blank"}}
-
-# cid: points at a part of the message itself (RFC 2392). The stored body keeps
-# it; services/inline_images resolves it on read.
-NH3_URL_SCHEMES = nh3.ALLOWED_URL_SCHEMES | {"cid"}
-
-
-def sanitize_mail_html(html, attribute_filter=None):
-    """Clean an email's HTML body down to what the message frame renders.
-
-    nh3 also gives every link ``rel="noopener noreferrer"``. ``cid:``
-    references are kept as they are, unless ``attribute_filter`` (a method
-    of the message's ``InlineImages``) rewrites them.
-    """
-    if not html:
-        return ""
-    return nh3.clean(
-        bounded_html(html, NH3_ALLOWED_TAGS),
-        tags=NH3_ALLOWED_TAGS,
-        attributes=NH3_ALLOWED_ATTRIBUTES,
-        set_tag_attribute_values=NH3_SET_ATTRIBUTES,
-        url_schemes=NH3_URL_SCHEMES,
-        attribute_filter=attribute_filter,
-    )
 
 
 def _text(value):
@@ -396,7 +313,7 @@ def _parse_message(raw_email, account, folder, uid, flags, known_uids=None):
     inline_images = InlineImages(attachments)
     body_html = sanitize_mail_html(
         "\n".join(html for html in html_parts if html),
-        attribute_filter=inline_images.note,
+        inline_images,
     )
     if not body_text:
         body_text = html_to_text(body_html)

@@ -640,8 +640,9 @@ test('a card button opens the menu under itself, on the links of its action', ()
 test('an entry links to its own target, and to none while it differs from the saved one', () => {
   const ctx = load();
   const panel = ctx.personPanel();
-  panel.actions = [EMAIL_ACTION, { id: 'edit', targets: [] }];
   const entry = { value: 'b@x.io', type: 'home' };
+  panel.person = { uuid: 'p1', emails: [{ value: 'a@x.io', type: 'work' }, entry] };
+  panel.actions = [EMAIL_ACTION, { id: 'edit', targets: [] }];
   assert.deepEqual(Array.from(panel.entryLinks('emails', entry)).map((l) => l.url), ['/mail?compose=b']);
   assert.equal(panel.entryLinks('phones', entry).length, 0);
   entry.value = 'new@x.io';
@@ -649,11 +650,51 @@ test('an entry links to its own target, and to none while it differs from the sa
   assert.deepEqual(Array.from(panel.linkActions()).map((a) => a.id), ['write_email']);
 });
 
+test('a card button drops the links of the details that changed, and keeps its place', () => {
+  const panel = load().personPanel();
+  panel.person = { uuid: 'p1', emails: [{ value: 'a@x.io', type: 'work' }, { value: 'b@x.io', type: 'home' }] };
+  const chat = { id: 'send_message', targets: [{ url: '/chat', label: 'Bob', kind: '', entry: null }] };
+  panel.actions = [EMAIL_ACTION, chat];
+  const shown = () => Array.from(panel.linkActions(), (a) => [a.id, a.several, a.targets.length]);
+  assert.deepEqual(shown(), [['write_email', true, 2], ['send_message', false, 1]]);
+  panel.person.emails[0].value = 'new@x.io';
+  assert.deepEqual(shown(), [['write_email', true, 1], ['send_message', false, 1]]);
+  panel.person.emails = [];
+  assert.deepEqual(shown(), [['write_email', true, 0], ['send_message', false, 1]]);
+});
+
+test('a number links from the entry of its own type', () => {
+  const panel = load().personPanel();
+  panel.actions = [{
+    id: 'call', targets: [{ url: 'tel:01', kind: 'phones', entry: { value: '01', type: 'work' } }],
+  }];
+  assert.equal(panel.entryLinks('phones', { value: '01', type: 'work' }).length, 1);
+  assert.equal(panel.entryLinks('phones', { value: '01', type: 'fax' }).length, 0);
+});
+
+test('a picker left open follows the links read after a save, or closes', () => {
+  const app = load().peopleApp({});
+  const event = { currentTarget: { getBoundingClientRect: () => ({ left: 0, bottom: 0 }) } };
+  const open = () => app.openTargetMenu(event, { uuid: 'p1', name: 'Bob' }, EMAIL_ACTION);
+  const saved = { ...EMAIL_ACTION, targets: [{ ...EMAIL_ACTION.targets[0], label: 'new@x.io' }] };
+  open();
+  app.syncCtxMenu('p2', null);
+  assert.equal(app.ctxMenuTargets().length, 2);
+  app.syncCtxMenu('p1', [saved]);
+  assert.deepEqual(Array.from(app.ctxMenuTargets(), (t) => t.label), ['new@x.io']);
+  app.syncCtxMenu('p1', [{ id: 'edit', targets: [] }]);
+  assert.equal(app.ctxMenu.open, false);
+  open();
+  app.syncCtxMenu('p1', null);
+  assert.equal(app.ctxMenu.open, false);
+});
+
 test('saving an entry asks again what the contact offers', async () => {
   const { impl, calls } = deferredFetch();
   const ctx = load(impl);
   const panel = ctx.personPanel();
   panel.person = { uuid: 'p1', phones: [{ value: '06', type: 'cell' }] };
+  panel.syncCtxMenu = () => {};
   panel.actions = [{ id: 'edit', targets: [] }];
   panel.saveEntries('phones');
   calls[0].resolve({ ok: true, json: async () => ({ phones: panel.person.phones }) });
@@ -667,6 +708,7 @@ test('saving an entry asks again what the contact offers', async () => {
 test('a refused refresh keeps the actions the card already has', async () => {
   const ctx = load(() => Promise.resolve({ ok: false }));
   const panel = ctx.personPanel();
+  panel.syncCtxMenu = () => {};
   panel.actions = [{ id: 'edit', targets: [] }];
   await panel.refreshActions();
   assert.equal(panel.can('edit'), true);

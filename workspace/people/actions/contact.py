@@ -34,6 +34,8 @@ class CallAction(EntryAction):
     label = pgettext_lazy("contact action", "Call")
     icon = "phone"
     kind = "phones"
+    # The type too: one number can be both a phone and a fax.
+    entry_keys = ("value", "type")
     order = 20
 
     def entry_url(self, entry):

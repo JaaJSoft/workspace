@@ -67,8 +67,22 @@ class ContactActionsTests(PlaywrightTestCase):
         expect(links).to_have_count(2)
         number = panel.locator('input[x-model="entry.value"]').nth(2)
         number.fill("07 00 00 00 00")
-        expect(links).to_have_count(1)
+        expect(links).to_have_count(0)
+        expect(self.buttons).to_contain_text("Call")
         number.press("Tab")
         expect(links).to_have_count(2)
         expect(links.nth(0)).to_have_attribute("href", "tel:0700000000")
         expect(links.nth(1)).to_have_attribute("href", "tel:0700000000")
+
+    def test_a_refresh_that_fails_leaves_no_link_to_the_old_value(self):
+        panel = self.page.locator("#person-panel")
+        links = panel.locator('a[href^="tel:"]')
+        expect(links).to_have_count(2)
+        self.page.route("**/people/available-actions", lambda route: route.abort())
+        number = panel.locator('input[x-model="entry.value"]').nth(2)
+        number.fill("07 00 00 00 00")
+        with self.page.expect_request_finished(
+            lambda request: request.method == "PATCH"
+        ):
+            number.press("Tab")
+        expect(links).to_have_count(0)

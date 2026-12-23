@@ -151,6 +151,19 @@ class ContactActionTests(APITestCase):
         self.assertEqual(self.urls(action), ["tel:+33612345678"])
         self.assertNotIn("call", self.offered(phones=[{"value": "1", "type": "fax"}]))
 
+    def test_a_number_that_is_also_a_fax_is_linked_from_the_phone_alone(self):
+        number = "01 02 03 04 05"
+        action = self.offered(
+            phones=[
+                {"value": number, "type": "work"},
+                {"value": number, "type": "fax"},
+            ]
+        )["call"]
+        self.assertEqual(
+            [target["entry"] for target in action["targets"]],
+            [{"value": number, "type": "work"}],
+        )
+
     def test_dialable(self):
         for written, dialed in [
             ("06.12-34 56/78", "0612345678"),

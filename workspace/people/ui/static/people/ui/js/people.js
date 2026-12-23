@@ -262,6 +262,21 @@ window.peopleApp = function peopleApp(config) {
       };
     },
 
+    // A menu left open on a contact whose details were just saved lists the
+    // new links, or closes when they are not known.
+    syncCtxMenu(uuid, actions) {
+      const menu = this.ctxMenu;
+      if (!menu.open || menu.type !== 'person' || menu.data.uuid !== uuid) return;
+      const picking = menu.picking && (actions || []).find((a) => a.id === menu.picking.id);
+      if (!actions || (menu.picking && !picking?.targets.length)) {
+        this.closeCtxMenu();
+        return;
+      }
+      this._menuGeneration += 1;
+      menu.actions = actions;
+      menu.picking = picking;
+    },
+
     // `edit` is what unlocks the inline fields, not something to click: a
     // row's click already opens the contact.
     ctxMenuRows() {
@@ -648,18 +663,29 @@ window.personPanel = function personPanel() {
       return this.actions.some((a) => a.id === id);
     },
 
-    // The actions that are links: a button each at the top of the card.
-    linkActions() {
-      return this.actions.filter((a) => a.targets.length > 0);
+    // Whether a link was made from what this entry holds now. An entry the
+    // user is changing matches none until it is saved and the links are read
+    // again, so a link never opens an address the card no longer shows.
+    _madeFrom(target, kind, entry) {
+      return target.kind === kind
+        && Object.keys(target.entry).every((key) => target.entry[key] === (entry[key] || ''));
     },
 
-    // The same links, next to the value they were made from. An entry the
-    // user is changing matches none until it is saved, so a link never opens
-    // an address the field no longer shows.
+    // The actions that are links: a button each on the card. One whose links
+    // are all out of date keeps its place with none left to follow.
+    linkActions() {
+      return this.actions.filter((a) => a.targets.length > 0).map((action) => ({
+        ...action,
+        several: action.targets.length > 1,
+        targets: action.targets.filter((t) =>
+          !t.kind || this.person[t.kind].some((entry) => this._madeFrom(t, t.kind, entry))),
+      }));
+    },
+
+    // The same links, next to the value they were made from.
     entryLinks(kind, entry) {
       return this.actions.flatMap((action) => {
-        const target = action.targets.find((t) =>
-          t.kind === kind && Object.keys(t.entry).every((key) => t.entry[key] === entry[key]));
+        const target = action.targets.find((t) => this._madeFrom(t, kind, entry));
         return target ? [{ id: action.id, label: action.label, icon: action.icon, url: target.url }] : [];
       });
     },
@@ -669,7 +695,9 @@ window.personPanel = function personPanel() {
       this._actionsGen += 1;
       const generation = this._actionsGen;
       const actions = await window.peopleHelpers.fetchActions(this.person.uuid);
-      if (actions && generation === this._actionsGen) this.actions = actions;
+      if (generation !== this._actionsGen) return;
+      if (actions) this.actions = actions;
+      this.syncCtxMenu(this.person.uuid, actions);
     },
 
     // Reached from the page's context menu (people-panel-run) for the

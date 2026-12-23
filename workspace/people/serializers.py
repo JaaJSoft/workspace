@@ -237,7 +237,7 @@ ACTION_TARGETS_SCHEMA = {
                 "type": "object",
                 "nullable": True,
                 "additionalProperties": {"type": "string"},
-                "description": "The entry of that field, without its type.",
+                "description": "What tells the entry from the others of that field.",
             },
         },
         "required": ["url", "label", "hint", "kind", "entry"],

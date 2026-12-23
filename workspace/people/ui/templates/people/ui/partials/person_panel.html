@@ -179,11 +179,13 @@
           <div class="flex gap-1 sm:gap-2">
             <template x-for="action in linkActions()" :key="action.id">
               <div class="contents">
-                <template x-if="action.targets.length === 1">
+                <template x-if="!action.several">
                   <a
                     class="btn h-auto flex-1 min-w-0 max-w-24 flex-col flex-nowrap gap-1 px-0 py-2 text-xs font-medium"
-                    :href="action.targets[0].url"
-                    :target="peopleHelpers.linkFrame(action.targets[0].url)"
+                    :class="{ 'btn-disabled': !action.targets.length }"
+                    :aria-disabled="!action.targets.length"
+                    :href="action.targets[0]?.url"
+                    :target="peopleHelpers.linkFrame(action.targets[0]?.url)"
                     :title="action.label"
                     :aria-label="action.label"
                   >
@@ -191,11 +193,12 @@
                     <span class="truncate max-w-full" x-text="action.short_label"></span>
                   </a>
                 </template>
-                <template x-if="action.targets.length > 1">
+                <template x-if="action.several">
                   <button
                     type="button"
                     class="btn h-auto flex-1 min-w-0 max-w-24 flex-col flex-nowrap gap-1 px-0 py-2 text-xs font-medium relative"
                     aria-haspopup="menu"
+                    :disabled="!action.targets.length"
                     :title="action.label"
                     :aria-label="action.label"
                     @click.stop="openTargetMenu($event, { uuid: person.uuid, name: person.display_name, scope: person.scope }, action)"

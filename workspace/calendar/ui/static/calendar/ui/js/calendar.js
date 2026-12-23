@@ -73,6 +73,10 @@ window.calendarApp = function calendarApp() {
     selectedMembers: [],
     selectedGuests: [],
     inviteeNotice: '',
+    // Address book lookups the form is waiting for, and which opening of the
+    // form they belong to.
+    resolvingInvitees: 0,
+    _inviteesFor: 0,
     saving: false,
     deleting: false,
     loadingEvent: false,

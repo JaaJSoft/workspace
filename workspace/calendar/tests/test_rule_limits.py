@@ -108,6 +108,13 @@ class EndlessRuleTests(SimpleTestCase):
             with self.subTest(rule=rule):
                 self.assertEqual(list(parse(rule, START)), [])
 
+    def test_a_rule_counted_down_to_nothing_leaves_the_other_dates(self):
+        rule = "RRULE:FREQ=DAILY;COUNT=0\nRDATE:20260301T090000Z"
+
+        self.assertEqual(
+            list(parse(rule, START)), [datetime(2026, 3, 1, 9, tzinfo=UTC)]
+        )
+
     def test_a_rule_too_dense_to_be_a_calendar_s_is_refused(self):
         for rule in (
             "RRULE:FREQ=HOURLY;INTERVAL=5",

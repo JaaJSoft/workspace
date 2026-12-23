@@ -378,12 +378,13 @@ def _density_refusal(body):
 
 
 def _ever_matches(body, anchor):
-    """Whether an RRULE names days that exist, whatever its UNTIL leaves of them.
+    """Whether an RRULE names days that exist, whatever its bound leaves of them.
 
     One that does not is walked to the year 9999 each time it is read.
     """
     parts = _recur_parts(body)
-    parts.pop("UNTIL", None)
+    for bound in ("COUNT", "UNTIL"):
+        parts.pop(bound, None)
     rule = rrulestr(vRecur(parts).to_ical().decode(), dtstart=anchor)
     return next(iter(rule), None) is not None
 

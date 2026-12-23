@@ -35,6 +35,7 @@ class DenseRulesMigrationTests(TestCase):
             "\n".join(["RRULE:FREQ=DAILY;COUNT=2"] * 6),
             "RRULE:FREQ=DAILY",
             "FREQ=WEEKLY;COUNT=4",
+            "RRULE:FREQ=DAILY;COUNT=0\nRDATE:20260301T090000Z",
             'RRULE;X-NOTE="FREQ=SECONDLY":FREQ=DAILY;COUNT=2',
             "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1",
             "RRULE:FREQ=DAILY;COUNT=2\nRDATE:20260301T090000Z",

@@ -144,7 +144,7 @@ kubectl apply -f ingress.yaml
 
 ## Storage
 
-A single `PersistentVolumeClaim` (`workspace-data`, 10Gi, `ReadWriteOnce`) is mounted at `/app/data` and contains:
+A single `PersistentVolumeClaim` (`workspace-data`, 50Gi, `ReadWriteOnce`) is mounted at `/app/data` and contains:
 
 - The SQLite database (`db.sqlite3`)
 - User-uploaded files

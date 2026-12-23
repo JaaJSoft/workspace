@@ -3,7 +3,7 @@ name: Run Tests
 # Docs-only changes (markdown, docs/, issue and PR templates, licence...)
 # never reach a test, so they don't trigger the suite. CHANGELOG.md is the
 # exception: core.changelog parses it at runtime and its tests read the real
-# file, and so is the compose file core.tests.test_docker_compose reads.
+# file, and so are the deployment examples, which core.tests reads as well.
 # Anything shipped only in the Docker image (Dockerfile, .dockerignore)
 # is covered by the Docker workflow instead. Order matters: a later positive
 # pattern re-includes a path a previous negative one excluded.
@@ -20,7 +20,8 @@ on:
       - '!**.md'
       - 'CHANGELOG.md'
       - '!docs/**'
-      - 'docs/deployments/docker-compose/docker-compose.yml'
+      - 'docs/deployments/**/*.yml'
+      - 'docs/deployments/**/*.yaml'
       - '!LICENSE'
       - '!.github/**'
       - '.github/workflows/tests.yml'
@@ -44,7 +45,8 @@ on:
       - '!**.md'
       - 'CHANGELOG.md'
       - '!docs/**'
-      - 'docs/deployments/docker-compose/docker-compose.yml'
+      - 'docs/deployments/**/*.yml'
+      - 'docs/deployments/**/*.yaml'
       - '!LICENSE'
       - '!.github/**'
       - '.github/workflows/tests.yml'

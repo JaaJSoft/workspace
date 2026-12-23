@@ -1,6 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.db import DEFAULT_DB_ALIAS, transaction
-from django.db.models import CharField, Q, Value
+from django.db.models import CharField, Exists, OuterRef, Q, Value
 from django.db.models.functions import Concat
 from django.utils import timezone
 from django.utils.translation import gettext
@@ -22,6 +22,23 @@ def user_conversation_ids(user):
         user=user,
         left_at__isnull=True,
     ).values_list("conversation_id", flat=True)
+
+
+def held_by(users):
+    """A condition on conversations: one of *users* (ids, or a queryset) is in it.
+
+    A direct message stays one with the person who left it: writing to them
+    again brings them back in the same one (``get_or_create_dm``).
+    """
+    from ..models import Conversation, ConversationMember
+
+    return Exists(
+        ConversationMember.objects.filter(
+            Q(left_at__isnull=True) | Q(conversation__kind=Conversation.Kind.DM),
+            conversation=OuterRef("pk"),
+            user__in=users,
+        )
+    )
 
 
 def announce_deleted(conversation_id, *, but=()):

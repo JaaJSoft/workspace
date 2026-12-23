@@ -1,6 +1,6 @@
 {% extends "base_with_navbar.html" %}
 
-{% load i18n static ui_tags %}
+{% load i18n person_section_assets static ui_tags %}
 
 {% block title %}
   {% translate "People" %}
@@ -352,5 +352,6 @@
   <script src="{% static 'users/ui/js/vendor/cropper/cropper.js' %}"></script>
   <script src="{% static 'users/ui/js/avatar_cropper.js' %}"></script>
   <script src="{% static 'ui/js/bottom_sheet.js' %}"></script>
+  {% person_section_scripts %}
   <script src="{% static 'people/ui/js/people.js' %}"></script>
 {% endblock %}

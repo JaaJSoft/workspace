@@ -5,6 +5,7 @@ from django import template
 
 from workspace.ai.services.reasoning import ReasoningEffort
 from workspace.chat.services.calls import call_duration_label
+from workspace.chat.services.person_section import person_conversations
 from workspace.chat.services.rendering import DIAGRAM_LANGUAGE
 from workspace.chat.services.system_messages import (
     MEMBER_ADDED,
@@ -38,6 +39,12 @@ def call_duration(tool_data):
 def diagram_language():
     """The language of a code block the chat draws as a diagram."""
     return DIAGRAM_LANGUAGE
+
+
+@register.simple_tag
+def conversations_with_person(user, person):
+    """The conversations *user* shares with a contact, for the People page."""
+    return person_conversations(user, person)
 
 
 @register.simple_tag

@@ -1,0 +1,35 @@
+{% comment %}
+  The "Conversations" section of a contact's page in People, contributed
+  through people.sections (registered in ChatConfig.ready()). Only the
+  conversations the viewer is in, so a shared contact shows each viewer
+  their own.
+{% endcomment %}
+{% load chat_tags i18n %}
+{% conversations_with_person user person as conversations %}
+{% if conversations %}
+  <ul class="-mx-2 max-h-80 overflow-y-auto">
+    {% for conv in conversations %}
+      <li>
+        <a
+          href="{% url 'chat_ui:conversation' conv.uuid %}"
+          class="flex items-center gap-3 p-2 rounded-lg transition-colors hover:bg-base-200"
+        >
+          <conversation-avatar kind="{{ conv.kind }}" uuid="{{ conv.uuid }}" name="{{ conv.display_name }}" initials="{{ conv.avatar_initial }}" {% if conv.has_avatar %}has-avatar{% endif %} {% if conv.kind == "dm" %}user-id="{{ person.linked_user_id }}" username="{{ person.linked_user.username }}" presence{% endif %} size="sm"></conversation-avatar>
+          <span class="flex-1 min-w-0">
+            <span class="block text-sm font-medium truncate">{{ conv.display_name }}</span>
+            <span class="block text-xs text-base-content/50 truncate">
+              {% if conv.kind == "dm" %}
+                {% translate "Direct message" %}
+              {% else %}
+                {% translate "Group" %}
+              {% endif %}
+            </span>
+          </span>
+          <span class="text-xs text-base-content/50 whitespace-nowrap">{{ conv.time_ago }}</span>
+        </a>
+      </li>
+    {% endfor %}
+  </ul>
+{% else %}
+  <p class="text-sm text-base-content/60">{% translate "No conversations together yet." %}</p>
+{% endif %}

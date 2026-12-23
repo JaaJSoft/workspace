@@ -6,6 +6,9 @@ from django.test import SimpleTestCase
 
 from workspace.calendar.services import recurrence_rule as rr
 
+# As many occurrences as a rule may have: one an hour.
+DENSE = f"RRULE:FREQ=DAILY;BYHOUR={','.join(map(str, range(24)))}"
+
 
 class ParseTests(SimpleTestCase):
     def test_blank_rule_is_not_a_series(self):
@@ -81,21 +84,17 @@ class LastOccurrenceEndTests(SimpleTestCase):
         self.assertIsNone(rr.last_occurrence_end(rule, self.dtstart))
 
     def test_hostile_rule_degrades_to_a_loose_bound_instead_of_hanging(self):
-        rule = "RRULE:FREQ=SECONDLY;UNTIL=20990101T000000Z"
+        rule = f"{DENSE};UNTIL=20990101T000000Z"
         end = rr.last_occurrence_end(rule, self.dtstart)
         # Not the exact last occurrence, but never earlier than it.
         self.assertEqual(end, datetime(2099, 1, 1, tzinfo=UTC))
 
     def test_mixed_count_and_until_rrules_never_underestimate(self):
-        # The COUNT-only line's true last occurrence lands around
-        # 2026-05-02 - far past 2026-02-01, the largest literal UNTIL in the
-        # rule. Reporting that literal would be an under-estimate; None
+        # The COUNT-only line's true last occurrence lands centuries past
+        # 2026-02-01, the largest literal UNTIL in the rule. Reporting that literal would be an under-estimate; None
         # (unbounded) is the only answer that is never earlier than the
         # truth.
-        rule = (
-            "RRULE:FREQ=SECONDLY;COUNT=10000000\n"
-            "RRULE:FREQ=YEARLY;UNTIL=20260201T000000Z"
-        )
+        rule = f"{DENSE};COUNT=10000000\nRRULE:FREQ=YEARLY;UNTIL=20260201T000000Z"
         self.assertIsNone(rr.last_occurrence_end(rule, self.dtstart))
 
 
@@ -313,14 +312,6 @@ class SimpleSteppingTests(SimpleTestCase):
         self.assertTrue(rr.is_simple_stepping("RRULE:FREQ=DAILY;INTERVAL=2"))
         self.assertTrue(rr.is_simple_stepping("RRULE:FREQ=WEEKLY"))
 
-    def test_sub_day_rules_are_anchorable(self):
-        # A dense feed-supplied rule most often uses one of these, and most
-        # needs the anchor: without it, an old sub-day master spends its
-        # whole iteration budget walking its own history.
-        self.assertTrue(rr.is_simple_stepping("RRULE:FREQ=HOURLY"))
-        self.assertTrue(rr.is_simple_stepping("RRULE:FREQ=MINUTELY;INTERVAL=15"))
-        self.assertTrue(rr.is_simple_stepping("RRULE:FREQ=SECONDLY"))
-
     def test_by_parts_and_calendar_stepping_are_not(self):
         # The dtstart re-anchoring optimization assumes fixed timedelta
         # steps; these rules break that assumption.
@@ -339,20 +330,11 @@ class SimpleSteppingTests(SimpleTestCase):
 class SimpleSteppingFrequencyTests(SimpleTestCase):
     def test_extracts_frequency_and_interval(self):
         self.assertEqual(
-            rr.simple_stepping_frequency("RRULE:FREQ=HOURLY;INTERVAL=3"),
-            ("hourly", 3),
+            rr.simple_stepping_frequency("RRULE:FREQ=DAILY;INTERVAL=3"),
+            ("daily", 3),
         )
         self.assertEqual(
             rr.simple_stepping_frequency("RRULE:FREQ=WEEKLY"), ("weekly", 1)
-        )
-
-    def test_recognizes_sub_day_frequencies_to_simple_does_not(self):
-        # This is the whole reason the function exists separately from
-        # to_simple: the web picker never offers HOURLY, but the anchor
-        # optimization still needs its frequency and interval.
-        self.assertIsNone(rr.to_simple("RRULE:FREQ=HOURLY"))
-        self.assertEqual(
-            rr.simple_stepping_frequency("RRULE:FREQ=HOURLY"), ("hourly", 1)
         )
 
     def test_invalid_interval_returns_none(self):
@@ -522,10 +504,10 @@ class DateOnlyUntilTests(SimpleTestCase):
         # An occurrence later in the day than midnight still belongs to the
         # series; a midnight reading would silently drop it.
         rule = rr.parse(
-            "RRULE:FREQ=HOURLY;UNTIL=20260107",
+            "RRULE:FREQ=DAILY;BYHOUR=10,23;UNTIL=20260107",
             datetime(2026, 1, 7, 10, tzinfo=UTC),
         )
-        self.assertEqual(len(list(rule)), 14)
+        self.assertEqual(len(list(rule)), 2)
 
     def test_naive_until_is_read_in_the_series_zone(self):
         rule = rr.parse(
@@ -557,23 +539,21 @@ class LooseBoundTests(SimpleTestCase):
 
     def test_rdate_later_than_every_until_is_part_of_the_bound(self):
         bound = rr.last_occurrence_end(
-            "RRULE:FREQ=SECONDLY;UNTIL=20260201T000000Z\nRDATE:20990101T090000Z",
+            f"{DENSE};UNTIL=20900201T000000Z\nRDATE:20990101T090000Z",
             self.DTSTART,
         )
         self.assertEqual(bound, datetime(2099, 1, 1, 9, tzinfo=UTC))
 
     def test_date_only_until_bound_reaches_the_end_of_that_day(self):
-        bound = rr.last_occurrence_end(
-            "RRULE:FREQ=SECONDLY;UNTIL=20260201", self.DTSTART
-        )
-        self.assertEqual(bound, datetime(2026, 2, 1, 23, 59, 59, tzinfo=UTC))
+        bound = rr.last_occurrence_end(f"{DENSE};UNTIL=20900201", self.DTSTART)
+        self.assertEqual(bound, datetime(2090, 2, 1, 23, 59, 59, tzinfo=UTC))
 
     def test_unreadable_rdate_makes_the_series_unbounded(self):
         # None never prunes, so it is the safe answer when the bound cannot
         # be established.
         self.assertIsNone(
             rr._loose_bound(
-                "RRULE:FREQ=SECONDLY;UNTIL=20260201T000000Z\nRDATE:nonsense", None
+                "RRULE:FREQ=DAILY;UNTIL=20260201T000000Z\nRDATE:nonsense", None
             )
         )
 

@@ -130,6 +130,10 @@ failed) and polls. Subscribing a user to another user's calendar is done
 there too, under *Calendar subscriptions*
 (`/admin/calendar/calendarsubscription/`).
 
+An event repeats by the day at most, up to 24 times a day. One whose rule goes below that
+(`FREQ=HOURLY`, `MINUTELY`, `SECONDLY`), or uses the obsolete `EXRULE`, is kept as a single event, and
+its rule goes back to calendar clients as it came.
+
 `python manage.py calendar_recheck_recurrence` checks that every recurring
 event's stored series data matches its rule, and repairs it with `--fix`.
 

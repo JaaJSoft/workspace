@@ -19,7 +19,7 @@ from django.utils.translation import gettext, pgettext
 from workspace.users.services.settings import get_user_language, get_user_timezone
 
 from ..models import MailAccount, MailAttachment
-from .imap_parse import sanitize_mail_html
+from .html_sanitizer import sanitize_mail_html
 from .inline_images import InlineImages
 
 # The composer finds the quote by this line to put the signature above it
@@ -172,7 +172,7 @@ def _carried_attachments(message):
     """
     attachments = list(message.attachments.all())
     inline_images = InlineImages(attachments)
-    sanitize_mail_html(message.body_html, attribute_filter=inline_images.note)
+    sanitize_mail_html(message.body_html, inline_images)
     return [a for a in attachments if a.uuid not in inline_images.embedded]
 
 

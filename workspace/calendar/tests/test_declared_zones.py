@@ -1,9 +1,11 @@
 """The zones a calendar body declares: read at a bounded cost, for it alone."""
 
 from datetime import UTC, datetime
+from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
+from workspace.calendar.services import declared_zones
 from workspace.calendar.services.ical_objects import (
     InvalidObject,
     parse_object,
@@ -86,6 +88,42 @@ class DeclaredZoneTests(SimpleTestCase):
 
         self.assertTrue(calendar.unreadable)
 
+    def test_a_zone_that_matches_no_day_costs_a_bounded_time(self):
+        never = "RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30"
+        rules = "".join(
+            f"BEGIN:STANDARD\r\nDTSTART:16010101T020000\r\n{never}\r\n"
+            "TZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\n"
+            for _ in range(declared_zones.MAX_RULES)
+        )
+        text = body(
+            *[
+                f"BEGIN:VTIMEZONE\r\nTZID:Never {n}\r\n{rules}END:VTIMEZONE\r\n"
+                for n in range(20)
+            ],
+            *[event(f"e{n}", f";TZID=Never {n}:20260301T090000") for n in range(20)],
+        )
+
+        with patch.object(declared_zones, "SECONDS", 1), deadline(SECONDS):
+            calendar = read_calendar(text)
+
+        self.assertIn("e19", calendar.unreadable)
+
+    def test_a_zone_whose_rules_never_move_on_is_not_walked(self):
+        for added in (
+            ";INTERVAL=0",
+            ";INTERVAL=-1",
+            "\r\nEXRULE:FREQ=SECONDLY",
+        ):
+            with self.subTest(added=added), deadline(5):
+                calendar = read_calendar(
+                    body(
+                        zone("Odd", EU_WINTER + added, EU_SUMMER + added),
+                        event("one", ";TZID=Odd:20260301T090000"),
+                    )
+                )
+
+                self.assertEqual(calendar.unreadable, {"one"})
+
     def test_the_zones_outlook_writes_are_read(self):
         names = [f"Office {number}" for number in range(20)]
         text = body(
@@ -100,6 +138,19 @@ class DeclaredZoneTests(SimpleTestCase):
             starts(calendar),
             {name: datetime(2026, 7, 1, 7, tzinfo=UTC) for name in names}
             | {"winter": datetime(2026, 1, 1, 8, tzinfo=UTC)},
+        )
+
+    def test_a_rule_that_names_a_week_by_its_days_is_read(self):
+        summer = "RRULE:FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=25,26,27,28,29,30,31;BYDAY=SU"
+        calendar = read_calendar(
+            body(
+                zone("Office", summer=summer),
+                event("july", ";TZID=Office:20260701T090000"),
+            )
+        )
+
+        self.assertEqual(
+            starts(calendar), {"july": datetime(2026, 7, 1, 7, tzinfo=UTC)}
         )
 
     def test_a_zone_serves_the_body_that_declares_it_only(self):

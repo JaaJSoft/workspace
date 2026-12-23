@@ -24,6 +24,7 @@ that reorders freely - its output goes straight to dateutil and is discarded.
 import logging
 import re
 from datetime import UTC, datetime, time
+from math import prod
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dateutil.rrule import rrulestr
@@ -37,20 +38,44 @@ from icalendar.prop import vDDDLists, vRecur
 
 from workspace.common.logging import scrub
 
-from .rule_budget import RULE_BUDGET, Budget, meter
 from .timezones import zone_from_tzid
 
 logger = logging.getLogger(__name__)
 
 # Occurrences to walk before abandoning an exact last-occurrence search. A
 # daily series fires ~365 times a year, so this clears any real calendar while
-# bounding a hostile FREQ=SECONDLY rule to a few milliseconds.
+# bounding a dense hostile one to a few milliseconds.
 MAX_ITERATIONS = 10_000
 
-# What parse() takes on. Each rule of a set has a fixed cost no budget covers,
-# and every date of an RDATE is read again at each view of the event.
+# How far past its start a series is walked. Occurrences decades apart, or all
+# excluded, take seconds to walk to the year 9999 and never reach
+# MAX_ITERATIONS.
+MAX_YEARS = 1000
+
+# What parse() takes on. dateutil walks a rule until something matches, up to
+# the year 9999: a second or two for one that nothing does, by the day, and
+# hours by the minute. Calendars offer no frequency under the day.
 MAX_RULES = 5
 MAX_RULE_TEXT = 64 * 1024
+MAX_TIMES_A_DAY = 24
+MAX_VALUES = 100
+MAX_POSITIONS = 10
+_SUB_DAILY = {"HOURLY", "MINUTELY", "SECONDLY"}
+_TIMES_OF_DAY = ("BYHOUR", "BYMINUTE", "BYSECOND")
+_RECUR_PARTS = {
+    "FREQ",
+    "INTERVAL",
+    "COUNT",
+    "UNTIL",
+    "WKST",
+    "BYDAY",
+    "BYMONTH",
+    "BYMONTHDAY",
+    "BYYEARDAY",
+    "BYWEEKNO",
+    "BYSETPOS",
+    *_TIMES_OF_DAY,
+}
 
 _SIMPLE_FREQ = {
     "DAILY": "daily",
@@ -61,11 +86,7 @@ _SIMPLE_FREQ = {
 _SIMPLE_FREQ_INVERSE = {value: key for key, value in _SIMPLE_FREQ.items()}
 
 # Steps the dtstart re-anchoring optimization can compute algebraically.
-# Deliberately wider than _SIMPLE_FREQ (the web picker's set): HOURLY,
-# MINUTELY and SECONDLY are the frequencies a dense feed-supplied rule most
-# often uses and most need anchoring, even though the picker never offers
-# them.
-_FIXED_STEP_FREQ = {"DAILY", "WEEKLY", "HOURLY", "MINUTELY", "SECONDLY"}
+_FIXED_STEP_FREQ = {"DAILY", "WEEKLY"}
 
 _INTERVAL_RE = re.compile(r"(?:^|;)\s*INTERVAL\s*=([^;]*)", re.IGNORECASE)
 
@@ -247,27 +268,24 @@ def _date_list_instants(value, params, zone):
 
 
 def _normalized_rrule_body(value, zone):
-    """An RRULE body with its UNTIL rewritten as a UTC DATE-TIME.
+    """An RRULE body as icalendar reads it, its UNTIL a UTC DATE-TIME.
 
     dateutil refuses any UNTIL that is not a UTC instant once dtstart is
     aware, which would reject the bounded all-day rules Google and Thunderbird
     emit. The result is handed to ``rrulestr`` and thrown away, so the part
-    reordering re-serializing costs never reaches the stored column. A body
-    that needs no rewrite is still returned untouched.
+    reordering re-serializing costs never reaches the stored column. Every
+    body is written back, changed or not: dateutil splits a text its own way,
+    and must walk the rule ``_refusal`` has read, not another one.
     """
     parts = _recur_parts(value)
-    if parts is None:
-        # rrulestr reports what it chokes on; its message beats ours.
-        return value
     until = _single(parts, "UNTIL")
-    if until is None or (isinstance(until, datetime) and until.tzinfo):
-        return value
-    parts["UNTIL"] = [_until_instant(until, zone)]
+    if until is not None:
+        parts["UNTIL"] = [_until_instant(until, zone)]
     return vRecur(parts).to_ical().decode()
 
 
 def _normalize_for_parse(rule_text, zone):
-    """Rewrite *rule_text* into the narrow dialect dateutil actually accepts.
+    """*rule_text* in the narrow dialect dateutil accepts, and what it excludes.
 
     dateutil's ``rrulestr`` rejects every RDATE property parameter but
     ``VALUE=DATE-TIME``, and parses the remaining values with no timezone at
@@ -280,22 +298,25 @@ def _normalize_for_parse(rule_text, zone):
     "not a series" plus a scrubbed log line - a rule silently missing half its
     dates would be worse than one that visibly does not recur.
     """
-    out = []
+    out, excluded = [], set()
     for line in _rule_lines(rule_text):
         parsed = _contentline(line)
         if parsed is None:
-            out.append(line)
-            continue
+            raise ValueError("a line is not a property")
         prop, params, value = parsed
-        if prop in ("RRULE", "EXRULE"):
+        if prop == "RRULE":
             out.append(f"{prop}:{_normalized_rrule_body(value, zone)}")
-        elif prop in ("RDATE", "EXDATE"):
+        elif prop == "EXDATE":
+            excluded.update(
+                dt.astimezone(UTC) for dt in _date_list_instants(value, params, zone)
+            )
+        elif prop == "RDATE":
             instants = _date_list_instants(value, params, zone)
             if instants:
                 out.append(f"{prop}:" + ",".join(_ical_utc(dt) for dt in instants))
         else:
-            out.append(line)
-    return "\n".join(out)
+            raise ValueError("a property is not one of a recurrence")
+    return "\n".join(out), excluded
 
 
 def _has_non_positive_interval(rule_text):
@@ -329,16 +350,68 @@ def _refusal(rule_text):
         return "it is too long"
     if _has_non_positive_interval(rule_text):
         return "INTERVAL must be a positive integer"
-    names = [
-        parsed[0] for parsed in map(_contentline, _rule_lines(rule_text)) if parsed
-    ]
-    if names.count("RRULE") + names.count("EXRULE") > MAX_RULES:
+    bodies = _rrule_bodies(rule_text)
+    if len(bodies) > MAX_RULES:
         return "it holds too many rules"
+    return next(filter(None, map(_density_refusal, bodies)), None)
+
+
+def _density_refusal(body):
+    """Why one RRULE body fires too often, or takes too long to walk."""
+    parts = _recur_parts(body)
+    if parts is None or "FREQ" not in parts or set(parts) - _RECUR_PARTS:
+        return "it is malformed"
+    freq = _single(parts, "FREQ")
+    if freq in _SUB_DAILY:
+        return "it recurs more often than every day"
+    times = prod(len(parts.get(part, [None])) for part in _TIMES_OF_DAY)
+    if times > MAX_TIMES_A_DAY:
+        return "it names too many times of day"
+    if (
+        sum(map(len, parts.values())) > MAX_VALUES
+        or len(parts.get("BYSETPOS", ())) > MAX_POSITIONS
+    ):
+        return "it names too many days"
+    if freq == "DAILY" and "BYSETPOS" in parts:
+        return "it names positions among the times of one day"
     return None
 
 
+def _ever_matches(body, anchor):
+    """Whether an RRULE names days that exist, whatever its bound leaves of them.
+
+    One that does not is walked to the year 9999 each time it is read.
+    """
+    parts = _recur_parts(body)
+    for bound in ("COUNT", "UNTIL"):
+        parts.pop(bound, None)
+    rule = rrulestr(vRecur(parts).to_ical().decode(), dtstart=anchor)
+    return next(iter(rule), None) is not None
+
+
+class _Series:
+    """The occurrences of a rule, walked for MAX_YEARS past its start.
+
+    Raises ValueError beyond: what every reader takes for a rule it cannot
+    walk to its end. The excluded ones are left out here and not by dateutil,
+    which goes through all of them without giving a chance to stop.
+    """
+
+    def __init__(self, rules, excluded, start):
+        self._rules = rules
+        self._excluded = excluded
+        self._last_year = start.year + MAX_YEARS
+
+    def __iter__(self):
+        for occurrence in self._rules:
+            if occurrence.year > self._last_year:
+                raise ValueError("it takes too long to walk")
+            if occurrence.astimezone(UTC) not in self._excluded:
+                yield occurrence
+
+
 def parse(rule_text, dtstart, tz=None):
-    """Return a dateutil rruleset for *rule_text* anchored at *dtstart*.
+    """The occurrences of *rule_text* anchored at *dtstart*, to iterate.
 
     Returns None for a blank or unparseable rule. Callers treat None as "not a
     series": a malformed rule stored years ago must never 500 a calendar view.
@@ -347,13 +420,13 @@ def parse(rule_text, dtstart, tz=None):
     comparable, so a set that raises does so on the first iteration - far from
     here, inside whatever view happened to expand it. One occurrence is pulled
     under the guard to move that failure back to where it can still degrade.
-
-    The set spends one budget from its first occurrence to its last, and raises
-    ValueError once it is spent: a rule nothing matches has no first one, and
-    would hold its thread for hours.
     """
     if not rule_text:
         return None
+    # A line that names no property is an RRULE, as dateutil reads it.
+    rule_text = "\n".join(
+        line if ":" in line else f"RRULE:{line}" for line in _rule_lines(rule_text)
+    )
     refusal = _refusal(rule_text)
     if refusal:
         logger.warning(
@@ -363,14 +436,12 @@ def parse(rule_text, dtstart, tz=None):
     anchor = dtstart.astimezone(tz) if tz else dtstart
     zone = anchor.tzinfo or UTC
     try:
-        rule = rrulestr(
-            _normalize_for_parse(rule_text, zone), dtstart=anchor, forceset=True
-        )
-        budget = Budget(RULE_BUDGET)
-        meter(rule, budget)
+        if not all(_ever_matches(body, anchor) for body in _rrule_bodies(rule_text)):
+            raise ValueError("a rule of it matches no day")
+        text, excluded = _normalize_for_parse(rule_text, zone)
+        rules = rrulestr(text, dtstart=anchor, forceset=True)
+        rule = _Series(rules, excluded, anchor)
         next(iter(rule), None)
-        # Whoever walks the set starts again from its first occurrence.
-        budget.left = RULE_BUDGET
     except (ValueError, TypeError, LookupError, OverflowError) as exc:
         logger.warning(
             "Unparseable recurrence rule %s: %s", scrub(rule_text), scrub(str(exc))
@@ -840,13 +911,7 @@ def simple_stepping_frequency(rule_text):
     """Return ``(frequency, interval)`` for a rule ``is_simple_stepping``
     has already accepted, or ``None`` if INTERVAL isn't a valid integer.
 
-    Callers must check ``is_simple_stepping`` first. Deliberately decoupled
-    from ``to_simple``: the dtstart re-anchoring optimization in
-    ``recurrence.py`` needs HOURLY/MINUTELY/SECONDLY too, which the web
-    picker's ``to_simple`` never expresses and must keep never expressing -
-    the two functions answer different questions ("can this be anchored?"
-    vs. "can this be rendered in the three-field picker?") and only look
-    alike for the frequencies where the answer happens to agree.
+    Callers must check ``is_simple_stepping`` first.
     """
     parts = _rrule_parts(_rule_lines(rule_text)[0])
     if parts is None:

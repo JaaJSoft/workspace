@@ -202,7 +202,7 @@ class EventDetailView(OccurrenceMixin, GenericAPIView):
         """Which occurrences of the series a write is about, and from which
         slot. Never guessed: taking a missing answer for the whole series
         would turn "skip this Monday" into deleting the weekly meeting."""
-        if not occurrence.series.is_recurring:
+        if not occurrence.series.is_recurring and occurrence.changed is None:
             return "all", None
         part = asked.get("occurrences")
         if part is None:

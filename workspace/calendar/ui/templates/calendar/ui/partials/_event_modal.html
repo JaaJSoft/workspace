@@ -268,7 +268,10 @@
           class="btn btn-sm btn-module"
           :disabled="saving || resolvingInvitees > 0 || !form.title.trim()"
         >
-          <span x-show="saving || resolvingInvitees > 0" class="loading loading-spinner loading-xs"></span>
+          <span
+            x-show="saving || resolvingInvitees > 0"
+            class="loading loading-spinner loading-xs"
+          ></span>
           {% translate "Create" as create_label %}
           {% translate "Save" as save_label %}
           <span

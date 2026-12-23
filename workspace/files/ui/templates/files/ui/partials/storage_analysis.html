@@ -71,11 +71,9 @@ change the folder (analysis.can_clean); storage.js runs them.
       <div class="stat-title">{% translate "Live files" %}</div>
       <div class="stat-value text-2xl">{{ analysis.total_size|filesizeformat }}</div>
       {% if gauge and gauge.quota is not None %}
-        <div class="stat-desc">
-          <div class="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1">
-            <span class="w-24">{% include "files/ui/partials/storage_bar.html" with gauge=gauge only %}</span>
-            <span>{{ gauge.summary }}</span>
-          </div>
+        <div class="stat-desc whitespace-normal">
+          <div class="my-1">{% include "files/ui/partials/storage_bar.html" with gauge=gauge only %}</div>
+          {{ gauge.summary }}
         </div>
       {% endif %}
     </div>

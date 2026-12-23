@@ -2,6 +2,7 @@
 
 import math
 import re
+import tracemalloc
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -204,6 +205,32 @@ class TextInsteadTests(SimpleTestCase):
             text.replace("\n", " ").split(),
             "1 &lt; 2 &amp; bold &lt;script&gt;alert(2)&lt;/script&gt; End</div>".split(),
         )
+
+    def test_what_only_looks_like_a_tag_is_text(self):
+        text = self._reduced("<p>Start</p>Use 1 < 2, 3<4 and <3<p>End</p><")
+
+        self.assertEqual(
+            text.split(), "Use 1 &lt; 2, 3&lt;4 and &lt;3 End &lt;</div>".split()
+        )
+
+    def test_a_script_is_hidden_to_its_end(self):
+        for script in ("if (a<b) steal('<p>x</p>')", "if(a<b){}", "/* <style> */"):
+            with self.subTest(script=script):
+                text = self._reduced(f"Start<script>{script}</script>End")
+
+                self.assertEqual(text, "End</div>")
+
+    def test_a_body_full_of_tags_is_read_without_holding_them_all(self):
+        html = "<div></div>" * 400_000 + "End"
+
+        tracemalloc.start()
+        try:
+            html_sanitizer._as_text(html)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+        self.assertLess(peak, 30_000_000)
 
     def test_a_tag_that_never_ends_costs_the_rest_alone(self):
         self.assertIn("seen", self._reduced("Start seen <a href='" + "x" * 1000))

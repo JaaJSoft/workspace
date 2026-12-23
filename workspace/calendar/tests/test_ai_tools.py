@@ -639,6 +639,24 @@ class CalendarWriteToolsTests(TestCase):
             1,
         )
 
+    def test_cancelling_an_occurrence_of_an_ended_series_keeps_the_event(self):
+        event = self._event()
+        slot = event.start + timedelta(hours=2)
+        moved = self._event(
+            title="Moved", start=slot, recurrence_parent=event, original_start=slot
+        )
+
+        self._cancel(
+            event_id=event.uuid,
+            scope="this",
+            original_start=slot.isoformat(),
+            confirm=True,
+        )
+
+        self.assertTrue(Event.objects.filter(uuid=event.uuid).exists())
+        moved.refresh_from_db()
+        self.assertTrue(moved.is_cancelled)
+
     def test_cancel_refuses_an_external_calendar(self):
         ext = Calendar.objects.create(name="Holidays", owner=self.user)
         ExternalCalendar.objects.create(

@@ -349,13 +349,10 @@ def find_occurrence(user, uuid, original_start=None):
         if row.is_cancelled:
             return None
         return Occurrence(row.recurrence_parent, row, row.original_start)
-    if original_start is None or not row.is_recurring:
+    if original_start is None:
         return Occurrence(row, None, None)
-    replaced = Event.objects.filter(
-        recurrence_parent=row, original_start=original_start
-    )
-    if not replaced.exists():
-        return Occurrence(row, None, original_start)
+    if not row.exceptions.filter(original_start=original_start).exists():
+        return Occurrence(row, None, original_start if row.is_recurring else None)
     changed = visible.filter(
         recurrence_parent=row, original_start=original_start, is_cancelled=False
     ).first()

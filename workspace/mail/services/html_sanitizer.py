@@ -94,7 +94,14 @@ _URL_SCHEMES = nh3.ALLOWED_URL_SCHEMES | {"cid"}
 
 # What starts a line of its own once a body is reduced to its text.
 _BREAKS = frozenset("blockquote br div h1 h2 h3 h4 h5 h6 hr li p pre table tr".split())
-_PIECE = re.compile(r"<(/?\w*)[^>]*>?|([^<]+)")
+# A script or a style to its end, a tag, or the text up to the next one. A "<"
+# that opens no tag is text. Each piece starts where the last one stopped.
+_PIECE = re.compile(
+    r"<(script|style)\b.*?(?:</\1[^>]*>?|\Z)"
+    r"|<(/?[a-z]\w*|[/!?])[^>]*>?"
+    r"|(<|[^<]+)",
+    re.IGNORECASE | re.DOTALL,
+)
 
 
 def sanitize_mail_html(html, inline_images=None, *, resolve=False):
@@ -165,14 +172,13 @@ def _clean_apart(html, sources):
 
 def _as_text(html):
     """The text of *html*, read once from its start to its end."""
-    kept, hidden = [], False
-    for tag, text in _PIECE.findall(html):
-        if text and not hidden:
+    kept = []
+    for piece in _PIECE.finditer(html):
+        _hidden, tag, text = piece.groups()
+        if text:
             kept.append(html_entities.unescape(text))
-        elif not text:
-            hidden = tag.lower() in ("script", "style")
-            if tag.strip("/").lower() in _BREAKS:
-                kept.append("\n")
+        elif tag and tag.strip("/").lower() in _BREAKS:
+            kept.append("\n")
     text = html_entities.escape("".join(kept).strip(), quote=False)
     return f'<div style="white-space:pre-line">{text}</div>' if text else ""
 

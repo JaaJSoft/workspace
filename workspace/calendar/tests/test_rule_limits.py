@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from itertools import islice
+from types import SimpleNamespace
 
 from dateutil.rrule import rrulestr
 from django.contrib.auth import get_user_model
@@ -9,11 +10,12 @@ from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APIClient
 
 from workspace.calendar.models import Calendar, Event
-from workspace.calendar.recurrence import occurrences_in_range
+from workspace.calendar.recurrence import next_occurrences_after, occurrences_in_range
 from workspace.calendar.services.ics_processor import process_calendar_emails
 from workspace.calendar.services.recurrence_rule import (
     MAX_RULE_TEXT,
     MAX_RULES,
+    MAX_YEARS,
     continue_after,
     last_occurrence_end,
     parse,
@@ -59,12 +61,32 @@ class EndlessRuleTests(SimpleTestCase):
 
         self.assertEqual(end, datetime(1656, 2, 29, 9, tzinfo=UTC))
 
+    def test_a_series_is_not_walked_past_what_a_calendar_shows(self):
+        rare = f"{MATCHES_HARDLY_EVER};COUNT=2000"
+        master = SimpleNamespace(
+            start=START,
+            end=None,
+            all_day=False,
+            timezone="",
+            recurrence_rule=MATCHES_HARDLY_EVER,
+        )
+
+        listed = list(next_occurrences_after(master, START))
+
+        self.assertEqual(listed[0], datetime(2028, 2, 29, 9, tzinfo=UTC))
+        self.assertLessEqual(listed[-1].year, START.year + MAX_YEARS)
+        # No bound rather than one before its end, and no wrong recount.
+        self.assertIsNone(last_occurrence_end(rare, START))
+        self.assertEqual(
+            continue_after(rare, START, START + timedelta(days=2000)), rare
+        )
+
     def test_a_long_series_is_recounted_once_split(self):
         self.assertEqual(
             continue_after(
-                "RRULE:FREQ=YEARLY;COUNT=2000", START, START + timedelta(days=800)
+                "RRULE:FREQ=YEARLY;COUNT=900", START, START + timedelta(days=800)
             ),
-            "RRULE:FREQ=YEARLY;COUNT=1997",
+            "RRULE:FREQ=YEARLY;COUNT=897",
         )
 
     def test_a_series_left_without_an_occurrence_stays_one(self):

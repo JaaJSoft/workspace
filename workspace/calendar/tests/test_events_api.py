@@ -700,6 +700,90 @@ class EventResponseTests(CalendarTestMixin, APITestCase):
         self.assertEqual(self._status(event=changed), EventMember.Status.DECLINED)
 
 
+class OccurrencesOfAnEndedSeriesTests(CalendarTestMixin, APITestCase):
+    """An event that no longer repeats keeps the occurrences changed on their
+    own while it did: each stays one to read and write by itself."""
+
+    def setUp(self):
+        super().setUp()
+        self.start = (timezone.now() + timedelta(days=1)).replace(microsecond=0)
+        self.rounds = Event.objects.create(
+            calendar=self.calendar,
+            title="Rounds",
+            start=self.start,
+            end=self.start + timedelta(hours=1),
+            owner=self.owner,
+            recurrence_rule="RRULE:FREQ=HOURLY",
+        )
+        self.first, self.second = (
+            Event.objects.create(
+                calendar=self.calendar,
+                title=f"Moved {hours}",
+                start=self.start + timedelta(hours=hours, minutes=30),
+                owner=self.owner,
+                recurrence_parent=self.rounds,
+                original_start=self.start + timedelta(hours=hours),
+            )
+            for hours in (2, 4)
+        )
+        self.url = f"/api/v1/events/{self.rounds.uuid}"
+        self.client.force_authenticate(self.owner)
+
+    def _query(self, part=None, row=None):
+        slot = (row or self.first).original_start.isoformat()
+        query = {"original_start": slot}
+        return {**query, "occurrences": part} if part else query
+
+    def _left(self):
+        return set(
+            Event.objects.filter(calendar=self.calendar, is_cancelled=False)
+            .exclude(pk=self.event.pk)
+            .values_list("title", flat=True)
+        )
+
+    def test_the_link_of_an_occurrence_opens_it(self):
+        resp = self.client.get(self.url, self._query())
+
+        self.assertEqual(resp.data["title"], "Moved 2")
+
+    def test_changing_an_occurrence_leaves_the_event(self):
+        resp = self.client.patch(
+            self.url,
+            {"title": "Renamed"},
+            format="json",
+            query_params=self._query("this"),
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        self.assertEqual(self._left(), {"Rounds", "Renamed", "Moved 4"})
+
+    def test_deleting_an_occurrence_leaves_the_event(self):
+        resp = self.client.delete(self.url, query_params=self._query("this"))
+
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(self._left(), {"Rounds", "Moved 4"})
+
+    def test_deleting_from_an_occurrence_on_leaves_what_precedes(self):
+        resp = self.client.delete(
+            self.url, query_params=self._query("future", self.second)
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(self._left(), {"Rounds", "Moved 2"})
+
+    def test_deleting_an_occurrence_asks_which_ones_are_meant(self):
+        resp = self.client.delete(self.url, query_params=self._query())
+
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self._left(), {"Rounds", "Moved 2", "Moved 4"})
+
+    def test_the_event_itself_is_deleted_whole(self):
+        resp = self.client.delete(self.url)
+
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(self._left(), set())
+
+
 class ChangedOccurrenceVisibilityTests(CalendarTestMixin, APITestCase):
     """An occurrence changed on its own carries its own invitees. Someone
     invited to the series and taken off that occurrence does not see what

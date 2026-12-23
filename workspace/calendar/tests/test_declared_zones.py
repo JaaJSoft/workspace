@@ -108,6 +108,22 @@ class DeclaredZoneTests(SimpleTestCase):
 
         self.assertIn("e19", calendar.unreadable)
 
+    def test_a_zone_whose_rules_never_move_on_is_not_walked(self):
+        for added in (
+            ";INTERVAL=0",
+            ";INTERVAL=-1",
+            "\r\nEXRULE:FREQ=SECONDLY",
+        ):
+            with self.subTest(added=added), deadline(5):
+                calendar = read_calendar(
+                    body(
+                        zone("Odd", EU_WINTER + added, EU_SUMMER + added),
+                        event("one", ";TZID=Odd:20260301T090000"),
+                    )
+                )
+
+                self.assertEqual(calendar.unreadable, {"one"})
+
     def test_the_zones_outlook_writes_are_read(self):
         names = [f"Office {number}" for number in range(20)]
         text = body(

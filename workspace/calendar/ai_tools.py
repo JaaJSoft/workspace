@@ -201,8 +201,9 @@ def _resolve_occurrence(event, scope, raw, user_tz):
     """
 
     from workspace.calendar.recurrence import occurrences_in_range
+    from workspace.calendar.services.event_scope import names_occurrence
 
-    if scope == "all" or not event.is_recurring:
+    if scope == "all" or not (event.is_recurring or raw.strip()):
         return None
     if not raw.strip():
         raise ToolError(
@@ -217,6 +218,8 @@ def _resolve_occurrence(event, scope, raw, user_tz):
         )
     if event.all_day:
         occurrence = typed_day_label(occurrence)
+    if not event.is_recurring:
+        return occurrence if names_occurrence(event, occurrence) else None
     # An instant that is not on the series grid would materialize an
     # exception nothing ever matches: the write succeeds and changes nothing
     # the user can see.
@@ -256,9 +259,9 @@ def _resolve_usernames(names):
     return sorted({found[n.lower()] for n in wanted})
 
 
-def _describe_scope(event, scope):
+def _describe_scope(event, scope, original_start):
     """Human phrasing of what a scoped write will touch."""
-    if not event.is_recurring:
+    if not event.is_recurring and original_start is None:
         return ""
     return {
         "this": " (this occurrence only)",
@@ -796,7 +799,7 @@ whole series before choosing. Only the owner can edit, and events from an extern
         new_start = data.get("start", original_start or event.start)
         if "end" in data:
             new_end = data["end"]
-        elif args.scope == "all" or not event.is_recurring:
+        elif original_start is None:
             new_end = event.end
         else:
             new_end = None
@@ -810,7 +813,7 @@ whole series before choosing. Only the owner can edit, and events from an extern
         if (event.is_recurring or touches_guests) and not args.confirm:
             return request_confirmation(
                 context,
-                f'Update "{event.title}"{_describe_scope(event, args.scope)}?',
+                f'Update "{event.title}"{_describe_scope(event, args.scope, original_start)}?',
             )
 
         try:
@@ -828,7 +831,7 @@ whole series before choosing. Only the owner can edit, and events from an extern
         )
         when = _event_time_text(written.start, written.all_day, user_tz)
         return (
-            f'Updated "{written.title}"{_describe_scope(event, args.scope)} — '
+            f'Updated "{written.title}"{_describe_scope(event, args.scope, original_start)} — '
             f"now on {when} (id: {written.uuid})."
         )
 
@@ -860,7 +863,7 @@ be cancelled at all."""
         if not args.confirm:
             return request_confirmation(
                 context,
-                f'Cancel "{event.title}"{_describe_scope(event, args.scope)}?',
+                f'Cancel "{event.title}"{_describe_scope(event, args.scope, original_start)}?',
             )
 
         title = event.title

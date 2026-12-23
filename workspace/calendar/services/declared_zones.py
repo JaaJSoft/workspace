@@ -31,6 +31,9 @@ def _changes_rarely(rule):
     """Whether an RRULE is a zone's: a few days a year, at one time."""
     if not isinstance(rule, vRecur) or rule.get("FREQ") != ["YEARLY"]:
         return False
+    # dateutil never leaves the year of an interval of zero.
+    if any(interval < 1 for interval in rule.get("INTERVAL", ())):
+        return False
     # "The Sunday from the 8th to the 14th of March" names several days.
     several = {part for part, values in rule.items() if len(values) > 1}
     if "BYDAY" in rule:
@@ -45,6 +48,7 @@ def _is_ordinary(zone):
         len(observances) <= MAX_OBSERVANCES
         and len(rules) <= MAX_RULES
         and all(map(_changes_rarely, rules))
+        and not any("EXRULE" in part for part in observances)
     )
 
 

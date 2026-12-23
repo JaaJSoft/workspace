@@ -47,6 +47,10 @@ logger = logging.getLogger(__name__)
 # bounding a dense hostile one to a few milliseconds.
 MAX_ITERATIONS = 10_000
 
+# How far past its start a series is walked. Occurrences decades apart take
+# seconds to walk to the year 9999 and stay under MAX_ITERATIONS.
+MAX_YEARS = 1000
+
 # What parse() takes on. dateutil walks a rule until something matches, up to
 # the year 9999: a second or two for one that nothing does, by the day, and
 # hours by the minute. Calendars offer no frequency under the day.
@@ -419,6 +423,11 @@ def parse(rule_text, dtstart, tz=None):
     return rule
 
 
+def out_of_reach(occurrence, start):
+    """Whether *occurrence* is further than a series from *start* is walked."""
+    return occurrence.year - start.year > MAX_YEARS
+
+
 def _is_bounded(rule_text):
     """True when every RRULE line carries an UNTIL or a COUNT.
 
@@ -506,7 +515,7 @@ def last_occurrence_end(rule_text, dtstart, duration=None, tz=None):
     last = None
     try:
         for index, occurrence in enumerate(rule):
-            if index >= MAX_ITERATIONS:
+            if index >= MAX_ITERATIONS or out_of_reach(occurrence, dtstart):
                 return _loose_bound(rule_text, duration, zone)
             last = occurrence
     except (ValueError, TypeError, LookupError, OverflowError) as exc:
@@ -776,7 +785,7 @@ def continue_after(rule_text, dtstart, instant, tz=None):
             # Second guard, in case a rule reads bounded but walks like it is
             # not: leaving the COUNT alone costs a longer continuation, hanging
             # the request costs the worker.
-            if index >= MAX_ITERATIONS:
+            if index >= MAX_ITERATIONS or out_of_reach(occurrence, dtstart):
                 return rule_text
             if occurrence >= instant:
                 remaining += 1

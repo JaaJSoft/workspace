@@ -77,6 +77,17 @@ def assert_writable(event, user):
         )
 
 
+def names_occurrence(event, original_start):
+    """Whether *event* has occurrences to write apart from it.
+
+    One that no longer repeats keeps those changed on their own while it did.
+    """
+    return event.is_recurring or (
+        original_start is not None
+        and event.exceptions.filter(original_start=original_start).exists()
+    )
+
+
 def _truncate_series(master, cut):
     """Stop *master* before *cut*, rewriting the rule and its derived bound.
 
@@ -291,7 +302,7 @@ def update_event(event, data, user, *, scope, original_start=None):
     object for two different scopes, which is why callers re-read it rather
     than assuming they still hold the target.
     """
-    if not event.is_recurring or scope == "all":
+    if scope == "all" or not names_occurrence(event, original_start):
         return _update_whole_event(event, data, user)
     if scope == "this":
         return _update_single_occurrence(event, data, user, original_start)
@@ -426,7 +437,7 @@ def cancel_event(event, user, *, scope, original_start=None):
     expansion, and ``future`` truncates the series just before
     *original_start*.
     """
-    if not event.is_recurring or scope == "all":
+    if scope == "all" or not names_occurrence(event, original_start):
         member_users = list(
             User.objects.filter(calendar_invitations__event=event).exclude(id=user.id)
         )

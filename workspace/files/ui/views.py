@@ -60,6 +60,7 @@ from workspace.files.services.public_links import (
 from workspace.files.services.quota import (
     effective_quota,
     personal_usage,
+    trashed_usage,
     usage_percent,
 )
 from workspace.files.services.scanning.policy import with_scan
@@ -706,11 +707,17 @@ def _browser_response(request, folder=None, is_trash_view=False):
 def _storage_usage_context(user):
     """What the sidebar's Storage entry shows: the personal bucket."""
     used = personal_usage(user)
+    trashed = trashed_usage(user)
     limit = effective_quota(user)
+    percent = usage_percent(used, limit)
+    kept_percent = usage_percent(used - trashed, limit)
     return {
         "storage_usage": used,
+        "storage_trashed": trashed,
         "storage_quota": limit,
-        "storage_percent": usage_percent(used, limit),
+        "storage_percent": percent,
+        "storage_kept_percent": kept_percent,
+        "storage_trashed_percent": None if percent is None else percent - kept_percent,
     }
 
 

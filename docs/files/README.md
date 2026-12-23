@@ -135,8 +135,9 @@ dimensions.
 by file type and by sub-folder, lists the largest files, and groups duplicates
 by content, ranked by the space they waste. At the top of the tree it also
 shows the quota and what the trash holds. The sidebar entry itself shows how
-much of the personal quota is used, trash included, and turns orange at 80%
-then red at 95%, when the storage notifications go out.
+much of the personal quota is used, the lighter end of the bar being the
+trash, and turns orange at 80% then red at 95%, when the storage notifications
+go out.
 
 *Free up space* offers what can be reclaimed in one click: emptying the
 trash, trashing every extra copy of each group of duplicates (the oldest copy

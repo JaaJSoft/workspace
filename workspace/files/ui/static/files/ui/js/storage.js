@@ -1,5 +1,5 @@
 // The sidebar's Storage entry. The server renders its figures, and they are
-// read again on anything that can move the total, a burst counting for one.
+// read again on anything that can move them, a burst counting for one.
 window.storageUsage = function storageUsage() {
   return {
     init() {
@@ -11,6 +11,8 @@ window.storageUsage = function storageUsage() {
         'sse:files.file.created',
         'sse:files.file.updated',
         'sse:files.file.moved',
+        'sse:files.file.trashed',
+        'sse:files.file.restored',
         'sse:files.file.deleted',
         'sse:reconnect',
         // An upload that replaces a file is an update, never told to its author.

@@ -2,18 +2,26 @@
 {% comment %}
 What the user's personal files weigh against their quota: the inside of the
 sidebar's Storage button, read again on its own through alpine-ajax (target
-`storage-usage`) when the total moves. A bucket without a quota has no bar.
+`storage-usage`) when the figures move. The lighter end of the bar is the
+trash; a bucket without a quota has no bar.
 
 On the 64px rail the figures go and the bar shrinks under the icon. The
 collapsed classes are in the HTML, as in ui/partials/drawer_item.html, so the
 first paint is already the final one.
 
-Context (files.ui.views._storage_usage_context): storage_usage and
-storage_quota in bytes (quota null when unlimited), storage_percent.
+Context: files.ui.views._storage_usage_context.
 {% endcomment %}
-{% if storage_quota is not None %}
+{% if storage_quota is not None and storage_trashed %}
+  {% blocktranslate trimmed asvar usage_label with used=storage_usage|filesizeformat quota=storage_quota|filesizeformat trash=storage_trashed|filesizeformat percent=storage_percent %}
+    {{ used }} of {{ quota }} used, {{ trash }} of it in the trash ({{ percent }}%)
+  {% endblocktranslate %}
+{% elif storage_quota is not None %}
   {% blocktranslate trimmed asvar usage_label with used=storage_usage|filesizeformat quota=storage_quota|filesizeformat percent=storage_percent %}
     {{ used }} of {{ quota }} used, trash included ({{ percent }}%)
+  {% endblocktranslate %}
+{% elif storage_trashed %}
+  {% blocktranslate trimmed asvar usage_label with size=storage_usage|filesizeformat trash=storage_trashed|filesizeformat %}
+    {{ size }} used, {{ trash }} of it in the trash
   {% endblocktranslate %}
 {% else %}
   {% blocktranslate trimmed asvar usage_label with size=storage_usage|filesizeformat %}
@@ -43,13 +51,17 @@ storage_quota in bytes (quota null when unlimited), storage_percent.
     </span>
     {% if storage_quota is not None %}
       <span
-        class="block rounded-full bg-base-300 overflow-hidden {% if collapsed_initial %}w-6 h-1{% else %}w-full h-1.5{% endif %}"
+        class="flex rounded-full bg-base-300 overflow-hidden {% if collapsed_initial %}w-6 h-1{% else %}w-full h-1.5{% endif %}"
         :class="{ 'w-6 h-1': collapsed, 'w-full h-1.5': !collapsed }"
         aria-hidden="true"
       >
         <span
-          class="block h-full rounded-full {% if level == 'critical' %}bg-error{% elif level == 'warning' %}bg-warning{% else %}bg-module{% endif %}"
-          style="width: {{ storage_percent|stringformat:'d' }}%"
+          class="h-full {% if level == 'critical' %}bg-error{% elif level == 'warning' %}bg-warning{% else %}bg-module{% endif %}"
+          style="width: {{ storage_kept_percent|stringformat:'d' }}%"
+        ></span>
+        <span
+          class="h-full opacity-40 {% if level == 'critical' %}bg-error{% elif level == 'warning' %}bg-warning{% else %}bg-module{% endif %}"
+          style="width: {{ storage_trashed_percent|stringformat:'d' }}%"
         ></span>
       </span>
     {% endif %}

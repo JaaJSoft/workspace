@@ -6,7 +6,10 @@
     {% translate "Workspace usage" %}
   </div>
 
-  <div class="rounded-xl bg-base-200/70 p-3">
+  <a
+    href="{% url 'files_ui:index' %}?storage=root"
+    class="block rounded-xl bg-base-200/70 p-3 hover:bg-base-200 transition-colors"
+  >
     <div class="flex items-center gap-2">
       <i
         data-lucide="hard-drive"
@@ -27,7 +30,7 @@
         ></div>
       </div>
     {% endif %}
-  </div>
+  </a>
 
   <div class="grid grid-cols-2 gap-2 mt-2">
     {% for row in usage_rows %}

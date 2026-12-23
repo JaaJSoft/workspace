@@ -111,6 +111,10 @@ class UsagePopoverTests(TestCase):
         self.assertEqual(page.count('x-ref="storageBar"'), 1)
         self.assertIn(f"/ {filesizeformat(2048)}", page)
 
+    def test_the_storage_block_opens_the_storage_analysis(self):
+        _, page = self._render()
+        self.assertIn('href="/files?storage=root"', page)
+
     @patch("workspace.dashboard.views.effective_quota", return_value=None)
     def test_unlimited_storage_shows_usage_without_a_bar(self, _quota):
         _, page = self._render()

@@ -38,6 +38,8 @@ for (const type of [
   'sse:files.file.created',
   'sse:files.file.updated',
   'sse:files.file.moved',
+  'sse:files.file.trashed',
+  'sse:files.file.restored',
   'sse:files.file.deleted',
   'sse:reconnect',
   'uploaded-files-changed',
@@ -57,11 +59,4 @@ test('a burst costs one request', () => {
   page.fire('file-operation-finished');
   page.settle();
   assert.equal(page.requests.length, 1);
-});
-
-test('a trashed file still counts, so nothing is asked', () => {
-  const page = mount();
-  page.fire('sse:files.file.trashed');
-  page.settle();
-  assert.equal(page.requests.length, 0);
 });

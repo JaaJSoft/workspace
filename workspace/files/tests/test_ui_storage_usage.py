@@ -7,7 +7,9 @@ from django.urls import reverse
 
 from workspace.files.models import UserStorageQuota
 from workspace.files.services import trash, tree
+from workspace.files.services.quota import trashed_usage
 from workspace.files.templatetags.file_filters import storage_level
+from workspace.files.tests.plans import instance_walks
 
 User = get_user_model()
 
@@ -64,7 +66,32 @@ class SidebarStorageUsageTests(TestCase):
         self.assertEqual(response.context["storage_usage"], 2048)
         self.assertEqual(response.context["storage_quota"], 4096)
         self.assertContains(response, 'id="storage-usage"', count=1)
-        self.assertContains(response, "width: 50%")
+        self.assertEqual(response.context["storage_percent"], 50)
+
+    def test_the_bar_tells_the_trash_apart(self):
+        self._quota(4096)
+        self._upload("kept.txt", 2048)
+        trash.soft_delete(self._upload("trashed.txt", 1024))
+
+        response = self.client.get(self.usage_url)
+
+        self.assertContains(response, "width: 50%", count=1)
+        self.assertContains(response, "width: 25%", count=1)
+        self.assertContains(response, "1.0\N{NO-BREAK SPACE}KB of it in the trash")
+
+    def test_the_trash_never_overflows_a_full_bar(self):
+        self._quota(1000)
+        self._upload("kept.txt", 900)
+        trash.soft_delete(self._upload("trashed.txt", 100))
+        self._quota(950)
+
+        response = self.client.get(self.usage_url)
+
+        self.assertEqual(response.context["storage_kept_percent"], 95)
+        self.assertEqual(response.context["storage_trashed_percent"], 5)
+
+    def test_measuring_the_trash_does_not_walk_the_instance(self):
+        self.assertEqual(instance_walks(lambda: trashed_usage(self.user)), [])
 
     def test_a_folder_navigation_does_not_measure_the_bucket(self):
         response = self.client.get(reverse("files_ui:index"), headers=ALPINE)

@@ -70,6 +70,17 @@ def group_usage(group):
     return total or 0
 
 
+def trashed_usage(user):
+    """The part of ``personal_usage`` that emptying *user*'s trash frees."""
+    total = File.objects.filter(
+        owner_id=_pk(user),
+        group__isnull=True,
+        node_type=File.NodeType.FILE,
+        deleted_at__isnull=False,
+    ).aggregate(total=Sum("size"))["total"]
+    return total or 0
+
+
 def personal_usage_subquery(user_field="user_id"):
     """``personal_usage`` as an annotation over a queryset of quota rows.
 

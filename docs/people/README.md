@@ -96,12 +96,16 @@ for the instance.
 - **Calendar**: the invitee field searches contacts and lists along with
   workspace accounts. A contact without an account is invited as an external
   guest by email, and a list invites all its members.
+- **Chat**: the card of a contact linked to a workspace account lists your
+  direct conversation with them and the groups you are both in, latest
+  activity first. Click one to open it.
 - **Search**: contacts appear in the global search (Ctrl+K), matched the same
   way as in People.
 
 The REST API is documented in the [Swagger UI](/api/schema/swagger-ui). For
 developers: other modules add sections to a contact's card through the
-registry in `workspace/people/sections.py`, which is how Photos adds its own.
+registry in `workspace/people/sections.py`, which is how Chat and Photos add
+theirs.
 The *Most contacted* order reads its counts through the registry in
 `workspace/people/message_counts.py`, where Mail registers its per-address
 counts (also listed at `GET /api/v1/mail/correspondents`).

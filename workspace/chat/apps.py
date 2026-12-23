@@ -114,6 +114,24 @@ class ChatConfig(AppConfig):
             )
         )
 
+        from workspace.chat.services.person_section import is_person_section_visible
+        from workspace.people.sections import PersonSection
+        from workspace.people.sections import (
+            section_registry as person_section_registry,
+        )
+
+        person_section_registry.register(
+            PersonSection(
+                slug="chat",
+                label=gettext_lazy("Conversations"),
+                icon="message-circle",
+                template="chat/ui/partials/person_conversations_section.html",
+                order=40,
+                is_visible=is_person_section_visible,
+                scripts=("chat/ui/js/conversation_avatar.js",),
+            )
+        )
+
         from workspace.ai.tool_registry import tool_registry
         from workspace.chat.ai_tools import ChatToolProvider
 

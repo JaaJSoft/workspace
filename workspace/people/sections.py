@@ -28,6 +28,9 @@ class PersonSection:
     template: str
     order: int = 0
     is_visible: Callable = field(default=_always)
+    # Static paths the page loads up front: the panel is swapped in later,
+    # and a <script> arriving with it would not run.
+    scripts: tuple[str, ...] = ()
 
 
 class SectionRegistry:

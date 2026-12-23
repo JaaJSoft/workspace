@@ -286,6 +286,20 @@ class PersonPanelTests(TestCase):
         self.assertContains(response, "Fake section")
         self.assertContains(response, "Hello Bob Martin")
 
+    def test_page_loads_the_scripts_of_the_registered_sections(self):
+        # The panel is swapped in, and a script arriving with it never runs.
+        section_registry.register(
+            PersonSection(
+                slug="fake",
+                label="Fake section",
+                icon="star",
+                template="people/tests/hello.html",
+                scripts=("people/tests/fake_section.js",),
+            )
+        )
+        page = self.client.get("/people")
+        self.assertContains(page, "people/tests/fake_section.js", count=1)
+
     def test_deep_link_with_a_malformed_uuid_opens_nothing(self):
         # The shell would otherwise ask /people/<garbage>/panel, get a 404 and
         # leave an empty panel open behind an error toast.

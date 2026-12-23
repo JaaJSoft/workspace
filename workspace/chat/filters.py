@@ -1,6 +1,7 @@
 """The filters of the module's lists."""
 
 from django import forms
+from django.contrib.auth import get_user_model
 from django.db.models import Exists, F, OuterRef, Q
 from django_filters import rest_framework as filters
 
@@ -20,8 +21,10 @@ from .models import (
     MessageAttachment,
     PinnedMessage,
 )
-from .services.conversations import members_named
+from .services.conversations import held_by, members_named
 from .services.message_search import fts_messages
+
+User = get_user_model()
 
 # What the media grid shows: images and videos. The indexed category column
 # decides, with a mime-prefix fallback only for rows that predate category
@@ -51,6 +54,16 @@ def _attachment_type_field():
     return forms.ChoiceField(choices=[(name, name) for name in ATTACHMENT_TYPES])
 
 
+class _MemberFilter(MultiValueFilter):
+    def condition(self, values):
+        return Q(held_by(values))
+
+
+class _MemberKeyFilter(KeyFilter):
+    def condition(self, values):
+        return Q(held_by(User.objects.filter(super().condition(values)).values("pk")))
+
+
 class ConversationFilter(filters.FilterSet):
     q = filters.CharFilter(
         method="search",
@@ -60,6 +73,15 @@ class ConversationFilter(filters.FilterSet):
         ),
     )
     kind = MultiValueFilter(child=forms.ChoiceField(choices=Conversation.Kind.choices))
+    member = _MemberFilter(
+        child=forms.IntegerField(),
+        allow_me=True,
+        help_text=(
+            "The conversations that person is in, along with the caller. A "
+            "direct message counts even when they left it."
+        ),
+    )
+    member_username = _MemberKeyFilter(field_name="username")
     pinned = BooleanFilter(
         method="by_pin", help_text="Whether the caller pinned the conversation."
     )

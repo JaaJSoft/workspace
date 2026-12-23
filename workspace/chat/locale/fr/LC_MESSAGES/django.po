@@ -817,7 +817,7 @@ msgstr ""
 "Le bouton <strong>M</strong> de la barre d’outils permet de modifier le "
 "Markdown brut."
 
-#: ui/templates/chat/ui/partials/help_dialog.html
+#: apps.py ui/templates/chat/ui/partials/help_dialog.html
 msgid "Conversations"
 msgstr "Conversations"
 
@@ -853,6 +853,7 @@ msgstr ""
 "rapidement."
 
 #: ui/templates/chat/ui/partials/info_panel.html
+#: ui/templates/chat/ui/partials/person_conversations_section.html
 msgid "Direct message"
 msgstr "Message privé"
 
@@ -1533,3 +1534,7 @@ msgstr "Conversation non lue suivante"
 #: ui/templates/chat/ui/partials/help_dialog.html
 msgid "Previous unread conversation"
 msgstr "Conversation non lue précédente"
+
+#: ui/templates/chat/ui/partials/person_conversations_section.html
+msgid "No conversations together yet."
+msgstr "Aucune conversation en commun."

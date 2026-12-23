@@ -150,18 +150,33 @@ docker compose pull
 docker compose up -d        # the migrate service runs again before the new version starts
 ```
 
-With `WORKSPACE_IMAGE` set to a release tag, change the tag in `.env` first.
+With `WORKSPACE_IMAGE` set to a release tag, change the tag in `.env` first. When you also update `docker-compose.yml`, read your `.env` again: every variable in it applies, and a `DATABASE_URL` naming another database starts the app on that one, without the data of the current one.
 
 ## Backups
 
-Back up the `workspace-data` volume and the `.env` file: without its `SECRET_KEY`, the stored mail and import credentials cannot be read. Copy the database with `db_snapshot` first, which stays consistent while the app runs, then save the volume:
+Back up the `workspace-data` volume and the `.env` file: without its `SECRET_KEY`, the stored mail and import credentials cannot be read.
+
+Stop the app while the volume is copied. The database names files on the same volume, and a copy taken while both change can hold one without the other:
 
 ```bash
-docker compose exec web rm -f /app/data/backup.sqlite3      # db_snapshot refuses to overwrite a copy
-docker compose exec web python manage.py db_snapshot /app/data/backup.sqlite3
+docker compose stop web celery-worker
+docker compose run --rm --no-deps -T web tar czf - -C /app/data . > workspace-data.tar.gz
+docker compose start web celery-worker
 ```
 
-To restore, put `backup.sqlite3` back as `db.sqlite3` with the app stopped, and remove any `db.sqlite3-wal` and `db.sqlite3-shm` next to it. With PostgreSQL or an S3-compatible bucket, the database and the files are not on the volume: back them up with their own tools.
+To restore, on a new server or once the `workspace-data` volume is removed, put the `.env` file back and fill the empty volume before the first start:
+
+```bash
+docker compose run --rm --no-deps -T web tar xzf - -C /app/data < workspace-data.tar.gz
+docker compose up -d
+```
+
+The database and the files are independent: what a setting moves off the volume needs a backup of its own, and the volume still holds the other.
+
+- `DATABASE_URL` on PostgreSQL: back up the database with its own tools (`pg_dump`).
+- `STORAGE_BACKEND=s3`: back up the bucket with the tools of the store.
+
+Take them while the app is stopped too, so that the database and the files match.
 
 ## Reverse Proxy
 

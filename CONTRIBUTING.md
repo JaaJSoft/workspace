@@ -13,7 +13,8 @@ Thanks for contributing to JaaJSoft Workspace!
 
 ```bash
 uv sync --python 3.14
-uv run python manage.py test workspace.<module>        # one module, e.g. workspace.files
+uv run python manage.py test workspace.files           # one module, here files
+(cd scripts/frontend && npm ci)                        # once, for the frontend tests
 node --test "workspace/*/tests/js/**/*.test.js"        # frontend helpers, Node 22 or later
 ```
 

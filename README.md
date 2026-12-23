@@ -207,6 +207,7 @@ The [manifests](docs/deployments/kubernetes/) run everything in one pod, with SQ
 kubectl apply -f namespace.yaml
 kubectl apply -f secrets.yaml -f configmap.yaml
 kubectl apply -f app.yaml -f ingress.yaml       # an init container migrates the database first
+kubectl -n workspace wait --for=condition=ready pod -l app=workspace --timeout=120s
 kubectl -n workspace exec -it deploy/workspace -c web -- python manage.py createsuperuser
 ```
 

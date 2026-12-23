@@ -150,7 +150,11 @@ class PersonBatchView(PersonRowsMixin, BatchView):
     post=extend_schema(
         tags=["People"],
         summary="Get the actions available on contacts",
-        responses={200: available_actions_schema(targets=ACTION_TARGETS_SCHEMA)},
+        responses={
+            200: available_actions_schema(
+                short_label={"type": "string"}, targets=ACTION_TARGETS_SCHEMA
+            )
+        },
     )
 )
 class PersonAvailableActionsView(PersonRowsMixin, AvailableActionsView):

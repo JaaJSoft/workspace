@@ -25,6 +25,8 @@ class BasePersonAction(BaseAction):
     category: ActionCategory
     # Position within the category, across the modules that register one.
     order: int = 0
+    # What a narrow button shows, where ``label`` would be cut.
+    short_label: str = ""
 
     def resolve_state(self, user):
         """What ``is_available`` needs to know about *user*, read once per
@@ -40,7 +42,11 @@ class BasePersonAction(BaseAction):
         return []
 
     def serialize(self, obj):
-        return {**super().serialize(obj), "targets": self.targets(obj)}
+        return {
+            **super().serialize(obj),
+            "short_label": str(self.short_label or self.get_label(obj)),
+            "targets": self.targets(obj),
+        }
 
 
 def target(url, label, *, hint="", kind="", entry=None):

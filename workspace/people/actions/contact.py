@@ -45,6 +45,7 @@ class CallAction(EntryAction):
 class OpenMapAction(EntryAction):
     id = "open_map"
     label = _("Open on a map")
+    short_label = pgettext_lazy("contact action", "Map")
     icon = "map-pin"
     kind = "addresses"
     entry_keys = ("street", "postal_code", "city", "region", "country")

@@ -1,6 +1,7 @@
 """What Chat offers on a contact of the address book."""
 
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import pgettext_lazy
 
 from workspace.people.actions import PersonActionRegistry
 from workspace.people.actions.base import ContactAction, target
@@ -10,6 +11,7 @@ from workspace.people.actions.base import ContactAction, target
 class SendMessageAction(ContactAction):
     id = "send_message"
     label = _("Send a message")
+    short_label = pgettext_lazy("contact action", "Message")
     icon = "message-circle"
     order = 30
 

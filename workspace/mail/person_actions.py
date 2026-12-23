@@ -3,6 +3,7 @@
 from urllib.parse import quote
 
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import pgettext_lazy
 
 from workspace.people.actions import PersonActionRegistry
 from workspace.people.actions.base import EntryAction
@@ -14,6 +15,7 @@ from .queries import user_accounts
 class WriteEmailAction(EntryAction):
     id = "write_email"
     label = _("Write an email")
+    short_label = pgettext_lazy("contact action", "Email")
     icon = "mail"
     kind = "emails"
     order = 10

@@ -41,7 +41,7 @@ Every field of a contact is edited in place in its panel:
 
 ## Reaching a contact
 
-The buttons at the top of a contact's card, and the same rows in its Actions
+The *Get in touch* block of a contact's card, and the same rows in its Actions
 menu, use what the card holds. Each shows only when it can work:
 
 - **Write an email** opens the Mail composer on the contact's address. It

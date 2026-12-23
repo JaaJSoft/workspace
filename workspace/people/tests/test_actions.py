@@ -95,6 +95,14 @@ class ContactActionTests(APITestCase):
             ["write_email", "call", "send_message", "invite_to_event", "open_map"],
         )
 
+    def test_an_action_reads_shorter_on_a_button(self):
+        offered = self.offered(
+            phones=[{"value": "0612345678", "type": "cell"}],
+            addresses=[{"city": "Lyon", "type": "home"}],
+        )
+        self.assertEqual(offered["open_map"]["short_label"], "Map")
+        self.assertEqual(offered["call"]["short_label"], "Call")
+
     def test_write_email_needs_an_active_mail_account(self):
         emails = [{"value": "bob@example.com", "type": "work"}]
         self.assertNotIn("write_email", self.offered(emails=emails))

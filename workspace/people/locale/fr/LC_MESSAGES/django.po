@@ -693,16 +693,17 @@ msgid "Open on a map"
 msgstr "Voir sur une carte"
 
 #: ui/templates/people/ui/partials/help_dialog.html
-msgid "Reaching a contact"
-msgstr "Joindre un contact"
+#: ui/templates/people/ui/partials/person_panel.html
+msgid "Get in touch"
+msgstr "Joindre"
 
 #: ui/templates/people/ui/partials/help_dialog.html
 msgid ""
-"The buttons at the top of a card write to the contact, call them, invite them "
-"to an event or open their address on a map. Each shows only when the contact "
-"has what it needs."
+"The buttons of a card write to the contact, call them, invite them to an event "
+"or open their address on a map. Each shows only when the contact has what it "
+"needs."
 msgstr ""
-"Les boutons en haut d’une fiche servent à écrire au contact, à l’appeler, à "
+"Les boutons d’une fiche servent à écrire au contact, à l’appeler, à "
 "l’inviter à un événement ou à voir son adresse sur une carte. Chacun "
 "n’apparaît que si le contact a ce qu’il faut."
 
@@ -713,3 +714,8 @@ msgid ""
 msgstr ""
 "S’il y a plusieurs e-mails ou téléphones, choisissez-en un depuis le bouton, "
 "ou utilisez l’icône à côté."
+
+#: actions/contact.py
+msgctxt "contact action"
+msgid "Map"
+msgstr "Carte"

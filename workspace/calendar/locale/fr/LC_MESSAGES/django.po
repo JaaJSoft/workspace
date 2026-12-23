@@ -1332,3 +1332,8 @@ msgstr "vote"
 #: person_actions.py
 msgid "Invite to an event"
 msgstr "Inviter à un événement"
+
+#: person_actions.py
+msgctxt "contact action"
+msgid "Invite"
+msgstr "Inviter"

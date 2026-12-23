@@ -1469,3 +1469,8 @@ msgstr "envoyer"
 #: person_actions.py
 msgid "Write an email"
 msgstr "Écrire un e-mail"
+
+#: person_actions.py
+msgctxt "contact action"
+msgid "Email"
+msgstr "E-mail"

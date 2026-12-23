@@ -29,8 +29,6 @@ class PeopleIconScopeTests(IconScopeMixin, PlaywrightTestCase):
 
         menu = self.page.locator("#people-context-menu")
         expect(
-            menu.locator("li")
-            .filter(has=self.page.get_by_role("button", name="Delete"))
-            .locator("svg[data-lucide]")
+            menu.get_by_role("button", name="Delete").locator("svg[data-lucide]")
         ).to_be_attached()
         self.assert_bystander_kept()

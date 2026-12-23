@@ -13,6 +13,7 @@ class CalendarConfig(AppConfig):
 
         user_settings_registry.register("calendar", CalendarSettings)
 
+        import workspace.calendar.person_actions  # noqa: F401 - registers the actions
         import workspace.calendar.services.sync_log  # noqa: F401 - signal receivers
         from workspace.calendar.search import search_events
         from workspace.core.module_registry import (

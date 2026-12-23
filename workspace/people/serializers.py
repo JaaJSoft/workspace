@@ -209,6 +209,42 @@ class PersonListSerializer(ApiModelSerializer):
         return group
 
 
+# What an action opens, on top of the fields every module's actions carry.
+ACTION_TARGETS_SCHEMA = {
+    "type": "array",
+    "description": (
+        "The links the action opens, one per contact detail it can use. "
+        "Empty for an action that is not a link."
+    ),
+    "items": {
+        "type": "object",
+        "properties": {
+            "url": {
+                "type": "string",
+                "description": "A page of the app, a `tel:` link or a map.",
+            },
+            "label": {"type": "string"},
+            "hint": {
+                "type": "string",
+                "description": "The type of the detail (work, home...), to show.",
+            },
+            "kind": {
+                "type": "string",
+                "enum": ["emails", "phones", "addresses", ""],
+                "description": "The contact's field the link was made from.",
+            },
+            "entry": {
+                "type": "object",
+                "nullable": True,
+                "additionalProperties": {"type": "string"},
+                "description": "The entry of that field, without its type.",
+            },
+        },
+        "required": ["url", "label", "hint", "kind", "entry"],
+    },
+}
+
+
 class ListDataSerializer(serializers.Serializer):
     """What a batch about a contact list takes: the list."""
 

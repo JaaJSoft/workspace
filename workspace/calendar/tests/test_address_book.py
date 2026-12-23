@@ -4,7 +4,7 @@ from django.test import TestCase
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from workspace.calendar.services.address_book import resolve_invitees
+from workspace.calendar.services.address_book import is_invitable, resolve_invitees
 from workspace.people.models import Person, PersonList
 
 User = get_user_model()
@@ -96,6 +96,18 @@ class ResolveInviteesTests(AddressBookFixture, TestCase):
         resolved = resolve_invitees(self.user, person_ids=[self.linked.uuid])
         self.assertEqual(resolved.users, [])
         self.assertEqual([g["email"] for g in resolved.guests], ["bob@home.example"])
+
+    def test_is_invitable_agrees_with_what_resolves(self):
+        me = Person.objects.create(
+            owner=self.user, display_name="Me", linked_user=self.user
+        )
+        for person in (self.linked, self.external, self.phone_only, me):
+            with self.subTest(person.display_name):
+                resolved = resolve_invitees(self.user, person_ids=[person.uuid])
+                self.assertEqual(
+                    is_invitable(self.user, person),
+                    bool(resolved.users or resolved.guests),
+                )
 
     def test_someone_elses_persons_and_lists_are_ignored(self):
         resolved = resolve_invitees(

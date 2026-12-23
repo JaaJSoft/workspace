@@ -246,6 +246,27 @@ class ReorderView(GenericAPIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+def available_actions_schema(**extra):
+    """The answer of an ``AvailableActionsView``. *extra* declares what the
+    actions of a module carry on top of ``ActionSerializer``."""
+    properties = {
+        name: {"type": "boolean" if name == "bulk" else "string"}
+        for name in ActionSerializer().fields
+    }
+    properties.update(extra)
+    return {
+        "type": "object",
+        "additionalProperties": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": properties,
+                "required": list(properties),
+            },
+        },
+    }
+
+
 class AvailableActionsView(GenericAPIView):
     """``POST /<resources>/available-actions``: what the caller may do to rows.
 
@@ -260,24 +281,7 @@ class AvailableActionsView(GenericAPIView):
 
     serializer_class = UuidListSerializer
 
-    @extend_schema(
-        responses={
-            200: {
-                "type": "object",
-                "additionalProperties": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            name: {"type": "boolean" if name == "bulk" else "string"}
-                            for name in ActionSerializer().fields
-                        },
-                        "required": list(ActionSerializer().fields),
-                    },
-                },
-            }
-        }
-    )
+    @extend_schema(responses={200: available_actions_schema()})
     def post(self, request, *args, **kwargs):
         body = self.get_serializer(data=request.data)
         body.is_valid(raise_exception=True)

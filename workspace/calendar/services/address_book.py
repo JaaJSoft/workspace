@@ -15,6 +15,24 @@ class ResolvedInvitees:
     skipped: list = field(default_factory=list)
 
 
+def _account_of(person):
+    """The active workspace account *person* is linked to, or None."""
+    account = person.linked_user
+    return account if account is not None and account.is_active else None
+
+
+def _guest_email(person):
+    return person.primary_email.strip().lower()
+
+
+def is_invitable(user, person):
+    """Whether ``resolve_invitees`` finds *user* someone to invite in *person*."""
+    account = _account_of(person)
+    if account is not None:
+        return account.pk != user.pk
+    return bool(_guest_email(person))
+
+
 def resolve_invitees(user, person_ids=(), list_ids=()):
     """Resolve *person_ids* and every member of *list_ids* for *user*.
 
@@ -37,13 +55,13 @@ def resolve_invitees(user, person_ids=(), list_ids=()):
     seen_user_ids = {user.id}
     seen_emails = set()
     for person in persons:
-        linked = person.linked_user
-        if linked is not None and linked.is_active:
+        linked = _account_of(person)
+        if linked is not None:
             if linked.id not in seen_user_ids:
                 seen_user_ids.add(linked.id)
                 resolved.users.append(linked)
             continue
-        email = person.primary_email.strip().lower()
+        email = _guest_email(person)
         if not email:
             resolved.skipped.append(person)
         elif email not in seen_emails:

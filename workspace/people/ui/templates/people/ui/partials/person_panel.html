@@ -78,6 +78,38 @@
 
     <div class="flex-1 min-h-0 overflow-y-auto">
       <div class="max-w-3xl mx-auto p-4 lg:p-6 space-y-4">
+        <div
+          class="flex flex-wrap gap-2"
+          data-testid="contact-actions"
+          x-show="linkActions().length"
+        >
+          <template x-for="action in linkActions()" :key="action.id">
+            <div class="contents">
+              <template x-if="action.targets.length === 1">
+                <a
+                  class="btn btn-sm bg-base-100 border-base-300"
+                  :href="action.targets[0].url"
+                  :target="peopleHelpers.linkFrame(action.targets[0].url)"
+                >
+                  <i :data-lucide="action.icon" class="w-4 h-4 text-module"></i>
+                  <span x-text="action.label"></span>
+                </a>
+              </template>
+              <template x-if="action.targets.length > 1">
+                <button
+                  type="button"
+                  class="btn btn-sm bg-base-100 border-base-300"
+                  aria-haspopup="menu"
+                  @click.stop="openTargetMenu($event, { uuid: person.uuid, name: person.display_name, scope: person.scope }, action)"
+                >
+                  <i :data-lucide="action.icon" class="w-4 h-4 text-module"></i>
+                  <span x-text="action.label"></span>
+                  <i data-lucide="chevron-down" class="w-3 h-3 opacity-60"></i>
+                </button>
+              </template>
+            </div>
+          </template>
+        </div>
         <div class="bg-base-100 border border-base-300 rounded-box p-4 space-y-3">
           <h3
             class="text-xs font-semibold uppercase tracking-wider text-base-content/60 flex items-center gap-2"
@@ -243,6 +275,20 @@
                       :readonly="!can('edit')"
                     />
                   {% endif %}
+                  <template
+                    x-for="link in entryLinks('{{ kind|escapejs }}', entry)"
+                    :key="link.id"
+                  >
+                    <a
+                      class="btn btn-ghost btn-xs text-module"
+                      :href="link.url"
+                      :target="peopleHelpers.linkFrame(link.url)"
+                      :title="link.label"
+                      :aria-label="link.label"
+                    >
+                      <i :data-lucide="link.icon" class="w-3 h-3"></i>
+                    </a>
+                  </template>
                   <button
                     type="button"
                     class="btn btn-ghost btn-xs"

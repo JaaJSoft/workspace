@@ -197,14 +197,19 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       const pollId = params.get('poll');
       if (pollId) this.openPollDetail(pollId);
 
-      // ?action=new-event or ?action=new-poll - open create modal from command palette
+      // ?action=new-event or ?action=new-poll - open create modal from command
+      // palette. A contact's card adds ?person=, the one to invite.
       const action = params.get('action');
       if (action === 'new-event') {
         // Pass real instants: openCreateModal converts them to the user
         // zone itself (a preformatted wall-clock string would be shifted
         // a second time).
         const now = new Date().toISOString();
-        this.$nextTick(() => this.openCreateModal(now, this._addHour(now), false));
+        const person = params.get('person');
+        this.$nextTick(() => {
+          this.openCreateModal(now, this._addHour(now), false);
+          if (window.isValidUuid(person)) this._inviteFromAddressBook({ persons: [person] });
+        });
       } else if (action === 'new-poll') {
         this.$nextTick(() => { this.showPollListModal = true; this.openPollCreate(); });
       }
@@ -1109,11 +1114,13 @@ window.calendarEventsMixin = function calendarEventsMixin() {
         this._addMemberUser(item.user);
         return;
       }
-      // Persons and lists go through the server, which knows who is linked
-      // to an account: that account is invited, never a duplicate by email.
-      const body = item.kind === 'list'
+      await this._inviteFromAddressBook(item.kind === 'list'
         ? { lists: [item.list.uuid] }
-        : { persons: [item.person.uuid] };
+        : { persons: [item.person.uuid] });
+    },
+    // Persons and lists go through the server, which knows who is linked
+    // to an account: that account is invited, never a duplicate by email.
+    async _inviteFromAddressBook(body) {
       try {
         const resp = await fetch('/api/v1/events/invitees', {
           method: 'POST',

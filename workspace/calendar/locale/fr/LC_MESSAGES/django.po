@@ -1328,3 +1328,7 @@ msgstr "sondage"
 msgctxt "command palette keyword"
 msgid "vote"
 msgstr "vote"
+
+#: person_actions.py
+msgid "Invite to an event"
+msgstr "Inviter à un événement"

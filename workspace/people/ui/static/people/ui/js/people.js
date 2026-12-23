@@ -62,6 +62,27 @@ window.peopleHelpers = {
     const base = `/api/v1/people/${uuid}/qrcode`;
     return kind === 'svg' ? base : `${base}?kind=${kind}`;
   },
+
+  // What the server offers on a contact right now, or null when it did not
+  // answer.
+  async fetchActions(uuid) {
+    try {
+      const res = await fetch('/api/v1/people/available-actions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
+        body: JSON.stringify({ uuids: [uuid] }),
+      });
+      return res.ok ? (await res.json())[uuid] || [] : null;
+    } catch (_) {
+      return null;
+    }
+  },
+
+  // A page of the app or a phone call opens in place, another site in a tab
+  // of its own.
+  linkFrame(url) {
+    return /^https?:/.test(url || '') ? '_blank' : null;
+  },
 };
 
 window.peopleApp = function peopleApp(config) {
@@ -90,7 +111,8 @@ window.peopleApp = function peopleApp(config) {
     importError: '',
     saving: false,
     ...window.sidebarPreference.drawerMixin('people'),
-    ctxMenu: { open: false, x: 0, y: 0, type: null, data: null, actions: null },
+    // `picking` is the action whose links the menu lists, when it has several.
+    ctxMenu: { open: false, x: 0, y: 0, type: null, data: null, actions: null, picking: null },
     _menuGeneration: 0,
 
     init() {
@@ -221,20 +243,23 @@ window.peopleApp = function peopleApp(config) {
       this._menuGeneration += 1;
       const generation = this._menuGeneration;
       this.ctxMenu = {
-        open: true, x: event.clientX, y: event.clientY, type, data, actions: type === 'person' ? null : [],
+        open: true, x: event.clientX, y: event.clientY, type, data, actions: type === 'person' ? null : [], picking: null,
       };
       if (type !== 'person') return;
-      fetch('/api/v1/people/available-actions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-        body: JSON.stringify({ uuids: [data.uuid] }),
-      })
-        .then((res) => (res.ok ? res.json() : {}))
-        .catch(() => ({}))
-        .then((answer) => {
-          if (generation !== this._menuGeneration) return;
-          this.ctxMenu.actions = answer[data.uuid] || [];
-        });
+      window.peopleHelpers.fetchActions(data.uuid).then((actions) => {
+        if (generation !== this._menuGeneration) return;
+        this.ctxMenu.actions = actions || [];
+      });
+    },
+
+    // The same menu under a button of the card, holding only the links of
+    // one action: which address to write to, which number to call.
+    openTargetMenu(event, data, action) {
+      const button = event.currentTarget.getBoundingClientRect();
+      this._menuGeneration += 1;
+      this.ctxMenu = {
+        open: true, x: button.left, y: button.bottom + 4, type: 'person', data, actions: [action], picking: action,
+      };
     },
 
     // `edit` is what unlocks the inline fields, not something to click: a
@@ -243,12 +268,20 @@ window.peopleApp = function peopleApp(config) {
       return (this.ctxMenu.actions || []).filter((a) => a.id !== 'edit');
     },
 
+    ctxMenuTargets() {
+      return this.ctxMenu.picking ? this.ctxMenu.picking.targets : [];
+    },
+
     closeCtxMenu() {
       this._menuGeneration += 1;
-      this.ctxMenu = { open: false, x: 0, y: 0, type: null, data: null, actions: null };
+      this.ctxMenu = { open: false, x: 0, y: 0, type: null, data: null, actions: null, picking: null };
     },
 
     ctxPersonAction(action) {
+      if (action.targets && action.targets.length > 1) {
+        this.ctxMenu.picking = action;
+        return;
+      }
       const data = this.ctxMenu.data;
       this.closeCtxMenu();
       if (!data) return;
@@ -609,9 +642,34 @@ window.personPanel = function personPanel() {
     cropper: null,
     selectedFile: null,
     _patchGen: {},
+    _actionsGen: 0,
 
     can(id) {
       return this.actions.some((a) => a.id === id);
+    },
+
+    // The actions that are links: a button each at the top of the card.
+    linkActions() {
+      return this.actions.filter((a) => a.targets.length > 0);
+    },
+
+    // The same links, next to the value they were made from. An entry the
+    // user is changing matches none until it is saved, so a link never opens
+    // an address the field no longer shows.
+    entryLinks(kind, entry) {
+      return this.actions.flatMap((action) => {
+        const target = action.targets.find((t) =>
+          t.kind === kind && Object.keys(t.entry).every((key) => t.entry[key] === entry[key]));
+        return target ? [{ id: action.id, label: action.label, icon: action.icon, url: target.url }] : [];
+      });
+    },
+
+    // A saved email or phone changes what can be done with the contact.
+    async refreshActions() {
+      this._actionsGen += 1;
+      const generation = this._actionsGen;
+      const actions = await window.peopleHelpers.fetchActions(this.person.uuid);
+      if (actions && generation === this._actionsGen) this.actions = actions;
     },
 
     // Reached from the page's context menu (people-panel-run) for the
@@ -703,7 +761,9 @@ window.personPanel = function personPanel() {
           : Boolean(entry.value)
       );
       this.patch({ [kind]: complete }).then((updated) => {
-        if (updated && kind === 'emails') this.refreshList();
+        if (!updated) return;
+        this.refreshActions();
+        if (kind === 'emails') this.refreshList();
       });
     },
 

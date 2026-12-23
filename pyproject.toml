@@ -52,7 +52,7 @@ dependencies = [
     "cryptography>=51.0.1",
     "nh3>=0.3.8",
     "python-dateutil>=2.9",
-    "icalendar>=7.3.2",
+    "icalendar>=7.3.3",
     # calendar: feeds that publish UTC times plus an X-WR-TIMEZONE (LGPL-3.0+,
     # installed unmodified from PyPI and never vendored)
     "x-wr-timezone>=3.0.0",

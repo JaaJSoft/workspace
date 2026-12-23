@@ -193,40 +193,55 @@ In development (`DEBUG` on, the default) background tasks run inline, in the pro
 
 ## Deployment
 
+One image, `ghcr.io/jaajsoft/workspace`, runs the web server, the Celery worker and the scheduler, and is configured through [environment variables](#environment-variables) alone: any platform that runs containers can host it, next to a Redis. The repository has an example for Docker Compose and one for Kubernetes.
+
+- **Tags**: `latest` is the last release, release tags (`0.45.0`, `0.45`) pin a version, and `main` follows the main branch. To build it yourself: `docker build -t workspace .`.
+- **Platforms**: `linux/amd64` and `linux/arm64`, so the same tag works on an x86 server, an Apple Silicon Mac and a Raspberry Pi 4/5. The Pi needs a 64-bit OS: there is no 32-bit (`linux/arm/v7`) build.
+- **Required**: `SECRET_KEY`, a long random value (`python -c "import secrets; print(secrets.token_urlsafe(50))"` prints one), and `REDIS_URL`, which both examples set. With `DEBUG` off, every process refuses to start without them.
+
+### Kubernetes
+
+The [manifests](docs/deployments/kubernetes/) run everything in one pod, with SQLite and the files on a persistent volume. Settings go in the ConfigMap, `configmap.yaml`, and credentials in the Secret, `secrets.yaml`: every key of either reaches the app. Set `SECRET_KEY`, your domain in `configmap.yaml` and `ingress.yaml`, and the storage class in `app.yaml`, then from `docs/deployments/kubernetes/`:
+
+```bash
+kubectl apply -f namespace.yaml
+kubectl apply -f secrets.yaml -f configmap.yaml
+kubectl apply -f app.yaml -f ingress.yaml       # an init container migrates the database first
+kubectl -n workspace exec -it deploy/workspace -c web -- python manage.py createsuperuser
+```
+
 ### Docker Compose
 
-The reference deployment runs the web server, a Celery worker and the scheduler from the same image, next to a Redis container, with the database and the files on one volume. Copy [`docker-compose.yml`](docs/deployments/docker-compose/docker-compose.yml) to your server, set `SECRET_KEY` and `ALLOWED_HOSTS` in a `.env` file next to it, then:
+The [compose file](docs/deployments/docker-compose/docker-compose.yml) runs the same processes on a single machine, with SQLite and the files on one volume. Copy it to your server and put the settings in a `.env` file next to it, `SECRET_KEY` and `ALLOWED_HOSTS` at least, then:
 
 ```bash
 docker compose up -d        # migrates the database before anything else starts
 docker compose exec web python manage.py createsuperuser
 ```
 
-The settings below go in the same `.env` file, except `DEBUG`, `MEDIA_ROOT` and `REDIS_URL`, which the compose file sets itself. `SECRET_KEY` is a long random value: `python -c "import secrets; print(secrets.token_urlsafe(50))"` prints one.
-
-It runs `ghcr.io/jaajsoft/workspace:latest`, the last release. Release tags (`0.45.0`, `0.45`) pin a version, and `main` follows the main branch. The image is published for `linux/amd64` and `linux/arm64`, so the same tag works on an x86 server, an Apple Silicon Mac and a Raspberry Pi 4/5. The Pi needs a 64-bit OS: there is no 32-bit (`linux/arm/v7`) build.
-
-Prefer building the image yourself? Run `docker build -t workspace .` and set `WORKSPACE_IMAGE=workspace`.
-
-With `DEBUG` off, every process refuses to start without `REDIS_URL`: tasks sent by the web server would otherwise never reach the worker.
-
-Add AI by setting `AI_API_KEY` and `AI_MODEL`. For a self-hosted LLM, point `AI_BASE_URL` to Ollama or LM Studio and still give `AI_API_KEY` a value, any one: AI stays off without it.
-
-See [docs/deployments/](docs/deployments/) for the Docker Compose and Kubernetes setups, PostgreSQL, S3-compatible storage and running behind a reverse proxy.
+See [docs/deployments/](docs/deployments/) for the details of each, PostgreSQL, S3-compatible storage and running behind a reverse proxy.
 
 ### Upgrading and Backups
 
-`docker compose pull && docker compose up -d` upgrades to the last release: the database is migrated before the new version starts.
+Both examples migrate the database before the new version starts.
 
-Everything to back up is on the `workspace-data` volume: the SQLite database and the files. Copy the database through `db_snapshot`, which writes a consistent copy while the app runs, then save the volume:
+- **Kubernetes**: set the new release tag in `app.yaml` and apply it. The manifest ships with `main`, which `kubectl -n workspace rollout restart deployment workspace` pulls again; the same command applies a change of the ConfigMap or the Secret.
+- **Docker Compose**: `docker compose pull && docker compose up -d`.
+
+Back up the database, the files and `SECRET_KEY`: without the key, the stored mail and import credentials cannot be read. With SQLite and local storage, the first two are on the `workspace-data` volume. Copy the database with `db_snapshot`, which stays consistent while the app runs, then save the volume:
 
 ```bash
-docker compose exec web python manage.py db_snapshot /app/data/backup.sqlite3   # refuses to overwrite an earlier copy
+# In the web container, through `kubectl exec` or `docker compose exec`. Refuses to overwrite an earlier copy
+python manage.py db_snapshot /app/data/backup.sqlite3
 ```
 
-Keep `SECRET_KEY` with the backup: the stored mail and import credentials cannot be read without it.
+On PostgreSQL or object storage, use the backup tools of the database and of the store.
 
 ### Environment Variables
+
+The same variables configure every deployment, whatever sets them: a ConfigMap and a Secret, a `.env` file, or the environment of the process.
+
+To add AI, set `AI_API_KEY` and `AI_MODEL`. For a self-hosted LLM, point `AI_BASE_URL` to Ollama or LM Studio and still give `AI_API_KEY` a value, any one: AI stays off without it.
 
 The most common variables are listed below. [`.env.example`](.env.example) has more, annotated: AI model tiers, web search (SearXNG), OpenID Connect, OAuth2 mail providers, Web Push (VAPID) and chat calls (STUN/TURN). The settings of one module are on its page in [`docs/`](docs/), those of the processes in [Processes](docs/deployments/README.md#processes).
 
@@ -254,7 +269,7 @@ The most common variables are listed below. [`.env.example`](.env.example) has m
 | `AI_BASE_URL`          | Custom LLM API base URL (Ollama, LM Studio, etc.) | *(OpenAI default)*           |
 | `AI_MODEL`             | Default LLM model                                 | `gpt-5`                      |
 | `AI_MAX_TOKENS`        | Maximum tokens per AI response                    | `2048`                       |
-| `AI_IMAGE_MODEL`       | Model for image generation (e.g. `dall-e-3`)      | *(none, image tools disabled)*; `dall-e-3` with the Docker Compose file |
+| `AI_IMAGE_MODEL`       | Model for image generation (e.g. `dall-e-3`)      | *(none, image tools disabled)*; `dall-e-3` in both deployment examples |
 | `AI_IMAGE_BASE_URL`    | Custom image generation base URL                  | *(same as AI_BASE_URL)*      |
 
 ## Documentation

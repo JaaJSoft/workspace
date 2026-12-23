@@ -1,0 +1,57 @@
+{% load file_filters i18n %}
+{% comment %}
+What the user's personal files weigh against their quota: the inside of the
+sidebar's Storage button, read again on its own through alpine-ajax (target
+`storage-usage`) when the total moves. A bucket without a quota has no bar.
+
+On the 64px rail the figures go and the bar shrinks under the icon. The
+collapsed classes are in the HTML, as in ui/partials/drawer_item.html, so the
+first paint is already the final one.
+
+Context (files.ui.views._storage_usage_context): storage_usage and
+storage_quota in bytes (quota null when unlimited), storage_percent.
+{% endcomment %}
+{% if storage_quota is not None %}
+  {% blocktranslate trimmed asvar usage_label with used=storage_usage|filesizeformat quota=storage_quota|filesizeformat percent=storage_percent %}
+    {{ used }} of {{ quota }} used, trash included ({{ percent }}%)
+  {% endblocktranslate %}
+{% else %}
+  {% blocktranslate trimmed asvar usage_label with size=storage_usage|filesizeformat %}
+    {{ size }} used
+  {% endblocktranslate %}
+{% endif %}
+{% with level=storage_percent|storage_level collapsed_initial=workspace_sidebar_collapsed %}
+  <span
+    id="storage-usage"
+    class="flex flex-col w-full {% if collapsed_initial %}items-center gap-1{% else %}gap-1.5{% endif %}"
+    :class="{ 'items-center gap-1': collapsed, 'gap-1.5': !collapsed }"
+    title="{% translate 'Storage' %} - {{ usage_label }}"
+  >
+    <span
+      class="flex items-center {% if not collapsed_initial %}gap-3{% endif %}"
+      :class="{ 'gap-3': !collapsed }"
+    >
+      <i data-lucide="chart-pie" class="w-5 h-5 shrink-0"></i>
+      <span
+        class="flex-1{% if collapsed_initial %} hidden{% endif %}"
+        :class="{ hidden: collapsed }"
+      >{% translate "Storage" %}</span>
+      <span
+        class="text-xs tabular-nums whitespace-nowrap {% if level == 'critical' %}text-error font-medium{% elif level == 'warning' %}text-warning font-medium{% else %}text-base-content/60{% endif %}{% if collapsed_initial %} hidden{% endif %}"
+        :class="{ hidden: collapsed }"
+      >{{ storage_usage|filesizeformat }}{% if storage_quota is not None %} / {{ storage_quota|filesizeformat }}{% endif %}</span>
+    </span>
+    {% if storage_quota is not None %}
+      <span
+        class="block rounded-full bg-base-300 overflow-hidden {% if collapsed_initial %}w-6 h-1{% else %}w-full h-1.5{% endif %}"
+        :class="{ 'w-6 h-1': collapsed, 'w-full h-1.5': !collapsed }"
+        aria-hidden="true"
+      >
+        <span
+          class="block h-full rounded-full {% if level == 'critical' %}bg-error{% elif level == 'warning' %}bg-warning{% else %}bg-module{% endif %}"
+          style="width: {{ storage_percent|stringformat:'d' }}%"
+        ></span>
+      </span>
+    {% endif %}
+  </span>
+{% endwith %}

@@ -11,6 +11,7 @@ urlpatterns = [
     path("/group-folders", views.group_folders_sidebar, name="group_folders_sidebar"),
     path("/properties/<uuid:uuid>", views.properties, name="properties"),
     path("/storage", views.storage, name="storage"),
+    path("/storage/usage", views.storage_usage, name="storage_usage"),
     path("/storage/<uuid:uuid>", views.storage, name="storage_folder"),
     path("/<uuid:uuid>/events", views.events, name="events"),
     path("/<uuid:uuid>/card", views.file_card, name="file_card"),

@@ -1,4 +1,4 @@
-{% load humanize i18n %}
+{% load file_filters humanize i18n %}
 <!-- Usage Tab -->
 <div x-show="tab === 'usage'" x-cloak class="space-y-4">
   <!-- Files -->
@@ -31,7 +31,7 @@
           <div class="font-semibold text-2xl mt-1">{{ storage_usage|filesizeformat }}</div>
           <div class="w-full bg-base-300 rounded-full h-2 mt-2">
             <div
-              class="{% if storage_percent >= 100 %}bg-error{% elif storage_percent >= 90 %}bg-warning{% else %}bg-primary{% endif %} rounded-full h-2"
+              class="{% if storage_percent|storage_level == 'critical' %}bg-error{% elif storage_percent|storage_level == 'warning' %}bg-warning{% else %}bg-primary{% endif %} rounded-full h-2"
               style="width: {{ storage_percent|default:0|stringformat:'d' }}%"
             ></div>
           </div>

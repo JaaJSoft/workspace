@@ -607,12 +607,8 @@ msgstr "Épinglés"
 msgid "Drop to pin folder"
 msgstr "Déposer pour épingler le dossier"
 
-#: ui/templates/files/ui/index.html
-msgid "My files"
-msgstr "Mes fichiers"
-
-#: ui/templates/files/ui/index.html
 #: ui/templates/files/ui/partials/storage_dialog.html
+#: ui/templates/files/ui/partials/storage_usage.html
 msgid "Storage"
 msgstr "Stockage"
 
@@ -1787,6 +1783,7 @@ msgid "Live files"
 msgstr "Fichiers actifs"
 
 #: ui/templates/files/ui/partials/storage_analysis.html
+#: ui/templates/files/ui/partials/storage_usage.html
 #, python-format
 msgid "%(used)s of %(quota)s used, trash included (%(percent)s%%)"
 msgstr "%(used)s sur %(quota)s utilisés, corbeille comprise (%(percent)s %%)"

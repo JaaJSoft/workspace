@@ -1,4 +1,4 @@
-{% load i18n l10n %}
+{% load file_filters i18n l10n %}
 <div class="text-left">
   <div
     class="text-xs font-semibold uppercase tracking-wider text-base-content/50 mb-3"
@@ -20,7 +20,7 @@
     {% if storage_quota is not None %}
       <div class="w-full bg-base-300 rounded-full h-1.5 mt-2.5 overflow-hidden">
         <div
-          class="{% if storage_percent >= 100 %}bg-error{% elif storage_percent >= 90 %}bg-warning{% else %}bg-primary{% endif %} h-full rounded-full transition-all duration-700"
+          class="{% if storage_percent|storage_level == 'critical' %}bg-error{% elif storage_percent|storage_level == 'warning' %}bg-warning{% else %}bg-primary{% endif %} h-full rounded-full transition-all duration-700"
           x-ref="storageBar"
           data-storage-percent="{{ storage_percent|unlocalize }}"
           style="width: 0%"

@@ -137,10 +137,20 @@
       <!-- Storage & Help -->
       <div class="px-3 pb-2">
         <ul class="menu p-0 w-full">
-          {% translate "My files" as my_files_label %}
-          {% with my_files_js=my_files_label|escapejs %}
-            {% include "ui/partials/drawer_item.html" with icon="chart-pie" label=_("Storage") color="module" onclick="window.dispatchEvent(new CustomEvent('open-storage-analysis', { detail: { uuid: null, name: '"|add:my_files_js|add:"' } }))" tooltip=_("Storage") collapsed_initial=workspace_sidebar_collapsed mobile_rail=False %}
-          {% endwith %}
+          <li
+            class="list-none{% if workspace_sidebar_collapsed %} flex justify-center{% endif %}"
+            :class="{ 'flex justify-center': collapsed }"
+            x-data="storageUsage()"
+          >
+            <button
+              type="button"
+              class="flex items-center w-full text-left text-base-content/70 hover:bg-base-content/5 hover:text-module {% if workspace_sidebar_collapsed %}justify-center w-10 h-10 p-0!{% else %}px-2 py-1.5{% endif %} text-sm rounded-lg transition-colors"
+              :class="{ 'justify-center w-10 h-10 p-0!': collapsed, 'px-2 py-1.5': !collapsed }"
+              @click="window.dispatchEvent(new CustomEvent('open-storage-analysis'))"
+            >
+              {% include "files/ui/partials/storage_usage.html" %}
+            </button>
+          </li>
           {% include "ui/partials/drawer_item.html" with icon="circle-help" label=_("Help") color="module" onclick="document.getElementById('help-dialog').showModal()" tooltip=_("Help") collapsed_initial=workspace_sidebar_collapsed mobile_rail=False %}
         </ul>
       </div>

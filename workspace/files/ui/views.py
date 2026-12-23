@@ -57,7 +57,11 @@ from workspace.files.services.public_links import (
     presented_access_token,
     resolve_within,
 )
-from workspace.files.services.quota import usage_percent
+from workspace.files.services.quota import (
+    effective_quota,
+    personal_usage,
+    usage_percent,
+)
 from workspace.files.services.scanning.policy import with_scan
 from workspace.files.services.shortcuts import (
     ShortcutState,
@@ -695,7 +699,19 @@ def _browser_response(request, folder=None, is_trash_view=False):
         )
     if alpine:
         return render(request, "files/ui/index.html#folder-browser", context)
+    context.update(_storage_usage_context(request.user))
     return render(request, "files/ui/index.html", context)
+
+
+def _storage_usage_context(user):
+    """What the sidebar's Storage entry shows: the personal bucket."""
+    used = personal_usage(user)
+    limit = effective_quota(user)
+    return {
+        "storage_usage": used,
+        "storage_quota": limit,
+        "storage_percent": usage_percent(used, limit),
+    }
 
 
 SPECIAL_VIEW_URLS = {
@@ -928,6 +944,16 @@ def storage(request, uuid=None):
             "query_suffix": f"?q={quote(query)}" if query else "",
             "query_param": f"&q={quote(query)}" if query else "",
         },
+    )
+
+
+@login_required
+def storage_usage(request):
+    """The sidebar's storage figures, read again when the total moves."""
+    return render(
+        request,
+        "files/ui/partials/storage_usage.html",
+        _storage_usage_context(request.user),
     )
 
 

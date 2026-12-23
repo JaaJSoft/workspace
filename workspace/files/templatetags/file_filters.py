@@ -11,6 +11,7 @@ from workspace.files.sensitivity import (
     sensitivity_available,
 )
 from workspace.files.services.operations import MAX_ITEMS
+from workspace.files.services.storage_alerts import THRESHOLDS, level_for
 from workspace.files.services.thumbnails.generation import (
     THUMBNAIL_MAX_SIZE,
     THUMBNAIL_SIZES,
@@ -40,6 +41,16 @@ def sensitive_blur_settings(context):
     if request is None or not sensitivity_available():
         return None
     return blur_settings(request.user)
+
+
+@register.filter
+def storage_level(percent):
+    """How full a bucket at *percent* of its quota is: "warning" from the first
+    alert threshold, "critical" from the last, else "" (no quota included)."""
+    reached = 0 if percent is None else level_for(percent, 100)
+    if not reached:
+        return ""
+    return "critical" if reached == THRESHOLDS[-1] else "warning"
 
 
 @register.filter

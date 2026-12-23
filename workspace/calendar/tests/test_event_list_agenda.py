@@ -488,6 +488,28 @@ class AgendaFiltersTests(AgendaMixin, APITestCase):
         alone = self._get_agenda(start=now, calendar=str(self.cal.pk))
         self.assertEqual([e["title"] for e in alone.data], ["Mine"])
 
+    def test_an_invitation_to_a_series_lists_its_occurrences_like_the_grid(self):
+        now = timezone.now()
+        other_cal = Calendar.objects.create(name="Other", owner=self.other)
+        series = Event(
+            calendar=other_cal,
+            owner=self.other,
+            title="InvitedWeekly",
+            start=now + timedelta(days=1),
+            end=now + timedelta(days=1, hours=1),
+        )
+        apply_rule(series, "RRULE:FREQ=WEEKLY;COUNT=3")
+        series.save()
+        EventMember.objects.create(event=series, user=self.owner)
+
+        ticked = f"{self.cal.pk},none"
+        agenda = self._get_agenda(start=now, calendar=ticked)
+        self.assertEqual([e["title"] for e in agenda.data], ["InvitedWeekly"] * 3)
+        grid = self._get_agenda(
+            start=now, end=self._iso(now + timedelta(days=30)), calendar=ticked
+        )
+        self.assertEqual(self._starts(agenda), self._starts(grid))
+
     def test_declined_events_are_left_out_by_default(self):
         """An event where the user is a declined member is excluded by default."""
         now = timezone.now()

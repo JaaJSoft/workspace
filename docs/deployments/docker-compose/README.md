@@ -31,7 +31,7 @@ Each service of the app runs the same image with the same environment, shared th
 
 ## Prerequisites
 
-- Docker and Docker Compose v2+
+- Docker and Docker Compose v2.24+
 
 ## Deploy
 
@@ -53,12 +53,13 @@ The image is `ghcr.io/jaajsoft/workspace:latest`, the last release. Set `WORKSPA
 
 ## Configuration
 
-All settings are configurable via environment variables or a `.env` file next to `docker-compose.yml`. Each service sets `PROCESS_TYPE` to pick what the image runs; the worker and scheduler options are listed under [Processes](../README.md#processes).
+Settings go in a `.env` file next to `docker-compose.yml`. Every variable in it reaches the app, including those this table leaves out: see [`.env.example`](../../../.env.example) and the page of each [module](../../README.md#modules). `DEBUG`, `MEDIA_ROOT`, `REDIS_URL` and `CELERY_BEAT_SCHEDULE_FILENAME` are the exception: the compose file sets them to match its own containers and volume. Each service sets `PROCESS_TYPE` to pick what the image runs; the worker and scheduler options are listed under [Processes](../README.md#processes).
 
 | Variable               | Default                          | Description                               |
 |------------------------|----------------------------------|-------------------------------------------|
 | `WORKSPACE_IMAGE`      | `ghcr.io/jaajsoft/workspace:latest` | Image every app service runs           |
 | `SECRET_KEY`           | *(none, required)*               | Django secret key. Compose refuses to start without it |
+| `DATABASE_URL`         | `sqlite:////app/data/db.sqlite3` | Database connection string. See [Migrating from SQLite to PostgreSQL](../../guides/sqlite-to-postgres.md) before changing it on an instance that holds data |
 | `ALLOWED_HOSTS`        | `*`                              | Comma-separated list of allowed hostnames |
 | `CSRF_TRUSTED_ORIGINS` | *(empty)*                        | Comma-separated list of trusted origins   |
 | `USE_X_FORWARDED_HOST` | *(empty)*                        | Set to `1` when the proxy rewrites `Host` (Cloudflare, cloud LBs) |
@@ -99,14 +100,14 @@ All settings are configurable via environment variables or a `.env` file next to
 | `OIDC_USERNAME_CLAIM` | `preferred_username` | Claim used for the Django username |
 | `OIDC_GROUPS_CLAIM` | *(empty)* | Claim mirrored onto Django groups on each login (empty = no sync) |
 | `OIDC_GROUPS_ALLOWED` | *(empty)* | Comma-separated allowlist of group names to mirror |
-| `AI_API_KEY` | *(empty)* | OpenAI API key (or compatible provider). AI disabled if empty |
+| `AI_API_KEY` | *(empty)* | OpenAI API key (or compatible provider). AI disabled if empty: a local server that checks no key still needs any value here |
 | `AI_BASE_URL` | *(empty)* | Custom base URL for the LLM API (Ollama, LM Studio, etc.) |
 | `AI_MODEL` | `gpt-5` | Default LLM model for chat and tasks |
 | `AI_MAX_TOKENS` | `2048` | Maximum tokens per AI response |
 | `AI_CHAT_CONTEXT_SIZE` | `30` | Recent messages kept in full; older ones are summarized |
 | `AI_TOOL_RESULT_STORE_MAX_CHARS` | `12000` | Characters of a tool result kept for the next turns; the newest turn is replayed in full |
 | `AI_TOOL_RESULT_REPLAY_MIN_CHARS` | `1500` | Floor a replayed tool result decays to as its turn gets older |
-| `AI_IMAGE_MODEL` | `dall-e-3` | Model for image generation |
+| `AI_IMAGE_MODEL` | `dall-e-3` | Model for image generation. Set it empty (`AI_IMAGE_MODEL=`) to turn the image tools off |
 | `AI_IMAGE_BASE_URL` | *(empty)* | Custom base URL for image generation (falls back to `AI_BASE_URL`) |
 | `SEARXNG_URL` | *(empty)* | SearXNG instance URL for web search (e.g. `http://searxng:8080`) |
 | `SEARXNG_BLOCKED_DOMAINS` | *(empty)* | Comma-separated list of domains the AI cannot fetch (e.g. `evil.com,spam.org`) |

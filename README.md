@@ -23,6 +23,8 @@ From a Raspberry Pi to a Kubernetes cluster. One app, any scale.
   <a href="#vault-preview">Vault</a>
 </p>
 
+**[Get started](#getting-started)** · **[Deploy](#deployment)** · **[Documentation](docs/)** · **[Roadmap](IDEAS.md)**
+
 ## Features
 
 The apps are built to work together: one sign-in, one search, one notification center, and the same files and contacts everywhere.
@@ -115,7 +117,7 @@ Bots backed by any OpenAI-compatible provider that act with your own rights on m
 </p>
 
 ### [Vault](docs/vault/) (preview)
-An end-to-end encrypted password manager: logins, passwords, authenticator codes and notes are encrypted in the browser, and the server stores only what it cannot read. Organize entries in several vaults, folders and tags, generate strong passwords, copy them to a clipboard that clears itself, and export everything to an encrypted archive.
+An end-to-end encrypted password manager: logins, passwords, authenticator codes and notes are encrypted in the browser, and the server stores only what it cannot read. Organize entries in several vaults, folders and tags, generate strong passwords, copy them to a clipboard that clears itself, and export everything to an encrypted archive. Modules in preview are open to staff accounts only, until `PREVIEW_VISIBILITY` says otherwise.
 
 <p align="center">
   <img src="docs/images/vault_1.png" width="80%" alt="Unlocked vault">
@@ -173,7 +175,7 @@ Instead of complex multi-tenancy with `tenant_id` columns, Workspace uses **inst
 git clone https://github.com/JaaJSoft/workspace.git
 cd workspace
 
-uv sync                                    # Install dependencies
+uv sync --python 3.14                      # Install dependencies
 uv run python manage.py migrate            # Run migrations
 uv run python manage.py createsuperuser    # Create admin account
 uv run python manage.py runserver          # Start dev server
@@ -185,7 +187,7 @@ In development (`DEBUG` on, the default) background tasks run inline, in the pro
 
 ### Prerequisites
 
-- Python 3.14.1+ (a final release - a 3.14 release candidate is refused, see `requires-python`)
+- Python 3.14, from 3.14.1 (uv downloads it). Not 3.15 yet: some dependencies have no build for it
 - [uv](https://docs.astral.sh/uv/) (recommended package manager)
 - Optional: Redis (cache and sessions), ffmpeg (video thumbnails and metadata), Cairo (SVG thumbnails)
 
@@ -200,19 +202,33 @@ docker compose up -d        # migrates the database before anything else starts
 docker compose exec web python manage.py createsuperuser
 ```
 
+The settings below go in the same `.env` file, except `DEBUG`, `MEDIA_ROOT` and `REDIS_URL`, which the compose file sets itself. `SECRET_KEY` is a long random value: `python -c "import secrets; print(secrets.token_urlsafe(50))"` prints one.
+
 It runs `ghcr.io/jaajsoft/workspace:latest`, the last release. Release tags (`0.45.0`, `0.45`) pin a version, and `main` follows the main branch. The image is published for `linux/amd64` and `linux/arm64`, so the same tag works on an x86 server, an Apple Silicon Mac and a Raspberry Pi 4/5. The Pi needs a 64-bit OS: there is no 32-bit (`linux/arm/v7`) build.
 
 Prefer building the image yourself? Run `docker build -t workspace .` and set `WORKSPACE_IMAGE=workspace`.
 
 With `DEBUG` off, every process refuses to start without `REDIS_URL`: tasks sent by the web server would otherwise never reach the worker.
 
-Add AI by setting `AI_API_KEY` and `AI_MODEL`. Use a self-hosted LLM by pointing `AI_BASE_URL` to Ollama or LM Studio.
+Add AI by setting `AI_API_KEY` and `AI_MODEL`. For a self-hosted LLM, point `AI_BASE_URL` to Ollama or LM Studio and still give `AI_API_KEY` a value, any one: AI stays off without it.
 
 See [docs/deployments/](docs/deployments/) for the Docker Compose and Kubernetes setups, PostgreSQL, S3-compatible storage and running behind a reverse proxy.
 
+### Upgrading and Backups
+
+`docker compose pull && docker compose up -d` upgrades to the last release: the database is migrated before the new version starts.
+
+Everything to back up is on the `workspace-data` volume: the SQLite database and the files. Copy the database through `db_snapshot`, which writes a consistent copy while the app runs, then save the volume:
+
+```bash
+docker compose exec web python manage.py db_snapshot /app/data/backup.sqlite3   # refuses to overwrite an earlier copy
+```
+
+Keep `SECRET_KEY` with the backup: the stored mail and import credentials cannot be read without it.
+
 ### Environment Variables
 
-The most common variables are listed below. For the full, annotated list - including AI model tiers, web search (SearXNG), OpenID Connect, OAuth2 mail providers, Web Push (VAPID), and chat call (STUN/TURN) settings - see [`.env.example`](.env.example).
+The most common variables are listed below. [`.env.example`](.env.example) has more, annotated: AI model tiers, web search (SearXNG), OpenID Connect, OAuth2 mail providers, Web Push (VAPID) and chat calls (STUN/TURN). The settings of one module are on its page in [`docs/`](docs/), those of the processes in [Processes](docs/deployments/README.md#processes).
 
 | Variable               | Description                                       | Default                      |
 |------------------------|---------------------------------------------------|------------------------------|
@@ -220,6 +236,7 @@ The most common variables are listed below. For the full, annotated list - inclu
 | `DEBUG`                | Enable debug mode. Never in production: error pages show tracebacks and settings | `0` in the Docker image, `True` in a checkout |
 | `ALLOWED_HOSTS`        | Comma-separated allowed hosts                     | `*` with `DEBUG` off, localhost only with `DEBUG` on |
 | `CSRF_TRUSTED_ORIGINS` | Comma-separated trusted CSRF origins              | *(none)*                     |
+| `PREVIEW_VISIBILITY`   | Who reaches the modules in preview: `all`, `staff`, `admin` or `none` | `staff`      |
 | `DATABASE_URL`         | Database connection string                        | `sqlite:///db.sqlite3`       |
 | `DB_POOL_MAX_SIZE`     | PostgreSQL connections per process ([sizing](docs/deployments/README.md#database-connections)) | `4` |
 | `SQLITE_POOL_SIZE`     | Idle SQLite connections each process keeps for its next requests ([details](docs/deployments/README.md#database-connections)) | `8` |
@@ -233,11 +250,11 @@ The most common variables are listed below. For the full, annotated list - inclu
 | `TRASH_RETENTION_DAYS` | Days before trashed items are permanently deleted | `30`                         |
 | `METRICS_USER`         | HTTP Basic user for `/metrics`                    | *(none, endpoint closed)*    |
 | `METRICS_PASSWORD`     | HTTP Basic password for `/metrics`                | *(none, endpoint closed)*    |
-| `AI_API_KEY`           | OpenAI API key (or compatible provider)           | *(none, AI disabled)*        |
+| `AI_API_KEY`           | OpenAI API key (or compatible provider). Any value for a local server that checks none | *(none, AI disabled)* |
 | `AI_BASE_URL`          | Custom LLM API base URL (Ollama, LM Studio, etc.) | *(OpenAI default)*           |
 | `AI_MODEL`             | Default LLM model                                 | `gpt-5`                      |
 | `AI_MAX_TOKENS`        | Maximum tokens per AI response                    | `2048`                       |
-| `AI_IMAGE_MODEL`       | Model for image generation (e.g. `dall-e-3`)      | *(none, image tools disabled)* |
+| `AI_IMAGE_MODEL`       | Model for image generation (e.g. `dall-e-3`)      | *(none, image tools disabled)*; `dall-e-3` with the Docker Compose file |
 | `AI_IMAGE_BASE_URL`    | Custom image generation base URL                  | *(same as AI_BASE_URL)*      |
 
 ## Documentation
@@ -251,6 +268,12 @@ All endpoints are prefixed with `/api/` with no trailing slashes. Interactive do
 - **Swagger UI** - `/api/schema/swagger-ui`
 - **ReDoc** - `/api/schema/redoc`
 - **OpenAPI Schema** - `/api/schema`
+
+Create a token in the settings, under *API Tokens*, and send it in the `Authorization` header:
+
+```bash
+curl -H "Authorization: Token <your token>" https://workspace.example.com/api/v1/projects
+```
 
 ### Health Checks
 
@@ -290,20 +313,21 @@ The module then appears in the app switcher and on the dashboard. The same regis
 
 ## Roadmap
 
-See [IDEAS.md](IDEAS.md) for the full roadmap. Planned modules include:
-
-- **Bookmarks** - Save and organize links with automatic previews
+The roadmap is in [IDEAS.md](IDEAS.md): what is planned, sorted by priority. Shipped work is in the [changelog](CHANGELOG.md).
 
 ## Contributing
 
-Contributions are welcome! Fork the repository, create a feature branch, and open a Pull Request.
+Contributions are welcome! Fork the repository, create a feature branch, and open a Pull Request. [CONTRIBUTING.md](CONTRIBUTING.md) says how to run the tests.
 
-By contributing, you agree to the contributor license grant in [CONTRIBUTING.md](CONTRIBUTING.md).
+By contributing, you agree to the contributor license grant in the same file.
 
 ## License
 
 Source-available under the [Business Source License 1.1](LICENSE) (BSL 1.1).
 
 - Free to use, modify, and self-host for personal or internal business use.
-- You may not offer Workspace as a hosted or managed service to third parties without a commercial license.
+- Without a commercial license, you may not:
+  - offer Workspace to third parties as a hosted or managed service;
+  - distribute it, or a derivative work, to third parties for a fee;
+  - provide it to third parties as part of a commercial product or service that substantially competes with it.
 - This version converts to MIT License on 2029-12-19.

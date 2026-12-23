@@ -14,6 +14,11 @@ x-workspace: &workspace
       condition: service_healthy
     migrate:
       condition: service_completed_successfully
+  # Hands every variable of the .env file to the app. The list below holds the
+  # defaults of this deployment and wins over the file.
+  env_file:
+    - path: .env
+      required: false
   environment: &workspace-env
     DEBUG: "0"
     SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY to a long random value}
@@ -21,7 +26,7 @@ x-workspace: &workspace
     CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-}
     USE_X_FORWARDED_HOST: ${USE_X_FORWARDED_HOST:-}
     USE_X_FORWARDED_PORT: ${USE_X_FORWARDED_PORT:-}
-    DATABASE_URL: sqlite:////app/data/db.sqlite3
+    DATABASE_URL: ${DATABASE_URL:-sqlite:////app/data/db.sqlite3}
     MEDIA_ROOT: /app/data
     # Cache, sessions and the queue every background task goes through
     REDIS_URL: redis://redis:6379
@@ -76,7 +81,8 @@ x-workspace: &workspace
     AI_MODEL: ${AI_MODEL:-gpt-5}
     AI_MAX_TOKENS: ${AI_MAX_TOKENS:-2048}
     AI_CHAT_CONTEXT_SIZE: ${AI_CHAT_CONTEXT_SIZE:-30}
-    AI_IMAGE_MODEL: ${AI_IMAGE_MODEL:-dall-e-3}
+    # No colon: AI_IMAGE_MODEL= in .env turns the image tools off
+    AI_IMAGE_MODEL: ${AI_IMAGE_MODEL-dall-e-3}
     AI_IMAGE_BASE_URL: ${AI_IMAGE_BASE_URL:-}
     SEARXNG_URL: ${SEARXNG_URL:-}
     # Office documents (optional) - in-browser view/edit via a WOPI editor
